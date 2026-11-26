@@ -1,0 +1,823 @@
+-- Organizer: PostgreSQL 16 schema.
+-- Four entities (areas, documents, tasks, events), a shared revision log,
+-- spaces with roles, and Row Level Security.
+-- Verified by tests.sql on PostgreSQL 16.
+
+create extension if not exists citext;
+
+-- ---------------------------------------------------------------- types
+
+create type entity_type as enum ('area', 'document', 'task', 'event');
+create type revision_op as enum ('create', 'update', 'delete', 'restore');
+create type revision_source as enum ('user', 'checkpoint', 'manual', 'system');
+-- order matters: viewer < editor < owner, comparison works with >=
+create type space_role as enum ('viewer', 'editor', 'owner');
+create type task_status as enum ('todo', 'in_progress', 'done', 'cancelled');
+
+-- ---------------------------------------------------------------- roles
+
+do $$
+begin
+  if not exists (select from pg_roles where rolname = 'organizer_app') then
+    create role organizer_app nologin;
+  end if;
+  if not exists (select from pg_roles where rolname = 'organizer_auth') then
+    create role organizer_auth nologin;
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------- users
+
+create table users (
+  id               uuid primary key default gen_random_uuid(),
+  email            citext not null unique,
+  password_hash    text not null,
+  display_name     text not null check (char_length(display_name) between 1 and 80),
+  avatar_url       text,
+  is_guest         boolean not null default false,
+  guest_expires_at timestamptz,
+  settings         jsonb not null default '{}',
+  created_at       timestamptz not null default now(),
+  check (is_guest = (guest_expires_at is not null))
+);
+
+create index users_guest_expiry_idx on users (guest_expires_at) where is_guest;
+
+-- ---------------------------------------------------------------- current-user helpers
+
+-- The server runs this at the start of every transaction: select set_config('app.user_id', '<uuid>', true);
+create function app_user_id() returns uuid
+language sql stable as $$
+  select nullif(current_setting('app.user_id', true), '')::uuid
+$$;
+
+-- ---------------------------------------------------------------- areas
+
+create table areas (
+  id          uuid primary key default gen_random_uuid(),
+  space_id    uuid not null,
+  parent_id   uuid,
+  is_personal boolean not null default false,
+  title       text not null check (char_length(title) between 1 and 200),
+  description text,
+  color       text check (color ~ '^#[0-9a-fA-F]{6}$'),
+  icon        text,
+  labels      text[] not null default '{}',
+  links       jsonb not null default '[]',
+  position    text not null default 'a0' collate "C",
+  archived_at timestamptz,
+  version     int not null default 1,
+  created_by  uuid references users (id) on delete set null,
+  updated_by  uuid references users (id) on delete set null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  deleted_at  timestamptz,
+  unique (space_id, id),
+  -- a space is an area without a parent; its space_id = id
+  check ((parent_id is null and space_id = id) or (parent_id is not null and space_id <> id)),
+  check (not is_personal or parent_id is null),
+  foreign key (space_id, parent_id) references areas (space_id, id) on delete cascade
+    deferrable initially deferred
+);
+-- for a space, space_id points to the row itself
+alter table areas add foreign key (space_id) references areas (id) on delete cascade
+  deferrable initially deferred;
+
+create index areas_tree_idx on areas (space_id, parent_id, position) where deleted_at is null;
+
+-- ---------------------------------------------------------------- space members
+
+create table space_members (
+  space_id   uuid not null references areas (id) on delete cascade,
+  user_id    uuid not null references users (id) on delete cascade,
+  role       space_role not null,
+  invited_by uuid references users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (space_id, user_id)
+);
+create index space_members_user_idx on space_members (user_id);
+
+create table space_invites (
+  id          uuid primary key default gen_random_uuid(),
+  space_id    uuid not null references areas (id) on delete cascade,
+  email       citext,                       -- null = link invite
+  role        space_role not null check (role <> 'owner'),
+  token_hash  bytea not null unique,        -- sha256 of the token; the token itself is not stored
+  expires_at  timestamptz not null,
+  accepted_at timestamptz,
+  created_by  uuid references users (id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------- documents
+
+create table documents (
+  id                      uuid primary key default gen_random_uuid(),
+  space_id                uuid not null references areas (id) on delete cascade,
+  area_id                 uuid not null,
+  parent_document_id      uuid,
+  title                   text not null check (char_length(title) <= 200),
+  labels                  text[] not null default '{}',
+  links                   jsonb not null default '[]',
+  position                text not null default 'a0' collate "C",
+  is_pinned               boolean not null default false,
+  content                 jsonb not null default '[]',   -- editor block tree (for reads and search)
+  ydoc                    bytea,                         -- Yjs state, source of truth during co-editing
+  plain_text              text not null default '',
+  has_unversioned_changes boolean not null default false,
+  search                  tsvector generated always as (
+                            to_tsvector('russian', coalesce(title, '') || ' ' || plain_text)
+                          ) stored,
+  version                 int not null default 1,
+  created_by              uuid references users (id) on delete set null,
+  updated_by              uuid references users (id) on delete set null,
+  created_at              timestamptz not null default now(),
+  updated_at              timestamptz not null default now(),
+  deleted_at              timestamptz,
+  unique (space_id, id),
+  foreign key (space_id, area_id) references areas (space_id, id) on delete cascade,
+  foreign key (space_id, parent_document_id) references documents (space_id, id) on delete cascade
+);
+create index documents_area_idx   on documents (space_id, area_id, position) where deleted_at is null;
+create index documents_search_idx on documents using gin (search);
+create index documents_links_idx  on documents using gin (links jsonb_path_ops);
+create index documents_labels_idx on documents using gin (labels);
+
+-- ---------------------------------------------------------------- tasks
+
+create table tasks (
+  id              uuid primary key default gen_random_uuid(),
+  space_id        uuid not null references areas (id) on delete cascade,
+  area_id         uuid not null,
+  parent_task_id  uuid,
+  title           text not null check (char_length(title) between 1 and 200),
+  description     jsonb not null default '[]',           -- blocks, no real-time co-editing
+  status          task_status not null default 'todo',
+  priority        smallint not null default 0 check (priority between 0 and 3),
+  assignee_id     uuid,
+  due_at          timestamptz,
+  completed_at    timestamptz,
+  labels          text[] not null default '{}',
+  links           jsonb not null default '[]',
+  position        text not null default 'a0' collate "C",
+  version         int not null default 1,
+  created_by      uuid references users (id) on delete set null,
+  updated_by      uuid references users (id) on delete set null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  deleted_at      timestamptz,
+  unique (space_id, id),
+  check ((status = 'done') = (completed_at is not null)),
+  foreign key (space_id, area_id) references areas (space_id, id) on delete cascade,
+  foreign key (space_id, parent_task_id) references tasks (space_id, id) on delete cascade,
+  -- the assignee must be a member of the space; the field is nulled when the member leaves
+  foreign key (space_id, assignee_id) references space_members (space_id, user_id)
+    on delete set null (assignee_id)
+);
+create index tasks_area_idx     on tasks (space_id, area_id, status, position) where deleted_at is null;
+create index tasks_assignee_idx on tasks (assignee_id, status, due_at) where deleted_at is null;
+create index tasks_parent_idx   on tasks (parent_task_id, position) where parent_task_id is not null;
+create index tasks_links_idx    on tasks using gin (links jsonb_path_ops);
+create index tasks_labels_idx   on tasks using gin (labels);
+
+-- ---------------------------------------------------------------- events
+
+create table events (
+  id           uuid primary key default gen_random_uuid(),
+  space_id     uuid not null references areas (id) on delete cascade,
+  area_id      uuid not null,
+  title        text not null check (char_length(title) between 1 and 200),
+  description  jsonb not null default '[]',
+  start_at     timestamptz not null,
+  end_at       timestamptz not null,
+  all_day      boolean not null default false,
+  timezone     text not null default 'UTC',
+  location     text,
+  recurrence   text,                                     -- RRULE
+  reminders    int[] not null default '{}',              -- minutes before start
+  attendee_ids uuid[] not null default '{}',
+  labels       text[] not null default '{}',
+  links        jsonb not null default '[]',
+  position     text not null default 'a0' collate "C",
+  version      int not null default 1,
+  created_by   uuid references users (id) on delete set null,
+  updated_by   uuid references users (id) on delete set null,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  deleted_at   timestamptz,
+  unique (space_id, id),
+  check (end_at >= start_at),
+  foreign key (space_id, area_id) references areas (space_id, id) on delete cascade
+);
+create index events_range_idx  on events (space_id, start_at) where deleted_at is null;
+create index events_links_idx  on events using gin (links jsonb_path_ops);
+create index events_labels_idx on events using gin (labels);
+
+-- ---------------------------------------------------------------- revision log
+
+create table revisions (
+  id             bigint generated always as identity primary key,
+  space_id       uuid not null references areas (id) on delete cascade,
+  entity_type    entity_type not null,
+  entity_id      uuid not null,
+  version        int not null,
+  op             revision_op not null,
+  snapshot       jsonb not null,           -- all entity fields after the change, without ydoc and search
+  ydoc_snapshot  bytea,                    -- documents only
+  changed_fields text[] not null default '{}',
+  author_ids     uuid[] not null default '{}',
+  source         revision_source not null default 'user',
+  restored_from  int,                      -- set when a rollback re-applied this version number
+  created_at     timestamptz not null default now(),
+  unique (entity_id, version)
+);
+create index revisions_feed_idx on revisions (space_id, created_at desc);
+
+-- ================================================================ access helpers
+
+create function space_role_of(p_space uuid) returns space_role
+language sql stable security definer set search_path = public as $$
+  select role from space_members where space_id = p_space and user_id = app_user_id()
+$$;
+
+create function has_role(p_space uuid, p_min space_role) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(space_role_of(p_space) >= p_min, false)
+$$;
+
+create function shares_space_with(p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1
+    from space_members a join space_members b using (space_id)
+    where a.user_id = app_user_id() and b.user_id = p_user
+  )
+$$;
+
+create function user_is_guest(p_user uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select is_guest from users where id = p_user), false)
+$$;
+
+-- ================================================================ versioning triggers
+
+-- Keys counted as metadata: changing any of them creates a new version.
+create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
+language sql immutable as $$
+  with
+    o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
+                               'plain_text','has_unversioned_changes'] as j),
+    n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
+                               'plain_text','has_unversioned_changes'] as j)
+  select coalesce(array_agg(key order by key), '{}')
+  from n, jsonb_each(n.j)
+  where value is distinct from (select j from o) -> key
+$$;
+
+create function content_changed(p_old jsonb, p_new jsonb) returns boolean
+language sql immutable as $$
+  select (p_old -> 'content') is distinct from (p_new -> 'content')
+      or (p_old -> 'ydoc') is distinct from (p_new -> 'ydoc')
+      or (p_old -> 'plain_text') is distinct from (p_new -> 'plain_text')
+$$;
+
+create function is_checkpoint() returns boolean
+language sql stable as $$
+  select coalesce(current_setting('app.checkpoint', true), '') = 'on'
+$$;
+
+-- Common rules for all four tables: immutable fields.
+create function guard_immutable() returns trigger
+language plpgsql as $$
+begin
+  if new.id <> old.id then raise exception 'id is immutable'; end if;
+  if new.space_id <> old.space_id then
+    raise exception 'space_id is immutable: move between spaces is not supported' using errcode = '23514';
+  end if;
+  new.created_at := old.created_at;
+  new.created_by := old.created_by;
+  return new;
+end $$;
+
+-- Document: content-only edits (ydoc, content, plain_text) do not create a version,
+-- they only mark the document as having unversioned changes.
+create function document_content_guard() returns trigger
+language plpgsql as $$
+declare
+  v_old jsonb := to_jsonb(old);
+  v_new jsonb := to_jsonb(new);
+  v_meta boolean := cardinality(meta_changed_fields(v_old, v_new)) > 0;
+  v_content boolean := content_changed(v_old, v_new);
+begin
+  if v_content and not v_meta and not is_checkpoint() then
+    new.has_unversioned_changes := true;
+  elsif v_meta or is_checkpoint() then
+    new.has_unversioned_changes := false;
+  end if;
+  return new;
+end $$;
+
+create function bump_version() returns trigger
+language plpgsql as $$
+declare
+  v_old jsonb;
+  v_new jsonb;
+  v_bump boolean;
+begin
+  if tg_op = 'INSERT' then
+    new.version := 1;
+    new.created_at := now();
+    new.updated_at := now();
+    new.created_by := coalesce(new.created_by, app_user_id());
+    new.updated_by := new.created_by;
+    return new;
+  end if;
+
+  v_old := to_jsonb(old);
+  v_new := to_jsonb(new);
+  v_bump := cardinality(meta_changed_fields(v_old, v_new)) > 0
+         or (is_checkpoint()
+             and (content_changed(v_old, v_new)
+                  or coalesce((v_old ->> 'has_unversioned_changes')::boolean, false)));
+
+  if v_bump then
+    new.version := old.version + 1;
+    new.updated_at := now();
+    new.updated_by := coalesce(app_user_id(), old.updated_by);
+  else
+    new.version := old.version;
+    if content_changed(v_old, v_new) then
+      new.updated_at := now();
+    else
+      new.updated_at := old.updated_at;
+    end if;
+    new.updated_by := old.updated_by;
+  end if;
+  return new;
+end $$;
+
+create function write_revision() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_type entity_type := tg_argv[0]::entity_type;
+  v_old jsonb;
+  v_new jsonb := to_jsonb(new);
+  v_op revision_op;
+  v_changed text[] := '{}';
+  v_authors uuid[];
+  v_source revision_source;
+  v_restored int;
+begin
+  if tg_op = 'UPDATE' then
+    if new.version = old.version then return null; end if;
+    v_old := to_jsonb(old);
+    v_changed := meta_changed_fields(v_old, v_new);
+    if is_checkpoint()
+       and (content_changed(v_old, v_new)
+            or coalesce((v_old ->> 'has_unversioned_changes')::boolean, false)) then
+      v_changed := array_append(v_changed, 'content');
+    end if;
+  end if;
+
+  v_op := case
+    when tg_op = 'INSERT' then 'create'
+    when nullif(current_setting('app.revision_op', true), '') is not null
+      then current_setting('app.revision_op')::revision_op
+    when old.deleted_at is null and new.deleted_at is not null then 'delete'
+    when old.deleted_at is not null and new.deleted_at is null then 'restore'
+    else 'update'
+  end;
+
+  v_restored := nullif(current_setting('app.restored_from', true), '')::int;
+
+  v_authors := coalesce(
+    (select array_agg(trim(a)::uuid)
+     from unnest(string_to_array(nullif(current_setting('app.author_ids', true), ''), ',')) a),
+    array[new.updated_by]);
+  v_authors := array_remove(v_authors, null);
+
+  v_source := coalesce(
+    nullif(current_setting('app.revision_source', true), '')::revision_source,
+    case when is_checkpoint() then 'checkpoint'::revision_source else 'user'::revision_source end);
+
+  insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, ydoc_snapshot,
+                         changed_fields, author_ids, source, restored_from)
+  values (new.space_id, v_type, new.id, new.version, v_op,
+          v_new - 'search' - 'ydoc' - 'has_unversioned_changes',
+          case when v_new ->> 'ydoc' is not null then decode(substr(v_new ->> 'ydoc', 3), 'hex') end,
+          v_changed, v_authors, v_source, v_restored);
+  return null;
+end $$;
+
+-- Attach to the four tables. Triggers fire in alphabetical order of their names.
+create trigger t1_guard before update on areas     for each row execute function guard_immutable();
+create trigger t1_guard before update on documents for each row execute function guard_immutable();
+create trigger t1_guard before update on tasks     for each row execute function guard_immutable();
+create trigger t1_guard before update on events    for each row execute function guard_immutable();
+
+create trigger t2_content before update on documents for each row execute function document_content_guard();
+
+create trigger t3_bump before insert or update on areas     for each row execute function bump_version();
+create trigger t3_bump before insert or update on documents for each row execute function bump_version();
+create trigger t3_bump before insert or update on tasks     for each row execute function bump_version();
+create trigger t3_bump before insert or update on events    for each row execute function bump_version();
+
+create trigger t9_revision after insert or update on areas
+  for each row execute function write_revision('area');
+create trigger t9_revision after insert or update on documents
+  for each row execute function write_revision('document');
+create trigger t9_revision after insert or update on tasks
+  for each row execute function write_revision('task');
+create trigger t9_revision after insert or update on events
+  for each row execute function write_revision('event');
+
+-- ================================================================ area triggers
+
+-- space_id: equals id for a space, taken from the parent for a nested area.
+create function area_set_space() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.parent_id is null then
+    new.space_id := new.id;
+    if coalesce(new.created_by, app_user_id()) is null then
+      raise exception 'space needs an owner (created_by)';
+    end if;
+  else
+    select space_id into new.space_id from areas where id = new.parent_id;
+    if new.space_id is null then
+      raise exception 'parent area not found or not visible' using errcode = '23503';
+    end if;
+  end if;
+  return new;
+end $$;
+create trigger t0_space before insert on areas for each row execute function area_set_space();
+
+-- The creator of a space becomes its owner.
+create function area_add_owner() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into space_members (space_id, user_id, role)
+  values (new.id, new.created_by, 'owner');
+  return null;
+end $$;
+create trigger t8_owner after insert on areas
+  for each row when (new.parent_id is null) execute function area_add_owner();
+
+-- A personal space cannot be moved, archived, trashed or erased.
+create function area_protect_personal() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'DELETE' then
+    if old.is_personal and coalesce(current_setting('app.allow_personal_delete', true), '') <> 'on' then
+      raise exception 'personal space cannot be deleted' using errcode = '23514';
+    end if;
+    return old;
+  end if;
+  if new.is_personal <> old.is_personal then
+    raise exception 'is_personal is immutable' using errcode = '23514';
+  end if;
+  if old.is_personal and (new.deleted_at is not null or new.archived_at is not null) then
+    raise exception 'personal space cannot be archived or deleted' using errcode = '23514';
+  end if;
+  if new.parent_id is distinct from old.parent_id then
+    -- move inside a space: the parent must be in the same space (checked by the FK)
+    if old.parent_id is null or new.parent_id is null then
+      raise exception 'a space cannot become a nested area and vice versa' using errcode = '23514';
+    end if;
+  end if;
+  return new;
+end $$;
+create trigger t1_personal before update or delete on areas
+  for each row execute function area_protect_personal();
+
+-- Cycle protection for trees (parent_id, parent_task_id, parent_document_id).
+create function forbid_cycles() returns trigger
+language plpgsql as $$
+declare
+  v_col text := tg_argv[0];
+  v_parent uuid := (to_jsonb(new) ->> v_col)::uuid;
+  v_loop boolean;
+begin
+  if v_parent is null then return new; end if;
+  execute format(
+    'with recursive up as (
+       select id, %1$I as parent from %2$I.%3$I where id = $1
+       union all
+       select t.id, t.%1$I from %2$I.%3$I t join up on t.id = up.parent
+     )
+     select exists (select 1 from up where id = $2)', v_col, tg_table_schema, tg_table_name)
+  into v_loop using v_parent, new.id;
+  if v_loop then
+    raise exception 'cycle in % tree', tg_table_name using errcode = '23514';
+  end if;
+  return new;
+end $$;
+create trigger t4_cycles before update on areas
+  for each row when (new.parent_id is distinct from old.parent_id)
+  execute function forbid_cycles('parent_id');
+create trigger t4_cycles before update on tasks
+  for each row when (new.parent_task_id is distinct from old.parent_task_id)
+  execute function forbid_cycles('parent_task_id');
+create trigger t4_cycles before update on documents
+  for each row when (new.parent_document_id is distinct from old.parent_document_id)
+  execute function forbid_cycles('parent_document_id');
+
+-- ================================================================ member triggers
+
+-- A space must always keep at least one owner.
+create function check_space_has_owner() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from areas where id = old.space_id)
+     and not exists (select 1 from space_members where space_id = old.space_id and role = 'owner') then
+    raise exception 'space must keep at least one owner' using errcode = '23514';
+  end if;
+  return null;
+end $$;
+create constraint trigger t_owner_left after delete or update on space_members
+  deferrable initially deferred for each row execute function check_space_has_owner();
+
+-- Guests cannot join other users' spaces (otherwise deleting a guest would hit shared data).
+create function forbid_guest_members() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if user_is_guest(new.user_id)
+     and not exists (select 1 from areas where id = new.space_id and created_by = new.user_id) then
+    raise exception 'guests cannot join other users'' spaces' using errcode = '23514';
+  end if;
+  return new;
+end $$;
+create trigger t1_guest before insert on space_members
+  for each row execute function forbid_guest_members();
+
+-- Account deletion: every space the user solely owns is deleted with all its content and revisions.
+-- Spaces that have another owner stay; the membership is removed by the cascade.
+create function delete_user_spaces() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform set_config('app.allow_personal_delete', 'on', true);
+  delete from areas
+   where parent_id is null
+     and id in (select m.space_id from space_members m
+                 where m.user_id = old.id and m.role = 'owner'
+                   and not exists (select 1 from space_members o
+                                    where o.space_id = m.space_id and o.role = 'owner' and o.user_id <> old.id));
+  perform set_config('app.allow_personal_delete', '', true);
+  return old;
+end $$;
+create trigger t1_spaces before delete on users
+  for each row execute function delete_user_spaces();
+
+-- Personal space on sign-up.
+create function user_create_personal_space() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into areas (title, is_personal, created_by) values ('Personal', true, new.id);
+  return null;
+end $$;
+create trigger t9_personal after insert on users
+  for each row execute function user_create_personal_space();
+
+-- ================================================================ application functions
+
+-- Invite by token: the token is plain text for the invitee, only its sha256 is stored.
+create function create_invite(p_space uuid, p_role space_role, p_email citext, p_ttl interval)
+returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_token text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+begin
+  if not has_role(p_space, 'owner') then
+    raise exception 'only owner can invite' using errcode = '42501';
+  end if;
+  if user_is_guest(app_user_id()) then
+    raise exception 'guests cannot invite' using errcode = '42501';
+  end if;
+  insert into space_invites (space_id, email, role, token_hash, expires_at, created_by)
+  values (p_space, p_email, p_role, sha256(convert_to(v_token, 'UTF8')), now() + p_ttl, app_user_id());
+  return v_token;
+end $$;
+
+create function accept_invite(p_token text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_inv space_invites;
+  v_me users;
+begin
+  select * into v_me from users where id = app_user_id();
+  if v_me.id is null or v_me.is_guest then
+    raise exception 'guests cannot accept invites' using errcode = '42501';
+  end if;
+  select * into v_inv from space_invites
+   where token_hash = sha256(convert_to(p_token, 'UTF8'))
+     and accepted_at is null and expires_at > now()
+   for update;
+  if v_inv.id is null then
+    raise exception 'invite is invalid or expired' using errcode = '22023';
+  end if;
+  if v_inv.email is not null and v_inv.email <> v_me.email then
+    raise exception 'invite is for another email' using errcode = '42501';
+  end if;
+  insert into space_members (space_id, user_id, role, invited_by)
+  values (v_inv.space_id, v_me.id, v_inv.role, v_inv.created_by)
+  on conflict (space_id, user_id) do nothing;
+  update space_invites set accepted_at = now() where id = v_inv.id;
+  return v_inv.space_id;
+end $$;
+
+-- Which fields changed after version p_base: the server uses this for conflict checks
+-- (same field changed by two people -> 409, different fields -> the edit applies).
+create function changed_fields_since(p_entity uuid, p_base int) returns text[]
+language sql stable as $$
+  select coalesce(array_agg(distinct f), '{}')
+  from revisions r, unnest(r.changed_fields) f
+  where r.entity_id = p_entity and r.version > p_base
+$$;
+
+-- Document checkpoint: the sync server calls it when everyone has left,
+-- every N minutes of editing, and on the "Save version" button.
+create function create_document_checkpoint(p_doc uuid, p_authors uuid[], p_source revision_source default 'checkpoint')
+returns int
+language plpgsql as $$
+declare
+  v_version int;
+begin
+  perform set_config('app.checkpoint', 'on', true);
+  perform set_config('app.author_ids', array_to_string(p_authors, ','), true);
+  perform set_config('app.revision_source', p_source::text, true);
+  update documents set updated_at = updated_at where id = p_doc;
+  perform set_config('app.checkpoint', '', true);
+  perform set_config('app.author_ids', '', true);
+  perform set_config('app.revision_source', '', true);
+  select version into v_version from documents where id = p_doc;
+  return v_version;
+end $$;
+
+-- Restore: the snapshot of version p_version becomes a NEW version (op = restore); history is never erased.
+-- For documents the sync server must reload ydoc and broadcast it to clients.
+create function restore_revision(p_type entity_type, p_entity uuid, p_version int) returns int
+language plpgsql as $$
+declare
+  v_rev revisions;
+  v_new int;
+begin
+  select * into v_rev from revisions
+   where entity_type = p_type and entity_id = p_entity and version = p_version;
+  if v_rev.id is null then
+    raise exception 'revision not found' using errcode = 'P0002';
+  end if;
+
+  perform set_config('app.revision_op', 'restore', true);
+  perform set_config('app.restored_from', p_version::text, true);
+  perform set_config('app.checkpoint', 'on', true);
+
+  if p_type = 'area' then
+    update areas a set title = r.title, description = r.description, color = r.color, icon = r.icon,
+           labels = r.labels, links = r.links, position = r.position,
+           archived_at = r.archived_at, deleted_at = r.deleted_at
+      from jsonb_populate_record(null::areas, v_rev.snapshot) r
+     where a.id = p_entity;
+  elsif p_type = 'document' then
+    update documents d set title = r.title, labels = r.labels, links = r.links, position = r.position,
+           is_pinned = r.is_pinned, content = r.content, plain_text = r.plain_text,
+           ydoc = v_rev.ydoc_snapshot, deleted_at = r.deleted_at
+      from jsonb_populate_record(null::documents, v_rev.snapshot) r
+     where d.id = p_entity;
+  elsif p_type = 'task' then
+    update tasks t set title = r.title, description = r.description, status = r.status,
+           priority = r.priority, assignee_id = r.assignee_id, due_at = r.due_at,
+           completed_at = r.completed_at, labels = r.labels, links = r.links,
+           position = r.position, deleted_at = r.deleted_at
+      from jsonb_populate_record(null::tasks, v_rev.snapshot) r
+     where t.id = p_entity;
+  else
+    update events e set title = r.title, description = r.description, start_at = r.start_at,
+           end_at = r.end_at, all_day = r.all_day, timezone = r.timezone, location = r.location,
+           recurrence = r.recurrence, reminders = r.reminders, attendee_ids = r.attendee_ids,
+           labels = r.labels, links = r.links, position = r.position, deleted_at = r.deleted_at
+      from jsonb_populate_record(null::events, v_rev.snapshot) r
+     where e.id = p_entity;
+  end if;
+
+  perform set_config('app.revision_op', '', true);
+  perform set_config('app.restored_from', '', true);
+  perform set_config('app.checkpoint', '', true);
+
+  select max(version) into v_new from revisions where entity_type = p_type and entity_id = p_entity;
+  return v_new;
+end $$;
+
+-- Maintenance (daily cron, run as the database owner).
+
+-- Guests: expired guest users are deleted; the delete_user_spaces trigger removes their spaces.
+create function delete_expired_guests() returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  v_count int;
+begin
+  delete from users where is_guest and guest_expires_at < now();
+  get diagnostics v_count = row_count;
+  return v_count;
+end $$;
+
+-- Trash: records older than p_age are deleted permanently together with their versions.
+create function purge_deleted(p_age interval default interval '30 days') returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform set_config('app.allow_personal_delete', 'off', true);
+  delete from events    where deleted_at < now() - p_age;
+  delete from tasks     where deleted_at < now() - p_age;
+  delete from documents where deleted_at < now() - p_age;
+  delete from areas     where deleted_at < now() - p_age and not is_personal;
+  delete from revisions r where
+       (r.entity_type = 'event'    and not exists (select 1 from events    e where e.id = r.entity_id))
+    or (r.entity_type = 'task'     and not exists (select 1 from tasks     t where t.id = r.entity_id))
+    or (r.entity_type = 'document' and not exists (select 1 from documents d where d.id = r.entity_id))
+    or (r.entity_type = 'area'     and not exists (select 1 from areas     a where a.id = r.entity_id));
+end $$;
+
+-- ================================================================ Row Level Security
+
+alter table users         enable row level security;
+alter table areas         enable row level security;
+alter table space_members enable row level security;
+alter table space_invites enable row level security;
+alter table documents     enable row level security;
+alter table tasks         enable row level security;
+alter table events        enable row level security;
+alter table revisions     enable row level security;
+
+-- users: yourself and people you share a space with. Login and sign-up run as organizer_auth.
+create policy users_select on users for select to organizer_app
+  using (id = app_user_id() or shares_space_with(id));
+create policy users_update on users for update to organizer_app
+  using (id = app_user_id()) with check (id = app_user_id());
+create policy users_auth on users for all to organizer_auth using (true) with check (true);
+
+-- areas
+-- The second branch lets INSERT ... RETURNING see a space created in the current transaction:
+-- the owner membership is added by an AFTER trigger and is not yet visible to the statement.
+create policy areas_select on areas for select to organizer_app
+  using (has_role(space_id, 'viewer')
+         or (parent_id is null and created_by = app_user_id() and created_at = now()));
+create policy areas_insert on areas for insert to organizer_app
+  with check ((parent_id is null and created_by = app_user_id())
+              or (parent_id is not null and has_role(space_id, 'editor')));
+create policy areas_update on areas for update to organizer_app
+  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
+create policy areas_delete on areas for delete to organizer_app
+  using (has_role(space_id, 'owner'));
+
+-- space_members: visible to all members; owner can change; anyone can leave on their own
+create policy members_select on space_members for select to organizer_app
+  using (has_role(space_id, 'viewer'));
+create policy members_insert on space_members for insert to organizer_app
+  with check (has_role(space_id, 'owner'));
+create policy members_update on space_members for update to organizer_app
+  using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
+create policy members_delete on space_members for delete to organizer_app
+  using (has_role(space_id, 'owner') or user_id = app_user_id());
+
+create policy invites_all on space_invites for all to organizer_app
+  using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
+
+-- documents, tasks, events
+create policy documents_select on documents for select to organizer_app using (has_role(space_id, 'viewer'));
+create policy documents_insert on documents for insert to organizer_app with check (has_role(space_id, 'editor'));
+create policy documents_update on documents for update to organizer_app
+  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
+create policy documents_delete on documents for delete to organizer_app using (has_role(space_id, 'owner'));
+
+create policy tasks_select on tasks for select to organizer_app using (has_role(space_id, 'viewer'));
+create policy tasks_insert on tasks for insert to organizer_app with check (has_role(space_id, 'editor'));
+create policy tasks_update on tasks for update to organizer_app
+  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
+create policy tasks_delete on tasks for delete to organizer_app using (has_role(space_id, 'owner'));
+
+create policy events_select on events for select to organizer_app using (has_role(space_id, 'viewer'));
+create policy events_insert on events for insert to organizer_app with check (has_role(space_id, 'editor'));
+create policy events_update on events for update to organizer_app
+  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
+create policy events_delete on events for delete to organizer_app using (has_role(space_id, 'owner'));
+
+-- revisions: members can read; only triggers (security definer) can write
+create policy revisions_select on revisions for select to organizer_app
+  using (has_role(space_id, 'viewer'));
+
+-- ================================================================ role grants
+
+grant usage on schema public to organizer_app, organizer_auth;
+
+grant select, insert, update, delete on areas, documents, tasks, events to organizer_app;
+grant select, insert, update, delete on space_members, space_invites to organizer_app;
+grant select on revisions to organizer_app;
+
+-- the app role never sees the password hash
+grant select (id, email, display_name, avatar_url, is_guest, guest_expires_at, settings, created_at)
+  on users to organizer_app;
+grant update (display_name, avatar_url, settings) on users to organizer_app;
+
+grant select, insert, update, delete on users to organizer_auth;
+grant select on areas, space_members to organizer_auth;
+
+revoke execute on function delete_expired_guests(), purge_deleted(interval) from public;

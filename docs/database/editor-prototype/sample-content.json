@@ -1,0 +1,162 @@
+[
+  {
+    "id": "e1bf0cfa-7cd5-4b61-b914-8f6ba30788a7",
+    "type": "heading",
+    "props": {
+      "backgroundColor": "default",
+      "textColor": "default",
+      "textAlignment": "left",
+      "level": 1,
+      "isToggleable": false
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "Project notes (alice)",
+        "styles": {}
+      }
+    ],
+    "children": []
+  },
+  {
+    "id": "08eaabf7-be59-4039-ad7e-afee6bec40c3",
+    "type": "toggleListItem",
+    "props": {
+      "backgroundColor": "default",
+      "textColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "Toggle with children",
+        "styles": {}
+      }
+    ],
+    "children": [
+      {
+        "id": "1f5356c1-3f83-44c8-a4d2-7037e95556a1",
+        "type": "paragraph",
+        "props": {
+          "backgroundColor": "default",
+          "textColor": "default",
+          "textAlignment": "left"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "hidden child",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "1731c981-55c4-46db-84ed-0f18532b8dac",
+        "type": "bulletListItem",
+        "props": {
+          "backgroundColor": "default",
+          "textColor": "default",
+          "textAlignment": "left"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "nested bullet",
+            "styles": {}
+          }
+        ],
+        "children": []
+      }
+    ]
+  },
+  {
+    "id": "b1561727-8c9f-441c-afd6-d6680a251bfe",
+    "type": "heading",
+    "props": {
+      "backgroundColor": "default",
+      "textColor": "default",
+      "textAlignment": "left",
+      "level": 2,
+      "isToggleable": true
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "Toggle heading",
+        "styles": {}
+      }
+    ],
+    "children": [
+      {
+        "id": "f0a083b3-8f5f-4851-a2db-1b01d90b89f7",
+        "type": "numberedListItem",
+        "props": {
+          "backgroundColor": "default",
+          "textColor": "default",
+          "textAlignment": "left"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "first",
+            "styles": {}
+          }
+        ],
+        "children": []
+      }
+    ]
+  },
+  {
+    "id": "27d98ce2-2866-4cfc-b568-a7e7e62e9734",
+    "type": "checkListItem",
+    "props": {
+      "backgroundColor": "default",
+      "textColor": "default",
+      "textAlignment": "left",
+      "checked": true
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "done item",
+        "styles": {}
+      }
+    ],
+    "children": []
+  },
+  {
+    "id": "071cb5c8-cdfb-4cc5-85d5-75b3b664d1b4",
+    "type": "bulletListItem",
+    "props": {
+      "backgroundColor": "default",
+      "textColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "plain bullet",
+        "styles": {}
+      }
+    ],
+    "children": []
+  },
+  {
+    "id": "a0f52ee4-abaa-4b81-a1ff-456dc8638b23",
+    "type": "toggleListItem",
+    "props": {
+      "backgroundColor": "default",
+      "textColor": "default",
+      "textAlignment": "left"
+    },
+    "content": [
+      {
+        "type": "text",
+        "text": "Edited by bob",
+        "styles": {}
+      }
+    ],
+    "children": []
+  }
+]
