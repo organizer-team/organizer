@@ -5,6 +5,7 @@ A website for keeping notes (block documents) and task lists, with events and sh
 ## Where to look
 
 - `docs/database/README.md`: the data model and its key decisions; `schema.sql` is the source of truth for tables, triggers and Row Level Security policies.
+- `docs/database/decisions.md`: the decision log (ADR) behind the data model.
 - `docs/database/editor-prototype/`: the block editor and co-editing prototype (BlockNote, Yjs, Hocuspocus).
 - `CHANGELOG.md`: what changed, newest first.
 - `.claude/commands/team.md`: the `/team` workflow (manager, `developer` and `strict-reviewer` subagents).
@@ -34,7 +35,9 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 
 ## Commands
 
-- Database checks (PostgreSQL 16, as a superuser): `sh docs/database/run.sh`
+- Database checks: `sh docs/database/run.sh` (from the repository root; PostgreSQL 16, run as a superuser; exit status 0 means all checks pass).
 - Editor prototype: see `docs/database/editor-prototype/README.md`.
+- Client (not created yet): install `TBD`, test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
+- Server (not created yet): install `TBD`, test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
 
 Add the install, test (targeted and full), build and end-to-end commands of each part here when that part is created. The `/team` manager reads them from this section.
