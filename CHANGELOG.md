@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-07 · Architecture decisions
+
+Not committed yet.
+
+**Changes**
+
+- Added `docs/architecture/README.md`: the stack overview (TypeScript monorepo, Fastify API, Hocuspocus, React + Vite web, Expo mobile, shared Keycloak, Docker Compose on the Hetzner host), the layer table, a Mermaid diagram, the three key flows (sign-in and API call, task edit, document co-edit), the repository layout and the testing approach.
+- Added `docs/architecture/decisions.md`: ADR-006 to ADR-014 (the nine stack decisions, settled 2026-11-27) and ADR-015 (drop guest mode, confirmed), then the open guesses and the follow-up additive migrations (`users.keycloak_sub`, the `space_changes` notify trigger, removing guest mode).
+- `docs/database/decisions.md`: one pointer line to the new log. Old ADRs are unchanged.
+- `CLAUDE.md` "Where to look": added `docs/architecture/`.
+
+**Verified**
+
+- Docs only, so no test suite applies (the client and server commands are still `TBD`). All relative links resolve. Every function and role the docs name exists in `schema.sql`.
+- Strict review: APPROVED. Three of its minor points are applied: a guess marker, the migration wording, and the full guest-removal list. A note that first sign-in inserts as `organizer_auth` is also added.
+
+**Open**
+
+- Who sends `NOTIFY doc_restored` (the API in the restore transaction, or a trigger) is not decided.
+- The schema migrations listed in ADR-015 and in the follow-up list are not written yet.
+- The guesses to verify before building are listed in `docs/architecture/decisions.md`.
+
 ## 2026-11-26 · CLAUDE.md: test commands
 
 Not committed yet.

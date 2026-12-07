@@ -4,6 +4,8 @@ Decisions behind the database design in [`schema.sql`](schema.sql). Each entry f
 were accepted on 2026-11-26. Items marked "guess" are assumptions that still need confirmation; they are
 collected in "Open items" at the end.
 
+Stack and application architecture decisions continue in [`../architecture/decisions.md`](../architecture/decisions.md) (ADR-006 onwards).
+
 ## ADR-001: PostgreSQL instead of MongoDB
 
 - Status: Accepted

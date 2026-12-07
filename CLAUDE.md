@@ -7,6 +7,7 @@ A website for keeping notes (block documents) and task lists, with events and sh
 - `docs/database/README.md`: the data model and its key decisions; `schema.sql` is the source of truth for tables, triggers and Row Level Security policies.
 - `docs/database/decisions.md`: the decision log (ADR) behind the data model.
 - `docs/database/editor-prototype/`: the block editor and co-editing prototype (BlockNote, Yjs, Hocuspocus).
+- `docs/architecture/`: stack and architecture (README) and decisions ADR-006 onwards.
 - `CHANGELOG.md`: what changed, newest first.
 - `.claude/commands/team.md`: the `/team` workflow (manager, `developer` and `strict-reviewer` subagents).
 
