@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-07 · Architecture docs: README, conventions, open questions
+
+Not committed yet.
+
+**Changes**
+
+- Added root `README.md`: project intro, a note that no application code exists yet, the stack summary, the planned monorepo layout (source of truth: `docs/architecture/README.md`) and links to the docs.
+- `docs/architecture/README.md`: new "Open questions" (organizer subdomain and the Keycloak client `organizer` redirect URIs, both TBD) and "Next steps" (prototypes: BlockNote in an Expo WebView, Yjs state to blocks in Node; then new migration files for `users.keycloak_sub`, the `space_changes` NOTIFY trigger and guest-mode removal).
+- `CLAUDE.md`: `README.md` in "Where to look"; new "Conventions" section (TypeScript, Kysely with generated types and no ORM, hand-written SQL migrations, transactions as `organizer_app` with `app.user_id` and the `organizer_auth` exception, disk limit pointing to the existing prune ban).
+- `docs/database/decisions.md`: dated pointer notes on ADR-002 (guest mode dropped by ADR-015) and ADR-005 (live updates superseded by ADR-011, SSE). Old ADR text unchanged.
+
+**Verified**
+
+- Docs only, so no test suite applies (the client and server commands are still `TBD`). Relative link check: 16 of 16 resolve, exit 0.
+- Strict review: round 1 REJECTED (a duplicated prune rule, plus minor points), round 2 APPROVED; two of its round-2 minor points applied (note made its own paragraph, disk figure dated).
+
+**Open**
+
+- Subdomain and Keycloak redirect URIs are TBD.
+- The database "Open items" line "Guests can neither invite nor be invited" has no pointer to ADR-015 yet.
+
 ## 2026-12-07 · Architecture decisions
 
 Not committed yet.

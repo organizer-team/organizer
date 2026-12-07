@@ -60,6 +60,9 @@ Enforcement:
 - Each user gets a personal space on sign-up that cannot be moved, archived or deleted.
 - Guests cannot invite or be invited into other people's spaces (guess), so deleting an expired guest never
   touches shared data.
+
+  Note (2026-12-07): guest mode is dropped by ADR-015 in [`../architecture/decisions.md`](../architecture/decisions.md);
+  removal is a future additive migration.
 - The app role has no access to `users.password_hash`; sign-in and sign-up use a separate `organizer_auth`
   role.
 
@@ -161,6 +164,9 @@ Decision: the client sends `PATCH { baseVersion, changes }`. The server runs
 `changed_fields_since(id, base)` and answers 409 only when the same fields were changed; otherwise it
 re-applies the edit on the new version. Other members receive the change over the same WebSocket after
 commit, using PostgreSQL `LISTEN/NOTIFY` (guess).
+
+Note (2026-12-07): the live-update transport is superseded by ADR-011 in
+[`../architecture/decisions.md`](../architecture/decisions.md): NOTIFY → API → Server-Sent Events, not WebSocket.
 
 Consequences:
 

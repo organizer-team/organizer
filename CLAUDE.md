@@ -4,6 +4,7 @@ A website for keeping notes (block documents) and task lists, with events and sh
 
 ## Where to look
 
+- `README.md`: project overview, planned stack and repository layout.
 - `docs/database/README.md`: the data model and its key decisions; `schema.sql` is the source of truth for tables, triggers and Row Level Security policies.
 - `docs/database/decisions.md`: the decision log (ADR) behind the data model.
 - `docs/database/editor-prototype/`: the block editor and co-editing prototype (BlockNote, Yjs, Hocuspocus).
@@ -33,6 +34,14 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Every change to every entity leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events and areas are edited with a `baseVersion` and a field-level conflict check, not co-edited.
 - Schema changes are additive migrations; an applied migration is never edited.
+
+## Conventions
+
+- TypeScript in every app and package.
+- Database access through Kysely with types generated from the database (kysely-codegen); no ORM.
+- Schema and migrations are hand-written plain SQL (additivity: see Domain rules).
+- Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only the first-sign-in user insert runs as `organizer_auth` (ADR-009).
+- The host disk is 37 GB (43% used on 2026-11-27) and is the tight limit; keep images and backups small. The prune ban is in "Git, shell, Docker".
 
 ## Commands
 

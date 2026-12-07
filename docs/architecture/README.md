@@ -118,6 +118,20 @@ deploy/         docker-compose, Caddy snippet, backup configuration
 - Component tests for the Expo app (Jest with React Native Testing Library, guess).
 - The commands go into the Commands section of `CLAUDE.md` when each app is created.
 
+## Open questions
+
+- The subdomain for organizer: TBD.
+- The redirect URIs of the Keycloak client `organizer`, for the web client and the Expo app: TBD.
+- The guesses still to verify are listed under "Open items" in [`decisions.md`](decisions.md#open-items-guesses-to-verify-before-building).
+
+## Next steps
+
+1. Prototypes: BlockNote with the Hocuspocus provider inside an Expo WebView; converting Yjs state to blocks in
+   Node with `@blocknote/server-util`.
+2. Then additive migrations, as new migration files (migration 0001 is not edited): `users.keycloak_sub` and a
+   nullable `password_hash` (ADR-009), the `space_changes` NOTIFY trigger (ADR-011), and the removal of guest
+   mode (ADR-015).
+
 ## Decisions
 
 The decision log is in [`decisions.md`](decisions.md), including the open guesses to verify before building.
