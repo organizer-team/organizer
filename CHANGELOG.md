@@ -2,7 +2,7 @@
 
 ## 2026-12-07 · Architecture docs: README, conventions, open questions
 
-Not committed yet.
+Commit: 5ab3c14 (docs/architecture-stack).
 
 **Changes**
 
