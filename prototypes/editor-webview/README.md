@@ -1,0 +1,242 @@
+# editor-webview prototype (Prototype B)
+
+One block editor (BlockNote + Yjs + Hocuspocus provider) built as a single static HTML file. The website opens it
+directly; the Expo app ships the same file as a local asset and shows it in `react-native-webview`. A small typed
+bridge protocol connects the native screen and the page. Everything else in the app stays native.
+
+```
+shared/   fragment name constant + bridge protocol types and runtime validators (TS source, no build)
+editor/   Vite + React + TS, builds editor/dist/index.html (one file, JS and CSS inlined); Playwright tests
+server/   in-memory Hocuspocus server with fake-token auth (editor:<name> / viewer:<name>)
+mobile/   Expo app: one screen, native controls on top, the bundled editor in a WebView
+```
+
+`prototypes/editor-webview` is its own pnpm workspace root (`pnpm-workspace.yaml` lists the four packages, `allowBuilds`
+for esbuild); it does not join any parent workspace.
+
+## Run
+
+From the repository root (pnpm is not installed globally):
+
+```sh
+P="npx -y pnpm@12.26.0 --dir prototypes/editor-webview"
+$P install
+$P build        # editor/dist/index.html, then copies it to mobile/assets/editor.html (prepare-bundle)
+$P test         # runs build first, then Playwright against the BUILT file; starts its own static server and Hocuspocus
+$P typecheck    # all four packages
+$P size         # raw and gzip size of the bundle
+$P server       # Hocuspocus on ws://0.0.0.0:1234 (HOST, PORT env vars); prints the LAN URLs
+$P start        # expo start (Metro); needs a built bundle
+$P export       # prepare-bundle + expo export --platform android --platform ios -> mobile/dist (run with CI=1)
+```
+
+The editor also runs standalone in a desktop browser: open `editor/dist/index.html` (from disk or any static server)
+with `?doc=demo&token=editor:alice&server=ws://localhost:1234` (optional `theme=dark`, `readOnly=1`, `user=<name>`).
+Without `doc` it waits for an `init` message, as in the app.
+
+### Phone or emulator
+
+1. `$P server`. It binds to `0.0.0.0` so phones on the same Wi-Fi can connect; note the printed LAN URL
+   (open the port in the firewall if needed).
+2. `$P build`, then `$P start` and open the app:
+   - Expo Go is enough. `react-native-webview`, `expo-asset` and `expo-file-system` are all marked
+     "Included in Expo Go" on docs.expo.dev (checked 2026-12-08), and their versions here are the ones in
+     `expo/bundledNativeModules.json` of SDK 58. No custom native code is needed, so no dev build.
+   - iOS simulator: press `i` (needs Xcode, macOS). Android emulator: press `a` (needs Android SDK). Neither was
+     available here; only the JS export was verified.
+   - A development build (`npx expo run:ios|android` or EAS) becomes necessary only for things Expo Go cannot do,
+     e.g. Android `usesCleartextTraffic` for plain `ws://` in a release build, or a custom app scheme.
+3. In the app set the server URL: defaults are `ws://10.0.2.2:1234` (Android emulator) and `ws://localhost:1234`
+   (iOS simulator); on a physical phone use the LAN URL, or start Metro with `EXPO_PUBLIC_COLLAB_URL=ws://<lan-ip>:1234`.
+4. Open the same `doc` in a desktop browser (see above) to co-edit. Then follow `MANUAL-CHECKLIST.md`.
+
+## Versions (exact, installed 2026-12-08)
+
+| Package | Version |
+|---|---|
+| @blocknote/core, @blocknote/react, @blocknote/mantine | 0.57.1 |
+| @mantine/core, @mantine/hooks | 9.9.0 |
+| yjs | 13.6.33 |
+| y-prosemirror (peer of @blocknote/core, not auto-installed) | 1.3.7 |
+| y-protocols | 1.0.7 |
+| @hocuspocus/server, @hocuspocus/provider | 4.10.0 |
+| react, react-dom (editor) | 19.3.1 |
+| vite / @vitejs/plugin-react / vite-plugin-singlefile | 8.4.2 / 6.3.1 / 2.3.4 |
+| @playwright/test (uses Chromium build 1243 already in ~/.cache/ms-playwright) | 1.63.0 |
+| Expo SDK (expo) | 58.1.1 |
+| react-native / react (mobile, as in SDK 58) | 0.88.1 / 19.3.0 |
+| react-native-webview | 14.0.1 |
+| expo-asset / expo-file-system / expo-status-bar | 58.0.21 / 58.0.16 / 58.0.5 |
+| react-native-safe-area-context | 5.11.1 |
+| typescript (as in the Expo SDK 58 template) | 6.0.3 |
+| tsx / @types/node / @types/react / @types/react-dom | 4.23.15 / 26.6.11 / 19.3.3 / 19.3.0 |
+| pnpm / Node | 12.26.0 / v24.21.0 |
+
+## Bridge protocol (`shared/src/protocol.ts`, version 1)
+
+Every message is JSON `{ "v": 1, "type": ..., ... }`. Both sides validate what they receive
+(`parseNativeToEditor`, `parseEditorToNative`); wrong version, bad JSON, unknown type or wrong field types are
+rejected. The editor answers a rejected message with `error` / `invalid-message`.
+
+| Direction | type | fields | meaning |
+|---|---|---|---|
+| native → editor | `init` | `token`, `docId`, `serverUrl` (ws/wss), `theme` (`light`/`dark`), `readOnly`, `userName?` | open the document; a new `init` replaces the session |
+| native → editor | `setTheme` | `theme` | switch theme without reconnecting |
+| native → editor | `setReadOnly` | `readOnly` | local editable flag (the server enforces viewers anyway) |
+| editor → native | `ready` | | page loaded, receiver installed; native sends `init` now |
+| editor → native | `height` | `height` (px) | content height, sent on every change (ResizeObserver) |
+| editor → native | `focus` | `focused` | editor got / lost focus |
+| editor → native | `connection` | `status`: `connecting` / `connected` / `disconnected` | provider status; deduplicated |
+| editor → native | `error` | `code`: `invalid-message` / `auth-failed` / `not-initialized` / `internal`, `message` | |
+
+Transport: the page posts with `window.ReactNativeWebView.postMessage(string)`. The app calls
+`webView.injectJavaScript("window.__editorBridge.receive(<json string>)")`; the page also accepts the
+`message` event (window and document) that `webView.postMessage` fires. In a plain browser (no
+`ReactNativeWebView`) outgoing messages go to `window.__editorOutbox` and an `editor-bridge` DOM event, and
+`window.__editorBridge.receive` is the entry point. The `message` event is accepted only when dispatched inside the
+page (`source` null or the page's own window); messages posted by other windows are ignored ("bridge: messages
+posted by another window (cross-origin iframe) are ignored"). The Yjs fragment name `"blocknote"` is the constant
+`FRAGMENT` in `shared/src/fragment.ts`, used by the editor and the tests; "server document holds the text in
+FRAGMENT" reads the server's Y.Doc through it.
+
+## Answers
+
+Test names below are in `editor/tests/*.spec.ts`. There are three projects (desktop Chromium, iPhone 15 profile on
+Chromium, Pixel 7), all on Chromium 1243. Every test runs in all three except: the `file://` offline test (desktop
+only) and the CPU x4 metrics (mobile projects only). WebKit was not installed (disk), so iOS rendering is not
+covered by any automatic test.
+
+### 1. One static bundle, loaded offline in the WebView
+
+**Verified automatically (browser) / needs manual check (devices).**
+
+- `vite-plugin-singlefile` works: `editor/dist/index.html` is one file with all JS and CSS inlined, no other files.
+  It runs from a static HTTP server (all tests) and from `file://` with every http(s) request aborted
+  ("offline proxy: bundle opened from file:// makes no HTTP requests, only the websocket": zero non-file requests,
+  only the `ws://` socket).
+- `npx expo export --platform android --platform ios` works without native SDKs and puts the bundle in as an asset:
+  `mobile/dist/metadata.json` lists `assets/f8f8c7d12a5f7868b3c86a109335018e` (ext `html`) for both platforms;
+  that file is 4,813,066 bytes and its md5 equals that of `mobile/assets/editor.html` (Metro names assets by md5).
+  The hash changes with each editor build.
+- Loading method used in the app (`mobile/App.tsx`, `useEditorHtml`): `Asset.loadAsync(require("./assets/editor.html"))`
+  (Metro `assetExts` gets `html`, `mobile/metro.config.js`) → `new File(asset.localUri).text()` (expo-file-system)
+  → `<WebView source={{ html }} originWhitelist={["*"]} />`. Same code on iOS and Android, no file-access flags, no
+  local web server, no network in a release build (the asset is embedded). Chosen because the official guide
+  (react-native-webview `docs/Guide.md`, "Loading local HTML files") says loading a required `.html` file as
+  `source={require(...)}`/`uri` "is currently not working" and recommends bundling everything into one file; a
+  `source.html` needs `originWhitelist={["*"]}` (same guide, "Basic inline HTML").
+- Alternatives and caveats (from the type docs in `react-native-webview/lib/WebViewTypes.d.ts`, not tried on devices):
+  - `source={{ uri: asset.localUri }}` (`file://`): iOS needs `allowingReadAccessToURL` (else only that one file
+    is readable; fine for a single file); Android needs `allowFileAccess` (and `allowFileAccessFromFileURLs` only if
+    the page loaded other files). In Expo Go during development `localUri` may first be an http URL to Metro; after
+    `downloadAsync` it is a cache `file://` path.
+  - `source={{ html, baseUrl }}`: a `https://` base URL would make `ws://` mixed content (blocked); an `http://`
+    base would give the page a real origin. Left unset here.
+  - With an HTML string the page has an opaque origin, so `localStorage` can throw; BlockNote keeps the open state
+    of toggles there. `editor/src/storage.ts` replaces it with an in-memory store when it throws (needs manual check
+    on devices: toggles open/close in the app).
+  - The string is ~4.8 MB and crosses the RN bridge once per open; time it on a device (manual).
+
+### 2. Bridge
+
+**Verified automatically (browser playing the native side); needs manual check in the real WebView.**
+
+"bridge: ready -> init -> connected, height, focus, theme, invalid message errors, connection lost" mocks
+`window.ReactNativeWebView.postMessage` before load, validates every captured message with `parseEditorToNative`,
+and checks: first message is `ready`; four invalid inputs (bad JSON, `v: 2`, incomplete `init`, unknown type) each
+give `error`/`invalid-message` and nothing else; `init` gives `connection: connected`; `height` grows after adding
+blocks; `focus: true` after tapping the editor; `setTheme` switches BlockNote to dark; `setReadOnly` makes the
+editor non-editable; stopping the Hocuspocus server gives `connection: disconnected`.
+"bridge: a rejected token is reported as auth-failed" covers `error`/`auth-failed`. The app side
+(`mobile/App.tsx`) uses the same types and validator and type-checks (`tsc`, exit 0).
+
+Finding: `Server.destroy()` sends a document-level CLOSE message, but the socket may stay open; the provider's
+`onStatus` would only change after `messageReconnectTimeout` (30 s). The editor therefore also maps the provider's
+`onClose`/`onDisconnect` to `disconnected`. A real network loss (airplane mode) is on the manual checklist.
+
+### 3. Co-editing
+
+**Verified automatically (two browser contexts); app ↔ desktop needs manual check.**
+"two contexts co-edit through Hocuspocus in both directions, including a toggle": two independent browser
+contexts with separate providers; text A → B; B creates a toggle with a child through the slash menu → A sees it,
+opens it by tap (mobile projects) and edits the child → B sees the edit; both `editor.document` JSON converge.
+The open/closed state of a toggle is per client (not in the Y.Doc), as found in Prototype A.
+
+### 4. Mobile ergonomics
+
+**Mostly needs manual check.** Verified automatically in mobile emulation (Chromium, touch events): slash menu by
+typing `/toggle`, toggle open/close by `locator.tap()`, "add block" button by tap, and focusing the editor by
+tap (the caret position after a tap is not asserted: the tests press End after every tap) ("toggle block: created via slash menu, opened and closed by tap/click"). Not verifiable here: the real on-screen
+keyboard, native selection handles, the formatting toolbar on a touch selection, the side menu (BlockNote shows
+it on hover; touch has no hover), scrolling with the keyboard open, iOS WebKit.
+
+Applied in code (effect needs manual check):
+- Page: viewport `width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover,
+  interactive-widget=resizes-content`; safe-area padding with `env(safe-area-inset-*)`; `touch-action: manipulation`;
+  no tap highlight; larger toggle arrow tap target on `pointer: coarse`; on `visualViewport` resize (keyboard) the
+  caret is scrolled into view.
+- WebView: `keyboardDisplayRequiresUserAction={false}` (iOS: programmatic focus may show the keyboard),
+  `hideKeyboardAccessoryView` (iOS), `automaticallyAdjustContentInsets={false}` and
+  `contentInsetAdjustmentBehavior="never"` (page handles insets), `setSupportMultipleWindows={false}` (Android),
+  reload on `onContentProcessDidTerminate` (iOS), `KeyboardAvoidingView` with `padding` on iOS; Android uses
+  `softwareKeyboardLayoutMode: "resize"` (app.json).
+- Not done: a custom mobile formatting toolbar above the keyboard. Decide after the manual check.
+
+### 5. Read-only (viewer)
+
+**Verified automatically.** "viewer: cannot edit (UI and server), receives updates live": viewer token
+`viewer:victor` → server sets `connectionConfig.readOnly = true`; `.bn-editor` has `contenteditable="false"`;
+tapping and typing changes nothing; a forged programmatic insert in the viewer (with `isEditable` forced on) is
+held locally but, after a later marker typed by the editor has reached the viewer, the editor still lacks it, and a
+fresh third client loading the document lacks it too (server drops it); edits by the editor arrive live.
+
+### 6. Size and load time
+
+**Size and browser load: verified automatically. Device load: needs manual check.**
+
+- Bundle (`$P size`): `dist/index.html` raw 4,813,066 B (4.6 MiB), gzip -9 1,493,635 B (1.4 MiB).
+  Breakdown of an earlier build: JS ~3.9 MB minified (largest source: `@blocknote/core` incl. all locales and emoji
+  data, then react-dom, Mantine, Tiptap, Yjs, ProseMirror). The Inter font is not imported (it added ~0.47 MB as
+  base64); BlockNote's font stack falls back to system fonts. gzip matters only for the website; the app reads it
+  from disk.
+- Cold load, Playwright `tests/metrics.spec.ts` ("metrics: cold load, CPU slowdown x1/x4"), fresh context each run,
+  median of 3, from navigation to `.bn-editor` visible and to `connected` (local server, tests running in parallel
+  on 3 workers, so numbers are upper-ish bounds):
+
+  | Project | CPU | DOMContentLoaded | editor visible | connected |
+  |---|---|---|---|---|
+  | desktop-chromium | x1 | 458 ms | 621 ms | 646 ms |
+  | iphone-15-chromium | x1 | 456 ms | 612 ms | 638 ms |
+  | pixel-7 | x1 | 434 ms | 608 ms | 634 ms |
+  | iphone-15-chromium | x4 | 1917 ms | 2448 ms | 2512 ms |
+  | pixel-7 | x4 | 1820 ms | 2275 ms | 2335 ms |
+
+  x4 is Chrome's CPU throttling, a rough proxy for a mid-range phone. On a device add the time to read the asset
+  and pass the 4.8 MB string to the WebView (manual).
+
+## Known issues and workarounds
+
+- `react-native-webview` 14.0.1 types: `class WebView<P = undefined>` has props `WebViewProps & P`, which is `never`
+  for `P = undefined`; every prop fails to type-check. Workaround in `App.tsx`: `<WebView<{}> ...>` and
+  `useRef<WebView<{}>>`.
+- `y-prosemirror` is a peer dependency of `@blocknote/core` 0.57.1 and pnpm did not install it: the build failed
+  with "Missing export" until it was added to `editor/package.json`.
+- `HocuspocusProvider.awareness` is typed `Awareness | null`, BlockNote expects `Awareness | undefined`: cast in
+  `CollabEditor.tsx`.
+- pnpm added `minimumReleaseAgeExclude: vite@8.4.2` to `pnpm-workspace.yaml` (vite 8.4.2 is newer than its minimum
+  release age).
+- Server shutdown → see answer 2 (`onClose` mapped to `disconnected`).
+
+## Open risks
+
+- No real device or simulator was used: WebKit/iOS behaviour, keyboard, selection handles, the formatting toolbar
+  and the side menu on touch, scrolling, and load time on a phone are unverified (MANUAL-CHECKLIST.md).
+- 4.8 MB bundle: parse time on low-end Android; the HTML string crossing the bridge. Options: drop unused BlockNote
+  locales/emoji picker, or ship multi-file assets loaded through `file://` with `allowingReadAccessToURL` /
+  `allowFileAccess` (more platform flags).
+- Plain `ws://` from the WebView: iOS ATS allows local networking (`NSAllowsLocalNetworking` in app.json); Android
+  release builds block cleartext unless configured (dev build). Production must use `wss://`.
+- `localStorage` in the HTML-string WebView: if the in-memory fallback is used, toggle open state is lost on reload.
+- Token handoff by `injectJavaScript`: the token sits in page memory; token refresh is not designed yet
+  (the provider has a method to send a fresh token on the open socket).
+- Toggle open state is per client and not stored in the document.

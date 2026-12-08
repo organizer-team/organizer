@@ -1,0 +1,9 @@
+packages:
+  - shared
+  - editor
+  - server
+  - mobile
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - vite@8.4.2

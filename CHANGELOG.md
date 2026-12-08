@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-12-08 · Prototype B: BlockNote editor in an Expo WebView
+
+Not committed yet.
+
+**Changes**
+
+- Added `prototypes/editor-webview/`, a standalone pnpm workspace with four packages:
+  - `shared/`: the `FRAGMENT = "blocknote"` constant and the bridge protocol v1 (typed messages with runtime validators);
+  - `editor/`: Vite + React, building a single inlined `index.html` with vite-plugin-singlefile, plus the Playwright tests;
+  - `server/`: in-memory Hocuspocus; tokens `editor:<name>` and `viewer:<name>` (viewer → `readOnly`);
+  - `mobile/`: Expo SDK 58 app that loads the bundled HTML through expo-asset and passes it to `react-native-webview` as `source={{ html }}`.
+- Also added `README.md` (answers to the six questions, each marked "verified automatically" or "needs manual check") and `MANUAL-CHECKLIST.md` (13 numbered device steps).
+- Versions: BlockNote 0.57.1, yjs 13.6.33, Hocuspocus 4.10.0, react-native-webview 14.0.1, expo-asset 58.0.21, react-native 0.88.1, vite 8.4.2, @playwright/test 1.63.0.
+- Findings:
+  - Bundle: 4.8 MB raw, about 1.5 MB gzip.
+  - Cold load in Chromium emulation: about 0.6 s; about 2.4 s with the CPU slowed 4×.
+  - Workarounds:
+    - in-memory `localStorage` fallback;
+    - provider close reported as disconnected;
+    - WebView keyboard and inset props, viewport meta and safe-area padding;
+    - generic `WebView<{}>` for typing.
+- After review: the bridge accepts messages only from its own window; the viewer test proves the server drops a forged write; the app re-sends `init` after a WebView reload; doc and server fields apply on submit; a test checks the server document under `FRAGMENT`; `test` builds first.
+
+**Verified**
+
+- From a clean install, each run as `npx -y pnpm@12.26.0 --dir prototypes/editor-webview <command>`:
+  - `install`, `build` and `typecheck`: exit 0.
+  - `test`: exit 0, "30 passed (29.6s)", "3 skipped" (tests limited to some projects).
+  - `CI=1 … export`: exit 0, "Assets (1): assets/editor.html (4.8MB)".
+  - Wall time 52 s.
+- Strict review: APPROVED on round 1, no blockers. Seven of its nine minor points were fixed and re-tested; the fixes were not re-reviewed.
+
+**Open**
+
+- Nothing was run on a device, simulator or WebKit: offline loading on iOS and Android, keyboard, selection, menus, scrolling, dark theme, reconnect and both app fixes need `MANUAL-CHECKLIST.md`.
+- Whether Expo Go is enough is not confirmed: expo-file-system was not checked against Expo Go's module list.
+- The in-memory storage fallback has no automated test; the `not-initialized` error code is never sent.
+- Load times and the export hash in the README are from the first run.
+
 ## 2026-12-08 · Prototype A: Yjs ↔ BlockNote blocks on the server
 
 Not committed yet.

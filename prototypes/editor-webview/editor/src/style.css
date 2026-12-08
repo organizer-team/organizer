@@ -1,0 +1,39 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  -webkit-text-size-adjust: 100%;
+}
+html[data-theme="dark"],
+html[data-theme="dark"] body {
+  background: #1f1f1f;
+}
+.ew-root {
+  /* Keep content clear of the notch / home indicator when viewport-fit=cover. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  min-height: 100px;
+}
+.ew-editor {
+  padding: 12px 0 48px;
+}
+/* Touch: no grey tap flash, no double-tap zoom delay. Bigger tap target for the toggle arrow. */
+.ew-editor * {
+  -webkit-tap-highlight-color: transparent;
+}
+.ew-editor .bn-editor {
+  touch-action: manipulation;
+}
+@media (pointer: coarse) {
+  .ew-editor .bn-editor {
+    padding-inline: 16px;
+  }
+  .ew-editor .bn-toggle-button {
+    min-width: 32px;
+    min-height: 32px;
+  }
+}
+.ew-waiting {
+  font-family: system-ui, sans-serif;
+  color: #888;
+  padding: 16px;
+}

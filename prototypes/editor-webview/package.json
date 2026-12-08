@@ -1,0 +1,14 @@
+{
+  "name": "organizer-editor-webview-prototype",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "build": "pnpm --filter @ew/editor build && pnpm --filter @ew/mobile prepare-bundle",
+    "test": "pnpm build && pnpm --filter @ew/editor test",
+    "server": "pnpm --filter @ew/server server",
+    "start": "pnpm --filter @ew/mobile start",
+    "typecheck": "pnpm -r typecheck",
+    "size": "pnpm --filter @ew/editor size",
+    "export": "pnpm --filter @ew/mobile export"
+  }
+}
