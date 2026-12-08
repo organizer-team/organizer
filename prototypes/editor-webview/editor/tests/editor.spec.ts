@@ -16,6 +16,103 @@ test("editor loads from the built bundle and connects", async ({ page }, info) =
   await expect(page.locator(".bn-editor")).toHaveAttribute("contenteditable", "true");
 });
 
+test("engine and device: the project runs on the browser and touch settings it claims", async ({ page, browserName }, info) => {
+  const expected = info.project.name.startsWith("webkit-") ? "webkit" : "chromium";
+  expect(browserName).toBe(expected);
+  expect(page.context().browser()!.browserType().name()).toBe(expected);
+  if (info.project.name === "webkit-iphone") {
+    expect(info.project.use.hasTouch).toBe(true);
+    expect(info.project.use.isMobile).toBe(true);
+  }
+  await openEditor(page, { doc: uniqueDoc(info, "engine"), token: "editor:alice" });
+  const env = await page.evaluate(() => ({
+    touchEvents: "ontouchstart" in window,
+    maxTouchPoints: navigator.maxTouchPoints,
+    coarse: matchMedia("(pointer: coarse)").matches,
+    ua: navigator.userAgent,
+    gestureEvent: "GestureEvent" in window,
+  }));
+  const touch = Boolean(info.project.use.hasTouch);
+  expect(env.coarse).toBe(touch);
+  // Each engine emulates touch differently: WebKit exposes touch events (ontouchstart) but keeps
+  // maxTouchPoints at 0 (see the fixme test below); Chromium sets maxTouchPoints but not ontouchstart.
+  if (browserName === "webkit") expect(env.touchEvents).toBe(touch);
+  else expect(env.maxTouchPoints > 0).toBe(touch);
+  if (!touch) {
+    expect(env.touchEvents).toBe(false);
+    expect(env.maxTouchPoints).toBe(0);
+  }
+  // GestureEvent exists only in WebKit: an in-page engine check (the device profiles spoof the user agent).
+  expect(env.gestureEvent).toBe(browserName === "webkit");
+  info.annotations.push({ type: "engine", description: `${browserName} ${page.context().browser()!.version()}: ${env.ua}` });
+});
+
+test("touch projects: navigator.maxTouchPoints > 0, so BlockNote takes its touch path (isTouchDevice)", async ({ page, browserName }, info) => {
+  test.skip(!info.project.use.hasTouch, "touch projects only");
+  // Playwright's WebKit (WPE, Linux) touch emulation enables touch events and (pointer: coarse) but leaves
+  // navigator.maxTouchPoints at 0; a real iPhone reports 5. BlockNote 0.57.1 `isTouchDevice()` requires
+  // maxTouchPoints > 0 and (pointer: coarse); it picks the mobile formatting toolbar and touch focus handling.
+  // So webkit-iphone runs BlockNote's desktop path: a gap of the emulation, not of the editor. README "Known issues".
+  test.fixme(browserName === "webkit", "WebKit touch emulation reports navigator.maxTouchPoints = 0");
+  await openEditor(page, { doc: uniqueDoc(info, "maxtouch"), token: "editor:alice" });
+  const env = await page.evaluate(() => ({
+    maxTouchPoints: navigator.maxTouchPoints,
+    coarse: matchMedia("(pointer: coarse)").matches,
+  }));
+  expect(env.maxTouchPoints).toBeGreaterThan(0);
+  expect(env.coarse).toBe(true);
+});
+
+test("localStorage throws (opaque origin): in-memory fallback is used and toggles still open and close", async ({ page }, info) => {
+  // Simulates a WebView loaded from an HTML string: every access to window.localStorage and every
+  // Storage.prototype method throws a SecurityError, as in an opaque origin. Counts the attempts.
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.__lsAttempts = 0;
+    const deny = () => {
+      w.__lsAttempts++;
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    };
+    for (const m of ["getItem", "setItem", "removeItem", "clear", "key"] as const) {
+      Object.defineProperty(Storage.prototype, m, { configurable: true, value: deny });
+    }
+    Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
+  });
+  await openEditor(page, { doc: uniqueDoc(info, "nostorage"), token: "editor:alice" });
+  await expect(page.locator(".bn-editor")).toHaveAttribute("contenteditable", "true");
+  // The editor detected the failure and installed its in-memory store.
+  await expect(page.locator("html")).toHaveAttribute("data-storage", "memory");
+  const state = await page.evaluate(() => {
+    const d = Object.getOwnPropertyDescriptor(window, "localStorage")!;
+    return {
+      attempts: (window as any).__lsAttempts as number,
+      isDataProperty: "value" in d,
+      isStorage: d.value instanceof Storage,
+    };
+  });
+  expect(state.attempts).toBeGreaterThan(0); // the real store was tried and refused
+  expect(state.isDataProperty).toBe(true); // replaced by storage.ts (value, not the throwing getter)
+  expect(state.isStorage).toBe(false); // a plain object, not a real Storage
+
+  const { frame, button } = await createToggleWithChild(page, info, "Toggle title", "Hidden child");
+  const child = frame.getByText("Hidden child");
+  await press(button, info); // close
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(child).toBeHidden();
+  await press(button, info); // open again
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(child).toBeVisible();
+
+  // BlockNote kept the open state in the in-memory store, and the real store was never reached afterwards.
+  const after = await page.evaluate(() => {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) keys.push(window.localStorage.key(i)!);
+    return { attempts: (window as any).__lsAttempts as number, keys };
+  });
+  expect(after.attempts).toBe(state.attempts);
+  expect(after.keys.some((k) => k.startsWith("toggle-"))).toBe(true);
+});
+
 test("toggle block: created via slash menu, opened and closed by tap/click", async ({ page }, info) => {
   await openEditor(page, { doc: uniqueDoc(info, "toggle"), token: "editor:alice" });
   const { frame, button } = await createToggleWithChild(page, info, "Toggle title", "Hidden child");
@@ -118,7 +215,7 @@ test("viewer: cannot edit (UI and server), receives updates live", async ({ page
 });
 
 test("offline proxy: bundle opened from file:// makes no HTTP requests, only the websocket", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-chromium", "one project is enough for the file:// check");
+  test.skip(Boolean(info.project.use.isMobile), "file:// check runs on the desktop projects (one per engine)");
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
   const sockets: string[] = [];

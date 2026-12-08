@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-08 · Prototype B: editor tests on WebKit (iOS engine)
+
+Not committed yet.
+
+**Changes**
+
+- `prototypes/editor-webview/editor/playwright.config.ts`: added the projects `webkit-desktop` (Desktop Safari) and `webkit-iphone` (iPhone 15, `hasTouch` and `isMobile`) on Playwright WebKit build 2359 (WebKit 26.6). The three Chromium projects are unchanged.
+- `editor/tests/editor.spec.ts`:
+  - new engine test (`browserName`, browser type, in-page `GestureEvent`, touch and coarse pointer);
+  - new test: `localStorage` throws, as with an opaque origin → the editor loads and toggles open and close through the in-memory fallback, which the test proves was used;
+  - the `file://` test is now keyed on `isMobile`, so it also runs on `webkit-desktop`.
+- `editor/tests/metrics.spec.ts`: x1 cold load also runs on WebKit; x4 is skipped on WebKit, because CPU throttling uses CDP, which only Chromium has.
+- `editor/tests/cross-browser.spec.ts` (new): Chromium and a launched WebKit co-edit one document both ways (text, toggles, a child edit) and converge.
+- README and MANUAL-CHECKLIST:
+  - README: WebKit version, results per project, WebKit x1 metrics, Known issues (host library `libavif16`; `maxTouchPoints` is 0 under WebKit iPhone emulation);
+  - MANUAL-CHECKLIST: items 1–4, 11 and 12 marked "partly covered by WebKit test" (none deleted).
+- No WebKit failure needed an editor change. `editor/src`, `shared/` and the bridge protocol are untouched.
+
+**Verified**
+
+- From a clean install, each run as `npx -y pnpm@12.26.0 --dir prototypes/editor-webview <command>`, with a temporary `LD_PRELOAD` of `libavif16`, `libgav1` and `libyuv` extracted to a scratch folder (the host lacks `libavif16`; no sudo):
+  - `install`: exit 0.
+  - `test` (build, then all 5 projects): exit 0, "62 passed (54.8s)", "13 skipped", wall time 60 s.
+- `typecheck`: exit 0 (developer).
+- The strict reviewer APPROVED, with no blockers.
+
+**Open**
+
+- Install the WebKit host dependencies (`sudo npx playwright install-deps webkit`). Until then, `test` fails without the preload, including the cross-browser test on `desktop-chromium`. The README does not yet mention this next to `$P test`.
+- `webkit-iphone` runs BlockNote's desktop path, because `navigator.maxTouchPoints` is 0 (one `test.fixme`). Overriding it to 5 would cover BlockNote's touch UI on WebKit.
+- The reviewer's minor points: the test name and the config read-back checks, the hand-built `TestInfo` in the cross-browser test, asserting the stored toggle value, and checklist indentation.
+
 ## 2026-12-08 · Prototype B: BlockNote editor in an Expo WebView
 
 Not committed yet.

@@ -62,7 +62,7 @@ Without `doc` it waits for an `init` message, as in the app.
 | @hocuspocus/server, @hocuspocus/provider | 4.10.0 |
 | react, react-dom (editor) | 19.3.1 |
 | vite / @vitejs/plugin-react / vite-plugin-singlefile | 8.4.2 / 6.3.1 / 2.3.4 |
-| @playwright/test (uses Chromium build 1243 already in ~/.cache/ms-playwright) | 1.63.0 |
+| @playwright/test (browsers in ~/.cache/ms-playwright: Chromium build 1243; WebKit build 2359 = WebKit 26.6, installed 2026-12-08 with `npx playwright install webkit`, 294 MB) | 1.63.0 |
 | Expo SDK (expo) | 58.1.1 |
 | react-native / react (mobile, as in SDK 58) | 0.88.1 / 19.3.0 |
 | react-native-webview | 14.0.1 |
@@ -101,10 +101,52 @@ FRAGMENT" reads the server's Y.Doc through it.
 
 ## Answers
 
-Test names below are in `editor/tests/*.spec.ts`. There are three projects (desktop Chromium, iPhone 15 profile on
-Chromium, Pixel 7), all on Chromium 1243. Every test runs in all three except: the `file://` offline test (desktop
-only) and the CPU x4 metrics (mobile projects only). WebKit was not installed (disk), so iOS rendering is not
-covered by any automatic test.
+Test names below are in `editor/tests/*.spec.ts`. There are five projects: three on Chromium 1243
+(`desktop-chromium`, `iphone-15-chromium` = iPhone 15 profile on Chromium, `pixel-7`) and two on WebKit 26.6
+(`webkit-desktop` = Desktop Safari profile, `webkit-iphone` = iPhone 15 profile with `hasTouch` and `isMobile`).
+WebKit is the engine of iOS WebViews (WKWebView); Playwright's WebKit is the Linux WPE port, not iOS itself, so
+it covers the engine (JS, DOM, CSS, editing) but not UIKit (keyboard, selection handles, scrolling).
+Every test runs in all five except: the `file://` offline test (desktop projects: `desktop-chromium`,
+`webkit-desktop`), the CPU x4 metrics (mobile Chromium projects only: throttling uses the Chrome DevTools
+Protocol), the maxTouchPoints test (touch projects; `fixme` on WebKit, see Known issues) and the cross-browser test
+(`desktop-chromium` only). "engine and device: the project runs on the browser and touch settings it claims"
+proves the engine: `browserName`, the launched browser type, and in the page `GestureEvent` (WebKit only; device
+profiles spoof the user agent), `(pointer: coarse)`, and touch events (`ontouchstart` on WebKit,
+`maxTouchPoints > 0` on Chromium).
+
+#### Test results per project (2026-12-08)
+
+Targeted runs (`npx playwright test --project=...`), 15 tests per project:
+
+| Project | Engine | Passed | Failed | Fixme | Skipped |
+|---|---|---|---|---|---|
+| desktop-chromium | Chromium 1243 | 13 | 0 | 0 | 2: maxTouchPoints (not touch), CPU x4 (not mobile) |
+| iphone-15-chromium | Chromium 1243 | 13 | 0 | 0 | 2: `file://` offline (mobile), cross-browser (runs once) |
+| pixel-7 | Chromium 1243 | 13 | 0 | 0 | 2: `file://` offline (mobile), cross-browser (runs once) |
+| webkit-desktop | WebKit 26.6 | 12 | 0 | 0 | 3: maxTouchPoints (not touch), CPU x4 (CDP, Chromium only), cross-browser (runs once) |
+| webkit-iphone | WebKit 26.6 | 11 | 0 | 1: maxTouchPoints | 3: `file://` offline (mobile), CPU x4 (CDP, Chromium only), cross-browser (runs once) |
+
+Runs: all specs on the two WebKit projects (exit 0: 23 passed, 7 skipped incl. the fixme); `editor`, `cross-browser`
+and `metrics` specs on the three Chromium projects (exit 0: 30 passed, 6 skipped); `bridge` spec on the three
+Chromium projects (exit 0: 9 passed).
+
+New tests with WebKit:
+- "localStorage throws (opaque origin): in-memory fallback is used and toggles still open and close" (all
+  projects): an init script makes `window.localStorage` and every `Storage.prototype` method throw a
+  `SecurityError` and counts the attempts. Asserts: `data-storage="memory"` on `<html>`; at least one refused attempt;
+  `window.localStorage` is now a data property holding a plain object (not a `Storage`), i.e. the one installed by
+  `editor/src/storage.ts`; a toggle made through the slash menu opens and closes by tap/click; afterwards the
+  in-memory store holds a `toggle-*` key and no further attempt reached the throwing store.
+- "cross-browser: Chromium and WebKit co-edit one document in both directions, including a toggle"
+  (`tests/cross-browser.spec.ts`, `desktop-chromium` only: the Chromium/WebKit pair is the same whichever project
+  starts it, so one run is enough; desktop profiles keep touch out of this check): the project's Chromium page and
+  a page in a separately launched WebKit (`webkit.launch()`, Desktop Safari profile) on the global Hocuspocus
+  server. Chromium text → WebKit; WebKit toggle with child → Chromium, which opens it and edits the child → WebKit;
+  Chromium top-level paragraph and toggle with child → WebKit, which opens it; WebKit text → Chromium; both
+  `editor.document` JSON converge.
+
+WebKit-specific workarounds: none needed in the editor bundle; every existing test passed on WebKit unchanged
+except for project conditions (see "Known issues and workarounds" for the host library and `maxTouchPoints`).
 
 ### 1. One static bundle, loaded offline in the WebView
 
@@ -168,7 +210,10 @@ The open/closed state of a toggle is per client (not in the Y.Doc), as found in 
 typing `/toggle`, toggle open/close by `locator.tap()`, "add block" button by tap, and focusing the editor by
 tap (the caret position after a tap is not asserted: the tests press End after every tap) ("toggle block: created via slash menu, opened and closed by tap/click"). Not verifiable here: the real on-screen
 keyboard, native selection handles, the formatting toolbar on a touch selection, the side menu (BlockNote shows
-it on hover; touch has no hover), scrolling with the keyboard open, iOS WebKit.
+it on hover; touch has no hover), scrolling with the keyboard open, iOS UIKit behaviour around WebKit.
+The same tap tests pass on `webkit-iphone` (WebKit 26.6 with touch), so the WebKit engine handles the slash menu,
+toggle taps and "add block" by tap; but there BlockNote does not take its touch path (`maxTouchPoints` is 0, see
+Known issues), so BlockNote's mobile formatting toolbar is not exercised on WebKit.
 
 Applied in code (effect needs manual check):
 - Page: viewport `width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover,
@@ -210,6 +255,11 @@ fresh third client loading the document lacks it too (server drops it); edits by
   | pixel-7 | x1 | 434 ms | 608 ms | 634 ms |
   | iphone-15-chromium | x4 | 1917 ms | 2448 ms | 2512 ms |
   | pixel-7 | x4 | 1820 ms | 2275 ms | 2335 ms |
+  | webkit-desktop | x1 | 266 ms | 576 ms | 611 ms |
+  | webkit-iphone | x1 | 224 ms | 488 ms | 511 ms |
+
+  WebKit rows: 2026-12-08, run of the two WebKit projects only (3 workers). No x4 on WebKit: Playwright has no CPU
+  throttling for WebKit (it is CDP, Chromium only).
 
   x4 is Chrome's CPU throttling, a rough proxy for a mid-range phone. On a device add the time to read the asset
   and pass the 4.8 MB string to the WebView (manual).
@@ -226,10 +276,23 @@ fresh third client loading the document lacks it too (server drops it); edits by
 - pnpm added `minimumReleaseAgeExclude: vite@8.4.2` to `pnpm-workspace.yaml` (vite 8.4.2 is newer than its minimum
   release age).
 - Server shutdown → see answer 2 (`onClose` mapped to `disconnected`).
+- WebKit host libraries: Playwright WebKit 2359 needs `libavif16` (with `libgav1-1`, `libyuv0`), which this host
+  (Ubuntu 24.04) lacks; `npx playwright install webkit` warns and `webkit.launch()` fails. Fix for the host:
+  `sudo npx playwright install-deps webkit` (or `sudo apt-get install libavif16`). Without sudo, the WebKit runs of
+  2026-12-08 used the three packages extracted with `apt-get download` + `dpkg-deb -x` into a scratch folder and
+  `LD_PRELOAD` of `libyuv.so.0:libgav1.so.1:libavif.so.16` (`LD_LIBRARY_PATH` is not enough: the `MiniBrowser`
+  wrapper overwrites it). Until the package is installed, the two WebKit projects fail at launch.
+- WebKit `navigator.maxTouchPoints` (fixme): Playwright's WebKit touch emulation (`hasTouch`) enables touch events
+  and `(pointer: coarse)` but leaves `navigator.maxTouchPoints` at 0 (a real iPhone reports 5; Chromium's emulation
+  reports 1). BlockNote 0.57.1 `isTouchDevice()` needs `maxTouchPoints > 0` and `(pointer: coarse)`; it chooses
+  the mobile formatting toolbar and touch focus handling. So on `webkit-iphone` BlockNote takes its desktop path.
+  Not fixable in the editor (the emulation is wrong, not the page). "touch projects: navigator.maxTouchPoints > 0,
+  so BlockNote takes its touch path (isTouchDevice)" is `test.fixme` on WebKit; BlockNote's touch path on iOS is on
+  the manual checklist (items 7 and 9).
 
 ## Open risks
 
-- No real device or simulator was used: WebKit/iOS behaviour, keyboard, selection handles, the formatting toolbar
+- No real device or simulator was used (WebKit is tested only as Playwright's Linux WPE build): iOS behaviour, keyboard, selection handles, the formatting toolbar
   and the side menu on touch, scrolling, and load time on a phone are unverified (MANUAL-CHECKLIST.md).
 - 4.8 MB bundle: parse time on low-end Android; the HTML string crossing the bridge. Options: drop unused BlockNote
   locales/emoji picker, or ship multi-file assets loaded through `file://` with `allowingReadAccessToURL` /

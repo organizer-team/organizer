@@ -3,8 +3,12 @@ import { test } from "@playwright/test";
 import { editorUrl, uniqueDoc } from "./helpers";
 
 for (const cpu of [1, 4]) {
-  test(`metrics: cold load, CPU slowdown x${cpu}`, async ({ browser }, info) => {
+  test(`metrics: cold load, CPU slowdown x${cpu}`, async ({ browser, browserName }, info) => {
     test.skip(cpu > 1 && !info.project.use.isMobile, "CPU throttling only on mobile projects");
+    test.skip(
+      cpu > 1 && browserName !== "chromium",
+      "CPU throttling uses the Chrome DevTools Protocol (Emulation.setCPUThrottlingRate): Chromium only; WebKit is measured at x1",
+    );
     const runs: { domContentLoaded: number; editorVisible: number; connected: number }[] = [];
     for (let i = 0; i < 3; i++) {
       const u = info.project.use;
