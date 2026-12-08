@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-08 · Prototype A: Yjs ↔ BlockNote blocks on the server
+
+Not committed yet.
+
+**Changes**
+
+- Added `prototypes/yjs-blocks/`, a standalone pnpm package (TypeScript, vitest, tsx): fixtures with every listed block type including nested toggles and a toggleable heading; round-trip, Hocuspocus and live-restore tests; a 1,000-block bench; README with answers to the five questions, versions, lossy cases, checkpoint recommendation and open risks.
+- Versions: @blocknote/core and @blocknote/server-util 0.57.1, yjs 13.6.33, @hocuspocus/server and @hocuspocus/provider 4.10.0, y-prosemirror 1.3.7; pnpm 12.26.0 via `npx`, Node 24.21.0.
+- Findings: conversion works in plain Node with `yDocToBlocks` / `blocksToYDoc`, but the fragment name `"blocknote"` must be passed explicitly (the default is `"prosemirror"`). The round trip loses nothing, only default props are added. Restoring into a live doc works through y-prosemirror `updateYFragment`, which y-prosemirror marks private and unstable. About 30–40 ms per 1,000 blocks; server-util pulls in jsdom, react and react-dom.
+
+**Verified**
+
+- From a clean install: `npx -y pnpm@12.26.0 --dir prototypes/yjs-blocks install` exit 0; `npx -y pnpm@12.26.0 --dir prototypes/yjs-blocks test` exit 0, "Test Files 3 passed (3) / Tests 10 passed (10)", 679 ms (wall about 2 s).
+- Strict review: APPROVED on round 1, with no blockers. Its three README accuracy points are applied: the update count, the claim about suffix identity, and toggle open/closed marked as an observation.
+
+**Open**
+
+- A restore after an inserted block reuses Y nodes by position (ids rewritten), so a concurrent edit may land in the wrong block. This is untested; it needs a test or an id-aware diff before the collab server adopts it.
+- Reviewer minor points not applied: a stronger fragment-name assertion, bench printing the diff time on its own, `engines` in package.json, and two naming cleanups.
+- Custom block schemas are not tested.
+
 ## 2026-12-07 · Architecture docs: README, conventions, open questions
 
 Commit: 5ab3c14 (docs/architecture-stack).
