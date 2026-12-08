@@ -176,6 +176,10 @@ specific): the side menu was off screen, see "Known issues and workarounds".
 
 **Verified automatically (browser) / needs manual check (devices).**
 
+Device (Android, Expo Go, 2026-12-08): offline load is still **unverified**. Checklist item 1 is blocked in Expo
+Go ("Failed to download remote update" in airplane mode, because Expo Go loads the app JS from the dev server).
+Testing it needs a standalone build (EAS preview or `expo run:android`). See "Manual device results".
+
 - `vite-plugin-singlefile` works: `editor/dist/index.html` is one file with all JS and CSS inlined, no other files.
   It runs from a static HTTP server (all tests) and from `file://` with every http(s) request aborted
   ("offline proxy: bundle opened from file:// makes no HTTP requests, only the websocket": zero non-file requests,
@@ -199,13 +203,16 @@ specific): the side menu was off screen, see "Known issues and workarounds".
   - `source={{ html, baseUrl }}`: a `https://` base URL would make `ws://` mixed content (blocked); an `http://`
     base would give the page a real origin. Left unset here.
   - With an HTML string the page has an opaque origin, so `localStorage` can throw; BlockNote keeps the open state
-    of toggles there. `editor/src/storage.ts` replaces it with an in-memory store when it throws (needs manual check
-    on devices: toggles open/close in the app).
+    of toggles there. `editor/src/storage.ts` replaces it with an in-memory store when it throws (Android:
+    toggles open/close in the app, checklist item 4 passed; iOS: needs manual check).
   - The string is ~4.8 MB and crosses the RN bridge once per open; time it on a device (manual).
 
 ### 2. Bridge
 
 **Verified automatically (browser playing the native side); needs manual check in the real WebView.**
+
+Device (Android, Expo Go, 2026-12-08): read-only, theme and connection status worked through the bridge in the
+real WebView (checklist items 11–13 passed). iOS: needs manual check.
 
 "bridge: ready -> init -> connected, height, focus, theme, invalid message errors, connection lost" mocks
 `window.ReactNativeWebView.postMessage` before load, validates every captured message with `parseEditorToNative`,
@@ -223,6 +230,9 @@ Finding: `Server.destroy()` sends a document-level CLOSE message, but the socket
 ### 3. Co-editing
 
 **Verified automatically (two browser contexts); app ↔ desktop needs manual check.**
+
+Device (Android, Expo Go, 2026-12-08): pass, text syncs both ways within about 1 s, remote carets visible; the
+name label next to the remote caret was not seen (checklist item 3). iOS: needs manual check.
 "two contexts co-edit through Hocuspocus in both directions, including a toggle": two independent browser
 contexts with separate providers; text A → B; B creates a toggle with a child through the slash menu → A sees it,
 opens it by tap (mobile projects) and edits the child → B sees the edit; both `editor.document` JSON converge.
@@ -230,7 +240,12 @@ The open/closed state of a toggle is per client (not in the Y.Doc), as found in 
 
 ### 4. Mobile ergonomics
 
-**Mostly needs manual check.** Verified automatically in mobile emulation (Chromium and WebKit, touch events): slash menu by
+**Android: verified on a real phone (Expo Go, 2026-12-08). iOS: needs manual check.** On Android, mobile editing
+works without workarounds beyond those listed below: keyboard and caret, long-press selection with native handles,
+BlockNote's formatting toolbar, slash menu, side menu ("+", drag handle, dragging a block) and scrolling all
+passed (checklist items 5–10, see "Manual device results"). No custom mobile toolbar is needed for v1 on Android.
+
+Before the device check: Verified automatically in mobile emulation (Chromium and WebKit, touch events): slash menu by
 typing `/toggle`, toggle open/close by `locator.tap()`, "add block" button by tap, and focusing the editor by
 tap (these tests press End after every tap; the caret position after a tap is asserted by the touch test below) ("toggle block: created via slash menu, opened and closed by tap/click"). Not verifiable here: the real on-screen
 keyboard, native selection handles and long-press, scrolling with the keyboard open, iOS UIKit behaviour around
@@ -246,7 +261,7 @@ the caret landing at the tapped character. BlockNote 0.57.1 touch path, from `@b
 `preventFocusOnTap` calls `preventDefault()` on touch devices. The side menu appears after a tap (BlockNote shows
 it for the block under the last pointer position).
 
-Applied in code (effect needs manual check):
+Applied in code (effect checked on Android, 2026-12-08; iOS needs manual check):
 - Page: viewport `width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover,
   interactive-widget=resizes-content`; safe-area padding with `env(safe-area-inset-*)`; `touch-action: manipulation`;
   no tap highlight; larger toggle arrow tap target and a 48 px left padding (room for the side menu) on
@@ -257,7 +272,8 @@ Applied in code (effect needs manual check):
   `contentInsetAdjustmentBehavior="never"` (page handles insets), `setSupportMultipleWindows={false}` (Android),
   reload on `onContentProcessDidTerminate` (iOS), `KeyboardAvoidingView` with `padding` on iOS; Android uses
   `softwareKeyboardLayoutMode: "resize"` (app.json).
-- Not done: a custom mobile formatting toolbar above the keyboard. Decide after the manual check.
+- Not done: a custom mobile formatting toolbar above the keyboard. Not needed for v1 after the Android check
+  (item 9); re-check on iOS.
 
 ### 5. Read-only (viewer)
 
@@ -269,7 +285,11 @@ fresh third client loading the document lacks it too (server drops it); edits by
 
 ### 6. Size and load time
 
-**Size and browser load: verified automatically. Device load: needs manual check.**
+**Size and browser load: verified automatically. Device load: needs manual check in a standalone build.**
+
+Device (Android, Expo Go, 2026-12-08): about 3 s from tap to editor, which includes loading the app JS from the
+dev server, so it is not the load time of a release app; the document appeared instantly once connected.
+Re-measure in a standalone build (checklist item 2).
 
 - Bundle (`$P size`): `dist/index.html` raw 4,813,066 B (4.6 MiB), gzip -9 1,493,635 B (1.4 MiB).
   Breakdown of an earlier build: JS ~3.9 MB minified (largest source: `@blocknote/core` incl. all locales and emoji
@@ -295,6 +315,28 @@ fresh third client loading the document lacks it too (server drops it); edits by
 
   x4 is Chrome's CPU throttling, a rough proxy for a mid-range phone. On a device add the time to read the asset
   and pass the 4.8 MB string to the WebView (manual).
+
+## Manual device results
+
+From `MANUAL-CHECKLIST.md`. Android: a real phone in Expo Go on the same Wi-Fi as the computer, local Hocuspocus
+server at the computer's LAN IP, the built editor open in a desktop browser; run by the owner on 2026-12-08
+(device, OS and Expo Go versions: see the checklist setup line).
+
+| # | Item | Android (Expo Go, 2026-12-08) | iOS |
+|---|---|---|---|
+| 1 | Loading offline | Blocked: Expo Go needs the dev server; needs a standalone build | not tested |
+| 2 | Load time | Pass: ~3 s in Expo Go (includes loading app JS); re-measure standalone | not tested |
+| 3 | Co-editing | Pass: ~1 s both ways, remote carets; name label not seen | not tested |
+| 4 | Toggles | Pass | not tested |
+| 5 | Keyboard and cursor | Pass | not tested |
+| 6 | Selection | Pass | not tested |
+| 7 | Formatting toolbar | Pass: bold, italic, link | not tested |
+| 8 | Slash menu | Pass | not tested |
+| 9 | Side menu | Pass: "+", drag handle, dragging; no custom mobile toolbar for v1 | not tested |
+| 10 | Scrolling | Pass | not tested |
+| 11 | Read-only | Pass | not tested |
+| 12 | Dark theme | Pass | not tested |
+| 13 | Reconnect after airplane mode | Pass: offline edits merged on both sides | not tested |
 
 ## Known issues and workarounds
 
@@ -325,8 +367,13 @@ fresh third client loading the document lacks it too (server drops it); edits by
 
 ## Open risks
 
-- No real device or simulator was used (WebKit is tested only as Playwright's Linux WPE build): iOS behaviour, keyboard, selection handles, the formatting toolbar
-  and the side menu on touch, scrolling, and load time on a phone are unverified (MANUAL-CHECKLIST.md).
+- iOS is not tested on a device or simulator (WebKit is tested only as Playwright's Linux WPE build): iOS
+  keyboard, selection handles, the formatting toolbar and side menu on touch, and scrolling are unverified.
+  Android passed items 2–13 in Expo Go ("Manual device results").
+- Offline load (item 1) and load time (item 2) on a device need a standalone build (EAS preview or
+  `expo run:android`); Expo Go loads the app JS from the dev server.
+- Remote caret name label: BlockNote shows it only briefly / on hover, so it was not seen on Android. Decide
+  whether a persistent label is wanted.
 - 4.8 MB bundle: parse time on low-end Android; the HTML string crossing the bridge. Options: drop unused BlockNote
   locales/emoji picker, or ship multi-file assets loaded through `file://` with `allowingReadAccessToURL` /
   `allowFileAccess` (more platform flags).

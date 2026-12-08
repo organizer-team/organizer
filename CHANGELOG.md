@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-12-08 · Prototype B: Android manual check results
+
+Not committed yet.
+
+**Changes**
+
+- `prototypes/editor-webview/MANUAL-CHECKLIST.md`:
+  - every item has a `Result (Android, Expo Go, 2026-12-08):` line and an empty `Result (iOS):` line;
+  - a setup note: real phone on the same Wi-Fi, and the server address must be the computer's LAN IP, not `10.0.2.2` or `localhost`;
+  - the device, OS and Expo Go versions are left blank for the owner;
+  - results:
+    - item 1 (offline load) is blocked in Expo Go, which loads the app JS from the dev server;
+    - items 2–13 pass;
+    - item 2: about 3 s in Expo Go, including loading the app JS;
+    - item 3: the remote caret's name label was not seen.
+- `prototypes/editor-webview/README.md`:
+  - new section "Manual device results" (item, Android, iOS = "not tested");
+  - answer 1: offline load on a device is still unverified;
+  - answer 4: Android mobile editing works without workarounds beyond those listed, and no custom mobile toolbar is needed for v1;
+  - answer 6: the Expo Go load time, to be re-measured in a standalone build;
+  - answers 2 and 3 and the `localStorage` note: Android device lines;
+  - Open risks updated.
+- No code changes.
+
+**Verified**
+
+- Manual, by the owner: a real Android phone in Expo Go against the local Hocuspocus server, with the built editor open in a desktop browser.
+- No test runs (documentation only).
+- The strict reviewer APPROVED, with no blockers: no result is overstated (item 1 blocked, item 3 notes the missing name label). Its minor points (stale "needs manual check" lines, capitalisation, grouping in this entry) were applied afterwards.
+
+**Open**
+
+- iOS is not tested on a device.
+- Offline load (item 1) and load time (item 2) need a standalone build (EAS preview or `expo run:android`).
+- Decide whether remote carets need a persistent name label.
+- The owner fills in the device, OS and Expo Go versions.
+
 ## 2026-12-08 · Prototype B: BlockNote touch UI on WebKit, review leftovers
 
 Not committed yet.
