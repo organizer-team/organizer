@@ -1,13 +1,17 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { FRAGMENT } from "@ew/shared";
 import { startCollabServer } from "../../server/src/collab";
 import {
+  configuredTouchPoints,
   createToggleWithChild,
   docText,
   focusLastBlock,
   newProjectContext,
   openEditor,
   press,
+  selectTextRange,
+  setSingleParagraph,
+  simulateKeyboardOpen,
   uniqueDoc,
 } from "./helpers";
 
@@ -16,51 +20,60 @@ test("editor loads from the built bundle and connects", async ({ page }, info) =
   await expect(page.locator(".bn-editor")).toHaveAttribute("contenteditable", "true");
 });
 
-test("engine and device: the project runs on the browser and touch settings it claims", async ({ page, browserName }, info) => {
-  const expected = info.project.name.startsWith("webkit-") ? "webkit" : "chromium";
-  expect(browserName).toBe(expected);
-  expect(page.context().browser()!.browserType().name()).toBe(expected);
-  if (info.project.name === "webkit-iphone") {
-    expect(info.project.use.hasTouch).toBe(true);
-    expect(info.project.use.isMobile).toBe(true);
-  }
+test("engine and device: engine, viewport, user agent and touch match the project config; BlockNote takes the matching (touch or desktop) toolbar path", async ({ page, browserName }, info) => {
+  const u = info.project.use;
+  // The engine the project config asks for (explicit browserName, else the device profile's default).
+  const configured = u.browserName ?? u.defaultBrowserType;
+  expect(["chromium", "webkit"]).toContain(configured);
+  expect(browserName).toBe(configured);
+  expect(page.context().browser()!.browserType().name()).toBe(configured);
+  expect(configured).toBe(info.project.name.startsWith("webkit-") ? "webkit" : "chromium"); // names do not lie
+
   await openEditor(page, { doc: uniqueDoc(info, "engine"), token: "editor:alice" });
   const env = await page.evaluate(() => ({
+    width: window.innerWidth,
+    dpr: window.devicePixelRatio,
     touchEvents: "ontouchstart" in window,
     maxTouchPoints: navigator.maxTouchPoints,
     coarse: matchMedia("(pointer: coarse)").matches,
     ua: navigator.userAgent,
     gestureEvent: "GestureEvent" in window,
   }));
-  const touch = Boolean(info.project.use.hasTouch);
+  // What the page sees equals what the project configures.
+  expect(env.width).toBe(u.viewport!.width);
+  expect(env.dpr).toBe(u.deviceScaleFactor);
+  expect(env.ua).toBe(u.userAgent);
+  const touch = Boolean(u.hasTouch);
   expect(env.coarse).toBe(touch);
-  // Each engine emulates touch differently: WebKit exposes touch events (ontouchstart) but keeps
-  // maxTouchPoints at 0 (see the fixme test below); Chromium sets maxTouchPoints but not ontouchstart.
+  // Each engine emulates touch differently: WebKit exposes touch events (ontouchstart), Chromium does not, but
+  // sets maxTouchPoints. WebKit leaves maxTouchPoints at 0; webkit-iphone configures 5 (tests/fixtures.ts).
   if (browserName === "webkit") expect(env.touchEvents).toBe(touch);
+  const touchPoints = configuredTouchPoints(info);
+  if (touchPoints !== undefined) expect(env.maxTouchPoints).toBe(touchPoints);
   else expect(env.maxTouchPoints > 0).toBe(touch);
-  if (!touch) {
-    expect(env.touchEvents).toBe(false);
-    expect(env.maxTouchPoints).toBe(0);
-  }
+  if (!touch) expect(env.touchEvents).toBe(false);
   // GestureEvent exists only in WebKit: an in-page engine check (the device profiles spoof the user agent).
   expect(env.gestureEvent).toBe(browserName === "webkit");
-  info.annotations.push({ type: "engine", description: `${browserName} ${page.context().browser()!.version()}: ${env.ua}` });
-});
 
-test("touch projects: navigator.maxTouchPoints > 0, so BlockNote takes its touch path (isTouchDevice)", async ({ page, browserName }, info) => {
-  test.skip(!info.project.use.hasTouch, "touch projects only");
-  // Playwright's WebKit (WPE, Linux) touch emulation enables touch events and (pointer: coarse) but leaves
-  // navigator.maxTouchPoints at 0; a real iPhone reports 5. BlockNote 0.57.1 `isTouchDevice()` requires
-  // maxTouchPoints > 0 and (pointer: coarse); it picks the mobile formatting toolbar and touch focus handling.
-  // So webkit-iphone runs BlockNote's desktop path: a gap of the emulation, not of the editor. README "Known issues".
-  test.fixme(browserName === "webkit", "WebKit touch emulation reports navigator.maxTouchPoints = 0");
-  await openEditor(page, { doc: uniqueDoc(info, "maxtouch"), token: "editor:alice" });
-  const env = await page.evaluate(() => ({
-    maxTouchPoints: navigator.maxTouchPoints,
-    coarse: matchMedia("(pointer: coarse)").matches,
-  }));
-  expect(env.maxTouchPoints).toBeGreaterThan(0);
-  expect(env.coarse).toBe(true);
+  // BlockNote 0.57.1 isTouchDevice() = maxTouchPoints > 0 && (pointer: coarse). Its FormattingToolbarController
+  // renders MobileFormattingToolbarController (a `.bn-mobile-formatting-toolbar` portal on <body>) only when
+  // isTouchDevice() is true AND the on-screen keyboard is open; otherwise the desktop floating toolbar.
+  // So: select text, "open the keyboard", and check which toolbar BlockNote rendered.
+  await setSingleParagraph(page, "Hello brave world");
+  const inline = page.locator(".bn-editor .bn-inline-content").first();
+  await press(inline, info);
+  await selectTextRange(inline, 6, 11);
+  await expect(page.locator(".bn-formatting-toolbar")).toBeVisible();
+  await simulateKeyboardOpen(page);
+  const mobileToolbar = page.locator(".bn-mobile-formatting-toolbar");
+  if (touch) {
+    await expect(mobileToolbar.locator(".bn-formatting-toolbar")).toBeVisible();
+    await expect(page.locator(".bn-formatting-toolbar")).toHaveCount(1); // the desktop one is gone
+  } else {
+    await expect(page.locator(".bn-formatting-toolbar")).toBeVisible();
+    await expect(mobileToolbar).toHaveCount(0);
+  }
+  info.annotations.push({ type: "engine", description: `${browserName} ${page.context().browser()!.version()}: ${env.ua}` });
 });
 
 test("localStorage throws (opaque origin): in-memory fallback is used and toggles still open and close", async ({ page }, info) => {
@@ -96,12 +109,20 @@ test("localStorage throws (opaque origin): in-memory fallback is used and toggle
 
   const { frame, button } = await createToggleWithChild(page, info, "Toggle title", "Hidden child");
   const child = frame.getByText("Hidden child");
+  // BlockNote 0.57.1 stores the open state as localStorage `toggle-<block id>` = "true" / "false".
+  const toggleId: string = await page.evaluate(
+    () => window.__editor!.editor.document.find((b: { type: string }) => b.type === "toggleListItem")!.id,
+  );
+  const stored = () => page.evaluate((id) => window.localStorage.getItem(`toggle-${id}`), toggleId);
+  await expect.poll(stored).toBe("true"); // opened by createToggleWithChild
   await press(button, info); // close
   await expect(button).toHaveAttribute("aria-expanded", "false");
   await expect(child).toBeHidden();
+  await expect.poll(stored).toBe("false");
   await press(button, info); // open again
   await expect(button).toHaveAttribute("aria-expanded", "true");
   await expect(child).toBeVisible();
+  await expect.poll(stored).toBe("true");
 
   // BlockNote kept the open state in the in-memory store, and the real store was never reached afterwards.
   const after = await page.evaluate(() => {

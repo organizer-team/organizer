@@ -2,7 +2,8 @@
 // browser. Both open the same document on the Hocuspocus server started by global-setup.
 // Runs once, in desktop-chromium only: the pair (Chromium, WebKit) is the same whichever side starts it, and the
 // desktop profiles use click and keyboard, so touch differences do not mix into this check.
-import { devices, expect, test, webkit } from "@playwright/test";
+import { devices, webkit } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { createToggleWithChild, focusLastBlock, openEditor, press, uniqueDoc } from "./helpers";
 
 test("cross-browser: Chromium and WebKit co-edit one document in both directions, including a toggle", async ({ page, browserName }, info) => {
@@ -13,7 +14,8 @@ test("cross-browser: Chromium and WebKit co-edit one document in both directions
     const { defaultBrowserType: _ignored, ...safari } = devices["Desktop Safari"];
     const ctxB = await wk.newContext(safari);
     const pageB = await ctxB.newPage();
-    const infoB = { ...info, project: { ...info.project, use: { ...info.project.use, hasTouch: false } } } as typeof info;
+    // pageB is driven by the settings of its own context (Desktop Safari: no touch), not by the project's.
+    const modeB = { hasTouch: safari.hasTouch };
     // GestureEvent exists only in WebKit: proves the two pages run on different engines.
     expect(await pageB.evaluate(() => "GestureEvent" in window)).toBe(true);
     expect(await page.evaluate(() => "GestureEvent" in window)).toBe(false);
@@ -28,7 +30,7 @@ test("cross-browser: Chromium and WebKit co-edit one document in both directions
     await expect(pageB.locator(".bn-editor")).toContainText("Hello from Chromium");
 
     // WebKit -> Chromium, with a toggle that has a child
-    await createToggleWithChild(pageB, infoB, "Toggle by WebKit", "Child by WebKit");
+    await createToggleWithChild(pageB, modeB, "Toggle by WebKit", "Child by WebKit");
     const frameA = page.locator(".bn-toggle-frame", { hasText: "Toggle by WebKit" }).first();
     await expect(frameA).toBeVisible();
     const buttonA = frameA.locator("> .bn-toggle-button");
@@ -54,11 +56,11 @@ test("cross-browser: Chromium and WebKit co-edit one document in both directions
     const frameB = pageB.locator(".bn-toggle-frame", { hasText: "Toggle by Chromium" }).first();
     await expect(frameB).toBeVisible();
     const buttonB = frameB.locator("> .bn-toggle-button");
-    if ((await buttonB.getAttribute("aria-expanded")) !== "true") await press(buttonB, infoB);
+    if ((await buttonB.getAttribute("aria-expanded")) !== "true") await press(buttonB, modeB);
     await expect(frameB.getByText("Child by Chromium")).toBeVisible();
 
     // WebKit types plain text at the end -> Chromium
-    await focusLastBlock(pageB, infoB);
+    await focusLastBlock(pageB, modeB);
     await pageB.keyboard.press("Enter");
     await pageB.keyboard.type("Last line from WebKit");
     await expect(page.locator(".bn-editor")).toContainText("Last line from WebKit");

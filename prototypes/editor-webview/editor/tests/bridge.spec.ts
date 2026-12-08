@@ -1,6 +1,7 @@
 // Plays the native side: mocks window.ReactNativeWebView before the page loads (as react-native-webview does),
 // captures what the editor posts, and injects messages the way the app does (window.__editorBridge.receive(json)).
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { PROTOCOL_VERSION, parseEditorToNative, type EditorToNative, type InitMessage } from "@ew/shared";
 import { startCollabServer } from "../../server/src/collab";
 import { baseUrl, focusLastBlock, uniqueDoc } from "./helpers";

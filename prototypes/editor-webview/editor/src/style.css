@@ -24,8 +24,10 @@ html[data-theme="dark"] body {
   touch-action: manipulation;
 }
 @media (pointer: coarse) {
+  /* Left padding = width of BlockNote's side menu ("+" and drag handle, 48px), which sits left of the block:
+     with less, the side menu is off screen (x < 0) and cannot be tapped. Right side stays narrow. */
   .ew-editor .bn-editor {
-    padding-inline: 16px;
+    padding-inline: 48px 16px;
   }
   .ew-editor .bn-toggle-button {
     min-width: 32px;

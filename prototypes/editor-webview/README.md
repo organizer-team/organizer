@@ -23,6 +23,7 @@ P="npx -y pnpm@12.26.0 --dir prototypes/editor-webview"
 $P install
 $P build        # editor/dist/index.html, then copies it to mobile/assets/editor.html (prepare-bundle)
 $P test         # runs build first, then Playwright against the BUILT file; starts its own static server and Hocuspocus
+                # Linux: WebKit needs its host libraries, install once with `sudo npx playwright install-deps webkit`
 $P typecheck    # all four packages
 $P size         # raw and gzip size of the bundle
 $P server       # Hocuspocus on ws://0.0.0.0:1234 (HOST, PORT env vars); prints the LAN URLs
@@ -108,27 +109,35 @@ WebKit is the engine of iOS WebViews (WKWebView); Playwright's WebKit is the Lin
 it covers the engine (JS, DOM, CSS, editing) but not UIKit (keyboard, selection handles, scrolling).
 Every test runs in all five except: the `file://` offline test (desktop projects: `desktop-chromium`,
 `webkit-desktop`), the CPU x4 metrics (mobile Chromium projects only: throttling uses the Chrome DevTools
-Protocol), the maxTouchPoints test (touch projects; `fixme` on WebKit, see Known issues) and the cross-browser test
-(`desktop-chromium` only). "engine and device: the project runs on the browser and touch settings it claims"
-proves the engine: `browserName`, the launched browser type, and in the page `GestureEvent` (WebKit only; device
-profiles spoof the user agent), `(pointer: coarse)`, and touch events (`ontouchstart` on WebKit,
-`maxTouchPoints > 0` on Chromium).
+Protocol), the cross-browser test (`desktop-chromium` only) and the three touch tests in `tests/touch.spec.ts`
+(`webkit-iphone` and `iphone-15-chromium` only). Every spec imports `test` from `tests/fixtures.ts`, which adds the
+project option `maxTouchPoints` (set to 5 on `webkit-iphone`, see Known issues).
+"engine and device: engine, viewport, user agent and touch match the project config; BlockNote takes the matching
+(touch or desktop) toolbar path" proves the engine and the device: `browserName` and the launched browser type
+equal the project's configured engine; in the page, `innerWidth`, `devicePixelRatio` and the user agent equal the
+configured viewport, scale factor and user agent; `(pointer: coarse)` equals `hasTouch`; `navigator.maxTouchPoints`
+equals the configured value (else > 0 exactly on touch); `ontouchstart` on WebKit; `GestureEvent` only on WebKit
+(device profiles spoof the user agent). Then it selects text with the on-screen keyboard simulated (viewport 300 px
+shorter) and checks which toolbar BlockNote rendered: `.bn-mobile-formatting-toolbar` on touch projects, the
+desktop floating `.bn-formatting-toolbar` elsewhere. That is the observable result of BlockNote's
+`isTouchDevice()` (see "4. Mobile ergonomics").
 
 #### Test results per project (2026-12-08)
 
-Targeted runs (`npx playwright test --project=...`), 15 tests per project:
+Targeted runs (`npx playwright test --project=...`), 17 tests per project:
 
 | Project | Engine | Passed | Failed | Fixme | Skipped |
 |---|---|---|---|---|---|
-| desktop-chromium | Chromium 1243 | 13 | 0 | 0 | 2: maxTouchPoints (not touch), CPU x4 (not mobile) |
-| iphone-15-chromium | Chromium 1243 | 13 | 0 | 0 | 2: `file://` offline (mobile), cross-browser (runs once) |
-| pixel-7 | Chromium 1243 | 13 | 0 | 0 | 2: `file://` offline (mobile), cross-browser (runs once) |
-| webkit-desktop | WebKit 26.6 | 12 | 0 | 0 | 3: maxTouchPoints (not touch), CPU x4 (CDP, Chromium only), cross-browser (runs once) |
-| webkit-iphone | WebKit 26.6 | 11 | 0 | 1: maxTouchPoints | 3: `file://` offline (mobile), CPU x4 (CDP, Chromium only), cross-browser (runs once) |
+| desktop-chromium | Chromium 1243 | 13 | 0 | 0 | 4: CPU x4 (not mobile), 3 touch tests (iPhone profiles only) |
+| iphone-15-chromium | Chromium 1243 | 15 | 0 | 0 | 2: `file://` offline (mobile), cross-browser (runs once) |
+| pixel-7 | Chromium 1243 | 12 | 0 | 0 | 5: `file://` offline (mobile), cross-browser (runs once), 3 touch tests (iPhone profiles only) |
+| webkit-desktop | WebKit 26.6 | 12 | 0 | 0 | 5: CPU x4 (CDP, Chromium only), cross-browser (runs once), 3 touch tests (iPhone profiles only) |
+| webkit-iphone | WebKit 26.6 | 14 | 0 | 0 | 3: `file://` offline (mobile), CPU x4 (CDP, Chromium only), cross-browser (runs once) |
 
-Runs: all specs on the two WebKit projects (exit 0: 23 passed, 7 skipped incl. the fixme); `editor`, `cross-browser`
-and `metrics` specs on the three Chromium projects (exit 0: 30 passed, 6 skipped); `bridge` spec on the three
-Chromium projects (exit 0: 9 passed).
+Runs (2026-12-08, after `$P build`, no `LD_PRELOAD`): all specs on `webkit-iphone` (exit 0: 14 passed, 3 skipped)
+and on `iphone-15-chromium` (exit 0: 15 passed, 2 skipped); `editor`, `cross-browser`, `metrics` and `touch` specs on
+`desktop-chromium`, `pixel-7` and `webkit-desktop` (exit 0: 28 passed, 14 skipped); `bridge` spec on those three
+(exit 0: 9 passed).
 
 New tests with WebKit:
 - "localStorage throws (opaque origin): in-memory fallback is used and toggles still open and close" (all
@@ -145,8 +154,23 @@ New tests with WebKit:
   Chromium top-level paragraph and toggle with child → WebKit, which opens it; WebKit text → Chromium; both
   `editor.document` JSON converge.
 
-WebKit-specific workarounds: none needed in the editor bundle; every existing test passed on WebKit unchanged
-except for project conditions (see "Known issues and workarounds" for the host library and `maxTouchPoints`).
+Touch tests (`tests/touch.spec.ts`, `webkit-iphone` and `iphone-15-chromium`; real touch events via
+`locator.tap()`, never click):
+- "touch: select text, BlockNote's mobile formatting toolbar appears, tap Bold makes it bold (DOM, editor, server)":
+  tap focuses the paragraph; "brave" is selected through the DOM Selection API (what native selection handles change;
+  Playwright cannot long-press); the keyboard is simulated (viewport 300 px shorter); `.bn-mobile-formatting-toolbar`
+  appears; tap on Bold → `<strong>brave</strong>`, the button is selected, `editor.document` has
+  `styles: { bold: true }` on exactly "brave", and the server's Y.Doc holds `<bold>brave</bold>`.
+- "touch: side menu by tap: '+' adds a block below and opens the block menu; the drag handle opens its menu and
+  Delete works": after a tap on a block the side menu is visible and inside the viewport; tap "+" → a new
+  paragraph below and the slash menu; tap "Heading 2" → the block becomes a level-2 heading and takes typed text;
+  tap the drag handle → the block menu; tap Delete → the first block is gone.
+- "touch: a tap inside existing text focuses the editor and puts the caret at the tapped character": with the editor
+  blurred, a tap at the screen position of character 6 focuses the editor, the selection is collapsed at offset 6,
+  and a typed "X" lands there ("Hello Xbrave world").
+
+WebKit-specific workarounds: none needed in the editor bundle. Touch-path fix (both iPhone profiles, not WebKit
+specific): the side menu was off screen, see "Known issues and workarounds".
 
 ### 1. One static bundle, loaded offline in the WebView
 
@@ -206,19 +230,27 @@ The open/closed state of a toggle is per client (not in the Y.Doc), as found in 
 
 ### 4. Mobile ergonomics
 
-**Mostly needs manual check.** Verified automatically in mobile emulation (Chromium, touch events): slash menu by
+**Mostly needs manual check.** Verified automatically in mobile emulation (Chromium and WebKit, touch events): slash menu by
 typing `/toggle`, toggle open/close by `locator.tap()`, "add block" button by tap, and focusing the editor by
-tap (the caret position after a tap is not asserted: the tests press End after every tap) ("toggle block: created via slash menu, opened and closed by tap/click"). Not verifiable here: the real on-screen
-keyboard, native selection handles, the formatting toolbar on a touch selection, the side menu (BlockNote shows
-it on hover; touch has no hover), scrolling with the keyboard open, iOS UIKit behaviour around WebKit.
-The same tap tests pass on `webkit-iphone` (WebKit 26.6 with touch), so the WebKit engine handles the slash menu,
-toggle taps and "add block" by tap; but there BlockNote does not take its touch path (`maxTouchPoints` is 0, see
-Known issues), so BlockNote's mobile formatting toolbar is not exercised on WebKit.
+tap (these tests press End after every tap; the caret position after a tap is asserted by the touch test below) ("toggle block: created via slash menu, opened and closed by tap/click"). Not verifiable here: the real on-screen
+keyboard, native selection handles and long-press, scrolling with the keyboard open, iOS UIKit behaviour around
+WebKit.
+On both iPhone profiles (`webkit-iphone` with `maxTouchPoints` 5, `iphone-15-chromium`) BlockNote takes its touch
+path, and the touch tests (see "Test results per project") cover: the mobile formatting toolbar and Bold by tap
+on a selection (keyboard simulated by a shorter viewport), the side menu by tap ("+" and drag handle menu), and
+the caret landing at the tapped character. BlockNote 0.57.1 touch path, from `@blocknote/core` `isTouchDevice()` =
+`navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches` (cached) and its uses in
+`@blocknote/react`: `FormattingToolbarController` renders `MobileFormattingToolbarController`
+(`.bn-mobile-formatting-toolbar`, portalled to `<body>`) when `isTouchDevice()` and `useVirtualKeyboard()`
+(visual viewport > 150 px shorter than the tallest seen) are both true, else the desktop floating toolbar; and
+`preventFocusOnTap` calls `preventDefault()` on touch devices. The side menu appears after a tap (BlockNote shows
+it for the block under the last pointer position).
 
 Applied in code (effect needs manual check):
 - Page: viewport `width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover,
   interactive-widget=resizes-content`; safe-area padding with `env(safe-area-inset-*)`; `touch-action: manipulation`;
-  no tap highlight; larger toggle arrow tap target on `pointer: coarse`; on `visualViewport` resize (keyboard) the
+  no tap highlight; larger toggle arrow tap target and a 48 px left padding (room for the side menu) on
+  `pointer: coarse`; on `visualViewport` resize (keyboard) the
   caret is scrolled into view.
 - WebView: `keyboardDisplayRequiresUserAction={false}` (iOS: programmatic focus may show the keyboard),
   `hideKeyboardAccessoryView` (iOS), `automaticallyAdjustContentInsets={false}` and
@@ -276,19 +308,20 @@ fresh third client loading the document lacks it too (server drops it); edits by
 - pnpm added `minimumReleaseAgeExclude: vite@8.4.2` to `pnpm-workspace.yaml` (vite 8.4.2 is newer than its minimum
   release age).
 - Server shutdown → see answer 2 (`onClose` mapped to `disconnected`).
-- WebKit host libraries: Playwright WebKit 2359 needs `libavif16` (with `libgav1-1`, `libyuv0`), which this host
-  (Ubuntu 24.04) lacks; `npx playwright install webkit` warns and `webkit.launch()` fails. Fix for the host:
-  `sudo npx playwright install-deps webkit` (or `sudo apt-get install libavif16`). Without sudo, the WebKit runs of
-  2026-12-08 used the three packages extracted with `apt-get download` + `dpkg-deb -x` into a scratch folder and
-  `LD_PRELOAD` of `libyuv.so.0:libgav1.so.1:libavif.so.16` (`LD_LIBRARY_PATH` is not enough: the `MiniBrowser`
-  wrapper overwrites it). Until the package is installed, the two WebKit projects fail at launch.
-- WebKit `navigator.maxTouchPoints` (fixme): Playwright's WebKit touch emulation (`hasTouch`) enables touch events
-  and `(pointer: coarse)` but leaves `navigator.maxTouchPoints` at 0 (a real iPhone reports 5; Chromium's emulation
-  reports 1). BlockNote 0.57.1 `isTouchDevice()` needs `maxTouchPoints > 0` and `(pointer: coarse)`; it chooses
-  the mobile formatting toolbar and touch focus handling. So on `webkit-iphone` BlockNote takes its desktop path.
-  Not fixable in the editor (the emulation is wrong, not the page). "touch projects: navigator.maxTouchPoints > 0,
-  so BlockNote takes its touch path (isTouchDevice)" is `test.fixme` on WebKit; BlockNote's touch path on iOS is on
-  the manual checklist (items 7 and 9).
+- WebKit host libraries: Playwright WebKit 2359 needs system libraries (e.g. `libavif16`) that a fresh Ubuntu
+  24.04 lacks; `webkit.launch()` fails until `sudo npx playwright install-deps webkit` is run once (see Run).
+- WebKit `navigator.maxTouchPoints`: Playwright's WebKit touch emulation (`hasTouch`) enables touch events and
+  `(pointer: coarse)` but leaves `navigator.maxTouchPoints` at 0 (a real iPhone reports 5; Chromium's emulation
+  reports 1). BlockNote 0.57.1 `isTouchDevice()` needs `maxTouchPoints > 0` and `(pointer: coarse)`, so without a
+  fix `webkit-iphone` ran BlockNote's desktop path. Workaround in the tests, not the editor (the emulation is
+  wrong, not the page): the project option `maxTouchPoints: 5` (`playwright.config.ts`), applied by
+  `tests/fixtures.ts` to the `context` fixture and by `newProjectContext` (`tests/helpers.ts`) to every other
+  context, as an init script that overrides the `Navigator.prototype.maxTouchPoints` getter before any page
+  script runs. The engine test asserts the value and BlockNote's mobile toolbar.
+- Side menu off screen on touch (fixed): `style.css` set `padding-inline: 16px` on `.bn-editor` for
+  `pointer: coarse`, but BlockNote's side menu ("+" and drag handle, 48 px wide) sits left of the block, so it was
+  at x = -32 and a finger could not reach it (Playwright: "element is outside of the viewport"). Now
+  `padding-inline: 48px 16px` on coarse pointers. Found by the side menu touch test on both iPhone profiles.
 
 ## Open risks
 

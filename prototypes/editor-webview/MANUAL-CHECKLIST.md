@@ -34,6 +34,9 @@ server URL. Record device, OS version and Expo Go version: _____________________
 5. **Keyboard and cursor.** Tap in the middle of a word, type; tap the last line near the bottom of the screen.
    Expected: the keyboard opens on the first tap; the caret is where tapped; the line being edited stays visible
    above the keyboard (not hidden behind it); no zoom-in on focus; on iOS no "< > Done" bar.
+   Partly covered by "touch: a tap inside existing text focuses the editor and puts the caret at the tapped
+   character" (WebKit/Chromium touch emulation): a tap focuses the editor and the caret lands on the tapped
+   character. Device-only: the keyboard opening, the line staying above it, zoom, the accessory bar.
    Result:
 
 6. **Selection.** Long-press a word, drag the selection handles over two lines.
@@ -43,15 +46,26 @@ server URL. Record device, OS version and Expo Go version: _____________________
 7. **Formatting toolbar.** With text selected, use BlockNote's floating toolbar: bold, italic, link.
    Expected: the toolbar appears near the selection, is not hidden by the keyboard or the native selection menu,
    buttons react to taps, formatting is applied and visible in the browser.
+   Partly covered by "touch: select text, BlockNote's mobile formatting toolbar appears, tap Bold makes it bold
+   (DOM, editor, server)" (WebKit/Chromium touch emulation): with a selection and a simulated keyboard (shorter
+   viewport) BlockNote shows its mobile toolbar, Bold reacts to a tap and reaches the server. Device-only: making
+   the selection by long-press, placement against the real keyboard and native menu, italic and link.
    Result:
 
 8. **Slash menu.** On an empty line type `/` and scroll the menu; pick "Heading 2" by tap.
    Expected: the menu is visible above the keyboard, scrolls by touch, the pick works.
+   Partly covered by "touch: side menu by tap: '+' adds a block below and opens the block menu; ..."
+   (WebKit/Chromium touch emulation): "Heading 2" picked by tap in the slash menu works. Device-only: typing `/`
+   on the on-screen keyboard, the menu above the keyboard, scrolling it by touch.
    Result:
 
 9. **Side menu (block handle "+" and drag handle).** Tap a block; try the "+" and the drag handle.
    Expected: note whether they appear at all on touch (BlockNote shows them on hover). If not, write what is
    missing: this decides whether a custom mobile toolbar is needed.
+   Partly covered by "touch: side menu by tap: '+' adds a block below and opens the block menu; the drag handle
+   opens its menu and Delete works" (WebKit/Chromium touch emulation): after a tap on a block the side menu shows
+   inside the screen, "+" and the drag handle menu work by tap. Device-only: whether real iOS/Android taps show
+   it the same way, dragging a block by the handle.
    Result:
 
 10. **Scrolling.** Add ~40 lines (paste or Enter); scroll with the keyboard closed and with it open.
@@ -60,15 +74,15 @@ server URL. Record device, OS version and Expo Go version: _____________________
 
 11. **Read-only.** Tap the "Editor" button to switch to "Viewer (read-only)". Try to type. Edit in the browser.
     Expected: no keyboard / no change in the app; the browser's edits appear live in the app.
-   Partly covered by WebKit test: "viewer: cannot edit (UI and server), receives updates live" and the bridge
-   `setReadOnly` step, on both WebKit projects.
+    Partly covered by WebKit test: "viewer: cannot edit (UI and server), receives updates live" and the bridge
+    `setReadOnly` step, on both WebKit projects.
     Result:
 
 12. **Dark theme.** Tap "Light" to switch to "Dark" (and back).
     Expected: editor background and text switch without reconnecting (status stays `connected`); menus and
     toolbar are readable in dark mode.
-   Partly covered by WebKit test: the bridge test's `setTheme` step on both WebKit projects (no reconnect not
-   asserted; readability not checked).
+    Partly covered by WebKit test: the bridge test's `setTheme` step on both WebKit projects (no reconnect not
+    asserted; readability not checked).
     Result:
 
 13. **Reconnect after airplane mode.** With the doc open and `connected`, switch on airplane mode for ~20 s,

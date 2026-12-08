@@ -1,6 +1,6 @@
 // Cold-load measurements of the built bundle (fresh context = empty cache). Printed and attached to the report.
-import { test } from "@playwright/test";
-import { editorUrl, uniqueDoc } from "./helpers";
+import { test } from "./fixtures";
+import { editorUrl, newProjectContext, uniqueDoc } from "./helpers";
 
 for (const cpu of [1, 4]) {
   test(`metrics: cold load, CPU slowdown x${cpu}`, async ({ browser, browserName }, info) => {
@@ -11,8 +11,7 @@ for (const cpu of [1, 4]) {
     );
     const runs: { domContentLoaded: number; editorVisible: number; connected: number }[] = [];
     for (let i = 0; i < 3; i++) {
-      const u = info.project.use;
-      const ctx = await browser.newContext({ viewport: u.viewport, userAgent: u.userAgent, isMobile: u.isMobile, hasTouch: u.hasTouch, deviceScaleFactor: u.deviceScaleFactor });
+      const ctx = await newProjectContext(browser, info);
       const page = await ctx.newPage();
       if (cpu > 1) {
         const cdp = await ctx.newCDPSession(page);

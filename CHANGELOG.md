@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-08 · Prototype B: BlockNote touch UI on WebKit, review leftovers
+
+Not committed yet.
+
+**Changes**
+
+- `editor/tests/fixtures.ts` (new): a `maxTouchPoints` project option. `webkit-iphone` sets it to 5, and an init script overrides `Navigator.prototype.maxTouchPoints` before page scripts run. `newProjectContext` (helpers) applies the same script. Every spec imports `test` from `./fixtures`, and the metrics spec now uses `newProjectContext`.
+- `editor/tests/editor.spec.ts`:
+  - the `test.fixme` is removed;
+  - the engine test now checks width, devicePixelRatio, user agent, coarse pointer and `maxTouchPoints` against the project config;
+  - it proves the touch path through a signal from BlockNote itself: after selecting text with the simulated keyboard open, `.bn-mobile-formatting-toolbar` appears on touch projects, and only the desktop toolbar on the others;
+  - the localStorage fallback test now asserts the stored toggle values `"true"`, `"false"`, `"true"`.
+- `editor/tests/touch.spec.ts` (new), on `webkit-iphone` and `iphone-15-chromium`, with real taps:
+  - mobile toolbar → Bold, checked in the DOM, `editor.document` and the server Y.Doc;
+  - side menu: "+" → slash menu → Heading 2; drag handle → Delete;
+  - a tap puts the caret at the tapped character.
+- `editor/src/style.css`: bundle fix. On coarse pointers the side menu sat at x = −32 (off screen, so it could not be tapped). The padding is now `padding-inline: 48px 16px`.
+- `editor/tests/cross-browser.spec.ts`: no hand-built `TestInfo`. The helpers take `{ hasTouch }` from the Desktop Safari profile.
+- README:
+  - `install-deps webkit` note next to `$P test`;
+  - the Known issues about `libavif16`/`LD_PRELOAD` and `maxTouchPoints` = 0 are replaced by the override and side-menu notes;
+  - the results table is updated (17 tests per project).
+- MANUAL-CHECKLIST: items 5, 7, 8 and 9 are marked "partly covered", each with what stays device-only. Item 6 is not marked. Items 11 and 12 are re-indented.
+
+**Verified**
+
+- From a clean install (node_modules removed), no `LD_PRELOAD`, with P = `npx -y pnpm@12.26.0 --dir prototypes/editor-webview`:
+  - `$P install`: exit 0.
+  - `$P test` (build, then all 5 projects): exit 0, "66 passed (58.7s)", "19 skipped", wall time 64 s.
+- `typecheck`: exit 0 (developer).
+- The strict reviewer APPROVED, with no blockers. It confirmed the touch path is active on `webkit-iphone` and that no test was weakened.
+
+**Open**
+
+- The reviewer's minor points:
+  - assert the override in contexts created by the helpers (co-edit, viewer);
+  - poll `isFocused()` after the tap;
+  - assert `anchorNode` in the caret test;
+  - use the typed `maxTouchPoints` fixture in the engine test;
+  - rewrap two long lines in README section 4.
+- Still device-only: long-press and the native selection handles, the real virtual keyboard, dragging blocks, and the items that need iOS/Android WebViews.
+
 ## 2026-12-08 · Prototype B: editor tests on WebKit (iOS engine)
 
 Not committed yet.
