@@ -56,7 +56,7 @@ flowchart LR
   app -- WebSocket --> collab
   api -- SQL --> db
   collab -- SQL --> db
-  db -. NOTIFY space_changes .-> api
+  db -. NOTIFY organizer_changes .-> api
   db -. NOTIFY doc_restored .-> collab
 ```
 
@@ -128,9 +128,10 @@ deploy/         docker-compose, Caddy snippet, backup configuration
 
 1. Prototypes: BlockNote with the Hocuspocus provider inside an Expo WebView; converting Yjs state to blocks in
    Node with `@blocknote/server-util`.
-2. Then additive migrations, as new migration files (migration 0001 is not edited): `users.keycloak_sub` and a
-   nullable `password_hash` (ADR-009), the `space_changes` NOTIFY trigger (ADR-011), and the removal of guest
-   mode (ADR-015).
+2. Done on 2026-12-10 by editing the initial schema `docs/database/schema.sql` in place (no production data
+   yet), not by additive migrations: `users.keycloak_sub` (`not null unique`; `password_hash` dropped
+   entirely) (ADR-009), the `organizer_changes` NOTIFY trigger (ADR-011), and the removal of guest mode
+   (ADR-015). From the first production data on, schema changes are new additive migrations.
 
 ## Decisions
 

@@ -58,13 +58,16 @@ Enforcement:
 - Invites store only the SHA-256 hash of the token; `create_invite` and `accept_invite` are the only way in;
   an invite can be bound to an email.
 - Each user gets a personal space on sign-up that cannot be moved, archived or deleted.
-- Guests cannot invite or be invited into other people's spaces (guess), so deleting an expired guest never
-  touches shared data.
+- Users are identified by Keycloak's `sub` (`users.keycloak_sub`); the app stores no passwords. The sub
+  lookup and the first-sign-in insert use a separate `organizer_auth` role; the app role cannot read
+  `keycloak_sub`.
 
-  Note (2026-12-07): guest mode is dropped by ADR-015 in [`../architecture/decisions.md`](../architecture/decisions.md);
-  removal is a future additive migration.
-- The app role has no access to `users.password_hash`; sign-in and sign-up use a separate `organizer_auth`
-  role.
+  Note (2026-12-10): `users.email` is no longer unique (a plain index remains for lookup). Email is owned by
+  Keycloak; the identity key is `keycloak_sub`.
+
+  Note (2026-12-10): guest mode (ADR-015 in [`../architecture/decisions.md`](../architecture/decisions.md))
+  and `password_hash` were removed by editing the initial schema in place, since there is no production
+  data yet.
 
 Consequences:
 
@@ -99,7 +102,7 @@ Consequences:
 
 - Rollback never deletes history.
 - `purge_deleted(age)` removes records trashed longer than the age (30 days, guess) together with their
-  versions. Deleting an account or an expired guest removes every space they solely own, including the log.
+  versions. Deleting an account removes every space they solely own, including the log.
   So history is lost for purged and deleted records.
 - Size: a 50 KB document with 200 versions is roughly 10-20 MB with Yjs snapshots (an estimate, not a
   measurement). If `revisions` grows large it can be partitioned by month, or old snapshots replaced by
@@ -171,7 +174,8 @@ Note (2026-12-07): the live-update transport is superseded by ADR-011 in
 Consequences:
 
 - Concurrent edits to different fields merge; edits to the same field give a 409.
-- Live propagation through `LISTEN/NOTIFY` is unconfirmed.
+- Live propagation: trigger `t9_notify` sends `{space_id, entity, id, op, version}` on channel
+  `organizer_changes` (2026-12-10; see the README). Delivery through the API is not built yet.
 - The REST/WebSocket API and the code that sets `app.user_id` are not done yet.
 
 Rejected alternatives: none named in the design (real-time co-editing for these entities is not chosen).
@@ -180,6 +184,5 @@ Rejected alternatives: none named in the design (real-time co-editing for these 
 
 - Document checkpoint interval of 10 minutes of active editing, and trash retention of 30 days.
 - Records cannot move between spaces in the first version.
-- Guests can neither invite nor be invited, so their data never mixes with shared spaces.
 - `recurrence` (RRULE) and `attendee_ids` on events are in scope now.
 - A user who is the only owner of a space deletes the space when deleting the account.

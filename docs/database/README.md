@@ -40,27 +40,94 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| `schema.sql` | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, cycle guard, personal-space and owner protection, guest rules); Row Level Security policies; functions. |
-| `tests.sql` | 70 behavioural checks, run as ordinary users, a guest and the superuser (see below). |
+| `schema.sql` | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
+| `tests.sql` | 90 behavioural checks, run as ordinary users and the superuser (see below). |
 | `run.sh` | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
 
 Main functions in `schema.sql`:
 
-- Access helpers: `app_user_id`, `space_role_of`, `has_role`, `shares_space_with`, `user_is_guest`.
+- Access helpers: `app_user_id`, `space_role_of`, `has_role`, `shares_space_with`.
 - Invites: `create_invite`, `accept_invite`.
 - Versions: `create_document_checkpoint`, `restore_revision`, `changed_fields_since`.
-- Maintenance: `delete_expired_guests`, `purge_deleted`.
+- Maintenance: `purge_deleted`.
+- Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
-  `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`, `check_space_has_owner`,
-  `forbid_guest_members`, `delete_user_spaces`, `user_create_personal_space`.
+  `notify_change`, `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`,
+  `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
 
-### What `tests.sql` covers
+## Identity: Keycloak
 
-`tests.sql` contains 70 checks. The count is the number of `perform test.check(...)`,
-`perform test.fails(...)` and `perform test.zero_rows(...)` calls (51 + 18 + 1; none is inside a loop). Groups:
+Sign-in is Keycloak only (realm `myapps`; clients use PKCE; the API verifies the JWT). The app stores no
+passwords and has no guest mode.
 
+- `users.keycloak_sub` (`text not null unique`) holds the token's `sub` claim and identifies the user.
+- `users.email` (`citext not null`) is not unique: it is owned by Keycloak, refreshed from the token claims
+  together with `users.display_name`, and two accounts may share it. A plain index `users_email_idx` is for
+  looking users up by email (for example an admin or invite-by-email search). The identity key is
+  `keycloak_sub`.
+- The API must refresh `users.email` only from a verified email (Keycloak `email_verified` claim is true),
+  because invites bound to an email rely on it (`accept_invite` compares the invite email with the user's).
+- The API resolves `sub` to `users.id` and inserts the user on first sign-in as `organizer_auth`, which has
+  full access to `users` (ADR-009 in [`../architecture/decisions.md`](../architecture/decisions.md)).
+  The insert trigger creates the personal space.
+- Every other request runs as `organizer_app` with `app.user_id` set to `users.id`. That role can read
+  `id`, `email`, `display_name`, `avatar_url`, `settings` and `created_at` of itself and of people it shares
+  a space with, can update `display_name`, `avatar_url` and `settings`, and cannot read `keycloak_sub`.
+
+## Live updates: channel `organizer_changes`
+
+Areas, tasks, events and document metadata are pushed to clients as: `pg_notify` → API `LISTEN` →
+Server-Sent Events → the client refetches.
+
+- Trigger `t9_notify` (function `notify_change`) runs `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` on
+  `areas`, `documents`, `tasks` and `events`.
+- It calls `public.organizer_send_notify('organizer_changes', payload)`, schema-qualified; that small
+  function calls `pg_catalog.pg_notify`. Both functions have a fixed `search_path = pg_catalog, public`, so
+  the caller's `search_path` cannot redirect the call. The payload is small JSON with no row data (NOTIFY
+  payloads are limited to 8000 bytes):
+
+  ```json
+  {"space_id": "<uuid>", "entity": "area|document|task|event", "id": "<uuid>", "op": "insert|update|delete", "version": 3}
+  ```
+
+  `op` is the SQL operation: a move to the trash is an `update` (it sets `deleted_at`); `delete` is a hard
+  delete, and `space_id`, `id` and `version` then come from `OLD` (the last version of the deleted row);
+  for `insert` and `update` they come from `NEW`.
+- An `UPDATE` notifies only when a metadata field changed (the same rule as `meta_changed_fields`, which
+  ignores `version`, `updated_at`, `updated_by`, `search`, `ydoc`, `content`, `plain_text` and
+  `has_unversioned_changes`). So a no-op update, a document content edit (`ydoc`, `content`,
+  `plain_text`) and a document checkpoint send nothing: Hocuspocus carries document content.
+- Notifications are delivered on commit and never for a rolled-back transaction. PostgreSQL drops a
+  notification whose channel and payload equal another one in the same transaction; payloads differ in
+  `id`, `op` or `version`, so in practice each row change gets one.
+- The API (not built yet) must forward a notification only to clients that are members of its `space_id`; the client then
+  refetches through the normal API, so RLS still decides what it reads.
+- One transaction may emit several notifications for the same row (for example an insert and then an
+  update). Clients should debounce by entity and `id` (about 50–100 ms) and ignore a notification whose
+  `version` is not newer than the version they have loaded.
+- Open for the API: hard-deleting a space cascades its `space_members` away in the same transaction, so
+  "forward only to members of `space_id`" finds nobody at commit; the API needs another way to reach the
+  former members (for example remembering members per open stream).
+- Open for the API: changes to `space_members` send no notification, so a client is not told when it gains
+  or loses access to a space.
+
+## Document content: Yjs
+
+`documents.ydoc` holds the Yjs update of the document (column comment in `schema.sql`). The BlockNote XML
+fragment inside it is named `"blocknote"` everywhere (editor, Hocuspocus, server-side conversion); the
+name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constant `FRAGMENT`, used by
+`editor/src/CollabEditor.tsx`).
+`content` and `plain_text` are derived from it at each save.
+
+## What `tests.sql` covers
+
+`tests.sql` contains 90 checks, one `ok:` line each. The count is the number of calls to
+`test.check(...)`, `test.fails(...)`, `test.zero_rows(...)` and the notification helpers
+`test.one_notice(...)` / `test.no_notice(...)` (53 + 19 + 1 + 17; none is inside a loop). Groups:
+
+- `keycloak_sub` is required and unique; two users with different `keycloak_sub` may share an email.
 - Sign-up creates a personal space and an owner membership; each entity writes revision 1 on create.
 - Updates bump the version and record `changed_fields`; no-op updates and document autosaves do not create
   versions; checkpoints do, with all co-authors and the Yjs state; a second checkpoint without changes does
@@ -69,14 +136,23 @@ Main functions in `schema.sql`:
   the whole history, for tasks and for documents (content and Yjs state).
 - Stale writes (`WHERE version = $base`) touch zero rows; `changed_fields_since` returns the union of later
   changes.
-- Isolation: another user sees none of the data, history or password hashes; a viewer can read but not
+- Isolation: another user sees none of the data or history, and the app role cannot read `keycloak_sub`; a viewer can read but not
   write; an editor can write but not hard-delete or manage members; invites work once, only for the right
   email, and store only a hash.
 - Integrity: cross-space references, assignees outside the space, `space_id` changes, cycles in task trees,
   invalid events and done tasks without `completed_at` are rejected; removing the last owner is rejected;
-  guests cannot join other spaces; a personal space cannot be trashed or deleted.
-- Maintenance: expired guests are removed with their space and log; purging the trash removes records and
-  their versions; deleting a user removes memberships and the personal space.
+  a personal space cannot be trashed or deleted.
+- Live updates: exactly one notification on `organizer_changes`, with the expected payload, for each
+  insert, update and hard delete of an area, document, task and event, and for trashing a task (an
+  `update` with the new version); one notification each for a task and its area when the area is
+  hard-deleted; none for a no-op task update, a
+  `ydoc`-only or `content`/`plain_text`-only document update, or a document checkpoint. For this section the
+  tests replace `public.organizer_send_notify` with a recording version that writes each call to
+  `test.notices` (no `search_path` shadowing), and restore the real one afterwards (a check confirms the restored body calls
+  `pg_catalog.pg_notify`); they do not test delivery
+  over `LISTEN` (checked by hand once, see `CHANGELOG.md` 2026-12-10).
+- Maintenance: purging the trash removes records and their versions; deleting a user removes memberships
+  and the personal space.
 
 ## Not covered
 

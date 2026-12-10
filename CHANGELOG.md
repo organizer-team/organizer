@@ -1,5 +1,69 @@
 # Changelog
 
+## 2026-12-10 · Database follow-up: notify hardening, non-unique email, doc alignment
+
+Not committed yet.
+
+**Changes**
+
+- `docs/database/schema.sql` (initial schema edited in place):
+  - new `organizer_send_notify(channel, payload)`, which calls `pg_catalog.pg_notify`; `notify_change` calls it as `public.organizer_send_notify`, and both functions set `search_path = pg_catalog, public`;
+  - `grant execute` on `organizer_send_notify` to `organizer_app`;
+  - DELETE notifications take `space_id`, `id` and `version` from OLD;
+  - `users.email` is no longer unique; plain index `users_email_idx` for lookup; `keycloak_sub` stays unique.
+- `docs/database/tests.sql`:
+  - the `search_path` shadowing of `pg_notify` is gone; the tests replace `organizer_send_notify` with a recording version and restore it, and a check confirms the restored body calls `pg_catalog.pg_notify`;
+  - new checks: two users may share an email; trashing a task sends one `update` notice; hard-deleting an area that holds a task sends one notice for the task and one for the area;
+  - 90 checks (was 86).
+- `docs/database/README.md`:
+  - Identity: email is non-unique, owned by Keycloak, and refreshed only from a verified email (`email_verified`);
+  - Live updates: the wrapper; DELETE values come from OLD; clients debounce by entity+id (about 50–100 ms) and ignore a notification whose version is not newer than the loaded one; open API items (a hard-deleted space's members are gone at commit; `space_members` changes send nothing);
+  - Yjs: fragment name `"blocknote"` confirmed in `prototypes/editor-webview/shared/src/fragment.ts`;
+  - "What tests.sql covers" is now a `##` section, with the new count.
+- `docs/database/decisions.md`: dated note that `users.email` is no longer unique.
+- `docs/architecture/decisions.md`: dated 2026-12-10 notes in ADR-009 (`password_hash` dropped), ADR-011 (channel `organizer_changes`, new payload, done in place), ADR-015 (removed in place, not by a migration) and the follow-up list.
+- `docs/architecture/README.md`: diagram shows `NOTIFY organizer_changes`; Next steps item 2 says the work was done in place.
+- `CLAUDE.md`, Domain rules: until there is production data, `docs/database/schema.sql` may be edited in place; after that, only new additive migrations.
+
+**Verified**
+
+- `sh docs/database/run.sh` as `postgres` in a throwaway `postgres:16` container: exit status 0, 90 `ok:` lines, 0 failed, `ALL TESTS PASSED`, wall time 0.43 s.
+- By hand, after the run: `LISTEN organizer_changes` received a real notification for a task insert.
+- Strict review: rejected in round 1 (the architecture docs contradicted the schema), approved in round 2.
+
+**Open**
+
+- `test.fails` accepts any error; the checks do not assert a SQLSTATE (for example 23502 and 23505 for `keycloak_sub`).
+- No notification tests for `restore_revision` or for a write rejected by RLS.
+- ADR-015's Decision line still ends "Not done yet."; the dated note after it corrects it.
+- A few README lines go past the file's ~110-column wrap.
+- The API (not built yet) must handle notifications for a hard-deleted space and changes to `space_members`.
+
+## 2026-12-10 · Database: Keycloak identity, no guest mode, live-update notifications
+
+Not committed yet.
+
+**Changes**
+
+- `docs/database/schema.sql` (initial schema edited in place, no migration files; there is no production data):
+  - `users`: removed `password_hash`, `is_guest`, `guest_expires_at`, their check constraint and `users_guest_expiry_idx`; added `keycloak_sub text not null unique`; kept `email` and `display_name`;
+  - removed guest logic: `user_is_guest`, `forbid_guest_members` and trigger `t1_guest`, `delete_expired_guests`, the guest check in `create_invite`; `accept_invite` now only rejects a missing current user;
+  - `organizer_app` column grant on `users` no longer lists the guest columns and does not include `keycloak_sub`;
+  - new trigger function `notify_change` and triggers `t9_notify` (AFTER INSERT/UPDATE/DELETE) on `areas`, `documents`, `tasks`, `events`: `pg_notify('organizer_changes', {space_id, entity, id, op, version})`; an UPDATE notifies only when a metadata field changed, so document `ydoc`/`content`/`plain_text` edits and checkpoints send nothing;
+  - column comment on `documents.ydoc`: Yjs update, BlockNote fragment named "blocknote".
+- `docs/database/tests.sql`: seed users with `keycloak_sub`; guest user replaced by a non-member user (Dave); guest tests removed; `password_hash` check replaced by "app role cannot read keycloak_sub"; new checks: `keycloak_sub` required and unique, one notification with the right payload per insert/update/delete on each of the four entities, none for `ydoc`-only, `content`-only, no-op and checkpoint updates (`pg_notify` shadowed by `test.pg_notify` via `search_path`). 86 checks (was 70).
+- `docs/database/README.md`: new sections "Identity: Keycloak", "Live updates: channel organizer_changes", "Document content: Yjs"; guest and password text removed; function list and test summary updated.
+- `docs/database/decisions.md`: ADR-002/003/005 and open items updated for Keycloak identity, guest removal and the notify channel (dated notes).
+
+**Verified**
+
+- `sh docs/database/run.sh`, run as `postgres` inside a throwaway `postgres:16` container (no local `psql` on the host): exit status 0, 86 `ok:` lines, summary `ALL TESTS PASSED`.
+- By hand in the same container: `LISTEN organizer_changes` received the real notification for a task insert; a `ydoc`-only document update sent none.
+
+**Open**
+
+- None; the earlier items are resolved by the follow-up entry above.
+
 ## 2026-12-08 · Prototype B: Android manual check results
 
 Not committed yet.

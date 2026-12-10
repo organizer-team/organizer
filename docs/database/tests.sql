@@ -59,22 +59,31 @@ grant execute on all functions in schema test to organizer_app;
 -- ---------------------------------------------------------------- users and personal spaces
 
 do $$
-declare a uuid; b uuid; c uuid; g uuid;
+declare a uuid; b uuid; c uuid; d uuid;
 begin
-  insert into users (email, password_hash, display_name) values ('a@x.io', 'h', 'Alice') returning id into a;
-  insert into users (email, password_hash, display_name) values ('b@x.io', 'h', 'Bob')   returning id into b;
-  insert into users (email, password_hash, display_name) values ('c@x.io', 'h', 'Carol') returning id into c;
-  insert into users (email, password_hash, display_name, is_guest, guest_expires_at)
-    values ('g@guest.io', 'h', 'Guest', true, now() - interval '1 hour') returning id into g;
+  insert into users (keycloak_sub, email, display_name) values ('sub-a', 'a@x.io', 'Alice') returning id into a;
+  insert into users (keycloak_sub, email, display_name) values ('sub-b', 'b@x.io', 'Bob')   returning id into b;
+  insert into users (keycloak_sub, email, display_name) values ('sub-c', 'c@x.io', 'Carol') returning id into c;
+  insert into users (keycloak_sub, email, display_name) values ('sub-d', 'd@x.io', 'Dave')  returning id into d;
   perform set_config('t.a', a::text, false);
   perform set_config('t.b', b::text, false);
   perform set_config('t.c', c::text, false);
-  perform set_config('t.g', g::text, false);
+  perform set_config('t.d', d::text, false);
+
+  perform test.fails('insert into users (email, display_name) values (''e@x.io'', ''Eve'')',
+                     'keycloak_sub is required');
+  perform test.fails('insert into users (keycloak_sub, email, display_name) values (''sub-a'', ''e@x.io'', ''Eve'')',
+                     'keycloak_sub is unique');
 
   perform test.check((select count(*) from areas where is_personal) = 4, 'each user gets a personal space');
   perform test.check((select count(*) from space_members where role = 'owner') = 4, 'creator is owner of the personal space');
   perform test.check((select count(*) from revisions where entity_type = 'area' and op = 'create') = 4,
                      'creating a space writes revision 1');
+  -- email is not unique: two Keycloak accounts may share one (removed again so later counts hold)
+  insert into users (keycloak_sub, email, display_name) values ('sub-e', 'a@x.io', 'Alice 2');
+  perform test.check((select count(*) from users where email = 'a@x.io') = 2,
+                     'two users with different keycloak_sub may share an email');
+  delete from users where keycloak_sub = 'sub-e';
 end $$;
 
 -- ---------------------------------------------------------------- creating entities as a normal user
@@ -211,7 +220,7 @@ begin
   perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
                             test.id('space_a'), test.id('space_a'), 'intruder'),
                      'Bob cannot insert into Alice''s space');
-  perform test.fails('select password_hash from users', 'app role cannot read password_hash');
+  perform test.fails('select keycloak_sub from users', 'app role cannot read keycloak_sub');
   perform test.check((select count(*) from users) = 1, 'Bob sees only himself in users');
 end $$;
 
@@ -290,7 +299,7 @@ begin
   perform test.fails(format('update tasks set space_id = %L where id = %L', other_space, test.id('task')),
                      'space_id is immutable');
   perform test.fails(format('insert into tasks (space_id, area_id, title, assignee_id) values (%L, %L, %L, %L)',
-                            test.id('space_a'), test.id('space_a'), 'bad assignee', test.id('g')),
+                            test.id('space_a'), test.id('space_a'), 'bad assignee', test.id('d')),
                      'assignee must be a member of the space');
 
   insert into areas (parent_id, title) values (other_space, 'Backend') returning id into x;
@@ -340,12 +349,129 @@ begin
                      'the last owner cannot be removed');
 end $$;
 
--- guests cannot join someone else''s space
-do $$
+-- ---------------------------------------------------------------- live-update notifications
+-- organizer_send_notify is replaced by a recording version for this section and restored after it,
+-- so the checks see exactly what the triggers send (delivery itself is PostgreSQL's job).
+
+reset role;
+create table test.notices (n serial, channel text, payload jsonb);
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  insert into test.notices (channel, payload) values (p_channel, p_payload::jsonb)
+$$;
+grant select, insert, delete on test.notices to organizer_app;
+grant usage on sequence test.notices_n_seq to organizer_app;
+grant execute on function public.organizer_send_notify(text, text) to organizer_app;
+-- the single notice recorded since the last call must equal the expected payload
+create function test.one_notice(p_expected jsonb, p_msg text) returns void language plpgsql as $$
+declare v_count int; v_ok boolean;
 begin
-  perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''editor'')',
-                            test.id('space_team'), test.id('g')), 'a guest cannot be added to another user''s space');
+  select count(*), bool_and(channel = 'organizer_changes' and payload = p_expected)
+    into v_count, v_ok from test.notices;
+  delete from test.notices;
+  perform test.check(v_count = 1 and v_ok, p_msg || ' (' || v_count || ' notices)');
 end $$;
+create function test.no_notice(p_msg text) returns void language plpgsql as $$
+declare v_count int;
+begin
+  select count(*) into v_count from test.notices;
+  delete from test.notices;
+  perform test.check(v_count = 0, p_msg || ' (' || v_count || ' notices)');
+end $$;
+
+grant execute on all functions in schema test to organizer_app;
+select test.as_user('a');
+
+do $$
+declare sp uuid := test.id('space_team'); ar uuid; d uuid; t uuid; e uuid;
+begin
+  delete from test.notices;
+
+  -- area
+  insert into areas (parent_id, title) values (sp, 'Notify') returning id into ar;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'insert', 'version', 1),
+                          'area insert notifies');
+  update areas set title = 'Notify 2' where id = ar;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'update', 'version', 2),
+                          'area update notifies');
+
+  -- document
+  insert into documents (space_id, area_id, title) values (sp, ar, 'Doc') returning id into d;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'document', 'id', d, 'op', 'insert', 'version', 1),
+                          'document insert notifies');
+  update documents set title = 'Doc 2' where id = d;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'document', 'id', d, 'op', 'update', 'version', 2),
+                          'document metadata update notifies');
+  update documents set ydoc = '\x01'::bytea where id = d;
+  perform test.no_notice('document ydoc-only update does not notify');
+  update documents set content = '[{"type":"paragraph"}]', plain_text = 'x' where id = d;
+  perform test.no_notice('document content-only update does not notify');
+  perform create_document_checkpoint(d, array[test.id('a')]);
+  perform test.check((select version from documents where id = d) = 3, 'checkpoint created version 3');
+  perform test.no_notice('document checkpoint does not notify');
+
+  -- task
+  insert into tasks (space_id, area_id, title) values (sp, ar, 'Task') returning id into t;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'insert', 'version', 1),
+                          'task insert notifies');
+  update tasks set priority = 3 where id = t;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'update', 'version', 2),
+                          'task update notifies');
+  update tasks set priority = 3 where id = t;
+  perform test.no_notice('no-op task update does not notify');
+
+  -- event
+  insert into events (space_id, area_id, title, start_at, end_at)
+    values (sp, ar, 'Event', now(), now() + interval '1 hour') returning id into e;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'event', 'id', e, 'op', 'insert', 'version', 1),
+                          'event insert notifies');
+  update events set location = 'Room 1' where id = e;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'event', 'id', e, 'op', 'update', 'version', 2),
+                          'event update notifies');
+
+  -- deletes (Alice owns the space)
+  delete from events where id = e;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'event', 'id', e, 'op', 'delete', 'version', 2),
+                          'event delete notifies');
+  delete from tasks where id = t;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'delete', 'version', 2),
+                          'task delete notifies');
+  delete from documents where id = d;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'document', 'id', d, 'op', 'delete', 'version', 3),
+                          'document delete notifies');
+  delete from areas where id = ar;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'delete', 'version', 2),
+                          'area delete notifies');
+
+  -- trashing a task is an update with the new version
+  insert into areas (parent_id, title) values (sp, 'Notify 3') returning id into ar;
+  insert into tasks (space_id, area_id, title) values (sp, ar, 'Task 2') returning id into t;
+  delete from test.notices;
+  update tasks set deleted_at = now() where id = t;
+  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'update', 'version', 2),
+                          'trashing a task notifies an update with the new version');
+
+  -- hard-deleting an area that still holds a task notifies both rows
+  delete from areas where id = ar;
+  perform test.check((select count(*) from test.notices) = 2
+                     and exists (select 1 from test.notices where channel = 'organizer_changes' and payload =
+                       jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'delete', 'version', 2))
+                     and exists (select 1 from test.notices where channel = 'organizer_changes' and payload =
+                       jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'delete', 'version', 1)),
+                     'deleting an area with a task notifies the task and the area');
+  delete from test.notices;
+end $$;
+
+reset role;
+-- restore the real sender, identical to schema.sql
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  select pg_catalog.pg_notify(p_channel, p_payload)
+$$;
+select test.check((select prosrc like '%pg_catalog.pg_notify%' and prosrc not like '%test.notices%'
+                   from pg_proc where oid = 'public.organizer_send_notify(text, text)'::regprocedure),
+                  'organizer_send_notify is restored to the real pg_notify');
+select test.as_user('a');
 
 -- ---------------------------------------------------------------- feed, maintenance
 
@@ -356,19 +482,6 @@ begin
 end $$;
 
 select test.as_admin();
-
--- guest cleanup removes the guest, their personal space and the journal
-do $$
-declare sp uuid;
-begin
-  select id into sp from areas where created_by = test.id('g') and is_personal;
-  perform test.check(sp is not null, 'guest has a personal space before cleanup');
-  perform delete_expired_guests();
-  perform test.check(not exists (select 1 from users where id = test.id('g'))
-                     and not exists (select 1 from areas where space_id = sp)
-                     and not exists (select 1 from revisions where space_id = sp),
-                     'expired guest is removed with their space and revisions');
-end $$;
 
 -- trash purge removes records and their versions, keeps everything else
 do $$

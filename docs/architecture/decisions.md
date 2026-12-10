@@ -107,6 +107,8 @@ Consequences:
 - Revoking access takes effect when the token expires, usually minutes (guess).
 - Login depends on the one Keycloak host.
 - Schema change (additive migration): a unique `keycloak_sub` column on `users` and a nullable `password_hash`.
+  Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place (no production data yet):
+  `password_hash` was dropped entirely and `keycloak_sub` is `not null unique`.
 - Guest mode is not needed because anyone can register; see ADR-015.
 
 Rejected alternatives:
@@ -165,6 +167,10 @@ Consequences:
 - React Native has no SSE built in, so the Expo app needs a small library. A suspended app closes its stream,
   which push notifications would cover later (a separate decision).
 - Needs an additive migration for the notify trigger.
+
+Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place (no production data yet).
+The channel is `organizer_changes` (not `space_changes`) and the payload is `{space_id, entity, id, op, version}`
+(trigger `t9_notify`, function `notify_change`).
 
 Rejected alternatives:
 
@@ -256,11 +262,15 @@ Context: registration through Keycloak is open (ADR-009), so anyone can register
 Decision: guest mode is not needed. `is_guest`, guest expiry and `delete_expired_guests` are to be removed by a
 future additive migration. Not done yet.
 
+Note (2026-12-10): guest mode was removed by editing the initial schema docs/database/schema.sql in place (no
+production data yet), not by an additive migration.
+
 Consequences:
 
 - Changes ADR-002's guest bullets (guests): the rule that guests cannot invite or be invited no longer applies
   once the guest concept is gone.
 - Migration 0001 (today's `schema.sql`) stays as it is; the removal is a new additive migration.
+  Note (2026-12-10): superseded by the note above: the removal was made in `schema.sql` in place.
 
 Rejected alternatives:
 
@@ -285,6 +295,6 @@ Rejected alternatives:
 
 Follow-up work (additive migrations needed):
 
-- `users.keycloak_sub` unique, and a nullable `password_hash` (ADR-009).
-- A trigger that sends `pg_notify('space_changes', ...)` (ADR-011).
-- Removal of guest mode: `is_guest`, guest expiry and `delete_expired_guests` and every guest check that depends on them, such as `user_is_guest()`, the guest checks in the invite functions, the guest check constraint and `users_guest_expiry_idx` (ADR-015).
+- `users.keycloak_sub` unique, and a nullable `password_hash` (ADR-009). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place; `keycloak_sub` is `not null unique` and `password_hash` was dropped entirely.
+- A trigger that sends `pg_notify('space_changes', ...)` (ADR-011). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place; the channel is `organizer_changes` with payload `{space_id, entity, id, op, version}`.
+- Removal of guest mode: `is_guest`, guest expiry and `delete_expired_guests` and every guest check that depends on them, such as `user_is_guest()`, the guest checks in the invite functions, the guest check constraint and `users_guest_expiry_idx` (ADR-015). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place (no production data yet), not by an additive migration.
