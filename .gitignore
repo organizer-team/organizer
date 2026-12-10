@@ -6,3 +6,16 @@
 
 node_modules
 
+.env.*
+!.env.example
+
+# Build and test output
+dist
+coverage
+*.tsbuildinfo
+
+# Logs and editor files
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea

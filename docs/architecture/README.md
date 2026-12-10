@@ -56,7 +56,7 @@ flowchart LR
   app -- WebSocket --> collab
   api -- SQL --> db
   collab -- SQL --> db
-  db -. NOTIFY space_changes .-> api
+  db -. NOTIFY organizer_changes .-> api
   db -. NOTIFY doc_restored .-> collab
 ```
 
@@ -117,6 +117,21 @@ deploy/         docker-compose, Caddy snippet, backup configuration
   `../database/editor-prototype/e2e.cjs`.
 - Component tests for the Expo app (Jest with React Native Testing Library, guess).
 - The commands go into the Commands section of `CLAUDE.md` when each app is created.
+
+## Open questions
+
+- The subdomain for organizer: TBD.
+- The redirect URIs of the Keycloak client `organizer`, for the web client and the Expo app: TBD.
+- The guesses still to verify are listed under "Open items" in [`decisions.md`](decisions.md#open-items-guesses-to-verify-before-building).
+
+## Next steps
+
+1. Prototypes: BlockNote with the Hocuspocus provider inside an Expo WebView; converting Yjs state to blocks in
+   Node with `@blocknote/server-util`.
+2. Done on 2026-12-10 by editing the initial schema `docs/database/schema.sql` in place (no production data
+   yet), not by additive migrations: `users.keycloak_sub` (`not null unique`; `password_hash` dropped
+   entirely) (ADR-009), the `organizer_changes` NOTIFY trigger (ADR-011), and the removal of guest mode
+   (ADR-015). From the first production data on, schema changes are new additive migrations.
 
 ## Decisions
 

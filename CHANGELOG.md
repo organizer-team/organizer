@@ -1,5 +1,342 @@
 # Changelog
 
+## 2026-12-10 · CI workflow, DB_TEST_ADMIN_URL, @types/node pin, ESLint defineConfig
+
+Not committed yet.
+
+**Changes**
+
+- `db/run.sh`: uses `DB_TEST_ADMIN_URL` (superuser admin URL), otherwise the `PG*` variables with database `postgres`. `DATABASE_URL` is never used (`unset` at the top). Docs updated: `db/README.md`, `docs/database/README.md`, `CLAUDE.md` "Commands".
+- `@types/node` pinned to 22.20.7 in `apps/api` and `apps/collab` (22.20.8 is younger than pnpm's default 1-day `minimumReleaseAge`); `minimumReleaseAgeExclude` removed from `pnpm-workspace.yaml`; lockfile updated for that package only.
+- `eslint.config.js`: `defineConfig` from `eslint/config` replaces the deprecated `tseslint.config`.
+- New `.github/workflows/ci.yml`: on `pull_request` and push to `main`; `contents: read`; one concurrency group per ref, superseded runs cancelled; actions pinned to commit SHAs (checkout v7.0.1, setup-node v7.2.0, cache v6.1.0); corepack 0.37.0 from npm. Job `checks`: Node from `.nvmrc`, pnpm from `packageManager`, pnpm store cache, then install --frozen-lockfile, lint, typecheck, format:check, test. Job `db`: `postgres:16` service with health check, `postgresql-client` installed only if `psql` is missing, `pnpm db:test` with `DB_TEST_ADMIN_URL`.
+- `CLAUDE.md`: new "CI" section.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `install --frozen-lockfile` exit 0, "Lockfile passes supply-chain policies" (0.8 s); `lint` exit 0, no findings (1.5 s); `typecheck` exit 0, 6 packages Done (1.8 s); `format:check` exit 0, "All matched files use Prettier code style!" (1.3 s); `test` exit 0, "Scope: 6 of 7 workspace projects", no tests yet (0.9 s).
+- `sh db/run.sh` in a throwaway `postgres:16` container as OS user `nobody`: with `DB_TEST_ADMIN_URL` over TCP with a password, exit 0, 92 `ok:` lines, 0 FAILED/ERROR, `ALL TESTS PASSED` (2.4 s); with only `DATABASE_URL` set, exit 2 with a socket connection error, so the URL was not used.
+- `packageManager` is `pnpm@12.28.0`, the latest on npm; corepack 0.37.0 with an empty `COREPACK_HOME` downloads it and prints `12.28.0`.
+- actionlint v1.7.12 (checksum verified): no findings, exit 0. Afterwards only comments and the corepack version changed (YAML parses, Prettier passes); actionlint was not run again.
+- Strict review: approved in round 1. Afterwards corepack was pinned and the workflow comment corrected.
+- Closes these Open items of the previous entry: the `minimumReleaseAgeExclude`, reuse of `DATABASE_URL` in `run.sh`, and the deprecated `tseslint.config`.
+
+**Open**
+
+- The workflow has not run: `act` is not installed, and shellcheck was not available to actionlint.
+- The `db` job does not install dependencies; pnpm 12 may install them before `pnpm db:test` (verifyDepsBeforeRun), without the store cache. If it does, run `sh db/run.sh` directly in that job.
+- corepack 0.37.0 needs Node 22.22.2 or later; the host has 22.19.0 (EBADENGINE warning). CI gets the latest Node 22.
+- ESLint 9.39.5 is marked deprecated; library packages still have no `exports`/`types`; `isEntityKind` has no test.
+
+## 2026-12-10 · Repository foundation: pnpm monorepo, db/ folder, real commands
+
+Not committed yet.
+
+**Changes**
+
+- pnpm monorepo: root `package.json` (private, `pnpm@12.28.0`, Node >= 22, scripts `lint`, `typecheck`, `format`, `format:check`, `test`, `db:test`), `pnpm-workspace.yaml` (`apps/*`, `packages/*`; prototypes stay standalone pnpm roots), `pnpm-lock.yaml`, `tsconfig.base.json` (strict, ES2022), `eslint.config.js` (ESLint 9 flat config + typescript-eslint), `.prettierrc`, `.prettierignore`, `.editorconfig`, `.nvmrc` (22), `.gitignore` extended.
+- Skeletons with `package.json`, `tsconfig.json`, `src/index.ts`: `@organizer/api`, `@organizer/collab` (NodeNext), `@organizer/web`, `@organizer/mobile` (placeholder, no Expo), `@organizer/shared`, `@organizer/editor` (Bundler).
+- `docs/database/{schema.sql,tests.sql,run.sh}` moved to `db/` with `git mv`; `schema.sql` and `tests.sql` unchanged. `run.sh` works from any directory and accepts `DATABASE_URL` (admin connection; `\connect organizer_test` for the load), falling back to the `PG*` variables. New `db/README.md` (connection, warning about the admin URL, Docker recipe, no migrations framework yet).
+- Path references updated in `CLAUDE.md`, `README.md`, `docs/database/README.md`, `docs/database/decisions.md`, `.claude/commands/team.md`, `.claude/agents/developer.md`. Dated historical notes left as they are.
+- `CLAUDE.md` "Commands" filled with the real commands; `README.md` rewritten: description (zettelkast.com: organizer., auth.), layout, prerequisites, install and checks.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `install --frozen-lockfile` exit 0 (1.0 s); `lint` exit 0, no findings (1.5 s); `typecheck` exit 0, 6 packages Done (1.8 s); `format:check` exit 0, "All matched files use Prettier code style!" (1.2 s); `test` exit 0, "Scope: 6 of 7 workspace projects", no package has tests (0.8 s).
+- Clean copy (tracked + new files, no prototypes): frozen install, lint, typecheck exit 0.
+- `sh db/run.sh` in a throwaway `postgres:16` container as OS user `nobody` with `DATABASE_URL` over TCP with a password: exit 0, 92 `ok:` lines, 0 FAILED/ERROR, `ALL TESTS PASSED`, 0.48 s. The `PG*` path also passed (developer run, 92 ok).
+- Nothing changed under `prototypes/`. Strict review: approved in round 1; minor findings fixed afterwards: Docker wait over TCP, "from the repository root", warning about the admin `DATABASE_URL`, `team.md` wording.
+
+**Open**
+
+- TypeScript 6.0.3, not 7: typescript-eslint 8.75 supports TypeScript below 6.1. The prototypes keep 7.0.2. ESLint 9.39.5 (latest 9.x, marked deprecated).
+- pnpm added `minimumReleaseAgeExclude: ['@types/node@22.20.8']` to `pnpm-workspace.yaml`; pin an older @types/node 22.x or keep it.
+- `run.sh` reuses `DATABASE_URL` as a superuser URL; the apps will likely want it for `organizer_app`. Consider a dedicated variable such as `DB_TEST_ADMIN_URL`.
+- Library packages have no `exports`/`types` yet; `@organizer/shared` has an untested `isEntityKind`; `eslint.config.js` uses the deprecated `tseslint.config`.
+- Build, targeted and end-to-end test commands are still `TBD`; prototypes were not re-run (untouched).
+
+## 2026-12-10 · Database tests: error checks assert SQLSTATE
+
+Not committed yet.
+
+**Changes**
+
+- `docs/database/tests.sql` (`schema.sql` unchanged):
+  - `test.fails(p_sql, p_msg, p_state, p_errm default null)`: the expected SQLSTATE is required; a different SQLSTATE, a message without `p_errm`, or no error at all raises `FAILED` with the expected code, the actual SQLSTATE and SQLERRM; the old any-error variant is gone;
+  - all 19 checks assert the real SQLSTATE, found by running them: 23502, 23505, 42501, 22023, 23503, 23514. Our own functions and triggers raise explicit codes (42501, 22023, 23514), not P0001, so each such check also asserts a fragment of its message. Built-in errors assert the constraint name or "row-level security policy" / "permission denied";
+  - self-test: `test.fails` on `select 1/0` with a wrong code, and with the right code and a wrong fragment, must raise `FAILED` (2 new checks);
+  - 92 checks (was 90).
+- `docs/database/README.md`: "What tests.sql covers" says that error checks assert SQLSTATE; counts are 92 and 55 + 19 + 1 + 17.
+
+**Verified**
+
+- `sh docs/database/run.sh` as `postgres` in a throwaway `postgres:16` container: exit status 0, 92 `ok:` lines, 0 FAILED/ERROR lines, `ALL TESTS PASSED`, wall time 0.44 s.
+- No check was passing on the wrong error: each check's actual error matched its name, and no test data changed.
+- Strict review: approved in round 1. Minor findings fixed afterwards: the FAILED text printed `with ""` when no fragment was given; fragments were added to the RLS, permission and `keycloak_sub` checks. The suite was run again after these fixes.
+
+**Open**
+
+- The self-test does not cover the "no error raised" branch of `test.fails`.
+- The new README bullet sits in the "Groups" list although it describes how the checks work.
+- The "test.fails accepts any error" item in the previous entry's Open is resolved here; that entry is committed and was not edited.
+- Carried over: no notification tests for `restore_revision` or for a write rejected by RLS; ADR-015's Decision line still ends "Not done yet."; a few README lines go past ~110 columns; the API must handle notifications for a hard-deleted space and `space_members` changes.
+
+## 2026-12-10 · Database follow-up: notify hardening, non-unique email, doc alignment
+
+Not committed yet.
+
+**Changes**
+
+- `docs/database/schema.sql` (initial schema edited in place):
+  - new `organizer_send_notify(channel, payload)`, which calls `pg_catalog.pg_notify`; `notify_change` calls it as `public.organizer_send_notify`, and both functions set `search_path = pg_catalog, public`;
+  - `grant execute` on `organizer_send_notify` to `organizer_app`;
+  - DELETE notifications take `space_id`, `id` and `version` from OLD;
+  - `users.email` is no longer unique; plain index `users_email_idx` for lookup; `keycloak_sub` stays unique.
+- `docs/database/tests.sql`:
+  - the `search_path` shadowing of `pg_notify` is gone; the tests replace `organizer_send_notify` with a recording version and restore it, and a check confirms the restored body calls `pg_catalog.pg_notify`;
+  - new checks: two users may share an email; trashing a task sends one `update` notice; hard-deleting an area that holds a task sends one notice for the task and one for the area;
+  - 90 checks (was 86).
+- `docs/database/README.md`:
+  - Identity: email is non-unique, owned by Keycloak, and refreshed only from a verified email (`email_verified`);
+  - Live updates: the wrapper; DELETE values come from OLD; clients debounce by entity+id (about 50–100 ms) and ignore a notification whose version is not newer than the loaded one; open API items (a hard-deleted space's members are gone at commit; `space_members` changes send nothing);
+  - Yjs: fragment name `"blocknote"` confirmed in `prototypes/editor-webview/shared/src/fragment.ts`;
+  - "What tests.sql covers" is now a `##` section, with the new count.
+- `docs/database/decisions.md`: dated note that `users.email` is no longer unique.
+- `docs/architecture/decisions.md`: dated 2026-12-10 notes in ADR-009 (`password_hash` dropped), ADR-011 (channel `organizer_changes`, new payload, done in place), ADR-015 (removed in place, not by a migration) and the follow-up list.
+- `docs/architecture/README.md`: diagram shows `NOTIFY organizer_changes`; Next steps item 2 says the work was done in place.
+- `CLAUDE.md`, Domain rules: until there is production data, `docs/database/schema.sql` may be edited in place; after that, only new additive migrations.
+
+**Verified**
+
+- `sh docs/database/run.sh` as `postgres` in a throwaway `postgres:16` container: exit status 0, 90 `ok:` lines, 0 failed, `ALL TESTS PASSED`, wall time 0.43 s.
+- By hand, after the run: `LISTEN organizer_changes` received a real notification for a task insert.
+- Strict review: rejected in round 1 (the architecture docs contradicted the schema), approved in round 2.
+
+**Open**
+
+- `test.fails` accepts any error; the checks do not assert a SQLSTATE (for example 23502 and 23505 for `keycloak_sub`).
+- No notification tests for `restore_revision` or for a write rejected by RLS.
+- ADR-015's Decision line still ends "Not done yet."; the dated note after it corrects it.
+- A few README lines go past the file's ~110-column wrap.
+- The API (not built yet) must handle notifications for a hard-deleted space and changes to `space_members`.
+
+## 2026-12-10 · Database: Keycloak identity, no guest mode, live-update notifications
+
+Not committed yet.
+
+**Changes**
+
+- `docs/database/schema.sql` (initial schema edited in place, no migration files; there is no production data):
+  - `users`: removed `password_hash`, `is_guest`, `guest_expires_at`, their check constraint and `users_guest_expiry_idx`; added `keycloak_sub text not null unique`; kept `email` and `display_name`;
+  - removed guest logic: `user_is_guest`, `forbid_guest_members` and trigger `t1_guest`, `delete_expired_guests`, the guest check in `create_invite`; `accept_invite` now only rejects a missing current user;
+  - `organizer_app` column grant on `users` no longer lists the guest columns and does not include `keycloak_sub`;
+  - new trigger function `notify_change` and triggers `t9_notify` (AFTER INSERT/UPDATE/DELETE) on `areas`, `documents`, `tasks`, `events`: `pg_notify('organizer_changes', {space_id, entity, id, op, version})`; an UPDATE notifies only when a metadata field changed, so document `ydoc`/`content`/`plain_text` edits and checkpoints send nothing;
+  - column comment on `documents.ydoc`: Yjs update, BlockNote fragment named "blocknote".
+- `docs/database/tests.sql`: seed users with `keycloak_sub`; guest user replaced by a non-member user (Dave); guest tests removed; `password_hash` check replaced by "app role cannot read keycloak_sub"; new checks: `keycloak_sub` required and unique, one notification with the right payload per insert/update/delete on each of the four entities, none for `ydoc`-only, `content`-only, no-op and checkpoint updates (`pg_notify` shadowed by `test.pg_notify` via `search_path`). 86 checks (was 70).
+- `docs/database/README.md`: new sections "Identity: Keycloak", "Live updates: channel organizer_changes", "Document content: Yjs"; guest and password text removed; function list and test summary updated.
+- `docs/database/decisions.md`: ADR-002/003/005 and open items updated for Keycloak identity, guest removal and the notify channel (dated notes).
+
+**Verified**
+
+- `sh docs/database/run.sh`, run as `postgres` inside a throwaway `postgres:16` container (no local `psql` on the host): exit status 0, 86 `ok:` lines, summary `ALL TESTS PASSED`.
+- By hand in the same container: `LISTEN organizer_changes` received the real notification for a task insert; a `ydoc`-only document update sent none.
+
+**Open**
+
+- None; the earlier items are resolved by the follow-up entry above.
+
+## 2026-12-08 · Prototype B: Android manual check results
+
+Not committed yet.
+
+**Changes**
+
+- `prototypes/editor-webview/MANUAL-CHECKLIST.md`:
+  - every item has a `Result (Android, Expo Go, 2026-12-08):` line and an empty `Result (iOS):` line;
+  - a setup note: real phone on the same Wi-Fi, and the server address must be the computer's LAN IP, not `10.0.2.2` or `localhost`;
+  - the device, OS and Expo Go versions are left blank for the owner;
+  - results:
+    - item 1 (offline load) is blocked in Expo Go, which loads the app JS from the dev server;
+    - items 2–13 pass;
+    - item 2: about 3 s in Expo Go, including loading the app JS;
+    - item 3: the remote caret's name label was not seen.
+- `prototypes/editor-webview/README.md`:
+  - new section "Manual device results" (item, Android, iOS = "not tested");
+  - answer 1: offline load on a device is still unverified;
+  - answer 4: Android mobile editing works without workarounds beyond those listed, and no custom mobile toolbar is needed for v1;
+  - answer 6: the Expo Go load time, to be re-measured in a standalone build;
+  - answers 2 and 3 and the `localStorage` note: Android device lines;
+  - Open risks updated.
+- No code changes.
+
+**Verified**
+
+- Manual, by the owner: a real Android phone in Expo Go against the local Hocuspocus server, with the built editor open in a desktop browser.
+- No test runs (documentation only).
+- The strict reviewer APPROVED, with no blockers: no result is overstated (item 1 blocked, item 3 notes the missing name label). Its minor points (stale "needs manual check" lines, capitalisation, grouping in this entry) were applied afterwards.
+
+**Open**
+
+- iOS is not tested on a device.
+- Offline load (item 1) and load time (item 2) need a standalone build (EAS preview or `expo run:android`).
+- Decide whether remote carets need a persistent name label.
+- The owner fills in the device, OS and Expo Go versions.
+
+## 2026-12-08 · Prototype B: BlockNote touch UI on WebKit, review leftovers
+
+Not committed yet.
+
+**Changes**
+
+- `editor/tests/fixtures.ts` (new): a `maxTouchPoints` project option. `webkit-iphone` sets it to 5, and an init script overrides `Navigator.prototype.maxTouchPoints` before page scripts run. `newProjectContext` (helpers) applies the same script. Every spec imports `test` from `./fixtures`, and the metrics spec now uses `newProjectContext`.
+- `editor/tests/editor.spec.ts`:
+  - the `test.fixme` is removed;
+  - the engine test now checks width, devicePixelRatio, user agent, coarse pointer and `maxTouchPoints` against the project config;
+  - it proves the touch path through a signal from BlockNote itself: after selecting text with the simulated keyboard open, `.bn-mobile-formatting-toolbar` appears on touch projects, and only the desktop toolbar on the others;
+  - the localStorage fallback test now asserts the stored toggle values `"true"`, `"false"`, `"true"`.
+- `editor/tests/touch.spec.ts` (new), on `webkit-iphone` and `iphone-15-chromium`, with real taps:
+  - mobile toolbar → Bold, checked in the DOM, `editor.document` and the server Y.Doc;
+  - side menu: "+" → slash menu → Heading 2; drag handle → Delete;
+  - a tap puts the caret at the tapped character.
+- `editor/src/style.css`: bundle fix. On coarse pointers the side menu sat at x = −32 (off screen, so it could not be tapped). The padding is now `padding-inline: 48px 16px`.
+- `editor/tests/cross-browser.spec.ts`: no hand-built `TestInfo`. The helpers take `{ hasTouch }` from the Desktop Safari profile.
+- README:
+  - `install-deps webkit` note next to `$P test`;
+  - the Known issues about `libavif16`/`LD_PRELOAD` and `maxTouchPoints` = 0 are replaced by the override and side-menu notes;
+  - the results table is updated (17 tests per project).
+- MANUAL-CHECKLIST: items 5, 7, 8 and 9 are marked "partly covered", each with what stays device-only. Item 6 is not marked. Items 11 and 12 are re-indented.
+
+**Verified**
+
+- From a clean install (node_modules removed), no `LD_PRELOAD`, with P = `npx -y pnpm@12.26.0 --dir prototypes/editor-webview`:
+  - `$P install`: exit 0.
+  - `$P test` (build, then all 5 projects): exit 0, "66 passed (58.7s)", "19 skipped", wall time 64 s.
+- `typecheck`: exit 0 (developer).
+- The strict reviewer APPROVED, with no blockers. It confirmed the touch path is active on `webkit-iphone` and that no test was weakened.
+
+**Open**
+
+- The reviewer's minor points:
+  - assert the override in contexts created by the helpers (co-edit, viewer);
+  - poll `isFocused()` after the tap;
+  - assert `anchorNode` in the caret test;
+  - use the typed `maxTouchPoints` fixture in the engine test;
+  - rewrap two long lines in README section 4.
+- Still device-only: long-press and the native selection handles, the real virtual keyboard, dragging blocks, and the items that need iOS/Android WebViews.
+
+## 2026-12-08 · Prototype B: editor tests on WebKit (iOS engine)
+
+Not committed yet.
+
+**Changes**
+
+- `prototypes/editor-webview/editor/playwright.config.ts`: added the projects `webkit-desktop` (Desktop Safari) and `webkit-iphone` (iPhone 15, `hasTouch` and `isMobile`) on Playwright WebKit build 2359 (WebKit 26.6). The three Chromium projects are unchanged.
+- `editor/tests/editor.spec.ts`:
+  - new engine test (`browserName`, browser type, in-page `GestureEvent`, touch and coarse pointer);
+  - new test: `localStorage` throws, as with an opaque origin → the editor loads and toggles open and close through the in-memory fallback, which the test proves was used;
+  - the `file://` test is now keyed on `isMobile`, so it also runs on `webkit-desktop`.
+- `editor/tests/metrics.spec.ts`: x1 cold load also runs on WebKit; x4 is skipped on WebKit, because CPU throttling uses CDP, which only Chromium has.
+- `editor/tests/cross-browser.spec.ts` (new): Chromium and a launched WebKit co-edit one document both ways (text, toggles, a child edit) and converge.
+- README and MANUAL-CHECKLIST:
+  - README: WebKit version, results per project, WebKit x1 metrics, Known issues (host library `libavif16`; `maxTouchPoints` is 0 under WebKit iPhone emulation);
+  - MANUAL-CHECKLIST: items 1–4, 11 and 12 marked "partly covered by WebKit test" (none deleted).
+- No WebKit failure needed an editor change. `editor/src`, `shared/` and the bridge protocol are untouched.
+
+**Verified**
+
+- From a clean install, each run as `npx -y pnpm@12.26.0 --dir prototypes/editor-webview <command>`, with a temporary `LD_PRELOAD` of `libavif16`, `libgav1` and `libyuv` extracted to a scratch folder (the host lacks `libavif16`; no sudo):
+  - `install`: exit 0.
+  - `test` (build, then all 5 projects): exit 0, "62 passed (54.8s)", "13 skipped", wall time 60 s.
+- `typecheck`: exit 0 (developer).
+- The strict reviewer APPROVED, with no blockers.
+
+**Open**
+
+- Install the WebKit host dependencies (`sudo npx playwright install-deps webkit`). Until then, `test` fails without the preload, including the cross-browser test on `desktop-chromium`. The README does not yet mention this next to `$P test`.
+- `webkit-iphone` runs BlockNote's desktop path, because `navigator.maxTouchPoints` is 0 (one `test.fixme`). Overriding it to 5 would cover BlockNote's touch UI on WebKit.
+- The reviewer's minor points: the test name and the config read-back checks, the hand-built `TestInfo` in the cross-browser test, asserting the stored toggle value, and checklist indentation.
+
+## 2026-12-08 · Prototype B: BlockNote editor in an Expo WebView
+
+Not committed yet.
+
+**Changes**
+
+- Added `prototypes/editor-webview/`, a standalone pnpm workspace with four packages:
+  - `shared/`: the `FRAGMENT = "blocknote"` constant and the bridge protocol v1 (typed messages with runtime validators);
+  - `editor/`: Vite + React, building a single inlined `index.html` with vite-plugin-singlefile, plus the Playwright tests;
+  - `server/`: in-memory Hocuspocus; tokens `editor:<name>` and `viewer:<name>` (viewer → `readOnly`);
+  - `mobile/`: Expo SDK 58 app that loads the bundled HTML through expo-asset and passes it to `react-native-webview` as `source={{ html }}`.
+- Also added `README.md` (answers to the six questions, each marked "verified automatically" or "needs manual check") and `MANUAL-CHECKLIST.md` (13 numbered device steps).
+- Versions: BlockNote 0.57.1, yjs 13.6.33, Hocuspocus 4.10.0, react-native-webview 14.0.1, expo-asset 58.0.21, react-native 0.88.1, vite 8.4.2, @playwright/test 1.63.0.
+- Findings:
+  - Bundle: 4.8 MB raw, about 1.5 MB gzip.
+  - Cold load in Chromium emulation: about 0.6 s; about 2.4 s with the CPU slowed 4×.
+  - Workarounds:
+    - in-memory `localStorage` fallback;
+    - provider close reported as disconnected;
+    - WebView keyboard and inset props, viewport meta and safe-area padding;
+    - generic `WebView<{}>` for typing.
+- After review: the bridge accepts messages only from its own window; the viewer test proves the server drops a forged write; the app re-sends `init` after a WebView reload; doc and server fields apply on submit; a test checks the server document under `FRAGMENT`; `test` builds first.
+
+**Verified**
+
+- From a clean install, each run as `npx -y pnpm@12.26.0 --dir prototypes/editor-webview <command>`:
+  - `install`, `build` and `typecheck`: exit 0.
+  - `test`: exit 0, "30 passed (29.6s)", "3 skipped" (tests limited to some projects).
+  - `CI=1 … export`: exit 0, "Assets (1): assets/editor.html (4.8MB)".
+  - Wall time 52 s.
+- Strict review: APPROVED on round 1, no blockers. Seven of its nine minor points were fixed and re-tested; the fixes were not re-reviewed.
+
+**Open**
+
+- Nothing was run on a device, simulator or WebKit: offline loading on iOS and Android, keyboard, selection, menus, scrolling, dark theme, reconnect and both app fixes need `MANUAL-CHECKLIST.md`.
+- Whether Expo Go is enough is not confirmed: expo-file-system was not checked against Expo Go's module list.
+- The in-memory storage fallback has no automated test; the `not-initialized` error code is never sent.
+- Load times and the export hash in the README are from the first run.
+
+## 2026-12-08 · Prototype A: Yjs ↔ BlockNote blocks on the server
+
+Not committed yet.
+
+**Changes**
+
+- Added `prototypes/yjs-blocks/`, a standalone pnpm package (TypeScript, vitest, tsx): fixtures with every listed block type including nested toggles and a toggleable heading; round-trip, Hocuspocus and live-restore tests; a 1,000-block bench; README with answers to the five questions, versions, lossy cases, checkpoint recommendation and open risks.
+- Versions: @blocknote/core and @blocknote/server-util 0.57.1, yjs 13.6.33, @hocuspocus/server and @hocuspocus/provider 4.10.0, y-prosemirror 1.3.7; pnpm 12.26.0 via `npx`, Node 24.21.0.
+- Findings: conversion works in plain Node with `yDocToBlocks` / `blocksToYDoc`, but the fragment name `"blocknote"` must be passed explicitly (the default is `"prosemirror"`). The round trip loses nothing, only default props are added. Restoring into a live doc works through y-prosemirror `updateYFragment`, which y-prosemirror marks private and unstable. About 30–40 ms per 1,000 blocks; server-util pulls in jsdom, react and react-dom.
+
+**Verified**
+
+- From a clean install: `npx -y pnpm@12.26.0 --dir prototypes/yjs-blocks install` exit 0; `npx -y pnpm@12.26.0 --dir prototypes/yjs-blocks test` exit 0, "Test Files 3 passed (3) / Tests 10 passed (10)", 679 ms (wall about 2 s).
+- Strict review: APPROVED on round 1, with no blockers. Its three README accuracy points are applied: the update count, the claim about suffix identity, and toggle open/closed marked as an observation.
+
+**Open**
+
+- A restore after an inserted block reuses Y nodes by position (ids rewritten), so a concurrent edit may land in the wrong block. This is untested; it needs a test or an id-aware diff before the collab server adopts it.
+- Reviewer minor points not applied: a stronger fragment-name assertion, bench printing the diff time on its own, `engines` in package.json, and two naming cleanups.
+- Custom block schemas are not tested.
+
+## 2026-12-07 · Architecture docs: README, conventions, open questions
+
+Commit: 5ab3c14 (docs/architecture-stack).
+
+**Changes**
+
+- Added root `README.md`: project intro, a note that no application code exists yet, the stack summary, the planned monorepo layout (source of truth: `docs/architecture/README.md`) and links to the docs.
+- `docs/architecture/README.md`: new "Open questions" (organizer subdomain and the Keycloak client `organizer` redirect URIs, both TBD) and "Next steps" (prototypes: BlockNote in an Expo WebView, Yjs state to blocks in Node; then new migration files for `users.keycloak_sub`, the `space_changes` NOTIFY trigger and guest-mode removal).
+- `CLAUDE.md`: `README.md` in "Where to look"; new "Conventions" section (TypeScript, Kysely with generated types and no ORM, hand-written SQL migrations, transactions as `organizer_app` with `app.user_id` and the `organizer_auth` exception, disk limit pointing to the existing prune ban).
+- `docs/database/decisions.md`: dated pointer notes on ADR-002 (guest mode dropped by ADR-015) and ADR-005 (live updates superseded by ADR-011, SSE). Old ADR text unchanged.
+
+**Verified**
+
+- Docs only, so no test suite applies (the client and server commands are still `TBD`). Relative link check: 16 of 16 resolve, exit 0.
+- Strict review: round 1 REJECTED (a duplicated prune rule, plus minor points), round 2 APPROVED; two of its round-2 minor points applied (note made its own paragraph, disk figure dated).
+
+**Open**
+
+- Subdomain and Keycloak redirect URIs are TBD.
+- The database "Open items" line "Guests can neither invite nor be invited" has no pointer to ADR-015 yet.
+
 ## 2026-12-07 · Architecture decisions
 
 Not committed yet.

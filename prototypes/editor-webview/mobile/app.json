@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "Editor WebView prototype",
+    "slug": "organizer-editor-webview",
+    "version": "0.0.1",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "local.organizer.editorwebview",
+      "infoPlist": {
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true }
+      }
+    },
+    "android": {
+      "package": "local.organizer.editorwebview",
+      "softwareKeyboardLayoutMode": "resize"
+    }
+  }
+}

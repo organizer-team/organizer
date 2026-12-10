@@ -28,20 +28,19 @@ end $$;
 
 -- ---------------------------------------------------------------- users
 
+-- Identity comes from Keycloak (realm "myapps"); the app stores no passwords.
+-- email and display_name are refreshed from the token claims. email is owned by Keycloak and is not
+-- unique here (two Keycloak accounts may share one); the identity key is keycloak_sub.
 create table users (
-  id               uuid primary key default gen_random_uuid(),
-  email            citext not null unique,
-  password_hash    text not null,
-  display_name     text not null check (char_length(display_name) between 1 and 80),
-  avatar_url       text,
-  is_guest         boolean not null default false,
-  guest_expires_at timestamptz,
-  settings         jsonb not null default '{}',
-  created_at       timestamptz not null default now(),
-  check (is_guest = (guest_expires_at is not null))
+  id           uuid primary key default gen_random_uuid(),
+  keycloak_sub text not null unique,       -- the token's `sub` claim
+  email        citext not null,
+  display_name text not null check (char_length(display_name) between 1 and 80),
+  avatar_url   text,
+  settings     jsonb not null default '{}',
+  created_at   timestamptz not null default now()
 );
-
-create index users_guest_expiry_idx on users (guest_expires_at) where is_guest;
+create index users_email_idx on users (email);  -- looking users up by email; not unique
 
 -- ---------------------------------------------------------------- current-user helpers
 
@@ -122,7 +121,7 @@ create table documents (
   position                text not null default 'a0' collate "C",
   is_pinned               boolean not null default false,
   content                 jsonb not null default '[]',   -- editor block tree (for reads and search)
-  ydoc                    bytea,                         -- Yjs state, source of truth during co-editing
+  ydoc                    bytea,                         -- Yjs update, source of truth during co-editing
   plain_text              text not null default '',
   has_unversioned_changes boolean not null default false,
   search                  tsvector generated always as (
@@ -138,6 +137,8 @@ create table documents (
   foreign key (space_id, area_id) references areas (space_id, id) on delete cascade,
   foreign key (space_id, parent_document_id) references documents (space_id, id) on delete cascade
 );
+comment on column documents.ydoc is
+  'Yjs update (Y.encodeStateAsUpdate) of the document; the BlockNote XML fragment is named "blocknote".';
 create index documents_area_idx   on documents (space_id, area_id, position) where deleted_at is null;
 create index documents_search_idx on documents using gin (search);
 create index documents_links_idx  on documents using gin (links jsonb_path_ops);
@@ -252,11 +253,6 @@ language sql stable security definer set search_path = public as $$
     from space_members a join space_members b using (space_id)
     where a.user_id = app_user_id() and b.user_id = p_user
   )
-$$;
-
-create function user_is_guest(p_user uuid) returns boolean
-language sql stable security definer set search_path = public as $$
-  select coalesce((select is_guest from users where id = p_user), false)
 $$;
 
 -- ================================================================ versioning triggers
@@ -431,6 +427,51 @@ create trigger t9_revision after insert or update on tasks
 create trigger t9_revision after insert or update on events
   for each row execute function write_revision('event');
 
+-- Live updates: one notification per changed row on channel organizer_changes.
+-- The API LISTENs and forwards it over Server-Sent Events; the client refetches.
+-- The payload carries no row data (NOTIFY payloads are limited to 8000 bytes).
+-- An UPDATE notifies only when a metadata field changed (meta_changed_fields), so document
+-- content edits (ydoc, content, plain_text) and checkpoints stay silent: Hocuspocus handles them.
+-- notify_change sends through organizer_send_notify, called schema-qualified, and both functions
+-- run with a fixed search_path; tests.sql replaces organizer_send_notify to record each call.
+create function organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  select pg_catalog.pg_notify(p_channel, p_payload)
+$$;
+
+create function notify_change() returns trigger
+language plpgsql set search_path = pg_catalog, public as $$
+begin
+  if tg_op = 'DELETE' then
+    perform public.organizer_send_notify('organizer_changes', json_build_object(
+      'space_id', old.space_id,
+      'entity',   tg_argv[0],
+      'id',       old.id,
+      'op',       'delete',
+      'version',  old.version)::text);
+    return null;
+  end if;
+  if tg_op = 'UPDATE' and cardinality(public.meta_changed_fields(to_jsonb(old), to_jsonb(new))) = 0 then
+    return null;
+  end if;
+  perform public.organizer_send_notify('organizer_changes', json_build_object(
+    'space_id', new.space_id,
+    'entity',   tg_argv[0],
+    'id',       new.id,
+    'op',       lower(tg_op),
+    'version',  new.version)::text);
+  return null;
+end $$;
+
+create trigger t9_notify after insert or update or delete on areas
+  for each row execute function notify_change('area');
+create trigger t9_notify after insert or update or delete on documents
+  for each row execute function notify_change('document');
+create trigger t9_notify after insert or update or delete on tasks
+  for each row execute function notify_change('task');
+create trigger t9_notify after insert or update or delete on events
+  for each row execute function notify_change('event');
+
 -- ================================================================ area triggers
 
 -- space_id: equals id for a space, taken from the parent for a nested area.
@@ -537,19 +578,6 @@ end $$;
 create constraint trigger t_owner_left after delete or update on space_members
   deferrable initially deferred for each row execute function check_space_has_owner();
 
--- Guests cannot join other users' spaces (otherwise deleting a guest would hit shared data).
-create function forbid_guest_members() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  if user_is_guest(new.user_id)
-     and not exists (select 1 from areas where id = new.space_id and created_by = new.user_id) then
-    raise exception 'guests cannot join other users'' spaces' using errcode = '23514';
-  end if;
-  return new;
-end $$;
-create trigger t1_guest before insert on space_members
-  for each row execute function forbid_guest_members();
-
 -- Account deletion: every space the user solely owns is deleted with all its content and revisions.
 -- Spaces that have another owner stay; the membership is removed by the cascade.
 create function delete_user_spaces() returns trigger
@@ -590,9 +618,6 @@ begin
   if not has_role(p_space, 'owner') then
     raise exception 'only owner can invite' using errcode = '42501';
   end if;
-  if user_is_guest(app_user_id()) then
-    raise exception 'guests cannot invite' using errcode = '42501';
-  end if;
   insert into space_invites (space_id, email, role, token_hash, expires_at, created_by)
   values (p_space, p_email, p_role, sha256(convert_to(v_token, 'UTF8')), now() + p_ttl, app_user_id());
   return v_token;
@@ -605,8 +630,8 @@ declare
   v_me users;
 begin
   select * into v_me from users where id = app_user_id();
-  if v_me.id is null or v_me.is_guest then
-    raise exception 'guests cannot accept invites' using errcode = '42501';
+  if v_me.id is null then
+    raise exception 'no current user' using errcode = '42501';
   end if;
   select * into v_inv from space_invites
    where token_hash = sha256(convert_to(p_token, 'UTF8'))
@@ -709,17 +734,6 @@ end $$;
 
 -- Maintenance (daily cron, run as the database owner).
 
--- Guests: expired guest users are deleted; the delete_user_spaces trigger removes their spaces.
-create function delete_expired_guests() returns int
-language plpgsql security definer set search_path = public as $$
-declare
-  v_count int;
-begin
-  delete from users where is_guest and guest_expires_at < now();
-  get diagnostics v_count = row_count;
-  return v_count;
-end $$;
-
 -- Trash: records older than p_age are deleted permanently together with their versions.
 create function purge_deleted(p_age interval default interval '30 days') returns void
 language plpgsql security definer set search_path = public as $$
@@ -747,7 +761,7 @@ alter table tasks         enable row level security;
 alter table events        enable row level security;
 alter table revisions     enable row level security;
 
--- users: yourself and people you share a space with. Login and sign-up run as organizer_auth.
+-- users: yourself and people you share a space with. The sub lookup and the first-sign-in insert run as organizer_auth.
 create policy users_select on users for select to organizer_app
   using (id = app_user_id() or shares_space_with(id));
 create policy users_update on users for update to organizer_app
@@ -809,15 +823,16 @@ create policy revisions_select on revisions for select to organizer_app
 grant usage on schema public to organizer_app, organizer_auth;
 
 grant select, insert, update, delete on areas, documents, tasks, events to organizer_app;
+grant execute on function organizer_send_notify(text, text) to organizer_app;
 grant select, insert, update, delete on space_members, space_invites to organizer_app;
 grant select on revisions to organizer_app;
 
--- the app role never sees the password hash
-grant select (id, email, display_name, avatar_url, is_guest, guest_expires_at, settings, created_at)
+-- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
+grant select (id, email, display_name, avatar_url, settings, created_at)
   on users to organizer_app;
 grant update (display_name, avatar_url, settings) on users to organizer_app;
 
 grant select, insert, update, delete on users to organizer_auth;
 grant select on areas, space_members to organizer_auth;
 
-revoke execute on function delete_expired_guests(), purge_deleted(interval) from public;
+revoke execute on function purge_deleted(interval) from public;

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+editor/dist/
+editor/test-results/
+editor/playwright-report/
+test-results/
+playwright-report/
+.expo/
+mobile/dist/
+mobile/assets/editor.html
+*.tsbuildinfo
