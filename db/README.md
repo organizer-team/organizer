@@ -8,6 +8,8 @@ described in [`docs/database/README.md`](../docs/database/README.md).
 | `schema.sql` | Source of truth for tables, triggers, Row Level Security policies and functions.         |
 | `tests.sql`  | Behavioural checks, one `ok:` line each.                                                 |
 | `run.sh`     | Recreates the scratch database `organizer_test` and loads `schema.sql` then `tests.sql`. |
+| `codegen.sh` | Regenerates the Kysely types `packages/db/src/types.ts` from `schema.sql`.               |
+| `lib.sh`     | Admin-connection helpers sourced by `run.sh` and `codegen.sh`.                           |
 
 There is no migrations framework yet: until there is production data, `schema.sql` is refined in place;
 after that, changes are additive migrations.
@@ -25,7 +27,16 @@ after that, changes are additive migrations.
   Warning: `run.sh` drops and creates databases and roles through it. Point it only at a local scratch server, never at a shared or production one, and not at `organizer_test` itself (the drop would fail).
 - Otherwise the libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`) are used, connecting to the
   database `postgres`.
-- `DATABASE_URL` is reserved for the apps and is ignored: `run.sh` unsets it and never connects through it.
+- `DATABASE_URL` is reserved for the apps and is ignored: `run.sh` and `codegen.sh` unset it and never connect
+  through it.
+- `codegen.sh` also needs a URL for `kysely-codegen` (not psql): `DB_TEST_ADMIN_URL` with its database name
+  replaced by `organizer_codegen` (query string kept), or, without it,
+  `postgresql://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT/organizer_codegen` (defaults `$USER`, no password,
+  `localhost`, `5432`; values are not URL-encoded).
+- In that `PG*` fallback `PGHOST` must be a TCP host name, not a Unix socket directory, and `PGPASSWORD` is not
+  URL-encoded, so a password with `@`, `:`, `/` or `%` breaks the URL; set `DB_TEST_ADMIN_URL` instead.
+- The scratch databases have fixed names (`organizer_test`, `organizer_codegen`, and `organizer_api_test` for the
+  api test), so concurrent runs against one server clash; run them one at a time.
 
 ## Running the checks
 
@@ -45,3 +56,42 @@ until docker exec organizer-pg16 pg_isready -h 127.0.0.1 -U postgres; do sleep 1
 docker exec -u postgres organizer-pg16 sh /db/run.sh
 docker stop organizer-pg16
 ```
+
+## Generated types (codegen)
+
+`packages/db/src/types.ts` (package `@organizer/db`) holds the Kysely types of every table, generated from the
+schema. Run it after every change to `schema.sql` and commit the result:
+
+```sh
+pnpm db:codegen     # or: sh db/codegen.sh
+```
+
+It recreates the scratch database `organizer_codegen`, loads `schema.sql`, runs `kysely-codegen` (options in
+`packages/db/.kysely-codegenrc.json`: dialect `postgres`, schema `public`, snake_case kept, no runtime enums),
+adds the "generated — do not edit" header, formats the file with Prettier and drops the database (also on
+failure). The output is deterministic: two runs give byte-identical files. Never edit `types.ts` by hand.
+
+Type mappings (the `pg` driver defaults; no type parser is installed):
+
+| PostgreSQL         | TypeScript (select)                         | Note                           |
+| ------------------ | ------------------------------------------- | ------------------------------ |
+| `timestamptz`      | `Date` (`Timestamp`; insert `Date\|string`) |                                |
+| `bigint` / `int8`  | `string`                                    | `revisions.id`                 |
+| `int`, `smallint`  | `number`                                    |                                |
+| `jsonb`            | `Json` (a JSON value type)                  |                                |
+| `bytea`            | `Buffer`                                    |                                |
+| `citext`           | `string`                                    |                                |
+| `text[]`, `uuid[]` | `string[]`                                  |                                |
+| `tsvector`         | `string`                                    | `documents.search`, generated  |
+| enums              | string-literal unions                       | e.g. `SpaceRole`, `TaskStatus` |
+
+Overrides (`overrides.columns` in `packages/db/.kysely-codegenrc.json`), for columns PostgreSQL generates
+itself, which the default types would wrongly allow in inserts and updates:
+
+- `documents.search` (`tsvector generated always`): `ColumnType<string | null, never, never>`, select only.
+- `revisions.id` (`bigint generated always as identity`): `ColumnType<string, never, never>`, select only.
+
+If a later schema change produces `unknown` or a wrong type, add an entry there and list it here.
+
+CI (job `db`) runs `pnpm db:codegen` after the database checks and fails with "Generated types are out of date
+with db/schema.sql" when `git diff --exit-code packages/db/src/types.ts` finds a difference.
