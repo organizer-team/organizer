@@ -56,8 +56,12 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 
 - Install: `pnpm install`.
 - Lint: `pnpm lint`. Typecheck: `pnpm typecheck`. Format: `pnpm format` (check only: `pnpm format:check`).
-- Test: `pnpm test` (runs each workspace's `test` script; no package has tests yet, so it is a no-op that exits 0).
+- Test: `pnpm test` (runs each workspace's `test` script: Vitest in `@organizer/shared` and `@organizer/api`). The
+  api database test needs `DB_TEST_ADMIN_URL` (superuser, scratch server only) and is skipped without it. Targeted:
+  `pnpm --filter <pkg> test`.
 - Database checks: `pnpm db:test` (or `sh db/run.sh`; PostgreSQL 16, superuser via `DB_TEST_ADMIN_URL` or the `PG*` variables; `DATABASE_URL` is ignored; exit status 0 means all checks pass; see `db/README.md`).
+- Database types: `pnpm db:codegen` regenerates `packages/db/src/types.ts` from `db/schema.sql`; run it after every
+  schema change and commit the result (CI fails on drift). Same connection as `pnpm db:test`.
 - Editor prototype: see `docs/database/editor-prototype/README.md`.
 - Client (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
 - Server (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.

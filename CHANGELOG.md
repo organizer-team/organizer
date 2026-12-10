@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-10 · Generated Kysely types (@organizer/db), db:codegen, CI drift check, Vitest
+
+Not committed yet.
+
+**Changes**
+
+- New package `@organizer/db` (`packages/db`): kysely 0.29.9, pg 8.23.1; dev kysely-codegen 0.20.0, @types/pg 8.23.1. `src/types.ts` is generated (header "generated — do not edit") and committed; `src/index.ts` exports the `DB` type, all generated types and `createDb(connectionString)` (Kysely + PostgresDialect + pg Pool, no singleton). `exports`/`types` point to `src/index.ts` (no build step yet).
+- `packages/db/.kysely-codegenrc.json`: dialect postgres, schema `public`, camelCase off, runtime enums off; overrides `documents.search` and `revisions.id` to select-only (`ColumnType<…, never, never>`), because both are `generated always`.
+- Root script `pnpm db:codegen` → `db/codegen.sh`: scratch database `organizer_codegen`, loads `db/schema.sql`, runs kysely-codegen, prepends the header, formats with Prettier, drops the database (trap). Admin-connection logic moved to `db/lib.sh`, now sourced by `db/run.sh` (behaviour unchanged).
+- CI job `db`: pnpm store cache, filtered install (`--filter organizer --filter "@organizer/db..." --filter "@organizer/api..."`), `pnpm db:test`, `pnpm db:codegen`, drift check `git diff --exit-code packages/db/src/types.ts` with an `::error` telling the developer to run `pnpm db:codegen`, then the api DB test.
+- Vitest 5.1.2: `packages/shared/src/index.test.ts` (isEntityKind, entityKinds); `apps/api/src/db.test.ts` (runs only with `DB_TEST_ADMIN_URL`, otherwise skipped): own database `organizer_api_test`, user insert as `organizer_auth`, space insert and select back as `organizer_app` with `app.user_id`, checks the owner membership and revision 1, `expectTypeOf` checks and a `// @ts-expect-error` misspelled column.
+- `exports`/`types` added to `@organizer/shared` and `@organizer/editor`; `tsconfig.build.json` in shared and api keeps tests out of `build`.
+- Docs: `db/README.md` (codegen, connection, type mappings, overrides, fixed database names), `CLAUDE.md` "Commands".
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`, Postgres 16 in Docker via `DB_TEST_ADMIN_URL`: `install --frozen-lockfile` exit 0 (0.9 s); `typecheck` exit 0, 7 packages (3.3 s); `test` exit 0, shared 9 passed, api 1 passed (1.6 s); without `DB_TEST_ADMIN_URL` api 1 skipped; `db:test` exit 0, 92 ok, ALL TESTS PASSED (1.3 s); `db:codegen` twice exit 0 (2.3 s each), same sha256 `48b58cf4…`.
+- `lint` and `format:check` exit 1 locally only because of the git-ignored, unrelated `.github/modernize/.runtime/`; with that folder excluded both exit 0.
+- Filtered CI install in a clean worktree: exit 0, prettier, kysely-codegen and vitest present.
+- Drift demo in a scratch worktree: `areas.icon` → `icon2`, codegen, drift check exit 1 with the `::error` message; revert → exit 0.
+- Strict review: approved in round 1; its minor comments were fixed afterwards (overrides, revision assertion, build tsconfigs, expectTypeOf, README notes).
+
+**Open**
+
+- `.github/modernize/.runtime/` (ignored by a nested `.gitignore`) breaks local `pnpm lint` and `pnpm format:check`; add it to the ESLint ignores and `.prettierignore`, or remove it.
+- The CI workflow has not run yet.
+- `int8` stays `string` and `timestamptz` stays `Date` (pg defaults; no pg type parsers set). The `PG*` codegen fallback needs a TCP `PGHOST`.
+- Packages export TypeScript source; a build/exports strategy is needed once an app is bundled or deployed.
+
 ## 2026-12-10 · CI workflow, DB_TEST_ADMIN_URL, @types/node pin, ESLint defineConfig
 
 Not committed yet.

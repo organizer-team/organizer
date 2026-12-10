@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "pnpm -r --if-present test",
-    "db:test": "sh db/run.sh"
+    "db:test": "sh db/run.sh",
+    "db:codegen": "sh db/codegen.sh"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

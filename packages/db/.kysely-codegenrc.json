@@ -1,0 +1,12 @@
+{
+  "dialect": "postgres",
+  "defaultSchemas": ["public"],
+  "camelCase": false,
+  "runtimeEnums": false,
+  "overrides": {
+    "columns": {
+      "documents.search": "ColumnType<string | null, never, never>",
+      "revisions.id": "ColumnType<string, never, never>"
+    }
+  }
+}
