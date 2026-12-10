@@ -7,3 +7,4 @@ pnpm-lock.yaml
 **/coverage/
 node_modules/
 .claude/
+.guithub/modernize/
