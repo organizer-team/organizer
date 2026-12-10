@@ -9,24 +9,19 @@ are recorded in [`decisions.md`](decisions.md).
 
 ## Running the checks
 
-Prerequisites:
-
-- PostgreSQL 16 running locally.
-- `psql` on the `PATH`.
-- Connect as a PostgreSQL superuser (for example run as the `postgres` OS user, or set `PGUSER`, `PGHOST`
-  and `PGPASSWORD` accordingly). `run.sh` drops and creates the database `organizer_test`, connecting
-  through the `postgres` database.
-
-From the repository root:
+The schema, the checks and the script that runs them live in [`db/`](../../db/README.md) at the repository
+root. Prerequisites, connection variables (`DB_TEST_ADMIN_URL` or the `PG*` variables) and the Docker variant are
+described there. From the repository root:
 
 ```sh
-sh docs/database/run.sh
+pnpm db:test        # or: sh db/run.sh
 ```
 
 What `run.sh` does:
 
 1. Changes into its own directory.
-2. Drops the database `organizer_test` if it exists and creates it again (via the `postgres` database).
+2. Drops the database `organizer_test` if it exists and creates it again (via the admin connection:
+   `DB_TEST_ADMIN_URL`, or the `postgres` database).
 3. Loads `schema.sql` and then `tests.sql` into `organizer_test`.
 
 It stops on the first error: `set -e` in the script and `-v ON_ERROR_STOP=1` in both `psql` calls. Success
@@ -40,9 +35,9 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| `schema.sql` | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
-| `tests.sql` | 92 behavioural checks, run as ordinary users and the superuser (see below). |
-| `run.sh` | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
+| [`tests.sql`](../../db/tests.sql) | 92 behavioural checks, run as ordinary users and the superuser (see below). |
+| [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
 

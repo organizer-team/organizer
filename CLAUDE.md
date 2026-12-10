@@ -1,11 +1,12 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; for now the repository holds only that design.
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo skeleton (`apps/`, `packages/`, no application code yet) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
 - `README.md`: project overview, planned stack and repository layout.
-- `docs/database/README.md`: the data model and its key decisions; `schema.sql` is the source of truth for tables, triggers and Row Level Security policies.
+- `docs/database/README.md`: the data model and its key decisions; `db/schema.sql` is the source of truth for tables, triggers and Row Level Security policies.
+- `db/`: `schema.sql`, `tests.sql` (database checks) and `run.sh`; see `db/README.md`.
 - `docs/database/decisions.md`: the decision log (ADR) behind the data model.
 - `docs/database/editor-prototype/`: the block editor and co-editing prototype (BlockNote, Yjs, Hocuspocus).
 - `docs/architecture/`: stack and architecture (README) and decisions ADR-006 onwards.
@@ -33,7 +34,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
 - Every change to every entity leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events and areas are edited with a `baseVersion` and a field-level conflict check, not co-edited.
-- Schema changes are additive migrations; an applied migration is never edited. Exception: until there is production data, the initial schema (`docs/database/schema.sql`) may be edited in place; after that, only new additive migrations.
+- Schema changes are additive migrations; an applied migration is never edited. Exception: until there is production data, the initial schema (`db/schema.sql`) may be edited in place; after that, only new additive migrations.
 
 ## Conventions
 
@@ -43,11 +44,22 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only the first-sign-in user insert runs as `organizer_auth` (ADR-009).
 - The host disk is 37 GB (43% used on 2026-11-27) and is the tight limit; keep images and backups small. The prune ban is in "Git, shell, Docker".
 
+## CI
+
+- Workflow `.github/workflows/ci.yml` ("CI"), run on every pull request and on pushes to `main`.
+- Job `checks`: `pnpm install --frozen-lockfile`, then `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm test`.
+- Job `db`: `pnpm db:test` against a `postgres:16` service container, through `DB_TEST_ADMIN_URL`.
+
 ## Commands
 
-- Database checks: `sh docs/database/run.sh` (from the repository root; PostgreSQL 16, run as a superuser; exit status 0 means all checks pass).
+Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28.0 <args>` works on this host.
+
+- Install: `pnpm install`.
+- Lint: `pnpm lint`. Typecheck: `pnpm typecheck`. Format: `pnpm format` (check only: `pnpm format:check`).
+- Test: `pnpm test` (runs each workspace's `test` script; no package has tests yet, so it is a no-op that exits 0).
+- Database checks: `pnpm db:test` (or `sh db/run.sh`; PostgreSQL 16, superuser via `DB_TEST_ADMIN_URL` or the `PG*` variables; `DATABASE_URL` is ignored; exit status 0 means all checks pass; see `db/README.md`).
 - Editor prototype: see `docs/database/editor-prototype/README.md`.
-- Client (not created yet): install `TBD`, test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
-- Server (not created yet): install `TBD`, test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
+- Client (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
+- Server (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
 
 Add the install, test (targeted and full), build and end-to-end commands of each part here when that part is created. The `/team` manager reads them from this section.

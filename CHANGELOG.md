@@ -1,5 +1,60 @@
 # Changelog
 
+## 2026-12-10 · CI workflow, DB_TEST_ADMIN_URL, @types/node pin, ESLint defineConfig
+
+Not committed yet.
+
+**Changes**
+
+- `db/run.sh`: uses `DB_TEST_ADMIN_URL` (superuser admin URL), otherwise the `PG*` variables with database `postgres`. `DATABASE_URL` is never used (`unset` at the top). Docs updated: `db/README.md`, `docs/database/README.md`, `CLAUDE.md` "Commands".
+- `@types/node` pinned to 22.20.7 in `apps/api` and `apps/collab` (22.20.8 is younger than pnpm's default 1-day `minimumReleaseAge`); `minimumReleaseAgeExclude` removed from `pnpm-workspace.yaml`; lockfile updated for that package only.
+- `eslint.config.js`: `defineConfig` from `eslint/config` replaces the deprecated `tseslint.config`.
+- New `.github/workflows/ci.yml`: on `pull_request` and push to `main`; `contents: read`; one concurrency group per ref, superseded runs cancelled; actions pinned to commit SHAs (checkout v7.0.1, setup-node v7.2.0, cache v6.1.0); corepack 0.37.0 from npm. Job `checks`: Node from `.nvmrc`, pnpm from `packageManager`, pnpm store cache, then install --frozen-lockfile, lint, typecheck, format:check, test. Job `db`: `postgres:16` service with health check, `postgresql-client` installed only if `psql` is missing, `pnpm db:test` with `DB_TEST_ADMIN_URL`.
+- `CLAUDE.md`: new "CI" section.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `install --frozen-lockfile` exit 0, "Lockfile passes supply-chain policies" (0.8 s); `lint` exit 0, no findings (1.5 s); `typecheck` exit 0, 6 packages Done (1.8 s); `format:check` exit 0, "All matched files use Prettier code style!" (1.3 s); `test` exit 0, "Scope: 6 of 7 workspace projects", no tests yet (0.9 s).
+- `sh db/run.sh` in a throwaway `postgres:16` container as OS user `nobody`: with `DB_TEST_ADMIN_URL` over TCP with a password, exit 0, 92 `ok:` lines, 0 FAILED/ERROR, `ALL TESTS PASSED` (2.4 s); with only `DATABASE_URL` set, exit 2 with a socket connection error, so the URL was not used.
+- `packageManager` is `pnpm@12.28.0`, the latest on npm; corepack 0.37.0 with an empty `COREPACK_HOME` downloads it and prints `12.28.0`.
+- actionlint v1.7.12 (checksum verified): no findings, exit 0. Afterwards only comments and the corepack version changed (YAML parses, Prettier passes); actionlint was not run again.
+- Strict review: approved in round 1. Afterwards corepack was pinned and the workflow comment corrected.
+- Closes these Open items of the previous entry: the `minimumReleaseAgeExclude`, reuse of `DATABASE_URL` in `run.sh`, and the deprecated `tseslint.config`.
+
+**Open**
+
+- The workflow has not run: `act` is not installed, and shellcheck was not available to actionlint.
+- The `db` job does not install dependencies; pnpm 12 may install them before `pnpm db:test` (verifyDepsBeforeRun), without the store cache. If it does, run `sh db/run.sh` directly in that job.
+- corepack 0.37.0 needs Node 22.22.2 or later; the host has 22.19.0 (EBADENGINE warning). CI gets the latest Node 22.
+- ESLint 9.39.5 is marked deprecated; library packages still have no `exports`/`types`; `isEntityKind` has no test.
+
+## 2026-12-10 · Repository foundation: pnpm monorepo, db/ folder, real commands
+
+Not committed yet.
+
+**Changes**
+
+- pnpm monorepo: root `package.json` (private, `pnpm@12.28.0`, Node >= 22, scripts `lint`, `typecheck`, `format`, `format:check`, `test`, `db:test`), `pnpm-workspace.yaml` (`apps/*`, `packages/*`; prototypes stay standalone pnpm roots), `pnpm-lock.yaml`, `tsconfig.base.json` (strict, ES2022), `eslint.config.js` (ESLint 9 flat config + typescript-eslint), `.prettierrc`, `.prettierignore`, `.editorconfig`, `.nvmrc` (22), `.gitignore` extended.
+- Skeletons with `package.json`, `tsconfig.json`, `src/index.ts`: `@organizer/api`, `@organizer/collab` (NodeNext), `@organizer/web`, `@organizer/mobile` (placeholder, no Expo), `@organizer/shared`, `@organizer/editor` (Bundler).
+- `docs/database/{schema.sql,tests.sql,run.sh}` moved to `db/` with `git mv`; `schema.sql` and `tests.sql` unchanged. `run.sh` works from any directory and accepts `DATABASE_URL` (admin connection; `\connect organizer_test` for the load), falling back to the `PG*` variables. New `db/README.md` (connection, warning about the admin URL, Docker recipe, no migrations framework yet).
+- Path references updated in `CLAUDE.md`, `README.md`, `docs/database/README.md`, `docs/database/decisions.md`, `.claude/commands/team.md`, `.claude/agents/developer.md`. Dated historical notes left as they are.
+- `CLAUDE.md` "Commands" filled with the real commands; `README.md` rewritten: description (zettelkast.com: organizer., auth.), layout, prerequisites, install and checks.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `install --frozen-lockfile` exit 0 (1.0 s); `lint` exit 0, no findings (1.5 s); `typecheck` exit 0, 6 packages Done (1.8 s); `format:check` exit 0, "All matched files use Prettier code style!" (1.2 s); `test` exit 0, "Scope: 6 of 7 workspace projects", no package has tests (0.8 s).
+- Clean copy (tracked + new files, no prototypes): frozen install, lint, typecheck exit 0.
+- `sh db/run.sh` in a throwaway `postgres:16` container as OS user `nobody` with `DATABASE_URL` over TCP with a password: exit 0, 92 `ok:` lines, 0 FAILED/ERROR, `ALL TESTS PASSED`, 0.48 s. The `PG*` path also passed (developer run, 92 ok).
+- Nothing changed under `prototypes/`. Strict review: approved in round 1; minor findings fixed afterwards: Docker wait over TCP, "from the repository root", warning about the admin `DATABASE_URL`, `team.md` wording.
+
+**Open**
+
+- TypeScript 6.0.3, not 7: typescript-eslint 8.75 supports TypeScript below 6.1. The prototypes keep 7.0.2. ESLint 9.39.5 (latest 9.x, marked deprecated).
+- pnpm added `minimumReleaseAgeExclude: ['@types/node@22.20.8']` to `pnpm-workspace.yaml`; pin an older @types/node 22.x or keep it.
+- `run.sh` reuses `DATABASE_URL` as a superuser URL; the apps will likely want it for `organizer_app`. Consider a dedicated variable such as `DB_TEST_ADMIN_URL`.
+- Library packages have no `exports`/`types` yet; `@organizer/shared` has an untested `isEntityKind`; `eslint.config.js` uses the deprecated `tseslint.config`.
+- Build, targeted and end-to-end test commands are still `TBD`; prototypes were not re-run (untouched).
+
 ## 2026-12-10 · Database tests: error checks assert SQLSTATE
 
 Not committed yet.

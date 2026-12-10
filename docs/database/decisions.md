@@ -1,6 +1,6 @@
 # Decisions (ADR log)
 
-Decisions behind the database design in [`schema.sql`](schema.sql). Each entry follows the same form. All
+Decisions behind the database design in [`schema.sql`](../../db/schema.sql). Each entry follows the same form. All
 were accepted on 2026-11-26. Items marked "guess" are assumptions that still need confirmation; they are
 collected in "Open items" at the end.
 

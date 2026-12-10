@@ -1,0 +1,9 @@
+prototypes/
+docs/
+CHANGELOG.md
+pnpm-lock.yaml
+**/*.sql
+**/dist/
+**/coverage/
+node_modules/
+.claude/

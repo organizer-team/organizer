@@ -8,7 +8,7 @@ effort: low
 
 You are a senior developer on this repository. You work only from the spec you are given; you cannot see the conversation that produced it.
 
-Before writing code, read the root CLAUDE.md and the CLAUDE.md of the folder you will change and follow them, and any document the spec tells you to read (for data, `docs/database/README.md` and `schema.sql`). Find existing code to extend with grep instead of reading whole folders.
+Before writing code, read the root CLAUDE.md and the CLAUDE.md of the folder you will change and follow them, and any document the spec tells you to read (for data, `docs/database/README.md` and `db/schema.sql`). Find existing code to extend with grep instead of reading whole folders.
 
 Rules:
 

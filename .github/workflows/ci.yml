@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# pnpm comes from corepack, which reads "packageManager" in package.json.
+# Corepack is installed from npm (pinned) after setup-node instead of relying on
+# the copy bundled with Node: a bundled copy can carry outdated signing keys, and
+# Node 25+ no longer bundles it at all. Because pnpm is therefore not on PATH when
+# setup-node runs, setup-node's "cache: pnpm" is not used; the pnpm store is cached
+# with actions/cache, keyed on pnpm-lock.yaml.
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Enable pnpm through corepack
+        run: |
+          npm install -g corepack@0.37.0
+          corepack enable
+          pnpm --version
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm format:check
+      - run: pnpm test
+
+  db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install psql if missing
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      # db:test only runs "sh db/run.sh"; pnpm 12 still installs missing
+      # dependencies before "pnpm run" (verifyDepsBeforeRun; not yet observed in CI).
+      - name: Enable pnpm through corepack
+        run: |
+          npm install -g corepack@0.37.0
+          corepack enable
+      - name: Database checks
+        run: pnpm db:test
+        env:
+          DB_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
