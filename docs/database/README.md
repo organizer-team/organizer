@@ -41,7 +41,7 @@ non-zero exit status.
 | File | What it is |
 | --- | --- |
 | `schema.sql` | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
-| `tests.sql` | 90 behavioural checks, run as ordinary users and the superuser (see below). |
+| `tests.sql` | 92 behavioural checks, run as ordinary users and the superuser (see below). |
 | `run.sh` | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -123,10 +123,12 @@ name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constan
 
 ## What `tests.sql` covers
 
-`tests.sql` contains 90 checks, one `ok:` line each. The count is the number of calls to
+`tests.sql` contains 92 checks, one `ok:` line each. The count is the number of calls to
 `test.check(...)`, `test.fails(...)`, `test.zero_rows(...)` and the notification helpers
-`test.one_notice(...)` / `test.no_notice(...)` (53 + 19 + 1 + 17; none is inside a loop). Groups:
+`test.one_notice(...)` / `test.no_notice(...)` (55 + 19 + 1 + 17; none is inside a loop). Groups:
 
+- Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
+  message fragment; a self-test shows that `test.fails` rejects a wrong code or message.
 - `keycloak_sub` is required and unique; two users with different `keycloak_sub` may share an email.
 - Sign-up creates a personal space and an owner membership; each entity writes revision 1 on create.
 - Updates bump the version and record `changed_fields`; no-op updates and document autosaves do not create

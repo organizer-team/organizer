@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-10 · Database tests: error checks assert SQLSTATE
+
+Not committed yet.
+
+**Changes**
+
+- `docs/database/tests.sql` (`schema.sql` unchanged):
+  - `test.fails(p_sql, p_msg, p_state, p_errm default null)`: the expected SQLSTATE is required; a different SQLSTATE, a message without `p_errm`, or no error at all raises `FAILED` with the expected code, the actual SQLSTATE and SQLERRM; the old any-error variant is gone;
+  - all 19 checks assert the real SQLSTATE, found by running them: 23502, 23505, 42501, 22023, 23503, 23514. Our own functions and triggers raise explicit codes (42501, 22023, 23514), not P0001, so each such check also asserts a fragment of its message. Built-in errors assert the constraint name or "row-level security policy" / "permission denied";
+  - self-test: `test.fails` on `select 1/0` with a wrong code, and with the right code and a wrong fragment, must raise `FAILED` (2 new checks);
+  - 92 checks (was 90).
+- `docs/database/README.md`: "What tests.sql covers" says that error checks assert SQLSTATE; counts are 92 and 55 + 19 + 1 + 17.
+
+**Verified**
+
+- `sh docs/database/run.sh` as `postgres` in a throwaway `postgres:16` container: exit status 0, 92 `ok:` lines, 0 FAILED/ERROR lines, `ALL TESTS PASSED`, wall time 0.44 s.
+- No check was passing on the wrong error: each check's actual error matched its name, and no test data changed.
+- Strict review: approved in round 1. Minor findings fixed afterwards: the FAILED text printed `with ""` when no fragment was given; fragments were added to the RLS, permission and `keycloak_sub` checks. The suite was run again after these fixes.
+
+**Open**
+
+- The self-test does not cover the "no error raised" branch of `test.fails`.
+- The new README bullet sits in the "Groups" list although it describes how the checks work.
+- The "test.fails accepts any error" item in the previous entry's Open is resolved here; that entry is committed and was not edited.
+- Carried over: no notification tests for `restore_revision` or for a write rejected by RLS; ADR-015's Decision line still ends "Not done yet."; a few README lines go past ~110 columns; the API must handle notifications for a hard-deleted space and `space_members` changes.
+
 ## 2026-12-10 · Database follow-up: notify hardening, non-unique email, doc alignment
 
 Not committed yet.

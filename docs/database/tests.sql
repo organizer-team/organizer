@@ -13,18 +13,29 @@ begin
   raise notice 'ok: %', p_msg;
 end $$;
 
--- the statement must raise an error (and nothing of it must stay)
-create function test.fails(p_sql text, p_msg text) returns void language plpgsql as $$
+-- the statement must raise an error with SQLSTATE p_state (and, if p_errm is given, a message
+-- containing p_errm); nothing of it must stay
+create function test.fails(p_sql text, p_msg text, p_state text, p_errm text default null)
+returns void language plpgsql as $$
+declare v_state text; v_errm text;
 begin
   begin
     execute p_sql;
     set constraints all immediate;   -- fire deferred constraint triggers inside the checked block
     set constraints all deferred;
   exception when others then
-    raise notice 'ok: % (%)', p_msg, sqlerrm;
-    return;
+    v_state := sqlstate;
+    v_errm := sqlerrm;
   end;
-  raise exception 'FAILED (no error raised): %', p_msg;
+  if v_state is null then
+    raise exception 'FAILED (no error raised): %', p_msg;
+  end if;
+  if v_state = p_state and (p_errm is null or strpos(v_errm, p_errm) > 0) then
+    raise notice 'ok: % (% %)', p_msg, v_state, v_errm;
+    return;
+  end if;
+  raise exception 'FAILED (expected %, got %: %): %',
+    p_state || case when p_errm is null then '' else format(' with "%s"', p_errm) end, v_state, v_errm, p_msg;
 end $$;
 
 -- the statement must affect 0 rows (RLS hides the rows instead of raising an error)
@@ -56,6 +67,25 @@ create function test.id(p_name text) returns uuid language sql stable as $$
 grant usage on schema test to organizer_app;
 grant execute on all functions in schema test to organizer_app;
 
+-- self-test: test.fails must reject an error with the wrong SQLSTATE or message
+do $$
+declare v_errm text;
+begin
+  begin
+    perform test.fails('select 1/0', 'wrong code', '23505');
+  exception when others then v_errm := sqlerrm;
+  end;
+  perform test.check(v_errm like 'FAILED%' and strpos(v_errm, '23505') > 0 and strpos(v_errm, '22012') > 0,
+                     'test.fails rejects an error with another SQLSTATE');
+  v_errm := null;
+  begin
+    perform test.fails('select 1/0', 'wrong fragment', '22012', 'no such text');
+  exception when others then v_errm := sqlerrm;
+  end;
+  perform test.check(v_errm like 'FAILED%' and strpos(v_errm, 'no such text') > 0,
+                     'test.fails rejects the right SQLSTATE with another message');
+end $$;
+
 -- ---------------------------------------------------------------- users and personal spaces
 
 do $$
@@ -71,9 +101,9 @@ begin
   perform set_config('t.d', d::text, false);
 
   perform test.fails('insert into users (email, display_name) values (''e@x.io'', ''Eve'')',
-                     'keycloak_sub is required');
+                     'keycloak_sub is required', '23502', 'keycloak_sub');
   perform test.fails('insert into users (keycloak_sub, email, display_name) values (''sub-a'', ''e@x.io'', ''Eve'')',
-                     'keycloak_sub is unique');
+                     'keycloak_sub is unique', '23505', 'users_keycloak_sub_key');
 
   perform test.check((select count(*) from areas where is_personal) = 4, 'each user gets a personal space');
   perform test.check((select count(*) from space_members where role = 'owner') = 4, 'creator is owner of the personal space');
@@ -219,8 +249,8 @@ begin
                      'Bob cannot read Alice''s data or history');
   perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
                             test.id('space_a'), test.id('space_a'), 'intruder'),
-                     'Bob cannot insert into Alice''s space');
-  perform test.fails('select keycloak_sub from users', 'app role cannot read keycloak_sub');
+                     'Bob cannot insert into Alice''s space', '42501', 'row-level security policy');
+  perform test.fails('select keycloak_sub from users', 'app role cannot read keycloak_sub', '42501', 'permission denied');
   perform test.check((select count(*) from users) = 1, 'Bob sees only himself in users');
 end $$;
 
@@ -244,14 +274,14 @@ select test.as_user('b');
 
 do $$
 begin
-  perform test.fails(format('select accept_invite(%L)', current_setting('t.tok_c')), 'invite for another email is rejected');
+  perform test.fails(format('select accept_invite(%L)', current_setting('t.tok_c')), 'invite for another email is rejected', '42501', 'invite is for another email');
   perform accept_invite(current_setting('t.tok_b'));
   perform test.check((select role from space_members where user_id = test.id('b') and space_id = test.id('space_a')) = 'viewer',
                      'Bob joined as viewer');
   perform test.check((select count(*) from tasks) = 1, 'viewer can read tasks');
   perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
                             test.id('space_a'), test.id('space_a'), 'viewer write'),
-                     'viewer cannot insert');
+                     'viewer cannot insert', '42501', 'row-level security policy');
 end $$;
 
 do $$
@@ -260,9 +290,9 @@ begin
   update tasks set title = 'hacked' where id = test.id('task');
   get diagnostics n = row_count;
   perform test.check(n = 0, 'viewer cannot update (0 rows)');
-  perform test.fails('select accept_invite(' || quote_literal(current_setting('t.tok_b')) || ')', 'invite cannot be used twice');
+  perform test.fails('select accept_invite(' || quote_literal(current_setting('t.tok_b')) || ')', 'invite cannot be used twice', '22023', 'invite is invalid or expired');
   perform test.fails(format('select create_invite(%L, ''viewer'', null, interval ''1 day'')', test.id('space_a')),
-                     'viewer cannot create invites');
+                     'viewer cannot create invites', '42501', 'only owner can invite');
 end $$;
 
 select test.as_user('c');
@@ -276,7 +306,7 @@ begin
   perform set_config('t.task_c', t2::text, false);
   perform test.zero_rows(format('delete from tasks where id = %L', t2), 'editor cannot hard-delete');
   perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''viewer'')',
-                            test.id('space_a'), test.id('a')), 'editor cannot manage members');
+                            test.id('space_a'), test.id('a')), 'editor cannot manage members', '42501', 'row-level security policy');
 end $$;
 
 -- ---------------------------------------------------------------- integrity constraints
@@ -295,21 +325,21 @@ begin
 
   perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
                             test.id('space_a'), other_space, 'wrong area'),
-                     'task cannot point to an area of another space');
+                     'task cannot point to an area of another space', '23503', 'tasks_space_id_area_id_fkey');
   perform test.fails(format('update tasks set space_id = %L where id = %L', other_space, test.id('task')),
-                     'space_id is immutable');
+                     'space_id is immutable', '23514', 'space_id is immutable');
   perform test.fails(format('insert into tasks (space_id, area_id, title, assignee_id) values (%L, %L, %L, %L)',
                             test.id('space_a'), test.id('space_a'), 'bad assignee', test.id('d')),
-                     'assignee must be a member of the space');
+                     'assignee must be a member of the space', '23503', 'tasks_space_id_assignee_id_fkey');
 
   insert into areas (parent_id, title) values (other_space, 'Backend') returning id into x;
   perform test.check((select space_id from areas where id = x) = other_space, 'nested area inherits space_id from the parent');
   perform set_config('t.area_backend', x::text, false);
   perform test.fails(format('update areas set parent_id = %L where id = %L', x, other_space),
-                     'a space cannot become nested');
+                     'a space cannot become nested', '23514', 'a space cannot become a nested area');
   perform test.fails(format('update areas set deleted_at = now() where id = %L', test.id('space_a')),
-                     'personal space cannot be trashed');
-  perform test.fails(format('delete from areas where id = %L', test.id('space_a')), 'personal space cannot be deleted');
+                     'personal space cannot be trashed', '23514', 'personal space cannot be archived or deleted');
+  perform test.fails(format('delete from areas where id = %L', test.id('space_a')), 'personal space cannot be deleted', '23514', 'personal space cannot be deleted');
 end $$;
 
 do $$
@@ -318,16 +348,16 @@ begin
   insert into tasks (space_id, area_id, title) values (sp, sp, 'parent') returning id into t1;
   insert into tasks (space_id, area_id, title, parent_task_id) values (sp, sp, 'child', t1) returning id into t2;
   insert into tasks (space_id, area_id, title, parent_task_id) values (sp, sp, 'grandchild', t2) returning id into t3;
-  perform test.fails(format('update tasks set parent_task_id = %L where id = %L', t3, t1), 'task tree cannot contain a cycle');
+  perform test.fails(format('update tasks set parent_task_id = %L where id = %L', t3, t1), 'task tree cannot contain a cycle', '23514', 'cycle in tasks tree');
   perform test.check((select count(*) from tasks where parent_task_id is not null) = 2, 'subtasks are ordinary tasks');
 end $$;
 
 do $$
 begin
   perform test.fails(format('insert into events (space_id, area_id, title, start_at, end_at) values (%L, %L, ''bad'', now(), now() - interval ''1 hour'')',
-                            test.id('space_a'), test.id('space_a')), 'event end cannot be before start');
+                            test.id('space_a'), test.id('space_a')), 'event end cannot be before start', '23514', 'events_check');
   perform test.fails(format('insert into tasks (space_id, area_id, title, status) values (%L, %L, ''x'', ''done'')',
-                            test.id('space_a'), test.id('space_a')), 'done task requires completed_at');
+                            test.id('space_a'), test.id('space_a')), 'done task requires completed_at', '23514', 'tasks_check');
 end $$;
 
 -- assignee is nulled when the member leaves the space
@@ -346,7 +376,7 @@ do $$
 begin
   perform test.fails(format('delete from space_members where space_id = %L and user_id = %L',
                             test.id('space_team'), test.id('a')),
-                     'the last owner cannot be removed');
+                     'the last owner cannot be removed', '23514', 'space must keep at least one owner');
 end $$;
 
 -- ---------------------------------------------------------------- live-update notifications
