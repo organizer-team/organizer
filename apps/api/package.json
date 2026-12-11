@@ -13,6 +13,7 @@
   "dependencies": {
     "@organizer/auth": "workspace:*",
     "@organizer/db": "workspace:*",
+    "@organizer/shared": "workspace:*",
     "fastify": "5.12.8",
     "fastify-plugin": "6.0.1",
     "jose": "6.3.1",
