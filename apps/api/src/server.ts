@@ -1,12 +1,14 @@
 import { createRemoteJWKSet, discoverJwksUri } from '@organizer/auth';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { registerShutdown } from './shutdown.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
   const jwksUri = await discoverJwksUri(config.oidcIssuer);
   const app = await buildApp({ config, keySet: createRemoteJWKSet(jwksUri), logger: true });
   await app.listen({ port: config.port, host: config.host });
+  registerShutdown(app);
 }
 
 main().catch((err: unknown) => {

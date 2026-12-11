@@ -75,6 +75,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   apps/api `dependencies`, else the build fails), `start:api` (runs the bundle).
 - Expected: `GET /health` 200; `GET /api/me` without a token 401 with `WWW-Authenticate: Bearer error="invalid_token"`;
   invalid issuer or config: exit 1; the last stderr line is `Startup failed: ...` (Node may first print that `../../.env` was not found). Needs Node >= 22.9 (`--env-file-if-exists`).
+- Shutdown: SIGINT/SIGTERM close the server (`app.close()`) and exit 0; exit 1 if close fails; a second signal while closing is ignored.
 
 ## Commands
 

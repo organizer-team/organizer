@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-11 · Graceful shutdown of apps/api on SIGINT/SIGTERM
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api/src/shutdown.ts` (new): `registerShutdown(app, { signals?, exit?, processLike? })`. On the first SIGINT/SIGTERM it logs `Shutting down` (info), awaits `app.close()`, removes its listeners and exits 0; if close fails it logs `Shutdown failed` and exits 1. A second signal while closing is ignored with a warn log.
+- `apps/api/src/server.ts`: registers the handler after `listen` succeeds; the `Startup failed: …` exit 1 path is unchanged.
+- `apps/api/src/shutdown.test.ts` (new): 3 tests with a fake process and a fake exit (signal → close once → exit 0; close rejects → exit 1; second signal → close not called again).
+- `CLAUDE.md` "Run the API locally": shutdown line.
+- The rest of the task (scripts, esbuild build, Zod config, package exports, isEntityKind test, JWT review leftovers) was already in commit 0c8a730. Kept by decision: `GET /health` → `{status:'ok'}`, `OIDC_*` env vars with JWKS discovery, root `.env.example`.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `lint` exit 0 (1.7 s); `typecheck` exit 0 (4.4 s); `format:check` exit 0 (1.6 s); `test` exit 0 (3.5 s): shared 9 passed, auth 10 passed, api 33 passed and 1 skipped (DB test, no `DB_TEST_ADMIN_URL`); `build:api` exit 0 (0.9 s).
+- Developer, bundle with issuer `…/realms/myapps`: `/health` 200; SIGTERM → logs `Shutting down`, `Shutdown complete`, exit 0.
+- Strict review round 1: one blocker (this entry was missing), now fixed; minors are listed below.
+
+**Open**
+
+- `app.close()` has no timeout, and a second signal is ignored, so a stuck request can block shutdown until SIGKILL.
+- Tests: the warn log on a second signal, the order of the info log before close, and listener removal on the failure path are not asserted.
+- `void shutdown(signal)`: a throw outside the try block (from `removeAll` or `exit`) would be an unhandled rejection.
+
 ## 2026-12-11 · Run the API: tsx dev, esbuild bundle, start; reviewer leftovers
 
 Not committed yet.
