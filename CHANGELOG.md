@@ -1,5 +1,58 @@
 # Changelog
 
+## 2026-12-11 · Live updates over SSE, NOTIFY payload, created_by on insert
+
+Not committed yet.
+
+**Changes**
+
+- New route `GET /api/stream` (`apps/api/src/routes/stream.ts`, logic in `apps/api/src/live/`): one Server-Sent Events stream per connection.
+  - Auth by `Authorization` header only; a token in the query string gets 401. Headers: `text/event-stream`, `no-cache`, `keep-alive`, `X-Accel-Buffering: no`.
+  - Each message is one line, `data: <json>`. The first is `{type:"ready"}`, then a `: ping` heartbeat every 25 s.
+  - Change messages are `{ type, id, spaceId, version }`, where `type` is `<area|document|task|event|space|member|invite>.<created|updated|deleted|restored>`.
+  - Control messages: `access_revoked { spaceId }`, `resync`, `token_expired`.
+  - At most 5 streams per user; a 6th gets 429 `too_many_streams`.
+- How delivery works:
+  - Each process has one dedicated LISTEN `pg.Client` (`application_name` `organizer-listen`, 5 s connect timeout, keepAlive) with backoff reconnect. After a reconnect every connected user's space set is reloaded, then `resync` is sent.
+  - Each stream has an in-memory set of space id → role, loaded through `withUserTx`. Loads and notifications run in one serial queue, and a load replaces the set.
+  - `invite.*` go to owners only.
+  - A stream ends at the token's `exp` (or after 1 h if the token has no `exp`) with `token_expired`.
+  - Streams are ended in `preClose`, before `onClose` destroys the pool.
+- `@organizer/shared`: `StreamMessage`, `ChangeMessage` and the change type, kind and op schemas (`live.ts`).
+- `db/schema.sql` (in place), differences from the old schema:
+  - The NOTIFY payload `{space_id, entity, id, op, version}` is now `{type, id, spaceId, version}`.
+  - Trash and restore are now `deleted` and `restored`, not `update`. A hard delete is `deleted`.
+  - A top-level area is reported as `space`.
+  - New triggers on `space_members` (id = user_id) and `space_invites`; their version is null.
+  - L4: `bump_version` sets `created_by` on INSERT to `app_user_id()` when it is set, whatever the client sends. The sign-up path, which has no user id, keeps the supplied value.
+- `packages/db/src/types.ts` is unchanged by codegen.
+- Docs:
+  - CLAUDE.md: Live updates bullets, client rules (refetch after every (re)connect and on `resync`; poll every 30 s while the stream is down; reconnect with a fresh token on `token_expired`), 429, and L4 in Conventions.
+  - `docs/database/decisions.md`: new ADR-017 (S1–S8, payload, L4) and a dated note on the old payload text.
+  - `docs/architecture/decisions.md`: dated notes pointing to ADR-017.
+  - `docs/database/README.md`: 237 checks and the payload description.
+- Tests:
+  - `db/tests.sql` 220 → 237 checks: exact payloads for content, space, member and invite changes; no extra keys; L4.
+  - Unit tests: `live.test.ts` (formatting, registry, timers, races, resync, owner-only invites), `listener.test.ts`, and `packages/shared/src/live.test.ts`.
+  - Integration: `stream.db.test.ts` covers cases a–i, plus invite visibility and trash then restore.
+
+**Verified**
+
+Against a scratch postgres:16 container (the host has no psql, so `db/run.sh` ran inside it, and `db:codegen` used a psql shim that calls into it):
+- `pnpm lint` exit 0; `pnpm typecheck` exit 0; `pnpm format:check` exit 0; `pnpm build:api` exit 0.
+- `pnpm test` without `DB_TEST_ADMIN_URL`: exit 0; shared 42 passed, auth 10 passed, api 121 passed and 49 skipped (16 files); 4 s.
+- `pnpm test` with `DB_TEST_ADMIN_URL`: exit 0; shared 42, auth 10, api 170 passed (16 files); 10 s.
+- `db/run.sh`: exit 0, ALL TESTS PASSED, 237 `ok:` lines.
+- `pnpm db:codegen`: exit 0, no diff.
+- strict-reviewer: APPROVED after 3 rounds.
+
+**Open**
+
+- Nothing replays events missed by a disconnected stream (by design, S4). Clients must refetch.
+- Every member receives `member.*` events of their spaces (only `invite.*` is limited to owners).
+- A space restore reloads the sets of all connected users. That is fine at this scale; revisit with many concurrent users.
+- On this host, `pnpm db:test` and `pnpm db:codegen` need psql; CI has it.
+
 ## 2026-12-11 · Revision history API, trashed spaces list, column grants
 
 Not committed yet.

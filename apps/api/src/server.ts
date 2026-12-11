@@ -20,6 +20,7 @@ async function main(): Promise<void> {
     keySet: createRemoteJWKSet(jwksUri),
     db,
     logger: true,
+    live: { listenUrl: config.databaseUrl },
   }).catch(async (err: unknown) => {
     await db.destroy();
     throw err;

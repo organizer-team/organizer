@@ -25,6 +25,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** Resolved caller; set before every non-public handler runs, null on public routes. */
     user: CurrentUser | null;
+    /** The verified access token's `exp` (seconds since the epoch); null on public routes or without `exp`. */
+    tokenExp: number | null;
   }
   interface FastifyContextConfig {
     /** Route needs no access token. */
@@ -33,8 +35,11 @@ declare module 'fastify' {
 }
 
 export interface AuthPluginOptions {
-  /** Verifies an access token and returns the caller; rejects on any invalid token. */
-  verify: (token: string) => Promise<AuthUser>;
+  /**
+   * Verifies an access token and returns the caller (with the token's `exp`, if any); rejects on
+   * any invalid token.
+   */
+  verify: (token: string) => Promise<AuthUser & { exp?: number }>;
   /**
    * Maps a verified caller to an application user (first sign-in creates it).
    * Throws `UserForbiddenError` for 403; any other error gives 500.
@@ -62,6 +67,7 @@ const BEARER = /^Bearer +([A-Za-z0-9\-._~+/]+=*)$/i;
  */
 const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
   app.decorateRequest('user', null);
+  app.decorateRequest('tokenExp', null);
   app.addHook('onRequest', async (request, reply) => {
     if (request.routeOptions.config.public) return;
     const header = request.headers.authorization;
@@ -70,8 +76,9 @@ const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
     let tokenFault = true;
     if (match?.[1]) {
       let authUser: AuthUser | undefined;
+      let exp: number | undefined;
       try {
-        authUser = await opts.verify(match[1]);
+        ({ exp, ...authUser } = await opts.verify(match[1]));
       } catch (err) {
         reason =
           typeof (err as { reason?: unknown }).reason === 'string'
@@ -82,6 +89,7 @@ const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
       if (authUser) {
         try {
           request.user = await opts.resolve(authUser);
+          request.tokenExp = typeof exp === 'number' ? exp : null;
           return;
         } catch (err) {
           if (!(err instanceof UserForbiddenError)) throw err; // 500

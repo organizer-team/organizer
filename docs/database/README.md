@@ -36,7 +36,7 @@ non-zero exit status.
 | File | What it is |
 | --- | --- |
 | [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (220 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (237 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -49,7 +49,7 @@ Main functions in `schema.sql`:
 - Trash: `area_is_live`, `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
-  `trash_set_deleted_by`, `notify_change`, `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`,
+  `trash_set_deleted_by`, `notify_change`, `notify_member_change`, `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`,
   `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
 
 ## Identity: Keycloak
@@ -116,47 +116,49 @@ passwords and has no guest mode.
   creates no version.
 - Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of `areas`, `documents`, `tasks`, `events`
   except `created_by`, `updated_by`, `deleted_by` (and the generated `documents.search`); only triggers and
-  the FK actions on account deletion (run as the table owner) change them. INSERT is unchanged: an insert
-  may still supply `created_by` (e.g. a new space).
+  the FK actions on account deletion (run as the table owner) change them. INSERT keeps its table-wide grant,
+  but (L4) `bump_version` overwrites `created_by` (and so `updated_by`) with `app.user_id` whenever it is set;
+  only without it (the sign-up trigger, the superuser) is a supplied `created_by` kept.
 - Errors carry constraint names for the API: `cycle` (an area or task tree loop) and `cross_space` (an area
   moved under another space's area, or a `space_id` change), both SQLSTATE 23514.
 
 ## Live updates: channel `organizer_changes`
 
-Areas, tasks, events and document metadata are pushed to clients as: `pg_notify` → API `LISTEN` →
-Server-Sent Events → the client refetches.
+Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent Events (`GET /api/stream`, see
+`CLAUDE.md`, Live updates, and ADR-017) → the client refetches.
 
 - Trigger `t9_notify` (function `notify_change`) runs `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` on
-  `areas`, `documents`, `tasks` and `events`.
-- It calls `public.organizer_send_notify('organizer_changes', payload)`, schema-qualified; that small
-  function calls `pg_catalog.pg_notify`. Both functions have a fixed `search_path = pg_catalog, public`, so
+  `areas`, `documents`, `tasks` and `events`; trigger `t9_notify` (function `notify_member_change`) on
+  `space_members` and `space_invites`.
+- They call `public.organizer_send_notify('organizer_changes', payload)`, schema-qualified; that small
+  function calls `pg_catalog.pg_notify`. The functions have a fixed `search_path = pg_catalog, public`, so
   the caller's `search_path` cannot redirect the call. The payload is small JSON with no row data (NOTIFY
-  payloads are limited to 8000 bytes):
+  payloads are limited to 8000 bytes), exactly these four keys:
 
   ```json
-  {"space_id": "<uuid>", "entity": "area|document|task|event", "id": "<uuid>", "op": "insert|update|delete", "version": 3}
+  {"type": "<kind>.<op>", "id": "<uuid>", "spaceId": "<uuid>", "version": 3}
   ```
 
-  `op` is the SQL operation: a move to the trash is an `update` (it sets `deleted_at`); `delete` is a hard
-  delete, and `space_id`, `id` and `version` then come from `OLD` (the last version of the deleted row);
-  for `insert` and `update` they come from `NEW`.
-- An `UPDATE` notifies only when a metadata field changed (the same rule as `meta_changed_fields`, which
-  ignores `version`, `updated_at`, `updated_by`, `search`, `ydoc`, `content`, `plain_text` and
-  `has_unversioned_changes`). So a no-op update, a document content edit (`ydoc`, `content`,
+  - `kind`: `area`, `document`, `task`, `event`; `space` for an area without a parent; `member` (`id` = the
+    member's `user_id`) and `invite` (`id` = the invite id), whose `version` is `null`.
+  - `op`: `created` (INSERT); `deleted` (`deleted_at` set, i.e. moved to the trash, or a hard DELETE such as
+    `purge_trash`, with `id` and `version` from `OLD`); `restored` (`deleted_at` cleared); `updated` (any other
+    change; for members a role change, for invites the acceptance).
+  - Creating a space sends `member.created` (the owner row, trigger `t8_owner`) and `space.created`; accepting
+    an invite sends `member.created` and `invite.updated`; revoking one `invite.deleted`.
+- An `UPDATE` of the four content tables notifies only when a metadata field changed (the same rule as
+  `meta_changed_fields`, which ignores `version`, `updated_at`, `updated_by`, `search`, `ydoc`, `content`,
+  `plain_text` and `has_unversioned_changes`). So a no-op update, a document content edit (`ydoc`, `content`,
   `plain_text`) and a document checkpoint send nothing: Hocuspocus carries document content.
 - Notifications are delivered on commit and never for a rolled-back transaction. PostgreSQL drops a
-  notification whose channel and payload equal another one in the same transaction; payloads differ in
-  `id`, `op` or `version`, so in practice each row change gets one.
-- The API (not built yet) must forward a notification only to clients that are members of its `space_id`; the client then
-  refetches through the normal API, so RLS still decides what it reads.
+  notification whose channel and payload equal another one in the same transaction.
+- The API forwards a notification only to the streams whose space set holds its `spaceId`; `member.*` and
+  `space.deleted`/`space.restored` update those sets (ADR-017). The client refetches through the normal API,
+  so RLS still decides what it reads. Hard-deleting a space cascades its members away; the API reaches the
+  former members through the space sets it keeps per open stream.
 - One transaction may emit several notifications for the same row (for example an insert and then an
-  update). Clients should debounce by entity and `id` (about 50–100 ms) and ignore a notification whose
+  update). Clients should debounce by type and `id` (about 50–100 ms) and ignore a notification whose
   `version` is not newer than the version they have loaded.
-- Open for the API: hard-deleting a space cascades its `space_members` away in the same transaction, so
-  "forward only to members of `space_id`" finds nobody at commit; the API needs another way to reach the
-  former members (for example remembering members per open stream).
-- Open for the API: changes to `space_members` send no notification, so a client is not told when it gains
-  or loses access to a space.
 
 ## Document content: Yjs
 
@@ -168,9 +170,9 @@ name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constan
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 220 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
+A run of `tests.sql` prints 237 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
-`test.one_notice(...)` / `test.no_notice(...)`, counted per execution (the D4 section runs its checks in a
+`test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (the D4 section runs its checks in a
 loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
 
 - Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
@@ -194,15 +196,21 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
   invalid events and done tasks without `completed_at` are rejected; removing the last owner is rejected;
   a personal space cannot be trashed or deleted, created by a client, given other members or invites, and
   its owner row cannot be changed or removed; `accept_invite` refuses an unverified email.
-- Live updates: exactly one notification on `organizer_changes`, with the expected payload, for each
-  insert, update and hard delete of an area, document, task and event, and for trashing a task (an
-  `update` with the new version); one notification each for a task and its area when the area is
-  hard-deleted; none for a no-op task update, a
+- Live updates: a payload has exactly the keys `type`, `id`, `spaceId`, `version`; exactly one notification
+  on `organizer_changes`, with the expected payload, for each create, update and hard delete of an area,
+  document, task and event, for trashing and restoring an area and a task (`deleted` / `restored` with the
+  new version), for creating, renaming, trashing and restoring a space, for adding a member, changing their
+  role and removing them, and for creating and revoking an invite; `member.created` and `invite.updated` on
+  accepting an invite; `space.deleted` and the cascaded `member.deleted` when a space is hard-deleted; one
+  notification each for a task and its area when the area is hard-deleted; none for a no-op task update, a
   `ydoc`-only or `content`/`plain_text`-only document update, or a document checkpoint. For this section the
   tests replace `public.organizer_send_notify` with a recording version that writes each call to
   `test.notices` (no `search_path` shadowing), and restore the real one afterwards (a check confirms the restored body calls
   `pg_catalog.pg_notify`); they do not test delivery
-  over `LISTEN` (checked by hand once, see `CHANGELOG.md` 2026-12-10).
+  over `LISTEN` (the API test `apps/api/src/stream.db.test.ts` does).
+- L4: an insert as a user that supplies another user's `created_by` (nested area, document, task, event and
+  a new space) records the current user as `created_by` and `updated_by`, and the new space's owner is the
+  current user.
 - Trash: trashing sets `deleted_by` and writes a `delete` revision whose `changed_fields` is only
   `deleted_at`; a trashed area hides its sub-areas, documents, tasks and events (`area_is_live`) without
   marking them, and restoring brings them back; `list_trash` lists trashed rows for an editor and refuses a

@@ -172,6 +172,9 @@ Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql`
 The channel is `organizer_changes` (not `space_changes`) and the payload is `{space_id, entity, id, op, version}`
 (trigger `t9_notify`, function `notify_change`).
 
+Note (2026-12-11): the payload is now `{type, id, spaceId, version}`, members and invites notify too, and
+the API delivers it over SSE; see ADR-017 in `docs/database/decisions.md`.
+
 Rejected alternatives:
 
 - A WebSocket channel from the API: two-way traffic is not needed, writes go over REST.
@@ -296,5 +299,5 @@ Rejected alternatives:
 Follow-up work (additive migrations needed):
 
 - `users.keycloak_sub` unique, and a nullable `password_hash` (ADR-009). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place; `keycloak_sub` is `not null unique` and `password_hash` was dropped entirely.
-- A trigger that sends `pg_notify('space_changes', ...)` (ADR-011). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place; the channel is `organizer_changes` with payload `{space_id, entity, id, op, version}`.
+- A trigger that sends `pg_notify('space_changes', ...)` (ADR-011). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place; the channel is `organizer_changes` with payload `{space_id, entity, id, op, version}`. Note (2026-12-11): payload now `{type, id, spaceId, version}`, see ADR-017 in `docs/database/decisions.md`.
 - Removal of guest mode: `is_guest`, guest expiry and `delete_expired_guests` and every guest check that depends on them, such as `user_is_guest()`, the guest checks in the invite functions, the guest check constraint and `users_guest_expiry_idx` (ADR-015). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place (no production data yet), not by an additive migration.

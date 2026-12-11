@@ -13,6 +13,10 @@ import authPlugin, { type CurrentUser } from './plugins/auth.js';
 import { registerMeRoutes } from './routes/me.js';
 import { registerContentRoutes } from './routes/content.js';
 import { registerSpaceRoutes } from './routes/spaces.js';
+import { registerStreamRoutes } from './routes/stream.js';
+import { createListener, type Listener } from './live/listener.js';
+import { LiveRegistry } from './live/registry.js';
+import { loadLiveSpaces } from './live/spaces.js';
 import { resolveUser } from './users.js';
 
 export interface BuildAppOptions {
@@ -26,6 +30,25 @@ export interface BuildAppOptions {
   logger?: FastifyServerOptions['logger'];
   /** Maps a verified caller to an application user; default `resolveUser(db, authUser)`. */
   resolveUser?: (authUser: AuthUser) => Promise<CurrentUser>;
+  /** Live updates (`GET /api/stream`). */
+  live?: LiveOptions;
+}
+
+export interface LiveOptions {
+  /**
+   * Connection string of the dedicated LISTEN connection (server.ts: `DATABASE_URL`). Without it no
+   * listener runs: streams still open (ready, heartbeat, token expiry) but receive no changes.
+   */
+  listenUrl?: string;
+  /** Heartbeat interval in ms (default 25000). */
+  heartbeatMs?: number;
+  /** LISTEN reconnect backoff in ms (default 100, doubling up to 10000). */
+  reconnectInitialMs?: number;
+  reconnectMaxMs?: number;
+  /** Concurrent streams per user (default 5). */
+  maxStreamsPerUser?: number;
+  /** Lifetime of a stream whose token has no `exp`, in ms (default 1 h); it ends with `token_expired`. */
+  maxStreamMs?: number;
 }
 
 export async function buildApp({
@@ -35,6 +58,7 @@ export async function buildApp({
   readyTimeoutMs = 2000,
   logger = false,
   resolveUser: resolve = (authUser) => resolveUser(db, authUser),
+  live = {},
 }: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger });
   // ApiError and mapped database errors: their status and `{"error": code}`.
@@ -58,6 +82,29 @@ export async function buildApp({
     }
     return reply.send(err);
   });
+  const registry = new LiveRegistry({
+    loadSpaces: (userId) => loadLiveSpaces(db, userId),
+    maxPerUser: live.maxStreamsPerUser,
+    log: app.log,
+  });
+  let listener: Listener | null = null;
+  if (live.listenUrl) {
+    listener = createListener({
+      connectionString: live.listenUrl,
+      onNotification: (payload) => void registry.notify(payload),
+      onReconnect: () => registry.resync(),
+      initialDelayMs: live.reconnectInitialMs,
+      maxDelayMs: live.reconnectMaxMs,
+      log: app.log,
+    });
+    await listener.start();
+  }
+  // preClose runs before the server stops accepting and waits for open connections, so open
+  // streams cannot hold app.close() up; it also runs before every onClose hook (db.destroy).
+  app.addHook('preClose', async () => {
+    registry.closeAll();
+    await listener?.close();
+  });
   app.addHook('onClose', async () => {
     await db.destroy();
   });
@@ -69,7 +116,13 @@ export async function buildApp({
     keySet,
   });
   await app.register(authPlugin, {
-    verify: async (token) => toAuthUser(await verifier.verify(token)),
+    verify: async (token) => {
+      const claims = await verifier.verify(token);
+      return {
+        ...toAuthUser(claims),
+        ...(typeof claims.exp === 'number' ? { exp: claims.exp } : {}),
+      };
+    },
     resolve,
   });
 
@@ -95,6 +148,10 @@ export async function buildApp({
   registerMeRoutes(app, db);
   registerSpaceRoutes(app, db, config);
   registerContentRoutes(app, db);
+  registerStreamRoutes(app, registry, {
+    heartbeatMs: live.heartbeatMs,
+    maxStreamMs: live.maxStreamMs,
+  });
 
   return app;
 }
