@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-12-11 · REST API for areas, documents, tasks and events
+
+Not committed yet.
+
+**Changes**
+
+- New routes (`apps/api/src/routes/content.ts`, logic in `apps/api/src/content/`), all through `withUserTx`; permissions decided by RLS:
+  - Areas: `GET /api/spaces/:id/areas` (flat list with `parentId`, ordered by parent, position, id; the client builds the tree), `POST /api/areas`, `GET|PATCH|DELETE /api/areas/:id`, `POST /api/areas/:id/restore`. A space id on these routes → 404.
+  - Documents (metadata only, no content): `GET /api/spaces/:id/documents?areaId`, `POST /api/documents`, `GET|PATCH|DELETE /api/documents/:id`, `POST …/restore`. Without `areaId` the space's root area is used.
+  - Tasks: `GET /api/spaces/:id/tasks?areaId&done&dueBefore&dueAfter`, `POST /api/tasks`, `GET|PATCH|DELETE /api/tasks/:id`, `POST …/restore`. `status` is writable, `done` is derived; `completed_at` follows `status`.
+  - Events: `GET /api/spaces/:id/events?from&to` (required, at most 366 days, overlap with `[from, to)`), `POST /api/events`, `GET|PATCH|DELETE /api/events/:id`, `POST …/restore`.
+  - Spaces: `DELETE /api/spaces/:id` is now a soft delete (owner; personal → 422), new `POST /api/spaces/:id/restore` (owner), `GET /api/spaces/:id/trash` (owner and editor, newest first, paginated).
+- E1 trash: DELETE sets `deleted_at`; children of a trashed area or space are hidden through their ancestors (`area_is_live`; lists use a live-areas CTE) and are never marked. Restore, create or move under a trashed parent → 409 `parent_trashed`. A trashed space answers 404 on every space route except restore.
+- E2: PATCH needs `baseVersion`. The row is locked, `changed_fields_since` gives the fields changed since then, and fields whose requested value already equals the current one are dropped. Overlap → 409 `{error:"conflict", current, conflictingFields}`, nothing changed; otherwise it merges. `baseVersion` newer than current → 422 `invalid_request`.
+- E3: `position` is a fractional-indexing key (`fractional-indexing` 4.0.0). Without one, create appends after the last sibling; an invalid key → 400 `invalid_position`.
+- E4: lists take `?limit` (default and max 100) and `&cursor` (base64url JSON of the sort key) and return `{ items, nextCursor }`.
+- New error codes: 400 `invalid_position`; 409 `parent_trashed`, `conflict` (with details); 422 `cycle`, `cross_space`.
+- `db/schema.sql` (in place), differences from the old schema:
+  - `deleted_by` on areas, documents, tasks and events, set by the new `t2_trash` trigger from `app.user_id` and cleared on restore.
+  - `purge_deleted` is replaced by `purge_trash(p_older_than interval default '30 days')`.
+  - New `area_is_live(uuid)`, `list_trash(space)` (42501 below editor) and `is_valid_position(text)`, now a CHECK on `position` in the four tables.
+  - The cycle trigger raises constraint `cycle`; a space change or a parent in another space raises `cross_space`. `accept_invite` rejects a trashed space.
+  - `meta_changed_fields` ignores `deleted_by` and `created_by`. The triggers that keep `created_by`, `updated_by` and `deleted_by` let NULL through, so deleting an account no longer leaves ids pointing at the deleted user.
+- `packages/shared/src/content.ts`: Zod request and response schemas. `packages/db/src/types.ts` regenerated. CLAUDE.md and `docs/database/README.md` updated (195 checks).
+- Tests: `db/tests.sql` 156 → 195 checks; unit tests (`content.test.ts` in api and shared); integration `apps/api/src/content.db.test.ts`; `spaces.db.test.ts` updated for soft delete.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`, all exit 0: `lint` (3 s), `typecheck` (5 s), `format:check` (3 s), `build:api` (1 s); `test` without `DB_TEST_ADMIN_URL` (4 s): shared 25 passed, auth 10 passed, api 94 passed and 36 skipped of 130.
+- Against a scratch `postgres:16` container (psql through a `docker exec` wrapper), all exit 0: `test` (6 s): api 130 passed of 130; `db:test` (1 s): ALL TESTS PASSED, 195 checks; `db:codegen` (3 s): +4 lines (`deleted_by`), no further drift.
+- strict-reviewer: approved in round 2. Round 1 found the blocker about IDs left behind after account deletion.
+
+**Open**
+
+- No route lists a user's trashed spaces; restoring one needs its id. Members cannot leave a trashed space.
+- Nested documents (`parent_document_id`) and sub-tasks are not hidden with a trashed parent (no route exposes them yet).
+- `organizer_app` can set `created_by`, `updated_by` or `deleted_by` to NULL without a revision; column-level UPDATE grants would close this.
+- The purge job (cron calling `purge_trash`) and the version-history routes are later steps. `docs/database/decisions.md` still names `purge_deleted` (decision log, left unchanged).
+
 ## 2026-12-11 · REST API for spaces, members and invites
 
 Not committed yet.

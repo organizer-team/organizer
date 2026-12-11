@@ -36,7 +36,7 @@ non-zero exit status.
 | File | What it is |
 | --- | --- |
 | [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | 92 behavioural checks, run as ordinary users and the superuser (see below). |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (195 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -46,10 +46,10 @@ Main functions in `schema.sql`:
 - Access helpers: `app_user_id`, `space_role_of`, `has_role`, `shares_space_with`.
 - Invites: `create_invite`, `accept_invite`, `list_invites`, `revoke_invite`.
 - Versions: `create_document_checkpoint`, `restore_revision`, `changed_fields_since`.
-- Maintenance: `purge_deleted`.
+- Trash: `area_is_live`, `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
-  `notify_change`, `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`,
+  `trash_set_deleted_by`, `notify_change`, `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`,
   `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
 
 ## Identity: Keycloak
@@ -86,6 +86,27 @@ passwords and has no guest mode.
 - Every other request runs as `organizer_app` with `app.user_id` set to `users.id`. That role can read
   `id`, `email`, `display_name`, `avatar_url`, `settings` and `created_at` of itself and of people it shares
   a space with, can update `display_name`, `avatar_url` and `settings`, and cannot read `keycloak_sub`.
+
+## Trash
+
+- `areas`, `documents`, `tasks` and `events` have `deleted_at` and `deleted_by`. Moving a row to the trash
+  sets `deleted_at`; trigger `t2_trash` (`trash_set_deleted_by`) sets `deleted_by` to `app_user_id()` when
+  `deleted_at` becomes non-null and clears it on restore (a client value is ignored). `deleted_by` is not a
+  metadata field (`meta_changed_fields` skips it), so the `delete`/`restore` revision lists only
+  `deleted_at`.
+- Only the trashed row is marked. `area_is_live(area)` is true when the area and every ancestor up to the
+  space have `deleted_at` null; a document, task or event is visible when its own `deleted_at` is null and
+  its area is live. So trashing an area or a whole space hides everything under it, and restoring brings
+  it back unchanged. `area_is_live` is not security definer (RLS applies).
+- `list_trash(space)` returns the trashed rows of a space (`entity_type, id, title, deleted_at,
+  deleted_by`); it raises 42501 for anyone below editor.
+- A space is trashed by its owner (`areas_update` needs owner for a space); a personal space cannot be
+  trashed. `accept_invite` refuses an invite to a trashed space (`invite_invalid`).
+- `purge_trash(older_than interval default '30 days')` (cron, as the database owner; not executable by
+  `PUBLIC`) deletes rows trashed longer ago than the interval with their revisions. Deleting a trashed area
+  or space cascades to everything under it. Personal spaces are never purged. It replaces `purge_deleted`.
+- Errors carry constraint names for the API: `cycle` (an area or task tree loop) and `cross_space` (an area
+  moved under another space's area, or a `space_id` change), both SQLSTATE 23514.
 
 ## Live updates: channel `organizer_changes`
 
@@ -134,9 +155,10 @@ name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constan
 
 ## What `tests.sql` covers
 
-`tests.sql` contains 92 checks, one `ok:` line each. The count is the number of calls to
-`test.check(...)`, `test.fails(...)`, `test.zero_rows(...)` and the notification helpers
-`test.one_notice(...)` / `test.no_notice(...)` (55 + 19 + 1 + 17; none is inside a loop). Groups:
+A run of `tests.sql` prints 195 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
+`test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
+`test.one_notice(...)` / `test.no_notice(...)`, counted per execution (the D4 section runs its checks in a
+loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
 
 - Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
   message fragment; a self-test shows that `test.fails` rejects a wrong code or message.
@@ -165,8 +187,22 @@ name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constan
   `test.notices` (no `search_path` shadowing), and restore the real one afterwards (a check confirms the restored body calls
   `pg_catalog.pg_notify`); they do not test delivery
   over `LISTEN` (checked by hand once, see `CHANGELOG.md` 2026-12-10).
-- Maintenance: purging the trash removes records and their versions; deleting a user removes memberships
-  and the personal space.
+- Trash: trashing sets `deleted_by` and writes a `delete` revision whose `changed_fields` is only
+  `deleted_at`; a trashed area hides its sub-areas, documents, tasks and events (`area_is_live`) without
+  marking them, and restoring brings them back; `list_trash` lists trashed rows for an editor and refuses a
+  viewer; a trashed space hides all its content and its invites cannot be accepted; a client cannot set
+  `deleted_by`.
+- Moves and RLS per entity: an area cannot move under its descendant or itself (`cycle`) or into another
+  space (`cross_space`); an editor can insert and update areas, documents, tasks and events, a viewer can do
+  neither.
+- Order keys: `is_valid_position` accepts fractional-index keys and rejects malformed ones; the CHECK
+  rejects a malformed `position`.
+- Account deletion clears `created_by`, `updated_by` and `deleted_by` of the user's content in other
+  people's spaces without a new version (the triggers let the FK's `set null` through; `created_by` is not a
+  metadata field).
+- Maintenance: `purge_trash` removes records trashed longer ago than the interval (an old trashed area with
+  everything under it) together with their versions and keeps newer trash; deleting a user removes
+  memberships and the personal space.
 
 ## Not covered
 

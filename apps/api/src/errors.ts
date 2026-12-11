@@ -1,18 +1,36 @@
-/** An error the API answers with `status` and body `{"error": code}`. */
+import { ConflictResponse } from '@organizer/shared';
+
+/** An error the API answers with `status` and body `{"error": code, ...extra}`. */
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
+  /** Extra body fields (e.g. `current` and `conflictingFields` of a 409 conflict). */
+  readonly extra: Record<string, unknown>;
+  constructor(status: number, code: string, extra: Record<string, unknown> = {}) {
     super(code);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.extra = extra;
   }
 }
 
 export const invalidRequest = () => new ApiError(400, 'invalid_request');
+export const invalidPosition = () => new ApiError(400, 'invalid_position');
 export const notFound = () => new ApiError(404, 'not_found');
 export const forbidden = () => new ApiError(403, 'forbidden');
+/** The target area/parent is not an area of the object's space (or not visible). */
+export const crossSpace = () => new ApiError(422, 'cross_space');
+/** Restore or move under an area (or space) that is itself in the trash. */
+export const parentTrashed = () => new ApiError(409, 'parent_trashed');
+/** PATCH: a requested field was changed by someone else since `baseVersion`. */
+export function editConflict(current: unknown, conflictingFields: string[]): ApiError {
+  const body = ConflictResponse.parse({ error: 'conflict', current, conflictingFields });
+  return new ApiError(409, body.error, {
+    current: body.current,
+    conflictingFields: body.conflictingFields,
+  });
+}
 
 /**
  * Maps a PostgreSQL error to an `ApiError` by its SQLSTATE and constraint name (set by the
@@ -32,6 +50,8 @@ export function mapDbError(err: unknown): ApiError | null {
     case '23514':
       if (constraint === 'last_owner') return new ApiError(422, 'last_owner');
       if (constraint === 'personal_space') return new ApiError(422, 'personal_space');
+      if (constraint === 'cycle') return new ApiError(422, 'cycle');
+      if (constraint === 'cross_space') return crossSpace();
       return null;
     case '22023':
       if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');

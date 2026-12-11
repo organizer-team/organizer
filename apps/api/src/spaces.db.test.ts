@@ -183,6 +183,49 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     expect((await spaces(t)).map((s) => s.id)).not.toContain(space.id);
   });
 
+  it('DELETE moves a space to the trash; only an owner deletes and restores it', async () => {
+    const t = await team('trash');
+    // editor and viewer cannot trash it
+    for (const tok of [t.editor, t.viewer]) {
+      const res = await call('DELETE', `/api/spaces/${t.space}`, tok);
+      expect([res.statusCode, res.json()]).toEqual([403, { error: 'forbidden' }]);
+    }
+    expect((await call('DELETE', `/api/spaces/${t.space}`, t.owner)).statusCode).toBe(204);
+    // soft delete: the row stays with deleted_at and deleted_by set
+    const { rows } = await q('select deleted_at, deleted_by from areas where id = $1', [t.space]);
+    expect(rows[0].deleted_at).not.toBeNull();
+    expect(rows[0].deleted_by).toBe(t.ownerId);
+    // hidden from every member's list; normal routes 404
+    for (const tok of [t.owner, t.editor, t.viewer]) {
+      expect((await spaces(tok)).map((s) => s.id)).not.toContain(t.space);
+    }
+    for (const res of [
+      await call('GET', `/api/spaces/${t.space}/members`, t.owner),
+      await call('PATCH', `/api/spaces/${t.space}`, t.owner, { name: 'x' }),
+      await call('DELETE', `/api/spaces/${t.space}`, t.owner),
+    ]) {
+      expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
+    }
+    // editor cannot restore; owner can
+    let res = await call('POST', `/api/spaces/${t.space}/restore`, t.editor);
+    expect([res.statusCode, res.json()]).toEqual([403, { error: 'forbidden' }]);
+    res = await call('POST', `/api/spaces/${t.space}/restore`, t.owner);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      id: t.space,
+      name: 'trash space',
+      role: 'owner',
+      isPersonal: false,
+    });
+    expect((await spaces(t.editor)).map((s) => s.id)).toContain(t.space);
+    // restoring a space that is not in the trash: 404
+    res = await call('POST', `/api/spaces/${t.space}/restore`, t.owner);
+    expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
+    // a stranger: 404
+    res = await call('POST', `/api/spaces/${t.space}/restore`, await mint('trash-stranger'));
+    expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
+  });
+
   it('validates bodies and path ids (400 invalid_request)', async () => {
     const t = await mint('valid');
     for (const res of [

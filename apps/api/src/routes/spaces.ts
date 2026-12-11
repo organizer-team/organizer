@@ -54,13 +54,14 @@ function selectSpace(trx: Transaction<DB>, spaceId: string, userId: string) {
     .executeTakeFirst();
 }
 
-/** M6: a space that is not visible under RLS is 404. */
+/** M6: a space that is not visible under RLS, or is in the trash, is 404. */
 async function requireSpace(trx: Transaction<DB>, spaceId: string): Promise<void> {
   const row = await trx
     .selectFrom('areas')
     .select('id')
     .where('id', '=', spaceId)
     .where('parent_id', 'is', null)
+    .where('deleted_at', 'is', null)
     .executeTakeFirst();
   if (!row) throw notFound();
 }
@@ -122,19 +123,50 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     return SpaceSummary.parse(row);
   });
 
+  // Soft delete (E1): the space goes to the trash with everything in it (hidden, not marked);
+  // only an owner may do it (areas_update), a personal space never (422 personal_space).
   app.delete('/api/spaces/:id', async (request, reply) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
     await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
       const res = await trx
-        .deleteFrom('areas')
+        .updateTable('areas')
+        .set({ deleted_at: sql<Date>`now()` })
+        .where('id', '=', id)
+        .where('parent_id', 'is', null)
+        .where('deleted_at', 'is', null)
+        .executeTakeFirst();
+      if (res.numUpdatedRows === 0n) throw forbidden();
+    });
+    return reply.code(204).send();
+  });
+
+  // The one space route that reaches a trashed space: 404 if not visible or not in the trash,
+  // 403 for a non-owner.
+  app.post('/api/spaces/:id/restore', async (request) => {
+    const me = currentUser(request);
+    const { id } = parse(SpaceParams, request.params);
+    const row = await withUserTx(db, me.id, async (trx) => {
+      const space = await trx
+        .selectFrom('areas')
+        .select('deleted_at')
         .where('id', '=', id)
         .where('parent_id', 'is', null)
         .executeTakeFirst();
-      if (res.numDeletedRows === 0n) throw forbidden();
+      if (!space || space.deleted_at === null) throw notFound();
+      const res = await trx
+        .updateTable('areas')
+        .set({ deleted_at: null })
+        .where('id', '=', id)
+        .where('parent_id', 'is', null)
+        .where('deleted_at', 'is not', null)
+        .executeTakeFirst();
+      if (res.numUpdatedRows === 0n) throw forbidden();
+      return selectSpace(trx, id, me.id);
     });
-    return reply.code(204).send();
+    if (!row) throw new Error('restored space not visible');
+    return SpaceSummary.parse(row);
   });
 
   app.get('/api/spaces/:id/members', async (request) => {
