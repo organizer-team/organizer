@@ -1,5 +1,82 @@
 # Changelog
 
+## 2026-12-11 · Graceful shutdown of apps/api on SIGINT/SIGTERM
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api/src/shutdown.ts` (new): `registerShutdown(app, { signals?, exit?, processLike? })`. On the first SIGINT/SIGTERM it logs `Shutting down` (info), awaits `app.close()`, removes its listeners and exits 0; if close fails it logs `Shutdown failed` and exits 1. A second signal while closing is ignored with a warn log.
+- `apps/api/src/server.ts`: registers the handler after `listen` succeeds; the `Startup failed: …` exit 1 path is unchanged.
+- `apps/api/src/shutdown.test.ts` (new): 3 tests with a fake process and a fake exit (signal → close once → exit 0; close rejects → exit 1; second signal → close not called again).
+- `CLAUDE.md` "Run the API locally": shutdown line.
+- The rest of the task (scripts, esbuild build, Zod config, package exports, isEntityKind test, JWT review leftovers) was already in commit 0c8a730. Kept by decision: `GET /health` → `{status:'ok'}`, `OIDC_*` env vars with JWKS discovery, root `.env.example`.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `lint` exit 0 (1.7 s); `typecheck` exit 0 (4.4 s); `format:check` exit 0 (1.6 s); `test` exit 0 (3.5 s): shared 9 passed, auth 10 passed, api 33 passed and 1 skipped (DB test, no `DB_TEST_ADMIN_URL`); `build:api` exit 0 (0.9 s).
+- Developer, bundle with issuer `…/realms/myapps`: `/health` 200; SIGTERM → logs `Shutting down`, `Shutdown complete`, exit 0.
+- Strict review round 1: one blocker (this entry was missing), now fixed; minors are listed below.
+
+**Open**
+
+- `app.close()` has no timeout, and a second signal is ignored, so a stuck request can block shutdown until SIGKILL.
+- Tests: the warn log on a second signal, the order of the info log before close, and listener removal on the failure path are not asserted.
+- `void shutdown(signal)`: a throw outside the try block (from `removeAll` or `exit`) would be an unhandled rejection.
+
+## 2026-12-11 · Run the API: tsx dev, esbuild bundle, start; reviewer leftovers
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api`: scripts `dev` (`tsx watch --env-file-if-exists=../../.env src/server.ts`), `build` (`node scripts/build.mjs`, replaces the tsc build), `start` (`node --enable-source-maps --env-file-if-exists=../../.env dist/server.js`); devDependencies tsx 4.23.15, esbuild 0.28.2; jose 6.3.1 and pg 8.23.1 moved to `dependencies` (needed at runtime by the bundled `@organizer/auth` / `@organizer/db`). Root scripts `dev:api`, `build:api`, `start:api`.
+- `apps/api/scripts/build.mjs`: esbuild bundles apps/api and `@organizer/*` into `dist/server.js` (ESM, node22, source map). Externals = third-party `dependencies` of apps/api and, recursively, of every bundled workspace package; the build fails if one is not an apps/api `dependency`, or if the bundle (metafile) imports an undeclared package.
+- `pnpm-workspace.yaml`: `allowBuilds: { esbuild: true }` (pnpm 12 install fails otherwise).
+- `src/server.ts`: any startup failure prints one `Startup failed: …` line and exits 1; `src/config.ts`: missing `OIDC_ISSUER` reads "is required".
+- Tests: `jwks_fetch_failed` (loopback JWKS answers 500) → 401, warn-level log with the reason, token and signature absent from all logs; RegExp in `packages/auth/src/auth.test.ts` escaped.
+- `CLAUDE.md` "Run the API locally" and the Server line in "Commands"; `.env.example` header (root `.env`, read by `dev:api`/`start:api`).
+- Root `engines.node` `>=22` → `>=22.9` (needed by `--env-file-if-exists`); CI and `.nvmrc` use the floating `22`, unchanged. `apps/api/tsconfig.build.json` deleted (unused since the esbuild build; no references).
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `lint` exit 0 (1.8 s); `typecheck` exit 0 (4.5 s); `format:check` exit 0 (1.7 s); `test` exit 0 (3.5 s): shared 9 passed, auth 10 passed, api 30 passed and 1 skipped (DB test, no `DB_TEST_ADMIN_URL`); `build:api` exit 0 (1.0 s).
+- Bundle: `dist/server.js` 7606 bytes plus map; contains `discoverJwksUri` (auth inlined); imports `fastify`, `fastify-plugin`, `jose`, `zod`.
+- Issuer `https://auth.finance-nl.com/realms/myapps`, via `start` (manager) and via `dev` (developer): `/health` 200; `/api/me` without token 401 with `www-authenticate: Bearer error="invalid_token"`. Issuer `…/realms/does-not-exist`: exit 1, `Startup failed: OIDC discovery failed for … returned HTTP 404`. All started processes stopped.
+- Strict review: approved in round 1 (minors only).
+- After the engines and tsconfig follow-up, with `npx -y pnpm@12.28.0`: `lint` exit 0 (1.8 s); `typecheck` exit 0 (4.5 s); `format:check` exit 0 (1.6 s); `test` exit 0 (3.5 s): shared 9 passed, auth 10 passed, api 30 passed and 1 skipped; `build:api` exit 0 (1.0 s); `start:api` with the myapps issuer: `/health` 200, process stopped.
+
+**Open**
+
+- Real Keycloak token check postponed to the frontend step (no helper script written).
+- Node prints its own `../../.env not found` line before the error when no root `.env` exists.
+- build.mjs: an unprefixed builtin import (`'crypto'`) would fail the post-build check; `peerDependencies`/`optionalDependencies` of workspace packages are not read.
+- `@organizer/*` stay in apps/api `dependencies` although bundled; revisit for the Docker image (`pnpm deploy --prod`).
+- Discovery against an unreachable host reports `fetch failed` without the cause code (ENOTFOUND, …).
+
+## 2026-12-11 · Keycloak JWT verification in apps/api (@organizer/auth)
+
+Not committed yet.
+
+**Changes**
+
+- New package `@organizer/auth` (`packages/auth`, jose 6.3.1, `exports`/`types` → `src/index.ts`): `discoverJwksUri` (OIDC discovery, exact issuer match, 10 s timeout, clear error), `createAccessTokenVerifier` (RS256 only, exact `iss`, `aud` contains audience, `azp` = client id, `exp`/`nbf` with tolerance, `typ` = `Bearer` if present, non-empty `sub`; throws `AccessTokenError` with a reason code), `toAuthUser`. No Fastify or DB, so `apps/collab` can reuse it.
+- `apps/api`: fastify 5.12.8, fastify-plugin 6.0.1, zod 4.6.7. `src/config.ts` (Zod: `OIDC_ISSUER` required http(s) URL without a trailing slash, `OIDC_AUDIENCE`/`OIDC_CLIENT_ID` default `organizer`, `JWT_CLOCK_TOLERANCE_SEC` default 30, `PORT` 3000, `HOST` 0.0.0.0); `src/plugins/auth.ts` (onRequest hook, Authorization header only, `config: { public: true }` opt-out, 401 + `WWW-Authenticate: Bearer error="invalid_token"` + `{ "error": "unauthorized" }`, token failures logged at debug, JWKS/server failures at warn, never the token); `src/app.ts` (`buildApp`, `GET /health` public, `GET /api/me` protected); `src/server.ts` (discovery, `createRemoteJWKSet`, listen; exits 1 when discovery fails).
+- `.env.example` (new), `CLAUDE.md` "Auth" section (env vars, required Keycloak Audience mapper, public routes, how tests mint tokens), `.prettierignore` typo `.guithub` → `.github` (fixes local `pnpm format:check`).
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`: `lint` exit 0 (1.8 s); `typecheck` exit 0 (4.2 s); `format:check` exit 0 (1.6 s); `test` exit 0 (3.7 s): shared 9 passed, auth 10 passed, api 29 passed and 1 skipped (DB test, no `DB_TEST_ADMIN_URL`).
+- Tests cover valid, missing/wrong scheme/double token/query token, bad signature, wrong iss, expired, future nbf, exp and nbf inside tolerance, missing aud, aud without organizer, aud array and string, wrong azp, missing sub, alg none, HS256, typ ID, public /health, unknown route, key rotation through a loopback JWKS server (new kid fetched without restart), config validation.
+- Strict review: rejected in round 1 (format:check exit 1), approved in round 2.
+
+**Open**
+
+- No start script: Node type stripping cannot load the workspace TS sources; the API cannot be run yet and `src/server.ts` (including discovery failure → exit 1) is untested against a real start.
+- Claims not yet checked against a real Keycloak 26 token: `typ` = `Bearer`, `azp` = `organizer`, `aud` shape after the Audience mapper.
+- Reviewer minors: no test for the warn path (`jwks_fetch_failed`); an unescaped `RegExp` in `packages/auth/src/auth.test.ts`.
+- `request.user` is `AuthUser | null`; public handlers must not rely on it. An unknown route answers 401 without a token, 404 with one.
+
 ## 2026-12-10 · Generated Kysely types (@organizer/db), db:codegen, CI drift check, Vitest
 
 Not committed yet.

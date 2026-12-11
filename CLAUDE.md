@@ -50,6 +50,33 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Job `checks`: `pnpm install --frozen-lockfile`, then `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm test`.
 - Job `db`: `pnpm db:test` against a `postgres:16` service container, through `DB_TEST_ADMIN_URL`.
 
+## Auth
+
+- Every API route needs a valid Keycloak access token (`Authorization: Bearer <token>`, header only); the verified
+  identity is `request.user` (`AuthUser`). Mark a route public with `config: { public: true }` (only `GET /health`
+  so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
+  Unknown routes get 401 without a token and 404 with one. `request.user` is `AuthUser | null` (null on public routes); protected handlers narrow it.
+- Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `OIDC_AUDIENCE` (default `organizer`),
+  `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
+  comes from OIDC discovery at startup; startup fails if discovery fails.
+- Keycloak: client `organizer` needs an Audience mapper adding `organizer` to the access token's `aud`; without it
+  every request gets 401. `azp` must be `organizer`; RS256 only; `typ`, if present, must be `Bearer`.
+- Token verification (`createAccessTokenVerifier`, `discoverJwksUri`, `toAuthUser`) lives in `@organizer/auth`
+  (no Fastify, reusable by `apps/collab`); the Fastify plugin is `apps/api/src/plugins/auth.ts`.
+- Tests mint tokens locally (`apps/api/src/auth.test.ts`): RSA keys from jose `generateKeyPair`, a local JWKS
+  passed to `buildApp({ keySet })`, tokens signed with `SignJWT`; no network.
+
+## Run the API locally
+
+- Env: `OIDC_ISSUER` is required; the others have defaults (see Auth). `dev` and `start` read the root `.env` if it
+  exists (Node `--env-file-if-exists`; variables already set win), else only the process environment.
+- Commands (plain `pnpm` elsewhere; on this host `npx -y pnpm@12.28.0`): `dev:api` (tsx watch), `build:api`
+  (esbuild bundle `apps/api/dist/server.js`: `@organizer/*` bundled, third-party deps external and required in
+  apps/api `dependencies`, else the build fails), `start:api` (runs the bundle).
+- Expected: `GET /health` 200; `GET /api/me` without a token 401 with `WWW-Authenticate: Bearer error="invalid_token"`;
+  invalid issuer or config: exit 1; the last stderr line is `Startup failed: ...` (Node may first print that `../../.env` was not found). Needs Node >= 22.9 (`--env-file-if-exists`).
+- Shutdown: SIGINT/SIGTERM close the server (`app.close()`) and exit 0; exit 1 if close fails; a second signal while closing is ignored.
+
 ## Commands
 
 Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28.0 <args>` works on this host.
@@ -64,6 +91,7 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
   schema change and commit the result (CI fails on drift). Same connection as `pnpm db:test`.
 - Editor prototype: see `docs/database/editor-prototype/README.md`.
 - Client (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
-- Server (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
+- Server (`apps/api`): test (targeted) `pnpm --filter @organizer/api test`, test (full) `pnpm test`, build
+  `pnpm build:api`, dev `pnpm dev:api`, start `pnpm start:api`, end-to-end `TBD`.
 
 Add the install, test (targeted and full), build and end-to-end commands of each part here when that part is created. The `/team` manager reads them from this section.
