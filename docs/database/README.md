@@ -36,7 +36,7 @@ non-zero exit status.
 | File | What it is |
 | --- | --- |
 | [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (195 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (220 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -105,6 +105,19 @@ passwords and has no guest mode.
 - `purge_trash(older_than interval default '30 days')` (cron, as the database owner; not executable by
   `PUBLIC`) deletes rows trashed longer ago than the interval with their revisions. Deleting a trashed area
   or space cascades to everything under it. Personal spaces are never purged. It replaces `purge_deleted`.
+  Revisions are kept forever otherwise (ADR-016).
+- `restore_revision(type, id, version)` (H2): the snapshot's restorable fields become a new version
+  (`op = restore`, `restored_from` set). Editor or owner (42501 otherwise); never a space (P0002). It never
+  changes `deleted_at` and is not a checkpoint. Areas: title, description, color, icon, labels, links,
+  position, archived_at and `parent_id`; documents: only title, `area_id`, position (never content, ydoc,
+  `plain_text`); tasks: every metadata field and `area_id` (the assignee only if still a member); events:
+  every metadata field and `area_id`. Cycle, `cross_space` and the position CHECK apply through the
+  triggers; the API checks the target area is live first (`parent_trashed`). Restoring the current state
+  creates no version.
+- Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of `areas`, `documents`, `tasks`, `events`
+  except `created_by`, `updated_by`, `deleted_by` (and the generated `documents.search`); only triggers and
+  the FK actions on account deletion (run as the table owner) change them. INSERT is unchanged: an insert
+  may still supply `created_by` (e.g. a new space).
 - Errors carry constraint names for the API: `cycle` (an area or task tree loop) and `cross_space` (an area
   moved under another space's area, or a `space_id` change), both SQLSTATE 23514.
 
@@ -155,7 +168,7 @@ name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constan
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 195 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
+A run of `tests.sql` prints 220 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)`, counted per execution (the D4 section runs its checks in a
 loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
@@ -167,8 +180,11 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
 - Updates bump the version and record `changed_fields`; no-op updates and document autosaves do not create
   versions; checkpoints do, with all co-authors and the Yjs state; a second checkpoint without changes does
   nothing.
-- Delete and restore from the trash write the right `op`; `restore_revision` creates a new version and keeps
-  the whole history, for tasks and for documents (content and Yjs state).
+- Delete and restore from the trash write the right `op`; `restore_revision` creates a new version
+  (`op = restore`, `restored_from` set) and leaves older revisions unchanged; it never changes `deleted_at`;
+  restoring the current state creates no version; an unknown version or a space fails (P0002); a document
+  restore changes only the title (content, `plain_text` and Yjs state untouched, not a checkpoint); an area
+  restore brings its parent back and refuses a cycle; a viewer gets 42501.
 - Stale writes (`WHERE version = $base`) touch zero rows; `changed_fields_since` returns the union of later
   changes.
 - Isolation: another user sees none of the data or history, and the app role cannot read `keycloak_sub`; a viewer can read but not
@@ -190,8 +206,9 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
 - Trash: trashing sets `deleted_by` and writes a `delete` revision whose `changed_fields` is only
   `deleted_at`; a trashed area hides its sub-areas, documents, tasks and events (`area_is_live`) without
   marking them, and restoring brings them back; `list_trash` lists trashed rows for an editor and refuses a
-  viewer; a trashed space hides all its content and its invites cannot be accepted; a client cannot set
-  `deleted_by`.
+  viewer; a trashed space hides all its content and its invites cannot be accepted.
+- Column grants (L2): `organizer_app` cannot update `created_by`, `updated_by` or `deleted_by` of any of the
+  four tables (42501); the triggers still set `updated_by` and `deleted_by`.
 - Moves and RLS per entity: an area cannot move under its descendant or itself (`cycle`) or into another
   space (`cross_space`); an editor can insert and update areas, documents, tasks and events, a viewer can do
   neither.

@@ -46,6 +46,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Database access through Kysely with types generated from the database (kysely-codegen); no ORM.
 - Schema and migrations are hand-written plain SQL (additivity: see Domain rules).
 - Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only user resolution (lookup by `keycloak_sub`, first-sign-in insert, claim refresh) runs as `organizer_auth` (ADR-009).
+- `organizer_app` cannot update `created_by`, `updated_by`, `deleted_by` (column-level UPDATE grants on
+  the four content tables, L2; UPDATE only, an INSERT may still supply `created_by`); triggers set them.
 - Handlers touch user data only through `withUserTx(db, request.user.id, (trx) => …)` (`apps/api/src/db/with-user-tx.ts`: `set local role organizer_app`, `set_config('app.user_id', …, true)`, commit or rollback), never through `db` directly.
 - The API's database login role is a member of `organizer_app` and `organizer_auth` (`with inherit false`) and has no table privileges of its own. `createDb` sets `statement_timeout` (default 10 s, `statementTimeoutMillis`) on every pooled connection.
 - Response shapes are Zod schemas in `@organizer/shared` (`MeResponse`, `SpacesResponse`, …); handlers `.parse()` before sending.
@@ -86,6 +88,16 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   metadata only (title may be empty). Tasks expose `status` and derived `done`; PATCH `status` sets
   `completedAt`. Events: `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400). The
   `/api/areas/:id` routes never act on a space (404); use the space routes.
+- History (H1–H4): `GET /api/<kind>/:id/revisions` (any member; paginated like lists, newest first) →
+  items `{ version, authorIds, changedFields, createdAt, kind }`, `kind` = `restore` (restored_from set) |
+  `checkpoint` (source checkpoint/manual) | `edit`; `changedFields` in API names (plus `deletedAt`, and
+  `content` for documents). `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
+  content/ydoc). `POST …/revisions/:version/restore` `{ baseVersion }` (editor, owner) → 200 object: a new
+  version (`restore_revision`) with the snapshot's fields and parent, never `deleted_at`; documents only
+  title, area, position. Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
+  since; if only fields the API does not expose changed, `conflictingFields` is `["version"]`); below: 422; parent rules as a move (409 `parent_trashed`, 422 `cross_space` / `cycle`); unknown
+  version 404, bad `:version` 400; trashed object or a space 404; the current state again: no new version.
+  Revisions are kept forever (removed only with their object by `purge_trash` or account deletion).
 - Lists: `?limit` (1–100, default 100) and `?cursor` (opaque base64url JSON of the last sort key) →
   `{ items, nextCursor | null }`; a bad cursor is 400 `invalid_request`.
 - Trash (E1): DELETE sets `deleted_at` (`deleted_by` is set by the database), restore clears it. Trashed
@@ -94,8 +106,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   area chain is trashed: 409 `parent_trashed`. Restoring an object not in the trash: 404. Editors trash and
   restore content; only an owner trashes or restores a space; trashed spaces are hidden from `GET /api/spaces`
   and their invites cannot be accepted (`invite_invalid`). A trashed space answers 404 on every space route
-  except restore (so members cannot leave it while it is in the trash), and there is no listing of trashed
-  spaces yet: the owner must know its id to restore it. `purge_trash(interval)` empties old trash (cron).
+  except restore (so members cannot leave it while it is in the trash); `GET /api/spaces/trash` →
+  `{ spaces: [{ id, name, deletedAt, deletedBy }] }` lists the trashed spaces I own, newest first. `purge_trash(interval)` empties old trash (cron).
 - PATCH (E2) carries `baseVersion`; row locked (`for update`). Fields changed since then that the request
   does not touch merge; an overlap is 409 `{ error: "conflict", current, conflictingFields }` (API field
   names) and changes nothing; `baseVersion` above the current version is 422 `invalid_request`.
