@@ -700,28 +700,47 @@ begin
 end $$;
 
 grant execute on all functions in schema test to organizer_app;
+-- the expected payload: exactly the keys type, id, spaceId, version
+create function test.n(p_type text, p_id uuid, p_space uuid, p_version int) returns jsonb language sql as $$
+  select jsonb_build_object('type', p_type, 'id', p_id, 'spaceId', p_space, 'version', p_version) $$;
+-- the recorded notices must equal the expected set (any order)
+create function test.notices_are(p_expected jsonb[], p_msg text) returns void language plpgsql as $$
+declare v_count int; v_ok boolean;
+begin
+  select count(*), coalesce(bool_and(channel = 'organizer_changes' and payload = any (p_expected)), true)
+    into v_count, v_ok from test.notices;
+  v_ok := v_ok and v_count = cardinality(p_expected)
+          and (select bool_and(exists (select 1 from test.notices where payload = x)) from unnest(p_expected) x);
+  delete from test.notices;
+  perform test.check(v_ok, p_msg || ' (' || v_count || ' notices)');
+end $$;
+grant execute on all functions in schema test to organizer_app;
+
 select test.as_user('a');
 
 do $$
-declare sp uuid := test.id('space_team'); ar uuid; d uuid; t uuid; e uuid;
+declare sp uuid := test.id('space_team'); ar uuid; d uuid; t uuid; e uuid; lv uuid; inv uuid; inv2 uuid;
 begin
   delete from test.notices;
 
   -- area
   insert into areas (parent_id, title) values (sp, 'Notify') returning id into ar;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'insert', 'version', 1),
-                          'area insert notifies');
+  perform test.check((select array_agg(k order by k) from test.notices, jsonb_object_keys(payload) k)
+                       = array['id', 'spaceId', 'type', 'version'],
+                     'a notice payload has exactly the keys type, id, spaceId, version');
+  perform test.one_notice(test.n('area.created', ar, sp, 1), 'area insert notifies area.created');
   update areas set title = 'Notify 2' where id = ar;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'update', 'version', 2),
-                          'area update notifies');
+  perform test.one_notice(test.n('area.updated', ar, sp, 2), 'area update notifies area.updated');
+  update areas set deleted_at = now() where id = ar;
+  perform test.one_notice(test.n('area.deleted', ar, sp, 3), 'trashing an area notifies area.deleted');
+  update areas set deleted_at = null where id = ar;
+  perform test.one_notice(test.n('area.restored', ar, sp, 4), 'restoring an area notifies area.restored');
 
   -- document
   insert into documents (space_id, area_id, title) values (sp, ar, 'Doc') returning id into d;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'document', 'id', d, 'op', 'insert', 'version', 1),
-                          'document insert notifies');
+  perform test.one_notice(test.n('document.created', d, sp, 1), 'document insert notifies document.created');
   update documents set title = 'Doc 2' where id = d;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'document', 'id', d, 'op', 'update', 'version', 2),
-                          'document metadata update notifies');
+  perform test.one_notice(test.n('document.updated', d, sp, 2), 'document metadata update notifies document.updated');
   update documents set ydoc = '\x01'::bytea where id = d;
   perform test.no_notice('document ydoc-only update does not notify');
   update documents set content = '[{"type":"paragraph"}]', plain_text = 'x' where id = d;
@@ -732,53 +751,89 @@ begin
 
   -- task
   insert into tasks (space_id, area_id, title) values (sp, ar, 'Task') returning id into t;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'insert', 'version', 1),
-                          'task insert notifies');
+  perform test.one_notice(test.n('task.created', t, sp, 1), 'task insert notifies task.created');
   update tasks set priority = 3 where id = t;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'update', 'version', 2),
-                          'task update notifies');
+  perform test.one_notice(test.n('task.updated', t, sp, 2), 'task update notifies task.updated');
   update tasks set priority = 3 where id = t;
   perform test.no_notice('no-op task update does not notify');
+  update tasks set deleted_at = now() where id = t;
+  perform test.one_notice(test.n('task.deleted', t, sp, 3), 'trashing a task notifies task.deleted with the new version');
+  update tasks set deleted_at = null where id = t;
+  perform test.one_notice(test.n('task.restored', t, sp, 4), 'restoring a task notifies task.restored');
 
   -- event
   insert into events (space_id, area_id, title, start_at, end_at)
     values (sp, ar, 'Event', now(), now() + interval '1 hour') returning id into e;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'event', 'id', e, 'op', 'insert', 'version', 1),
-                          'event insert notifies');
+  perform test.one_notice(test.n('event.created', e, sp, 1), 'event insert notifies event.created');
   update events set location = 'Room 1' where id = e;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'event', 'id', e, 'op', 'update', 'version', 2),
-                          'event update notifies');
+  perform test.one_notice(test.n('event.updated', e, sp, 2), 'event update notifies event.updated');
 
-  -- deletes (Alice owns the space)
+  -- hard deletes (purge; Alice owns the space) notify <kind>.deleted with the last version
   delete from events where id = e;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'event', 'id', e, 'op', 'delete', 'version', 2),
-                          'event delete notifies');
+  perform test.one_notice(test.n('event.deleted', e, sp, 2), 'event hard delete notifies event.deleted');
   delete from tasks where id = t;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'delete', 'version', 2),
-                          'task delete notifies');
+  perform test.one_notice(test.n('task.deleted', t, sp, 4), 'task hard delete notifies task.deleted');
   delete from documents where id = d;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'document', 'id', d, 'op', 'delete', 'version', 3),
-                          'document delete notifies');
+  perform test.one_notice(test.n('document.deleted', d, sp, 3), 'document hard delete notifies document.deleted');
   delete from areas where id = ar;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'delete', 'version', 2),
-                          'area delete notifies');
+  perform test.one_notice(test.n('area.deleted', ar, sp, 4), 'area hard delete (purge) notifies area.deleted');
 
-  -- trashing a task is an update with the new version
+  -- hard-deleting an area that still holds a task notifies both rows
   insert into areas (parent_id, title) values (sp, 'Notify 3') returning id into ar;
   insert into tasks (space_id, area_id, title) values (sp, ar, 'Task 2') returning id into t;
   delete from test.notices;
-  update tasks set deleted_at = now() where id = t;
-  perform test.one_notice(jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'update', 'version', 2),
-                          'trashing a task notifies an update with the new version');
-
-  -- hard-deleting an area that still holds a task notifies both rows
   delete from areas where id = ar;
-  perform test.check((select count(*) from test.notices) = 2
-                     and exists (select 1 from test.notices where channel = 'organizer_changes' and payload =
-                       jsonb_build_object('space_id', sp, 'entity', 'task', 'id', t, 'op', 'delete', 'version', 2))
-                     and exists (select 1 from test.notices where channel = 'organizer_changes' and payload =
-                       jsonb_build_object('space_id', sp, 'entity', 'area', 'id', ar, 'op', 'delete', 'version', 1)),
-                     'deleting an area with a task notifies the task and the area');
+  perform test.notices_are(array[test.n('task.deleted', t, sp, 1), test.n('area.deleted', ar, sp, 1)],
+                           'deleting an area with a task notifies the task and the area');
+
+  -- spaces (top-level areas) and their owner membership
+  insert into areas (title) values ('Live') returning id into lv;
+  perform test.notices_are(array[test.n('space.created', lv, lv, 1), test.n('member.created', test.id('a'), lv, null)],
+                           'creating a space notifies space.created and member.created for the owner');
+  update areas set title = 'Live 2' where id = lv;
+  perform test.one_notice(test.n('space.updated', lv, lv, 2), 'renaming a space notifies space.updated');
+
+  -- members (owner adds, changes the role, removes)
+  insert into space_members (space_id, user_id, role) values (lv, test.id('d'), 'viewer');
+  perform test.one_notice(test.n('member.created', test.id('d'), lv, null), 'adding a member notifies member.created');
+  update space_members set role = 'editor' where space_id = lv and user_id = test.id('d');
+  perform test.one_notice(test.n('member.updated', test.id('d'), lv, null), 'changing a role notifies member.updated');
+  delete from space_members where space_id = lv and user_id = test.id('d');
+  perform test.one_notice(test.n('member.deleted', test.id('d'), lv, null), 'removing a member notifies member.deleted');
+
+  -- invites
+  select id into inv from create_invite(lv, 'editor', 'c@x.io', test.h('live-c'));
+  perform test.one_notice(test.n('invite.created', inv, lv, null), 'creating an invite notifies invite.created');
+  perform set_config('t.live_invite', inv::text, false);
+  select id into inv2 from create_invite(lv, 'viewer', 'd@x.io', test.h('live-d'));
+  delete from test.notices;
+  perform revoke_invite(lv, inv2);
+  perform test.one_notice(test.n('invite.deleted', inv2, lv, null), 'revoking an invite notifies invite.deleted');
+end $$;
+
+select test.as_user('c');
+do $$
+declare lv uuid;
+begin
+  lv := accept_invite(test.h('live-c'));
+  perform test.notices_are(array[test.n('member.created', test.id('c'), lv, null),
+                                 test.n('invite.updated', test.id('live_invite'), lv, null)],
+                           'accepting an invite notifies member.created and invite.updated');
+  perform set_config('t.space_live', lv::text, false);
+end $$;
+
+select test.as_user('a');
+do $$
+declare lv uuid := test.id('space_live');
+begin
+  update areas set deleted_at = now() where id = lv;
+  perform test.one_notice(test.n('space.deleted', lv, lv, 3), 'trashing a space notifies space.deleted');
+  update areas set deleted_at = null where id = lv;
+  perform test.one_notice(test.n('space.restored', lv, lv, 4), 'restoring a space notifies space.restored');
+  delete from areas where id = lv;
+  perform test.check(exists (select 1 from test.notices where payload = test.n('space.deleted', lv, lv, 4))
+                     and exists (select 1 from test.notices where payload = test.n('member.deleted', test.id('c'), lv, null)),
+                     'hard-deleting a space notifies space.deleted (and its cascaded members)');
   delete from test.notices;
 end $$;
 
@@ -792,6 +847,29 @@ select test.check((select prosrc like '%pg_catalog.pg_notify%' and prosrc not li
                    from pg_proc where oid = 'public.organizer_send_notify(text, text)'::regprocedure),
                   'organizer_send_notify is restored to the real pg_notify');
 select test.as_user('a');
+
+-- L4: under the API (app.user_id set) created_by is always the current user, whatever the insert supplies
+do $$
+declare sp uuid := test.id('space_team'); b uuid := test.id('b'); a uuid := test.id('a');
+        ar uuid; d uuid; t uuid; e uuid; s2 uuid;
+begin
+  insert into areas (parent_id, title, created_by) values (sp, 'L4', b) returning id into ar;
+  insert into documents (space_id, area_id, title, created_by) values (sp, ar, 'L4', b) returning id into d;
+  insert into tasks (space_id, area_id, title, created_by) values (sp, ar, 'L4', b) returning id into t;
+  insert into events (space_id, area_id, title, start_at, end_at, created_by)
+    values (sp, ar, 'L4', now(), now() + interval '1 hour', b) returning id into e;
+  insert into areas (title, created_by) values ('L4 space', b) returning id into s2;
+  perform test.check((select (created_by, updated_by) = (a, a) from areas where id = ar)
+                     and (select (created_by, updated_by) = (a, a) from documents where id = d)
+                     and (select (created_by, updated_by) = (a, a) from tasks where id = t)
+                     and (select (created_by, updated_by) = (a, a) from events where id = e),
+                     'L4: an insert supplying another created_by records the current user as creator and updater');
+  perform test.check((select created_by from areas where id = s2) = a
+                     and exists (select 1 from space_members where space_id = s2 and user_id = a and role = 'owner')
+                     and not exists (select 1 from space_members where space_id = s2 and user_id = b),
+                     'L4: a new space supplying another created_by is owned by the current user');
+  delete from areas where id in (ar, s2);
+end $$;
 
 -- ---------------------------------------------------------------- trash, visibility, moves (E1, E3)
 -- Team: Alice owner, Bob viewer, Carol editor.

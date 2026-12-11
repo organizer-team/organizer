@@ -47,7 +47,9 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Schema and migrations are hand-written plain SQL (additivity: see Domain rules).
 - Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only user resolution (lookup by `keycloak_sub`, first-sign-in insert, claim refresh) runs as `organizer_auth` (ADR-009).
 - `organizer_app` cannot update `created_by`, `updated_by`, `deleted_by` (column-level UPDATE grants on
-  the four content tables, L2; UPDATE only, an INSERT may still supply `created_by`); triggers set them.
+  the four content tables, L2); triggers set them. L4: on INSERT, `created_by` (and `updated_by`) is always
+  `app.user_id` when it is set, whatever the insert supplies (`bump_version`); only the sign-up trigger and
+  the superuser (no `app.user_id`) keep a supplied `created_by`.
 - Handlers touch user data only through `withUserTx(db, request.user.id, (trx) => …)` (`apps/api/src/db/with-user-tx.ts`: `set local role organizer_app`, `set_config('app.user_id', …, true)`, commit or rollback), never through `db` directly.
 - The API's database login role is a member of `organizer_app` and `organizer_auth` (`with inherit false`) and has no table privileges of its own. `createDb` sets `statement_timeout` (default 10 s, `statementTimeoutMillis`) on every pooled connection.
 - Response shapes are Zod schemas in `@organizer/shared` (`MeResponse`, `SpacesResponse`, …); handlers `.parse()` before sending.
@@ -120,11 +122,31 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   manages invites; editor edits content only (not the space name); viewer reads. Any member may leave; a space
   keeps ≥ 1 owner. A personal space can be renamed, not deleted or shared. Not visible under RLS → 404; visible
   but not allowed → 403.
+- Live updates (`apps/api/src/routes/stream.ts`, `apps/api/src/live/`, ADR-017): `GET /api/stream` is a
+  Server-Sent Events stream (`Content-Type: text/event-stream`, `Cache-Control: no-cache`,
+  `Connection: keep-alive`, `X-Accel-Buffering: no`); the token only in the `Authorization` header (never
+  in the URL).
+  Each message is one `data: <json>` line (no `event:` field; `StreamMessage` in `@organizer/shared`
+  `live.ts`): first `{type:"ready"}`; changes `{ type: "<kind>.<op>", id, spaceId, version }` (kind area,
+  document, task, event, space, member, invite; op created, updated, deleted, restored; no entity data,
+  `version` null for member/invite) for the live spaces the user is a member of (`invite.*` only to
+  owners); `{type:"resync"}` after the
+  server's LISTEN connection reconnected; `{type:"access_revoked", spaceId}` when the user is removed or the
+  space is trashed; `{type:"token_expired"}` at the token's `exp` (no `exp`: after 1 h, `maxStreamMs`), then the stream ends. Heartbeat comment
+  `: ping` every 25 s. No replay (`Last-Event-ID` ignored). At most 5 streams per user (6th: 429
+  `too_many_streams`). One `LISTEN organizer_changes` connection per process (`pg.Client`, application_name
+  `organizer-listen`, from `DATABASE_URL`; reconnect 100 ms doubling to 10 s, then every stream's space set
+  is re-loaded before `resync`); `app.close()` ends all
+  streams first (`preClose`).
+- Live update client rules: refetch the visible screens after every (re)connect (`ready`) and on `resync`;
+  on `access_revoked` refetch `/api/spaces` and leave that space; on `member.created` for yourself refetch
+  `/api/spaces`; while the stream is down, poll the visible screens every 30 s; on `token_expired` (or a 401)
+  reconnect with a fresh token. Polling is client side only; there is no polling endpoint.
 - Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
   (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
   `conflict` (PATCH: plus `current`, `conflictingFields`) / `parent_trashed`, 410 `invite_invalid` /
   `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `cross_space` /
-  `invalid_request` (`baseVersion` too high).
+  `invalid_request` (`baseVersion` too high), 429 `too_many_streams`.
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.

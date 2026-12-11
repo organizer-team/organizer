@@ -374,7 +374,11 @@ begin
     new.version := 1;
     new.created_at := now();
     new.updated_at := now();
-    new.created_by := coalesce(new.created_by, app_user_id());
+    -- L4: under the API (app.user_id set) the creator is always the current user, whatever the
+    -- insert supplied; without it (sign-up trigger, superuser) the supplied created_by is kept.
+    if app_user_id() is not null then
+      new.created_by := app_user_id();
+    end if;
     new.updated_by := new.created_by;
     return new;
   end if;
@@ -485,7 +489,11 @@ create trigger t9_revision after insert or update on events
 
 -- Live updates: one notification per changed row on channel organizer_changes.
 -- The API LISTENs and forwards it over Server-Sent Events; the client refetches.
--- The payload carries no row data (NOTIFY payloads are limited to 8000 bytes).
+-- The payload carries no row data (NOTIFY payloads are limited to 8000 bytes), only exactly
+-- {"type": "<kind>.<op>", "id", "spaceId", "version"}:
+--   kind: area, document, task, event; 'space' for an area without a parent; member, invite (below).
+--   op: created (INSERT), deleted (deleted_at null -> set, or a hard DELETE such as purge_trash),
+--       restored (deleted_at set -> null), updated (any other metadata change).
 -- An UPDATE notifies only when a metadata field changed (meta_changed_fields), so document
 -- content edits (ydoc, content, plain_text) and checkpoints stay silent: Hocuspocus handles them.
 -- notify_change sends through organizer_send_notify, called schema-qualified, and both functions
@@ -497,27 +505,58 @@ $$;
 
 create function notify_change() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_row jsonb;
+  v_kind text := tg_argv[0];
+  v_op text;
 begin
   if tg_op = 'DELETE' then
-    perform public.organizer_send_notify('organizer_changes', json_build_object(
-      'space_id', old.space_id,
-      'entity',   tg_argv[0],
-      'id',       old.id,
-      'op',       'delete',
-      'version',  old.version)::text);
-    return null;
+    v_row := to_jsonb(old);
+    v_op := 'deleted';
+  else
+    v_row := to_jsonb(new);
+    if tg_op = 'INSERT' then
+      v_op := 'created';
+    elsif cardinality(public.meta_changed_fields(to_jsonb(old), v_row)) = 0 then
+      return null;
+    elsif old.deleted_at is null and new.deleted_at is not null then
+      v_op := 'deleted';
+    elsif old.deleted_at is not null and new.deleted_at is null then
+      v_op := 'restored';
+    else
+      v_op := 'updated';
+    end if;
   end if;
-  if tg_op = 'UPDATE' and cardinality(public.meta_changed_fields(to_jsonb(old), to_jsonb(new))) = 0 then
-    return null;
+  if v_kind = 'area' and v_row ->> 'parent_id' is null then
+    v_kind := 'space';
   end if;
   perform public.organizer_send_notify('organizer_changes', json_build_object(
-    'space_id', new.space_id,
-    'entity',   tg_argv[0],
-    'id',       new.id,
-    'op',       lower(tg_op),
-    'version',  new.version)::text);
+    'type',    v_kind || '.' || v_op,
+    'id',      v_row -> 'id',
+    'spaceId', v_row -> 'space_id',
+    'version', v_row -> 'version')::text);
   return null;
 end $$;
+
+-- Members and invites: id is the member's user_id or the invite id; they have no version (null).
+create function notify_member_change() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_row jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+begin
+  perform public.organizer_send_notify('organizer_changes', json_build_object(
+    'type',    tg_argv[0] || '.' || case tg_op when 'INSERT' then 'created'
+                                           when 'UPDATE' then 'updated' else 'deleted' end,
+    'id',      v_row -> tg_argv[1],
+    'spaceId', v_row -> 'space_id',
+    'version', null)::text);
+  return null;
+end $$;
+
+create trigger t9_notify after insert or update or delete on space_members
+  for each row execute function notify_member_change('member', 'user_id');
+create trigger t9_notify after insert or update or delete on space_invites
+  for each row execute function notify_member_change('invite', 'id');
 
 create trigger t9_notify after insert or update or delete on areas
   for each row execute function notify_change('area');
@@ -1054,7 +1093,7 @@ grant usage on schema public to organizer_app, organizer_auth;
 -- L2 (UPDATE only): on update, created_by, updated_by and deleted_by are set only by triggers
 -- (bump_version, trash_set_deleted_by) and cleared only by the FK actions on account deletion (run as the
 -- table owner), so the app role may update every other column but never these three. INSERT keeps its
--- table-wide grant: an insert may still supply created_by (e.g. a new space).
+-- table-wide grant, but a created_by it supplies is overwritten with app.user_id (bump_version, L4).
 grant select, insert, delete on areas, documents, tasks, events to organizer_app;
 grant update (id, space_id, parent_id, is_personal, title, description, color, icon, labels, links,
               position, archived_at, version, created_at, updated_at, deleted_at)
