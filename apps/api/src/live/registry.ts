@@ -1,4 +1,4 @@
-import { ChangeMessage, type SpaceRole, type StreamMessage } from '@organizer/shared';
+import { LiveNotification, type SpaceRole, type StreamMessage } from '@organizer/shared';
 import { ApiError } from '../errors.js';
 
 /** A live space the user is a member of, with the user's role in it. */
@@ -92,11 +92,14 @@ export class LiveRegistry {
     return this.queue;
   }
 
-  /** Raw NOTIFY payload: parsed and queued; an invalid payload is logged and dropped. */
+  /**
+   * Raw NOTIFY payload (a change, or `document.content` from the co-editing server): parsed and
+   * queued; an invalid payload is logged and dropped.
+   */
   notify(payload: string): Promise<void> {
-    let message: ChangeMessage;
+    let message: LiveNotification;
     try {
-      message = ChangeMessage.parse(JSON.parse(payload));
+      message = LiveNotification.parse(JSON.parse(payload));
     } catch (err) {
       this.opts.log?.warn({ err }, 'live: invalid notification payload dropped');
       return this.queue;
@@ -104,8 +107,8 @@ export class LiveRegistry {
     return this.dispatch(message);
   }
 
-  /** Routes a change notification (queued, in order). */
-  dispatch(message: ChangeMessage): Promise<void> {
+  /** Routes a notification (queued, in order). */
+  dispatch(message: LiveNotification): Promise<void> {
     return this.enqueue(() => this.route(message));
   }
 
@@ -143,7 +146,8 @@ export class LiveRegistry {
     }
   }
 
-  private async route(message: ChangeMessage): Promise<void> {
+  /** `document.content` only takes the per-space filter at the end (every member, viewers too). */
+  private async route(message: LiveNotification): Promise<void> {
     const { type, spaceId } = message;
     let skipUser: string | undefined;
     if (type === 'space.deleted') {

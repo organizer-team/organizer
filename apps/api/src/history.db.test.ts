@@ -373,7 +373,8 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     expect([trashed.statusCode, trashed.json()]).toEqual([409, { error: 'parent_trashed' }]);
     expect((await call('POST', `/api/areas/${a.id}/restore`, t.editor)).statusCode).toBe(200);
 
-    // document restore: title and area only; content, ydoc and plain_text untouched
+    // document restore (metadata only): title and area; content, ydoc, plain_text and the
+    // unversioned-content flag untouched
     await q(
       `update documents set content = $2, plain_text = 'kept', ydoc = '\\x0102' where id = $1`,
       [d1.id, JSON.stringify([{ type: 'paragraph', text: 'kept' }])],
@@ -382,13 +383,25 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     expect(res.statusCode).toBe(200);
     expect(json(res)).toMatchObject({ areaId: a.id, title: 'Doc', version: 3 });
     expect(json(res)).not.toHaveProperty('content');
-    const { rows } = await q(`select content, plain_text, ydoc from documents where id = $1`, [
-      d1.id,
-    ]);
+    const { rows } = await q(
+      `select content, plain_text, ydoc, has_unversioned_changes from documents where id = $1`,
+      [d1.id],
+    );
     expect(rows[0]).toEqual({
       content: [{ type: 'paragraph', text: 'kept' }],
       plain_text: 'kept',
       ydoc: Buffer.from([1, 2]),
+      has_unversioned_changes: true,
+    });
+    // the metadata revision stores no content
+    const revRows = await q(
+      `select content, created_by, contributor_ids from revisions where entity_id = $1 and version = 3`,
+      [d1.id],
+    );
+    expect(revRows.rows[0]).toEqual({
+      content: null,
+      created_by: t.editorId,
+      contributor_ids: [t.editorId],
     });
     const detail = (
       await call('GET', `/api/documents/${d1.id}/revisions/3`, t.viewer)

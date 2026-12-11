@@ -87,8 +87,8 @@ jobs:
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-store-${{ runner.os }}-
       # Only what this job runs: the root (prettier, used by db:codegen), @organizer/db
-      # (kysely-codegen) and @organizer/api with their dependencies (vitest, pg).
-      - run: pnpm install --frozen-lockfile --filter organizer --filter "@organizer/db..." --filter "@organizer/api..."
+      # (kysely-codegen), @organizer/api and @organizer/collab with their dependencies (vitest, pg).
+      - run: pnpm install --frozen-lockfile --filter organizer --filter "@organizer/db..." --filter "@organizer/api..." --filter "@organizer/collab..."
       - name: Database checks
         run: pnpm db:test
         env:
@@ -102,5 +102,9 @@ jobs:
           git diff --exit-code packages/db/src/types.ts || { echo "::error file=packages/db/src/types.ts::Generated types are out of date with db/schema.sql. Run 'pnpm db:codegen' and commit packages/db/src/types.ts."; exit 1; }
       - name: API database test
         run: pnpm --filter @organizer/api test
+        env:
+          DB_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - name: Collab database test
+        run: pnpm --filter @organizer/collab test
         env:
           DB_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres

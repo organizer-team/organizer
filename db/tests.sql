@@ -212,10 +212,26 @@ end $$;
 do $$
 declare d uuid := test.id('doc'); r revisions;
 begin
-  update documents set content = '[{"type":"paragraph","text":"hello"}]', plain_text = 'hello', ydoc = '\x0102'::bytea
-   where id = d;
-  update documents set content = '[{"type":"paragraph","text":"hello world"}]', plain_text = 'hello world', ydoc = '\x010203'::bytea
-   where id = d;
+  -- content is written only by the co-editing server (collab_store_document) and the table owner
+  perform test.fails(format('update documents set content = ''[]'' where id = %L', d),
+                     'organizer_app cannot update documents.content', '42501');
+  perform test.fails(format('update documents set ydoc = ''\x01''::bytea where id = %L', d),
+                     'organizer_app cannot update documents.ydoc', '42501');
+  perform test.fails(format('update documents set has_unversioned_changes = true where id = %L', d),
+                     'organizer_app cannot update documents.has_unversioned_changes', '42501');
+  perform test.as_admin();
+  perform collab_store_document(d, '\x0102'::bytea, '[{"type":"paragraph","text":"hello"}]', 'hello');
+  perform collab_store_document(d, '\x010203'::bytea, '[{"type":"paragraph","text":"hello world"}]', 'hello world');
+  perform test.as_user('a');
+  -- the checkpoint marker cannot be forged by organizer_app
+  perform set_config('app.checkpoint', 'on', false);
+  perform set_config('app.author_ids', test.id('b')::text, false);
+  update documents set updated_at = updated_at where id = d;
+  perform test.check((select version from documents where id = d) = 1
+                     and (select has_unversioned_changes from documents where id = d),
+                     'organizer_app with app.checkpoint = on: an update creates no version and keeps the flag');
+  perform set_config('app.checkpoint', '', false);
+  perform set_config('app.author_ids', '', false);
   perform test.check((select version from documents where id = d) = 1, 'content edits do not create versions');
   perform test.check((select has_unversioned_changes from documents where id = d), 'content edits mark the document dirty');
   perform test.check((select count(*) from revisions where entity_id = d) = 1, 'no revision rows for autosaves');
@@ -224,20 +240,32 @@ end $$;
 do $$
 declare d uuid := test.id('doc'); v int; r revisions;
 begin
-  v := create_document_checkpoint(d, array[test.id('a'), test.id('b')]);
+  perform test.check((select count(*) from revisions where entity_id = d and content is not null) = 0,
+                     'the create revision of a document stores no content (NULL)');
+  perform test.as_admin();   -- collab_create_checkpoint is not executable by organizer_app
+  v := collab_create_checkpoint(d, null, array[test.id('a'), test.id('a')]);
   perform test.check(v = 2, 'checkpoint creates version 2');
   select * into r from revisions where entity_id = d and version = 2;
   perform test.check(r.source = 'checkpoint' and r.changed_fields = array['content'], 'checkpoint revision: source and changed_fields');
-  perform test.check(r.author_ids = array[test.id('a'), test.id('b')], 'checkpoint records all co-authors');
-  perform test.check(r.ydoc_snapshot = '\x010203'::bytea, 'checkpoint stores the Yjs state');
-  perform test.check(not (r.snapshot ? 'ydoc') and not (r.snapshot ? 'search'), 'snapshot excludes ydoc and search');
+  perform test.check(r.contributor_ids = array[test.id('a')] and r.author_ids = r.contributor_ids,
+                     'checkpoint records all contributors (deduplicated)');
+  perform test.check(r.created_by is null, 'an automatic checkpoint has created_by NULL');
+  perform test.check(r.content = '[{"type":"paragraph","text":"hello world"}]'::jsonb, 'checkpoint stores the content');
+  perform test.check(not (r.snapshot ? 'ydoc') and not (r.snapshot ? 'search') and not (r.snapshot ? 'content')
+                     and not (r.snapshot ? 'plain_text'),
+                     'snapshot excludes ydoc, search, content and plain_text');
   perform test.check(not (select has_unversioned_changes from documents where id = d), 'checkpoint clears the dirty flag');
 
-  v := create_document_checkpoint(d, array[test.id('a')]);
-  perform test.check(v = 2, 'checkpoint without changes does not create a version');
+  v := collab_create_checkpoint(d, test.id('a'), array[test.id('a')]);
+  perform test.check(v = 2 and (select count(*) from revisions where entity_id = d) = 2,
+                     'collab_create_checkpoint creates nothing when has_unversioned_changes is false');
+  perform test.as_user('a');
 
   update documents set title = 'Renamed notes' where id = d;
   perform test.check((select version from documents where id = d) = 3, 'metadata change on a document creates a version');
+  select * into r from revisions where entity_id = d and version = 3;
+  perform test.check(r.content is null and r.created_by = test.id('a') and r.contributor_ids = array[test.id('a')],
+                     'a metadata revision stores content NULL, created_by and contributor_ids = {created_by}');
   perform test.check((select search @@ to_tsquery('russian', 'renamed') from documents where id = d), 'full-text search works');
 end $$;
 
@@ -741,13 +769,16 @@ begin
   perform test.one_notice(test.n('document.created', d, sp, 1), 'document insert notifies document.created');
   update documents set title = 'Doc 2' where id = d;
   perform test.one_notice(test.n('document.updated', d, sp, 2), 'document metadata update notifies document.updated');
+  perform test.as_admin();   -- content columns: only the table owner and the collab functions
   update documents set ydoc = '\x01'::bytea where id = d;
   perform test.no_notice('document ydoc-only update does not notify');
   update documents set content = '[{"type":"paragraph"}]', plain_text = 'x' where id = d;
   perform test.no_notice('document content-only update does not notify');
-  perform create_document_checkpoint(d, array[test.id('a')]);
+  perform collab_create_checkpoint(d, null, array[test.id('a')]);
+  perform test.as_user('a');
   perform test.check((select version from documents where id = d) = 3, 'checkpoint created version 3');
-  perform test.no_notice('document checkpoint does not notify');
+  perform test.one_notice(test.n('document.updated', d, sp, 3),
+                          'document checkpoint notifies document.updated with the new version');
 
   -- task
   insert into tasks (space_id, area_id, title) values (sp, ar, 'Task') returning id into t;
@@ -1087,6 +1118,262 @@ begin
   perform test.fails(format('update tasks set position = ''a10'' where id = %L', test.id('task')),
                      'a malformed position is rejected by the CHECK', '23514', 'tasks_position_check');
 end $$;
+
+-- ---------------------------------------------------------------- co-editing server (organizer_collab, ADR-018)
+
+select test.as_admin();
+grant usage on schema test to organizer_collab;
+grant execute on all functions in schema test to organizer_collab;
+grant select, delete on test.notices to organizer_collab;
+-- record notifications again for this section (restored at its end)
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  insert into test.notices (channel, payload) values (p_channel, p_payload::jsonb)
+$$;
+
+-- organizer_collab has no table privileges and executes only the collab_* functions
+do $$
+declare t text;
+begin
+  foreach t in array array['users', 'areas', 'space_members', 'space_invites', 'documents', 'tasks', 'events',
+                           'revisions'] loop
+    perform test.check(not has_table_privilege('organizer_collab', 'public.' || t, 'select')
+                       and not has_table_privilege('organizer_collab', 'public.' || t, 'insert')
+                       and not has_table_privilege('organizer_collab', 'public.' || t, 'update')
+                       and not has_table_privilege('organizer_collab', 'public.' || t, 'delete'),
+                       'organizer_collab has no SELECT/INSERT/UPDATE/DELETE on ' || t);
+  end loop;
+  perform test.check((select bool_and(has_function_privilege('organizer_collab', p.oid, 'execute'))
+                        from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%')
+                     and (select count(*) from pg_proc p
+                           where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%') = 6,
+                     'organizer_collab can execute the six collab_* functions');
+  perform test.check((select bool_and(p.prosecdef and p.proconfig::text like '%search_path=%')
+                        from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%'),
+                     'collab_* functions are security definer with a pinned search_path');
+  perform test.check(not has_function_privilege('organizer_app', 'collab_store_document(uuid, bytea, jsonb, text)', 'execute')
+                     and not has_function_privilege('organizer_auth', 'collab_check_access(uuid, uuid)', 'execute')
+                     and not has_function_privilege('organizer_app', 'collab_create_checkpoint(uuid, uuid, uuid[], int)', 'execute'),
+                     'only organizer_collab can execute the collab_* functions');
+  perform test.check(not has_function_privilege('organizer_collab', 'purge_trash(interval)', 'execute'),
+                     'organizer_collab cannot run purge_trash');
+  perform test.check(not exists (select 1 from pg_proc p
+                                  where p.pronamespace = 'public'::regnamespace and p.proname not like 'collab\_%'
+                                    and has_function_privilege('organizer_collab', p.oid, 'execute')),
+                     'organizer_collab can execute no function in public besides collab_*');
+  perform test.check(not exists (select 1 from pg_proc p
+                                  where p.pronamespace = 'public'::regnamespace
+                                    and has_function_privilege('public', p.oid, 'execute')),
+                     'PUBLIC can execute no function in public');
+end $$;
+
+-- data for this section, owned by Carol (c), with Alice (a) as editor
+do $$
+declare sp uuid; d uuid; d2 uuid;
+begin
+  perform set_config('app.user_id', test.id('c')::text, false);
+  insert into areas (title, created_by) values ('Collab space', test.id('c')) returning id into sp;
+  insert into space_members (space_id, user_id, role) values (sp, test.id('a'), 'editor');
+  insert into documents (space_id, area_id, title) values (sp, sp, 'Co-edited') returning id into d;
+  insert into documents (space_id, area_id, title) values (sp, sp, 'Trashed later') returning id into d2;
+  perform set_config('app.user_id', '', false);
+  perform set_config('t.collab_space', sp::text, false);
+  perform set_config('t.collab_doc', d::text, false);
+  perform set_config('t.collab_doc2', d2::text, false);
+end $$;
+
+set role organizer_collab;
+
+do $$
+declare d uuid := test.id('collab_doc'); sp uuid := test.id('collab_space'); v int; at timestamptz; n int;
+begin
+  perform test.fails('select * from documents', 'organizer_collab cannot read documents directly', '42501');
+  perform test.fails(format('update documents set title = ''x'' where id = %L', d),
+                     'organizer_collab cannot update documents directly', '42501');
+  perform test.fails('select * from revisions', 'organizer_collab cannot read revisions directly', '42501');
+  perform test.fails('select purge_trash()', 'organizer_collab cannot execute other functions', '42501');
+  -- even with app.user_id set it cannot act as a user through the functions that trust it
+  perform set_config('app.user_id', test.id('c')::text, false);
+  perform test.fails(format('select * from create_invite(%L, ''editor'', ''z@x.io'', test.h(''collab-forged''))', sp),
+                     'organizer_collab with app.user_id set cannot run create_invite', '42501');
+  perform test.fails('select accept_invite(test.h(''collab-forged''))',
+                     'organizer_collab with app.user_id set cannot run accept_invite', '42501');
+  perform test.fails(format('select has_role(%L, ''owner'')', sp),
+                     'organizer_collab with app.user_id set cannot run has_role', '42501');
+  perform set_config('app.user_id', '', false);
+
+  perform test.check(collab_resolve_user('sub-a') = test.id('a') and collab_resolve_user('sub-unknown') is null,
+                     'collab_resolve_user maps a sub to users.id, NULL for an unknown user');
+  perform test.check(collab_check_access(test.id('c'), d) = 'owner' and collab_check_access(test.id('a'), d) = 'editor'
+                     and collab_check_access(test.id('b'), d) is null
+                     and collab_check_access(test.id('a'), gen_random_uuid()) is null,
+                     'collab_check_access returns the role in the document''s space, NULL for non-members');
+  perform test.check(collab_load_document(d) is null, 'collab_load_document: a never-stored document has ydoc NULL');
+
+  delete from test.notices;
+  at := collab_store_document(d, '\x0a0b'::bytea, '[{"type":"paragraph","content":"one"}]', 'one кенгуру');
+  perform test.check(collab_load_document(d) = '\x0a0b'::bytea, 'collab_store_document stores the ydoc');
+  perform test.check((select count(*) from test.notices) = 1
+                     and (select payload from test.notices) = jsonb_build_object(
+                           'type', 'document.content', 'id', d, 'spaceId', sp,
+                           'contentUpdatedAt', to_char(at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
+                     'collab_store_document notifies document.content (and nothing else)');
+  delete from test.notices;
+  perform test.fails(format('select collab_store_document(%L, null, ''[]'', '''')', d),
+                     'collab_store_document validates its input', '22023');
+  perform test.fails(format('select collab_store_document(%L, ''\x01''::bytea, ''[]'', null)', d),
+                     'collab_store_document requires plain_text', '22023');
+end $$;
+
+reset role;
+do $$
+declare d uuid := test.id('collab_doc'); r documents;
+begin
+  select * into r from documents where id = d;
+  perform test.check(r.version = 1 and r.has_unversioned_changes and r.content_updated_at is not null
+                     and r.content = '[{"type":"paragraph","content":"one"}]'::jsonb,
+                     'a store sets content, has_unversioned_changes and content_updated_at, not version');
+  perform test.check(r.plain_text = 'one кенгуру', 'collab_store_document sets plain_text');
+  perform test.check(exists (select 1 from documents
+                              where id = d and search @@ websearch_to_tsquery('russian', 'кенгуру')),
+                     'after collab_store_document the search column matches a word of the stored text');
+  perform test.check((select count(*) from revisions where entity_id = d) = 1, 'a store creates no revision');
+end $$;
+
+-- A edits content (store), B renames through the metadata path, A leaves (checkpoint): a content revision exists
+select test.as_user('c');
+do $$
+declare d uuid := test.id('collab_doc'); r documents;
+begin
+  update documents set title = 'Co-edited, renamed' where id = d;
+  select * into r from documents where id = d;
+  perform test.check(r.version = 2 and r.has_unversioned_changes,
+                     'a metadata change creates a version and does not touch has_unversioned_changes');
+  perform test.check((select content is null from revisions where entity_id = d and version = 2),
+                     'the metadata revision stores content NULL');
+  perform test.fails(format('update documents set has_unversioned_changes = false where id = %L', d),
+                     'the API cannot clear has_unversioned_changes', '42501');
+  -- a forged author list is ignored outside a checkpoint
+  perform set_config('app.author_ids', test.id('b')::text, false);
+  perform set_config('app.revision_source', 'manual', false);
+  update documents set title = 'Renamed, forged authors' where id = test.id('collab_doc2');
+  perform test.check((select author_ids = array[test.id('c')] and source = 'user' from revisions
+                       where entity_id = test.id('collab_doc2') and version = 2),
+                     'app.author_ids and app.revision_source set by organizer_app are ignored');
+  perform set_config('app.author_ids', '', false);
+  perform set_config('app.revision_source', '', false);
+  -- all four checkpoint settings forged by organizer_app: a rename is still an ordinary revision
+  perform set_config('app.checkpoint', 'on', false);
+  perform set_config('app.revision_created_by', test.id('a')::text, false);
+  perform set_config('app.author_ids', test.id('a')::text, false);
+  perform set_config('app.revision_source', 'manual', false);
+  update documents set title = 'Renamed with forged checkpoint settings' where id = test.id('collab_doc2');
+  perform test.check((select created_by = test.id('c') and author_ids = array[test.id('c')]
+                             and contributor_ids = array[test.id('c')] and source = 'user'
+                             and content is null and not ('content' = any (changed_fields))
+                        from revisions where entity_id = test.id('collab_doc2') and version = 3),
+                     'forged app.checkpoint, revision_created_by, author_ids, revision_source: ordinary revision');
+  perform set_config('app.checkpoint', '', false);
+  perform set_config('app.revision_created_by', '', false);
+  perform set_config('app.author_ids', '', false);
+  perform set_config('app.revision_source', '', false);
+end $$;
+
+select test.as_admin();
+set role organizer_collab;
+do $$
+declare d uuid := test.id('collab_doc'); v int; rid bigint; rv record;
+begin
+  v := collab_create_checkpoint(d, null, array[test.id('a')]);
+  perform test.check(v = 3, 'checkpoint after a rename creates version 3');
+  perform test.check(collab_create_checkpoint(d, null, array[test.id('a')]) = 3,
+                     'a second checkpoint without changes returns the current version');
+  -- the content at a metadata revision is the content of the latest revision below it that has content
+  perform collab_store_document(d, '\x0c'::bytea, '[{"type":"paragraph","content":"two"}]', 'two');
+  perform test.check(collab_create_checkpoint(d, test.id('a'), array[test.id('a')]) = 4, 'manual checkpoint creates version 4');
+  perform test.fails(format('select collab_create_checkpoint(%L, null, ''{}'', 99)', d),
+                     'collab_create_checkpoint: unknown restored_from_version', 'P0002');
+  perform test.fails(format('select collab_load_content_at(%L, 0)', d),
+                     'collab_load_content_at: version 0', 'P0002');
+  perform test.fails(format('select collab_load_content_at(%L, 5)', d),
+                     'collab_load_content_at: a version above the current one', 'P0002');
+  perform test.fails(format('select collab_load_content_at(%L, 2)', d),
+                     'collab_load_content_at: no content at or before the version (never checkpointed)', 'P0002');
+  perform test.fails(format('select collab_load_content_at(%L, 1)', gen_random_uuid()),
+                     'collab_load_content_at: an unknown document', 'P0002');
+  perform test.check(collab_load_content_at(d, 3) = '[{"type":"paragraph","content":"one"}]'::jsonb,
+                     'collab_load_content_at of a content version gives its content');
+  perform test.fails(format('select collab_create_checkpoint(%L, %L, ''{}'')', d, test.id('b')),
+                     'collab_create_checkpoint: created_by must be a member of the space', '22023');
+  perform test.fails(format('select collab_create_checkpoint(%L, null, array[%L, %L]::uuid[])', d, test.id('a'), test.id('b')),
+                     'collab_create_checkpoint: every contributor must be a member of the space', '22023');
+  perform test.fails(format('select collab_create_checkpoint(%L, %L, array[%L]::uuid[], 3)', d, test.id('a'), test.id('a')),
+                     'collab_create_checkpoint: a restore without stored changes fails', '55000');
+end $$;
+reset role;
+
+do $$
+declare d uuid := test.id('collab_doc'); r revisions; rid bigint; rv record;
+begin
+  select * into r from revisions where entity_id = d and version = 3;
+  perform test.check(r.content = '[{"type":"paragraph","content":"one"}]'::jsonb and r.created_by is null
+                     and r.contributor_ids = array[test.id('a')] and r.source = 'checkpoint'
+                     and r.changed_fields = array['content'],
+                     'the content revision after A leaves: content, created_by NULL, contributors {A}');
+  select * into r from revisions where entity_id = d and version = 4;
+  perform test.check(r.created_by = test.id('a') and r.source = 'manual', 'a manual checkpoint records its initiator');
+  perform test.check(document_content_at(d, 1) = '[]'::jsonb
+                     and document_content_at(d, 2) = '[]'::jsonb
+                     and document_content_at(d, 3) = '[{"type":"paragraph","content":"one"}]'::jsonb
+                     and document_content_at(d, 4) = '[{"type":"paragraph","content":"two"}]'::jsonb,
+                     'document_content_at: the latest revision at or below the version that has content');
+  -- a content restore: op restore, restored_from set, created_by the requester
+  set role organizer_collab;
+  perform collab_store_document(d, '\x0d'::bytea, '[{"type":"paragraph","content":"one"}]', 'one');
+  perform collab_create_checkpoint(d, test.id('a'), array[test.id('a')], 3);
+  reset role;
+  select * into r from revisions where entity_id = d and version = 5;
+  perform test.check(r.op = 'restore' and r.restored_from = 3 and r.created_by = test.id('a')
+                     and r.content = '[{"type":"paragraph","content":"one"}]'::jsonb,
+                     'a content restore checkpoint records op restore, restored_from and the requester');
+  -- a metadata-only version (6, a rename) after content "one" (5), then new content "three" (7)
+  perform set_config('app.user_id', test.id('c')::text, false);
+  update documents set title = 'Renamed again' where id = d;
+  perform set_config('app.user_id', '', false);
+  set role organizer_collab;
+  perform collab_store_document(d, '\x0e'::bytea, '[{"type":"paragraph","content":"three"}]', 'three');
+  perform test.check(collab_create_checkpoint(d, null, array[test.id('a')]) = 7, 'checkpoint after the rename creates version 7');
+  perform test.check(collab_load_content_at(d, 6) = '[{"type":"paragraph","content":"one"}]'::jsonb,
+                     'collab_load_content_at of a metadata-only version gives the content valid at that version');
+  reset role;
+end $$;
+
+-- trashed documents and spaces
+do $$
+declare d2 uuid := test.id('collab_doc2'); sp uuid := test.id('collab_space');
+begin
+  perform set_config('app.user_id', test.id('c')::text, false);
+  update documents set deleted_at = now() where id = d2;
+  perform set_config('app.user_id', '', false);
+  set role organizer_collab;
+  perform test.fails(format('select collab_store_document(%L, ''\x01''::bytea, ''[]'', '''')', d2),
+                     'collab_store_document fails for a soft-deleted document', 'P0002');
+  perform test.fails(format('select collab_load_document(%L)', d2),
+                     'collab_load_document fails for a soft-deleted document', 'P0002');
+  perform test.check(collab_check_access(test.id('c'), d2) is null, 'collab_check_access: NULL for a soft-deleted document');
+  reset role;
+  update areas set deleted_at = now() where id = sp;
+  set role organizer_collab;
+  perform test.check(collab_check_access(test.id('c'), test.id('collab_doc')) is null,
+                     'collab_check_access: NULL when the space is in the trash');
+  reset role;
+  update areas set deleted_at = null where id = sp;
+end $$;
+delete from test.notices;
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public, pg_temp as $$
+  select pg_catalog.pg_notify(p_channel, p_payload)
+$$;
 
 -- account deletion: authorship columns of content in other people's spaces are cleared, the content stays
 do $$

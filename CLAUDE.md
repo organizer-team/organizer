@@ -96,7 +96,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `content` for documents). `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
   content/ydoc). `POST …/revisions/:version/restore` `{ baseVersion }` (editor, owner) → 200 object: a new
   version (`restore_revision`) with the snapshot's fields and parent, never `deleted_at`; documents only
-  title, area, position. Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
+  title, area, position (metadata only: content is restored through collab, ADR-018). Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
   since; if only fields the API does not expose changed, `conflictingFields` is `["version"]`); below: 422; parent rules as a move (409 `parent_trashed`, 422 `cross_space` / `cycle`); unknown
   version 404, bad `:version` 400; trashed object or a space 404; the current state again: no new version.
   Revisions are kept forever (removed only with their object by `purge_trash` or account deletion).
@@ -130,7 +130,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `live.ts`): first `{type:"ready"}`; changes `{ type: "<kind>.<op>", id, spaceId, version }` (kind area,
   document, task, event, space, member, invite; op created, updated, deleted, restored; no entity data,
   `version` null for member/invite) for the live spaces the user is a member of (`invite.*` only to
-  owners); `{type:"resync"}` after the
+  owners); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
+  (every member; refetch at most every ~5 s, only if visible); `{type:"resync"}` after the
   server's LISTEN connection reconnected; `{type:"access_revoked", spaceId}` when the user is removed or the
   space is trashed; `{type:"token_expired"}` at the token's `exp` (no `exp`: after 1 h, `maxStreamMs`), then the stream ends. Heartbeat comment
   `: ping` every 25 s. No replay (`Last-Event-ID` ignored). At most 5 streams per user (6th: 429
@@ -170,15 +171,36 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   invalid issuer or config: exit 1; the last stderr line is `Startup failed: ...` (Node may first print that `../../.env` was not found). Needs Node >= 22.9 (`--env-file-if-exists`).
 - Shutdown: SIGINT/SIGTERM close the server (`app.close()`) and exit 0; exit 1 if close fails; a second signal while closing is ignored. Closing the app also closes the database pool (`onClose`).
 
+## Collab
+
+- `apps/collab` (ADR-018 in `docs/database/decisions.md`): Hocuspocus 4.10.0, single instance; documents are
+  `document:<uuid>` (`parseDocumentName` in `@organizer/shared`); the Yjs fragment name comes only from
+  `BLOCKNOTE_FRAGMENT` in `@organizer/editor`.
+- Database: connects as a login granted `organizer_collab` (no table privileges), only through the
+  `collab_*` security definer functions; never `withUserTx`, never `app.user_id`.
+- Token checked at connect only (`@organizer/auth`); viewers are read-only; access loss (member removed or
+  downgraded, document or space trashed) closes the connection (LISTEN `organizer_changes`).
+- Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; keeps `search` current),
+  `has_unversioned_changes`, `content_updated_at` only and
+  notifies `document.content` (forwarded by `GET /api/stream`); revisions come only from checkpoints (last
+  client leaves, interval, stateless `{type:"checkpoint"}`, shutdown) and restores (stateless
+  `{type:"restore", version}`: the content as of that version; `not_found` for a version < 1, above the
+  current one or before any content; refused with `others_connected` while another user is connected). The API's
+  document revision restore is metadata only.
+- Env (`dev:collab` and `start:collab` read the root `.env.collab` if it exists): `DATABASE_URL`,
+  `KEYCLOAK_ISSUER` (required), `KEYCLOAK_AUDIENCE`, `KEYCLOAK_CLIENT_ID` (default `organizer`),
+  `JWT_CLOCK_TOLERANCE_SEC` (30), `COLLAB_PORT` (1234), `STORE_DEBOUNCE_MS` (2000), `STORE_MAX_DEBOUNCE_MS`
+  (10000), `CHECKPOINT_INTERVAL_MS` (600000). `GET /health`, `GET /health/ready` like the API.
+
 ## Commands
 
 Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28.0 <args>` works on this host.
 
 - Install: `pnpm install`.
 - Lint: `pnpm lint`. Typecheck: `pnpm typecheck`. Format: `pnpm format` (check only: `pnpm format:check`).
-- Test: `pnpm test` (runs each workspace's `test` script: Vitest in `@organizer/shared` and `@organizer/api`). The
-  api database test needs `DB_TEST_ADMIN_URL` (superuser, scratch server only) and is skipped without it. Targeted:
-  `pnpm --filter <pkg> test`.
+- Test: `pnpm test` (runs each workspace's `test` script: Vitest in `@organizer/shared`, `@organizer/editor`,
+  `@organizer/api` and `@organizer/collab`). The api and collab database tests need `DB_TEST_ADMIN_URL`
+  (superuser, scratch server only) and are skipped without it. Targeted: `pnpm --filter <pkg> test`.
 - Database checks: `pnpm db:test` (or `sh db/run.sh`; PostgreSQL 16, superuser via `DB_TEST_ADMIN_URL` or the `PG*` variables; `DATABASE_URL` is ignored; exit status 0 means all checks pass; see `db/README.md`).
 - Database types: `pnpm db:codegen` regenerates `packages/db/src/types.ts` from `db/schema.sql`; run it after every
   schema change and commit the result (CI fails on drift). Same connection as `pnpm db:test`.
@@ -186,5 +208,8 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 - Client (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
 - Server (`apps/api`): test (targeted) `pnpm --filter @organizer/api test`, test (full) `pnpm test`, build
   `pnpm build:api`, dev `pnpm dev:api`, start `pnpm start:api`, end-to-end `TBD`.
+- Co-editing server (`apps/collab`): test (targeted) `pnpm --filter @organizer/collab test`, test (full)
+  `pnpm test`, build `pnpm build:collab`, dev `pnpm dev:collab`, start `pnpm start:collab`, end-to-end `TBD`.
+- Editor package (`packages/editor`): test (targeted) `pnpm --filter @organizer/editor test`.
 
 Add the install, test (targeted and full), build and end-to-end commands of each part here when that part is created. The `/team` manager reads them from this section.

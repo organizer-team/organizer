@@ -139,7 +139,8 @@ Data flow:
 - Edits travel as Yjs updates; cursors and presence use awareness and are not stored.
 - Every few seconds (debounced) the server saves `ydoc` and the derived `content` and `plain_text`. These
   saves do not create versions; they only set `has_unversioned_changes`.
-- Versions come from checkpoints: `create_document_checkpoint(doc, authors)`, called by the sync server when
+- Versions come from checkpoints: `create_document_checkpoint(doc, authors)` (now `collab_create_checkpoint`,
+  ADR-018), called by the sync server when
   everyone has left the document, every 10 minutes of active editing (guess), and on a "Save version"
   button. Checkpoints record all co-authors in `author_ids`. Changing document metadata (title, area,
   labels) creates a version immediately.
@@ -266,6 +267,132 @@ Consequences:
 Rejected alternatives: a token in the query string (leaks into logs); replay with `Last-Event-ID` (needs a
 stored event log); trusting the `member.created` payload alone to add a space (the set is re-loaded under
 RLS instead).
+
+## ADR-018: Co-editing with Hocuspocus
+
+- Status: Accepted
+- Date: 2026-12-11
+
+Context: ADR-004 and ADR-010 chose BlockNote on Yjs with a separate Hocuspocus process. The server side was
+not built: no database identity for it, no way to read or store content without impersonating a user, no
+attribution of content versions, and the API's revision restore could not restore text.
+
+Decision:
+
+- Process: `apps/collab` runs `@hocuspocus/server` 4.10.0 (pinned), single instance, no Redis extension.
+- Names: a document is `document:<uuid>` (`documentName`, `parseDocumentName` in `@organizer/shared`); any
+  other name is rejected in `onAuthenticate` (`invalid_document_name`).
+- Fragment: the Yjs XML fragment is `"blocknote"`, the constant `BLOCKNOTE_FRAGMENT` of `@organizer/editor`,
+  which also owns the block schema and the server-side conversions `yDocToBlocks` and
+  `blocksToYXmlFragment` (`@blocknote/server-util` 0.57.1). Nothing else hard-codes the name.
+- Authentication: `onAuthenticate` verifies the token with `@organizer/auth` (issuer, JWKS, `aud`
+  `organizer`, `azp`), resolves the `sub` with `collab_resolve_user` (collab never creates users: an unknown
+  user is rejected, `unknown_user`) and gets the role with `collab_check_access(user, doc)` (NULL: not a
+  member, the document or its area chain or space in the trash: `forbidden`). Viewers get
+  `connection.readOnly` (their updates are dropped by Hocuspocus). The token is checked only at connect
+  time; clients reconnect with a fresh token. Rejection reasons sent to the client: `missing_token`,
+  `token_expired`, `invalid_token`, `unknown_user`, `forbidden`, `invalid_document_name`, `shutting_down`
+  (the token itself is never logged).
+- Revocation: collab LISTENs on `organizer_changes` (one connection per process). `member.deleted` and
+  `member.updated` re-check that user's connections; `document.deleted` closes every connection of the
+  document; `space.deleted` and `area.deleted` (and a LISTEN reconnect) re-check every connection. A
+  connection without access, or downgraded to viewer while read-write, is closed (reason `access_revoked`);
+  the client reconnects and goes through `onAuthenticate` again.
+- Database identity: role `organizer_collab` with no table privileges; it executes only these security
+  definer functions (pinned `search_path`, validated input, never `app.user_id`):
+  `collab_resolve_user(sub)`, `collab_check_access(user_id, doc_id)`, `collab_load_document(doc_id)`,
+  `collab_store_document(doc_id, ydoc, content, plain_text)`, `collab_create_checkpoint(doc_id, created_by,
+  contributor_ids, restored_from_version default null)` and `collab_load_content_at(doc_id, version)`
+  (needed by restore, since the role cannot read `revisions`: `document_content_at`, P0002 for a version
+  below 1 or above the current one, or with no content revision at or before it). No function in schema `public` is executable
+  by PUBLIC (`revoke execute on all functions … from public` plus the matching default privilege);
+  `organizer_app` and `organizer_auth` get every function back explicitly except `purge_trash` and the
+  `collab_*` functions, so `organizer_collab` cannot call the functions that trust `app.user_id`
+  (`create_invite`, `accept_invite`, `has_role`, …) even after setting it. `organizer_app` has no UPDATE on
+  `documents.content`, `ydoc`, `plain_text` and `has_unversioned_changes`. The checkpoint marker
+  (`app.checkpoint`, read by `is_checkpoint`) counts only when `current_user` is the owner of the tables,
+  i.e. inside `collab_create_checkpoint`; `app.author_ids` and `app.revision_source` are read only then.
+  `collab_store_document` clears the marker at entry. `collab_create_checkpoint` raises 22023 unless
+  `created_by` (if given) and every contributor is a member of the document's space (collab leaves out
+  contributors who lost access), and 55000 for a restore when there is nothing stored to checkpoint.
+- Persistence: custom `onLoadDocument` (`collab_load_document` → `Y.applyUpdate`; NULL is an empty
+  document) and `onStoreDocument` (`Y.encodeStateAsUpdate`, `yDocToBlocks` on the server,
+  `collab_store_document`), debounce 2000 ms, max 10000 ms (`STORE_DEBOUNCE_MS`, `STORE_MAX_DEBOUNCE_MS`).
+  A store writes `ydoc`, `content`, `plain_text` (`blocksToPlainText` of `@organizer/editor` on the same
+  blocks, the only plain-text implementation), `has_unversioned_changes = true` and `content_updated_at`
+  only: no revision, no new version. `documents.search` is a generated `tsvector` column
+  (`to_tsvector('russian', title || ' ' || plain_text)`, GIN index), so a store keeps search current. A state identical to the last loaded or stored one is not stored again. A
+  stored state over 5 MB is logged as a warning; WebSocket `maxPayload` is 2 MB.
+- Attribution: `revisions.contributor_ids` and `revisions.created_by`. A checkpoint lists the users whose
+  updates were applied since the last checkpoint (tracked in memory per document in `onChange`; viewers
+  never qualify; reset after each checkpoint); `created_by` is the requester of a manual checkpoint or a
+  restore and NULL for an automatic checkpoint. Revisions written for API changes have `created_by` = the
+  user and `contributor_ids = {created_by}`.
+- Checkpoints (the contributor set taken first, then a forced store and `collab_create_checkpoint`, all
+  under a per-document lock; the set is put back on failure): when the last client leaves (before unload),
+  every `CHECKPOINT_INTERVAL_MS` (default 600000) per loaded document, on the stateless message
+  `{type:"checkpoint"}` (editor or owner) and on graceful shutdown. A revision is created only when
+  `has_unversioned_changes` is true; it stores the block tree in `revisions.content` (never a Yjs copy).
+  No empty revisions.
+- Content vs metadata: `has_unversioned_changes` is owned by the content (set by a store, cleared by a
+  checkpoint); API metadata changes keep it. Metadata revisions store `content` NULL; the content at version
+  N is that of the latest revision at or below N with content (`document_content_at`). `version` grows only
+  when a revision is created (metadata change, checkpoint, restore).
+- Restore: stateless `{type:"restore", version}` (a positive integer: a version of this document), editor
+  or owner. The content restored is the content as of that version (`collab_load_content_at`: the latest
+  content revision at or before it; a metadata-only version restores the content valid then). A version
+  below 1 or above 2^31-1 (the schema rejects it; the server answers `not_found`), above the current one, or before any
+  content checkpoint gives `not_found`. If a
+  connection of another user is open (or authenticated and being set up) the reply is
+  `others_connected`; other tabs of the same user do not block. The check and taking a per-document restore
+  lock happen in one synchronous step, and `onAuthenticate` waits for that lock before it registers a new
+  connection, so no connection can join between the check and the replace. Steps: checkpoint (created_by =
+  requester); in one Yjs transaction clear the fragment and insert that content with
+  `blocksToYXmlFragment`; store; checkpoint with `restored_from_version` = the requested version (`op =
+  restore`); reply `{type:"restore_done", version}`. The steps after the content is loaded hold the
+  per-document checkpoint lock, so no timer, manual or unload checkpoint can consume the stored change in
+  between. The replace always creates new Yjs items, so the restore revision is written even when the
+  restored content equals the current one; if the database still finds nothing to checkpoint (55000) the
+  client gets `{type:"error", code:"internal"}`, never `restore_done`. A pending (authenticated, not yet
+  attached) connection stops counting after 10 s or when the document load fails. The API's `POST /api/documents/:id/revisions/:version/restore`
+  restores metadata only.
+- Stateless contract (`CollabRequest`, `CollabReply` in `@organizer/shared`): requests `{type:"checkpoint"}`,
+  `{type:"restore", version}`; replies `{type:"checkpoint_done", version}` (the current version if nothing
+  changed), `{type:"restore_done", version}`, `{type:"error", code}` with `forbidden`, `not_found`,
+  `others_connected`, `unknown_message` (not JSON, unknown type or malformed) and `internal` (a server
+  failure, retryable). Replies go only to the requesting connection. The role is checked before the message is parsed: a read-only (viewer) connection gets
+  `forbidden` for any stateless message. A requester or contributor who loses membership during a
+  checkpoint or restore also gets `forbidden`.
+- Live notifications: `collab_store_document` sends `{type:"document.content", id, spaceId, contentUpdatedAt}`
+  on `organizer_changes` (no throttling); the API's SSE stream forwards it with the usual per-space filter
+  (viewers included). Checkpoints and restores send the normal `document.updated` with the new version.
+  Client contract: on `document.content` mark the document stale and refetch at most every ~5 s, only while
+  it is visible.
+- Operations: Zod config (`COLLAB_PORT` 1234, `DATABASE_URL`, `KEYCLOAK_ISSUER`, `KEYCLOAK_AUDIENCE`,
+  `KEYCLOAK_CLIENT_ID`, `JWT_CLOCK_TOLERANCE_SEC`, `STORE_DEBOUNCE_MS`, `STORE_MAX_DEBOUNCE_MS`,
+  `CHECKPOINT_INTERVAL_MS`), fail fast; `GET /health` and `GET /health/ready` (database reachable and signing
+  keys loaded); graceful shutdown on SIGTERM/SIGINT: stop accepting connections, store and checkpoint every
+  loaded document, close connections, the LISTEN connection and the pool (no timeout yet); pino logs for
+  connect/disconnect, store, checkpoint and auth rejections.
+
+TODO (section 7, out of scope here): the deploy-time login role of collab (a login granted
+`organizer_collab`, its password and connection limits), Caddy/WebSocket routing and the production
+configuration. `organizer_app` can set `app.revision_op` / `app.restored_from` and forge restore
+markers; harden before deploy.
+
+Consequences:
+
+- collab can only do what the six functions allow; a bug in it cannot read or write other tables.
+- Content versions are attributable to everyone who edited, also when nobody pressed "Save version".
+- A restore needs the other users to leave first; clients must show `others_connected`.
+- A content restore is addressed by version, which the history API already exposes.
+- Known v1 limitation: a contributor who lost membership of the space before the checkpoint is left out of
+  that revision's `contributor_ids` (the function accepts members only), so their edits are not attributed.
+
+Rejected alternatives: the Hocuspocus Database extension (no control over checkpoints and validation);
+connecting collab as `organizer_app` with `app.user_id` (impersonation); storing a Yjs copy per revision
+(size; the block tree is enough to restore); restoring content through the API (the live Yjs state would
+diverge from the database).
 
 ## Open items (guesses to confirm)
 

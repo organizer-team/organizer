@@ -1,5 +1,82 @@
 # Changelog
 
+## 2026-12-11 · Co-editing server (apps/collab) on Hocuspocus
+
+Not committed yet.
+
+**Changes**
+
+- `apps/collab` (new): a Hocuspocus server running as its own process.
+  - Auth: JWT checked with `@organizer/auth`; the user is resolved by `sub` through `collab_resolve_user`; access through `collab_check_access`. A viewer connects read-only.
+  - Documents are named `document:<uuid>`.
+  - Persistence: custom load and store hooks (debounce 2 s, max 10 s). The block content and its search text are computed on the server.
+  - Checkpoints: when the last client leaves, on a timer, on a manual `{type:"checkpoint"}` message and at shutdown. They are serialized per document.
+  - Restore: a `{type:"restore", version}` message.
+    - It restores the content as of version N (the latest content at or before N, so a metadata-only version also works) and writes a revision with `restored_from` N.
+    - A version below 1, above the current one or above 2^31-1, or a never-edited document, gets `not_found`; another user's open connection gets `others_connected`.
+    - The role is checked first: a viewer gets `forbidden` for any message, and so does a requester or contributor who loses membership during a checkpoint or restore. `internal` is only for server failures.
+    - A per-document lock makes new connections wait while it runs.
+  - The server closes connections when access is revoked; it learns this through its own LISTEN connection.
+  - Zod config, `/health` and `/health/ready`, pino logs, graceful shutdown.
+  - Scripts `dev:collab`, `build:collab`, `start:collab`; collab db tests added to CI. Local config is read from `.env.collab`, which `.gitignore` excludes; its variables are documented in `.env.example`.
+- `packages/editor`: `BLOCKNOTE_FRAGMENT` (the only place the name `"blocknote"` is written), the schema, `yDocToBlocks`, `blocksToYXmlFragment` and `blocksToPlainText` (the only plain-text implementation).
+- `packages/shared`: document name helpers, collab request and reply schemas with their error codes, and the `document.content` stream message.
+- `db/schema.sql` (in place):
+  - Roles and functions:
+    - New role `organizer_collab`, with no table privileges and EXECUTE only on six security-definer functions: `collab_resolve_user`, `collab_check_access`, `collab_load_document`, `collab_store_document` (ydoc, content, plain_text), `collab_create_checkpoint` and `collab_load_content_at` (document, version).
+    - EXECUTE is revoked from PUBLIC on every function and granted back to `organizer_app` and `organizer_auth`.
+    - New function `document_content_at`. Removed: `create_document_checkpoint`.
+  - Columns:
+    - New: `documents.content_updated_at`; `revisions.content`, `contributor_ids` and `created_by`.
+    - Removed: `revisions.ydoc_snapshot`.
+    - `organizer_app` can no longer UPDATE `content`, `ydoc`, `plain_text` or `has_unversioned_changes`.
+  - Behaviour:
+    - A store also writes `plain_text`, so the generated `search` column follows the co-edited text.
+    - A store leaves `version` unchanged and creates no revision. Metadata revisions have `content` NULL and leave the unsaved-changes flag alone.
+    - A checkpoint is recognised only when the flag is really cleared, so a forged `app.checkpoint` cannot fake one.
+    - A checkpoint sends `document.updated`; a store sends `document.content`.
+- `packages/db/src/types.ts` regenerated: `content_updated_at`, `revisions.content`, `contributor_ids` and `created_by` added; `ydoc_snapshot` removed.
+- `apps/api`:
+  - The stream forwards `document.content`, filtered by space.
+  - The document revision restore endpoint restores metadata only (documented).
+  - History tests updated for the content and flag rules.
+- Docs:
+  - ADR-018 "Co-editing with Hocuspocus" in `docs/database/decisions.md`. It records the v1 limit on contributor credit and the section 7 TODOs.
+  - Notes in `docs/architecture/`.
+  - `docs/database/README.md` (303 checks), CLAUDE.md, README.md, `.env.example`.
+
+**Verified**
+
+All runs used `npx -y pnpm@12.28.0` against a scratch `postgres:16` container (`DB_TEST_ADMIN_URL`; psql through a `docker exec` wrapper).
+
+| Command | Exit | Result | Time |
+|---|---|---|---|
+| `lint` | 0 | clean | 3 s |
+| `typecheck` | 0 | clean | 10 s |
+| `format:check` | 0 | clean | 3 s |
+| `db:test` | 0 | ALL TESTS PASSED, 303 checks | 2 s |
+| `test` | 0 | see below | 19 s |
+| `build:collab` | 0 | bundle built | 1 s |
+
+- `test` results:
+  - shared: 72 passed (6 files)
+  - editor: 6 passed (1 file)
+  - auth: 10 passed (1 file)
+  - api: 171 passed (16 files)
+  - collab: 23 passed (2 files): scenarios 1–15, a connection opened during a restore, search after a store, restore of a metadata-only version, restore of the current content, invalid restore versions, and 3 config tests
+- `db:codegen`: exit 0.
+- Strict review of the main change: rejected in round 1 (1 blocker, 3 major, 6 minor, all fixed). Approved in round 2; its remaining major finding (forged revision credit) was then fixed.
+- Strict review of the follow-up (plain text, restore by version): rejected in round 1 (1 blocker: a version above the int range answered `internal`; 1 major, 3 minor, all fixed). Approved in round 2; two of its three minor findings (documentation) were then fixed.
+
+**Open**
+
+- A restore can be refused with `forbidden` when another contributor (not the requester) loses membership at that moment. This is a narrow race, and no history is lost.
+- Contributors who lost space membership before a checkpoint get no credit (accepted v1 limit, ADR-018).
+- Section 7, also listed in ADR-018:
+  - the deploy-time login role for collab;
+  - a shutdown timeout;
+  - `organizer_app` can set `app.revision_op` / `app.restored_from` and forge restore markers.
+
 ## 2026-12-11 · Live updates over SSE, NOTIFY payload, created_by on insert
 
 Not committed yet.

@@ -24,6 +24,11 @@ begin
   if not exists (select from pg_roles where rolname = 'organizer_auth') then
     create role organizer_auth nologin;
   end if;
+  -- The co-editing server (apps/collab, ADR-018): no table privileges, only EXECUTE on the
+  -- collab_* functions below (security definer).
+  if not exists (select from pg_roles where rolname = 'organizer_collab') then
+    create role organizer_collab nologin;
+  end if;
 end $$;
 
 -- ---------------------------------------------------------------- users
@@ -148,7 +153,8 @@ create table documents (
   content                 jsonb not null default '[]',   -- editor block tree (for reads and search)
   ydoc                    bytea,                         -- Yjs update, source of truth during co-editing
   plain_text              text not null default '',
-  has_unversioned_changes boolean not null default false,
+  has_unversioned_changes boolean not null default false,  -- content stored since the last checkpoint
+  content_updated_at      timestamptz,                   -- last content store (collab_store_document)
   search                  tsvector generated always as (
                             to_tsvector('russian', coalesce(title, '') || ' ' || plain_text)
                           ) stored,
@@ -251,10 +257,20 @@ create table revisions (
   entity_id      uuid not null,
   version        int not null,
   op             revision_op not null,
-  snapshot       jsonb not null,           -- all entity fields after the change, without ydoc and search
-  ydoc_snapshot  bytea,                    -- documents only
+  -- all entity fields after the change, without search, ydoc and has_unversioned_changes; for documents
+  -- also without content, plain_text and content_updated_at (the text is in `content`)
+  snapshot       jsonb not null,
+  -- documents only: the block tree of a content checkpoint or content restore; NULL for every other
+  -- revision ("content unchanged in this revision", see document_content_at). Never a Yjs copy.
+  content        jsonb,
   changed_fields text[] not null default '{}',
   author_ids     uuid[] not null default '{}',
+  -- who made the change: the API user for API changes; for documents the users whose edits went into
+  -- a content checkpoint (collab), empty for an automatic checkpoint without edits
+  contributor_ids uuid[] not null default '{}',
+  -- the initiating user: the API user for API changes, the requester of a manual checkpoint or a
+  -- content restore; NULL for an automatic checkpoint
+  created_by     uuid references users (id) on delete set null,
   source         revision_source not null default 'user',
   restored_from  int,                      -- set when a rollback re-applied this version number
   created_at     timestamptz not null default now(),
@@ -294,9 +310,11 @@ create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
 language sql immutable as $$
   with
     o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
-                               'plain_text','has_unversioned_changes','deleted_by','created_by'] as j),
+                               'plain_text','has_unversioned_changes','content_updated_at',
+                               'deleted_by','created_by'] as j),
     n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
-                               'plain_text','has_unversioned_changes','deleted_by','created_by'] as j)
+                               'plain_text','has_unversioned_changes','content_updated_at',
+                               'deleted_by','created_by'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -309,9 +327,14 @@ language sql immutable as $$
       or (p_old -> 'plain_text') is distinct from (p_new -> 'plain_text')
 $$;
 
+-- The checkpoint marker is honoured only for the owner of the tables, i.e. inside the security definer
+-- collab_create_checkpoint: any role can set the setting app.checkpoint, but organizer_app (or any other
+-- caller) setting it has no effect (ADR-018).
 create function is_checkpoint() returns boolean
-language sql stable as $$
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
   select coalesce(current_setting('app.checkpoint', true), '') = 'on'
+     and current_user = (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
+                          where oid = 'public.documents'::regclass)
 $$;
 
 -- Common rules for all four tables: immutable fields.
@@ -330,19 +353,18 @@ begin
 end $$;
 
 -- Document: content-only edits (ydoc, content, plain_text) do not create a version,
--- they only mark the document as having unversioned changes.
+-- they only mark the document as having unversioned changes. The flag belongs to the content only
+-- (ADR-018): a content edit sets it, a checkpoint (collab_create_checkpoint) clears it, and any other
+-- update (metadata through the API, restore_revision) keeps it as it was, whatever it supplies.
 create function document_content_guard() returns trigger
 language plpgsql as $$
-declare
-  v_old jsonb := to_jsonb(old);
-  v_new jsonb := to_jsonb(new);
-  v_meta boolean := cardinality(meta_changed_fields(v_old, v_new)) > 0;
-  v_content boolean := content_changed(v_old, v_new);
 begin
-  if v_content and not v_meta and not is_checkpoint() then
-    new.has_unversioned_changes := true;
-  elsif v_meta or is_checkpoint() then
+  if is_checkpoint() then
     new.has_unversioned_changes := false;
+  elsif content_changed(to_jsonb(old), to_jsonb(new)) then
+    new.has_unversioned_changes := true;
+  else
+    new.has_unversioned_changes := old.has_unversioned_changes;
   end if;
   return new;
 end $$;
@@ -395,12 +417,9 @@ begin
     new.updated_at := now();
     new.updated_by := coalesce(app_user_id(), old.updated_by);
   else
+    -- a content-only edit is tracked by content_updated_at (set by collab_store_document)
     new.version := old.version;
-    if content_changed(v_old, v_new) then
-      new.updated_at := now();
-    else
-      new.updated_at := old.updated_at;
-    end if;
+    new.updated_at := old.updated_at;
     -- NULL passes so the FK action on delete set null (account deletion) can clear it
     new.updated_by := case when new.updated_by is null then null else old.updated_by end;
   end if;
@@ -418,12 +437,22 @@ declare
   v_authors uuid[];
   v_source revision_source;
   v_restored int;
+  v_created_by uuid;
+  v_contributors uuid[];
+  -- A genuine checkpoint: this function is security definer, so is_checkpoint() alone would be true
+  -- for any caller that sets app.checkpoint. Only document_content_guard (invoker's rights, where
+  -- is_checkpoint() cannot be forged) clears the flag in a checkpoint, so that transition proves it.
+  v_cp boolean := false;
 begin
+  if v_type = 'document' and tg_op = 'UPDATE' then
+    v_cp := is_checkpoint() and coalesce((to_jsonb(old) ->> 'has_unversioned_changes')::boolean, false)
+            and not coalesce((v_new ->> 'has_unversioned_changes')::boolean, true);
+  end if;
   if tg_op = 'UPDATE' then
     if new.version = old.version then return null; end if;
     v_old := to_jsonb(old);
     v_changed := meta_changed_fields(v_old, v_new);
-    if is_checkpoint()
+    if v_cp
        and (content_changed(v_old, v_new)
             or coalesce((v_old ->> 'has_unversioned_changes')::boolean, false)) then
       v_changed := array_append(v_changed, 'content');
@@ -441,22 +470,39 @@ begin
 
   v_restored := nullif(current_setting('app.restored_from', true), '')::int;
 
-  v_authors := coalesce(
-    (select array_agg(trim(a)::uuid)
-     from unnest(string_to_array(nullif(current_setting('app.author_ids', true), ''), ',')) a),
-    array[new.updated_by]);
+  -- app.author_ids and app.revision_source are honoured only for a checkpoint (v_cp cannot be
+  -- forged by a caller), so no other role can forge the authors or the source of a revision.
+  if v_cp then
+    v_authors := coalesce(
+      (select array_agg(trim(a)::uuid)
+       from unnest(string_to_array(nullif(current_setting('app.author_ids', true), ''), ',')) a),
+      '{}');
+    v_source := coalesce(nullif(current_setting('app.revision_source', true), '')::revision_source,
+                         'checkpoint');
+  else
+    v_authors := array[new.updated_by];
+    v_source := 'user';
+  end if;
   v_authors := array_remove(v_authors, null);
 
-  v_source := coalesce(
-    nullif(current_setting('app.revision_source', true), '')::revision_source,
-    case when is_checkpoint() then 'checkpoint'::revision_source else 'user'::revision_source end);
+  -- Attribution (ADR-018): a checkpoint takes the initiating user (NULL when automatic) and the
+  -- contributors from collab_create_checkpoint; any other change is the current user's (the API's
+  -- app.user_id; without it, as for the sign-up trigger, the row's updated_by).
+  if v_cp then
+    v_created_by := nullif(current_setting('app.revision_created_by', true), '')::uuid;
+    v_contributors := v_authors;
+  else
+    v_created_by := coalesce(app_user_id(), new.updated_by);
+    v_contributors := array_remove(array[v_created_by], null);
+  end if;
 
-  insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, ydoc_snapshot,
-                         changed_fields, author_ids, source, restored_from)
+  insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, content,
+                         changed_fields, author_ids, contributor_ids, created_by, source, restored_from)
   values (new.space_id, v_type, new.id, new.version, v_op,
-          v_new - 'search' - 'ydoc' - 'has_unversioned_changes',
-          case when v_new ->> 'ydoc' is not null then decode(substr(v_new ->> 'ydoc', 3), 'hex') end,
-          v_changed, v_authors, v_source, v_restored);
+          v_new - 'search' - 'ydoc' - 'has_unversioned_changes'
+                - 'content' - 'plain_text' - 'content_updated_at',
+          case when v_type = 'document' and v_cp then v_new -> 'content' end,
+          v_changed, v_authors, v_contributors, v_created_by, v_source, v_restored);
   return null;
 end $$;
 
@@ -494,8 +540,10 @@ create trigger t9_revision after insert or update on events
 --   kind: area, document, task, event; 'space' for an area without a parent; member, invite (below).
 --   op: created (INSERT), deleted (deleted_at null -> set, or a hard DELETE such as purge_trash),
 --       restored (deleted_at set -> null), updated (any other metadata change).
--- An UPDATE notifies only when a metadata field changed (meta_changed_fields), so document
--- content edits (ydoc, content, plain_text) and checkpoints stay silent: Hocuspocus handles them.
+-- An UPDATE notifies only when a metadata field changed (meta_changed_fields) or a new version was
+-- created (a document checkpoint or content restore: document.updated with the new version), so
+-- document content stores (ydoc, content) stay silent here; collab_store_document sends its own
+-- {"type": "document.content", "id", "spaceId", "contentUpdatedAt"} on the same channel (ADR-018).
 -- notify_change sends through organizer_send_notify, called schema-qualified, and both functions
 -- run with a fixed search_path; tests.sql replaces organizer_send_notify to record each call.
 create function organizer_send_notify(p_channel text, p_payload text) returns void
@@ -517,7 +565,8 @@ begin
     v_row := to_jsonb(new);
     if tg_op = 'INSERT' then
       v_op := 'created';
-    elsif cardinality(public.meta_changed_fields(to_jsonb(old), v_row)) = 0 then
+    elsif cardinality(public.meta_changed_fields(to_jsonb(old), v_row)) = 0
+          and (v_row -> 'version') is not distinct from (to_jsonb(old) -> 'version') then
       return null;
     elsif old.deleted_at is null and new.deleted_at is not null then
       v_op := 'deleted';
@@ -858,33 +907,15 @@ language sql stable set search_path = pg_catalog, public, pg_temp as $$
   where r.entity_id = p_entity and r.version > p_base
 $$;
 
--- Document checkpoint: the sync server calls it when everyone has left,
--- every N minutes of editing, and on the "Save version" button.
-create function create_document_checkpoint(p_doc uuid, p_authors uuid[], p_source revision_source default 'checkpoint')
-returns int
-language plpgsql set search_path = pg_catalog, public, pg_temp as $$
-declare
-  v_version int;
-begin
-  perform set_config('app.checkpoint', 'on', true);
-  perform set_config('app.author_ids', array_to_string(p_authors, ','), true);
-  perform set_config('app.revision_source', p_source::text, true);
-  update documents set updated_at = updated_at where id = p_doc;
-  perform set_config('app.checkpoint', '', true);
-  perform set_config('app.author_ids', '', true);
-  perform set_config('app.revision_source', '', true);
-  select version into v_version from documents where id = p_doc;
-  return v_version;
-end $$;
-
 -- Restore (H2, M1): the restorable fields of version p_version's snapshot become a NEW version
 -- (op = restore, restored_from = p_version); history is never rewritten. Editor or owner only (42501
 -- otherwise; a space is never restored here: P0002, like an unknown version). The trash state
 -- (deleted_at) is never touched (trash and untrash are separate, E1), and this is not a checkpoint.
 -- Restored fields:
 --   areas:     title, description, color, icon, labels, links, position, archived_at, parent_id;
---   documents: title, area_id, position only (never content, ydoc or plain_text: the text is
---              co-edited and versioned through create_document_checkpoint);
+--   documents: title, area_id, position only (never content, ydoc, plain_text or
+--              has_unversioned_changes: the text is co-edited, versioned through
+--              collab_create_checkpoint and restored through the co-editing server, ADR-018);
 --   tasks:     title, description, status, priority, assignee_id (kept only while the assignee is still
 --              a member, else null), due_at, completed_at, labels, links, position, area_id;
 --   events:    title, description, start_at, end_at, all_day, timezone, location, recurrence,
@@ -953,6 +984,179 @@ begin
                              when 'task' then 'tasks' else 'events' end)
     into v_new using p_entity;
   return v_new;
+end $$;
+
+-- ---------------------------------------------------------------- co-editing server (ADR-018)
+
+-- The content of document p_doc at version p_version: the content of the latest revision at or below
+-- that version that has content (metadata revisions store NULL: "content unchanged"); '[]' if there is
+-- none. Not security definer: RLS applies to the caller.
+create function document_content_at(p_doc uuid, p_version int) returns jsonb
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  select coalesce(
+    (select r.content from public.revisions r
+      where r.entity_type = 'document' and r.entity_id = p_doc and r.version <= p_version
+        and r.content is not null
+      order by r.version desc limit 1),
+    '[]'::jsonb)
+$$;
+
+-- The functions below are the only database access of organizer_collab (apps/collab). Security
+-- definer with a pinned search_path; they validate their input and never act for a user through
+-- app.user_id. EXECUTE is revoked from PUBLIC and granted to organizer_collab only (grants below).
+
+-- users.id of the token's sub, or NULL for an unknown user (collab never creates users: the API does).
+create function collab_resolve_user(p_sub text) returns uuid
+language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if p_sub is null or p_sub = '' then
+    raise exception 'sub is required' using errcode = '22023';
+  end if;
+  return (select id from users where keycloak_sub = p_sub);
+end $$;
+
+-- The user's role in the document's space, or NULL: no such document, not a member, the document is in
+-- the trash, or its area chain (up to the space) is in the trash.
+create function collab_check_access(p_user uuid, p_doc uuid) returns space_role
+language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if p_user is null or p_doc is null then return null; end if;
+  return (select m.role
+            from documents d
+            join space_members m on m.space_id = d.space_id and m.user_id = p_user
+           where d.id = p_doc and d.deleted_at is null and area_is_live(d.area_id));
+end $$;
+
+-- The stored Yjs state (NULL: never stored, an empty document). P0002 for a missing or trashed document.
+create function collab_load_document(p_doc uuid) returns bytea
+language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_doc documents;
+begin
+  select * into v_doc from documents where id = p_doc and deleted_at is null;
+  if v_doc.id is null then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  return v_doc.ydoc;
+end $$;
+
+-- Autosave: writes ydoc, content, plain_text (search text; the generated `search` column and its GIN
+-- index follow), has_unversioned_changes = true and content_updated_at only (no
+-- revision, no new version: the triggers treat it as a content-only edit), then notifies
+-- {"type":"document.content","id","spaceId","contentUpdatedAt"} on organizer_changes. P0002 for a
+-- missing or trashed document. Returns content_updated_at.
+create function collab_store_document(p_doc uuid, p_ydoc bytea, p_content jsonb, p_plain_text text)
+returns timestamptz
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid;
+  v_at timestamptz;
+begin
+  -- a store is never a checkpoint, whatever the session set
+  perform set_config('app.checkpoint', '', true);
+  if p_ydoc is null or p_content is null or jsonb_typeof(p_content) <> 'array' or p_plain_text is null then
+    raise exception 'ydoc, a content array and plain_text are required' using errcode = '22023';
+  end if;
+  update documents
+     set ydoc = p_ydoc, content = p_content, plain_text = p_plain_text, has_unversioned_changes = true,
+         content_updated_at = clock_timestamp()
+   where id = p_doc and deleted_at is null
+  returning space_id, content_updated_at into v_space, v_at;
+  if v_space is null then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  perform public.organizer_send_notify('organizer_changes', json_build_object(
+    'type',             'document.content',
+    'id',               p_doc,
+    'spaceId',          v_space,
+    'contentUpdatedAt', to_char(v_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text);
+  return v_at;
+end $$;
+
+-- Checkpoint: if the document has content stored since the last checkpoint (has_unversioned_changes),
+-- creates a revision with the current content (source checkpoint when p_created_by is NULL, manual
+-- otherwise; op restore and restored_from when p_restored_from_version is given), increments version
+-- and clears the flag; returns the new version. Without unversioned changes nothing is written and the
+-- current version is returned (no empty revisions), except for a restore (p_restored_from_version
+-- given), which raises 55000. P0002 for a missing or trashed document or an unknown
+-- p_restored_from_version; 22023 unless p_created_by (if given) and every contributor is a member of
+-- the document's space.
+create function collab_create_checkpoint(p_doc uuid, p_created_by uuid, p_contributor_ids uuid[],
+                                         p_restored_from_version int default null)
+returns int
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_doc documents;
+  v_contributors uuid[];
+begin
+  select * into v_doc from documents where id = p_doc and deleted_at is null for update;
+  if v_doc.id is null then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  if p_restored_from_version is not null and not exists (
+       select 1 from revisions where entity_type = 'document' and entity_id = p_doc
+                                 and version = p_restored_from_version) then
+    raise exception 'revision not found' using errcode = 'P0002';
+  end if;
+  if p_created_by is not null and not exists (
+       select 1 from space_members where space_id = v_doc.space_id and user_id = p_created_by) then
+    raise exception 'created_by is not a member of the document''s space' using errcode = '22023';
+  end if;
+  if exists (select 1 from unnest(p_contributor_ids) c
+              where c is null or not exists (select 1 from space_members
+                                             where space_id = v_doc.space_id and user_id = c)) then
+    raise exception 'every contributor must be a member of the document''s space' using errcode = '22023';
+  end if;
+  if not v_doc.has_unversioned_changes then
+    if p_restored_from_version is not null then
+      -- a restore must write its revision: its content was stored just before
+      raise exception 'nothing to checkpoint for a restore' using errcode = '55000';
+    end if;
+    return v_doc.version;
+  end if;
+  v_contributors := coalesce((select array_agg(distinct c order by c)
+                                from unnest(p_contributor_ids) c where c is not null), '{}');
+
+  perform set_config('app.checkpoint', 'on', true);
+  perform set_config('app.author_ids', array_to_string(v_contributors, ','), true);
+  perform set_config('app.revision_created_by', coalesce(p_created_by::text, ''), true);
+  perform set_config('app.revision_source',
+                     case when p_created_by is null then 'checkpoint' else 'manual' end, true);
+  perform set_config('app.restored_from', coalesce(p_restored_from_version::text, ''), true);
+  perform set_config('app.revision_op',
+                     case when p_restored_from_version is null then '' else 'restore' end, true);
+  update documents set updated_at = updated_at where id = p_doc;
+  perform set_config('app.checkpoint', '', true);
+  perform set_config('app.author_ids', '', true);
+  perform set_config('app.revision_created_by', '', true);
+  perform set_config('app.revision_source', '', true);
+  perform set_config('app.restored_from', '', true);
+  perform set_config('app.revision_op', '', true);
+  return (select version from documents where id = p_doc);
+end $$;
+
+-- Content restore: the content of document p_doc as of version p_version (document_content_at: the
+-- latest revision content at or before that version; a metadata-only version gives the content valid
+-- then). P0002 if the document is missing or trashed, p_version is below 1 or above the current
+-- version, or no revision at or before p_version has content (the content was never checkpointed).
+create function collab_load_content_at(p_doc uuid, p_version int) returns jsonb
+language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_current int;
+begin
+  select d.version into v_current from documents d where d.id = p_doc and d.deleted_at is null;
+  if v_current is null then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  if p_version is null or p_version < 1 or p_version > v_current then
+    raise exception 'version not found' using errcode = 'P0002';
+  end if;
+  if not exists (select 1 from revisions r
+                  where r.entity_type = 'document' and r.entity_id = p_doc
+                    and r.version <= p_version and r.content is not null) then
+    raise exception 'no content at or before this version' using errcode = 'P0002';
+  end if;
+  return document_content_at(p_doc, p_version);
 end $$;
 
 -- ---------------------------------------------------------------- trash
@@ -1098,9 +1302,10 @@ grant select, insert, delete on areas, documents, tasks, events to organizer_app
 grant update (id, space_id, parent_id, is_personal, title, description, color, icon, labels, links,
               position, archived_at, version, created_at, updated_at, deleted_at)
   on areas to organizer_app;
+-- content, ydoc, plain_text and has_unversioned_changes are written only by the co-editing server
+-- (collab_store_document, collab_create_checkpoint; ADR-018).
 grant update (id, space_id, area_id, parent_document_id, title, labels, links, position, is_pinned,
-              content, ydoc, plain_text, has_unversioned_changes, version, created_at, updated_at,
-              deleted_at)
+              version, created_at, updated_at, deleted_at)
   on documents to organizer_app;
 grant update (id, space_id, area_id, parent_task_id, title, description, status, priority, assignee_id,
               due_at, completed_at, labels, links, position, version, created_at, updated_at, deleted_at)
@@ -1109,7 +1314,6 @@ grant update (id, space_id, area_id, title, description, start_at, end_at, all_d
               recurrence, reminders, attendee_ids, labels, links, position, version, created_at,
               updated_at, deleted_at)
   on events to organizer_app;
-grant execute on function organizer_send_notify(text, text) to organizer_app;
 grant select, insert, update, delete on space_members, space_invites to organizer_app;
 grant select on revisions to organizer_app;
 
@@ -1121,4 +1325,22 @@ grant update (display_name, avatar_url, settings) on users to organizer_app;
 grant select, insert, update, delete on users to organizer_auth;
 grant select on areas, space_members to organizer_auth;
 
-revoke execute on function purge_trash(interval) from public;
+-- No function is executable by PUBLIC (also those created later in this schema): organizer_collab must
+-- not reach the security definer functions that trust app.user_id (create_invite, accept_invite, ...),
+-- which it could otherwise call after setting app.user_id itself. The API roles get every function back
+-- explicitly (RLS policies, CHECKs and triggers call them with the invoker's rights), except maintenance
+-- and the co-editing functions.
+revoke execute on all functions in schema public from public;
+alter default privileges in schema public revoke execute on functions from public;
+grant execute on all functions in schema public to organizer_app, organizer_auth;
+revoke execute on function purge_trash(interval), collab_resolve_user(text), collab_check_access(uuid, uuid),
+  collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text),
+  collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int)
+  from organizer_app, organizer_auth;
+
+-- organizer_collab: schema usage and the collab_* functions only (no table privileges).
+grant usage on schema public to organizer_collab;
+grant execute on function collab_resolve_user(text), collab_check_access(uuid, uuid),
+  collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text),
+  collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int)
+  to organizer_collab;

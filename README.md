@@ -24,7 +24,7 @@ The repository holds the database design and a pnpm monorepo skeleton; the apps 
 
 ```text
 apps/api         Fastify REST API + SSE (skeleton)
-apps/collab      Hocuspocus server (skeleton)
+apps/collab      Hocuspocus co-editing server
 apps/web         React + Vite web client (skeleton)
 apps/mobile      Expo app (placeholder, not initialised)
 packages/shared  Zod schemas, types, API client (skeleton)

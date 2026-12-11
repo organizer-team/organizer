@@ -37,6 +37,24 @@ export const ChangeMessage = z.object({
 });
 export type ChangeMessage = z.infer<typeof ChangeMessage>;
 
+/**
+ * The text of a document was stored by the co-editing server (`apps/collab`, ADR-018); sent to every
+ * member of the space, viewers included. Client contract: mark the document stale and refetch it at
+ * most every ~5 s, and only while it is visible.
+ */
+export const DocumentContentMessage = z.object({
+  type: z.literal('document.content'),
+  id: z.uuid(),
+  spaceId: z.uuid(),
+  /** `documents.content_updated_at` (ISO 8601, UTC). */
+  contentUpdatedAt: z.iso.datetime(),
+});
+export type DocumentContentMessage = z.infer<typeof DocumentContentMessage>;
+
+/** A notification on the database channel `organizer_changes`: a change or a document content store. */
+export const LiveNotification = z.union([ChangeMessage, DocumentContentMessage]);
+export type LiveNotification = z.infer<typeof LiveNotification>;
+
 /** One Server-Sent Events message of `GET /api/stream` (the JSON of a `data:` line). */
 export const StreamMessage = z.union([
   /** First message of every stream: refetch the visible screens. */
@@ -48,5 +66,6 @@ export const StreamMessage = z.union([
   /** The access token expired; the stream ends. Reconnect with a fresh token. */
   z.object({ type: z.literal('token_expired') }),
   ChangeMessage,
+  DocumentContentMessage,
 ]);
 export type StreamMessage = z.infer<typeof StreamMessage>;

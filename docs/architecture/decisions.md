@@ -136,6 +136,10 @@ Decision: Hocuspocus 4 in its own app, `apps/collab`, sharing `packages/db` with
 - Restore: the API restores a document revision with `restore_revision` and sends `NOTIFY doc_restored`;
   Hocuspocus reloads the state and pushes it to open editors.
 
+Note (2026-12-11): built as decided in ADR-018 (`docs/database/decisions.md`): a dedicated role
+`organizer_collab` with `collab_*` functions replaces `has_role` and `create_document_checkpoint`, and content
+restore is a stateless message to Hocuspocus (the API restores document metadata only).
+
 Consequences:
 
 - One more process to deploy and watch.
