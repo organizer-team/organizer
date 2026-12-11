@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { TrashedSpacesResponse } from './api.js';
+import {
+  AreaRevision,
+  RestoreRevisionBody,
+  RevisionDetail,
+  RevisionParams,
+  RevisionsPage,
+  RevisionSummary,
+  RevisionVersion,
+  TaskRevision,
+} from './content.js';
+
+const id = '3f1e7d0c-2b8a-4c1e-9f3a-1d2c3b4a5e6f';
+const ts = '2027-01-10T00:00:00.000Z';
+const summary = {
+  version: 2,
+  authorIds: [id],
+  changedFields: ['title'],
+  createdAt: ts,
+  kind: 'edit',
+};
+const base = {
+  id,
+  spaceId: id,
+  version: 2,
+  createdAt: ts,
+  updatedAt: ts,
+  createdBy: id,
+  updatedBy: null,
+};
+const task = {
+  ...base,
+  areaId: id,
+  title: 'T',
+  description: [],
+  status: 'done',
+  done: true,
+  completedAt: ts,
+  dueAt: null,
+  priority: 1,
+  position: 'a0',
+};
+
+describe('history schemas', () => {
+  it('RevisionVersion: positive integers only', () => {
+    expect(RevisionVersion.parse('1')).toBe(1);
+    expect(RevisionVersion.parse('2147483647')).toBe(2147483647);
+    for (const v of ['0', '-1', 'abc', '1.5', '', '01', '+1', '2147483648', '1e3']) {
+      expect([v, RevisionVersion.safeParse(v).success]).toEqual([v, false]);
+    }
+    expect(RevisionParams.parse({ id, version: '3' })).toEqual({ id, version: 3 });
+    expect(RevisionParams.safeParse({ id: 'x', version: '3' }).success).toBe(false);
+  });
+
+  it('RevisionSummary and RevisionsPage', () => {
+    expect(RevisionSummary.parse(summary)).toEqual(summary);
+    for (const kind of ['edit', 'restore', 'checkpoint']) {
+      expect(RevisionSummary.safeParse({ ...summary, kind }).success).toBe(true);
+    }
+    expect(RevisionSummary.safeParse({ ...summary, kind: 'create' }).success).toBe(false);
+    expect(RevisionSummary.safeParse({ ...summary, version: 0 }).success).toBe(false);
+    expect(RevisionSummary.safeParse({ ...summary, authorIds: ['x'] }).success).toBe(false);
+    expect(RevisionsPage.parse({ items: [summary], nextCursor: null }).items).toHaveLength(1);
+    expect(RevisionsPage.safeParse({ items: [summary] }).success).toBe(false);
+  });
+
+  it('RevisionDetail keeps the whole snapshot of its kind', () => {
+    expect(TaskRevision.parse({ ...summary, snapshot: task })).toEqual({
+      ...summary,
+      snapshot: task,
+    });
+    expect(RevisionDetail.parse({ ...summary, snapshot: task }).snapshot).toEqual(task);
+    const area = { ...base, parentId: id, title: 'A', position: 'a0' };
+    expect(AreaRevision.parse({ ...summary, snapshot: area }).snapshot).toEqual(area);
+    expect(RevisionDetail.parse({ ...summary, snapshot: area }).snapshot).toEqual(area);
+    expect(AreaRevision.safeParse({ ...summary, snapshot: task }).success).toBe(false);
+    expect(RevisionDetail.safeParse(summary).success).toBe(false);
+  });
+
+  it('RestoreRevisionBody: baseVersion required, nothing else', () => {
+    expect(RestoreRevisionBody.parse({ baseVersion: 3 })).toEqual({ baseVersion: 3 });
+    expect(RestoreRevisionBody.safeParse({}).success).toBe(false);
+    expect(RestoreRevisionBody.safeParse({ baseVersion: 0 }).success).toBe(false);
+    expect(RestoreRevisionBody.safeParse({ baseVersion: 1, title: 'x' }).success).toBe(false);
+  });
+
+  it('TrashedSpacesResponse', () => {
+    const s = { id, name: 'Team', deletedAt: ts, deletedBy: id };
+    expect(TrashedSpacesResponse.parse({ spaces: [s] })).toEqual({ spaces: [s] });
+    expect(TrashedSpacesResponse.safeParse({ spaces: [{ ...s, deletedAt: null }] }).success).toBe(
+      false,
+    );
+  });
+});

@@ -248,3 +248,65 @@ export const UpdateEventBody = z.strictObject({
   position: Position.optional(),
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
+
+// ---------------------------------------------------------------- history (H1–H4)
+
+/**
+ * What a revision was:
+ * - `restore`: an older version was restored (`restored_from` is set);
+ * - `checkpoint`: a document content checkpoint (source `checkpoint` or `manual`, "Save version");
+ * - `edit`: anything else, including create, move to the trash and restore from the trash.
+ */
+export const RevisionKind = z.enum(['edit', 'restore', 'checkpoint']);
+export type RevisionKind = z.infer<typeof RevisionKind>;
+
+/**
+ * Path `:version` of a revision route: a positive integer (as a decimal string without sign,
+ * leading zeros or fraction), at most 2^31 - 1.
+ */
+export const RevisionVersion = z
+  .string()
+  .regex(/^[1-9][0-9]{0,9}$/)
+  .transform(Number)
+  .pipe(z.number().int().min(1).max(2147483647));
+
+/** Path of a revision route. */
+export const RevisionParams = z.object({ id: z.uuid(), version: RevisionVersion });
+export type RevisionParams = z.infer<typeof RevisionParams>;
+
+/**
+ * One revision of an object, newest first in lists. `changedFields` uses API field names; besides
+ * the object's fields it may hold `deletedAt` (moved to or out of the trash) and, for documents,
+ * `content` (a content checkpoint). Changes to fields the API does not expose are not listed.
+ */
+export const RevisionSummary = z.object({
+  version: z.number().int().min(1),
+  authorIds: z.array(z.uuid()),
+  changedFields: z.array(z.string()),
+  createdAt: Timestamp,
+  kind: RevisionKind,
+});
+export type RevisionSummary = z.infer<typeof RevisionSummary>;
+
+export const RevisionsPage = page(RevisionSummary);
+export type RevisionsPage = z.infer<typeof RevisionsPage>;
+
+/** A revision with the object as it was at that version (same shape as the object's API). */
+export const revisionDetail = <T extends z.ZodType>(snapshot: T) =>
+  RevisionSummary.extend({ snapshot });
+export const AreaRevision = revisionDetail(Area);
+export const DocumentRevision = revisionDetail(DocumentMeta);
+export const TaskRevision = revisionDetail(Task);
+export const EventRevision = revisionDetail(CalendarEvent);
+/** Any revision detail; the most specific snapshot shapes are tried first. */
+export const RevisionDetail = z.union([
+  TaskRevision,
+  EventRevision,
+  AreaRevision,
+  DocumentRevision,
+]);
+export type RevisionDetail = z.infer<typeof RevisionDetail>;
+
+/** `POST /api/<kind>/:id/revisions/:version/restore` body: the version the client saw. */
+export const RestoreRevisionBody = z.strictObject({ baseVersion: BaseVersion });
+export type RestoreRevisionBody = z.infer<typeof RestoreRevisionBody>;

@@ -102,3 +102,16 @@ export const InviteToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 /** `POST /api/invites/accept` body; the answer is the joined space's `SpaceSummary`. */
 export const AcceptInviteBody = z.object({ token: InviteToken });
 export type AcceptInviteBody = z.infer<typeof AcceptInviteBody>;
+
+/** A space in the trash that I own. */
+export const TrashedSpace = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  deletedAt: z.iso.datetime({ offset: true }),
+  deletedBy: z.uuid().nullable(),
+});
+export type TrashedSpace = z.infer<typeof TrashedSpace>;
+
+/** `GET /api/spaces/trash`: trashed spaces I own, newest `deletedAt` first. */
+export const TrashedSpacesResponse = z.object({ spaces: z.array(TrashedSpace) });
+export type TrashedSpacesResponse = z.infer<typeof TrashedSpacesResponse>;

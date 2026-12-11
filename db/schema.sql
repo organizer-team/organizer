@@ -838,57 +838,81 @@ begin
   return v_version;
 end $$;
 
--- Restore: the snapshot of version p_version becomes a NEW version (op = restore); history is never erased.
--- For documents the sync server must reload ydoc and broadcast it to clients.
+-- Restore (H2, M1): the restorable fields of version p_version's snapshot become a NEW version
+-- (op = restore, restored_from = p_version); history is never rewritten. Editor or owner only (42501
+-- otherwise; a space is never restored here: P0002, like an unknown version). The trash state
+-- (deleted_at) is never touched (trash and untrash are separate, E1), and this is not a checkpoint.
+-- Restored fields:
+--   areas:     title, description, color, icon, labels, links, position, archived_at, parent_id;
+--   documents: title, area_id, position only (never content, ydoc or plain_text: the text is
+--              co-edited and versioned through create_document_checkpoint);
+--   tasks:     title, description, status, priority, assignee_id (kept only while the assignee is still
+--              a member, else null), due_at, completed_at, labels, links, position, area_id;
+--   events:    title, description, start_at, end_at, all_day, timezone, location, recurrence,
+--              reminders, attendee_ids, labels, links, position, area_id.
+-- The usual rules apply through the triggers and constraints (cycle, cross_space, position CHECK); that
+-- the target parent is live (parent_trashed) is checked by the API before calling, as for a move. If the
+-- snapshot equals the current state no version is created and the current version is returned.
 create function restore_revision(p_type entity_type, p_entity uuid, p_version int) returns int
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_rev revisions;
   v_new int;
+  n int;
 begin
   select * into v_rev from revisions
    where entity_type = p_type and entity_id = p_entity and version = p_version;
-  if v_rev.id is null then
+  if v_rev.id is null or (p_type = 'area' and v_rev.snapshot ->> 'parent_id' is null) then
     raise exception 'revision not found' using errcode = 'P0002';
+  end if;
+  if not has_role(v_rev.space_id, 'editor') then
+    raise exception 'only owner or editor can restore a version' using errcode = '42501';
   end if;
 
   perform set_config('app.revision_op', 'restore', true);
   perform set_config('app.restored_from', p_version::text, true);
-  perform set_config('app.checkpoint', 'on', true);
 
   if p_type = 'area' then
     update areas a set title = r.title, description = r.description, color = r.color, icon = r.icon,
            labels = r.labels, links = r.links, position = r.position,
-           archived_at = r.archived_at, deleted_at = r.deleted_at
+           archived_at = r.archived_at, parent_id = r.parent_id
       from jsonb_populate_record(null::areas, v_rev.snapshot) r
-     where a.id = p_entity;
+     where a.id = p_entity and a.parent_id is not null;
   elsif p_type = 'document' then
-    update documents d set title = r.title, labels = r.labels, links = r.links, position = r.position,
-           is_pinned = r.is_pinned, content = r.content, plain_text = r.plain_text,
-           ydoc = v_rev.ydoc_snapshot, deleted_at = r.deleted_at
+    update documents d set title = r.title, area_id = r.area_id, position = r.position
       from jsonb_populate_record(null::documents, v_rev.snapshot) r
      where d.id = p_entity;
   elsif p_type = 'task' then
     update tasks t set title = r.title, description = r.description, status = r.status,
-           priority = r.priority, assignee_id = r.assignee_id, due_at = r.due_at,
-           completed_at = r.completed_at, labels = r.labels, links = r.links,
-           position = r.position, deleted_at = r.deleted_at
+           priority = r.priority,
+           assignee_id = case when exists (select 1 from space_members m
+                                            where m.space_id = t.space_id and m.user_id = r.assignee_id)
+                              then r.assignee_id end,
+           due_at = r.due_at, completed_at = r.completed_at, labels = r.labels, links = r.links,
+           position = r.position, area_id = r.area_id
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
      where t.id = p_entity;
   else
     update events e set title = r.title, description = r.description, start_at = r.start_at,
            end_at = r.end_at, all_day = r.all_day, timezone = r.timezone, location = r.location,
            recurrence = r.recurrence, reminders = r.reminders, attendee_ids = r.attendee_ids,
-           labels = r.labels, links = r.links, position = r.position, deleted_at = r.deleted_at
+           labels = r.labels, links = r.links, position = r.position, area_id = r.area_id
       from jsonb_populate_record(null::events, v_rev.snapshot) r
      where e.id = p_entity;
   end if;
+  get diagnostics n = row_count;
 
   perform set_config('app.revision_op', '', true);
   perform set_config('app.restored_from', '', true);
-  perform set_config('app.checkpoint', '', true);
 
-  select max(version) into v_new from revisions where entity_type = p_type and entity_id = p_entity;
+  if n = 0 then
+    raise exception 'object not found' using errcode = 'P0002';
+  end if;
+
+  execute format('select version from %I where id = $1',
+                 case p_type when 'area' then 'areas' when 'document' then 'documents'
+                             when 'task' then 'tasks' else 'events' end)
+    into v_new using p_entity;
   return v_new;
 end $$;
 
@@ -1027,7 +1051,25 @@ create policy revisions_select on revisions for select to organizer_app
 
 grant usage on schema public to organizer_app, organizer_auth;
 
-grant select, insert, update, delete on areas, documents, tasks, events to organizer_app;
+-- L2 (UPDATE only): on update, created_by, updated_by and deleted_by are set only by triggers
+-- (bump_version, trash_set_deleted_by) and cleared only by the FK actions on account deletion (run as the
+-- table owner), so the app role may update every other column but never these three. INSERT keeps its
+-- table-wide grant: an insert may still supply created_by (e.g. a new space).
+grant select, insert, delete on areas, documents, tasks, events to organizer_app;
+grant update (id, space_id, parent_id, is_personal, title, description, color, icon, labels, links,
+              position, archived_at, version, created_at, updated_at, deleted_at)
+  on areas to organizer_app;
+grant update (id, space_id, area_id, parent_document_id, title, labels, links, position, is_pinned,
+              content, ydoc, plain_text, has_unversioned_changes, version, created_at, updated_at,
+              deleted_at)
+  on documents to organizer_app;
+grant update (id, space_id, area_id, parent_task_id, title, description, status, priority, assignee_id,
+              due_at, completed_at, labels, links, position, version, created_at, updated_at, deleted_at)
+  on tasks to organizer_app;
+grant update (id, space_id, area_id, title, description, start_at, end_at, all_day, timezone, location,
+              recurrence, reminders, attendee_ids, labels, links, position, version, created_at,
+              updated_at, deleted_at)
+  on events to organizer_app;
 grant execute on function organizer_send_notify(text, text) to organizer_app;
 grant select, insert, update, delete on space_members, space_invites to organizer_app;
 grant select on revisions to organizer_app;

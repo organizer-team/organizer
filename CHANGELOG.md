@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-12-11 · Revision history API, trashed spaces list, column grants
+
+Not committed yet.
+
+**Changes**
+
+- New routes (`apps/api/src/routes/content.ts`, logic in `apps/api/src/content/history.ts`), all through `withUserTx`, for `areas|documents|tasks|events`:
+  - `GET /api/<kind>/:id/revisions`: any member, newest first, paginated (E4, cursor = version): `{ version, authorIds, changedFields, createdAt, kind }`. `kind` is `restore` (`restored_from` set), `checkpoint` (source checkpoint or manual) or `edit`.
+  - `GET /api/<kind>/:id/revisions/:version`: the same plus `snapshot`, shaped like the entity's API object (never content or ydoc).
+  - `POST /api/<kind>/:id/revisions/:version/restore` `{ baseVersion }`: editor or owner. It creates a new version and returns the object. 404 for an unknown version (checked first); 409 `conflict` (PATCH shape) if changed since `baseVersion`; 422 if `baseVersion` is too high. The current rules apply (409 `parent_trashed`, 422 `cross_space` / `cycle`, 400 `invalid_position`). A no-op restore returns 200 without a new version. A trashed object is 404 on all three routes.
+- `GET /api/spaces/trash` (L1): trashed spaces where I am owner, `{ spaces: [{ id, name, deletedAt, deletedBy }] }`, newest first.
+- `db/schema.sql` (in place), differences from the old schema:
+  - `restore_revision` no longer restores `deleted_at` and no longer sets `app.checkpoint` (so it no longer adds `content` to `changed_fields`). It raises 42501 below editor (before, a viewer's restore did nothing), refuses a space, and now restores the parent (`parent_id` / `area_id`). For documents it restores only title, area and position, never content, ydoc or plain_text (H3). A departed assignee is restored as null.
+  - L2: `organizer_app` has column-level UPDATE on the four content tables, without `created_by`, `updated_by` and `deleted_by`; only triggers and FK actions write them. A direct update is now 42501 instead of being ignored. INSERT may still supply `created_by` (unchanged).
+- Shared schemas: `RevisionSummary`, `RevisionsPage`, `RevisionDetail` (per kind), `RestoreRevisionBody`, `RevisionParams`, `TrashedSpacesResponse`. `packages/db/src/types.ts` unchanged by codegen.
+- Docs:
+  - `docs/database/decisions.md`: `purge_deleted` → `purge_trash`; new ADR-016 (revisions kept forever in v1, removed only with their object by `purge_trash`; policy later); a dated note under ADR-003 for H3.
+  - CLAUDE.md: routes and a History (H1–H4) bullet.
+  - `docs/database/README.md`: 220 checks, restore and grants.
+- Tests:
+  - `db/tests.sql` 195 → 220 checks: restore keeps history, leaves `deleted_at` and document content alone, viewer gets 42501; purge removes revisions, also of children; L2 grants.
+  - Unit: `packages/shared/src/history.test.ts`, `apps/api/src/content/history.test.ts`.
+  - Integration: `apps/api/src/history.db.test.ts`.
+
+**Verified**
+
+Against a scratch postgres:16 container:
+- `pnpm db:test`: exit 0, ALL TESTS PASSED, 220 `ok:` lines.
+- `pnpm db:codegen`: exit 0, no drift.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm test` without `DB_TEST_ADMIN_URL`: exit 0; shared 30 passed, auth 10 passed, api 96 passed / 40 skipped.
+- `pnpm test` with it: exit 0; shared 30, auth 10, api 136 passed (13 files).
+- `pnpm build:api`: exit 0.
+
+Strict review: approved; its minor findings are fixed, except those listed under Open.
+
+**Open**
+
+- Revision retention policy (H4): later.
+- Document content (ydoc) restore: in the co-editing step, only when no other clients are connected.
+- A metadata change (PATCH or restore) clears `has_unversioned_changes` without a checkpoint, so pending content is versioned only inside that revision's snapshot (behaviour that predates this task).
+- INSERT may still set `created_by` to another user (`bump_version` keeps it); forcing `app_user_id()` is a separate task.
+
 ## 2026-12-11 · REST API for areas, documents, tasks and events
 
 Not committed yet.

@@ -13,6 +13,7 @@ import {
   SpaceNameBody,
   SpaceParams,
   SpaceSummary,
+  TrashedSpacesResponse,
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type Transaction } from 'kysely';
@@ -140,6 +141,36 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
       if (res.numUpdatedRows === 0n) throw forbidden();
     });
     return reply.code(204).send();
+  });
+
+  // L1: trashed spaces I own, newest first. Trashed spaces stay visible under RLS (areas_select),
+  // so a plain query suffices; static, so `/api/spaces/:id` never captures it.
+  app.get('/api/spaces/trash', async (request) => {
+    const me = currentUser(request);
+    const rows = await withUserTx(db, me.id, (trx) =>
+      trx
+        .selectFrom('areas')
+        .innerJoin('space_members', (j) =>
+          j
+            .onRef('space_members.space_id', '=', 'areas.id')
+            .on('space_members.user_id', '=', me.id)
+            .on('space_members.role', '=', 'owner'),
+        )
+        .select([
+          'areas.id as id',
+          'areas.title as name',
+          'areas.deleted_at as deletedAt',
+          'areas.deleted_by as deletedBy',
+        ])
+        .where('areas.parent_id', 'is', null)
+        .where('areas.deleted_at', 'is not', null)
+        .orderBy('areas.deleted_at', 'desc')
+        .orderBy('areas.id', 'desc')
+        .execute(),
+    );
+    return TrashedSpacesResponse.parse({
+      spaces: rows.map((r) => ({ ...r, deletedAt: iso(r.deletedAt!) })),
+    });
   });
 
   // The one space route that reaches a trashed space: 404 if not visible or not in the trash,

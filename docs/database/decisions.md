@@ -96,12 +96,15 @@ Decision:
 - Rollback: `restore_revision(type, id, version)` never rewrites history. The old snapshot becomes a new
   version with `op = restore` and `restored_from` set. Editors and owners can roll back, and a rollback can
   be rolled back the same way. For documents the sync server must reload `ydoc` and push it to open clients.
+  *Update 2026-12-11 (history API, H3):* a rollback of a document restores only its metadata (title, area,
+  position) and never touches `ydoc`, `content` or `plain_text`; restoring document content belongs to the
+  co-editing step and is allowed only when no other clients are connected.
 - Deleting sets `deleted_at` and writes `op = delete`; clearing `deleted_at` writes `op = restore`.
 
 Consequences:
 
 - Rollback never deletes history.
-- `purge_deleted(age)` removes records trashed longer than the age (30 days, guess) together with their
+- `purge_trash(age)` removes records trashed longer than the age (30 days, guess) together with their
   versions. Deleting an account removes every space they solely own, including the log.
   So history is lost for purged and deleted records.
 - Size: a 50 KB document with 200 versions is roughly 10-20 MB with Yjs snapshots (an estimate, not a
@@ -179,6 +182,30 @@ Consequences:
 - The REST/WebSocket API and the code that sets `app.user_id` are not done yet.
 
 Rejected alternatives: none named in the design (real-time co-editing for these entities is not chosen).
+
+## ADR-016: Revisions are kept forever in v1
+
+- Status: Accepted
+- Date: 2026-12-11
+
+Context: the history API (list, read and restore revisions of areas, documents, tasks and events) makes
+`revisions` user-visible. `revisions` grows with every change; ADR-003 already notes its size risk.
+
+Decision:
+
+- In v1 revisions are never deleted automatically: there is no retention period and no thinning of old
+  versions.
+- Revisions are removed only together with their object: when `purge_trash` deletes a record trashed longer
+  than its interval (and everything under a purged area or space), and when an account deletion removes the
+  spaces the user solely owns.
+- The retention policy (age or count limits, thinning, partitioning) is decided later, with measurements.
+
+Consequences:
+
+- Every version of a live object can be listed and restored.
+- Storage grows without bound until a retention policy exists (see ADR-003, size).
+
+Rejected alternatives: a fixed retention period now (no data yet to choose one).
 
 ## Open items (guesses to confirm)
 

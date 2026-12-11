@@ -244,7 +244,7 @@ end $$;
 -- ---------------------------------------------------------------- soft delete and restore
 
 do $$
-declare t uuid := test.id('task'); n int;
+declare t uuid := test.id('task'); n int; h text;
 begin
   update tasks set deleted_at = now() where id = t;
   perform test.check((select op from revisions where entity_id = t order by version desc limit 1) = 'delete',
@@ -252,23 +252,50 @@ begin
   update tasks set deleted_at = null where id = t;
   perform test.check((select op from revisions where entity_id = t order by version desc limit 1) = 'restore',
                      'clearing deleted_at writes op = restore');
+  h := (select md5(string_agg(r::text, ',' order by version)) from revisions r where entity_id = t);
   n := restore_revision('task', t, 1);
   perform test.check(n = 6, 'restoring version 1 creates version 6');
-  perform test.check((select title from tasks where id = t) = 'Write schema' and (select status from tasks where id = t) = 'todo',
+  perform test.check((select title from tasks where id = t) = 'Write schema' and (select status from tasks where id = t) = 'todo'
+                     and (select completed_at is null from tasks where id = t),
                      'restored task has the state of version 1');
   perform test.check((select restored_from from revisions where entity_id = t and version = 6) = 1
-                     and (select op from revisions where entity_id = t and version = 6) = 'restore',
-                     'restore revision records restored_from');
+                     and (select op from revisions where entity_id = t and version = 6) = 'restore'
+                     and (select source from revisions where entity_id = t and version = 6) = 'user',
+                     'restore revision records op = restore and restored_from');
   perform test.check((select count(*) from revisions where entity_id = t) = 6, 'history keeps every version');
+  perform test.check((select md5(string_agg(r::text, ',' order by version)) from revisions r
+                       where entity_id = t and version <= 5) = h,
+                     'restore leaves the older revisions unchanged');
+  -- version 4 is the trashed state: restoring it brings back its fields, not the trash
+  n := restore_revision('task', t, 4);
+  perform test.check(n = 7 and (select deleted_at is null and title = 'Write the schema' and status = 'done'
+                                  from tasks where id = t),
+                     'restore never changes deleted_at (trash is separate)');
+  perform test.check(not exists (select 1 from revisions where entity_id = t and version = 7 and 'deleted_at' = any (changed_fields)),
+                     'a restore revision does not list deleted_at');
+  n := restore_revision('task', t, 7);
+  perform test.check(n = 7 and (select count(*) from revisions where entity_id = t) = 7,
+                     'restoring a version equal to the current state creates no version');
+  perform test.fails(format('select restore_revision(''task'', %L, 99)', t), 'restoring an unknown version fails', 'P0002');
+  perform test.fails(format('select restore_revision(''area'', %L, 1)', test.id('space_a')),
+                     'a space cannot be restored through restore_revision', 'P0002');
 end $$;
 
 do $$
-declare d uuid := test.id('doc'); n int;
+declare d uuid := test.id('doc'); n int; v int := (select version from documents where id = test.id('doc'));
 begin
+  update documents set labels = '{x}', is_pinned = true where id = d;
   n := restore_revision('document', d, 2);
+  perform test.check(n = v + 2 and (select title from documents where id = d) = 'Notes',
+                     'document restore brings back the title of the version');
   perform test.check((select plain_text from documents where id = d) = 'hello world'
-                     and (select ydoc from documents where id = d) = '\x010203'::bytea,
-                     'document restore brings back content and Yjs state');
+                     and (select ydoc from documents where id = d) = '\x010203'::bytea
+                     and (select content from documents where id = d) = '[{"type":"paragraph","text":"hello world"}]'::jsonb,
+                     'document restore leaves content, plain_text and ydoc untouched');
+  perform test.check((select labels = '{x}' and is_pinned from documents where id = d),
+                     'document restore touches only title, area and position');
+  perform test.check((select changed_fields from revisions where entity_id = d and version = n) = array['title'],
+                     'document restore is not a checkpoint: changed_fields has no content');
 end $$;
 
 -- ---------------------------------------------------------------- isolation between users
@@ -828,12 +855,35 @@ begin
                      and area_is_live(q), 'restoring the area brings its children back');
 end $$;
 
--- a client cannot forge deleted_by
+-- restore_revision brings the parent back, under the same rules as a move
 do $$
+declare sp uuid := test.id('space_team'); p uuid := test.id('area_p'); q uuid := test.id('area_q'); n int;
 begin
-  update tasks set deleted_by = test.id('a') where id = test.id('task_q');
-  perform test.check((select deleted_by from tasks where id = test.id('task_q')) is null,
-                     'deleted_by cannot be set directly on a live row');
+  update areas set parent_id = sp where id = q;
+  n := restore_revision('area', q, 1);
+  perform test.check((select parent_id from areas where id = q) = p
+                     and (select op from revisions where entity_id = q and version = n) = 'restore',
+                     'restoring an area version brings back its parent');
+  update areas set parent_id = sp where id = q;
+  update areas set parent_id = q where id = p;
+  perform test.fails_c(format('select restore_revision(''area'', %L, 1)', q),
+                       'restoring an area under its own descendant is a cycle', '23514', 'cycle');
+  update areas set parent_id = sp where id = p;
+  update areas set parent_id = p where id = q;
+  perform test.check((select parent_id from areas where id = q) = p and (select parent_id from areas where id = p) = sp,
+                     'tree back to space > P > Q');
+end $$;
+
+-- L2: a client cannot write created_by, updated_by or deleted_by (column-level UPDATE grants)
+do $$
+declare tbl text; col text;
+begin
+  foreach tbl in array array['areas', 'documents', 'tasks', 'events'] loop
+    foreach col in array array['created_by', 'updated_by', 'deleted_by'] loop
+      perform test.fails(format('update %I set %I = %L where space_id = %L', tbl, col, test.id('a'), test.id('space_team')),
+                         format('organizer_app cannot update %s.%s', tbl, col), '42501', 'permission denied');
+    end loop;
+  end loop;
 end $$;
 
 -- RLS on the four entities: an editor writes, a viewer only reads
@@ -859,6 +909,9 @@ begin
   update events set title = 'Carol event 2' where title = 'Carol event';
   get diagnostics n4 = row_count;
   perform test.check(n1 = 1 and n2 = 1 and n3 = 1 and n4 = 1, 'editor can update areas, documents, tasks and events');
+  perform test.check((select updated_by from areas where title = 'Carol area 2') = test.id('c')
+                     and (select updated_by from tasks where id = test.id('task_q')) = test.id('c'),
+                     'the trigger still sets updated_by without a column grant');
   perform test.zero_rows(format('update areas set deleted_at = now() where id = %L', test.id('space_team')),
                          'editor cannot trash the space');
 end $$;
@@ -879,6 +932,8 @@ begin
   perform test.zero_rows(format('update tasks set deleted_at = now() where id = %L', test.id('task_q')), 'viewer cannot trash tasks');
   perform test.zero_rows(format('update events set title = ''v'' where id = %L', test.id('event_q')), 'viewer cannot update events');
   perform test.fails(format('select * from list_trash(%L)', sp), 'viewer cannot list the trash', '42501', 'only owner or editor');
+  perform test.fails(format('select restore_revision(''task'', %L, 1)', test.id('task_q')),
+                     'viewer cannot restore a version', '42501', 'only owner or editor');
 end $$;
 
 -- the owner trashes and restores the whole space
@@ -932,7 +987,8 @@ begin
   perform test.check(not exists (select 1 from areas where id in (test.id('area_p'), test.id('area_q')))
                      and not exists (select 1 from tasks where id in (test.id('task_p'), test.id('task_q')))
                      and not exists (select 1 from documents where id = test.id('doc_q'))
-                     and not exists (select 1 from revisions where entity_id in (test.id('area_p'), test.id('task_q'))),
+                     and not exists (select 1 from revisions where entity_id in (test.id('area_p'), test.id('area_q'),
+                                     test.id('task_q'), test.id('task_p'), test.id('doc_q'), test.id('event_q'))),
                      'purge_trash removes an old trashed area with its sub-areas, content and versions');
   perform test.check(exists (select 1 from areas where id = test.id('space_team')), 'purge_trash keeps the live space');
   perform test.check(not exists (select 1 from tasks where id = t) and not exists (select 1 from revisions where entity_id = t),

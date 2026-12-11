@@ -1,6 +1,7 @@
 import type { DB } from '@organizer/db';
 import {
   Area,
+  AreaRevision,
   AreasPage,
   CalendarEvent,
   CreateAreaBody,
@@ -8,14 +9,20 @@ import {
   CreateEventBody,
   CreateTaskBody,
   DocumentMeta,
+  DocumentRevision,
   DocumentsPage,
   DocumentsQuery,
   EntityParams,
+  EventRevision,
   EventsPage,
   EventsQuery,
   ListQuery,
+  RestoreRevisionBody,
+  RevisionParams,
+  RevisionsPage,
   SpaceParams,
   Task,
+  TaskRevision,
   TasksPage,
   TasksQuery,
   TrashPage,
@@ -28,6 +35,7 @@ import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { decodeCursor, toPage } from '../content/cursor.js';
+import { getRevision, listRevisions, restoreVersion, toSummary } from '../content/history.js';
 import { isValidPosition } from '../content/position.js';
 import {
   appendPosition,
@@ -132,6 +140,7 @@ export function checkPosition(position: string | undefined): void {
 const PosCursor = z.tuple([z.string(), z.uuid()]);
 const AreaCursor = z.tuple([z.uuid(), z.string(), z.uuid()]);
 const TimeCursor = z.tuple([z.iso.datetime({ offset: true }), z.uuid()]);
+const VersionCursor = z.tuple([z.number().int().min(1).max(2147483647)]);
 
 const cond = (enabled: boolean, fragment: () => RawBuilder<unknown>) =>
   enabled ? sql`and ${fragment()}` : sql``;
@@ -155,13 +164,14 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     withUserTx(db, userId, fn);
 
   // Common item routes for all four kinds: GET by id, DELETE (to the trash), restore.
+  // History (H1–H3): list and read revisions (any member), restore one (editor, owner).
   const routes = [
-    ['area', 'areas', toArea],
-    ['document', 'documents', toDocument],
-    ['task', 'tasks', toTask],
-    ['event', 'events', toEvent],
+    ['area', 'areas', toArea, AreaRevision],
+    ['document', 'documents', toDocument, DocumentRevision],
+    ['task', 'tasks', toTask, TaskRevision],
+    ['event', 'events', toEvent, EventRevision],
   ] as const;
-  for (const [kind, path, toApi] of routes) {
+  for (const [kind, path, toApi, Detail] of routes) {
     const map = toApi as (row: RowOf[Kind]) => unknown;
     app.get(`/api/${path}/:id`, async (request) => {
       const me = currentUser(request);
@@ -178,6 +188,46 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
       return map(await tx(me.id, (trx) => restoreRow(trx, kind, id)));
+    });
+    app.get(`/api/${path}/:id/revisions`, async (request) => {
+      const me = currentUser(request);
+      const { id } = parse(EntityParams, request.params);
+      const q = parse(ListQuery, request.query);
+      const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, VersionCursor);
+      const rows = await tx(me.id, async (trx) => {
+        await getLive(trx, kind, id);
+        return listRevisions(trx, kind, id, after?.[0], q.limit + 1);
+      });
+      return RevisionsPage.parse(
+        toPage(
+          rows,
+          q.limit,
+          (r) => toSummary(kind, r),
+          (r) => [r.version],
+        ),
+      );
+    });
+    app.get(`/api/${path}/:id/revisions/:version`, async (request) => {
+      const me = currentUser(request);
+      const { id, version } = parse(RevisionParams, request.params);
+      const rev = await tx(me.id, async (trx) => {
+        await getLive(trx, kind, id);
+        return getRevision(trx, kind, id, version);
+      });
+      // The snapshot has the table's columns (timestamps as JSON strings): the object's mapper
+      // gives it the object's API shape, without content, ydoc, plain_text or search.
+      return Detail.parse({
+        ...toSummary(kind, rev),
+        snapshot: map(rev.snapshot as unknown as RowOf[Kind]),
+      });
+    });
+    app.post(`/api/${path}/:id/revisions/:version/restore`, async (request) => {
+      const me = currentUser(request);
+      const { id, version } = parse(RevisionParams, request.params);
+      const { baseVersion } = parse(RestoreRevisionBody, request.body);
+      return map(
+        await tx(me.id, (trx) => restoreVersion(trx, kind, id, version, baseVersion, map)),
+      );
     });
   }
 

@@ -49,7 +49,7 @@ export function parse<S extends z.ZodType>(schema: S, value: unknown): z.infer<S
 }
 
 /** The column holding an object's parent: the parent area for areas, the area otherwise. */
-const parentColumn = (kind: Kind) => (kind === 'area' ? 'parent_id' : 'area_id');
+export const parentColumn = (kind: Kind) => (kind === 'area' ? 'parent_id' : 'area_id');
 
 /** SQL: the row `t` is live (itself and its area chain not in the trash). */
 export function liveExpr(kind: Kind): RawBuilder<boolean> {
@@ -90,7 +90,7 @@ export async function getLive<K extends Kind>(
  * A live row locked `for update`: 404 if not visible or trashed; 403 if visible but the update
  * policy hides it from `select … for update` (e.g. a viewer).
  */
-async function lockLive<K extends Kind>(
+export async function lockLive<K extends Kind>(
   trx: Transaction<DB>,
   kind: K,
   id: string,
