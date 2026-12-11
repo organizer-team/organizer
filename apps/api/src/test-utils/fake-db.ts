@@ -27,6 +27,7 @@ class FakeDriver extends DummyDriver {
     private readonly mode: FakeDbMode,
     private readonly onQuery: OnQuery,
     private readonly respond: Respond,
+    private readonly commitError?: unknown,
   ) {
     super();
   }
@@ -54,6 +55,7 @@ class FakeDriver extends DummyDriver {
 
   override async commitTransaction(): Promise<void> {
     this.onQuery({ sql: 'commit', parameters: [] });
+    if (this.commitError !== undefined) throw this.commitError;
   }
 
   override async rollbackTransaction(): Promise<void> {
@@ -65,17 +67,24 @@ class FakeDriver extends DummyDriver {
  * A Kysely<DB> without a database. Queries return `respond`'s rows, by default none (`ok`), reject
  * (`failing`) or never settle (`hanging`); `onQuery` is called with the compiled
  * SQL and parameters of every query that reaches the connection, and with
- * `begin`, `commit` or `rollback` for transaction steps. `destroy` can be spied on.
+ * `begin`, `commit` or `rollback` for transaction steps. `commitError`, if set, is thrown
+ * by COMMIT (like a deferred constraint). `destroy` can be spied on.
  */
 export function fakeDb({
   mode = 'ok',
   onQuery = () => {},
   respond = () => [],
-}: { mode?: FakeDbMode; onQuery?: OnQuery; respond?: Respond } = {}): Kysely<DB> {
+  commitError,
+}: {
+  mode?: FakeDbMode;
+  onQuery?: OnQuery;
+  respond?: Respond;
+  commitError?: unknown;
+} = {}): Kysely<DB> {
   return new Kysely<DB>({
     dialect: {
       createAdapter: () => new PostgresAdapter(),
-      createDriver: () => new FakeDriver(mode, onQuery, respond),
+      createDriver: () => new FakeDriver(mode, onQuery, respond, commitError),
       createIntrospector: (db) => new PostgresIntrospector(db),
       createQueryCompiler: () => new PostgresQueryCompiler(),
     },

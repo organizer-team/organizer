@@ -127,7 +127,7 @@ export interface SpaceInvites {
   accepted_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
-  email: string | null;
+  email: string;
   expires_at: Timestamp;
   id: Generated<string>;
   role: SpaceRole;

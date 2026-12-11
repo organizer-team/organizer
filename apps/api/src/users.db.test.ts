@@ -50,7 +50,11 @@ async function admin<T>(url: string, run: (client: pg.Client) => Promise<T>): Pr
 }
 
 describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real database)', () => {
-  const config = loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: 'postgres://x:y@localhost/z' });
+  const config = loadConfig({
+    OIDC_ISSUER: ISS,
+    DATABASE_URL: 'postgres://x:y@localhost/z',
+    WEB_BASE_URL: 'https://web.example.test',
+  });
   let privateKey: CryptoKey;
   let jwk: JWK;
   let app: FastifyInstance;

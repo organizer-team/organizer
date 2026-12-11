@@ -100,9 +100,9 @@ create index space_members_user_idx on space_members (user_id);
 create table space_invites (
   id          uuid primary key default gen_random_uuid(),
   space_id    uuid not null references areas (id) on delete cascade,
-  email       citext,                       -- null = link invite
+  email       citext not null,              -- only this (verified) email can accept
   role        space_role not null check (role <> 'owner'),
-  token_hash  bytea not null unique,        -- sha256 of the token; the token itself is not stored
+  token_hash  bytea not null unique check (octet_length(token_hash) = 32),  -- sha256 of the token, computed by the API
   expires_at  timestamptz not null,
   accepted_at timestamptz,
   created_by  uuid references users (id) on delete set null,
@@ -517,7 +517,7 @@ begin
     if old.is_personal
        and current_user <> (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
                            where oid = 'public.areas'::regclass) then
-      raise exception 'personal space cannot be deleted' using errcode = '23514';
+      raise exception 'personal space cannot be deleted' using errcode = '23514', constraint = 'personal_space';
     end if;
     return old;
   end if;
@@ -525,7 +525,7 @@ begin
     raise exception 'is_personal is immutable' using errcode = '23514';
   end if;
   if old.is_personal and (new.deleted_at is not null or new.archived_at is not null) then
-    raise exception 'personal space cannot be archived or deleted' using errcode = '23514';
+    raise exception 'personal space cannot be archived or deleted' using errcode = '23514', constraint = 'personal_space';
   end if;
   if new.parent_id is distinct from old.parent_id then
     -- move inside a space: the parent must be in the same space (checked by the FK)
@@ -576,9 +576,14 @@ create trigger t4_cycles before update on documents
 create function check_space_has_owner() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
+  -- Serialize owner checks per space: two transactions removing or demoting each other's owner rows
+  -- would otherwise each still see the other owner and both commit. The lock is taken in this
+  -- statement, so the count below (a new snapshot) sees what the other transaction committed.
+  perform 1 from areas where id = old.space_id for no key update;
   if exists (select 1 from areas where id = old.space_id)
      and not exists (select 1 from space_members where space_id = old.space_id and role = 'owner') then
-    raise exception 'space must keep at least one owner' using errcode = '23514';
+    raise exception 'last_owner' using errcode = '23514', constraint = 'last_owner',
+      detail = 'space must keep at least one owner';
   end if;
   return null;
 end $$;
@@ -597,19 +602,19 @@ begin
     if v_space.is_personal then
       if tg_op = 'DELETE' then
         if old.user_id = v_space.created_by then
-          raise exception 'personal space owner cannot be removed' using errcode = '23514';
+          raise exception 'personal space owner cannot be removed' using errcode = '23514', constraint = 'personal_space';
         end if;
         return old;
       end if;
       if (new.space_id, new.user_id, new.role) is distinct from (old.space_id, old.user_id, old.role) then
-        raise exception 'personal space membership cannot be changed' using errcode = '23514';
+        raise exception 'personal space membership cannot be changed' using errcode = '23514', constraint = 'personal_space';
       end if;
     end if;
     if tg_op = 'DELETE' then return old; end if;
   end if;
   select * into v_space from areas where id = new.space_id;
   if v_space.is_personal and (new.user_id is distinct from v_space.created_by or new.role <> 'owner') then
-    raise exception 'personal space cannot have other members' using errcode = '23514';
+    raise exception 'personal space cannot have other members' using errcode = '23514', constraint = 'personal_space';
   end if;
   return new;
 end $$;
@@ -621,7 +626,7 @@ create function invite_protect_personal() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   if exists (select 1 from areas where id = new.space_id and is_personal) then
-    raise exception 'personal space cannot have invites' using errcode = '23514';
+    raise exception 'personal space cannot have invites' using errcode = '23514', constraint = 'personal_space';
   end if;
   return new;
 end $$;
@@ -656,22 +661,59 @@ create trigger t9_personal after insert on users
 
 -- ================================================================ application functions
 
--- Invite by token: the token is plain text for the invitee, only its sha256 is stored.
-create function create_invite(p_space uuid, p_role space_role, p_email citext, p_ttl interval)
-returns text
+-- Invite by link. The API generates the token (32 random bytes, base64url) and passes only its sha256
+-- (of the token's UTF-8 bytes); the token never reaches the database. Expiry is fixed at 7 days, single use.
+-- Errors carry a constraint name the API maps without parsing text (see CLAUDE.md, Auth).
+create function create_invite(p_space uuid, p_role space_role, p_email citext, p_token_hash bytea)
+returns table (id uuid, expires_at timestamptz)
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
-declare
-  v_token text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
 begin
   if not has_role(p_space, 'owner') then
     raise exception 'only owner can invite' using errcode = '42501';
   end if;
-  insert into space_invites (space_id, email, role, token_hash, expires_at, created_by)
-  values (p_space, p_email, p_role, sha256(convert_to(v_token, 'UTF8')), now() + p_ttl, app_user_id());
-  return v_token;
+  if p_token_hash is null or octet_length(p_token_hash) <> 32 then
+    raise exception 'token hash must be 32 bytes (sha256)' using errcode = '22023';
+  end if;
+  return query
+    with ins as (
+      insert into space_invites as i (space_id, email, role, token_hash, expires_at, created_by)
+      values (p_space, p_email, p_role, p_token_hash, now() + interval '7 days', app_user_id())
+      returning i.id, i.expires_at)
+    select ins.id, ins.expires_at from ins;
 end $$;
 
-create function accept_invite(p_token text) returns uuid
+-- Pending invites of a space (no token hash). Raises 42501 for anyone but an owner, so a member
+-- without the right gets an error instead of an empty list.
+create function list_invites(p_space uuid)
+returns table (id uuid, email citext, role space_role, expires_at timestamptz, created_at timestamptz)
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if not has_role(p_space, 'owner') then
+    raise exception 'only owner can list invites' using errcode = '42501';
+  end if;
+  return query
+    select i.id, i.email, i.role, i.expires_at, i.created_at from space_invites i
+     where i.space_id = p_space and i.accepted_at is null and i.expires_at > now()
+     order by i.created_at, i.id;
+end $$;
+
+-- Revoke = delete the invite row. Raises 42501 for anyone but an owner; returns false if no such
+-- invite in the space.
+create function revoke_invite(p_space uuid, p_invite uuid) returns boolean
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare n int;
+begin
+  if not has_role(p_space, 'owner') then
+    raise exception 'only owner can revoke invites' using errcode = '42501';
+  end if;
+  delete from space_invites where id = p_invite and space_id = p_space;
+  get diagnostics n = row_count;
+  return n > 0;
+end $$;
+
+-- Unknown, used, revoked or another email's invite: invite_invalid (the email check comes before the
+-- expiry check, so a wrong user learns nothing). Already a member: already_member, the invite stays unused.
+create function accept_invite(p_token_hash bytea) returns uuid
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_inv space_invites;
@@ -682,22 +724,25 @@ begin
     raise exception 'no current user' using errcode = '42501';
   end if;
   if not v_me.email_verified then
-    raise exception 'email_not_verified' using errcode = '42501',
+    raise exception 'email_not_verified' using errcode = '42501', constraint = 'email_not_verified',
       hint = 'verify your email in Keycloak before accepting an invite';
   end if;
-  select * into v_inv from space_invites
-   where token_hash = sha256(convert_to(p_token, 'UTF8'))
-     and accepted_at is null and expires_at > now()
-   for update;
-  if v_inv.id is null then
-    raise exception 'invite is invalid or expired' using errcode = '22023';
+  select * into v_inv from space_invites where token_hash = p_token_hash for update;
+  if v_inv.id is null or v_inv.accepted_at is not null or v_inv.email <> v_me.email then
+    raise exception 'invite_invalid' using errcode = '22023', constraint = 'invite_invalid';
   end if;
-  if v_inv.email is not null and v_inv.email <> v_me.email then
-    raise exception 'invite is for another email' using errcode = '42501';
+  if v_inv.expires_at <= now() then
+    raise exception 'invite_expired' using errcode = '22023', constraint = 'invite_expired';
   end if;
-  insert into space_members (space_id, user_id, role, invited_by)
-  values (v_inv.space_id, v_me.id, v_inv.role, v_inv.created_by)
-  on conflict (space_id, user_id) do nothing;
+  if exists (select 1 from space_members where space_id = v_inv.space_id and user_id = v_me.id) then
+    raise exception 'already_member' using errcode = '23505', constraint = 'already_member';
+  end if;
+  begin
+    insert into space_members (space_id, user_id, role, invited_by)
+    values (v_inv.space_id, v_me.id, v_inv.role, v_inv.created_by);
+  exception when unique_violation then  -- a concurrent accept of another invite to the same space
+    raise exception 'already_member' using errcode = '23505', constraint = 'already_member';
+  end;
   update space_invites set accepted_at = now() where id = v_inv.id;
   return v_inv.space_id;
 end $$;
@@ -829,8 +874,10 @@ create policy areas_insert on areas for insert to organizer_app
   with check (not is_personal  -- personal spaces are created only by the sign-up trigger
               and ((parent_id is null and created_by = app_user_id())
                    or (parent_id is not null and has_role(space_id, 'editor'))));
+-- Renaming or otherwise changing a space (top-level area) needs owner; nested areas need editor.
 create policy areas_update on areas for update to organizer_app
-  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
+  using (has_role(space_id, case when parent_id is null then 'owner' else 'editor' end::space_role))
+  with check (has_role(space_id, case when parent_id is null then 'owner' else 'editor' end::space_role));
 create policy areas_delete on areas for delete to organizer_app
   using (has_role(space_id, 'owner'));
 

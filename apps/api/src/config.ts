@@ -9,6 +9,12 @@ const schema = z.object({
     .refine((v) => !v.endsWith('/'), {
       error: "must not end with '/' (use the token's exact iss, e.g. https://host/realms/name)",
     }),
+  WEB_BASE_URL: z
+    .url({
+      protocol: /^https?$/,
+      error: (issue) => (issue.input === undefined ? 'is required' : 'must be an http(s) URL'),
+    })
+    .refine((v) => !v.endsWith('/'), { error: "must not end with '/'" }),
   DATABASE_URL: z.url({
     protocol: /^postgres(ql)?$/,
     error: (issue) =>
@@ -25,6 +31,8 @@ export interface Config {
   oidcIssuer: string;
   /** PostgreSQL connection URL; the API connects as organizer_app (ADR-009). */
   databaseUrl: string;
+  /** Base URL of the web client; invite links are `${webBaseUrl}/invite/<token>`. */
+  webBaseUrl: string;
   oidcAudience: string;
   oidcClientId: string;
   jwtClockToleranceSec: number;
@@ -47,6 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     oidcIssuer: c.OIDC_ISSUER,
     databaseUrl: c.DATABASE_URL,
+    webBaseUrl: c.WEB_BASE_URL,
     oidcAudience: c.OIDC_AUDIENCE,
     oidcClientId: c.OIDC_CLIENT_ID,
     jwtClockToleranceSec: c.JWT_CLOCK_TOLERANCE_SEC,

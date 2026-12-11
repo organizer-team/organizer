@@ -8,8 +8,10 @@ import type { DB } from '@organizer/db';
 import { sql, type Kysely } from 'kysely';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { Config } from './config.js';
+import { ApiError, mapDbError } from './errors.js';
 import authPlugin, { type CurrentUser } from './plugins/auth.js';
 import { registerMeRoutes } from './routes/me.js';
+import { registerSpaceRoutes } from './routes/spaces.js';
 import { resolveUser } from './users.js';
 
 export interface BuildAppOptions {
@@ -34,9 +36,16 @@ export async function buildApp({
   resolveUser: resolve = (authUser) => resolveUser(db, authUser),
 }: BuildAppOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger });
+  // ApiError and mapped database errors: their status and `{"error": code}`.
   // 5xx: log the error, answer a fixed body (no database or internal message leaks).
-  // 4xx (validation, payload errors, ...) keep Fastify's default reply.
+  // Other 4xx (payload errors, ...) keep Fastify's default reply.
   app.setErrorHandler((err, request, reply) => {
+    const dbError = err instanceof ApiError ? null : mapDbError(err);
+    // A mapped database error is logged: e.g. a missing GRANT would otherwise be a silent 403.
+    if (dbError)
+      request.log.warn({ err }, `database error mapped to ${dbError.status} ${dbError.code}`);
+    const apiError = err instanceof ApiError ? err : dbError;
+    if (apiError) return reply.code(apiError.status).send({ error: apiError.code });
     const status =
       typeof (err as { statusCode?: unknown }).statusCode === 'number'
         ? (err as { statusCode: number }).statusCode
@@ -82,6 +91,7 @@ export async function buildApp({
     }
   });
   registerMeRoutes(app, db);
+  registerSpaceRoutes(app, db, config);
 
   return app;
 }

@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { withUserTx } from './db/with-user-tx.js';
+import { ApiError, mapDbError } from './errors.js';
+import { fakeDb } from './test-utils/fake-db.js';
+
+const pgError = (code: string, constraint?: string) =>
+  Object.assign(new Error('db'), { code, ...(constraint ? { constraint } : {}) });
+
+const mapped = (err: unknown) => {
+  const e = mapDbError(err);
+  return e && { status: e.status, code: e.code };
+};
+
+describe('mapDbError', () => {
+  it.each([
+    ['42501', undefined, 403, 'forbidden'],
+    ['42501', 'email_not_verified', 422, 'email_not_verified'],
+    ['23514', 'last_owner', 422, 'last_owner'],
+    ['23514', 'personal_space', 422, 'personal_space'],
+    ['22023', 'invite_invalid', 410, 'invite_invalid'],
+    ['22023', 'invite_expired', 410, 'invite_expired'],
+    ['23505', 'already_member', 409, 'already_member'],
+    ['23505', 'space_members_pkey', 409, 'conflict'],
+  ])('%s / %s -> %i %s', (code, constraint, status, apiCode) => {
+    expect(mapped(pgError(code, constraint))).toEqual({ status, code: apiCode });
+  });
+
+  it('returns null (500 internal) for unknown pg errors and non-pg errors', () => {
+    expect(mapDbError(pgError('23514', 'areas_title_check'))).toBeNull();
+    expect(mapDbError(pgError('22023'))).toBeNull();
+    expect(mapDbError(pgError('57014'))).toBeNull();
+    expect(mapDbError(new Error('boom'))).toBeNull();
+    expect(mapDbError(null)).toBeNull();
+    expect(mapDbError('x')).toBeNull();
+  });
+
+  it('maps a deferred last_owner error raised at COMMIT inside withUserTx', async () => {
+    const db = fakeDb({ commitError: pgError('23514', 'last_owner') });
+    const err = await withUserTx(
+      db,
+      '0b7e7f3e-8c1a-4a57-9d6e-2f0c6a1b2c3d',
+      async () => 'ok',
+    ).catch((e: unknown) => e);
+    const api = mapDbError(err);
+    expect(api).toBeInstanceOf(ApiError);
+    expect(api).toMatchObject({ status: 422, code: 'last_owner' });
+    await db.destroy();
+  });
+});

@@ -67,7 +67,21 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
   (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any 5xx answers `{"error":"internal"}` (details only in the log).
 - Routes: `GET /api/me` → `{ id, name, email, emailVerified, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
-- Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `OIDC_AUDIENCE` (default `organizer`),
+- Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
+  SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204;
+  `GET …/:id/members` → `{ members: [{ userId, name, email, role }] }`; `PATCH …/members/:userId` `{ role }` → 200 Member;
+  `DELETE …/members/:userId` → 204; `POST …/invites` `{ email, role: editor|viewer }` → 201 `{ id, email, role, expiresAt, url }`
+  (`url` = `${WEB_BASE_URL}/invite/<token>`, shown once; only the sha256 is stored, 7 days, single use);
+  `GET …/invites` → pending `{ invites: [{ id, email, role, expiresAt, createdAt }] }`;
+  `DELETE …/invites/:inviteId` → 204 (revoke); `POST /api/invites/accept` `{ token }` → 200 SpaceSummary.
+- Roles (enforced by the database only): owner renames/deletes the space, changes roles, removes members,
+  manages invites; editor edits content only (not the space name); viewer reads. Any member may leave; a space
+  keeps ≥ 1 owner. A personal space can be renamed, not deleted or shared. Not visible under RLS → 404; visible
+  but not allowed → 403.
+- Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
+  (body/params), 403 `forbidden`, 404 `not_found`, 409 `already_member` / `conflict`, 410 `invite_invalid` /
+  `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified`.
+- Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
 - Keycloak: client `organizer` needs an Audience mapper adding `organizer` to the access token's `aud`; without it
@@ -79,7 +93,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 
 ## Run the API locally
 
-- Env: `OIDC_ISSUER` and `DATABASE_URL` (`postgres://` or `postgresql://`; the API connects as `organizer_app`,
+- Env: `OIDC_ISSUER`, `WEB_BASE_URL` and `DATABASE_URL` (`postgres://` or `postgresql://`; the API connects as `organizer_app`,
   ADR-009) are required; the others have defaults (see Auth). `dev` and `start` read the root `.env` if it
   exists (Node `--env-file-if-exists`; variables already set win), else only the process environment.
 - Commands (plain `pnpm` elsewhere; on this host `npx -y pnpm@12.28.0`): `dev:api` (tsx watch), `build:api`
