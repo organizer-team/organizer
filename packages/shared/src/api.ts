@@ -27,3 +27,78 @@ export type SpaceSummary = z.infer<typeof SpaceSummary>;
 /** `GET /api/spaces`: personal space first, then by name. */
 export const SpacesResponse = z.object({ spaces: z.array(SpaceSummary) });
 export type SpacesResponse = z.infer<typeof SpacesResponse>;
+
+/** A space name: trimmed, 1–200 characters. */
+const SpaceName = z.string().trim().min(1).max(200);
+
+/** `POST /api/spaces` and `PATCH /api/spaces/:id` body. */
+export const SpaceNameBody = z.object({ name: SpaceName });
+export type SpaceNameBody = z.infer<typeof SpaceNameBody>;
+
+/** Path `:id` of a space route. */
+export const SpaceParams = z.object({ id: z.uuid() });
+export type SpaceParams = z.infer<typeof SpaceParams>;
+
+/** Path of a member route. */
+export const MemberParams = z.object({ id: z.uuid(), userId: z.uuid() });
+export type MemberParams = z.infer<typeof MemberParams>;
+
+/** Path of an invite route. */
+export const InviteParams = z.object({ id: z.uuid(), inviteId: z.uuid() });
+export type InviteParams = z.infer<typeof InviteParams>;
+
+/** One member of a space. */
+export const Member = z.object({
+  userId: z.uuid(),
+  name: z.string(),
+  email: z.string(),
+  role: SpaceRole,
+});
+export type Member = z.infer<typeof Member>;
+
+/** `GET /api/spaces/:id/members`: owners first, then by name. */
+export const MembersResponse = z.object({ members: z.array(Member) });
+export type MembersResponse = z.infer<typeof MembersResponse>;
+
+/** `PATCH /api/spaces/:id/members/:userId` body. */
+export const MemberRoleBody = z.object({ role: SpaceRole });
+export type MemberRoleBody = z.infer<typeof MemberRoleBody>;
+
+/** Role an invite can grant: owner only through a role change by an owner. */
+export const InviteRole = z.enum(['editor', 'viewer']);
+export type InviteRole = z.infer<typeof InviteRole>;
+
+/** `POST /api/spaces/:id/invites` body. */
+export const CreateInviteBody = z.object({ email: z.email(), role: InviteRole });
+export type CreateInviteBody = z.infer<typeof CreateInviteBody>;
+
+/** `POST /api/spaces/:id/invites` (201): the link is returned once and never stored. */
+export const CreateInviteResponse = z.object({
+  id: z.uuid(),
+  email: z.string(),
+  role: InviteRole,
+  expiresAt: z.iso.datetime({ offset: true }),
+  url: z.url(),
+});
+export type CreateInviteResponse = z.infer<typeof CreateInviteResponse>;
+
+/** One pending invite; strict, so a token or hash can never slip into the list. */
+export const Invite = z.strictObject({
+  id: z.uuid(),
+  email: z.string(),
+  role: InviteRole,
+  expiresAt: z.iso.datetime({ offset: true }),
+  createdAt: z.iso.datetime({ offset: true }),
+});
+export type Invite = z.infer<typeof Invite>;
+
+/** `GET /api/spaces/:id/invites`: pending invites only. */
+export const InvitesResponse = z.object({ invites: z.array(Invite) });
+export type InvitesResponse = z.infer<typeof InvitesResponse>;
+
+/** An invite token: 32 random bytes, base64url without padding (43 characters). */
+export const InviteToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+/** `POST /api/invites/accept` body; the answer is the joined space's `SpaceSummary`. */
+export const AcceptInviteBody = z.object({ token: InviteToken });
+export type AcceptInviteBody = z.infer<typeof AcceptInviteBody>;

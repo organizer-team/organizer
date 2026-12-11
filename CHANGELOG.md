@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-12-11 · REST API for spaces, members and invites
+
+Not committed yet.
+
+**Changes**
+
+- New routes (`apps/api/src/routes/spaces.ts`), all through `withUserTx`; permissions decided by the database:
+  - `POST /api/spaces` (201), `PATCH /api/spaces/:id` (rename, owner; personal allowed), `DELETE /api/spaces/:id` (204, owner; personal → 422).
+  - `GET /api/spaces/:id/members`, `PATCH /api/spaces/:id/members/:userId` (role, owner), `DELETE /api/spaces/:id/members/:userId` (owner, or self).
+  - `POST /api/spaces/:id/invites` (201, returns `url` = `WEB_BASE_URL/invite/<token>` once), `GET /api/spaces/:id/invites` (pending, no token or hash), `DELETE /api/spaces/:id/invites/:inviteId`, `POST /api/invites/accept`.
+- Errors (`apps/api/src/errors.ts`), keyed on SQLSTATE plus constraint name: 400 `invalid_request`, 403 `forbidden`, 404 `not_found` (non-members never learn a space exists), 409 `already_member` / `conflict`, 410 `invite_expired` / `invite_invalid`, 422 `personal_space` / `last_owner` / `email_not_verified`; 5xx unchanged. Mapped database errors are logged at warn.
+- `db/schema.sql` (in place), differences from the old schema:
+  - `space_invites.email` is NOT NULL (no anonymous link invites); `token_hash` must be 32 bytes.
+  - `create_invite(space, role, email, token_hash bytea)` returns `(id, expires_at)`, expiry fixed at 7 days; was `(…, ttl) returns text` with a token built from two UUIDs in SQL. The API now makes the token (32 random bytes, base64url) and sends only its sha256.
+  - `accept_invite(token_hash bytea)`: wrong email is `invite_invalid` (was a distinct 42501), expired is `invite_expired`, already a member is 23505 `already_member` and the invite stays unused (was silently `on conflict do nothing` and consumed).
+  - `check_space_has_owner` raises `last_owner` and locks the space row first, so two owners leaving at once can no longer leave zero owners.
+  - Personal-space raises carry constraint `personal_space`.
+  - `areas_update`: renaming a space (top-level area) needs owner; editors could before. Nested areas stay editor.
+  - New `list_invites(space)` and `revoke_invite(space, invite)` (security invoker, 42501 for non-owners); revoke deletes the row.
+- `packages/shared/src/api.ts`: Zod request and response schemas for every route. `WEB_BASE_URL` (required) in `config.ts` and `.env.example`.
+- `packages/db/src/types.ts` regenerated (`email` not null). CLAUDE.md (routes, roles, error codes, env) and `docs/database/README.md` updated.
+- Tests: `db/tests.sql` 114 → 156 checks (D2, D3, D4); unit tests for schemas and the error mapper; `apps/api/src/spaces.db.test.ts` (integration, including the concurrent last-owner race).
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`, all exit 0: `lint` (2 s), `typecheck` (5 s), `format:check` (2 s), `build:api` (1 s); `test` (4 s): shared 19 passed, auth 10 passed, api 66 passed and 23 skipped of 89.
+- Against a scratch `postgres:16` container (`DB_TEST_ADMIN_URL`, psql through a `docker exec` wrapper), all exit 0: `test` (4 s): api 89 passed of 89; `db:test` (1 s): ALL TESTS PASSED, 156 checks; `db:codegen` (2 s): no drift.
+- The race test fails when the lock line is removed (checked by hand, then restored).
+- Strict review: round 1 rejected (concurrent last-owner race), round 2 approved.
+
+**Open**
+
+- Trashed spaces (`deleted_at`) are hidden from `GET /api/spaces` but still answer on the `:id` routes; settle when a trash route exists.
+- A token hash of the wrong length raises 22023 without a constraint name (→ 500); the API always sends 32 bytes.
+- Malformed JSON keeps Fastify's default 400 body, not `invalid_request`.
+- Check counts in `docs/database/README.md` ("92 checks") were already stale and are not updated.
+
 ## 2026-12-11 · Personal space is single-user; invites need a verified email
 
 Not committed yet.

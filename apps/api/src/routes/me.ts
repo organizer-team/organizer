@@ -5,7 +5,7 @@ import { sql, type Kysely } from 'kysely';
 import { withUserTx } from '../db/with-user-tx.js';
 import type { CurrentUser } from '../plugins/auth.js';
 
-function currentUser(request: FastifyRequest): CurrentUser {
+export function currentUser(request: FastifyRequest): CurrentUser {
   // The auth hook guarantees a user on non-public routes.
   if (!request.user) throw new Error('auth hook did not set request.user');
   return request.user;

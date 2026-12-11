@@ -1,0 +1,47 @@
+/** An error the API answers with `status` and body `{"error": code}`. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string) {
+    super(code);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export const invalidRequest = () => new ApiError(400, 'invalid_request');
+export const notFound = () => new ApiError(404, 'not_found');
+export const forbidden = () => new ApiError(403, 'forbidden');
+
+/**
+ * Maps a PostgreSQL error to an `ApiError` by its SQLSTATE and constraint name (set by the
+ * schema's RAISE ... CONSTRAINT), never by message text. Returns null for anything else
+ * (answered as 500 internal). Deferred checks (last_owner) fail at COMMIT, inside
+ * `withUserTx`, and reach this mapper the same way.
+ */
+export function mapDbError(err: unknown): ApiError | null {
+  if (typeof err !== 'object' || err === null) return null;
+  const { code, constraint } = err as { code?: unknown; constraint?: unknown };
+  if (typeof code !== 'string') return null;
+  switch (code) {
+    case '42501':
+      return constraint === 'email_not_verified'
+        ? new ApiError(422, 'email_not_verified')
+        : forbidden();
+    case '23514':
+      if (constraint === 'last_owner') return new ApiError(422, 'last_owner');
+      if (constraint === 'personal_space') return new ApiError(422, 'personal_space');
+      return null;
+    case '22023':
+      if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');
+      if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
+      return null;
+    case '23505':
+      return constraint === 'already_member'
+        ? new ApiError(409, 'already_member')
+        : new ApiError(409, 'conflict');
+    default:
+      return null;
+  }
+}

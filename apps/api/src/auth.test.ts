@@ -22,7 +22,8 @@ import { fakeDb } from './test-utils/fake-db.js';
 // except a loopback JWKS server in the key-rotation test.
 const ISS = 'https://auth.example.test/realms/test';
 const DB_URL = 'postgres://organizer_app:x@localhost:5432/organizer';
-const config = loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: DB_URL });
+const WEB = 'https://web.example.test';
+const config = loadConfig({ WEB_BASE_URL: WEB, OIDC_ISSUER: ISS, DATABASE_URL: DB_URL });
 
 interface Key {
   kid: string;
@@ -452,12 +453,19 @@ describe('key set fetch failure', () => {
 
 describe('loadConfig', () => {
   it('fails when OIDC_ISSUER is missing, naming the variable', () => {
-    expect(() => loadConfig({ DATABASE_URL: DB_URL })).toThrow(/OIDC_ISSUER: is required/);
+    expect(() => loadConfig({ WEB_BASE_URL: WEB, DATABASE_URL: DB_URL })).toThrow(
+      /OIDC_ISSUER: is required/,
+    );
   });
 
   it('fails on an invalid value and lists it', () => {
     expect(() =>
-      loadConfig({ DATABASE_URL: DB_URL, OIDC_ISSUER: 'not a url', JWT_CLOCK_TOLERANCE_SEC: '-1' }),
+      loadConfig({
+        WEB_BASE_URL: WEB,
+        DATABASE_URL: DB_URL,
+        OIDC_ISSUER: 'not a url',
+        JWT_CLOCK_TOLERANCE_SEC: '-1',
+      }),
     ).toThrow(
       /OIDC_ISSUER[\s\S]*JWT_CLOCK_TOLERANCE_SEC|JWT_CLOCK_TOLERANCE_SEC[\s\S]*OIDC_ISSUER/,
     );
@@ -465,23 +473,41 @@ describe('loadConfig', () => {
 
   it('rejects a non-http(s) issuer', () => {
     expect(() =>
-      loadConfig({ DATABASE_URL: DB_URL, OIDC_ISSUER: 'ftp://auth.example.test/realms/test' }),
+      loadConfig({
+        WEB_BASE_URL: WEB,
+        DATABASE_URL: DB_URL,
+        OIDC_ISSUER: 'ftp://auth.example.test/realms/test',
+      }),
     ).toThrow(/OIDC_ISSUER: must be an http\(s\) URL/);
   });
 
   it('rejects an issuer with a trailing slash', () => {
-    expect(() => loadConfig({ DATABASE_URL: DB_URL, OIDC_ISSUER: `${ISS}/` })).toThrow(
-      /OIDC_ISSUER: must not end with '\/'/,
+    expect(() =>
+      loadConfig({ WEB_BASE_URL: WEB, DATABASE_URL: DB_URL, OIDC_ISSUER: `${ISS}/` }),
+    ).toThrow(/OIDC_ISSUER: must not end with '\/'/);
+  });
+
+  it('requires WEB_BASE_URL as an http(s) URL without a trailing slash', () => {
+    expect(() => loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: DB_URL })).toThrow(
+      /WEB_BASE_URL: is required/,
     );
+    expect(() =>
+      loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: DB_URL, WEB_BASE_URL: 'ftp://x.test' }),
+    ).toThrow(/WEB_BASE_URL: must be an http\(s\) URL/);
+    expect(() =>
+      loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: DB_URL, WEB_BASE_URL: `${WEB}/` }),
+    ).toThrow(/WEB_BASE_URL: must not end with '\/'/);
   });
 
   it('fails when DATABASE_URL is missing, naming the variable', () => {
-    expect(() => loadConfig({ OIDC_ISSUER: ISS })).toThrow(/DATABASE_URL: is required/);
+    expect(() => loadConfig({ WEB_BASE_URL: WEB, OIDC_ISSUER: ISS })).toThrow(
+      /DATABASE_URL: is required/,
+    );
   });
 
   it('rejects a non-postgres DATABASE_URL', () => {
     for (const v of ['mysql://u:p@localhost/db', 'not a url']) {
-      expect(() => loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: v })).toThrow(
+      expect(() => loadConfig({ WEB_BASE_URL: WEB, OIDC_ISSUER: ISS, DATABASE_URL: v })).toThrow(
         /DATABASE_URL: must be a postgres:\/\/ or postgresql:\/\/ URL/,
       );
     }
@@ -489,13 +515,16 @@ describe('loadConfig', () => {
 
   it('accepts a postgresql:// DATABASE_URL', () => {
     const url = 'postgresql://organizer_app:x@db:5432/organizer';
-    expect(loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: url }).databaseUrl).toBe(url);
+    expect(loadConfig({ WEB_BASE_URL: WEB, OIDC_ISSUER: ISS, DATABASE_URL: url }).databaseUrl).toBe(
+      url,
+    );
   });
 
   it('applies defaults', () => {
-    expect(loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: DB_URL })).toEqual({
+    expect(loadConfig({ WEB_BASE_URL: WEB, OIDC_ISSUER: ISS, DATABASE_URL: DB_URL })).toEqual({
       oidcIssuer: ISS,
       databaseUrl: DB_URL,
+      webBaseUrl: WEB,
       oidcAudience: 'organizer',
       oidcClientId: 'organizer',
       jwtClockToleranceSec: 30,

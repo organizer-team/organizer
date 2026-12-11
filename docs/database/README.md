@@ -44,7 +44,7 @@ non-zero exit status.
 Main functions in `schema.sql`:
 
 - Access helpers: `app_user_id`, `space_role_of`, `has_role`, `shares_space_with`.
-- Invites: `create_invite`, `accept_invite`.
+- Invites: `create_invite`, `accept_invite`, `list_invites`, `revoke_invite`.
 - Versions: `create_document_checkpoint`, `restore_revision`, `changed_fields_since`.
 - Maintenance: `purge_deleted`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
@@ -63,8 +63,19 @@ passwords and has no guest mode.
   looking users up by email (for example an admin or invite-by-email search). The identity key is
   `keycloak_sub`.
 - `users.email_verified` (`boolean not null default false`) is stored from the token's `email_verified`
-  claim on every sign-in (missing = false). Invites bound to an email rely on the email, so `accept_invite`
-  refuses an unverified user (`email_not_verified`, SQLSTATE 42501) before comparing the invite email.
+  claim on every sign-in (missing = false). Every invite is bound to an email (`space_invites.email` is
+  `not null`; there are no anonymous link invites), so `accept_invite` refuses an unverified user
+  (`email_not_verified`, SQLSTATE 42501) before comparing the invite email.
+- Invites: the API generates the token (32 random bytes, base64url) and passes only its sha256
+  (`token_hash`, 32 bytes) to `create_invite(space, role, email, token_hash)`; the token never reaches the
+  database. Expiry is fixed at 7 days, an invite is single use, it grants editor or viewer only, and revoking
+  deletes the row (`revoke_invite`). `accept_invite(token_hash)` raises `invite_invalid` (unknown, used,
+  revoked or another email; the email is checked before the expiry), `invite_expired` and `already_member`
+  (the invite stays unused). Errors raised by our functions and triggers that the API maps carry a
+  constraint name (`last_owner`, `personal_space`, `email_not_verified`, `invite_invalid`,
+  `invite_expired`, `already_member`), so the API never parses message text.
+- Only an owner may update a space row (a top-level area, e.g. rename); nested areas need editor
+  (`areas_update`).
 - A personal space is single-user: it is created only by the sign-up trigger (`areas_insert` rejects a
   client insert with `is_personal`), its only member is its creator as owner (`member_protect_personal`
   rejects other members and changes to that row; the creator's row is removed only with the space), it has no invites

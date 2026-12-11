@@ -12,6 +12,7 @@ import { fakeDb } from './test-utils/fake-db.js';
 const config = loadConfig({
   OIDC_ISSUER: 'https://auth.example.test/realms/test',
   DATABASE_URL: 'postgres://organizer_app:x@localhost:5432/organizer',
+  WEB_BASE_URL: 'https://web.example.test',
 });
 const keySet = createLocalJWKSet({ keys: [] });
 
