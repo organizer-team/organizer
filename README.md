@@ -38,7 +38,7 @@ Planned layout: [`docs/architecture/README.md`, Repository layout](docs/architec
 
 ## Prerequisites
 
-- Node.js 22 (see `.nvmrc`).
+- Node.js 22.9 or later (see `.nvmrc`).
 - pnpm 12.28 (`corepack enable`, or `npx -y pnpm@12.28.0 <args>`).
 - For the database checks: PostgreSQL 16 with `psql` and a superuser, or Docker with the `postgres:16` image
   (see [`db/README.md`](db/README.md)).

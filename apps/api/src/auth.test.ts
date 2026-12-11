@@ -1,0 +1,356 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { FastifyInstance } from 'fastify';
+import {
+  createLocalJWKSet,
+  createRemoteJWKSet,
+  exportJWK,
+  generateKeyPair,
+  SignJWT,
+  type JWK,
+  type JWTPayload,
+  type CryptoKey,
+} from 'jose';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from './app.js';
+import { loadConfig } from './config.js';
+
+// Tokens are minted locally: RSA keys from jose, a local JWKS, SignJWT. No network
+// except a loopback JWKS server in the key-rotation test.
+const ISS = 'https://auth.example.test/realms/test';
+const config = loadConfig({ OIDC_ISSUER: ISS });
+
+interface Key {
+  kid: string;
+  privateKey: CryptoKey;
+  jwk: JWK;
+}
+
+async function makeKey(kid: string): Promise<Key> {
+  const { publicKey, privateKey } = await generateKeyPair('RS256', { extractable: true });
+  return {
+    kid,
+    privateKey,
+    jwk: { ...(await exportJWK(publicKey)), kid, alg: 'RS256', use: 'sig' },
+  };
+}
+
+let key: Key;
+let otherKey: Key;
+let app: FastifyInstance;
+
+/** A Keycloak-like access token; `overrides` replace claims (undefined removes one). */
+async function mint(
+  overrides: JWTPayload = {},
+  signWith: Key = key,
+  kid = key.kid,
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const claims: JWTPayload = {
+    iss: ISS,
+    aud: ['organizer', 'account'],
+    azp: 'organizer',
+    typ: 'Bearer',
+    sub: 'user-1',
+    email: 'ann@example.com',
+    email_verified: true,
+    name: 'Ann Smith',
+    preferred_username: 'ann',
+    iat: now,
+    exp: now + 300,
+    ...overrides,
+  };
+  for (const k of Object.keys(claims)) if (claims[k] === undefined) delete claims[k];
+  return new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid }).sign(signWith.privateKey);
+}
+
+function me(authorization?: string, url = '/api/me') {
+  return app.inject({
+    method: 'GET',
+    url,
+    headers: authorization === undefined ? {} : { authorization },
+  });
+}
+
+async function expect401(authorization: string | undefined, token?: string, url?: string) {
+  const res = await me(authorization, url);
+  expect(res.statusCode).toBe(401);
+  expect(res.headers['www-authenticate']).toBe('Bearer error="invalid_token"');
+  expect(res.json()).toEqual({ error: 'unauthorized' });
+  if (token) expect(res.body).not.toContain(token);
+}
+
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+
+beforeAll(async () => {
+  key = await makeKey('k1');
+  otherKey = await makeKey('k1'); // same kid, different key
+  app = await buildApp({ config, keySet: createLocalJWKSet({ keys: [key.jwk] }) });
+});
+
+afterAll(async () => {
+  await app.close();
+});
+
+describe('auth on protected routes', () => {
+  it('valid token -> 200 with the user', async () => {
+    const res = await me(`Bearer ${await mint()}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      sub: 'user-1',
+      email: 'ann@example.com',
+      emailVerified: true,
+      name: 'Ann Smith',
+      username: 'ann',
+    });
+  });
+
+  it('accepts a lower-case bearer scheme', async () => {
+    expect((await me(`bearer ${await mint()}`)).statusCode).toBe(200);
+  });
+
+  it('missing Authorization header -> 401', async () => {
+    await expect401(undefined);
+  });
+
+  it('wrong scheme (Basic) -> 401', async () => {
+    await expect401('Basic dXNlcjpwYXNz');
+  });
+
+  it('two tokens in the header -> 401', async () => {
+    const t = await mint();
+    await expect401(`Bearer ${t} ${t}`, t);
+  });
+
+  it('token in the query string is ignored -> 401', async () => {
+    const t = await mint();
+    await expect401(undefined, t, `/api/me?access_token=${t}`);
+  });
+
+  it('exp 10 s in the past is accepted within the 30 s tolerance', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect((await me(`Bearer ${await mint({ iat: now - 300, exp: now - 10 })}`)).statusCode).toBe(
+      200,
+    );
+  });
+
+  it('nbf 10 s in the future is accepted within the 30 s tolerance', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect((await me(`Bearer ${await mint({ nbf: now + 10 })}`)).statusCode).toBe(200);
+  });
+
+  it('bad signature (other key, same kid) -> 401', async () => {
+    const t = await mint({}, otherKey, 'k1');
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('wrong issuer -> 401', async () => {
+    const t = await mint({ iss: 'https://evil.example.test/realms/test' });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('expired -> 401', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const t = await mint({ iat: now - 600, exp: now - 60 });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('nbf in the future beyond tolerance -> 401', async () => {
+    const t = await mint({ nbf: Math.floor(Date.now() / 1000) + 120 });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('missing aud -> 401', async () => {
+    const t = await mint({ aud: undefined });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('aud without organizer -> 401', async () => {
+    const t = await mint({ aud: ['account'] });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('aud array ["organizer","account"] accepted', async () => {
+    expect((await me(`Bearer ${await mint({ aud: ['organizer', 'account'] })}`)).statusCode).toBe(
+      200,
+    );
+  });
+
+  it('aud string "organizer" accepted', async () => {
+    expect((await me(`Bearer ${await mint({ aud: 'organizer' })}`)).statusCode).toBe(200);
+  });
+
+  it('wrong azp -> 401', async () => {
+    const t = await mint({ azp: 'other-client' });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('missing sub -> 401', async () => {
+    const t = await mint({ sub: undefined });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('alg none (unsigned) -> 401', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const t = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({
+      iss: ISS,
+      aud: 'organizer',
+      azp: 'organizer',
+      sub: 'user-1',
+      iat: now,
+      exp: now + 300,
+    })}.`;
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('HS256 token -> 401', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const t = await new SignJWT({ azp: 'organizer' })
+      .setProtectedHeader({ alg: 'HS256', kid: 'k1' })
+      .setIssuer(ISS)
+      .setAudience('organizer')
+      .setSubject('user-1')
+      .setIssuedAt(now)
+      .setExpirationTime(now + 300)
+      .sign(new TextEncoder().encode('a-shared-secret-of-at-least-32-bytes!!'));
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('typ "ID" -> 401', async () => {
+    const t = await mint({ typ: 'ID' });
+    await expect401(`Bearer ${t}`, t);
+  });
+
+  it('unknown route: 401 without a token, 404 with one', async () => {
+    expect((await app.inject({ method: 'GET', url: '/nope' })).statusCode).toBe(401);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/nope',
+      headers: { authorization: `Bearer ${await mint()}` },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('public routes', () => {
+  it('GET /health works without a token', async () => {
+    const res = await app.inject({ method: 'GET', url: '/health' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok' });
+  });
+});
+
+describe('key rotation', () => {
+  let server: Server;
+  let rotApp: FastifyInstance;
+  afterEach(async () => {
+    await rotApp?.close();
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+
+  it('picks up a new kid from the JWKS endpoint without rebuilding the app', async () => {
+    let served: JWK[] = [key.jwk];
+    let fetches = 0;
+    server = createServer((_req, res) => {
+      fetches++;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ keys: served }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    // jose refetches on an unknown kid, but at most once per cooldownDuration
+    // (default 30 s); 0 here so the test needs no wait.
+    const keySet = createRemoteJWKSet(new URL(`http://127.0.0.1:${port}/certs`), {
+      cooldownDuration: 0,
+    });
+    rotApp = await buildApp({ config, keySet });
+    const call = async (t: string) =>
+      (
+        await rotApp.inject({
+          method: 'GET',
+          url: '/api/me',
+          headers: { authorization: `Bearer ${t}` },
+        })
+      ).statusCode;
+
+    expect(await call(await mint())).toBe(200);
+    const newKey = await makeKey('k2');
+    served = [key.jwk, newKey.jwk];
+    expect(await call(await mint({}, newKey, 'k2'))).toBe(200);
+    expect(fetches).toBe(2);
+  });
+});
+
+describe('key set fetch failure', () => {
+  let server: Server;
+  let failApp: FastifyInstance;
+  afterEach(async () => {
+    await failApp?.close();
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+
+  it('answers 401, logs a warning and never logs the token', async () => {
+    // The JWKS endpoint returns HTTP 500: jose throws a generic JOSEError,
+    // which the verifier reports as jwks_fetch_failed (a server-side fault).
+    server = createServer((_req, res) => {
+      res.statusCode = 500;
+      res.end('boom');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const { port } = server.address() as AddressInfo;
+    const lines: string[] = [];
+    failApp = await buildApp({
+      config,
+      keySet: createRemoteJWKSet(new URL(`http://127.0.0.1:${port}/certs`)),
+      logger: { level: 'debug', stream: { write: (line: string) => void lines.push(line) } },
+    });
+    const token = await mint();
+    const res = await failApp.inject({
+      method: 'GET',
+      url: '/api/me',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.statusCode).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer error="invalid_token"');
+    const entries = lines.map((l) => JSON.parse(l) as { level: number; reason?: string });
+    expect(entries.some((e) => e.level === 40 && e.reason === 'jwks_fetch_failed')).toBe(true);
+    const all = lines.join('');
+    expect(all).not.toContain(token);
+    expect(all).not.toContain(token.split('.')[2]);
+  });
+});
+
+describe('loadConfig', () => {
+  it('fails when OIDC_ISSUER is missing, naming the variable', () => {
+    expect(() => loadConfig({})).toThrow(/OIDC_ISSUER: is required/);
+  });
+
+  it('fails on an invalid value and lists it', () => {
+    expect(() => loadConfig({ OIDC_ISSUER: 'not a url', JWT_CLOCK_TOLERANCE_SEC: '-1' })).toThrow(
+      /OIDC_ISSUER[\s\S]*JWT_CLOCK_TOLERANCE_SEC|JWT_CLOCK_TOLERANCE_SEC[\s\S]*OIDC_ISSUER/,
+    );
+  });
+
+  it('rejects a non-http(s) issuer', () => {
+    expect(() => loadConfig({ OIDC_ISSUER: 'ftp://auth.example.test/realms/test' })).toThrow(
+      /OIDC_ISSUER: must be an http\(s\) URL/,
+    );
+  });
+
+  it('rejects an issuer with a trailing slash', () => {
+    expect(() => loadConfig({ OIDC_ISSUER: `${ISS}/` })).toThrow(
+      /OIDC_ISSUER: must not end with '\/'/,
+    );
+  });
+
+  it('applies defaults', () => {
+    expect(loadConfig({ OIDC_ISSUER: ISS })).toEqual({
+      oidcIssuer: ISS,
+      oidcAudience: 'organizer',
+      oidcClientId: 'organizer',
+      jwtClockToleranceSec: 30,
+      port: 3000,
+      host: '0.0.0.0',
+    });
+  });
+});

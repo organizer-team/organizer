@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@12.28.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.9"
   },
   "scripts": {
     "lint": "eslint .",
@@ -13,7 +13,10 @@
     "format:check": "prettier --check .",
     "test": "pnpm -r --if-present test",
     "db:test": "sh db/run.sh",
-    "db:codegen": "sh db/codegen.sh"
+    "db:codegen": "sh db/codegen.sh",
+    "dev:api": "pnpm --filter @organizer/api dev",
+    "build:api": "pnpm --filter @organizer/api build",
+    "start:api": "pnpm --filter @organizer/api start"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
