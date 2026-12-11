@@ -14,6 +14,8 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import type { AuthUser } from '@organizer/auth';
+import { UserForbiddenError } from './plugins/auth.js';
 import { fakeDb } from './test-utils/fake-db.js';
 
 // Tokens are minted locally: RSA keys from jose, a local JWKS, SignJWT. No network
@@ -40,6 +42,18 @@ async function makeKey(kid: string): Promise<Key> {
 let key: Key;
 let otherKey: Key;
 let app: FastifyInstance;
+/** Callers passed to the resolver stub. */
+const resolved: AuthUser[] = [];
+/** Stands in for the db-backed resolver: no SQL in these tests. */
+const resolveStub = async (u: AuthUser) => {
+  resolved.push(u);
+  return { id: `id-${u.sub}`, sub: u.sub };
+};
+/** A protected test route that echoes request.user without touching the db. */
+const WHOAMI = '/test/whoami';
+function addWhoami(a: FastifyInstance) {
+  a.get(WHOAMI, async (request) => request.user);
+}
 
 /** A Keycloak-like access token; `overrides` replace claims (undefined removes one). */
 async function mint(
@@ -66,7 +80,7 @@ async function mint(
   return new SignJWT(claims).setProtectedHeader({ alg: 'RS256', kid }).sign(signWith.privateKey);
 }
 
-function me(authorization?: string, url = '/api/me') {
+function me(authorization?: string, url = WHOAMI) {
   return app.inject({
     method: 'GET',
     url,
@@ -91,7 +105,9 @@ beforeAll(async () => {
     config,
     keySet: createLocalJWKSet({ keys: [key.jwk] }),
     db: fakeDb(),
+    resolveUser: resolveStub,
   });
+  addWhoami(app);
 });
 
 afterAll(async () => {
@@ -99,16 +115,27 @@ afterAll(async () => {
 });
 
 describe('auth on protected routes', () => {
-  it('valid token -> 200 with the user', async () => {
+  it('valid token -> 200 with the resolved user', async () => {
+    resolved.length = 0;
     const res = await me(`Bearer ${await mint()}`);
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({
-      sub: 'user-1',
-      email: 'ann@example.com',
-      emailVerified: true,
-      name: 'Ann Smith',
-      username: 'ann',
-    });
+    expect(res.json()).toEqual({ id: 'id-user-1', sub: 'user-1' });
+    expect(resolved).toEqual([
+      {
+        sub: 'user-1',
+        email: 'ann@example.com',
+        emailVerified: true,
+        name: 'Ann Smith',
+        username: 'ann',
+      },
+    ]);
+  });
+
+  it('an invalid token never reaches the resolver', async () => {
+    resolved.length = 0;
+    await expect401(`Bearer ${await mint({ aud: ['account'] })}`);
+    await expect401(undefined);
+    expect(resolved).toEqual([]);
   });
 
   it('accepts a lower-case bearer scheme', async () => {
@@ -238,6 +265,101 @@ describe('auth on protected routes', () => {
   });
 });
 
+describe('user resolution in the auth hook', () => {
+  let other: FastifyInstance | undefined;
+  afterEach(async () => {
+    await other?.close();
+    other = undefined;
+  });
+
+  it('UserForbiddenError -> 403 {"error":"forbidden"}, logged at warn', async () => {
+    const lines: string[] = [];
+    other = await buildApp({
+      config,
+      keySet: createLocalJWKSet({ keys: [key.jwk] }),
+      db: fakeDb(),
+      resolveUser: async () => {
+        throw new UserForbiddenError('missing_email_claim');
+      },
+      logger: { level: 'info', stream: { write: (line: string) => void lines.push(line) } },
+    });
+    const res = await other.inject({
+      method: 'GET',
+      url: '/api/me',
+      headers: { authorization: `Bearer ${await mint()}` },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: 'forbidden' });
+    const entries = lines.map((l) => JSON.parse(l) as { level: number; reason?: string });
+    expect(entries.some((e) => e.level === 40 && e.reason === 'missing_email_claim')).toBe(true);
+  });
+
+  it('the default resolver answers 403 for a token without email, without a query', async () => {
+    let queries = 0;
+    other = await buildApp({
+      config,
+      keySet: createLocalJWKSet({ keys: [key.jwk] }),
+      db: fakeDb({ onQuery: () => queries++ }),
+    });
+    const res = await other.inject({
+      method: 'GET',
+      url: '/api/me',
+      headers: { authorization: `Bearer ${await mint({ email: undefined })}` },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: 'forbidden' });
+    expect(queries).toBe(0);
+  });
+
+  it('a database failure during resolution -> 500, not 401', async () => {
+    other = await buildApp({
+      config,
+      keySet: createLocalJWKSet({ keys: [key.jwk] }),
+      db: fakeDb({ mode: 'failing' }),
+    });
+    const res = await other.inject({
+      method: 'GET',
+      url: '/api/me',
+      headers: { authorization: `Bearer ${await mint()}` },
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ error: 'internal' });
+    expect(res.body).not.toContain('connection refused');
+    expect(res.headers['www-authenticate']).toBeUndefined();
+  });
+});
+
+describe('error handler', () => {
+  it('keeps 4xx: invalid JSON body -> 400 with Fastify default body', async () => {
+    const a = await buildApp({
+      config,
+      keySet: createLocalJWKSet({ keys: [key.jwk] }),
+      db: fakeDb(),
+      resolveUser: resolveStub,
+    });
+    a.post('/test/echo', async (request) => request.body);
+    a.get('/test/bad-request', async () => {
+      throw Object.assign(new Error('bad input'), { statusCode: 400 });
+    });
+    try {
+      const auth = { authorization: `Bearer ${await mint()}` };
+      const res = await a.inject({
+        method: 'POST',
+        url: '/test/echo',
+        headers: { ...auth, 'content-type': 'application/json' },
+        payload: '{not json',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ statusCode: 400, code: 'FST_ERR_CTP_INVALID_JSON_BODY' });
+      const thrown = await a.inject({ method: 'GET', url: '/test/bad-request', headers: auth });
+      expect(thrown.statusCode).toBe(400);
+      expect(thrown.json()).toMatchObject({ statusCode: 400, message: 'bad input' });
+    } finally {
+      await a.close();
+    }
+  });
+});
+
 describe('public routes', () => {
   it('GET /health works without a token', async () => {
     const res = await app.inject({ method: 'GET', url: '/health' });
@@ -269,12 +391,13 @@ describe('key rotation', () => {
     const keySet = createRemoteJWKSet(new URL(`http://127.0.0.1:${port}/certs`), {
       cooldownDuration: 0,
     });
-    rotApp = await buildApp({ config, keySet, db: fakeDb() });
+    rotApp = await buildApp({ config, keySet, db: fakeDb(), resolveUser: resolveStub });
+    addWhoami(rotApp);
     const call = async (t: string) =>
       (
         await rotApp.inject({
           method: 'GET',
-          url: '/api/me',
+          url: WHOAMI,
           headers: { authorization: `Bearer ${t}` },
         })
       ).statusCode;

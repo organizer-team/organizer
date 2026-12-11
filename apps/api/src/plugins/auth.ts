@@ -2,10 +2,29 @@ import type { AuthUser } from '@organizer/auth';
 import type { FastifyPluginAsync } from 'fastify';
 import fp from 'fastify-plugin';
 
+/** The caller as an application user: `users.id` and the token's `sub`. */
+export interface CurrentUser {
+  id: string;
+  sub: string;
+}
+
+/**
+ * The token is valid but the caller may not use the API (e.g. no email claim).
+ * The auth hook answers 403 `{"error":"forbidden"}` and logs `reason` at warn.
+ */
+export class UserForbiddenError extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    super(`user forbidden: ${reason}`);
+    this.name = 'UserForbiddenError';
+    this.reason = reason;
+  }
+}
+
 declare module 'fastify' {
   interface FastifyRequest {
-    /** Verified caller; set before every non-public handler runs, null on public routes. */
-    user: AuthUser | null;
+    /** Resolved caller; set before every non-public handler runs, null on public routes. */
+    user: CurrentUser | null;
   }
   interface FastifyContextConfig {
     /** Route needs no access token. */
@@ -16,6 +35,11 @@ declare module 'fastify' {
 export interface AuthPluginOptions {
   /** Verifies an access token and returns the caller; rejects on any invalid token. */
   verify: (token: string) => Promise<AuthUser>;
+  /**
+   * Maps a verified caller to an application user (first sign-in creates it).
+   * Throws `UserForbiddenError` for 403; any other error gives 500.
+   */
+  resolve: (authUser: AuthUser) => Promise<CurrentUser>;
 }
 
 /** Reasons caused by the key fetch or an unexpected error, not by the token itself. */
@@ -33,7 +57,8 @@ const BEARER = /^Bearer +([A-Za-z0-9\-._~+/]+=*)$/i;
  * `config: { public: true }`. Unknown routes go through Fastify's not-found
  * handler, which also runs this hook and has no public flag: without a valid
  * token they get 401, with one they get Fastify's normal 404. So route
- * existence is not revealed to unauthenticated callers.
+ * existence is not revealed to unauthenticated callers. After a token verifies,
+ * `resolve` turns the caller into `request.user` (403 on `UserForbiddenError`).
  */
 const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
   app.decorateRequest('user', null);
@@ -44,15 +69,25 @@ const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
     let reason = 'missing_or_malformed_header';
     let tokenFault = true;
     if (match?.[1]) {
+      let authUser: AuthUser | undefined;
       try {
-        request.user = await opts.verify(match[1]);
-        return;
+        authUser = await opts.verify(match[1]);
       } catch (err) {
         reason =
           typeof (err as { reason?: unknown }).reason === 'string'
             ? (err as { reason: string }).reason
             : 'verify_failed';
         tokenFault = !SERVER_FAULTS.has(reason);
+      }
+      if (authUser) {
+        try {
+          request.user = await opts.resolve(authUser);
+          return;
+        } catch (err) {
+          if (!(err instanceof UserForbiddenError)) throw err; // 500
+          request.log.warn({ reason: err.reason }, 'signed-in user forbidden');
+          return reply.code(403).send({ error: 'forbidden' });
+        }
       }
     }
     if (tokenFault) request.log.debug({ reason }, 'access token rejected');

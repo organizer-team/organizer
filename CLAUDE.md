@@ -41,7 +41,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - TypeScript in every app and package.
 - Database access through Kysely with types generated from the database (kysely-codegen); no ORM.
 - Schema and migrations are hand-written plain SQL (additivity: see Domain rules).
-- Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only the first-sign-in user insert runs as `organizer_auth` (ADR-009).
+- Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only user resolution (lookup by `keycloak_sub`, first-sign-in insert, claim refresh) runs as `organizer_auth` (ADR-009).
+- Handlers touch user data only through `withUserTx(db, request.user.id, (trx) => …)` (`apps/api/src/db/with-user-tx.ts`: `set local role organizer_app`, `set_config('app.user_id', …, true)`, commit or rollback), never through `db` directly.
+- The API's database login role is a member of `organizer_app` and `organizer_auth` (`with inherit false`) and has no table privileges of its own. `createDb` sets `statement_timeout` (default 10 s, `statementTimeoutMillis`) on every pooled connection.
+- Response shapes are Zod schemas in `@organizer/shared` (`MeResponse`, `SpacesResponse`, …); handlers `.parse()` before sending.
 - The host disk is 37 GB (43% used on 2026-11-27) and is the tight limit; keep images and backups small. The prune ban is in "Git, shell, Docker".
 
 ## CI
@@ -53,9 +56,11 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 ## Auth
 
 - Every API route needs a valid Keycloak access token (`Authorization: Bearer <token>`, header only); the verified
-  identity is `request.user` (`AuthUser`). Mark a route public with `config: { public: true }` (only `GET /health` and
+  identity is resolved to our user (see the flow below). Mark a route public with `config: { public: true }` (only `GET /health` and
   `GET /health/ready` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
-  Unknown routes get 401 without a token and 404 with one. `request.user` is `AuthUser | null` (null on public routes); protected handlers narrow it.
+  Unknown routes get 401 without a token and 404 with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
+- Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. A token without `email` gets 403 `{"error":"forbidden"}`. Any 5xx answers `{"error":"internal"}` (details only in the log).
+- Routes: `GET /api/me` → `{ id, name, email, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.

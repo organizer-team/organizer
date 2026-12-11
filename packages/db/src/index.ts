@@ -8,6 +8,13 @@ export type * from './types.js';
  * Creates a Kysely instance with its own connection pool. The caller owns it and
  * must call `destroy()` when done. Every request must run in a transaction as
  * `organizer_app` with `app.user_id` set, so Row Level Security applies.
+ *
+ * Options:
+ * - `statementTimeoutMillis` (default 10000): the PostgreSQL `statement_timeout`
+ *   of every connection in the pool, so it applies to every query (user
+ *   resolution, request transactions, readiness). A statement that runs longer
+ *   fails with SQLSTATE 57014 (query_canceled).
+ * - `max`: the pool size (pg's default 10).
  */
 export function createDb(
   connectionString: string,
@@ -15,11 +22,17 @@ export function createDb(
     onPoolError?: (err: Error) => void;
     /** How long to wait for a new connection before failing; pg's default 0 waits forever. */
     connectionTimeoutMillis?: number;
+    /** `statement_timeout` for every connection, in ms (default 10000). */
+    statementTimeoutMillis?: number;
+    /** Maximum number of pooled connections (pg's default 10). */
+    max?: number;
   } = {},
 ): Kysely<DB> {
   const pool = new pg.Pool({
     connectionString,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 5000,
+    statement_timeout: options.statementTimeoutMillis ?? 10000,
+    ...(options.max === undefined ? {} : { max: options.max }),
   });
   // An idle client that loses its connection (e.g. the server restarts) makes the
   // pool emit 'error'; unhandled, that crashes the process. The pool drops the

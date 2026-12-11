@@ -1,5 +1,53 @@
 # Changelog
 
+## 2026-12-11 · apps/api resolves the current user, first sign-in, per-request RLS transaction
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api/src/users.ts` (new): `resolveUser(db, authUser)` as `organizer_auth`. It looks the user up by `keycloak_sub`, and only when the user is missing or the email or name changed runs `insert … on conflict (keycloak_sub) do update … where distinct`, then selects. The schema triggers `t9_personal` and `t8_owner` create the personal space and the owner membership. The display name comes from `name`, then `preferred_username`, then the email (cut to 80 characters). A token without `email` gets 403 `{"error":"forbidden"}`.
+- `apps/api/src/plugins/auth.ts`: new `resolve` option. `request.user` is now `{ id, sub } | null`. 401 behaviour unchanged. `apps/api/src/app.ts`: wires `resolveUser`, and a 5xx error handler answers `{"error":"internal"}` (details only in the log).
+- `apps/api/src/db/with-user-tx.ts` (new): `withUserTx(db, userId, fn)` runs `set local role organizer_app` and `set_config('app.user_id', …, true)`, commits, and rolls back on error.
+- `apps/api/src/routes/me.ts` (new): `GET /api/me` → `{ id, name, email, personalSpaceId }`, where the personal space is the user's own (`created_by = me`). `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }`, the spaces RLS lets the user see, not deleted, with their own personal space first.
+- `packages/shared/src/api.ts` (new, plus tests): Zod `SpaceRole`, `MeResponse`, `SpaceSummary`, `SpacesResponse`; `zod` dependency. `apps/api` depends on `@organizer/shared`.
+- `packages/db/src/index.ts`: `createDb` options `statementTimeoutMillis` (default 10000, set as the pool's `statement_timeout`) and `max`.
+- Tests:
+  - unit: `with-user-tx.test.ts`, `users.test.ts`, and new cases in `auth.test.ts` (403, 500 with no leak of the error, 4xx kept); `fake-db.ts` now records the SQL, parameters and transaction steps.
+  - integration (`users.db.test.ts`, run as a login role with no privileges of its own, `with inherit false`):
+    - first and second sign-in;
+    - 5 concurrent first sign-ins give one user and one space;
+    - A does not see B's space;
+    - no role or `app.user_id` leaks to the next request on a pooled connection;
+    - `statement_timeout` aborts a slow query (57014), and the default is 10 s;
+    - no token or a wrong `aud` gives 401;
+    - an unchanged sign-in does not write the user row (`xmin`);
+    - an email change that differs only in letter case is stored;
+    - with A's personal space shared with B, B's `/api/me` is unchanged, and a NULL `created_by` does not break `/api/spaces`.
+- `db/schema.sql`: unchanged. The unique `keycloak_sub` and the sign-up triggers were already enough.
+- `CLAUDE.md`: auth flow, `request.user` type, the `withUserTx` rule, the login role, `statement_timeout`, the Zod response schemas, the routes.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`, all exit 0:
+  - `lint` (2 s), `typecheck` (5 s), `format:check` (2 s), `build:api` (1 s);
+  - `test` (3 s): shared 13 passed, auth 10 passed, api 53 passed and 14 skipped of 67.
+- Against a scratch `postgres:16` container (`DB_TEST_ADMIN_URL`), all exit 0:
+  - `test` (5 s): api 67 passed of 67;
+  - `db:test` (1 s): ALL TESTS PASSED;
+  - `db:codegen` (3 s): `packages/db/src/types.ts` unchanged.
+- Strict review: rounds 1 and 2 rejected, round 3 approved.
+  - Round 1: `/api/me` could return someone else's personal space.
+  - Round 2: a NULL `isPersonal` gave a permanent 500.
+- Not done: the built server was not run with a signed token. The tests inject `keySet`, but the built server needs OIDC discovery from a real issuer.
+
+**Open**
+
+- Schema gap: a personal space can get other owners, and `areas_insert` can set `is_personal = true`. Another owner can remove the creator, after which the creator's `/api/me` returns 500.
+- Unverified email (`email_verified` false) is stored and used by `accept_invite`. Decide whether to reject it or not to trust it.
+- No migration or production setup yet for the API login role (a member of `organizer_app` and `organizer_auth`, `with inherit false`).
+- Real Keycloak token check against the built server: postponed.
+
 ## 2026-12-11 · apps/api connects to PostgreSQL (Kysely, /health/ready)
 
 Not committed yet.
