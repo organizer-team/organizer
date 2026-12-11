@@ -11,6 +11,7 @@ import type { Config } from './config.js';
 import { ApiError, mapDbError } from './errors.js';
 import authPlugin, { type CurrentUser } from './plugins/auth.js';
 import { registerMeRoutes } from './routes/me.js';
+import { registerContentRoutes } from './routes/content.js';
 import { registerSpaceRoutes } from './routes/spaces.js';
 import { resolveUser } from './users.js';
 
@@ -45,7 +46,8 @@ export async function buildApp({
     if (dbError)
       request.log.warn({ err }, `database error mapped to ${dbError.status} ${dbError.code}`);
     const apiError = err instanceof ApiError ? err : dbError;
-    if (apiError) return reply.code(apiError.status).send({ error: apiError.code });
+    if (apiError)
+      return reply.code(apiError.status).send({ ...apiError.extra, error: apiError.code });
     const status =
       typeof (err as { statusCode?: unknown }).statusCode === 'number'
         ? (err as { statusCode: number }).statusCode
@@ -92,6 +94,7 @@ export async function buildApp({
   });
   registerMeRoutes(app, db);
   registerSpaceRoutes(app, db, config);
+  registerContentRoutes(app, db);
 
   return app;
 }

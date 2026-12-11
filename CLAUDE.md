@@ -68,19 +68,51 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any 5xx answers `{"error":"internal"}` (details only in the log).
 - Routes: `GET /api/me` → `{ id, name, email, emailVerified, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
-  SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204;
+  SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204 (soft: to the trash);
+  `POST /api/spaces/:id/restore` → 200 SpaceSummary (owner; the only space route that reaches a trashed space);
   `GET …/:id/members` → `{ members: [{ userId, name, email, role }] }`; `PATCH …/members/:userId` `{ role }` → 200 Member;
   `DELETE …/members/:userId` → 204; `POST …/invites` `{ email, role: editor|viewer }` → 201 `{ id, email, role, expiresAt, url }`
   (`url` = `${WEB_BASE_URL}/invite/<token>`, shown once; only the sha256 is stored, 7 days, single use);
   `GET …/invites` → pending `{ invites: [{ id, email, role, expiresAt, createdAt }] }`;
   `DELETE …/invites/:inviteId` → 204 (revoke); `POST /api/invites/accept` `{ token }` → 200 SpaceSummary.
+- Content routes (`apps/api/src/routes/content.ts`, helpers in `apps/api/src/content/`, shapes in
+  `@organizer/shared` `content.ts`): `GET /api/spaces/:id/areas` (flat list of nested areas with `parentId`,
+  by parent, position, id), `…/documents?areaId=`, `…/tasks?areaId=&done=true|false&dueBefore=&dueAfter=`
+  (by position, id), `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; events overlapping
+  `[from, to)`, by start, id), `…/trash` (owner and editor; `{ type, id, title, deletedAt, deletedBy }`, newest
+  first); `POST /api/areas|documents|tasks|events` (`spaceId`, optional `areaId` / `parentId` = the space's
+  root area, i.e. the space id) → 201; `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` → 200
+  object. Every object has `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy`. Documents are
+  metadata only (title may be empty). Tasks expose `status` and derived `done`; PATCH `status` sets
+  `completedAt`. Events: `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400). The
+  `/api/areas/:id` routes never act on a space (404); use the space routes.
+- Lists: `?limit` (1–100, default 100) and `?cursor` (opaque base64url JSON of the last sort key) →
+  `{ items, nextCursor | null }`; a bad cursor is 400 `invalid_request`.
+- Trash (E1): DELETE sets `deleted_at` (`deleted_by` is set by the database), restore clears it. Trashed
+  objects are 404 and missing from lists; everything under a trashed area or space is hidden with it
+  (`area_is_live`, not marked) and returns on restore. Restoring, creating in or moving into an area whose
+  area chain is trashed: 409 `parent_trashed`. Restoring an object not in the trash: 404. Editors trash and
+  restore content; only an owner trashes or restores a space; trashed spaces are hidden from `GET /api/spaces`
+  and their invites cannot be accepted (`invite_invalid`). A trashed space answers 404 on every space route
+  except restore (so members cannot leave it while it is in the trash), and there is no listing of trashed
+  spaces yet: the owner must know its id to restore it. `purge_trash(interval)` empties old trash (cron).
+- PATCH (E2) carries `baseVersion`; row locked (`for update`). Fields changed since then that the request
+  does not touch merge; an overlap is 409 `{ error: "conflict", current, conflictingFields }` (API field
+  names) and changes nothing; `baseVersion` above the current version is 422 `invalid_request`.
+- Position (E3): fractional-index keys (`fractional-indexing`, base-62, collate "C"; a CHECK with
+  `is_valid_position` in the schema enforces the format); create or move to a new
+  parent without `position` appends after the last sibling; a malformed key is 400 `invalid_position`.
+  Moving an area: same space only (422 `cross_space`), no cycle (422 `cycle`); an `areaId` outside the
+  object's space is 422 `cross_space`.
 - Roles (enforced by the database only): owner renames/deletes the space, changes roles, removes members,
   manages invites; editor edits content only (not the space name); viewer reads. Any member may leave; a space
   keeps ≥ 1 owner. A personal space can be renamed, not deleted or shared. Not visible under RLS → 404; visible
   but not allowed → 403.
 - Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
-  (body/params), 403 `forbidden`, 404 `not_found`, 409 `already_member` / `conflict`, 410 `invite_invalid` /
-  `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified`.
+  (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
+  `conflict` (PATCH: plus `current`, `conflictingFields`) / `parent_trashed`, 410 `invite_invalid` /
+  `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `cross_space` /
+  `invalid_request` (`baseVersion` too high).
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.

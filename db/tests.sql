@@ -766,6 +766,146 @@ select test.check((select prosrc like '%pg_catalog.pg_notify%' and prosrc not li
                   'organizer_send_notify is restored to the real pg_notify');
 select test.as_user('a');
 
+-- ---------------------------------------------------------------- trash, visibility, moves (E1, E3)
+-- Team: Alice owner, Bob viewer, Carol editor.
+
+do $$
+declare sp uuid := test.id('space_team'); p uuid; q uuid; d uuid; t uuid; tp uuid; e uuid;
+begin
+  insert into areas (parent_id, title) values (sp, 'Projects') returning id into p;
+  insert into areas (parent_id, title) values (p, 'Project X') returning id into q;
+  insert into documents (space_id, area_id, title) values (sp, q, 'Spec') returning id into d;
+  insert into tasks (space_id, area_id, title) values (sp, q, 'Build X') returning id into t;
+  insert into tasks (space_id, area_id, title) values (sp, p, 'Plan') returning id into tp;
+  insert into events (space_id, area_id, title, start_at, end_at)
+    values (sp, q, 'Kickoff', now(), now() + interval '1 hour') returning id into e;
+  perform set_config('t.area_p', p::text, false);
+  perform set_config('t.area_q', q::text, false);
+  perform set_config('t.doc_q', d::text, false);
+  perform set_config('t.task_q', t::text, false);
+  perform set_config('t.task_p', tp::text, false);
+  perform set_config('t.event_q', e::text, false);
+  perform test.check(area_is_live(sp) and area_is_live(p) and area_is_live(q), 'area_is_live: live tree');
+  perform test.check(not area_is_live(gen_random_uuid()), 'area_is_live: unknown area is not live');
+
+  perform test.fails_c(format('update areas set parent_id = %L where id = %L', q, p),
+                       'an area cannot be moved under its own descendant', '23514', 'cycle');
+  perform test.fails_c(format('update areas set parent_id = %L where id = %L', p, p),
+                       'an area cannot be its own parent', '23514', 'cycle');
+  perform test.fails_c(format('update areas set parent_id = %L where id = %L', test.id('space_a'), q),
+                       'an area cannot be moved into another space', '23514', 'cross_space');
+  perform test.fails(format('update tasks set area_id = %L where id = %L', test.id('space_a'), t),
+                     'a task cannot be moved to an area of another space', '23503', 'tasks_space_id_area_id_fkey');
+end $$;
+
+select test.as_user('c');
+
+do $$
+declare sp uuid := test.id('space_team'); p uuid := test.id('area_p'); q uuid := test.id('area_q'); r revisions;
+begin
+  update areas set deleted_at = now() where id = p;
+  perform test.check((select deleted_by from areas where id = p) = test.id('c'), 'trashing sets deleted_by to the current user');
+  select * into r from revisions where entity_id = p order by version desc limit 1;
+  perform test.check(r.op = 'delete' and r.changed_fields = array['deleted_at'],
+                     'trashing writes a delete revision listing only deleted_at: ' || r.changed_fields::text);
+  perform test.check((select deleted_at from areas where id = q) is null, 'children of a trashed area are not marked');
+  perform test.check(not area_is_live(p) and not area_is_live(q) and area_is_live(sp),
+                     'a trashed area and its sub-areas are not live; the space is');
+  perform test.check((select count(*) from tasks where space_id = sp and area_is_live(area_id)
+                        and id in (test.id('task_q'), test.id('task_p'))) = 0
+                     and (select count(*) from documents where id = test.id('doc_q') and area_is_live(area_id)) = 0
+                     and (select count(*) from events where id = test.id('event_q') and area_is_live(area_id)) = 0
+                     and (select count(*) from areas where id = q and area_is_live(id)) = 0,
+                     'tasks, documents, events and sub-areas under a trashed area are hidden');
+  perform test.check((select count(*) from list_trash(sp) where id = p and entity_type = 'area' and deleted_by = test.id('c')) = 1
+                     and (select count(*) from list_trash(sp) where id = q) = 0,
+                     'list_trash lists the trashed area, not its untouched children');
+  update areas set deleted_at = null where id = p;
+  perform test.check((select deleted_by from areas where id = p) is null, 'restoring clears deleted_by');
+  perform test.check((select op from revisions where entity_id = p order by version desc limit 1) = 'restore',
+                     'restoring writes a restore revision');
+  perform test.check((select count(*) from tasks where id in (test.id('task_q'), test.id('task_p')) and area_is_live(area_id)) = 2
+                     and area_is_live(q), 'restoring the area brings its children back');
+end $$;
+
+-- a client cannot forge deleted_by
+do $$
+begin
+  update tasks set deleted_by = test.id('a') where id = test.id('task_q');
+  perform test.check((select deleted_by from tasks where id = test.id('task_q')) is null,
+                     'deleted_by cannot be set directly on a live row');
+end $$;
+
+-- RLS on the four entities: an editor writes, a viewer only reads
+do $$
+declare sp uuid := test.id('space_team'); x uuid;
+begin
+  insert into areas (parent_id, title) values (sp, 'Carol area') returning id into x;
+  insert into documents (space_id, area_id, title) values (sp, x, 'Carol doc');
+  insert into events (space_id, area_id, title, start_at, end_at) values (sp, x, 'Carol event', now(), now());
+  perform test.check((select count(*) from areas where id = x) + (select count(*) from documents where area_id = x)
+                     + (select count(*) from events where area_id = x) = 3, 'editor can insert areas, documents and events');
+end $$;
+
+do $$
+declare n1 int; n2 int; n3 int; n4 int;
+begin
+  update areas set title = 'Carol area 2' where title = 'Carol area';
+  get diagnostics n1 = row_count;
+  update documents set title = 'Carol doc 2' where title = 'Carol doc';
+  get diagnostics n2 = row_count;
+  update tasks set title = 'Build X 2' where id = test.id('task_q');
+  get diagnostics n3 = row_count;
+  update events set title = 'Carol event 2' where title = 'Carol event';
+  get diagnostics n4 = row_count;
+  perform test.check(n1 = 1 and n2 = 1 and n3 = 1 and n4 = 1, 'editor can update areas, documents, tasks and events');
+  perform test.zero_rows(format('update areas set deleted_at = now() where id = %L', test.id('space_team')),
+                         'editor cannot trash the space');
+end $$;
+
+select test.as_user('b');
+
+do $$
+declare sp uuid := test.id('space_team');
+begin
+  perform test.fails(format('insert into areas (parent_id, title) values (%L, ''v'')', sp),
+                     'viewer cannot insert areas', '42501', 'row-level security policy');
+  perform test.fails(format('insert into documents (space_id, area_id, title) values (%L, %L, ''v'')', sp, sp),
+                     'viewer cannot insert documents', '42501', 'row-level security policy');
+  perform test.fails(format('insert into events (space_id, area_id, title, start_at, end_at) values (%L, %L, ''v'', now(), now())', sp, sp),
+                     'viewer cannot insert events', '42501', 'row-level security policy');
+  perform test.zero_rows(format('update areas set title = ''v'' where id = %L', test.id('area_p')), 'viewer cannot update areas');
+  perform test.zero_rows(format('update documents set title = ''v'' where id = %L', test.id('doc_q')), 'viewer cannot update documents');
+  perform test.zero_rows(format('update tasks set deleted_at = now() where id = %L', test.id('task_q')), 'viewer cannot trash tasks');
+  perform test.zero_rows(format('update events set title = ''v'' where id = %L', test.id('event_q')), 'viewer cannot update events');
+  perform test.fails(format('select * from list_trash(%L)', sp), 'viewer cannot list the trash', '42501', 'only owner or editor');
+end $$;
+
+-- the owner trashes and restores the whole space
+select test.as_user('a');
+
+do $$
+declare sp uuid := test.id('space_team');
+begin
+  update areas set deleted_at = now() where id = sp;
+  perform test.check(not area_is_live(sp) and not area_is_live(test.id('area_q'))
+                     and (select count(*) from tasks where space_id = sp and area_is_live(area_id)) = 0,
+                     'trashing a space hides all its content');
+  perform create_invite(sp, 'viewer', 'd@x.io', test.h('tok_trashed'));
+end $$;
+
+select test.as_user('d');
+select test.fails_c('select accept_invite(test.h(''tok_trashed''))', 'an invite to a trashed space is invalid', '22023', 'invite_invalid');
+
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('space_team');
+begin
+  update areas set deleted_at = null where id = sp;
+  perform test.check(area_is_live(sp) and area_is_live(test.id('area_q')), 'restoring the space brings its content back');
+  delete from space_invites where token_hash = test.h('tok_trashed');
+end $$;
+
 -- ---------------------------------------------------------------- feed, maintenance
 
 do $$
@@ -778,14 +918,75 @@ select test.as_admin();
 
 -- trash purge removes records and their versions, keeps everything else
 do $$
-declare t uuid;
+declare t uuid; young uuid;
 begin
   select id into t from tasks where title = 'by Carol';
   update tasks set deleted_at = now() - interval '40 days' where id = t;
-  perform purge_deleted(interval '30 days');
+  insert into tasks (space_id, area_id, title, deleted_at)
+    values (test.id('space_team'), test.id('space_team'), 'trashed recently', now() - interval '10 days')
+    returning id into young;
+  -- area P trashed long ago: purge removes it with everything under it
+  update areas set deleted_at = now() - interval '40 days' where id = test.id('area_p');
+  perform purge_trash(interval '30 days');
+  perform test.check(exists (select 1 from tasks where id = young), 'purge_trash keeps items trashed more recently than the interval');
+  perform test.check(not exists (select 1 from areas where id in (test.id('area_p'), test.id('area_q')))
+                     and not exists (select 1 from tasks where id in (test.id('task_p'), test.id('task_q')))
+                     and not exists (select 1 from documents where id = test.id('doc_q'))
+                     and not exists (select 1 from revisions where entity_id in (test.id('area_p'), test.id('task_q'))),
+                     'purge_trash removes an old trashed area with its sub-areas, content and versions');
+  perform test.check(exists (select 1 from areas where id = test.id('space_team')), 'purge_trash keeps the live space');
   perform test.check(not exists (select 1 from tasks where id = t) and not exists (select 1 from revisions where entity_id = t),
                      'purge removes old trashed records together with their versions');
   perform test.check(exists (select 1 from tasks where id = test.id('task')), 'purge keeps live records');
+end $$;
+
+-- position: only fractional-index keys are stored
+do $$
+begin
+  perform test.check(is_valid_position('a0') and is_valid_position('a0V') and is_valid_position('Zz')
+                     and is_valid_position('b10'),
+                     'is_valid_position accepts fractional-index keys');
+  perform test.check(not is_valid_position('a') and not is_valid_position('a10') and not is_valid_position('a00')
+                     and not is_valid_position('0a') and not is_valid_position('b1') and not is_valid_position('a0 ')
+                     and not is_valid_position('A' || repeat('0', 26)),
+                     'is_valid_position rejects malformed keys');
+  perform test.fails(format('update tasks set position = ''a10'' where id = %L', test.id('task')),
+                     'a malformed position is rejected by the CHECK', '23514', 'tasks_position_check');
+end $$;
+
+-- account deletion: authorship columns of content in other people's spaces are cleared, the content stays
+do $$
+declare x uuid; t uuid;
+begin
+  insert into users (keycloak_sub, email, display_name) values ('sub-x', 'x@x.io', 'Xavier') returning id into x;
+  perform set_config('t.x', x::text, false);
+  insert into space_members (space_id, user_id, role) values (test.id('space_team'), x, 'editor');
+end $$;
+
+select test.as_user('x');
+do $$
+declare t uuid;
+begin
+  insert into tasks (space_id, area_id, title) values (test.id('space_team'), test.id('space_team'), 'by Xavier')
+    returning id into t;
+  update tasks set title = 'by Xavier 2' where id = t;
+  update tasks set deleted_at = now() where id = t;
+  perform set_config('t.task_x', t::text, false);
+  perform test.check((select (created_by, updated_by, deleted_by) = (test.id('x'), test.id('x'), test.id('x'))
+                        from tasks where id = t),
+                     'Xavier created, updated and trashed the task');
+end $$;
+
+select test.as_admin();
+do $$
+declare v int := (select version from tasks where id = test.id('task_x'));
+begin
+  delete from users where id = test.id('x');
+  perform test.check((select created_by is null and updated_by is null and deleted_by is null
+                        from tasks where id = test.id('task_x')),
+                     'deleting a user clears created_by, updated_by and deleted_by of their content in other spaces');
+  perform test.check((select version from tasks where id = test.id('task_x')) = v,
+                     'clearing authorship on account deletion does not create a version');
 end $$;
 
 -- account deletion cascades

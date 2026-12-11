@@ -41,6 +41,7 @@ export interface Areas {
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
+  deleted_by: string | null;
   description: string | null;
   icon: string | null;
   id: Generated<string>;
@@ -62,6 +63,7 @@ export interface Documents {
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
+  deleted_by: string | null;
   has_unversioned_changes: Generated<boolean>;
   id: Generated<string>;
   is_pinned: Generated<boolean>;
@@ -89,6 +91,7 @@ export interface Events {
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
+  deleted_by: string | null;
   description: Generated<Json>;
   end_at: Timestamp;
   id: Generated<string>;
@@ -150,6 +153,7 @@ export interface Tasks {
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
+  deleted_by: string | null;
   description: Generated<Json>;
   due_at: Timestamp | null;
   id: Generated<string>;

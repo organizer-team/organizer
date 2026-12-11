@@ -51,6 +51,29 @@ language sql stable as $$
   select nullif(current_setting('app.user_id', true), '')::uuid
 $$;
 
+-- ---------------------------------------------------------------- order keys
+
+-- position is a fractional-index order key (npm fractional-indexing, base-62 digits, compared with
+-- collate "C"): a head letter giving the integer part's length (a-z: 2..27, A-Z: 27..2), the integer
+-- digits, then an optional fraction that does not end in '0'; the smallest integer (A + 26 zeros) is
+-- reserved. The API validates the same format (400 invalid_position).
+create function is_valid_position(p text) returns boolean
+language plpgsql immutable set search_path = pg_catalog as $$
+declare
+  c int;
+  n int;
+begin
+  if p is null or p !~ '^[0-9A-Za-z]{2,128}$' then return false; end if;
+  c := ascii(p);
+  if c between 97 and 122 then n := c - 97 + 2;      -- a..z
+  elsif c between 65 and 90 then n := 90 - c + 2;    -- A..Z
+  else return false;
+  end if;
+  if length(p) < n then return false; end if;
+  if length(p) > n and right(p, 1) = '0' then return false; end if;
+  return p <> 'A' || repeat('0', 26);
+end $$;
+
 -- ---------------------------------------------------------------- areas
 
 create table areas (
@@ -64,7 +87,7 @@ create table areas (
   icon        text,
   labels      text[] not null default '{}',
   links       jsonb not null default '[]',
-  position    text not null default 'a0' collate "C",
+  position    text not null default 'a0' collate "C" check (is_valid_position(position)),
   archived_at timestamptz,
   version     int not null default 1,
   created_by  uuid references users (id) on delete set null,
@@ -72,6 +95,7 @@ create table areas (
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   deleted_at  timestamptz,
+  deleted_by  uuid references users (id) on delete set null,  -- set by trigger t2_trash
   unique (space_id, id),
   -- a space is an area without a parent; its space_id = id
   check ((parent_id is null and space_id = id) or (parent_id is not null and space_id <> id)),
@@ -119,7 +143,7 @@ create table documents (
   title                   text not null check (char_length(title) <= 200),
   labels                  text[] not null default '{}',
   links                   jsonb not null default '[]',
-  position                text not null default 'a0' collate "C",
+  position                text not null default 'a0' collate "C" check (is_valid_position(position)),
   is_pinned               boolean not null default false,
   content                 jsonb not null default '[]',   -- editor block tree (for reads and search)
   ydoc                    bytea,                         -- Yjs update, source of truth during co-editing
@@ -134,6 +158,7 @@ create table documents (
   created_at              timestamptz not null default now(),
   updated_at              timestamptz not null default now(),
   deleted_at              timestamptz,
+  deleted_by              uuid references users (id) on delete set null,  -- set by trigger t2_trash
   unique (space_id, id),
   foreign key (space_id, area_id) references areas (space_id, id) on delete cascade,
   foreign key (space_id, parent_document_id) references documents (space_id, id) on delete cascade
@@ -161,13 +186,14 @@ create table tasks (
   completed_at    timestamptz,
   labels          text[] not null default '{}',
   links           jsonb not null default '[]',
-  position        text not null default 'a0' collate "C",
+  position        text not null default 'a0' collate "C" check (is_valid_position(position)),
   version         int not null default 1,
   created_by      uuid references users (id) on delete set null,
   updated_by      uuid references users (id) on delete set null,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
   deleted_at      timestamptz,
+  deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
   unique (space_id, id),
   check ((status = 'done') = (completed_at is not null)),
   foreign key (space_id, area_id) references areas (space_id, id) on delete cascade,
@@ -200,13 +226,14 @@ create table events (
   attendee_ids uuid[] not null default '{}',
   labels       text[] not null default '{}',
   links        jsonb not null default '[]',
-  position     text not null default 'a0' collate "C",
+  position     text not null default 'a0' collate "C" check (is_valid_position(position)),
   version      int not null default 1,
   created_by   uuid references users (id) on delete set null,
   updated_by   uuid references users (id) on delete set null,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
   deleted_at   timestamptz,
+  deleted_by   uuid references users (id) on delete set null,  -- set by trigger t2_trash
   unique (space_id, id),
   check (end_at >= start_at),
   foreign key (space_id, area_id) references areas (space_id, id) on delete cascade
@@ -258,14 +285,18 @@ $$;
 
 -- ================================================================ versioning triggers
 
--- Keys counted as metadata: changing any of them creates a new version.
+-- Keys counted as metadata: changing any of them creates a new version. deleted_by is excluded: it
+-- changes only together with deleted_at (trigger t2_trash), which is counted, so a delete or restore
+-- still creates its revision and changed_fields lists only deleted_at. created_by is excluded too: it is
+-- immutable (guard_immutable) and only cleared by the FK action when the user is deleted, which must not
+-- create a version.
 create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
 language sql immutable as $$
   with
     o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
-                               'plain_text','has_unversioned_changes'] as j),
+                               'plain_text','has_unversioned_changes','deleted_by','created_by'] as j),
     n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
-                               'plain_text','has_unversioned_changes'] as j)
+                               'plain_text','has_unversioned_changes','deleted_by','created_by'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -289,10 +320,12 @@ language plpgsql as $$
 begin
   if new.id <> old.id then raise exception 'id is immutable'; end if;
   if new.space_id <> old.space_id then
-    raise exception 'space_id is immutable: move between spaces is not supported' using errcode = '23514';
+    raise exception 'space_id is immutable: move between spaces is not supported'
+      using errcode = '23514', constraint = 'cross_space';
   end if;
   new.created_at := old.created_at;
-  new.created_by := old.created_by;
+  -- NULL passes: the FK action on delete set null (account deletion) must be able to clear it
+  new.created_by := case when new.created_by is null then null else old.created_by end;
   return new;
 end $$;
 
@@ -310,6 +343,22 @@ begin
     new.has_unversioned_changes := true;
   elsif v_meta or is_checkpoint() then
     new.has_unversioned_changes := false;
+  end if;
+  return new;
+end $$;
+
+-- Trash: deleted_by is the user who moved the row to the trash (app.user_id), set when deleted_at
+-- becomes non-null and cleared when it becomes null again; a client cannot set it.
+create function trash_set_deleted_by() returns trigger
+language plpgsql as $$
+begin
+  if new.deleted_at is null then
+    new.deleted_by := null;
+  elsif tg_op = 'INSERT' or old.deleted_at is null then
+    new.deleted_by := app_user_id();
+  else
+    -- NULL passes so the FK action on delete set null (account deletion) can clear it
+    new.deleted_by := case when new.deleted_by is null then null else old.deleted_by end;
   end if;
   return new;
 end $$;
@@ -348,7 +397,8 @@ begin
     else
       new.updated_at := old.updated_at;
     end if;
-    new.updated_by := old.updated_by;
+    -- NULL passes so the FK action on delete set null (account deletion) can clear it
+    new.updated_by := case when new.updated_by is null then null else old.updated_by end;
   end if;
   return new;
 end $$;
@@ -413,6 +463,11 @@ create trigger t1_guard before update on tasks     for each row execute function
 create trigger t1_guard before update on events    for each row execute function guard_immutable();
 
 create trigger t2_content before update on documents for each row execute function document_content_guard();
+
+create trigger t2_trash before insert or update on areas     for each row execute function trash_set_deleted_by();
+create trigger t2_trash before insert or update on documents for each row execute function trash_set_deleted_by();
+create trigger t2_trash before insert or update on tasks     for each row execute function trash_set_deleted_by();
+create trigger t2_trash before insert or update on events    for each row execute function trash_set_deleted_by();
 
 create trigger t3_bump before insert or update on areas     for each row execute function bump_version();
 create trigger t3_bump before insert or update on documents for each row execute function bump_version();
@@ -532,6 +587,10 @@ begin
     if old.parent_id is null or new.parent_id is null then
       raise exception 'a space cannot become a nested area and vice versa' using errcode = '23514';
     end if;
+    -- checked here, not only by the deferred FK, so the error comes at once and carries a name
+    if not exists (select 1 from public.areas where id = new.parent_id and space_id = old.space_id) then
+      raise exception 'parent area is in another space' using errcode = '23514', constraint = 'cross_space';
+    end if;
   end if;
   return new;
 end $$;
@@ -556,7 +615,7 @@ begin
      select exists (select 1 from up where id = $2)', v_col, tg_table_schema, tg_table_name)
   into v_loop using v_parent, new.id;
   if v_loop then
-    raise exception 'cycle in % tree', tg_table_name using errcode = '23514';
+    raise exception 'cycle in % tree', tg_table_name using errcode = '23514', constraint = 'cycle';
   end if;
   return new;
 end $$;
@@ -734,6 +793,10 @@ begin
   if v_inv.expires_at <= now() then
     raise exception 'invite_expired' using errcode = '22023', constraint = 'invite_expired';
   end if;
+  if exists (select 1 from areas where id = v_inv.space_id and deleted_at is not null) then
+    raise exception 'invite_invalid' using errcode = '22023', constraint = 'invite_invalid',
+      detail = 'the space is in the trash';
+  end if;
   if exists (select 1 from space_members where space_id = v_inv.space_id and user_id = v_me.id) then
     raise exception 'already_member' using errcode = '23505', constraint = 'already_member';
   end if;
@@ -829,16 +892,59 @@ begin
   return v_new;
 end $$;
 
+-- ---------------------------------------------------------------- trash
+
+-- An area is live when it and every ancestor up to its space have deleted_at null. Trashing an area or
+-- a space marks only that row; its sub-areas and their documents, tasks and events are hidden with it
+-- because their area is no longer live, and come back when it is restored. Returns false for an area
+-- that does not exist or is not visible (not security definer: RLS applies).
+create function area_is_live(p_area uuid) returns boolean
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  with recursive up as (
+    select a.id, a.parent_id, a.deleted_at, 1 as depth from public.areas a where a.id = p_area
+    union all
+    select a.id, a.parent_id, a.deleted_at, up.depth + 1
+      from public.areas a join up on a.id = up.parent_id
+     where up.depth < 1000
+  )
+  select exists (select 1 from up) and not exists (select 1 from up where deleted_at is not null)
+$$;
+
+-- The trash of a space: every area, document, task and event of it with deleted_at set (also those
+-- under a trashed area). Owner and editor only: raises 42501 for a viewer or a non-member.
+create function list_trash(p_space uuid)
+returns table (entity_type entity_type, id uuid, title text, deleted_at timestamptz, deleted_by uuid)
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if not has_role(p_space, 'editor') then
+    raise exception 'only owner or editor can list the trash' using errcode = '42501';
+  end if;
+  return query
+    select 'area'::entity_type, a.id, a.title, a.deleted_at, a.deleted_by from areas a
+     where a.space_id = p_space and a.parent_id is not null and a.deleted_at is not null
+    union all
+    select 'document'::entity_type, d.id, d.title, d.deleted_at, d.deleted_by from documents d
+     where d.space_id = p_space and d.deleted_at is not null
+    union all
+    select 'task'::entity_type, t.id, t.title, t.deleted_at, t.deleted_by from tasks t
+     where t.space_id = p_space and t.deleted_at is not null
+    union all
+    select 'event'::entity_type, e.id, e.title, e.deleted_at, e.deleted_by from events e
+     where e.space_id = p_space and e.deleted_at is not null;
+end $$;
+
 -- Maintenance (daily cron, run as the database owner).
 
--- Trash: records older than p_age are deleted permanently together with their versions.
-create function purge_deleted(p_age interval default interval '30 days') returns void
+-- Empty the trash: rows trashed more than p_older_than ago are deleted permanently together with their
+-- versions. Deleting a trashed area or space cascades to everything under it (also live rows: they
+-- were hidden with it). Personal spaces are never deleted here (they cannot be trashed anyway).
+create function purge_trash(p_older_than interval default interval '30 days') returns void
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  delete from events    where deleted_at < now() - p_age;
-  delete from tasks     where deleted_at < now() - p_age;
-  delete from documents where deleted_at < now() - p_age;
-  delete from areas     where deleted_at < now() - p_age and not is_personal;
+  delete from events    where deleted_at < now() - p_older_than;
+  delete from tasks     where deleted_at < now() - p_older_than;
+  delete from documents where deleted_at < now() - p_older_than;
+  delete from areas     where deleted_at < now() - p_older_than and not is_personal;
   delete from revisions r where
        (r.entity_type = 'event'    and not exists (select 1 from events    e where e.id = r.entity_id))
     or (r.entity_type = 'task'     and not exists (select 1 from tasks     t where t.id = r.entity_id))
@@ -934,4 +1040,4 @@ grant update (display_name, avatar_url, settings) on users to organizer_app;
 grant select, insert, update, delete on users to organizer_auth;
 grant select on areas, space_members to organizer_auth;
 
-revoke execute on function purge_deleted(interval) from public;
+revoke execute on function purge_trash(interval) from public;
