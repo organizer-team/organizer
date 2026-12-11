@@ -1,0 +1,163 @@
+import { readFile } from 'node:fs/promises';
+import { createDb, type DB } from '@organizer/db';
+import type { FastifyInstance } from 'fastify';
+import { createLocalJWKSet } from 'jose';
+import { sql, type Kysely } from 'kysely';
+import pg from 'pg';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { buildApp } from './app.js';
+import { loadConfig } from './config.js';
+import { fakeDb } from './test-utils/fake-db.js';
+
+const config = loadConfig({
+  OIDC_ISSUER: 'https://auth.example.test/realms/test',
+  DATABASE_URL: 'postgres://organizer_app:x@localhost:5432/organizer',
+});
+const keySet = createLocalJWKSet({ keys: [] });
+
+describe('health endpoints with a fake db', () => {
+  let app: FastifyInstance | undefined;
+  afterEach(async () => {
+    await app?.close();
+    app = undefined;
+  });
+
+  it('GET /health answers 200 without touching the db', async () => {
+    let queries = 0;
+    app = await buildApp({ config, keySet, db: fakeDb({ onQuery: () => queries++ }) });
+    const res = await app.inject({ method: 'GET', url: '/health' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok' });
+    expect(queries).toBe(0);
+    await app.inject({ method: 'GET', url: '/health/ready' });
+    expect(queries).toBeGreaterThanOrEqual(1);
+  });
+
+  it('GET /health/ready answers 200 when the query succeeds (no token needed)', async () => {
+    app = await buildApp({ config, keySet, db: fakeDb() });
+    const res = await app.inject({ method: 'GET', url: '/health/ready' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok' });
+  });
+
+  it('GET /health/ready answers 503 and logs a warning when the query fails', async () => {
+    const lines: string[] = [];
+    app = await buildApp({
+      config,
+      keySet,
+      db: fakeDb({ mode: 'failing' }),
+      logger: { level: 'info', stream: { write: (line: string) => void lines.push(line) } },
+    });
+    const res = await app.inject({ method: 'GET', url: '/health/ready' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ status: 'unavailable' });
+    expect(res.body).not.toContain('connection refused');
+    const entries = lines.map(
+      (l) => JSON.parse(l) as { level: number; err?: { message?: string } },
+    );
+    expect(entries.some((e) => e.level === 40 && e.err?.message === 'connection refused')).toBe(
+      true,
+    );
+  });
+
+  it('GET /health/ready answers 503 and logs a warning when the query hangs', async () => {
+    const lines: string[] = [];
+    app = await buildApp({
+      config,
+      keySet,
+      db: fakeDb({ mode: 'hanging' }),
+      readyTimeoutMs: 20,
+      logger: { level: 'info', stream: { write: (line: string) => void lines.push(line) } },
+    });
+    const res = await app.inject({ method: 'GET', url: '/health/ready' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ status: 'unavailable' });
+    const entries = lines.map(
+      (l) => JSON.parse(l) as { level: number; err?: { message?: string } },
+    );
+    expect(entries.some((e) => e.level === 40 && /timed out/.test(e.err?.message ?? ''))).toBe(
+      true,
+    );
+  });
+
+  it('app.close() destroys the db', async () => {
+    const db = fakeDb();
+    const destroy = vi.spyOn(db, 'destroy');
+    const a = await buildApp({ config, keySet, db });
+    expect(destroy).not.toHaveBeenCalled();
+    await a.close();
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Superuser admin connection (scratch server only); never DATABASE_URL.
+const adminUrl = process.env.DB_TEST_ADMIN_URL;
+const DB_NAME = 'organizer_api_ready_test';
+
+function urlFor(url: string, name: string): string {
+  const u = new URL(url);
+  u.pathname = `/${name}`;
+  return u.toString();
+}
+
+async function admin(url: string, run: (client: pg.Client) => Promise<unknown>): Promise<void> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    await run(client);
+  } finally {
+    await client.end();
+  }
+}
+
+describe.skipIf(!adminUrl)('GET /health/ready against a real database', () => {
+  let db: Kysely<DB>;
+  let app: FastifyInstance | undefined;
+  const poolErrors: Error[] = [];
+
+  beforeAll(async () => {
+    const url = adminUrl!;
+    const schema = await readFile(new URL('../../../db/schema.sql', import.meta.url), 'utf8');
+    await admin(url, async (c) => {
+      await c.query(`drop database if exists ${DB_NAME}`);
+      await c.query(`create database ${DB_NAME}`);
+    });
+    await admin(urlFor(url, DB_NAME), (c) => c.query(schema));
+    db = createDb(urlFor(url, DB_NAME), { onPoolError: (err) => poolErrors.push(err) });
+  });
+
+  afterAll(async () => {
+    // app.close() destroys db; destroy it directly only if the app was never built.
+    if (app) await app.close();
+    else await db?.destroy();
+    await admin(adminUrl!, (c) => c.query(`drop database if exists ${DB_NAME}`));
+  });
+
+  it('runs a typed query and answers 200', async () => {
+    // As organizer_app, so RLS applies as in production.
+    const rows = await db.transaction().execute(async (trx) => {
+      await sql`set local role organizer_app`.execute(trx);
+      return trx.selectFrom('areas').select('id').execute();
+    });
+    expect(rows).toEqual([]);
+    app = await buildApp({ config, keySet, db });
+    const res = await app.inject({ method: 'GET', url: '/health/ready' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok' });
+  });
+
+  it('survives an idle connection being terminated and answers 200 after reconnect', async () => {
+    app ??= await buildApp({ config, keySet, db });
+    // Make sure the pool holds an idle client, then kill its backend.
+    await app.inject({ method: 'GET', url: '/health/ready' });
+    await admin(adminUrl!, (c) =>
+      c.query(
+        'select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()',
+        [DB_NAME],
+      ),
+    );
+    await expect.poll(() => poolErrors.length, { timeout: 5000 }).toBeGreaterThan(0);
+    const res = await app.inject({ method: 'GET', url: '/health/ready' });
+    expect(res.statusCode).toBe(200);
+  });
+});

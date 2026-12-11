@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, discoverJwksUri } from '@organizer/auth';
+import { createDb } from '@organizer/db';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { registerShutdown } from './shutdown.js';
@@ -6,8 +7,30 @@ import { registerShutdown } from './shutdown.js';
 async function main(): Promise<void> {
   const config = loadConfig();
   const jwksUri = await discoverJwksUri(config.oidcIssuer);
-  const app = await buildApp({ config, keySet: createRemoteJWKSet(jwksUri), logger: true });
-  await app.listen({ port: config.port, host: config.host });
+  // The db exists before the app; pool errors go to the app logger once it exists, to console.warn before.
+  const logRef: { current?: { warn: (obj: object, msg: string) => void } } = {};
+  const db = createDb(config.databaseUrl, {
+    onPoolError: (err) =>
+      logRef.current
+        ? logRef.current.warn({ err }, 'database pool error (idle client)')
+        : console.warn('database pool error (idle client):', err.message),
+  });
+  const app = await buildApp({
+    config,
+    keySet: createRemoteJWKSet(jwksUri),
+    db,
+    logger: true,
+  }).catch(async (err: unknown) => {
+    await db.destroy();
+    throw err;
+  });
+  logRef.current = app.log;
+  try {
+    await app.listen({ port: config.port, host: config.host });
+  } catch (err) {
+    await app.close(); // onClose destroys the db
+    throw err;
+  }
   registerShutdown(app);
 }
 

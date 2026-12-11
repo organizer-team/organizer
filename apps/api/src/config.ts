@@ -9,6 +9,11 @@ const schema = z.object({
     .refine((v) => !v.endsWith('/'), {
       error: "must not end with '/' (use the token's exact iss, e.g. https://host/realms/name)",
     }),
+  DATABASE_URL: z.url({
+    protocol: /^postgres(ql)?$/,
+    error: (issue) =>
+      issue.input === undefined ? 'is required' : 'must be a postgres:// or postgresql:// URL',
+  }),
   OIDC_AUDIENCE: z.string().min(1).default('organizer'),
   OIDC_CLIENT_ID: z.string().min(1).default('organizer'),
   JWT_CLOCK_TOLERANCE_SEC: z.coerce.number().int().min(0).default(30),
@@ -18,6 +23,8 @@ const schema = z.object({
 
 export interface Config {
   oidcIssuer: string;
+  /** PostgreSQL connection URL; the API connects as organizer_app (ADR-009). */
+  databaseUrl: string;
   oidcAudience: string;
   oidcClientId: string;
   jwtClockToleranceSec: number;
@@ -39,6 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const c = result.data;
   return {
     oidcIssuer: c.OIDC_ISSUER,
+    databaseUrl: c.DATABASE_URL,
     oidcAudience: c.OIDC_AUDIENCE,
     oidcClientId: c.OIDC_CLIENT_ID,
     jwtClockToleranceSec: c.JWT_CLOCK_TOLERANCE_SEC,
