@@ -53,8 +53,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 ## Auth
 
 - Every API route needs a valid Keycloak access token (`Authorization: Bearer <token>`, header only); the verified
-  identity is `request.user` (`AuthUser`). Mark a route public with `config: { public: true }` (only `GET /health`
-  so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
+  identity is `request.user` (`AuthUser`). Mark a route public with `config: { public: true }` (only `GET /health` and
+  `GET /health/ready` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
   Unknown routes get 401 without a token and 404 with one. `request.user` is `AuthUser | null` (null on public routes); protected handlers narrow it.
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
@@ -68,14 +68,16 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 
 ## Run the API locally
 
-- Env: `OIDC_ISSUER` is required; the others have defaults (see Auth). `dev` and `start` read the root `.env` if it
+- Env: `OIDC_ISSUER` and `DATABASE_URL` (`postgres://` or `postgresql://`; the API connects as `organizer_app`,
+  ADR-009) are required; the others have defaults (see Auth). `dev` and `start` read the root `.env` if it
   exists (Node `--env-file-if-exists`; variables already set win), else only the process environment.
 - Commands (plain `pnpm` elsewhere; on this host `npx -y pnpm@12.28.0`): `dev:api` (tsx watch), `build:api`
   (esbuild bundle `apps/api/dist/server.js`: `@organizer/*` bundled, third-party deps external and required in
   apps/api `dependencies`, else the build fails), `start:api` (runs the bundle).
-- Expected: `GET /health` 200; `GET /api/me` without a token 401 with `WWW-Authenticate: Bearer error="invalid_token"`;
+- Expected: `GET /health` 200 (liveness, no database); `GET /health/ready` runs `select 1`: 200 `{"status":"ok"}`,
+  503 `{"status":"unavailable"}` if the database is down or slow (the process keeps running); `GET /api/me` without a token 401 with `WWW-Authenticate: Bearer error="invalid_token"`;
   invalid issuer or config: exit 1; the last stderr line is `Startup failed: ...` (Node may first print that `../../.env` was not found). Needs Node >= 22.9 (`--env-file-if-exists`).
-- Shutdown: SIGINT/SIGTERM close the server (`app.close()`) and exit 0; exit 1 if close fails; a second signal while closing is ignored.
+- Shutdown: SIGINT/SIGTERM close the server (`app.close()`) and exit 0; exit 1 if close fails; a second signal while closing is ignored. Closing the app also closes the database pool (`onClose`).
 
 ## Commands
 

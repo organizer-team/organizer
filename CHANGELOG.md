@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-11 · apps/api connects to PostgreSQL (Kysely, /health/ready)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api/src/config.ts`: `DATABASE_URL` required (`postgres://` or `postgresql://`) → `Config.databaseUrl`; documented in `.env.example`.
+- `apps/api/src/app.ts`: `buildApp` takes an injected `db: Kysely<DB>` (from `@organizer/db`; no new codegen or types file) and destroys it in an `onClose` hook, so the shutdown flow closes the pool. New public `GET /health/ready`: `select 1` raced against `readyTimeoutMs` (default 2000); 200 `{status:'ok'}`, else 503 `{status:'unavailable'}` with a warn log. `GET /health` unchanged (no database).
+- `apps/api/src/server.ts`: `createDb(config.databaseUrl, { onPoolError })`; pool errors logged at warn (`console.warn` before the app logger exists); the pool is closed if startup fails.
+- `packages/db/src/index.ts`: `createDb(url, { onPoolError?, connectionTimeoutMillis? })`. It always attaches a pool `error` listener (an idle client killed by the server used to crash the process) and sets `connectionTimeoutMillis` (default 5000; before, pg waited forever).
+- `apps/api/src/test-utils/fake-db.ts` (new): a fake `Kysely<DB>` (modes ok, failing and hanging; connection-level query counter). `apps/api/src/ready.test.ts` (new) has unit tests: `/health` runs no query, ready 200, 503 on failure, 503 on a hang, destroy on close. Its integration tests (`DB_TEST_ADMIN_URL`) use a temporary database: a typed query as `organizer_app`, ready 200, and recovery after `pg_terminate_backend`. `auth.test.ts` gains the `db` option and `DATABASE_URL` config tests.
+- `CLAUDE.md`: public routes, `DATABASE_URL` required, `/health/ready` expectations, pool closed on shutdown.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`, all exit 0: `lint` (1 s); `typecheck` (5 s); `format:check` (2 s); `test` (3 s): shared 9 passed, auth 10 passed, api 41 passed and 3 skipped of 44; `build:api` (1 s).
+- Against a scratch `postgres:16` container (`DB_TEST_ADMIN_URL`), all exit 0: `test` (4 s): api 44 passed of 44; `db:test` (2 s): ALL TESTS PASSED; `db:codegen` (2 s): `packages/db/src/types.ts` unchanged. This host has no `psql`, so a wrapper ran `psql` from the `postgres:16` image.
+- Built server with `DATABASE_URL`: `/health` 200 and `/health/ready` 200. With the database container stopped: ready 503, the process stays up. Paused: 503 after 2.0 s, then 200 after unpause. SIGTERM: exit 0.
+- Strict review: round 1 rejected (readiness could hang; CLAUDE.md out of date), round 2 approved.
+
+**Open**
+
+- After a readiness timeout the query keeps its pool connection until TCP fails. Add `query_timeout` or `statement_timeout` in `createDb`.
+- RLS: the schema creates `organizer_app` and `organizer_auth` as NOLOGIN roles. There is no login role for the API that is a member of them, and the per-request transaction (`set local role organizer_app` plus `set_config('app.user_id', …, true)`) is not implemented yet.
+- Nits: the fixed test database names collide if two runs share one server; a Unix-socket `DATABASE_URL` (`postgres:///db?host=…`) is probably rejected by the config.
+
 ## 2026-12-11 · Graceful shutdown of apps/api on SIGINT/SIGTERM
 
 Not committed yet.

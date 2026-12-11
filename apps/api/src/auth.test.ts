@@ -14,11 +14,13 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { fakeDb } from './test-utils/fake-db.js';
 
 // Tokens are minted locally: RSA keys from jose, a local JWKS, SignJWT. No network
 // except a loopback JWKS server in the key-rotation test.
 const ISS = 'https://auth.example.test/realms/test';
-const config = loadConfig({ OIDC_ISSUER: ISS });
+const DB_URL = 'postgres://organizer_app:x@localhost:5432/organizer';
+const config = loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: DB_URL });
 
 interface Key {
   kid: string;
@@ -85,7 +87,11 @@ const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
 beforeAll(async () => {
   key = await makeKey('k1');
   otherKey = await makeKey('k1'); // same kid, different key
-  app = await buildApp({ config, keySet: createLocalJWKSet({ keys: [key.jwk] }) });
+  app = await buildApp({
+    config,
+    keySet: createLocalJWKSet({ keys: [key.jwk] }),
+    db: fakeDb(),
+  });
 });
 
 afterAll(async () => {
@@ -263,7 +269,7 @@ describe('key rotation', () => {
     const keySet = createRemoteJWKSet(new URL(`http://127.0.0.1:${port}/certs`), {
       cooldownDuration: 0,
     });
-    rotApp = await buildApp({ config, keySet });
+    rotApp = await buildApp({ config, keySet, db: fakeDb() });
     const call = async (t: string) =>
       (
         await rotApp.inject({
@@ -302,6 +308,7 @@ describe('key set fetch failure', () => {
     failApp = await buildApp({
       config,
       keySet: createRemoteJWKSet(new URL(`http://127.0.0.1:${port}/certs`)),
+      db: fakeDb(),
       logger: { level: 'debug', stream: { write: (line: string) => void lines.push(line) } },
     });
     const token = await mint();
@@ -322,30 +329,50 @@ describe('key set fetch failure', () => {
 
 describe('loadConfig', () => {
   it('fails when OIDC_ISSUER is missing, naming the variable', () => {
-    expect(() => loadConfig({})).toThrow(/OIDC_ISSUER: is required/);
+    expect(() => loadConfig({ DATABASE_URL: DB_URL })).toThrow(/OIDC_ISSUER: is required/);
   });
 
   it('fails on an invalid value and lists it', () => {
-    expect(() => loadConfig({ OIDC_ISSUER: 'not a url', JWT_CLOCK_TOLERANCE_SEC: '-1' })).toThrow(
+    expect(() =>
+      loadConfig({ DATABASE_URL: DB_URL, OIDC_ISSUER: 'not a url', JWT_CLOCK_TOLERANCE_SEC: '-1' }),
+    ).toThrow(
       /OIDC_ISSUER[\s\S]*JWT_CLOCK_TOLERANCE_SEC|JWT_CLOCK_TOLERANCE_SEC[\s\S]*OIDC_ISSUER/,
     );
   });
 
   it('rejects a non-http(s) issuer', () => {
-    expect(() => loadConfig({ OIDC_ISSUER: 'ftp://auth.example.test/realms/test' })).toThrow(
-      /OIDC_ISSUER: must be an http\(s\) URL/,
-    );
+    expect(() =>
+      loadConfig({ DATABASE_URL: DB_URL, OIDC_ISSUER: 'ftp://auth.example.test/realms/test' }),
+    ).toThrow(/OIDC_ISSUER: must be an http\(s\) URL/);
   });
 
   it('rejects an issuer with a trailing slash', () => {
-    expect(() => loadConfig({ OIDC_ISSUER: `${ISS}/` })).toThrow(
+    expect(() => loadConfig({ DATABASE_URL: DB_URL, OIDC_ISSUER: `${ISS}/` })).toThrow(
       /OIDC_ISSUER: must not end with '\/'/,
     );
   });
 
+  it('fails when DATABASE_URL is missing, naming the variable', () => {
+    expect(() => loadConfig({ OIDC_ISSUER: ISS })).toThrow(/DATABASE_URL: is required/);
+  });
+
+  it('rejects a non-postgres DATABASE_URL', () => {
+    for (const v of ['mysql://u:p@localhost/db', 'not a url']) {
+      expect(() => loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: v })).toThrow(
+        /DATABASE_URL: must be a postgres:\/\/ or postgresql:\/\/ URL/,
+      );
+    }
+  });
+
+  it('accepts a postgresql:// DATABASE_URL', () => {
+    const url = 'postgresql://organizer_app:x@db:5432/organizer';
+    expect(loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: url }).databaseUrl).toBe(url);
+  });
+
   it('applies defaults', () => {
-    expect(loadConfig({ OIDC_ISSUER: ISS })).toEqual({
+    expect(loadConfig({ OIDC_ISSUER: ISS, DATABASE_URL: DB_URL })).toEqual({
       oidcIssuer: ISS,
+      databaseUrl: DB_URL,
       oidcAudience: 'organizer',
       oidcClientId: 'organizer',
       jwtClockToleranceSec: 30,
