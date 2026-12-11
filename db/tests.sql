@@ -92,8 +92,11 @@ do $$
 declare a uuid; b uuid; c uuid; d uuid;
 begin
   insert into users (keycloak_sub, email, display_name) values ('sub-a', 'a@x.io', 'Alice') returning id into a;
+  -- Bob stays unverified until the invite section checks that accept_invite refuses him
+  update users set email_verified = true where id = a;
   insert into users (keycloak_sub, email, display_name) values ('sub-b', 'b@x.io', 'Bob')   returning id into b;
   insert into users (keycloak_sub, email, display_name) values ('sub-c', 'c@x.io', 'Carol') returning id into c;
+  update users set email_verified = true where id = c;
   insert into users (keycloak_sub, email, display_name) values ('sub-d', 'd@x.io', 'Dave')  returning id into d;
   perform set_config('t.a', a::text, false);
   perform set_config('t.b', b::text, false);
@@ -107,6 +110,10 @@ begin
 
   perform test.check((select count(*) from areas where is_personal) = 4, 'each user gets a personal space');
   perform test.check((select count(*) from space_members where role = 'owner') = 4, 'creator is owner of the personal space');
+  perform test.check((select bool_and(a.is_personal and m.user_id = a.created_by and m.role = 'owner')
+                        from space_members m join areas a on a.id = m.space_id) and (select count(*) from space_members) = 4,
+                     'the sign-up trigger creates is_personal spaces whose only member is the creator as owner');
+  perform test.check(not (select email_verified from users where id = b), 'email_verified defaults to false');
   perform test.check((select count(*) from revisions where entity_type = 'area' and op = 'create') = 4,
                      'creating a space writes revision 1');
   -- email is not unique: two Keycloak accounts may share one (removed again so later counts hold)
@@ -254,15 +261,95 @@ begin
   perform test.check((select count(*) from users) = 1, 'Bob sees only himself in users');
 end $$;
 
+-- ---------------------------------------------------------------- personal space is single-user
+
+select test.as_user('a');
+
+do $$
+declare sp uuid := test.id('space_a');
+begin
+  perform test.fails('insert into areas (title, is_personal, created_by) values (''Fake'', true, app_user_id())',
+                     'a client cannot create a personal space', '42501', 'row-level security policy');
+  perform test.fails(format('update areas set is_personal = false where id = %L', sp),
+                     'is_personal cannot be changed', '23514', 'is_personal is immutable');
+  perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''viewer'')', sp, test.id('b')),
+                     'the owner cannot add a member to a personal space', '23514', 'personal space cannot have other members');
+  perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''owner'')', sp, test.id('b')),
+                     'the owner cannot add a second owner to a personal space', '23514', 'personal space cannot have other members');
+  perform test.fails(format('select create_invite(%L, ''viewer'', ''b@x.io'', interval ''1 day'')', sp),
+                     'create_invite on a personal space is rejected', '23514', 'personal space cannot have invites');
+  perform test.fails(format('insert into space_invites (space_id, role, token_hash, expires_at) values (%L, ''viewer'', ''\x01'', now() + interval ''1 day'')', sp),
+                     'a direct invite insert on a personal space is rejected', '23514', 'personal space cannot have invites');
+  perform test.fails(format('delete from space_members where space_id = %L and user_id = %L', sp, test.id('a')),
+                     'the creator cannot leave the personal space', '23514', 'personal space owner cannot be removed');
+  perform test.fails(format('update space_members set role = ''editor'' where space_id = %L and user_id = %L', sp, test.id('a')),
+                     'the creator''s role in the personal space cannot be changed', '23514', 'personal space membership cannot be changed');
+  -- the old session switch app.allow_personal_delete grants nothing
+  perform set_config('app.allow_personal_delete', 'on', true);
+  perform test.fails(format('delete from areas where id = %L', sp),
+                     'the app role cannot delete a personal space, even with app.allow_personal_delete on', '23514', 'personal space cannot be deleted');
+  perform test.fails(format('delete from space_members where space_id = %L and user_id = %L', sp, test.id('a')),
+                     'the creator row cannot be deleted, even with app.allow_personal_delete on', '23514', 'personal space owner cannot be removed');
+  perform set_config('app.allow_personal_delete', '', true);
+end $$;
+
+select test.as_admin();
+
+do $$
+begin
+  perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''editor'')', test.id('space_a'), test.id('b')),
+                     'a personal space cannot get other members even past RLS', '23514', 'personal space cannot have other members');
+  perform test.check((select count(*) from space_members where space_id = test.id('space_a')) = 1,
+                     'the personal space keeps only its owner row');
+end $$;
+
+-- ---------------------------------------------------------------- temp tables cannot shadow schema objects
+-- Every function that reads tables has search_path pg_catalog, public, pg_temp (pg_temp last), so a
+-- temp table of the caller named like a catalog or schema table is never used by it.
+
+select set_config('t.space_b', (select id::text from areas where is_personal and created_by = test.id('b')), false);
+select test.check((select p.proowner from pg_catalog.pg_proc p where p.oid = 'public.delete_user_spaces()'::regprocedure)
+                  = (select c.relowner from pg_catalog.pg_class c where c.oid = 'public.areas'::regclass),
+                  'delete_user_spaces is owned by the owner of areas (area_protect_personal relies on it)');
+select test.as_user('a');
+
+do $$
+declare sp uuid := test.id('space_a');
+begin
+  create temp table pg_class (oid oid, relowner oid);
+  insert into pg_temp.pg_class values ('public.areas'::regclass, (select oid from pg_catalog.pg_roles where rolname = current_user));
+  create temp table space_members (space_id uuid, user_id uuid, role space_role);
+  insert into pg_temp.space_members values (test.id('space_b'), test.id('a'), 'owner');
+  create temp table areas (id uuid, is_personal boolean, created_by uuid);
+  insert into pg_temp.areas values (sp, false, test.id('a'));
+
+  perform test.fails(format('delete from public.areas where id = %L', sp),
+                     'a temp pg_class with a forged owner does not allow deleting a personal space', '23514', 'personal space cannot be deleted');
+  perform test.check((select count(*) from public.areas where id = test.id('space_b')) = 0,
+                     'a temp space_members with a forged membership does not reveal a foreign space');
+  perform test.fails(format('insert into public.space_members (space_id, user_id, role) values (%L, %L, ''viewer'')', sp, test.id('b')),
+                     'a temp areas row marking the space as not personal does not allow adding a member', '23514', 'personal space cannot have other members');
+  drop table pg_temp.pg_class, pg_temp.space_members, pg_temp.areas;
+end $$;
+
 -- ---------------------------------------------------------------- invites and roles
 
 select test.as_user('a');
 
 do $$
-declare t_viewer text; t_editor text;
+declare t_viewer text; t_editor text; team uuid; t uuid;
 begin
-  t_viewer := create_invite(test.id('space_a'), 'viewer', 'b@x.io', interval '1 day');
-  t_editor := create_invite(test.id('space_a'), 'editor', 'c@x.io', interval '1 day');
+  -- Alice creates a second, shared space through a plain INSERT ... RETURNING
+  insert into areas (title) values ('Team') returning id into team;
+  perform set_config('t.space_team', team::text, false);
+  perform test.check((select space_id from areas where id = team) = team
+                     and (select role from space_members where space_id = team and user_id = test.id('a')) = 'owner',
+                     'a new top-level area becomes a space with its creator as owner');
+  insert into tasks (space_id, area_id, title) values (team, team, 'Team task') returning id into t;
+  perform set_config('t.task_team', t::text, false);
+
+  t_viewer := create_invite(team, 'viewer', 'b@x.io', interval '1 day');
+  t_editor := create_invite(team, 'editor', 'c@x.io', interval '1 day');
   perform set_config('t.tok_b', t_viewer, false);
   perform set_config('t.tok_c', t_editor, false);
   perform test.check((select count(*) from space_invites where token_hash = sha256(convert_to(t_viewer, 'UTF8'))) = 1,
@@ -274,24 +361,34 @@ select test.as_user('b');
 
 do $$
 begin
+  perform test.fails(format('select accept_invite(%L)', current_setting('t.tok_b')),
+                     'an unverified email cannot accept an invite', '42501', 'email_not_verified');
+end $$;
+
+select test.as_admin();
+update users set email_verified = true where id = test.id('b');
+select test.as_user('b');
+
+do $$
+begin
   perform test.fails(format('select accept_invite(%L)', current_setting('t.tok_c')), 'invite for another email is rejected', '42501', 'invite is for another email');
   perform accept_invite(current_setting('t.tok_b'));
-  perform test.check((select role from space_members where user_id = test.id('b') and space_id = test.id('space_a')) = 'viewer',
-                     'Bob joined as viewer');
+  perform test.check((select role from space_members where user_id = test.id('b') and space_id = test.id('space_team')) = 'viewer',
+                     'a verified Bob joined as viewer');
   perform test.check((select count(*) from tasks) = 1, 'viewer can read tasks');
   perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
-                            test.id('space_a'), test.id('space_a'), 'viewer write'),
+                            test.id('space_team'), test.id('space_team'), 'viewer write'),
                      'viewer cannot insert', '42501', 'row-level security policy');
 end $$;
 
 do $$
 declare n int;
 begin
-  update tasks set title = 'hacked' where id = test.id('task');
+  update tasks set title = 'hacked' where id = test.id('task_team');
   get diagnostics n = row_count;
   perform test.check(n = 0, 'viewer cannot update (0 rows)');
   perform test.fails('select accept_invite(' || quote_literal(current_setting('t.tok_b')) || ')', 'invite cannot be used twice', '22023', 'invite is invalid or expired');
-  perform test.fails(format('select create_invite(%L, ''viewer'', null, interval ''1 day'')', test.id('space_a')),
+  perform test.fails(format('select create_invite(%L, ''viewer'', null, interval ''1 day'')', test.id('space_team')),
                      'viewer cannot create invites', '42501', 'only owner can invite');
 end $$;
 
@@ -301,12 +398,12 @@ do $$
 declare t2 uuid;
 begin
   perform accept_invite(current_setting('t.tok_c'));
-  insert into tasks (space_id, area_id, title) values (test.id('space_a'), test.id('space_a'), 'by Carol') returning id into t2;
+  insert into tasks (space_id, area_id, title) values (test.id('space_team'), test.id('space_team'), 'by Carol') returning id into t2;
   perform test.check((select created_by from tasks where id = t2) = test.id('c'), 'editor can create; author recorded');
   perform set_config('t.task_c', t2::text, false);
   perform test.zero_rows(format('delete from tasks where id = %L', t2), 'editor cannot hard-delete');
   perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''viewer'')',
-                            test.id('space_a'), test.id('a')), 'editor cannot manage members', '42501', 'row-level security policy');
+                            test.id('space_team'), test.id('d')), 'editor cannot manage members', '42501', 'row-level security policy');
 end $$;
 
 -- ---------------------------------------------------------------- integrity constraints
@@ -314,14 +411,8 @@ end $$;
 select test.as_user('a');
 
 do $$
-declare other_space uuid; x uuid;
+declare other_space uuid := test.id('space_team'); x uuid;
 begin
-  -- Alice creates a second, shared space through a plain INSERT ... RETURNING
-  insert into areas (title) values ('Team') returning id into other_space;
-  perform set_config('t.space_team', other_space::text, false);
-  perform test.check((select space_id from areas where id = other_space) = other_space
-                     and (select role from space_members where space_id = other_space and user_id = test.id('a')) = 'owner',
-                     'a new top-level area becomes a space with its creator as owner');
 
   perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
                             test.id('space_a'), other_space, 'wrong area'),
@@ -339,7 +430,6 @@ begin
                      'a space cannot become nested', '23514', 'a space cannot become a nested area');
   perform test.fails(format('update areas set deleted_at = now() where id = %L', test.id('space_a')),
                      'personal space cannot be trashed', '23514', 'personal space cannot be archived or deleted');
-  perform test.fails(format('delete from areas where id = %L', test.id('space_a')), 'personal space cannot be deleted', '23514', 'personal space cannot be deleted');
 end $$;
 
 do $$
@@ -360,14 +450,24 @@ begin
                             test.id('space_a'), test.id('space_a')), 'done task requires completed_at', '23514', 'tasks_check');
 end $$;
 
+-- memberships and invites cannot be moved into a personal space
+do $$
+begin
+  perform test.fails(format('update space_members set space_id = %L where space_id = %L and user_id = %L',
+                            test.id('space_a'), test.id('space_team'), test.id('b')),
+                     'a team membership cannot be moved into a personal space', '23514', 'personal space cannot have other members');
+  perform test.fails(format('update space_invites set space_id = %L where space_id = %L', test.id('space_a'), test.id('space_team')),
+                     'an invite cannot be moved into a personal space', '23514', 'personal space cannot have invites');
+end $$;
+
 -- assignee is nulled when the member leaves the space
 do $$
 declare t uuid;
 begin
-  insert into space_members (space_id, user_id, role) values (test.id('space_team'), test.id('c'), 'editor');
+  insert into space_members (space_id, user_id, role) values (test.id('space_team'), test.id('d'), 'editor');
   insert into tasks (space_id, area_id, title, assignee_id)
-    values (test.id('space_team'), test.id('space_team'), 'assigned', test.id('c')) returning id into t;
-  delete from space_members where space_id = test.id('space_team') and user_id = test.id('c');
+    values (test.id('space_team'), test.id('space_team'), 'assigned', test.id('d')) returning id into t;
+  delete from space_members where space_id = test.id('space_team') and user_id = test.id('d');
   perform test.check((select assignee_id from tasks where id = t) is null, 'assignee is cleared when the member is removed');
 end $$;
 
@@ -495,7 +595,7 @@ end $$;
 reset role;
 -- restore the real sender, identical to schema.sql
 create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
-language sql set search_path = pg_catalog, public as $$
+language sql set search_path = pg_catalog, public, pg_temp as $$
   select pg_catalog.pg_notify(p_channel, p_payload)
 $$;
 select test.check((select prosrc like '%pg_catalog.pg_notify%' and prosrc not like '%test.notices%'
@@ -527,11 +627,26 @@ end $$;
 
 -- account deletion cascades
 do $$
+declare sp_b uuid := (select id from areas where is_personal and created_by = test.id('b'));
 begin
+  perform test.check(sp_b is not null, 'Bob has a personal space before deletion');
   delete from users where id = test.id('b');
   perform test.check(not exists (select 1 from space_members where user_id = test.id('b'))
-                     and not exists (select 1 from areas where is_personal and created_by = test.id('b')),
+                     and not exists (select 1 from areas where id = sp_b),
                      'deleting a user removes memberships and their personal space');
 end $$;
+
+-- account deletion by organizer_auth (the API's user-resolution role) runs delete_user_spaces as definer
+grant usage on schema test to organizer_auth;
+grant execute on all functions in schema test to organizer_auth;
+select set_config('t.space_d', (select id from areas where is_personal and created_by = test.id('d'))::text, false);
+set role organizer_auth;
+do $$
+begin
+  delete from users where id = test.id('d');
+end $$;
+reset role;
+select test.check(not exists (select 1 from areas where id = test.id('space_d')),
+                  'organizer_auth deleting a user removes their personal space');
 
 select 'ALL TESTS PASSED' as result;

@@ -18,11 +18,11 @@ export function registerMeRoutes(app: FastifyInstance, db: Kysely<DB>): void {
     const row = await withUserTx(db, me.id, async (trx) => {
       const user = await trx
         .selectFrom('users')
-        .select(['id', 'display_name as name', 'email'])
+        .select(['id', 'display_name as name', 'email', 'email_verified as emailVerified'])
         .where('id', '=', me.id)
         .executeTakeFirst();
-      // My personal space is the one I created: membership alone is not unique (another
-      // owner may add me as owner of theirs). Oldest first if there were ever two.
+      // My personal space is the one I created (the schema allows no other member in it).
+      // The ordering is defensive only (sign-up creates exactly one).
       const space = await trx
         .selectFrom('areas')
         .select('id')
@@ -42,9 +42,9 @@ export function registerMeRoutes(app: FastifyInstance, db: Kysely<DB>): void {
 
   app.get('/api/spaces', async (request) => {
     const me = currentUser(request);
-    // Only my own personal space counts as personal. `is not distinct from` keeps it
-    // boolean when created_by is null (creator deleted: on delete set null).
-    const isMine = sql<boolean>`areas.is_personal and areas.created_by is not distinct from ${me.id}`;
+    // A personal space has only its creator as member (enforced in the schema), so a
+    // personal space I am a member of is my own.
+    const isMine = sql<boolean>`areas.is_personal`;
     const rows = await withUserTx(db, me.id, (trx) =>
       trx
         .selectFrom('areas')

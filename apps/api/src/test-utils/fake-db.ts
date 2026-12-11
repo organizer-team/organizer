@@ -19,23 +19,27 @@ export interface RecordedQuery {
 }
 
 type OnQuery = (query: RecordedQuery) => void;
+/** Rows a query returns in `ok` mode (default: none). */
+type Respond = (query: RecordedQuery) => unknown[];
 
 class FakeDriver extends DummyDriver {
   constructor(
     private readonly mode: FakeDbMode,
     private readonly onQuery: OnQuery,
+    private readonly respond: Respond,
   ) {
     super();
   }
 
   override async acquireConnection(): Promise<DatabaseConnection> {
-    const { mode, onQuery } = this;
+    const { mode, onQuery, respond } = this;
     return {
       executeQuery: (query: CompiledQuery): Promise<QueryResult<never>> => {
-        onQuery({ sql: query.sql, parameters: query.parameters });
+        const recorded = { sql: query.sql, parameters: query.parameters };
+        onQuery(recorded);
         if (mode === 'failing') return Promise.reject(new Error('connection refused'));
         if (mode === 'hanging') return new Promise(() => {});
-        return Promise.resolve({ rows: [] });
+        return Promise.resolve({ rows: respond(recorded) as never[] });
       },
       // eslint-disable-next-line require-yield
       streamQuery: async function* () {
@@ -58,7 +62,7 @@ class FakeDriver extends DummyDriver {
 }
 
 /**
- * A Kysely<DB> without a database. Queries return no rows (`ok`), reject
+ * A Kysely<DB> without a database. Queries return `respond`'s rows, by default none (`ok`), reject
  * (`failing`) or never settle (`hanging`); `onQuery` is called with the compiled
  * SQL and parameters of every query that reaches the connection, and with
  * `begin`, `commit` or `rollback` for transaction steps. `destroy` can be spied on.
@@ -66,11 +70,12 @@ class FakeDriver extends DummyDriver {
 export function fakeDb({
   mode = 'ok',
   onQuery = () => {},
-}: { mode?: FakeDbMode; onQuery?: OnQuery } = {}): Kysely<DB> {
+  respond = () => [],
+}: { mode?: FakeDbMode; onQuery?: OnQuery; respond?: Respond } = {}): Kysely<DB> {
   return new Kysely<DB>({
     dialect: {
       createAdapter: () => new PostgresAdapter(),
-      createDriver: () => new FakeDriver(mode, onQuery),
+      createDriver: () => new FakeDriver(mode, onQuery, respond),
       createIntrospector: (db) => new PostgresIntrospector(db),
       createQueryCompiler: () => new PostgresQueryCompiler(),
     },

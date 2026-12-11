@@ -48,14 +48,61 @@ describe('resolveUser (no database)', () => {
     expect(sqls[0]).toBe('begin');
     expect(sqls[1]).toBe('set local role organizer_auth');
     expect(sqls[2]).toBe(
-      'select id, email::text as email, display_name from users where keycloak_sub = $1',
+      'select id, email::text as email, display_name, email_verified from users where keycloak_sub = $1',
     );
     expect(log[2]!.parameters).toEqual(['sub-1']);
     expect(sqls[3]).toMatch(/^insert into users .* on conflict \(keycloak_sub\) do update/);
-    expect(log[3]!.parameters).toEqual(['sub-1', 'ann@example.com', 'ann']);
+    expect(log[3]!.parameters).toEqual(['sub-1', 'ann@example.com', 'ann', false]);
     expect(sqls[4]).toBe('select "id" from "users" where "keycloak_sub" = $1');
     expect(log[4]!.parameters).toEqual(['sub-1']);
     expect(sqls[5]).toBe('rollback');
+    await db.destroy();
+  });
+
+  it('a known user whose email_verified alone changed takes the upsert path with the new value', async () => {
+    const log: RecordedQuery[] = [];
+    const known = {
+      id: 'u-1',
+      email: 'ann@example.com',
+      display_name: 'ann',
+      email_verified: false,
+    };
+    const db = fakeDb({
+      onQuery: (q) => log.push(q),
+      respond: (q) =>
+        /^\s*select id, email/.test(q.sql) || /^insert/.test(q.sql.trim()) ? [known] : [],
+    });
+    const user = await resolveUser(db, {
+      sub: 'sub-1',
+      email: 'ann@example.com',
+      username: 'ann',
+      emailVerified: true,
+    });
+    expect(user).toEqual({ id: 'u-1', sub: 'sub-1' });
+    const sqls = log.map((q) => q.sql.replace(/\s+/g, ' ').trim());
+    expect(sqls[3]).toMatch(/^insert into users .* on conflict \(keycloak_sub\) do update/);
+    expect(log[3]!.parameters).toEqual(['sub-1', 'ann@example.com', 'ann', true]);
+    expect(sqls[4]).toBe('commit');
+    await db.destroy();
+  });
+
+  it('a known user with unchanged claims (email_verified included) is only read', async () => {
+    const log: RecordedQuery[] = [];
+    const known = {
+      id: 'u-1',
+      email: 'ann@example.com',
+      display_name: 'ann',
+      email_verified: true,
+    };
+    const db = fakeDb({ onQuery: (q) => log.push(q), respond: () => [known] });
+    await resolveUser(db, {
+      sub: 'sub-1',
+      email: 'ann@example.com',
+      username: 'ann',
+      emailVerified: true,
+    });
+    expect(log).toHaveLength(4); // begin, set role, select, commit
+    expect(log.some((q) => /insert/.test(q.sql))).toBe(false);
     await db.destroy();
   });
 });

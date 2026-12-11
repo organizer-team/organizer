@@ -171,6 +171,7 @@ export interface Users {
   created_at: Generated<Timestamp>;
   display_name: string;
   email: string;
+  email_verified: Generated<boolean>;
   id: Generated<string>;
   keycloak_sub: string;
   settings: Generated<Json>;

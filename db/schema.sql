@@ -35,6 +35,7 @@ create table users (
   id           uuid primary key default gen_random_uuid(),
   keycloak_sub text not null unique,       -- the token's `sub` claim
   email        citext not null,
+  email_verified boolean not null default false,  -- the token's email_verified claim; missing = false
   display_name text not null check (char_length(display_name) between 1 and 80),
   avatar_url   text,
   settings     jsonb not null default '{}',
@@ -237,17 +238,17 @@ create index revisions_feed_idx on revisions (space_id, created_at desc);
 -- ================================================================ access helpers
 
 create function space_role_of(p_space uuid) returns space_role
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
   select role from space_members where space_id = p_space and user_id = app_user_id()
 $$;
 
 create function has_role(p_space uuid, p_min space_role) returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
   select coalesce(space_role_of(p_space) >= p_min, false)
 $$;
 
 create function shares_space_with(p_user uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
   select exists (
     select 1
     from space_members a join space_members b using (space_id)
@@ -353,7 +354,7 @@ begin
 end $$;
 
 create function write_revision() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_type entity_type := tg_argv[0]::entity_type;
   v_old jsonb;
@@ -435,12 +436,12 @@ create trigger t9_revision after insert or update on events
 -- notify_change sends through organizer_send_notify, called schema-qualified, and both functions
 -- run with a fixed search_path; tests.sql replaces organizer_send_notify to record each call.
 create function organizer_send_notify(p_channel text, p_payload text) returns void
-language sql set search_path = pg_catalog, public as $$
+language sql set search_path = pg_catalog, public, pg_temp as $$
   select pg_catalog.pg_notify(p_channel, p_payload)
 $$;
 
 create function notify_change() returns trigger
-language plpgsql set search_path = pg_catalog, public as $$
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 begin
   if tg_op = 'DELETE' then
     perform public.organizer_send_notify('organizer_changes', json_build_object(
@@ -476,7 +477,7 @@ create trigger t9_notify after insert or update or delete on events
 
 -- space_id: equals id for a space, taken from the parent for a nested area.
 create function area_set_space() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   if new.parent_id is null then
     new.space_id := new.id;
@@ -495,7 +496,7 @@ create trigger t0_space before insert on areas for each row execute function are
 
 -- The creator of a space becomes its owner.
 create function area_add_owner() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   insert into space_members (space_id, user_id, role)
   values (new.id, new.created_by, 'owner');
@@ -504,12 +505,18 @@ end $$;
 create trigger t8_owner after insert on areas
   for each row when (new.parent_id is null) execute function area_add_owner();
 
--- A personal space cannot be moved, archived, trashed or erased.
+-- A personal space cannot be moved, archived, trashed or erased. Only the owner of the areas table
+-- may delete it: that is delete_user_spaces (security definer) on account deletion, so
+-- delete_user_spaces must be owned by the owner of areas (tests.sql checks it). Not security
+-- definer on purpose, so current_user is the real caller and no setting can forge the permission.
+-- pg_temp comes last in search_path and the catalog is qualified, so a temp table cannot shadow it.
 create function area_protect_personal() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 begin
   if tg_op = 'DELETE' then
-    if old.is_personal and coalesce(current_setting('app.allow_personal_delete', true), '') <> 'on' then
+    if old.is_personal
+       and current_user <> (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
+                           where oid = 'public.areas'::regclass) then
       raise exception 'personal space cannot be deleted' using errcode = '23514';
     end if;
     return old;
@@ -567,7 +574,7 @@ create trigger t4_cycles before update on documents
 
 -- A space must always keep at least one owner.
 create function check_space_has_owner() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   if exists (select 1 from areas where id = old.space_id)
      and not exists (select 1 from space_members where space_id = old.space_id and role = 'owner') then
@@ -578,19 +585,60 @@ end $$;
 create constraint trigger t_owner_left after delete or update on space_members
   deferrable initially deferred for each row execute function check_space_has_owner();
 
+-- A personal space has exactly one member: its creator, as owner (the row added by t8_owner).
+-- That row cannot be changed, and is removed only with the space itself (cascade, e.g. on account deletion).
+create function member_protect_personal() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space areas;
+begin
+  if tg_op in ('UPDATE', 'DELETE') then
+    select * into v_space from areas where id = old.space_id;
+    if v_space.is_personal then
+      if tg_op = 'DELETE' then
+        if old.user_id = v_space.created_by then
+          raise exception 'personal space owner cannot be removed' using errcode = '23514';
+        end if;
+        return old;
+      end if;
+      if (new.space_id, new.user_id, new.role) is distinct from (old.space_id, old.user_id, old.role) then
+        raise exception 'personal space membership cannot be changed' using errcode = '23514';
+      end if;
+    end if;
+    if tg_op = 'DELETE' then return old; end if;
+  end if;
+  select * into v_space from areas where id = new.space_id;
+  if v_space.is_personal and (new.user_id is distinct from v_space.created_by or new.role <> 'owner') then
+    raise exception 'personal space cannot have other members' using errcode = '23514';
+  end if;
+  return new;
+end $$;
+create trigger t1_personal before insert or update or delete on space_members
+  for each row execute function member_protect_personal();
+
+-- A personal space cannot be shared, so it has no invites (covers create_invite and direct inserts).
+create function invite_protect_personal() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if exists (select 1 from areas where id = new.space_id and is_personal) then
+    raise exception 'personal space cannot have invites' using errcode = '23514';
+  end if;
+  return new;
+end $$;
+create trigger t1_personal before insert or update of space_id on space_invites
+  for each row execute function invite_protect_personal();
+
 -- Account deletion: every space the user solely owns is deleted with all its content and revisions.
 -- Spaces that have another owner stay; the membership is removed by the cascade.
 create function delete_user_spaces() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  perform set_config('app.allow_personal_delete', 'on', true);
   delete from areas
    where parent_id is null
      and id in (select m.space_id from space_members m
                  where m.user_id = old.id and m.role = 'owner'
                    and not exists (select 1 from space_members o
                                     where o.space_id = m.space_id and o.role = 'owner' and o.user_id <> old.id));
-  perform set_config('app.allow_personal_delete', '', true);
   return old;
 end $$;
 create trigger t1_spaces before delete on users
@@ -598,7 +646,7 @@ create trigger t1_spaces before delete on users
 
 -- Personal space on sign-up.
 create function user_create_personal_space() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   insert into areas (title, is_personal, created_by) values ('Personal', true, new.id);
   return null;
@@ -611,7 +659,7 @@ create trigger t9_personal after insert on users
 -- Invite by token: the token is plain text for the invitee, only its sha256 is stored.
 create function create_invite(p_space uuid, p_role space_role, p_email citext, p_ttl interval)
 returns text
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_token text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
 begin
@@ -624,7 +672,7 @@ begin
 end $$;
 
 create function accept_invite(p_token text) returns uuid
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_inv space_invites;
   v_me users;
@@ -632,6 +680,10 @@ begin
   select * into v_me from users where id = app_user_id();
   if v_me.id is null then
     raise exception 'no current user' using errcode = '42501';
+  end if;
+  if not v_me.email_verified then
+    raise exception 'email_not_verified' using errcode = '42501',
+      hint = 'verify your email in Keycloak before accepting an invite';
   end if;
   select * into v_inv from space_invites
    where token_hash = sha256(convert_to(p_token, 'UTF8'))
@@ -653,7 +705,7 @@ end $$;
 -- Which fields changed after version p_base: the server uses this for conflict checks
 -- (same field changed by two people -> 409, different fields -> the edit applies).
 create function changed_fields_since(p_entity uuid, p_base int) returns text[]
-language sql stable as $$
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
   select coalesce(array_agg(distinct f), '{}')
   from revisions r, unnest(r.changed_fields) f
   where r.entity_id = p_entity and r.version > p_base
@@ -663,7 +715,7 @@ $$;
 -- every N minutes of editing, and on the "Save version" button.
 create function create_document_checkpoint(p_doc uuid, p_authors uuid[], p_source revision_source default 'checkpoint')
 returns int
-language plpgsql as $$
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_version int;
 begin
@@ -681,7 +733,7 @@ end $$;
 -- Restore: the snapshot of version p_version becomes a NEW version (op = restore); history is never erased.
 -- For documents the sync server must reload ydoc and broadcast it to clients.
 create function restore_revision(p_type entity_type, p_entity uuid, p_version int) returns int
-language plpgsql as $$
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_rev revisions;
   v_new int;
@@ -736,9 +788,8 @@ end $$;
 
 -- Trash: records older than p_age are deleted permanently together with their versions.
 create function purge_deleted(p_age interval default interval '30 days') returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  perform set_config('app.allow_personal_delete', 'off', true);
   delete from events    where deleted_at < now() - p_age;
   delete from tasks     where deleted_at < now() - p_age;
   delete from documents where deleted_at < now() - p_age;
@@ -775,8 +826,9 @@ create policy areas_select on areas for select to organizer_app
   using (has_role(space_id, 'viewer')
          or (parent_id is null and created_by = app_user_id() and created_at = now()));
 create policy areas_insert on areas for insert to organizer_app
-  with check ((parent_id is null and created_by = app_user_id())
-              or (parent_id is not null and has_role(space_id, 'editor')));
+  with check (not is_personal  -- personal spaces are created only by the sign-up trigger
+              and ((parent_id is null and created_by = app_user_id())
+                   or (parent_id is not null and has_role(space_id, 'editor'))));
 create policy areas_update on areas for update to organizer_app
   using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
 create policy areas_delete on areas for delete to organizer_app
@@ -828,7 +880,7 @@ grant select, insert, update, delete on space_members, space_invites to organize
 grant select on revisions to organizer_app;
 
 -- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
-grant select (id, email, display_name, avatar_url, settings, created_at)
+grant select (id, email, email_verified, display_name, avatar_url, settings, created_at)
   on users to organizer_app;
 grant update (display_name, avatar_url, settings) on users to organizer_app;
 

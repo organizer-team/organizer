@@ -9,6 +9,8 @@ export const MeResponse = z.object({
   id: z.uuid(),
   name: z.string().min(1).max(80),
   email: z.string().min(1),
+  /** The token's `email_verified` claim at the last sign-in (missing = false); invites need it. */
+  emailVerified: z.boolean(),
   personalSpaceId: z.uuid(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;

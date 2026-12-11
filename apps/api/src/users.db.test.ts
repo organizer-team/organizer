@@ -189,14 +189,14 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
     expect(spaces.map((s) => s.id)).not.toContain(meB.personalSpaceId);
   });
 
-  it("being added as owner of someone else's personal space changes neither /api/me nor isPersonal", async () => {
+  it("adding a member to someone else's personal space fails (23514); /api/me and /api/spaces unchanged", async () => {
     const a = await mint({ sub: 'sub-share-a', email: 'sa@example.com', name: 'Zed' });
     const b = await mint({ sub: 'sub-share-b', email: 'sb@example.com', name: 'Bea' });
     const meA = (await get(app, '/api/me', a)).json() as { id: string; personalSpaceId: string };
     const meB = (await get(app, '/api/me', b)).json() as { id: string; personalSpaceId: string };
     const db = createDb(appUrl);
     extraDbs.push(db);
-    await withUserTx(db, meA.id, (trx) =>
+    const err = await withUserTx(db, meA.id, (trx) =>
       trx
         .insertInto('space_members')
         .values({
@@ -206,30 +206,47 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
           invited_by: meA.id,
         })
         .execute(),
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: '23514' });
+    for (const [token, me] of [
+      [a, meA],
+      [b, meB],
+    ] as const) {
+      expect(
+        ((await get(app, '/api/me', token)).json() as { personalSpaceId: string }).personalSpaceId,
+      ).toBe(me.personalSpaceId);
+      expect((await get(app, '/api/spaces', token)).json()).toEqual({
+        spaces: [{ id: me.personalSpaceId, name: 'Personal', role: 'owner', isPersonal: true }],
+      });
+    }
+  });
+
+  it('stores email_verified from the token on every sign-in (missing = false)', async () => {
+    const verified = async (sub: string) =>
+      (
+        await q<{ v: boolean }>('select email_verified as v from users where keycloak_sub = $1', [
+          sub,
+        ])
+      ).rows[0]!.v;
+    await get(
+      app,
+      '/api/me',
+      await mint({ sub: 'sub-first-verified', email: 'f@example.com', email_verified: true }),
     );
-    const again = (await get(app, '/api/me', b)).json() as { personalSpaceId: string };
-    expect(again.personalSpaceId).toBe(meB.personalSpaceId);
-    const res = await get(app, '/api/spaces', b);
-    expect(res.json()).toEqual({
-      spaces: [
-        { id: meB.personalSpaceId, name: 'Personal', role: 'owner', isPersonal: true },
-        { id: meA.personalSpaceId, name: 'Personal', role: 'owner', isPersonal: false },
-      ],
-    });
-    // The creator gone (created_by set null): still 200, still not B's personal space.
-    await q(
-      `set session_replication_role = replica;
-       update areas set created_by = null where id = '${meA.personalSpaceId}';
-       set session_replication_role = origin;`,
-    );
-    const afterNull = await get(app, '/api/spaces', b);
-    expect(afterNull.statusCode).toBe(200);
-    expect(afterNull.json()).toEqual({
-      spaces: [
-        { id: meB.personalSpaceId, name: 'Personal', role: 'owner', isPersonal: true },
-        { id: meA.personalSpaceId, name: 'Personal', role: 'owner', isPersonal: false },
-      ],
-    });
+    expect(await verified('sub-first-verified')).toBe(true);
+    const sub = 'sub-verified';
+    const base = { sub, email: 'v@example.com', name: 'V' };
+    let res = await get(app, '/api/me', await mint({ ...base, email_verified: false }));
+    expect(res.json()).toMatchObject({ emailVerified: false });
+    expect(await verified(sub)).toBe(false);
+    res = await get(app, '/api/me', await mint({ ...base, email_verified: true }));
+    expect(res.json()).toMatchObject({ emailVerified: true });
+    expect(await verified(sub)).toBe(true);
+    res = await get(app, '/api/me', await mint(base));
+    expect(res.json()).toMatchObject({ emailVerified: false });
+    expect(await verified(sub)).toBe(false);
+    await get(app, '/api/me', await mint({ sub: 'sub-no-claim', email: 'n@example.com' }));
+    expect(await verified('sub-no-claim')).toBe(false);
   });
 
   it('identical requests do not write the user row (xmin unchanged); a case-only email change is stored', async () => {
@@ -307,6 +324,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
       id: rows[0]!.id,
       name: 'Me Too',
       email: 'me@example.com',
+      emailVerified: false,
       personalSpaceId: rows[0]!.space,
     });
   });
