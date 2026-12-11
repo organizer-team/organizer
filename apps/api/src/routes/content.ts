@@ -221,6 +221,9 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         snapshot: map(rev.snapshot as unknown as RowOf[Kind]),
       });
     });
+    // Restore a version as a new version. For documents this restores METADATA ONLY (title, area,
+    // position): the text is restored through the co-editing server (`apps/collab`, stateless
+    // `{type:"restore", version}`, ADR-018), never here.
     app.post(`/api/${path}/:id/revisions/:version/restore`, async (request) => {
       const me = currentUser(request);
       const { id, version } = parse(RevisionParams, request.params);

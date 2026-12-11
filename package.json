@@ -16,7 +16,10 @@
     "db:codegen": "sh db/codegen.sh",
     "dev:api": "pnpm --filter @organizer/api dev",
     "build:api": "pnpm --filter @organizer/api build",
-    "start:api": "pnpm --filter @organizer/api start"
+    "start:api": "pnpm --filter @organizer/api start",
+    "dev:collab": "pnpm --filter @organizer/collab dev",
+    "build:collab": "pnpm --filter @organizer/collab build",
+    "start:collab": "pnpm --filter @organizer/collab start"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

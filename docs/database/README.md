@@ -35,8 +35,8 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app` and `organizer_auth`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (237 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (303 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -45,7 +45,9 @@ Main functions in `schema.sql`:
 
 - Access helpers: `app_user_id`, `space_role_of`, `has_role`, `shares_space_with`.
 - Invites: `create_invite`, `accept_invite`, `list_invites`, `revoke_invite`.
-- Versions: `create_document_checkpoint`, `restore_revision`, `changed_fields_since`.
+- Versions: `restore_revision`, `changed_fields_since`, `document_content_at`.
+- Co-editing server (`organizer_collab` only, ADR-018): `collab_resolve_user`, `collab_check_access`,
+  `collab_load_document`, `collab_store_document`, `collab_create_checkpoint`, `collab_load_content_at`.
 - Trash: `area_is_live`, `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
@@ -115,7 +117,9 @@ passwords and has no guest mode.
   triggers; the API checks the target area is live first (`parent_trashed`). Restoring the current state
   creates no version.
 - Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of `areas`, `documents`, `tasks`, `events`
-  except `created_by`, `updated_by`, `deleted_by` (and the generated `documents.search`); only triggers and
+  except `created_by`, `updated_by`, `deleted_by` (and the generated `documents.search`), and on `documents`
+  also not `content`, `ydoc`, `plain_text`, `has_unversioned_changes` (written only by the co-editing
+  functions, ADR-018). No function is executable by PUBLIC; the API roles get them back explicitly; only triggers and
   the FK actions on account deletion (run as the table owner) change them. INSERT keeps its table-wide grant,
   but (L4) `bump_version` overwrites `created_by` (and so `updated_by`) with `app.user_id` whenever it is set;
   only without it (the sign-up trigger, the superuser) is a supplied `created_by` kept.
@@ -148,8 +152,12 @@ Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent E
     an invite sends `member.created` and `invite.updated`; revoking one `invite.deleted`.
 - An `UPDATE` of the four content tables notifies only when a metadata field changed (the same rule as
   `meta_changed_fields`, which ignores `version`, `updated_at`, `updated_by`, `search`, `ydoc`, `content`,
-  `plain_text` and `has_unversioned_changes`). So a no-op update, a document content edit (`ydoc`, `content`,
-  `plain_text`) and a document checkpoint send nothing: Hocuspocus carries document content.
+  `plain_text`, `has_unversioned_changes` and `content_updated_at`) or a new version was created. So a no-op
+  update and a document content edit (`ydoc`, `content`, `plain_text`) send nothing through the trigger, and
+  a document checkpoint or content restore sends `document.updated` with the new version.
+- `collab_store_document` (the co-editing server's autosave, ADR-018) sends its own payload on the same
+  channel: `{"type": "document.content", "id", "spaceId", "contentUpdatedAt"}` (ISO 8601 UTC, milliseconds).
+  The API forwards it like the others (every member of the space, viewers too).
 - Notifications are delivered on commit and never for a rolled-back transaction. PostgreSQL drops a
   notification whose channel and payload equal another one in the same transaction.
 - The API forwards a notification only to the streams whose space set holds its `spaceId`; `member.*` and
@@ -166,11 +174,27 @@ Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent E
 fragment inside it is named `"blocknote"` everywhere (editor, Hocuspocus, server-side conversion); the
 name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constant `FRAGMENT`, used by
 `editor/src/CollabEditor.tsx`).
-`content` and `plain_text` are derived from it at each save.
+`content` is derived from it at each save by the co-editing server (`apps/collab`, `@blocknote/server-util`,
+ADR-018), which stores through `collab_store_document`: `ydoc`, `content`, `plain_text` (from the same
+blocks, `blocksToPlainText`), `has_unversioned_changes = true` and `content_updated_at` only (no revision, no
+new version). The generated `search` column (GIN index) follows `plain_text`, so a store keeps search current.
+
+- `has_unversioned_changes` belongs to the content: a content store sets it, a checkpoint
+  (`collab_create_checkpoint`) clears it, and any other update (API metadata changes, `restore_revision`)
+  keeps it, whatever it supplies.
+- A checkpoint creates a revision only when the flag is set. Its `content` column holds the block tree (never
+  a Yjs copy), `contributor_ids` the users whose edits went in, `created_by` the requester of a manual
+  checkpoint or content restore (NULL for an automatic one), and `restored_from` the version a content
+  restore came from (`op = restore`).
+- Every other revision (metadata through the API, tasks, events, areas) has `content` NULL ("content
+  unchanged"), `created_by` the current user and `contributor_ids = {created_by}`. The content at version N is
+  that of the latest revision at or below N with non-null `content` (`document_content_at`, `'[]'` if none).
+- The document snapshot in `revisions.snapshot` carries no `content`, `plain_text`, `ydoc` or
+  `content_updated_at`.
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 237 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
+A run of `tests.sql` prints 295 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (the D4 section runs its checks in a
 loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
@@ -180,8 +204,9 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
 - `keycloak_sub` is required and unique; two users with different `keycloak_sub` may share an email.
 - Sign-up creates a personal space and an owner membership; each entity writes revision 1 on create.
 - Updates bump the version and record `changed_fields`; no-op updates and document autosaves do not create
-  versions; checkpoints do, with all co-authors and the Yjs state; a second checkpoint without changes does
-  nothing.
+  versions; checkpoints do, with all contributors and the content (no Yjs copy, `created_by` NULL when
+  automatic); a second checkpoint without changes does nothing; a metadata revision stores content NULL,
+  `created_by` and `contributor_ids = {created_by}`.
 - Delete and restore from the trash write the right `op`; `restore_revision` creates a new version
   (`op = restore`, `restored_from` set) and leaves older revisions unchanged; it never changes `deleted_at`;
   restoring the current state creates no version; an unknown version or a space fails (P0002); a document
@@ -203,7 +228,8 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
   role and removing them, and for creating and revoking an invite; `member.created` and `invite.updated` on
   accepting an invite; `space.deleted` and the cascaded `member.deleted` when a space is hard-deleted; one
   notification each for a task and its area when the area is hard-deleted; none for a no-op task update, a
-  `ydoc`-only or `content`/`plain_text`-only document update, or a document checkpoint. For this section the
+  `ydoc`-only or `content`/`plain_text`-only document update; `document.updated` with the new version for a
+  document checkpoint. For this section the
   tests replace `public.organizer_send_notify` with a recording version that writes each call to
   `test.notices` (no `search_path` shadowing), and restore the real one afterwards (a check confirms the restored body calls
   `pg_catalog.pg_notify`); they do not test delivery
@@ -225,6 +251,25 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
 - Account deletion clears `created_by`, `updated_by` and `deleted_by` of the user's content in other
   people's spaces without a new version (the triggers let the FK's `set null` through; `created_by` is not a
   metadata field).
+- Co-editing (`organizer_collab`, ADR-018): the role has no SELECT, INSERT, UPDATE or DELETE on any table
+  (direct statements fail with 42501) and executes exactly the six `collab_*` functions (security definer,
+  pinned `search_path`) and no other function of `public` (PUBLIC executes none), which `organizer_app` and
+  `organizer_auth` cannot execute; with `app.user_id` set it still cannot run `create_invite`,
+  `accept_invite` or `has_role` (42501); `organizer_app` cannot update `content`, `ydoc` or
+  `has_unversioned_changes` (42501), and setting `app.checkpoint`, `app.author_ids` or
+  `app.revision_source` itself has no effect (no version, flag kept, authors and source not forged);
+  `collab_create_checkpoint` refuses a non-member `created_by` or contributor (22023) and a restore without
+  stored changes (55000); `collab_resolve_user`
+  maps a known `sub` and returns NULL for an unknown one; `collab_check_access` returns the role, NULL for
+  non-members, a trashed document or a trashed space; `collab_store_document` stores without a version or
+  revision, sets the flag and `content_updated_at`, sends exactly one `document.content` notification and
+  fails for a trashed document (P0002); a store, then a rename through the metadata path (which keeps the
+  flag; the API cannot clear it), then a checkpoint gives a content revision; `collab_create_checkpoint`
+  creates nothing without unversioned changes, records a manual initiator and a content restore (`op =
+  restore`, `restored_from`); `collab_store_document` sets `plain_text` and `search` matches it;
+  `document_content_at` and `collab_load_content_at` return the content valid at a metadata-only version;
+  `collab_load_content_at` fails (P0002) for version 0, a version above the current one and a version
+  before any content.
 - Maintenance: `purge_trash` removes records trashed longer ago than the interval (an old trashed area with
   everything under it) together with their versions and keeps newer trash; deleting a user removes
   memberships and the personal space.

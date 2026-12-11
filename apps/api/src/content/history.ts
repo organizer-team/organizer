@@ -124,7 +124,9 @@ export async function getRevision(
  * be a live area of the same space when it differs from the current one (409 parent_trashed, 422
  * cross_space, like a move; a cycle is 422 from the database), its position a valid key (400
  * invalid_position). `restore_revision` raises 42501 (403) for a viewer. If the snapshot equals the
- * current state nothing is written and the current row is returned.
+ * current state nothing is written and the current row is returned. Documents: metadata only (title,
+ * area, position); content, Yjs state and `has_unversioned_changes` are never touched (content is
+ * restored through the co-editing server, ADR-018).
  */
 export async function restoreVersion<K extends Kind>(
   trx: Transaction<DB>,

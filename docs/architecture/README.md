@@ -57,7 +57,7 @@ flowchart LR
   api -- SQL --> db
   collab -- SQL --> db
   db -. NOTIFY organizer_changes .-> api
-  db -. NOTIFY doc_restored .-> collab
+  db -. NOTIFY organizer_changes .-> collab
 ```
 
 ## Key flows
@@ -85,14 +85,15 @@ Editing a document (co-editing):
 
 1. The client loads the document metadata over REST, then opens the editor: directly on the web, in a WebView
    in the Expo app, which hands it the token.
-2. The editor connects to Hocuspocus under the document id; `onAuthenticate` checks the token and the role,
-   and viewers get a read-only connection.
-3. Yjs updates flow between editors through Hocuspocus, which autosaves `ydoc`, `content` and `plain_text`
-   every few seconds (no new version).
-4. When the last editor leaves, after 10 minutes of editing (guess), or on "Save version", it calls
-   `create_document_checkpoint`: one revision with all co-authors.
-5. Restoring an old version goes through the API (`restore_revision`); Hocuspocus reloads and broadcasts the
-   restored state.
+2. The editor connects to Hocuspocus (`apps/collab`) under the name `document:<uuid>`; `onAuthenticate`
+   checks the token and the role (`collab_check_access`), and viewers get a read-only connection.
+3. Yjs updates flow between editors through Hocuspocus, which autosaves `ydoc` and `content` (debounced
+   2 s, at most 10 s; no new version) and notifies `document.content` over SSE.
+4. When the last editor leaves, every 10 minutes while loaded, on "Save version" (stateless message) and on
+   shutdown, it calls `collab_create_checkpoint`: one revision with the contributors, only if the content
+   changed.
+5. Restoring the text of an old version is a stateless `restore` message to Hocuspocus (only while no other
+   user is connected); the API's revision restore covers document metadata only (ADR-018).
 
 ## Repository layout
 
@@ -100,7 +101,7 @@ Editing a document (co-editing):
 apps/web        React + Vite web client
 apps/mobile     Expo app
 apps/api        Fastify REST API + SSE
-apps/collab     Hocuspocus server
+apps/collab     Hocuspocus co-editing server (ADR-018)
 packages/db     Kysely instance, generated types, transaction helper with app.user_id
 packages/shared Zod schemas, types, API client, query hooks, design tokens
 packages/editor BlockNote + Hocuspocus provider page (embedded on the web, loaded in a WebView)

@@ -9,4 +9,5 @@ export function isEntityKind(value: string): value is EntityKind {
 
 export * from './api.js';
 export * from './content.js';
+export * from './collab.js';
 export * from './live.js';

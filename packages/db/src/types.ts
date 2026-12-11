@@ -60,6 +60,7 @@ export interface Areas {
 export interface Documents {
   area_id: string;
   content: Generated<Json>;
+  content_updated_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
@@ -113,7 +114,10 @@ export interface Events {
 export interface Revisions {
   author_ids: Generated<string[]>;
   changed_fields: Generated<string[]>;
+  content: Json | null;
+  contributor_ids: Generated<string[]>;
   created_at: Generated<Timestamp>;
+  created_by: string | null;
   entity_id: string;
   entity_type: EntityType;
   id: ColumnType<string, never, never>;
@@ -123,7 +127,6 @@ export interface Revisions {
   source: Generated<RevisionSource>;
   space_id: string;
   version: number;
-  ydoc_snapshot: Buffer | null;
 }
 
 export interface SpaceInvites {

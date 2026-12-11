@@ -82,11 +82,27 @@ describe('LiveRegistry', () => {
     expect(b.sent).toEqual([]);
   });
 
+  it('delivers document.content to every member of its space (viewers too), not to others', async () => {
+    const { registry, open } = setup();
+    const a = open(U1, { [S1]: 'viewer' });
+    const b = open(U2, { [S2]: 'owner' });
+    const msg = {
+      type: 'document.content',
+      id: T1,
+      spaceId: S1,
+      contentUpdatedAt: '2026-12-11T10:00:00.000Z',
+    } as const;
+    await registry.notify(JSON.stringify(msg));
+    expect(a.sent).toEqual([msg]);
+    expect(b.sent).toEqual([]);
+  });
+
   it('drops an invalid payload', async () => {
     const { registry, open } = setup();
     const a = open(U1, { [S1]: 'owner' });
     await registry.notify('{"type":"bogus"}');
     await registry.notify('not json');
+    await registry.notify(JSON.stringify({ type: 'document.content', id: T1, spaceId: S1 }));
     expect(a.sent).toEqual([]);
   });
 
