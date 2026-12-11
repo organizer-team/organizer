@@ -10,7 +10,13 @@ describe('API schemas', () => {
   });
 
   it('MeResponse parses a valid body and strips unknown keys', () => {
-    const body = { id: ID, name: 'Ann', email: 'ann@example.com', personalSpaceId: ID };
+    const body = {
+      id: ID,
+      name: 'Ann',
+      email: 'ann@example.com',
+      emailVerified: true,
+      personalSpaceId: ID,
+    };
     expect(MeResponse.parse({ ...body, keycloak_sub: 'x' })).toEqual(body);
   });
 

@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-12-11 · Personal space is single-user; invites need a verified email
+
+Not committed yet.
+
+**Changes**
+
+- `db/schema.sql`, personal space (in place, no migration):
+  - `areas_insert` checks `not is_personal`, so a client insert with `is_personal = true` is rejected (42501). Rejected rather than forced to false so client bugs surface. `t9_personal` is security definer and unaffected; changing `is_personal` later was already rejected by `t1_personal`.
+  - New `t1_personal` trigger on `space_members` (`member_protect_personal`). In a personal space only the creator's owner row (the one `t8_owner` adds) may be inserted. A role, user or space change is rejected, and so is moving a row into a personal space. The creator's row goes only with the space. All 23514.
+  - New `t1_personal` trigger on `space_invites` (`invite_protect_personal`, insert or update of `space_id`): no invites for a personal space (23514). Covers `create_invite` and direct inserts.
+  - `area_protect_personal`: a personal space can be deleted only when `current_user` owns `areas`, which is the case only inside `delete_user_spaces` (security definer). The forgeable `app.allow_personal_delete` setting is removed.
+  - Triggers rather than RLS checks: they hold for every role, including a collab server and the superuser.
+- `db/schema.sql`, `search_path` hardening, beyond the spec: every security definer function (including the existing `has_role`, `space_role_of`, `shares_space_with`) and the table-reading functions `area_protect_personal`, `organizer_send_notify`, `notify_change`, `changed_fields_since`, `create_document_checkpoint`, `restore_revision` now `set search_path = pg_catalog, public, pg_temp`. Before, a temp table (for example `space_members` or `pg_class`) could shadow the real one and bypass RLS or the personal-space checks.
+- `db/schema.sql`, email: `users.email_verified boolean not null default false`, readable by `organizer_app` (not writable). `accept_invite` raises `email_not_verified` (42501) when it is false.
+- `apps/api/src/users.ts`: `resolveUser` stores `email_verified` on every sign-in (a missing claim is false) and includes it in the "changed" check and the upsert.
+- `GET /api/me` returns `emailVerified`; `MeResponse` in `packages/shared` has it. `/api/spaces` `isPersonal` is now plain `areas.is_personal` (the NULL `created_by` workaround is gone).
+- `packages/db/src/types.ts` regenerated: only `email_verified` added.
+- Tests:
+  - `db/tests.sql`: the invite and role checks moved to a "Team" space. New sections cover each personal-space rule (rejected paths, the sign-up path, the forged setting, account deletion by admin and by `organizer_auth`), temp-table shadowing, the owner coupling of `delete_user_spaces`, and `accept_invite` unverified vs verified.
+  - `users.db.test.ts`: the test that shared A's personal space with B now expects 23514 and unchanged `/api/me` and `/api/spaces`. `email_verified` true, false and missing are stored, a flip updates the row, and `/api/me` shows it.
+  - `users.test.ts`: an upsert when only `email_verified` changed, and no write when nothing changed. `fake-db.ts` gained an optional `respond`.
+- `CLAUDE.md` (personal-space rules, `email_verified`, `/api/me` shape) and `docs/database/README.md`.
+
+**Verified**
+
+- With `npx -y pnpm@12.28.0`, all exit 0:
+  - `lint` (2 s), `typecheck` (5 s), `format:check` (2 s), `build:api` (1 s);
+  - `test` (4 s): shared 13 passed, auth 10 passed, api 55 passed and 15 skipped of 70.
+- Against a scratch `postgres:16` container (`DB_TEST_ADMIN_URL`, psql through a `docker exec` wrapper), all exit 0:
+  - `test` (5 s): api 70 passed of 70;
+  - `db:test` (1 s): ALL TESTS PASSED, 114 checks;
+  - `db:codegen` (2 s): `types.ts` differs from main only by `email_verified`.
+- Strict review: rounds 1 and 2 rejected, round 3 approved.
+  - Round 1: the API role could set `app.allow_personal_delete` itself.
+  - Round 2: a temp table named `pg_class` could fake the owner check.
+
+**Open**
+
+- Closes two Open items of the previous entry: the personal-space schema gap and unverified email in `accept_invite`.
+- `delete_user_spaces` must stay owned by the owner of `areas`, or account deletion fails (checked in `tests.sql`).
+- `organizer_app` can still create temp tables (PUBLIC TEMP default). Harmless now; revoking TEMP is an option.
+- Still open from before: the API login role has no production setup, and the built server has not been checked against a real Keycloak token.
+
 ## 2026-12-11 · apps/api resolves the current user, first sign-in, per-request RLS transaction
 
 Not committed yet.

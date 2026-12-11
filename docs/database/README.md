@@ -50,7 +50,7 @@ Main functions in `schema.sql`:
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
   `notify_change`, `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`,
-  `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
+  `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
 
 ## Identity: Keycloak
 
@@ -62,8 +62,13 @@ passwords and has no guest mode.
   together with `users.display_name`, and two accounts may share it. A plain index `users_email_idx` is for
   looking users up by email (for example an admin or invite-by-email search). The identity key is
   `keycloak_sub`.
-- The API must refresh `users.email` only from a verified email (Keycloak `email_verified` claim is true),
-  because invites bound to an email rely on it (`accept_invite` compares the invite email with the user's).
+- `users.email_verified` (`boolean not null default false`) is stored from the token's `email_verified`
+  claim on every sign-in (missing = false). Invites bound to an email rely on the email, so `accept_invite`
+  refuses an unverified user (`email_not_verified`, SQLSTATE 42501) before comparing the invite email.
+- A personal space is single-user: it is created only by the sign-up trigger (`areas_insert` rejects a
+  client insert with `is_personal`), its only member is its creator as owner (`member_protect_personal`
+  rejects other members and changes to that row; the creator's row is removed only with the space), it has no invites
+  (`invite_protect_personal`), and it cannot be trashed or deleted by the app role.
 - The API resolves `sub` to `users.id` and inserts the user on first sign-in as `organizer_auth`, which has
   full access to `users` (ADR-009 in [`../architecture/decisions.md`](../architecture/decisions.md)).
   The insert trigger creates the personal space.
@@ -138,7 +143,8 @@ name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constan
   email, and store only a hash.
 - Integrity: cross-space references, assignees outside the space, `space_id` changes, cycles in task trees,
   invalid events and done tasks without `completed_at` are rejected; removing the last owner is rejected;
-  a personal space cannot be trashed or deleted.
+  a personal space cannot be trashed or deleted, created by a client, given other members or invites, and
+  its owner row cannot be changed or removed; `accept_invite` refuses an unverified email.
 - Live updates: exactly one notification on `organizer_changes`, with the expected payload, for each
   insert, update and hard delete of an area, document, task and event, and for trashing a task (an
   `update` with the new version); one notification each for a task and its area when the area is

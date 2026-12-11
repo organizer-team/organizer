@@ -31,6 +31,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 ## Domain rules
 
 - Every item is one of four entities: area, document, task, event. Every entity belongs to a space (a top-level area); each user has a personal space.
+- A personal space is single-user, enforced in the schema: `is_personal` is set only by the sign-up trigger
+  (a client insert with it is rejected by RLS, and it is immutable); its only member is its creator as owner
+  (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
+  delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
 - Every change to every entity leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events and areas are edited with a `baseVersion` and a field-level conflict check, not co-edited.
@@ -59,8 +63,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   identity is resolved to our user (see the flow below). Mark a route public with `config: { public: true }` (only `GET /health` and
   `GET /health/ready` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
   Unknown routes get 401 without a token and 404 with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
-- Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. A token without `email` gets 403 `{"error":"forbidden"}`. Any 5xx answers `{"error":"internal"}` (details only in the log).
-- Routes: `GET /api/me` → `{ id, name, email, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
+- Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. A token without `email` gets 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
+  `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
+  (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any 5xx answers `{"error":"internal"}` (details only in the log).
+- Routes: `GET /api/me` → `{ id, name, email, emailVerified, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
