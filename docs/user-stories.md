@@ -1,0 +1,1829 @@
+# Organizer — User Stories (v1)
+
+Status: work in progress. Epics done: Onboarding & sign-in, Navigation & app shell, Spaces & sharing, PARA structure, Documents & co-editing, Tasks (incl. routines), Events, Trash, Version history, Live updates & conflicts, Connection & errors, Mobile specifics, Settings & account. All epics written.
+Sections: decisions · epics and stories · v1 scope summary · backend changes · screen list · resolved and open questions.
+**Note:** the PARA model (decision 21) replaces the generic "areas" model.
+
+## Decisions made while writing stories
+
+1. Mobile has full feature parity with web in v1 (members/roles, invites, trash, version history included).
+2. Navigation: one active space at a time with a space switcher; after sign-in open the last used space, else the personal space.
+3. Inside a space: PARA sections (decision 21) plus two space-wide views, "Tasks" (all tasks with filters) and "Calendar" (all events; month/week/day).
+4. Task statuses: fixed set To do / In progress / Done; Done tasks are struck through and can be hidden by a filter.
+5. Assignee removed from the space stays on the task, marked "(former member)"; cannot be assigned to new tasks; any editor can reassign.
+6. **Backend change:** recurring events are Must in v1. Edit scopes "Only this event / This and following / All events". Rules: daily, weekly (chosen weekdays), monthly, yearly, interval "every N", end "never / on date / after N times".
+7. **Backend change:** events have a `timezone` (default: device time zone); viewers see times in their own zone, with the original zone shown when different; all-day events are plain dates.
+8. Notifications: in-app only in v1 (overdue/today highlighting, quick filters Overdue / Today / Assigned to me). Push is Could.
+9. **Backend change:** global search across all the user's spaces (titles + document text), excludes trash, Cmd/Ctrl+K on web.
+10. **Backend change:** Settings & account: read-only email/avatar from IdP, editable display name inside Organizer, theme (light/dark/system), sign out, delete account (blocked while the user is the last owner of any space).
+11. Space switcher order: personal space first, then alphabetical.
+12. Sign-in with email/password or other providers is Could; first-run tour is Won't.
+13. Editors and viewers can see the member list (names, emails, roles), read only.
+14. Title limits follow the backend: 200 characters (trimmed). Spaces, areas, tasks and events need a non-empty title; a document title may be empty and is shown as "Untitled".
+15. **Backend change:** `GET /api/invites/:token` returns invite details (space name, inviter, role, expiry) for the invite screen, with distinct error codes: expired, used, revoked/not found, email mismatch, email not verified, already member, space deleted. Space name and invited email only for the matching user. The invite itself is checked before email verification.
+16. **Backend change:** a token without email gets `403 missing_email` instead of generic `forbidden`.
+17. **Backend change:** revoking an invite sets `revoked_at` instead of deleting the row; the owner's invites route returns all invites with status (Pending / Expired / Used / Revoked). Today it returns pending invites only and revoke deletes the row.
+18. *(Superseded by 26.)* ~~Manual order of all content inside an area (types mixed); fractional `position` for areas, documents and events, like tasks.~~
+19. Documents: no image/file upload in v1 (images by external URL only); links to other items inside documents are Must.
+20. Task due date is a date only (no time); overdue from the next day in the viewer's time zone. The "Tasks" view has its own sorting; manual order exists only in folders, the Resources root, projects and areas (decision 26).
+
+21. **PARA data model (decided 2026-12-12) — changes the implemented backend (generic nested areas are replaced):**
+    - Space sections: **Inbox** (system), **Projects**, **Areas**, **Resources**, **Archive** (system), **Trash** (system). Archive and Trash mirror the sections (Inbox, Projects, Areas, Resources).
+    - **Every item (task, document, event) has exactly one home:** Inbox, the Resources root, or a Folder in Resources.
+    - **Folders** exist only in Resources and can nest; a folder holds items and links to other items in Resources.
+    - **Projects** and **Areas** hold no items of their own, only **links**. A project links to areas and to items; an area links to projects and to items. Links are **many-to-many**; removing a link never deletes the item.
+    - **Project fields:** title, description, optional deadline (date only, independent of linked tasks/events), status Active / Completed. Completing and archiving are separate actions; archiving is manual. An Active project past its deadline shows "Overdue"; a Completed one does not.
+    - **Area fields:** title, description; no deadline.
+    - **Routines** are tasks with a repeat rule (same rule options as recurring events). One current task; on Done the completion is logged and the task gets its next due date and returns to To do. Setting "Next due date": By schedule (default) / From completion date / Ask me (date picker on Done, suggestion = scheduled date, closing it = schedule). The next due date can always be edited manually. Completion history is shown on the task. (Recurring tasks move from Could to Must.)
+22. **Backend change — Archive:** any project, area, folder, task, document or event can be archived (`archived_at`), with no expiry. Archived items are hidden from Projects, Areas, Resources, Tasks and Calendar, read only until "Unarchive", and found in search with an "Archived" label. Editors and owners archive/unarchive. Archiving a project or area keeps its links and asks what to do with linked items no other active project/area links to: "Keep them in Resources" / "Archive them too" / "Move them to Inbox"; items still linked elsewhere are left alone (the dialog shows how many).
+23. **Backend change — Inbox:** each space has a system Inbox (can't be renamed or deleted, first in the sidebar, shows a count). Everything created without a chosen place goes to Inbox. The Inbox view offers per-item actions: Move to…, Link to project/area, Archive, Delete, and Done for tasks. Items stay in Inbox until processed.
+24. The "Areas" epic was replaced by "PARA structure" (PA-01–PA-13); NV-01, NV-03, NV-06, TK-01, ON-03 were updated for the PARA model.
+25. Items created inside a project or area are stored in the Resources root and linked to it at once; the home can be changed to a folder when creating.
+26. Ordering (replaces decision 18): manual drag-and-drop order in each folder and the Resources root (items and subfolders), in each project and area (order of its links, per project/area — **backend: position on the link**), and for the Projects and Areas lists. Inbox is sorted by arrival, newest first.
+27. Trash with links (assumption, not asked): deleting a project or area never deletes linked items; deleting an item hides it from every project/area that links to it, and restoring it brings the links back.
+28. Calendar shows events, tasks with a due date (checkbox, can be completed in place) and project deadlines (flag); each type can be hidden by a filter. No backend change beyond date-range queries.
+29. Settings get a "First day of week" option (stories in Settings & account).
+30. **Backend change:** manual "Delete forever" and "Empty trash", owner only (and the user of a personal space); automatic purge after 30 days stays.
+31. Deleting an item forever also deletes its version history.
+32. Restoring an old version of a project or area restores its fields only; links are not changed. Link changes are listed in history and can be undone one by one.
+33. When a field I am editing is changed by someone else, I am warned at once under the field ("<name> just changed this field"); the conflict dialog appears if I still save.
+34. Offline field edits (tasks, events, projects, areas, folders) stay on screen as "Not saved yet" and are sent on reconnect with the normal conflict check; nothing is stored on the device; create/delete are not queued.
+35. **Backend change (small):** the API reports the minimum supported client version (CE-07).
+36. "Share to Organizer" (share sheet → Inbox) is Should for mobile v1 (MB-07).
+37. **Backend change:** deleting an account keeps content in shared spaces; author/assignee shows "Deleted user"; name, email and avatar are removed; the personal space goes to trash.
+
+---
+
+## Epic: Onboarding & sign-in
+
+### ON-01 Sign in with Google or GitHub
+**As a** new or returning user, **I want** to sign in with my Google or GitHub account, **so that** I can use Organizer without creating a separate password.
+
+**Acceptance criteria**
+1. **Given** I am signed out, **when** I open the app, **then** I see the sign-in screen with the Organizer logo and two buttons, "Continue with Google" and "Continue with GitHub", and no other way into the app.
+2. **Given** I am on the sign-in screen, **when** I choose a provider, **then** I am taken to that provider's sign-in page (web: same tab; mobile: system browser sheet).
+3. **Given** I complete sign-in at the provider, **when** I return to Organizer, **then** I am signed in and land on the screen defined by ON-03 or ON-04, and the sign-in screen is not in the back history.
+4. **Given** a sign-in is in progress, **when** I am waiting for the return, **then** I see a loading state and the provider buttons are disabled so I cannot start a second sign-in.
+5. **Given** I am signed in, **when** I reload the page (web) or reopen the app (mobile), **then** I stay signed in and do not see the sign-in screen.
+6. **Given** I am on mobile, **when** the provider redirects to `organizer://auth/callback`, **then** the app opens and finishes sign-in, and the browser sheet closes.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Keycloak with PKCE; the UI shows only Google and GitHub in v1.
+
+### ON-02 Sign-in errors
+**As a** user, **I want** to see a clear message when sign-in fails, **so that** I know what happened and what to do.
+
+**Acceptance criteria**
+1. **Given** I started sign-in, **when** I cancel at the provider or close the browser sheet, **then** I return to the sign-in screen with no error, and the buttons are enabled again.
+2. **Given** my provider account has no email address, **when** I return from the provider, **then** I am not signed in and see "Your account has no email address. Organizer needs an email to sign you in." with "Try another account".
+3. **Given** Keycloak or the provider is unreachable or returns an error, **when** sign-in fails, **then** I see "Sign-in failed. Please try again." with "Try again", and no partial session is created.
+4. **Given** I have no internet connection, **when** I press a provider button, **then** I see "You're offline. Check your connection and try again." and I am not sent to the provider.
+5. **Given** sign-in at the provider succeeded but the Organizer API is unavailable, **when** the app cannot load my profile, **then** I see "Organizer is unavailable right now" with "Retry", and I stay signed in so that a retry does not need the provider again.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change: API returns `403 missing_email` (today generic `403 forbidden`). Manual check before deploy: how Keycloak itself behaves when a Google/GitHub account has no email (it may stop the flow before Organizer).
+
+### ON-03 First sign-in creates my personal space
+**As a** new user, **I want** to land in my own space right after my first sign-in, **so that** I can start working at once.
+
+**Acceptance criteria**
+1. **Given** I sign in for the first time, **when** sign-in finishes, **then** a personal space is created for me and opened as the active space.
+2. **Given** I am in my new personal space, **when** it has no content, **then** I see an empty state with actions "New project", "New area", "New task", "New document" and "New event", and a short line explaining Inbox, Projects, Areas and Resources.
+3. **Given** I am in my new personal space, **when** I open the space switcher, **then** it is marked "Personal" and is the only space unless I have accepted invites.
+4. **Given** the personal space cannot be created (server error), **when** I land after sign-in, **then** I see "We couldn't set up your account" with "Retry", and the app does not show an empty or broken shell.
+5. **Given** I signed in for the first time on one device, **when** I sign in on another device, **then** I see the same personal space and no second one is created.
+
+**Platform:** both · **Priority:** Must
+**Notes:** The personal space is created on the backend; the client only shows the result.
+
+### ON-04 Returning user lands in the last space
+**As a** returning user, **I want** to land in the space I used last, **so that** I can continue where I left off.
+
+**Acceptance criteria**
+1. **Given** I used space X last, **when** I sign in or open the app, **then** space X is opened as the active space.
+2. **Given** space X has been deleted (in trash or purged), **when** I open the app, **then** my personal space opens and I see "The space you used last is no longer available."
+3. **Given** I was removed from space X, **when** I open the app, **then** my personal space opens and I see the same notice.
+4. **Given** no last space is stored (new device, cleared storage), **when** I open the app, **then** my personal space opens.
+5. **Given** I open a deep link (ON-05), **when** the app starts, **then** the deep link wins over the last space.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: last space is stored per device.
+
+### ON-05 Deep link while signed out
+**As a** user who received a link, **I want** to get to the linked item after signing in, **so that** I don't have to look for it.
+
+**Acceptance criteria**
+1. **Given** I am signed out, **when** I open a link to a document, task, event, area or invite, **then** I see the sign-in screen, and after sign-in I am taken to the linked item.
+2. **Given** I signed in through a deep link, **when** I don't have access to the item's space, **then** I see "You don't have access to this item" with "Go to my spaces", and nothing about the item is shown.
+3. **Given** I signed in through a deep link, **when** the item is in trash, **then** I see "This item is in the trash" (editors and owners also get "Open in trash").
+4. **Given** I signed in through a deep link, **when** the item does not exist or has been purged, **then** I see "This item no longer exists".
+5. **Given** the link is an invite link, **when** I sign in, **then** I am taken to the invite acceptance screen (see Spaces & sharing).
+6. **Given** I am on mobile with the app installed, **when** I tap an Organizer web link, **then** it opens in the app at the same item.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Depends on invite stories and NV-07. Open question: universal links (iOS) / App Links (Android) need domain association files on organizer.zettelkast.com.
+
+### ON-06 Session expiry
+**As a** signed-in user, **I want** my session to renew without interrupting me, and to sign in again without losing my work when it cannot, **so that** I don't lose edits.
+
+**Acceptance criteria**
+1. **Given** my access token is about to expire, **when** I keep working, **then** it is renewed in the background and I notice nothing.
+2. **Given** renewal fails (refresh token expired or revoked), **when** the app needs the API, **then** a dialog "Your session expired. Sign in again to continue." appears over the current screen, which stays as it is.
+3. **Given** the session-expired dialog is shown, **when** I sign in again with the same account, **then** I return to the same screen and any unsaved task, event or area edits are sent.
+4. **Given** the session-expired dialog is shown, **when** I sign in with a different account, **then** the previous user's unsaved edits are discarded with a warning, and the new user lands as in ON-04.
+5. **Given** I am editing a document when the session expires, **when** the dialog shows, **then** the editor becomes read-only with a "Reconnecting" state, and after sign-in my local edits are synced.
+6. **Given** I am offline, **when** the token expires, **then** I see the connection state (Connection & errors), not the session-expired dialog, until I am back online.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Depends on Connection & errors and Documents & co-editing (collab re-auth).
+
+### Could
+- ON-07 Sign in with email and password or with other providers.
+
+### Won't (v1)
+- First-run product tour.
+- Guest mode.
+
+---
+
+## Epic: Navigation & app shell
+
+### NV-01 Web app shell
+**As a** user on the web, **I want** a consistent layout with a sidebar and a main area, **so that** I always know where I am and can get anywhere quickly.
+
+**Acceptance criteria**
+1. **Given** I am signed in, **when** any screen inside a space is open, **then** I see a sidebar with, from top to bottom: the space switcher, the PARA sections (PA-01: Inbox, Tasks, Calendar, Projects, Areas, Resources, Archive, Trash), and the user menu (avatar and name) at the bottom; the selected screen is in the main area.
+2. **Given** the sidebar is open, **when** I press the collapse button (or Cmd/Ctrl+\), **then** the sidebar hides and the main area takes the full width; pressing it again brings it back.
+3. **Given** I collapsed the sidebar, **when** I reload the page, **then** it stays collapsed (stored on this device).
+4. **Given** I open the user menu, **when** it opens, **then** I see "Settings" and "Sign out".
+5. **Given** a screen is loading, **when** the data has not arrived yet, **then** the main area shows a skeleton and the sidebar stays usable.
+6. **Given** I am a viewer in the active space, **when** I look at the sidebar, **then** "Trash" is still shown (read only; see Trash).
+
+**Platform:** web · **Priority:** Must
+**Notes:** Decided: viewers see the trash, read only.
+
+### NV-02 Space switcher
+**As a** member of several spaces, **I want** to switch the active space, **so that** I can work in one context at a time.
+
+**Acceptance criteria**
+1. **Given** I open the switcher, **when** the list appears, **then** my personal space is first, labelled "Personal", followed by other spaces in alphabetical order, each with my role (Owner / Editor / Viewer); the active space is marked.
+2. **Given** I choose another space, **when** it opens, **then** the tree, "Tasks" and "Calendar" show that space's content, the URL changes, and it is stored as my last space.
+3. **Given** the switcher is open, **when** I choose "New space", **then** the create-space dialog opens (see Spaces & sharing).
+4. **Given** I have more than 100 spaces, **when** I scroll the list, **then** more spaces load.
+5. **Given** a space is deleted or I am removed from it while the switcher is open, **when** the live update arrives, **then** that space disappears from the list.
+6. **Given** the active space is deleted or I am removed from it, **when** the live update arrives, **then** I am moved to my personal space and see "You no longer have access to <space name>" (or "<space name> was deleted").
+7. **Given** my role in a space changes, **when** the live update arrives, **then** the role label updates at once.
+8. **Given** the space list fails to load, **when** I open the switcher, **then** I see "Couldn't load spaces" with "Retry".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Depends on Live updates (access_revoked).
+
+### NV-03 Area tree
+*Replaced by PA-01 (sections in the sidebar) and PA-08 (Resources and folders).*
+
+### NV-04 URLs, breadcrumbs and copy link
+**As a** user, **I want** every item to have its own address and a visible path, **so that** I can share links and know where an item lives.
+
+**Acceptance criteria**
+1. **Given** I open a space, area, document, task or event, **when** it is shown, **then** the URL uniquely identifies it, and opening that URL in a new tab shows the same item.
+2. **Given** an item is open, **when** I look at the top of the main area, **then** I see breadcrumbs of the item's home ("<space> › Inbox" or "<space> › Resources › <folder> › … › <item>"; projects and areas: "<space> › Projects/Areas › <name>"); each part except the last is a link.
+3. **Given** the path is wider than the available space, **when** breadcrumbs are shown, **then** middle areas collapse into "…", which opens a menu with the hidden areas.
+4. **Given** an item is open, **when** I press "Copy link", **then** the URL is copied and I see "Link copied". On mobile the system share sheet opens instead.
+5. **Given** I navigate between items, **when** I use browser back and forward, **then** I move through the items I visited.
+6. **Given** an item is moved by someone else, **when** the live update arrives, **then** the breadcrumbs update and the URL stays valid.
+
+**Platform:** both · **Priority:** Must
+
+### NV-05 Global search
+**As a** user, **I want** to search across all my spaces, **so that** I can find anything quickly.
+
+**Acceptance criteria**
+1. **Given** I am anywhere in the app, **when** I press Cmd/Ctrl+K (web) or the Search tab (mobile), **then** a search field opens with focus.
+2. **Given** I type at least 2 characters, **when** I stop typing for 300 ms, **then** I see results from all my spaces matching titles of areas, documents, tasks and events and document text, grouped by type, each with title, space and area path.
+3. **Given** results are shown, **when** I choose one, **then** the item opens; if it is in another space, that space becomes active.
+4. **Given** nothing matches, **when** the search finishes, **then** I see "No results for '<query>'".
+5. **Given** the request fails or I am offline, **when** I search, **then** I see "Search is unavailable. Try again." with "Retry".
+6. **Given** an item is in trash, **when** I search, **then** it is not in the results.
+7. **Given** the match is inside a document's text, **when** results are shown, **then** I see a snippet with the match highlighted.
+8. **Given** many results, **when** I scroll to the end, **then** the next page loads.
+9. **Given** search is open on the web, **when** I use arrow keys and Enter, **then** I can open a result without the mouse; Esc closes search.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change: new search route. Decided: results include everything the user can open, regardless of role.
+
+### NV-06 Quick create
+**As an** editor or owner, **I want** to create a new item from wherever I am, **so that** I can capture things fast.
+
+**Acceptance criteria**
+1. **Given** I am an editor or owner, **when** I press "New", **then** I can choose Project, Area, Folder, Document, Task or Event.
+2. **Given** a Resources folder is open, **when** I create a document, task or event, **then** its home is that folder; on a project or area page it is created in the Resources root and linked (decision 25); anywhere else it goes to Inbox. Folders are created in the open folder or the Resources root.
+3. **Given** I create a document, **when** it is created, **then** it opens with the cursor in the title. For a task or event, the create form opens.
+4. **Given** I am a viewer, **when** I look at the shell, **then** "New" is not shown.
+5. **Given** the open folder, project or area was archived or deleted by someone else, **when** I try to create inside it, **then** I see "<name> is no longer available" and nothing is created.
+6. **Given** creation fails, **when** the server returns an error, **then** I see "Couldn't create <type>. Try again." and no ghost item stays in the tree.
+
+**Platform:** both · **Priority:** Must
+
+### NV-07 Not found, no access and in-trash screens
+**As a** user, **I want** a clear screen when an item can't be shown, **so that** I understand why and know what to do next.
+
+**Acceptance criteria**
+1. **Given** I open a URL for an item that does not exist or was purged, **when** the screen loads, **then** I see "This item no longer exists" with "Go to my spaces".
+2. **Given** I open an item in a space I am not a member of, **when** the screen loads, **then** I see "You don't have access to this item" and no title or content of the item.
+3. **Given** I open an item that is in trash, or whose parent area is in trash, **when** the screen loads, **then** I see "This item is in the trash"; editors and owners also see "Open in trash".
+4. **Given** I open an unknown route, **when** the screen loads, **then** I see "Page not found" with "Go to my spaces".
+5. **Given** I lose access to the space while an item is open, **when** the live update arrives, **then** the item closes and I see the "no access" screen.
+
+**Platform:** both · **Priority:** Must
+
+### NV-08 Mobile navigation
+**As a** mobile user, **I want** navigation that feels native, **so that** the app is easy to use with one hand.
+
+**Acceptance criteria**
+1. **Given** I am signed in on mobile, **when** the app is open, **then** I see bottom tabs: Spaces, Tasks, Calendar, Search, Settings.
+2. **Given** I am on the Spaces tab, **when** I look at the top, **then** I see the active space's name; tapping it opens the space switcher as a bottom sheet.
+3. **Given** I open an area or item, **when** it opens, **then** it is pushed onto the tab's stack; iOS swipe-back and Android back return to the previous screen.
+4. **Given** I switch tabs, **when** I come back, **then** the tab's stack and scroll position are kept.
+5. **Given** a sheet or dialog is open on Android, **when** I press back, **then** it closes first; at the root of a tab, back sends the app to the background.
+6. **Given** I am a viewer, **when** I use the app, **then** create and edit actions are hidden.
+
+**Platform:** mobile · **Priority:** Must
+
+### NV-09 Responsive web
+**As a** user on a narrow window, **I want** the layout to adapt, **so that** the app stays usable.
+
+**Acceptance criteria**
+1. **Given** the window is narrower than 768 px, **when** the app is shown, **then** the sidebar is hidden and a menu button opens it as a drawer.
+2. **Given** the drawer is open, **when** I choose an item or tap outside, **then** it closes.
+3. **Given** I widen the window past 768 px, **when** the layout updates, **then** the sidebar returns in its previous state.
+
+**Platform:** web · **Priority:** Should
+
+### Could
+- NV-10 Favorites / pinned items in the sidebar.
+- NV-11 Recently opened items.
+- NV-12 Keyboard shortcut help on "?".
+
+### Won't (v1)
+- Multiple tabs or split view inside the app.
+
+---
+
+## Epic: Spaces & sharing
+
+### SP-01 Create a space
+**As a** user, **I want** to create a new space, **so that** I can organise a project or share work with others.
+
+**Acceptance criteria**
+1. **Given** I choose "New space" (switcher or quick create), **when** the dialog opens, **then** I see a "Name" field with focus and "Create" / "Cancel".
+2. **Given** the name is empty or only spaces, **when** I look at "Create", **then** it is disabled.
+3. **Given** the name is longer than 200 characters, **when** I type, **then** input stops at the limit and a counter shows it.
+4. **Given** a valid name, **when** I press "Create", **then** the space is created, I am its owner, it becomes the active space, and it appears in the switcher in alphabetical order.
+5. **Given** the new space is empty, **when** it opens, **then** I see the empty state from ON-03 plus "Invite people".
+6. **Given** creation fails or I am offline, **when** I press "Create", **then** the dialog stays open with my name kept and shows "Couldn't create the space. Try again."
+7. **Given** I press "Create" twice quickly, **when** the request is in progress, **then** only one space is created (button disabled while saving).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Limit 200 characters after trimming, same as the API (`SpaceName`). Duplicate names are allowed.
+
+### SP-02 Rename a space
+**As an** owner (or the user of a personal space), **I want** to rename a space, **so that** its name stays meaningful.
+
+**Acceptance criteria**
+1. **Given** I am an owner, or the space is my personal space, **when** I open space settings, **then** the name is editable; editors and viewers see it as plain text.
+2. **Given** I change the name and confirm (Enter or "Save"), **when** the save succeeds, **then** the new name shows in settings, the switcher, breadcrumbs and the mobile header, and all members see it live.
+3. **Given** I clear the name, **when** I try to save, **then** saving is blocked with "Name can't be empty" and the old name is kept.
+4. **Given** another owner renamed the space after I started editing, **when** I save, **then** I see a conflict: "<name> was renamed to '<their name>'. Keep theirs or use yours?" (see Live updates & conflicts).
+5. **Given** I lose the owner role while editing, **when** I save, **then** I see "You no longer have permission to rename this space" and the field becomes read only.
+6. **Given** the save fails, **when** the server returns an error, **then** the field shows my unsaved name and "Couldn't save. Try again."
+
+**Platform:** both · **Priority:** Must
+
+### SP-03 Delete a space
+**As an** owner, **I want** to delete a space I no longer need, **so that** it stops cluttering everyone's list, with a 30-day chance to undo.
+
+**Acceptance criteria**
+1. **Given** I am an owner of a regular space, **when** I open space settings, **then** I see "Delete space" in a danger zone; editors and viewers don't see it.
+2. **Given** the space is my personal space, **when** I open its settings, **then** "Delete space" is not shown, and I see "Your personal space can't be deleted."
+3. **Given** I press "Delete space", **when** the confirmation opens, **then** it says the space and all its content go to trash for 30 days and all members lose access, and "Delete" is enabled only after I type the space name exactly.
+4. **Given** I confirm, **when** deletion succeeds, **then** I am moved to my personal space with the toast "<name> moved to trash" and "Undo" (restore).
+5. **Given** other members are in that space, **when** it is deleted, **then** they are moved to their personal space with "<name> was deleted", and open documents close.
+6. **Given** deletion fails, **when** the server returns an error, **then** I stay in the space and see "Couldn't delete the space. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Where a deleted space can be restored from (it no longer appears in the switcher) is decided in the Trash epic.
+
+### SP-04 Space settings screen
+**As a** member, **I want** one place for a space's name, members and invites, **so that** I can see and (as owner) manage who has access.
+
+**Acceptance criteria**
+1. **Given** I am in a space, **when** I choose "Space settings" (switcher menu or sidebar), **then** I see the sections General (name), Members, Invites (owners only) and Danger zone (owners only).
+2. **Given** I am an editor or viewer, **when** I open settings, **then** everything is read only and owner-only sections are hidden.
+3. **Given** the space is my personal space, **when** I open settings, **then** Members and Invites are replaced by "Personal spaces can't be shared. Create a new space to work with others." with "New space".
+4. **Given** my role changes while settings are open, **when** the live update arrives, **then** the screen switches between owner and read-only mode without a reload.
+5. **Given** settings fail to load, **when** I open them, **then** I see "Couldn't load settings" with "Retry".
+
+**Platform:** both · **Priority:** Must
+
+### SP-05 Members list
+**As a** member, **I want** to see who is in the space and their role, **so that** I know who can see and change content.
+
+**Acceptance criteria**
+1. **Given** I open Members, **when** the list loads, **then** each row shows avatar, display name, email and role; my row is marked "You"; owners are listed first, then editors, then viewers, alphabetical within each group.
+2. **Given** I am an editor or viewer, **when** I view the list, **then** I see the same information without any actions.
+3. **Given** more than 100 members, **when** I scroll, **then** more load.
+4. **Given** someone joins, leaves, is removed or changes role, **when** the live update arrives, **then** the list updates.
+5. **Given** a member changed their display name, **when** I view the list, **then** I see the new name.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: editors and viewers can see the member list, including emails.
+
+### SP-06 Change a member's role
+**As an** owner, **I want** to change a member's role, **so that** people have the right level of access.
+
+**Acceptance criteria**
+1. **Given** I am an owner, **when** I open a member's role menu, **then** I can choose Owner, Editor or Viewer.
+2. **Given** I choose a new role, **when** the change succeeds, **then** the row shows the new role and the toast "<name> is now <role>".
+3. **Given** the member is the only owner (including me), **when** I open the role menu, **then** Editor and Viewer are disabled with the hint "A space needs at least one owner. Make someone else owner first."
+4. **Given** I demote myself (another owner exists), **when** I confirm the warning "You will lose owner rights", **then** my role changes and the screen switches to read-only mode.
+5. **Given** a member's role changes, **when** they have the space open, **then** their UI updates at once: editor → viewer makes open documents read only and hides edit actions; viewer → editor enables them; changes to owner show owner actions.
+6. **Given** another owner changed the same member's role a moment earlier, **when** my change arrives, **then** I see a conflict and the current role.
+7. **Given** the change fails, **when** the server returns an error, **then** the row keeps the old role and shows "Couldn't change the role."
+
+**Platform:** both · **Priority:** Must
+
+### SP-07 Remove a member
+**As an** owner, **I want** to remove a member, **so that** they no longer have access.
+
+**Acceptance criteria**
+1. **Given** I am an owner, **when** I choose "Remove" on a member, **then** I see "Remove <name> from <space>? They will lose access immediately. Tasks assigned to them keep them as a former member."
+2. **Given** I confirm, **when** removal succeeds, **then** the member disappears from the list.
+3. **Given** the member is the only owner, **when** I look at their row, **then** "Remove" is disabled with the same hint as SP-06.
+4. **Given** the removed member has the space open, **when** removal happens, **then** their screens and documents of that space close, they move to their personal space and see "You were removed from <space>".
+5. **Given** I want to remove myself, **when** I look at my row, **then** I see "Leave" instead of "Remove" (SP-08).
+6. **Given** removal fails, **when** the server returns an error, **then** the member stays and I see "Couldn't remove <name>."
+
+**Platform:** both · **Priority:** Must
+
+### SP-08 Leave a space
+**As a** member, **I want** to leave a space, **so that** it no longer appears in my list.
+
+**Acceptance criteria**
+1. **Given** I am a member of a regular space, **when** I choose "Leave space", **then** I see "Leave <space>? You will lose access until someone invites you again."
+2. **Given** I confirm and I am not the only owner, **when** leaving succeeds, **then** I move to my personal space and the space disappears from my switcher.
+3. **Given** I am the only owner, **when** I choose "Leave space", **then** leaving is blocked with "You're the only owner. Make someone else owner or delete the space." and the actions "Manage members" and "Delete space".
+4. **Given** the space is my personal space, **when** I look for "Leave space", **then** it is not shown.
+5. **Given** leaving fails, **when** the server returns an error, **then** I stay in the space and see "Couldn't leave the space."
+
+**Platform:** both · **Priority:** Must
+
+### SP-09 Create an invite
+**As an** owner, **I want** to create an invite link for a specific email and role, **so that** I can bring a person into the space.
+
+**Acceptance criteria**
+1. **Given** I am an owner of a regular space, **when** I choose "Invite people", **then** a dialog asks for Email and Role (Editor default, or Viewer); Owner is not offered.
+2. **Given** the email is not valid, **when** I press "Create link", **then** I see "Enter a valid email" and nothing is created.
+3. **Given** the email belongs to a current member, **when** I press "Create link", **then** I see "<email> is already a member."
+4. **Given** a pending invite exists for this email, **when** I press "Create link", **then** I see "There's already a pending invite for <email>" with "Revoke and create new".
+5. **Given** valid input, **when** the invite is created, **then** I see the link, "Copy link" (mobile: "Share"), the expiry date (7 days), and the warning "This link is shown only once. It works only for <email>."
+6. **Given** I close the dialog, **when** I open it again, **then** the link is not shown again; the invite appears in the list as Pending (SP-10).
+7. **Given** the space is my personal space, **when** I look for "Invite people", **then** it is not shown (SP-04).
+8. **Given** creation fails, **when** the server returns an error, **then** the dialog keeps my input and shows "Couldn't create the invite."
+
+**Platform:** both · **Priority:** Must
+**Notes:** The app sends no emails in v1; the owner shares the link.
+
+### SP-10 Invites list and revoke
+**As an** owner, **I want** to see invites and revoke unused ones, **so that** I control who can still join.
+
+**Acceptance criteria**
+1. **Given** I am an owner, **when** I open Invites, **then** I see each invite with email, role, created by, created date and status: Pending (with "expires in N days"), Expired, Used (with who and when), or Revoked.
+2. **Given** an invite is Pending, **when** I choose "Revoke" and confirm, **then** its status becomes Revoked and its link stops working.
+3. **Given** an invite is Expired, Used or Revoked, **when** I view it, **then** no actions are offered.
+4. **Given** someone accepts an invite while I have the list open, **when** the live update arrives, **then** the invite shows Used and the person appears in Members.
+5. **Given** there are no invites, **when** I open the list, **then** I see "No invites yet" with "Invite people".
+6. **Given** revoke fails or the invite was used a moment earlier, **when** the server answers, **then** I see the current status and "This invite was already used".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: all invites listed, newest first, paged by 100; a "Pending only" filter is on by default. Backend change: revoke keeps the row (`revoked_at`) and the list route returns all statuses.
+
+### SP-11 Accept an invite
+**As an** invited person, **I want** to open the link and join the space, **so that** I can start working with the others.
+
+**Acceptance criteria**
+1. **Given** I am signed out, **when** I open an invite link, **then** I sign in first (ON-05) and then see the invite screen.
+2. **Given** I am signed in with a verified email that matches the invite, **when** the invite screen opens, **then** I see the space name, who invited me, my role, and "Accept" / "Decline".
+3. **Given** I press "Accept", **when** it succeeds, **then** I become a member with that role, the space becomes active, and I see "You joined <space> as <role>".
+4. **Given** I press "Decline", **when** I confirm, **then** I go to my last space and the invite stays usable until it expires.
+5. **Given** I press "Accept" twice quickly, **when** the request is in progress, **then** I join only once (button disabled while saving).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: "Decline" only navigates away. Backend change: the invite screen needs `GET /api/invites/:token` (today there is no way to read an invite before accepting).
+
+### SP-12 Invite errors
+**As an** invited person, **I want** a clear explanation when an invite can't be used, **so that** I know what to do.
+
+**Acceptance criteria**
+1. **Given** the invite has expired, **when** I open the link, **then** I see "This invite has expired. Ask the space owner for a new one."
+2. **Given** the invite was already used, **when** I open the link, **then** I see "This invite has already been used."
+3. **Given** the invite was revoked, **when** I open the link, **then** I see "This invite is no longer valid."
+4. **Given** the link is malformed or unknown, **when** I open it, **then** I see "This invite link is invalid."
+5. **Given** I am signed in with an email that doesn't match the invite, **when** I open the link, **then** I see "This invite is for a different email address." with "Sign in with another account" (signs me out and back to sign-in, keeping the invite link). The invited email is not shown in full (e.g. "s***@gmail.com").
+6. **Given** my email is not verified, **when** I open the link, **then** I see "Verify your email address to accept this invite." with an explanation that verification happens at my sign-in provider, and "Try again".
+7. **Given** I am already a member of that space, **when** I open the link, **then** the space opens with "You're already a member of <space>."
+8. **Given** the space was deleted, **when** I open the link, **then** I see "This space no longer exists."
+9. **Given** I am offline or the server fails, **when** I open the link, **then** I see "Couldn't check the invite" with "Retry".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change: today accept returns 410 `invite_invalid` for unknown, used, revoked, wrong email, trashed and purged space alike, and checks email verification before the invite. The new `GET /api/invites/:token` must return a distinct code per case and check the invite first. With `revoked_at` (decision 17) revoked invites can be told apart; invites of a purged space are deleted with it and show "This invite link is invalid".
+
+### Could
+- SP-13 Space icon or colour.
+- SP-14 "Resend" invite: revoke and create a new one for the same email in one action.
+- SP-15 Dedicated "Transfer ownership" flow.
+
+### Won't (v1)
+- Sending invites by email.
+- Open invite links not tied to an email.
+- Sharing individual items instead of the whole space.
+
+---
+
+## Epic: PARA structure (replaces "Areas")
+
+### PA-01 Sections in the sidebar
+**As a** member, **I want** the space organised into PARA sections, **so that** I always know where things belong.
+
+**Acceptance criteria**
+1. **Given** a space is open, **when** I look at the sidebar (web) or the Spaces tab (mobile), **then** I see, in this order: Inbox (with the number of items), Tasks, Calendar, Projects, Areas, Resources, Archive, Trash.
+2. **Given** I expand Projects, **when** the list shows, **then** I see Active projects in manual order and a collapsed "Completed (N)" group; each project shows its deadline and "Overdue" when it applies.
+3. **Given** I expand Areas, **when** the list shows, **then** I see the areas in manual order.
+4. **Given** I expand Resources, **when** the tree shows, **then** I see folders (nested, expandable) and items in the Resources root in manual order, each with a type icon.
+5. **Given** Inbox is empty, **when** I look at the sidebar, **then** no count is shown.
+6. **Given** another member creates, renames, moves, archives or deletes something, **when** the live update arrives, **then** the sections update without losing my expanded state or scroll position.
+7. **Given** a section fails to load, **when** I expand it, **then** I see "Couldn't load" with "Retry" inside it and the rest keeps working.
+8. **Given** a list has more than 100 entries, **when** I scroll to its end, **then** "Load more" loads the next page.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Replaces NV-03 (area tree). Expanded state is stored per device.
+
+### PA-02 Inbox
+**As a** member, **I want** an Inbox where new, unsorted items wait, **so that** I can capture quickly and sort later.
+
+**Acceptance criteria**
+1. **Given** I open Inbox, **when** it loads, **then** I see all items whose home is Inbox, newest first, each with type icon, title, created by and when; tasks also show status, assignee and due date.
+2. **Given** I am an editor or owner, **when** I hover or long-press an item, **then** I get the actions Move to… (a Resources folder or the Resources root), Link to project/area, Archive, Delete, and Done for tasks.
+3. **Given** I move an item out of Inbox, **when** the move succeeds, **then** it leaves the list, the count drops, and I see "Moved to <place>" with "Undo".
+4. **Given** I only link an Inbox item to a project, **when** the link is saved, **then** the item stays in Inbox (its home is unchanged) and shows the project chip.
+5. **Given** Inbox is empty, **when** it loads, **then** I see "Inbox zero. Nothing to sort." and, for editors and owners, "New task" / "New document" / "New event".
+6. **Given** I am a viewer, **when** I open Inbox, **then** I see the items without processing actions.
+7. **Given** someone else processes an item, **when** the live update arrives, **then** it leaves my list.
+8. **Given** an action fails, **when** the server returns an error, **then** the item stays and I see "Couldn't <action>. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decision 23). Items created without a chosen place go here (NV-06, TK-01).
+
+### PA-03 Create and edit a project
+**As an** editor or owner, **I want** to create projects with a deadline and status, **so that** I can track outcomes with an end.
+
+**Acceptance criteria**
+1. **Given** I choose "New project", **when** the form opens, **then** I see Title (required, max 200), Description (optional), Deadline (optional, date only) and Areas to link (optional, multi-select).
+2. **Given** a valid title, **when** I press "Create", **then** the project is created as Active at the end of the Projects list and its page opens.
+3. **Given** a project is open, **when** I edit the title, description or deadline inline, **then** the change is saved and shown to all members live; an empty title is refused with "Title can't be empty".
+4. **Given** the project is Active and its deadline is before today (my time zone), **when** I look at it, **then** it shows "Overdue" in red; a Completed project never shows "Overdue".
+5. **Given** another member changed the same field after I started editing, **when** I save, **then** I see the conflict choice "Keep theirs / Use mine".
+6. **Given** I am a viewer, **when** I open a project, **then** all fields are read only and "New project" is not shown.
+7. **Given** saving fails, **when** the server returns an error, **then** my input stays and I see "Couldn't save. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decision 21). Project deadline is independent of linked tasks/events.
+
+### PA-04 Project page
+**As a** member, **I want** a page that shows everything linked to a project, **so that** I can work on it in one place.
+
+**Acceptance criteria**
+1. **Given** I open a project, **when** it loads, **then** I see title, status, deadline, description, linked areas as chips, and the list of linked items in the project's manual order (tasks with status, assignee, due date; events with date and time; documents), and a "…" menu (Mark completed / Reopen, Archive, Version history, Delete).
+2. **Given** I choose a type filter (All / Tasks / Documents / Events), **when** it applies, **then** only that type is shown, in manual order.
+3. **Given** I am an editor or owner, **when** I use "Add task" / "New document" / "New event" on the page, **then** the item is created in the Resources root and linked to the project (decision 25); the form lets me pick a folder instead.
+4. **Given** I choose "Link existing item", **when** I search and pick items, **then** they are linked and appear at the end of the list.
+5. **Given** I choose "Unlink" on an item, **when** I confirm, **then** the link is removed and the item stays where it lives; I see "Unlinked" with "Undo".
+6. **Given** I drag a linked item, **when** I drop it, **then** the new order is saved for this project only (PA-08 rules for concurrent reordering apply).
+7. **Given** the project has no links, **when** it loads, **then** I see "No items linked yet" with the add and link actions (editors and owners).
+8. **Given** a linked item is archived or in trash, **when** the page loads, **then** it is not in the list; a footer shows "N archived items" linking to Archive.
+9. **Given** the page fails to load, **when** I open it, **then** I see "Couldn't load this project" with "Retry".
+
+**Platform:** both · **Priority:** Must
+
+### PA-05 Create and edit an area
+**As an** editor or owner, **I want** to create areas of responsibility, **so that** I can group projects and items that never end.
+
+**Acceptance criteria**
+1. **Given** I choose "New area", **when** the form opens, **then** I see Title (required, max 200) and Description (optional); there is no deadline or status.
+2. **Given** a valid title, **when** I press "Create", **then** the area appears at the end of the Areas list and its page opens.
+3. **Given** I edit the title or description inline, **when** I save, **then** all members see it live; an empty title is refused; a concurrent edit of the same field shows the conflict choice.
+4. **Given** I am a viewer, **when** I open an area, **then** it is read only and "New area" is not shown.
+5. **Given** saving fails, **when** the server returns an error, **then** my input stays and I see "Couldn't save. Try again."
+
+**Platform:** both · **Priority:** Must
+
+### PA-06 Area page
+**As a** member, **I want** an area page with its projects and items, **so that** I can see everything I am responsible for.
+
+**Acceptance criteria**
+1. **Given** I open an area, **when** it loads, **then** I see title, description, a "Projects" list (linked projects with status and deadline) and an "Items" list (linked tasks, documents, events), each in this area's manual order, and a "…" menu (Archive, Version history, Delete).
+2. **Given** I am an editor or owner, **when** I use "Link project" or "Link existing item", **then** I can search and link; "New project" here creates a project already linked to this area; new tasks, documents and events are created in the Resources root and linked (decision 25).
+3. **Given** I unlink a project or item, **when** I confirm, **then** only the link is removed, with "Undo".
+4. **Given** I drag entries within a list, **when** I drop, **then** the order is saved for this area only.
+5. **Given** "Hide completed projects" is on (default), **when** the page shows, **then** Completed projects are hidden behind "Show N completed".
+6. **Given** the area has no links, **when** it loads, **then** I see "Nothing linked to this area yet" with the link actions.
+7. **Given** the page fails to load, **when** I open it, **then** I see "Couldn't load this area" with "Retry".
+
+**Platform:** both · **Priority:** Must
+
+### PA-07 Link and unlink items, projects and areas
+**As an** editor or owner, **I want** to link an item to several projects and areas, **so that** one note or task can serve several contexts.
+
+**Acceptance criteria**
+1. **Given** I open an item's menu or details, **when** I choose "Link to project/area", **then** a picker shows Active projects and areas with search and checkboxes for the current links.
+2. **Given** I tick or untick entries, **when** I confirm, **then** links are added or removed and the chips on the item update for everyone live.
+3. **Given** I open a project, **when** I edit its "Areas" field, **then** I can link it to several areas and unlink areas.
+4. **Given** the target project or area was archived or deleted meanwhile, **when** I confirm, **then** I see "<name> is no longer available" and that link is not added; the others are.
+5. **Given** two members change the links of the same item at the same time, **when** both arrive, **then** both sets of changes apply (adding and removing different links never conflicts).
+6. **Given** I am a viewer, **when** I look at an item, **then** I see its link chips but cannot change them.
+7. **Given** saving fails, **when** the server returns an error, **then** the previous links come back and I see "Couldn't update links."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Links are many-to-many and versioned with the project/area (decision 21). Completed projects are not offered in the picker, but existing links to them stay.
+
+### PA-08 Resources and folders
+**As an** editor or owner, **I want** to keep reference material in Resources with nested folders, **so that** every item has a clear home.
+
+**Acceptance criteria**
+1. **Given** I open Resources, **when** it loads, **then** I see folders and root items in manual order; opening a folder shows its subfolders, items and links to items elsewhere in Resources (links marked with a link icon).
+2. **Given** I choose "New folder" (in the root or inside a folder), **when** I type a title (1–200) and confirm, **then** the folder is created at the end; an empty title cancels.
+3. **Given** I rename a folder, **when** I save, **then** everyone sees the new name live; concurrent rename shows the conflict choice.
+4. **Given** I choose "Move to…" on an item or folder, **when** the dialog opens, **then** it shows Inbox (items only), the Resources root and the folder tree; a folder and its descendants are disabled as targets for itself.
+5. **Given** I drag items or folders within a list (web: also in the sidebar tree; mobile: long-press), **when** I drop, **then** the new order or new parent is saved and everyone sees it live; two people reordering at once both apply without a conflict dialog.
+6. **Given** I choose "Add link here" in a folder, **when** I pick an item from Resources, **then** a link to it appears in the folder; removing the link never moves or deletes the item.
+7. **Given** the target folder was archived or deleted meanwhile, **when** I move something into it, **then** I see "That folder is no longer available" and nothing moves.
+8. **Given** a folder is empty, **when** I open it, **then** I see "This folder is empty" and create actions (editors and owners).
+9. **Given** I am a viewer, **when** I browse Resources, **then** create, move, rename and drag are not available.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Replaces the former area stories (create, rename, move, order). Backend change: folders only in Resources; positions on items, folders and links (decision 26). Open question: does the backend limit folder nesting depth?
+
+### PA-09 An item's home and links
+**As a** member, **I want** to see where an item lives and what it is linked to, **so that** I understand its context.
+
+**Acceptance criteria**
+1. **Given** I open a task, document or event, **when** it loads, **then** I see its home as breadcrumbs (Inbox, or Resources › folder › …) and chips for every linked project and area.
+2. **Given** I click a chip, **when** I have access, **then** that project or area opens.
+3. **Given** a linked project is Completed, **when** I look at the chips, **then** its chip shows a check mark.
+4. **Given** an item is linked to an archived project, **when** I look at the chips, **then** that chip is greyed with "Archived".
+5. **Given** links change elsewhere, **when** the live update arrives, **then** the chips update.
+
+**Platform:** both · **Priority:** Must
+
+### PA-10 Complete and reopen a project
+**As an** editor or owner, **I want** to mark a project completed, **so that** it leaves my active list before I decide to archive it.
+
+**Acceptance criteria**
+1. **Given** an Active project, **when** I choose "Mark completed", **then** its status becomes Completed, it moves to the "Completed" group in the sidebar, its "Overdue" mark disappears, and I see "Project completed" with "Archive now" and "Undo".
+2. **Given** a Completed project, **when** I choose "Reopen", **then** it becomes Active again at the end of the Active list.
+3. **Given** linked tasks are not done, **when** I mark the project completed, **then** I see "N linked tasks are still open. Complete the project anyway?"; the tasks are not changed.
+4. **Given** another member changed the status a moment earlier, **when** my change arrives, **then** I see the conflict choice.
+5. **Given** I am a viewer, **when** I open the menu, **then** status actions are not shown.
+
+**Platform:** both · **Priority:** Must
+
+### PA-11 Archive and unarchive
+**As an** editor or owner, **I want** to archive things at the end of their life, **so that** they leave my working views but stay available.
+
+**Acceptance criteria**
+1. **Given** I choose "Archive" on a task, document, event or folder, **when** I confirm, **then** it goes to Archive (a folder takes its contents with it), disappears from Inbox, Resources, project/area pages, Tasks and Calendar for everyone, and I see "Archived" with "Undo".
+2. **Given** I choose "Archive" on a project or area, **when** the dialog opens, **then** it says "N linked items are not used by any other active project or area" and offers: Keep them in Resources (default) / Archive them too / Move them to Inbox; it also says "M items are linked elsewhere and stay as they are".
+3. **Given** I confirm the project/area dialog, **when** it succeeds, **then** the project or area is archived with its links kept, and the chosen action is applied to the N items.
+4. **Given** an archived item is opened, **when** it shows, **then** it is read only with the banner "Archived on <date> by <name>" and "Unarchive" (editors and owners).
+5. **Given** I press "Unarchive", **when** it succeeds, **then** the item returns to its home (or to Inbox if its home folder is gone or archived) with its links; an unarchived project or area comes back with all its links.
+6. **Given** an archived document is opened by someone, **when** it shows, **then** the editor is read only for everyone.
+7. **Given** I am a viewer, **when** I open menus, **then** Archive and Unarchive are not shown.
+8. **Given** archiving fails, **when** the server returns an error, **then** nothing changes and I see "Couldn't archive <title>."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decision 22). Archive has no expiry; archived items are not purged.
+
+### PA-12 Archive section
+**As a** member, **I want** to browse the archive, **so that** I can find and restore old work.
+
+**Acceptance criteria**
+1. **Given** I open Archive, **when** it loads, **then** I see tabs Inbox, Projects, Areas, Resources, each listing archived entries with title, type, archived date and by whom, newest first.
+2. **Given** I search inside Archive, **when** I type, **then** only archived entries matching the title are shown.
+3. **Given** global search (NV-05) finds an archived item, **when** results show, **then** it carries an "Archived" label.
+4. **Given** Archive is empty, **when** it loads, **then** I see "Nothing archived yet".
+5. **Given** I am an editor or owner, **when** I select entries, **then** I can "Unarchive" or "Delete" them (Delete moves them to Trash).
+6. **Given** the list is long, **when** I scroll, **then** the next 100 load.
+
+**Platform:** both · **Priority:** Must
+
+### PA-13 Delete a project, area or folder
+**As an** editor or owner, **I want** to delete a project, area or folder, **so that** mistakes and clutter go away, with a chance to undo.
+
+**Acceptance criteria**
+1. **Given** I delete a project or area, **when** I confirm "Move <name> to trash? Linked items are not deleted.", **then** only the project or area goes to Trash; linked items stay where they live, and I see "Undo".
+2. **Given** I delete a folder, **when** I confirm "Move <name> and everything stored in it to trash?", **then** the folder and the items whose home is inside it go to Trash; links to them disappear from projects and areas until restored.
+3. **Given** I restore a deleted item, project, area or folder, **when** it succeeds, **then** it returns to its place with its links.
+4. **Given** someone has the deleted project, area or folder open, **when** it is deleted, **then** they see "This item is in the trash".
+5. **Given** I am a viewer, **when** I open menus, **then** Delete is not shown.
+6. **Given** deletion fails, **when** the server returns an error, **then** nothing changes and I see "Couldn't delete <name>."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decision 27 (assumption).
+
+### Could
+- PA-14 Starter structure template for new spaces (example projects/areas/folders).
+- PA-15 Project progress from linked tasks (e.g. "7/12 done").
+- PA-16 Project owner (responsible member).
+
+### Won't (v1)
+- Moving items between spaces.
+- Folders inside projects or areas.
+
+---
+
+## Epic: Documents & co-editing
+
+### DC-01 Open a document
+**As a** member, **I want** to open a document and see its content quickly, **so that** I can read or edit it.
+
+**Acceptance criteria**
+1. **Given** I open a document (tree, area page, search, link), **when** it loads, **then** I see breadcrumbs, the title, presence avatars, the save status and the editor with the latest content.
+2. **Given** the content is still loading, **when** I wait, **then** I see a skeleton in place of the editor and cannot type yet.
+3. **Given** the document fails to load (API or collab server unavailable), **when** loading fails, **then** I see "Couldn't open this document" with "Retry".
+4. **Given** the document is in trash, I have no access, or it no longer exists, **when** I open it, **then** I see the matching screen from NV-07.
+5. **Given** the document is empty, **when** it opens, **then** the editor shows the placeholder "Type '/' for commands" (editors and owners) or "This document is empty" (viewers).
+
+**Platform:** both · **Priority:** Must
+
+### DC-02 Edit the document title
+**As an** editor or owner, **I want** to change a document's title, **so that** it is easy to find.
+
+**Acceptance criteria**
+1. **Given** I am an editor or owner, **when** I click the title, **then** I can edit it; Enter moves the cursor into the first block.
+2. **Given** I leave the title empty, **when** I save, **then** it is saved empty and shown as "Untitled" (greyed) in the title, tree, breadcrumbs and search.
+3. **Given** I type more than 200 characters, **when** I type, **then** input stops at the limit.
+4. **Given** I change the title, **when** the save succeeds, **then** all members see the new title live in the tree, breadcrumbs and in other open copies of the document.
+5. **Given** another member changed the title after I started editing, **when** I save, **then** I see the conflict choice "Keep theirs / Use mine".
+6. **Given** I am a viewer, **when** I click the title, **then** it is not editable.
+7. **Given** the save fails, **when** the server returns an error, **then** my text stays and I see "Couldn't save the title. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** The title is document metadata (versioned, field-level conflicts), not part of the co-edited text.
+
+### DC-03 Block editing
+**As an** editor or owner, **I want** to write with blocks, **so that** I can structure notes with headings, lists and toggles.
+
+**Acceptance criteria**
+1. **Given** I am in the editor, **when** I type "/", **then** a menu offers: Paragraph, Heading 1–3, Bulleted list, Numbered list, Checklist, Toggle, Quote, Code, Divider, Image (by URL), Link to item; typing filters the menu, Enter inserts, Esc closes.
+2. **Given** I type a markdown shortcut ("# ", "## ", "- ", "1. ", "[] ", "> ", "```"), **when** I press space or Enter, **then** the block converts to the matching type.
+3. **Given** I select text, **when** the formatting toolbar appears, **then** I can apply bold, italic, underline, strikethrough, inline code and a web link.
+4. **Given** I drag a block by its handle, **when** I drop it, **then** it moves to the new position (nested blocks move with it).
+5. **Given** I click a toggle's arrow, **when** it opens or closes, **then** its children show or hide; the open state is mine only, not shared.
+6. **Given** I tick a checklist item, **when** it is checked, **then** it is struck through, and others see it live.
+7. **Given** I insert an image by URL, **when** the URL loads, **then** the image shows; if it fails to load, a placeholder "Image couldn't be loaded" with the URL is shown. There is no file upload.
+8. **Given** I press Undo / Redo (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z or toolbar), **when** others also edited, **then** only my own changes are undone or redone.
+9. **Given** I paste rich text or markdown, **when** it is pasted, **then** headings, lists, links and formatting are kept as blocks.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: no image/file upload in v1 (images by external URL only). Mobile toolbar details in Mobile specifics.
+
+### DC-04 Real-time co-editing
+**As a** member, **I want** to edit a document together with others at the same time, **so that** we don't overwrite each other.
+
+**Acceptance criteria**
+1. **Given** two editors have the same document open, **when** one types, **then** the other sees the change within about a second, without reloading.
+2. **Given** two editors change the same paragraph at the same time, **when** both edits arrive, **then** both are merged and nobody sees a conflict dialog.
+3. **Given** I open a document others are editing, **when** it loads, **then** I see their latest changes, including ones not yet in a checkpoint.
+4. **Given** I have the same document open in two of my own tabs or devices, **when** I type in one, **then** the other updates live.
+5. **Given** someone deletes a block I am typing in, **when** both changes merge, **then** the editor stays usable and my cursor moves to a nearby block.
+
+**Platform:** both · **Priority:** Must
+
+### DC-05 Presence and remote cursors
+**As a** member, **I want** to see who else is in the document and where they are working, **so that** we don't get in each other's way.
+
+**Acceptance criteria**
+1. **Given** other people have the document open, **when** I look at the header, **then** I see their avatars (up to 5, then "+N"); hovering or tapping an avatar shows the name and role.
+2. **Given** another person's cursor is in the text, **when** I look at the editor, **then** I see their caret and selection in their colour; each person keeps the same colour in this document.
+3. **Given** a remote cursor is still, **when** it doesn't move, **then** only the coloured caret shows; the name label appears while that person moves or types, and when I hover the caret, then fades out.
+4. **Given** a person closes the document or loses connection, **when** the presence updates, **then** their avatar and cursor disappear within a few seconds.
+5. **Given** a viewer has the document open, **when** I look at the header, **then** I see their avatar too; viewers have no caret in the text.
+6. **Given** I open the document in two tabs, **when** others look at the header, **then** they see my avatar once.
+
+**Platform:** both · **Priority:** Must
+
+### DC-06 View-only mode for viewers
+**As a** viewer, **I want** to read a document and follow live edits, **so that** I stay up to date without being able to change it.
+
+**Acceptance criteria**
+1. **Given** I am a viewer, **when** I open a document, **then** I see a "View only" badge in the header, and the editor shows no "/" menu, formatting toolbar or drag handles.
+2. **Given** I try to type, paste or drop content, **when** I do it, **then** nothing changes.
+3. **Given** others edit the document, **when** their changes arrive, **then** I see them live.
+4. **Given** I select text, **when** I copy, **then** copying works.
+5. **Given** I toggle a toggle block or a checklist, **when** I click it, **then** toggles open or close for me only; checklists don't change.
+
+**Platform:** both · **Priority:** Must
+
+### DC-07 Save status
+**As an** editor, **I want** to see whether my changes are saved, **so that** I can trust the document and don't lose work.
+
+**Acceptance criteria**
+1. **Given** I type, **when** my changes are being sent, **then** the header shows "Saving…".
+2. **Given** the server has my changes, **when** sending finishes, **then** the header shows "Saved".
+3. **Given** the connection to the collab server is lost, **when** I keep typing, **then** the header shows "Not saved — reconnecting", my changes stay in the editor, and they are sent automatically after reconnecting.
+4. **Given** I have unsent changes, **when** I close the tab, reload or navigate away (web), **then** the browser asks me to confirm leaving.
+5. **Given** I have unsent changes on mobile, **when** I go back from the document, **then** I see "Your latest changes aren't saved yet. Leave anyway?".
+6. **Given** reconnecting fails for longer than 30 seconds, **when** I look at the header, **then** I see "Offline — changes will be saved when you're back online" (see Connection & errors).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Offline editing is not a v1 goal; unsent changes live only in the open editor and are lost if the tab is closed.
+
+### DC-08 Access changes while a document is open
+**As a** member, **I want** the open document to follow changes to my access or to the document itself, **so that** I never edit something I'm no longer allowed to.
+
+**Acceptance criteria**
+1. **Given** my role changes from editor to viewer, **when** the change arrives, **then** the editor switches to view-only mode at once and I see "Your role changed to Viewer"; unsent changes are discarded with a warning.
+2. **Given** my role changes from viewer to editor, **when** the change arrives, **then** I can start editing without reloading.
+3. **Given** I am removed from the space or the space is deleted, **when** it happens, **then** the document closes and I see the screen from SP-07 / NV-02.
+4. **Given** the document or its parent area is moved to trash, **when** it happens, **then** the editing session ends and I see "This item is in the trash".
+5. **Given** the document is moved to another area, **when** it happens, **then** the breadcrumbs update and editing continues.
+6. **Given** I have the document open, **when** another user tries to restore an older version of its text, **then** their restore is blocked (Version history) and my editing is not interrupted.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Depends on Live updates (access_revoked) and the collab server closing connections on access revoke.
+
+### DC-09 Document menu and "Save version"
+**As a** member, **I want** a menu with the actions for a document, **so that** I can manage it from one place.
+
+**Acceptance criteria**
+1. **Given** I am an editor or owner, **when** I open the "…" menu, **then** I see Move to…, Copy link, Save version, Version history, Delete.
+2. **Given** I am a viewer, **when** I open the menu, **then** I see only Copy link and Version history.
+3. **Given** I choose "Save version", **when** a checkpoint is created, **then** I see "Version saved".
+4. **Given** nothing changed since the last checkpoint, **when** I choose "Save version", **then** I see "No changes since the last version" and no new version is created.
+5. **Given** saving a version fails, **when** the server returns an error, **then** I see "Couldn't save a version. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Move to… is PA-08; Version history is its own epic.
+
+### DC-10 Delete a document
+**As an** editor or owner, **I want** to delete a document, **so that** it goes away, with a chance to undo.
+
+**Acceptance criteria**
+1. **Given** I choose "Delete", **when** I confirm "Move <title> to trash? It can be restored for 30 days.", **then** the document goes to trash, I return to its area, and I see "<title> moved to trash" with "Undo".
+2. **Given** I press "Undo", **when** the restore succeeds, **then** the document is back in its place and order.
+3. **Given** others have the document open, **when** it is deleted, **then** they see "This item is in the trash" (DC-08).
+4. **Given** I am a viewer, **when** I open the menu, **then** "Delete" is not shown.
+5. **Given** deletion fails, **when** the server returns an error, **then** I stay in the document and see "Couldn't delete <title>."
+
+**Platform:** both · **Priority:** Must
+
+### DC-11 Links to other documents and items
+**As an** editor or owner, **I want** to link to other documents, tasks, events and areas inside a document, **so that** related notes are connected.
+
+**Acceptance criteria**
+1. **Given** I type "[[" or choose "Link to item" in the "/" menu, **when** I type at least 1 character, **then** I see suggestions from my spaces (titles of documents, areas, tasks, events) with type icon and area path; the current space is listed first.
+2. **Given** I choose a suggestion, **when** it is inserted, **then** an inline link chip shows the item's type icon and current title.
+3. **Given** I click the link chip, **when** I have access, **then** the item opens (switching space if needed).
+4. **Given** the linked item is renamed, **when** I or anyone views the document, **then** the chip shows the new title.
+5. **Given** the linked item is in trash, **when** the document is shown, **then** the chip is struck through with the tooltip "In trash"; clicking it shows the in-trash screen.
+6. **Given** the linked item was purged, **when** the document is shown, **then** the chip shows "Deleted item" and is not clickable.
+7. **Given** the reader has no access to the linked item's space, **when** the document is shown, **then** the chip shows "No access" without the title.
+8. **Given** no suggestions match, **when** I type, **then** I see "No matching items"; Esc cancels and leaves the typed text.
+9. **Given** I am a viewer, **when** I see a link chip, **then** I can click it but not insert or remove links.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: Must in v1. Suggestions use the new search route (decision 9). **Backend need:** a way to resolve many item ids to current title / type / status (trashed, purged, no access) in one request; to check against the API.
+
+### Could
+- DC-12 Comments on blocks.
+- DC-13 @mentions of members.
+- DC-14 Export to Markdown or PDF.
+- DC-15 Table of contents from headings.
+- DC-16 Document templates.
+- DC-17 Image upload (own file storage).
+
+### Won't (v1)
+- Image and file upload (images by external URL only).
+- Offline editing.
+
+---
+
+## Epic: Tasks
+
+### TK-01 Quick add a task
+**As an** editor or owner, **I want** to add tasks quickly by typing a title, **so that** I can capture to-dos without filling in a form.
+
+**Acceptance criteria**
+1. **Given** I am an editor or owner, **when** I click "Add task" at the end of Inbox, a folder, a project or area page, or the "Tasks" view, **then** an input appears with focus.
+2. **Given** I type a title and press Enter, **when** the task is created, **then** it appears at the end of the list with status To do, no assignee and no due date, and the input stays open for the next task.
+3. **Given** I add a task from the "Tasks" view, **when** it is created, **then** its home is Inbox; if exactly one project or area is selected in the filter, it is created in the Resources root and linked to it.
+4. **Given** the input is empty or whitespace only, **when** I press Enter, **then** nothing is created; Esc or clicking away closes the input.
+5. **Given** I type more than 200 characters, **when** I type, **then** input stops at the limit.
+6. **Given** a quick filter is active (e.g. "Assigned to me" or "Today"), **when** I add a task, **then** it gets the matching value (assignee = me, due date = today) so it stays visible.
+7. **Given** the folder, project or area was archived or deleted meanwhile, **when** I press Enter, **then** I see "<name> is no longer available" and nothing is created.
+8. **Given** creation fails or I am offline, **when** I press Enter, **then** my text stays in the input and I see "Couldn't add the task. Try again."
+9. **Given** I am a viewer, **when** I look at a list, **then** "Add task" is not shown.
+
+**Platform:** both · **Priority:** Must
+**Notes:** NV-06 "New → Task" opens the same input; placement follows NV-06 criterion 2.
+
+### TK-02 Task details
+**As a** member, **I want** to open a task and see all its details, **so that** I can understand and update it.
+
+**Acceptance criteria**
+1. **Given** I click a task in any list, **when** it opens, **then** on the web a side panel shows it next to the list (the list stays visible); on mobile a full screen opens.
+2. **Given** the task is open, **when** it loads, **then** I see title, status, assignee, due date, description, area (breadcrumbs), "Created by <name> on <date>" and "Updated <relative time>", and a "…" menu with Move to…, Copy link, Version history, Delete.
+3. **Given** I am a viewer, **when** I open a task, **then** all fields are read only and the menu shows only Copy link and Version history.
+4. **Given** someone else changes a field, **when** the live update arrives, **then** the field updates in the open panel unless I am editing that field right now (then Live updates & conflicts applies).
+5. **Given** the task's URL is opened directly, **when** it loads on the web, **then** its area list (or the "Tasks" view) opens with the panel for the task.
+6. **Given** the task fails to load, **when** I open it, **then** I see "Couldn't load this task" with "Retry"; trash / no access / not found use NV-07.
+7. **Given** the panel is open on the web, **when** I press Esc or the close button, **then** it closes and the list keeps its scroll position.
+
+**Platform:** both · **Priority:** Must
+
+### TK-03 Change task status
+**As an** editor or owner, **I want** to change a task's status quickly, **so that** everyone sees progress.
+
+**Acceptance criteria**
+1. **Given** a task in To do or In progress, **when** I click its checkbox in a list, **then** it becomes Done and its title is struck through.
+2. **Given** a Done task, **when** I click its checkbox, **then** it goes back to To do.
+3. **Given** I open the status menu (list or details), **when** I choose To do, In progress or Done, **then** the status changes; In progress shows a distinct half-filled icon.
+4. **Given** "Hide done" is on, **when** I mark a task Done, **then** it stays visible for about 3 seconds with "Undo", then disappears from the list.
+5. **Given** the change is saved, **when** other members look at the task, **then** they see the new status live.
+6. **Given** someone else changed the status a moment before me, **when** my change arrives, **then** I see the conflict choice (Live updates & conflicts).
+7. **Given** saving fails, **when** the server returns an error, **then** the previous status comes back and I see "Couldn't update the status."
+8. **Given** I am a viewer, **when** I click the checkbox, **then** nothing changes.
+
+**Platform:** both · **Priority:** Must
+
+### TK-04 Assign a task
+**As an** editor or owner, **I want** to assign a task to a member or leave it unassigned, **so that** it is clear who does it.
+
+**Acceptance criteria**
+1. **Given** I open the assignee picker, **when** it opens, **then** I see "Unassigned", me first ("Me"), then the other members alphabetically with avatars, and a search field.
+2. **Given** I choose a member, **when** the change is saved, **then** their avatar shows on the task in lists and details for everyone.
+3. **Given** I choose "Unassigned", **when** saved, **then** the task shows no avatar.
+4. **Given** the assignee has left or was removed from the space, **when** I look at the task, **then** I see their name greyed with "(former member)", and they are not offered in the picker.
+5. **Given** the space is my personal space, **when** I open the picker, **then** it offers only "Me" and "Unassigned".
+6. **Given** the member I picked is removed at the same moment, **when** the server rejects the change, **then** I see "<name> is no longer a member" and the old assignee stays.
+7. **Given** someone else changed the assignee a moment before me, **when** my change arrives, **then** I see the conflict choice.
+8. **Given** I am a viewer, **when** I look at the assignee, **then** I can't open the picker.
+
+**Platform:** both · **Priority:** Must
+
+### TK-05 Due date
+**As an** editor or owner, **I want** to give a task a due date, **so that** I know what's urgent.
+
+**Acceptance criteria**
+1. **Given** I open the due date picker, **when** it opens, **then** I see shortcuts Today, Tomorrow, Next week, a calendar, and "Clear".
+2. **Given** I choose a date, **when** saved, **then** the task shows the date ("Today", "Tomorrow", weekday names for the next 6 days, otherwise e.g. "12 Jan"; with the year if not this year).
+3. **Given** a task is not Done and its due date is before today (in my time zone), **when** I look at it, **then** the date is shown in red as overdue.
+4. **Given** a task is not Done and due today, **when** I look at it, **then** the date is highlighted as "Today".
+5. **Given** a task is Done, **when** I look at it, **then** its date has no overdue or today highlight.
+6. **Given** I choose "Clear", **when** saved, **then** the task has no due date.
+7. **Given** someone else changed the due date a moment before me, **when** my change arrives, **then** I see the conflict choice.
+8. **Given** I am a viewer, **when** I look at the date, **then** I can't open the picker.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: due date is a date only, no time. Overdue starts the day after the due date in the viewer's time zone. To verify: the backend stores a date (not a timestamp).
+
+### TK-06 Edit task title and description
+**As an** editor or owner, **I want** to edit a task's title and description, **so that** the task says exactly what to do.
+
+**Acceptance criteria**
+1. **Given** I click the title in the details (or double-click it in a list on the web), **when** I edit and confirm with Enter or by clicking away, **then** the new title is saved and shown everywhere live.
+2. **Given** I clear the title, **when** I confirm, **then** the old title comes back with "Title can't be empty".
+3. **Given** I click the description, **when** I type multi-line plain text and click away, **then** it is saved; links in it are clickable.
+4. **Given** the description is empty, **when** I look at the details, **then** I see the placeholder "Add a description" (editors and owners) or nothing (viewers).
+5. **Given** another member edits the description while I edit the title, **when** both are saved, **then** both changes are kept (different fields merge).
+6. **Given** another member saved the same field after I started editing it, **when** I save, **then** I see the conflict choice "Keep theirs / Use mine" with both texts.
+7. **Given** saving fails, **when** the server returns an error, **then** my text stays and I see "Couldn't save. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** The description is not co-edited in real time (only documents are). Open question: maximum description length (check backend).
+
+### TK-07 Space-wide "Tasks" view
+**As a** member, **I want** to see all tasks of the space in one list with filters, **so that** I can plan my work across areas.
+
+**Acceptance criteria**
+1. **Given** I open "Tasks", **when** it loads, **then** I see all tasks of the active space (not in trash), each with checkbox, title, area path, assignee and due date, sorted by due date (earliest first, tasks without a date last).
+2. **Given** I use the quick filters "Overdue", "Today" or "Assigned to me", **when** one is selected, **then** the list shows only matching tasks; I can combine one quick filter with the other filters.
+3. **Given** I open "Filters", **when** I set status (multi-select), assignee (members, Unassigned, former members), due date (overdue / today / this week / no date / range) and project / area (linked tasks) or folder (including subfolders), **then** the list updates and the active filters show as removable chips with "Clear all".
+4. **Given** "Hide done" is on (the default), **when** the list shows, **then** Done tasks are hidden; turning it off shows them at the end of their group.
+5. **Given** I change the sort (due date, created date, title), **when** it applies, **then** the list reorders; manual drag-and-drop is not available in this view.
+6. **Given** the list is long, **when** I scroll to the end, **then** the next 100 tasks load.
+7. **Given** there are no tasks at all, **when** the view loads, **then** I see "No tasks yet" with "Add task" (editors and owners).
+8. **Given** filters match nothing, **when** the view loads, **then** I see "No tasks match these filters" with "Clear filters".
+9. **Given** tasks change elsewhere, **when** live updates arrive, **then** the list updates (a task that no longer matches the filters leaves the list).
+10. **Given** I come back to "Tasks" in this space on this device, **when** it opens, **then** my last filters, sort and "Hide done" are restored.
+11. **Given** the view fails to load, **when** I open it, **then** I see "Couldn't load tasks" with "Retry".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Filters and sorting must be supported by the tasks list API (check: filter by status, assignee, due range, area subtree; sort; cursor pagination).
+
+### TK-08 Delete a task
+**As an** editor or owner, **I want** to delete a task, **so that** lists stay clean, with a chance to undo.
+
+**Acceptance criteria**
+1. **Given** I choose "Delete" (task menu, or Delete/Backspace on a selected task on the web), **when** I do it, **then** the task goes to trash without a confirmation and I see "Task moved to trash" with "Undo".
+2. **Given** I press "Undo", **when** the restore succeeds, **then** the task is back in its place and order.
+3. **Given** someone else has the task open, **when** it is deleted, **then** their panel shows "This item is in the trash".
+4. **Given** I am a viewer, **when** I open the menu, **then** "Delete" is not shown.
+5. **Given** deletion fails, **when** the server returns an error, **then** the task stays and I see "Couldn't delete the task."
+
+**Platform:** both · **Priority:** Must
+
+### TK-09 Create a routine (repeating task)
+**As an** editor or owner, **I want** to give a task a repeat rule, **so that** recurring work comes back by itself.
+
+**Acceptance criteria**
+1. **Given** I open a task's due date picker, **when** I choose "Repeat", **then** I can set daily, weekly (chosen weekdays), monthly, yearly, "every N", and end never / on date / after N times, plus "Next due date": By schedule (default) / From completion date / Ask me.
+2. **Given** a repeat rule is set, **when** I save, **then** the task shows a repeat icon and a short rule text (e.g. "Every Mon, Wed") and is listed in Resources › Routines (all tasks with a repeat rule).
+3. **Given** a repeat rule needs a first due date, **when** none is set, **then** the first date by the rule from today is used.
+4. **Given** I choose "Stop repeating", **when** I save, **then** the task becomes a normal task keeping its current due date.
+5. **Given** another member changed the rule at the same time, **when** my change arrives, **then** I see the conflict choice.
+6. **Given** I am a viewer, **when** I look at the task, **then** I see the rule but can't change it.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decision 21: routines). Same rule options as recurring events.
+
+### TK-10 Complete a routine
+**As an** editor or owner, **I want** completing a routine to schedule the next one, **so that** I don't recreate it by hand.
+
+**Acceptance criteria**
+1. **Given** a routine set to By schedule, **when** I mark it Done, **then** the completion is logged, the task returns to To do with the next due date after the previous one by the rule, and I see "Next: <date>" with "Undo".
+2. **Given** a routine set to From completion date, **when** I mark it Done, **then** the next due date is counted from today (e.g. "every 7 days" → today + 7).
+3. **Given** a routine set to Ask me, **when** I mark it Done, **then** a date picker opens with the scheduled date preselected and shortcuts Today+N and "No date"; closing it uses the scheduled date.
+4. **Given** the rule's end is reached (on date / after N times), **when** I mark it Done, **then** the task stays Done and stops repeating.
+5. **Given** I edit the next due date by hand, **when** I save, **then** later occurrences continue from the rule (By schedule) or from completion (From completion date).
+6. **Given** I press "Undo" after completing, **when** it succeeds, **then** the log entry is removed and the previous due date and status return.
+7. **Given** completion fails, **when** the server returns an error, **then** nothing changes and I see "Couldn't complete the task."
+
+**Platform:** both · **Priority:** Must
+
+### TK-11 Routine completion history
+**As a** member, **I want** to see when a routine was done, **so that** I can check consistency.
+
+**Acceptance criteria**
+1. **Given** I open a routine, **when** the details load, **then** I see "History" with the last completions (date, completed by), newest first, and "Show more" for older ones.
+2. **Given** the routine was never completed, **when** I open History, **then** I see "Not completed yet".
+3. **Given** someone completes the routine, **when** the live update arrives, **then** the new entry appears.
+
+**Platform:** both · **Priority:** Must
+
+### Could
+- TK-12 Subtasks.
+- TK-13 Priority.
+- TK-14 Labels.
+- TK-15 Bulk actions (select several tasks, change status / assignee / due date).
+- TK-16 Push reminders for due dates.
+
+### Won't (v1)
+- Custom statuses.
+- Task dependencies.
+
+---
+
+## Epic: Events
+
+### EV-01 Create an event
+**As an** editor or owner, **I want** to create an event with a time, **so that** everyone knows when something happens.
+
+**Acceptance criteria**
+1. **Given** I choose "New event" (quick create, a project/area page, Inbox, a folder, or the calendar), **when** the form opens, **then** I see Title (required, max 200), Start date/time, End date/time, "All day", Time zone (default: my device's zone), Repeat (default: Does not repeat), Description, and Link to project/area.
+2. **Given** I set Start, **when** End is empty or earlier, **then** End is set to Start + 1 hour (or the same date for all-day).
+3. **Given** End is before Start, **when** I try to save, **then** saving is blocked with "End must be after start".
+4. **Given** a valid form, **when** I press "Create", **then** the event is created (home per NV-06 criterion 2; linked if created on a project/area page), appears in the calendar for everyone live, and I see "Event created".
+5. **Given** the place I create in was archived or deleted meanwhile, **when** I save, **then** I see "<name> is no longer available" and nothing is created.
+6. **Given** creation fails or I am offline, **when** I save, **then** the form keeps my input and shows "Couldn't create the event. Try again."
+7. **Given** I am a viewer, **when** I look at the calendar or lists, **then** create actions are not shown.
+
+**Platform:** both · **Priority:** Must
+
+### EV-02 Event details and editing
+**As a** member, **I want** to open an event and change it, **so that** its details stay correct.
+
+**Acceptance criteria**
+1. **Given** I open an event, **when** it loads (web: side panel; mobile: full screen), **then** I see title, date and time (in my zone, with the event's zone if different), repeat rule text, description, home breadcrumbs, linked projects/areas (PA-09), "Created by" / "Updated", and a "…" menu (Move to…, Link to project/area, Copy link, Archive, Version history, Delete).
+2. **Given** I am an editor or owner, **when** I edit a field and confirm, **then** it is saved and shown to everyone live.
+3. **Given** another member changed a different field at the same time, **when** both are saved, **then** both changes are kept.
+4. **Given** another member saved the same field after I started editing it, **when** I save, **then** I see the conflict choice "Keep theirs / Use mine".
+5. **Given** I am a viewer, **when** I open an event, **then** all fields are read only and the menu shows only Copy link and Version history.
+6. **Given** the event fails to load, **when** I open it, **then** I see "Couldn't load this event" with "Retry"; trash / no access / not found use NV-07.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Editing a recurring event follows EV-06.
+
+### EV-03 All-day and multi-day events
+**As a** member, **I want** all-day and multi-day events, **so that** holidays, trips and deadlines without a time are shown properly.
+
+**Acceptance criteria**
+1. **Given** I tick "All day", **when** the form updates, **then** time fields and the time zone are hidden, and Start/End are dates.
+2. **Given** an all-day event, **when** viewers in different time zones look at it, **then** everyone sees it on the same calendar dates.
+3. **Given** an event spans several days, **when** it is shown in month and week views, **then** it is drawn as one bar across those days; in day view it shows in the all-day strip on every day it covers.
+4. **Given** a timed event crosses midnight, **when** it is shown in week or day view, **then** it continues into the next day's column.
+5. **Given** I untick "All day", **when** the form updates, **then** times default to 09:00–10:00 in my time zone.
+
+**Platform:** both · **Priority:** Must
+
+### EV-04 Time zones
+**As a** member working across time zones, **I want** event times shown correctly for me, **so that** I don't miss meetings.
+
+**Acceptance criteria**
+1. **Given** an event in Europe/Amsterdam at 09:00, **when** a member in Europe/London views it, **then** they see 08:00 and the note "09:00 Europe/Amsterdam".
+2. **Given** the event's zone equals my zone, **when** I view it, **then** no extra zone note is shown.
+3. **Given** I change the event's time zone in the form, **when** I save, **then** the wall-clock time stays as entered in the new zone (e.g. 09:00 stays 09:00) and the instant changes.
+4. **Given** a weekly event at 09:00 Europe/Amsterdam, **when** daylight saving time changes, **then** it stays at 09:00 Amsterdam time.
+5. **Given** my device's time zone changes (travel), **when** I open the calendar, **then** times are shown in the new zone.
+6. **Given** I open the time zone picker, **when** I type, **then** I can search zones by city or name.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decision 7): event `timezone` field.
+
+### EV-05 Repeat an event
+**As an** editor or owner, **I want** an event to repeat, **so that** I don't create the same meeting again and again.
+
+**Acceptance criteria**
+1. **Given** I open "Repeat", **when** the options show, **then** I can choose Does not repeat, Daily, Weekly (with weekday checkboxes, default the start's weekday), Monthly (on day N, or on the Nth weekday), Yearly, "Every N <unit>", and End: Never / On date / After N times.
+2. **Given** I save a repeat rule, **when** the event shows, **then** its card displays the rule as text (e.g. "Every 2 weeks on Tue, Thu, until 30 Jun") and every occurrence appears in the calendar.
+3. **Given** monthly on day 31, **when** a month has fewer days, **then** that month has no occurrence (rule text says "on day 31").
+4. **Given** "End after N times" with N < 1, or "End on date" before the start, **when** I try to save, **then** saving is blocked with a clear message.
+5. **Given** another member changed the rule at the same time, **when** my change arrives, **then** I see the conflict choice.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decision 6): rule storage and expansion of occurrences for a date range.
+
+### EV-06 Edit or delete a recurring event
+**As an** editor or owner, **I want** to choose which occurrences a change applies to, **so that** I can move one meeting without breaking the series.
+
+**Acceptance criteria**
+1. **Given** I edit any field of a recurring occurrence, **when** I save, **then** I am asked "Only this event / This and following / All events" (Cancel keeps nothing).
+2. **Given** I choose "Only this event", **when** saved, **then** only that occurrence changes and shows a "modified" mark; the rest of the series is unchanged.
+3. **Given** I choose "This and following", **when** saved, **then** the series ends before this occurrence and a new series starts from it with the change; earlier occurrences are unchanged.
+4. **Given** I choose "All events", **when** saved, **then** the whole series changes; occurrences changed with "Only this event" keep their own changes except for fields I changed now.
+5. **Given** I change the repeat rule itself, **when** I save, **then** only "This and following" and "All events" are offered.
+6. **Given** I delete an occurrence, **when** I choose a scope, **then** "Only this event" skips that date, "This and following" ends the series before it, "All events" moves the whole series to trash; I see "Undo".
+7. **Given** someone changed the series after I opened it, **when** I save, **then** I see the conflict choice with the current values.
+8. **Given** the first occurrence is chosen with "This and following", **when** saved, **then** it behaves like "All events".
+
+**Platform:** both · **Priority:** Must
+
+### EV-07 Calendar month view
+**As a** member, **I want** a month calendar, **so that** I can see what's coming.
+
+**Acceptance criteria**
+1. **Given** I open "Calendar", **when** it loads, **then** I see the current month (week starts Monday by default), today highlighted, and events, tasks with a due date and project deadlines of the active space.
+2. **Given** a day has more entries than fit, **when** the month shows, **then** I see up to 3 and "+N more", which opens the full list for that day.
+3. **Given** I press "Today", "‹" or "›", **when** the view changes, **then** the month changes and entries load for it.
+4. **Given** I use the type filter (Events / Tasks / Project deadlines), **when** I untick a type, **then** it is hidden; the choice is remembered per space on this device.
+5. **Given** a task is shown, **when** I click its checkbox (editors and owners), **then** it is marked Done (TK-03) and shown struck through; "Hide done tasks" can hide it.
+6. **Given** a project deadline is shown, **when** I click it, **then** the project opens; overdue Active projects are red.
+7. **Given** I click an event, **when** it opens, **then** I see its details (EV-02).
+8. **Given** the month has no entries, **when** it loads, **then** the grid shows with "Nothing scheduled this month".
+9. **Given** entries change elsewhere, **when** live updates arrive, **then** the calendar updates.
+10. **Given** loading fails, **when** I open the month, **then** I see "Couldn't load the calendar" with "Retry".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: calendar shows events, tasks with due dates and project deadlines, each type can be hidden. Archived and trashed entries are not shown. Decided: first day of week is a user setting (Settings epic).
+
+### EV-08 Calendar week and day views
+**As a** member, **I want** week and day views, **so that** I can see my schedule hour by hour.
+
+**Acceptance criteria**
+1. **Given** I switch to Week or Day, **when** the view loads, **then** I see a time grid (00:00–24:00, scrolled to 08:00 or to now), an all-day strip on top with all-day events, tasks due that day and project deadlines.
+2. **Given** today is shown, **when** I look at the grid, **then** a line marks the current time and moves as time passes.
+3. **Given** events overlap, **when** they are drawn, **then** they are placed side by side, narrower, without hiding each other.
+4. **Given** I press "Today", "‹" or "›", **when** the view changes, **then** it moves by a week or a day.
+5. **Given** I am on mobile, **when** I swipe left or right, **then** the view moves to the next or previous week/day.
+6. **Given** the view (Month / Week / Day) is chosen, **when** I come back later on this device, **then** the same view opens.
+
+**Platform:** both · **Priority:** Must
+
+### EV-09 Create an event from the calendar
+**As an** editor or owner, **I want** to create an event by clicking the calendar, **so that** the time is filled in for me.
+
+**Acceptance criteria**
+1. **Given** I click an empty time slot in week/day view (mobile: tap), **when** the form opens, **then** Start is that slot and End is one hour later.
+2. **Given** I click an empty day in month view or in the all-day strip, **when** the form opens, **then** it is an all-day event on that date.
+3. **Given** I drag across several slots on the web, **when** I release, **then** the form opens with that time range.
+4. **Given** I create it, **when** saved, **then** its home is Inbox (or linked as in EV-01 if a project/area filter is active) and it appears at once.
+5. **Given** I am a viewer, **when** I click an empty slot, **then** nothing opens.
+
+**Platform:** both (drag-select: web) · **Priority:** Must
+
+### EV-10 Delete an event
+**As an** editor or owner, **I want** to delete an event, **so that** cancelled things disappear, with a chance to undo.
+
+**Acceptance criteria**
+1. **Given** I choose "Delete" on a single event, **when** I do it, **then** it goes to trash without a confirmation and I see "Event moved to trash" with "Undo".
+2. **Given** the event repeats, **when** I choose "Delete", **then** the scope choice from EV-06 appears first.
+3. **Given** I press "Undo", **when** the restore succeeds, **then** the event (or the skipped occurrence) is back.
+4. **Given** someone else has the event open, **when** it is deleted, **then** they see "This item is in the trash".
+5. **Given** I am a viewer, **when** I open the menu, **then** "Delete" is not shown.
+6. **Given** deletion fails, **when** the server returns an error, **then** the event stays and I see "Couldn't delete the event."
+
+**Platform:** both · **Priority:** Must
+
+### EV-11 Drag to move or resize events
+**As an** editor or owner on the web, **I want** to drag events in the calendar, **so that** rescheduling is quick.
+
+**Acceptance criteria**
+1. **Given** I drag an event to another slot or day, **when** I drop it, **then** its start and end move by the same amount and it is saved.
+2. **Given** I drag the bottom edge of an event in week/day view, **when** I release, **then** its end changes (minimum 15 minutes).
+3. **Given** the event repeats, **when** I drop it, **then** I get the EV-06 scope choice; Cancel puts it back.
+4. **Given** I drag a task in the calendar to another day, **when** I drop it, **then** its due date changes.
+5. **Given** saving fails or a conflict occurs, **when** the server answers, **then** the entry returns to its old place with the error or conflict message.
+6. **Given** I am a viewer, **when** I try to drag, **then** nothing moves.
+
+**Platform:** web · **Priority:** Should
+
+### Could
+- EV-12 Location field.
+- EV-13 Attendees.
+- EV-14 Push reminders.
+- EV-15 iCal export / calendar subscription.
+- EV-16 Event colour.
+
+### Won't (v1)
+- Two-way sync with Google Calendar or Outlook.
+
+---
+
+## Epic: Trash
+
+### TR-01 Trash section
+**As a** member, **I want** to see what was deleted in the space, **so that** I can find and bring things back.
+
+**Acceptance criteria**
+1. **Given** I open Trash, **when** it loads, **then** I see tabs Inbox, Projects, Areas, Resources; each lists deleted entries with title, type icon, deleted by, deleted on, and "Deleted forever in N days", newest first.
+2. **Given** a folder was deleted with its contents, **when** I look at Resources, **then** I see the folder as one entry with "N items inside"; opening it lists them.
+3. **Given** I type in the Trash search field, **when** results show, **then** only entries whose title matches are listed.
+4. **Given** the list is long, **when** I scroll to the end, **then** the next 100 load.
+5. **Given** Trash is empty, **when** it loads, **then** I see "Trash is empty. Deleted items stay here for 30 days."
+6. **Given** I am a viewer, **when** I open Trash, **then** I see the entries without Restore or Delete forever.
+7. **Given** someone deletes or restores something, **when** the live update arrives, **then** the list updates.
+8. **Given** loading fails, **when** I open Trash, **then** I see "Couldn't load the trash" with "Retry".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: viewers see the trash read only.
+
+### TR-02 Preview a deleted item
+**As a** member, **I want** to open a deleted item, **so that** I can check it before restoring.
+
+**Acceptance criteria**
+1. **Given** I open an entry in Trash, **when** it shows, **then** I see its content read only with the banner "In trash — deleted on <date> by <name>. Deleted forever in N days." and, for editors and owners, "Restore".
+2. **Given** it is a document, **when** it opens, **then** the editor is read only and there is no live session or presence.
+3. **Given** it is a project or area, **when** it opens, **then** I see its fields and its links (linked items that still exist are listed; they open normally).
+4. **Given** the item is restored by someone else while I view it, **when** the live update arrives, **then** the banner disappears and it opens normally.
+
+**Platform:** both · **Priority:** Must
+
+### TR-03 Restore from trash
+**As an** editor or owner, **I want** to restore deleted things, **so that** mistakes can be undone within 30 days.
+
+**Acceptance criteria**
+1. **Given** I choose "Restore" on an entry, **when** it succeeds, **then** it returns to its former place (home, position, links) and I see "<title> restored" with "Open".
+2. **Given** the item's home folder is also in trash, **when** I restore the item, **then** I am asked "Restore folder '<name>' too" / "Restore to Inbox".
+3. **Given** the item's home folder no longer exists (purged), **when** I restore, **then** the item goes to Inbox and I see "Restored to Inbox".
+4. **Given** I restore a folder, **when** it succeeds, **then** the items deleted together with it come back inside it; items deleted separately before stay in trash.
+5. **Given** I restore a project or area, **when** it succeeds, **then** its links to existing items come back; links to items still in trash come back when those items are restored.
+6. **Given** someone else restored or the entry was purged a moment earlier, **when** my restore arrives, **then** I see the current state ("Already restored" or "This item no longer exists").
+7. **Given** restore fails, **when** the server returns an error, **then** the entry stays and I see "Couldn't restore <title>."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Restore creates a new version (Version history).
+
+### TR-04 Deleted spaces
+**As an** owner, **I want** to restore a space I deleted, **so that** a mistaken deletion is not final for 30 days.
+
+**Acceptance criteria**
+1. **Given** I am an owner of a deleted space, **when** I open the space switcher, **then** I see "Deleted spaces (N)" at the bottom; it lists the spaces with "Deleted forever in N days" and "Restore".
+2. **Given** I choose "Restore", **when** it succeeds, **then** the space comes back with all members, roles and content, appears in everyone's switcher, and opens for me.
+3. **Given** I am not an owner of a deleted space, **when** I open the switcher, **then** that space is not listed.
+4. **Given** the space was purged meanwhile, **when** I restore, **then** I see "This space no longer exists".
+5. **Given** restore fails, **when** the server returns an error, **then** I see "Couldn't restore the space."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Needs a route listing deleted spaces for their owners (was a leftover in the backend plan).
+
+### TR-05 Automatic purge after 30 days
+**As a** member, **I want** to know when deleted things disappear for good, **so that** nothing vanishes by surprise.
+
+**Acceptance criteria**
+1. **Given** an entry has 3 days or less left, **when** I look at Trash, **then** its "Deleted forever in N days" label is highlighted.
+2. **Given** an entry passes 30 days, **when** the purge runs, **then** it disappears from Trash for everyone and can't be restored.
+3. **Given** I am viewing an entry when it is purged, **when** the live update arrives, **then** I see "This item no longer exists".
+4. **Given** a purged item was linked from a document, **when** the document is shown, **then** the link chip shows "Deleted item" (DC-11).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Purge job is queued in plan item 7 (Deploy).
+
+### TR-06 Delete forever and empty trash
+**As an** owner, **I want** to delete things permanently right away, **so that** sensitive content doesn't stay for 30 days.
+
+**Acceptance criteria**
+1. **Given** I am an owner (or the user of my personal space), **when** I open an entry's menu in Trash, **then** I see "Delete forever"; editors and viewers don't.
+2. **Given** I choose "Delete forever", **when** I confirm "Delete <title> forever? This can't be undone.", **then** it is removed for everyone and I see "Deleted forever".
+3. **Given** I choose "Empty trash", **when** I confirm "Delete all N items in the trash forever? This can't be undone.", **then** Trash becomes empty for everyone.
+4. **Given** I delete a folder forever, **when** it succeeds, **then** the items deleted with it are deleted forever too.
+5. **Given** someone restores an entry while my request is in progress, **when** the server answers, **then** that entry is kept and I see "<title> was restored by someone else".
+6. **Given** it fails, **when** the server returns an error, **then** nothing is removed and I see "Couldn't delete forever."
+
+**Platform:** both · **Priority:** Must
+**Notes:** **Backend change:** manual permanent delete, owner only (decision 30). Version history of a permanently deleted item is removed with it (decision 31).
+
+### Could
+- TR-07 Restore several selected entries at once.
+
+### Won't (v1)
+- Changing the 30-day retention period.
+
+---
+
+## Epic: Version history
+
+### VH-01 Version list
+**As a** member, **I want** to see the history of a project, area, folder, task, event or document's details, **so that** I know who changed what and when.
+
+**Acceptance criteria**
+1. **Given** I choose "Version history" in an item's menu, **when** it opens (web: side panel; mobile: full screen), **then** I see versions newest first, each with author (avatar, name), time, and the changed fields (e.g. "Title, Due date"); the top entry is marked "Current".
+2. **Given** a version was created by a restore, **when** it is listed, **then** it says "Restored from <date time>".
+3. **Given** a version was made by a member who left, **when** it is listed, **then** the author shows "(former member)".
+4. **Given** the list is long, **when** I scroll to the end, **then** the next 100 versions load.
+5. **Given** the item has only its first version, **when** the list shows, **then** I see one entry "Created by <name>".
+6. **Given** someone changes the item while the list is open, **when** the live update arrives, **then** a new "Current" entry appears on top.
+7. **Given** loading fails, **when** I open history, **then** I see "Couldn't load version history" with "Retry".
+
+**Platform:** both · **Priority:** Must
+**Notes:** History is kept forever in v1 and removed only when the item is deleted forever (decision 31).
+
+### VH-02 View a version
+**As a** member, **I want** to open an old version, **so that** I can see what it looked like.
+
+**Acceptance criteria**
+1. **Given** I select a version, **when** it opens, **then** I see all fields as they were in that version (read only); fields that differ from the current version are highlighted with the current value shown next to them.
+2. **Given** a field was empty in that version, **when** I view it, **then** it shows "Empty".
+3. **Given** I select "Current", **when** it opens, **then** nothing is highlighted.
+4. **Given** I use the arrow keys (web) or swipe (mobile), **when** a version is open, **then** I move to the previous or next version.
+
+**Platform:** both · **Priority:** Must
+
+### VH-03 Restore a version
+**As an** editor or owner, **I want** to restore an old version, **so that** I can undo unwanted changes.
+
+**Acceptance criteria**
+1. **Given** I view an older version, **when** I choose "Restore this version" and confirm, **then** its fields become current as a new version "Restored from <date time>", everyone sees the change live, and I see "Version restored".
+2. **Given** the item is a project or area, **when** I restore, **then** only its fields (title, description, deadline, status) are restored; its links stay as they are now (decision 32).
+3. **Given** someone changed the item after I opened the version, **when** I restore, **then** I see "This item changed since you opened history" with "Restore anyway" / "Cancel".
+4. **Given** the item is archived, **when** I look at a version, **then** "Restore this version" is disabled with "Unarchive the item first".
+5. **Given** the item is in trash, **when** I open its history from the trash preview, **then** I can view versions but not restore them until the item is restored.
+6. **Given** I am a viewer, **when** I view a version, **then** there is no restore action.
+7. **Given** restore fails, **when** the server returns an error, **then** nothing changes and I see "Couldn't restore this version."
+
+**Platform:** both · **Priority:** Must
+
+### VH-04 Document text checkpoints
+**As a** member, **I want** to see saved versions of a document's text, **so that** I can find an earlier state.
+
+**Acceptance criteria**
+1. **Given** I open "Version history" on a document, **when** it loads, **then** I see two tabs: "Text" (checkpoints) and "Details" (title and other metadata, as in VH-01).
+2. **Given** I am on "Text", **when** the list shows, **then** each checkpoint has its time, contributors' avatars and reason: "Saved manually by <name>", "Auto-saved", "Saved when everyone left", "Saved on server restart".
+3. **Given** I select a checkpoint, **when** it opens, **then** I see the document text as it was, rendered read only (blocks, formatting, link chips).
+4. **Given** the document has never been checkpointed, **when** I open "Text", **then** I see "No saved versions yet" and, for editors and owners, "Save version now".
+5. **Given** a new checkpoint is created while the list is open, **when** the live update arrives, **then** it appears on top.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Checkpoints: when the last person leaves, every 10 minutes, on manual "Save version", on server shutdown; never empty.
+
+### VH-05 Restore document text
+**As an** editor or owner, **I want** to restore an earlier text of a document, **so that** I can recover from a bad edit.
+
+**Acceptance criteria**
+1. **Given** no other user has the document open, **when** I choose "Restore this version" on a checkpoint and confirm "Replace the current text with this version? A new version will be created.", **then** the text is replaced, a new checkpoint "Restored from <time>" is created, and I see "Text restored".
+2. **Given** another user has the document open, **when** I look at a checkpoint, **then** "Restore this version" is disabled with "Can't restore while others are editing: <names>"; it becomes enabled as soon as they leave.
+3. **Given** only my own other tabs have the document open, **when** I restore, **then** it is allowed and those tabs update to the restored text.
+4. **Given** someone opens the document at the moment I restore, **when** the server refuses, **then** I see "Someone just opened this document. Try again when they leave."
+5. **Given** I am a viewer, **when** I view a checkpoint, **then** there is no restore action.
+6. **Given** restore fails, **when** the server returns an error, **then** the text is unchanged and I see "Couldn't restore the text."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided and implemented: restore only with no other users' connections (own tabs ok).
+
+### VH-06 Link changes in project and area history
+**As a** member, **I want** to see when items were linked or unlinked, **so that** I can understand and undo changes to a project's scope.
+
+**Acceptance criteria**
+1. **Given** I open the history of a project or area, **when** link changes happened, **then** they are listed as entries like "<name> linked '<item>'" / "<name> unlinked '<item>'" with time.
+2. **Given** I am an editor or owner, **when** I choose "Undo" on an "unlinked" entry, **then** the link is added again if the item still exists and is not archived or in trash; otherwise I see why it can't.
+3. **Given** I choose "Undo" on a "linked" entry, **when** the link still exists, **then** it is removed.
+4. **Given** I restore an older version of the project or area (VH-03), **when** it succeeds, **then** links are not changed.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: version restore does not touch links (decision 32). Backend: link changes must be recorded in history.
+
+### Could
+- VH-07 Highlight differences in document text between a checkpoint and the current text.
+- VH-08 Named versions.
+- VH-09 Compare any two versions.
+
+### Won't (v1)
+- History retention limits (history is kept forever in v1).
+
+---
+
+## Epic: Live updates & conflicts
+
+### LU-01 Live updates
+**As a** member, **I want** other people's changes to appear by themselves, **so that** I always see the current state without reloading.
+
+**Acceptance criteria**
+1. **Given** another member creates, changes, moves, archives or deletes something in the active space, **when** the change happens, **then** within a few seconds it appears in every open list, the sidebar, the calendar and any open details panel, without a reload.
+2. **Given** a row changed because of someone else, **when** it updates, **then** it is briefly highlighted (about 2 seconds).
+3. **Given** I am scrolling or have areas/folders expanded, **when** updates arrive, **then** my scroll position, expanded nodes and keyboard focus stay as they were; new rows above my viewport do not push what I am looking at.
+4. **Given** an item I have open changes in fields I am not editing, **when** the update arrives, **then** those fields update in place.
+5. **Given** I made the change myself in another tab or device, **when** it arrives, **then** this tab updates too, without highlight.
+6. **Given** a change happens in a space other than the active one, **when** it arrives, **then** nothing in the current view changes (the switcher still updates names and roles).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Implemented: one SSE stream per user, notification-only messages, client refetch; 30 s polling fallback (Connection & errors).
+
+### LU-02 Changes to different fields merge
+**As a** member, **I want** edits to different fields to be combined, **so that** we don't block each other.
+
+**Acceptance criteria**
+1. **Given** I change a task's due date while someone changes its title, **when** both are saved, **then** the task has both changes and nobody sees a conflict.
+2. **Given** two people set the same field to the same value at the same time, **when** both are saved, **then** there is no conflict.
+3. **Given** two people add or remove different links of the same item, **when** both are saved, **then** both apply (PA-07).
+4. **Given** two people reorder the same list, **when** both are saved, **then** both moves apply and everyone sees the same final order (no dialog).
+
+**Platform:** both · **Priority:** Must
+
+### LU-03 Conflict on the same field
+**As a** member, **I want** to choose what to keep when someone changed the same field as me, **so that** nobody's work is silently overwritten.
+
+**Acceptance criteria**
+1. **Given** I am editing a field and someone else saves a new value for it, **when** their change arrives, **then** a line appears under the field: "<name> just changed this field" with "See their version" (decision 33).
+2. **Given** I save while the field changed after I started, **when** the server reports the conflict, **then** a dialog shows "<name> changed <field> <time ago>", their value and my value, with "Keep theirs" and "Use mine".
+3. **Given** I choose "Keep theirs", **when** it applies, **then** the field shows their value and my edit is dropped.
+4. **Given** I choose "Use mine", **when** it saves, **then** my value replaces theirs as a new version, and everyone sees it live.
+5. **Given** the field is long text (descriptions), **when** the dialog opens, **then** both versions are shown in full and selectable, so I can copy parts before choosing.
+6. **Given** another change to the same field arrives while the dialog is open, **when** it arrives, **then** the dialog updates to the newest value and says so.
+7. **Given** I close the dialog (Esc), **when** it closes, **then** I am back in the field with my text, nothing saved.
+8. **Given** the conflict is on a quick action (status checkbox, assignee, due date, drag to another day), **when** it happens, **then** the same dialog shows both values in short form.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Implemented: PATCH with baseVersion, 409 on overlapping fields. Decided: warn while editing, not only on save (decision 33).
+
+### LU-04 The item is removed while I edit it
+**As a** member, **I want** to keep my unsaved text if the item disappears, **so that** I don't lose work.
+
+**Acceptance criteria**
+1. **Given** I have unsaved edits in an item, **when** someone moves it to trash, **then** I see "This item was moved to trash by <name>" with "Copy my changes" (copies my unsaved text to the clipboard) and "Discard"; the item becomes read only.
+2. **Given** I have unsaved edits, **when** someone archives the item, **then** I see "This item was archived by <name>" with the same two actions.
+3. **Given** someone moves the item to another folder or links/unlinks it, **when** the change arrives, **then** my editing continues and breadcrumbs/chips update.
+4. **Given** the item is deleted forever, **when** the change arrives, **then** I see "This item no longer exists" with "Copy my changes".
+5. **Given** I have no unsaved edits, **when** the item is trashed or archived, **then** I simply see the NV-07 / archived screen.
+
+**Platform:** both · **Priority:** Must
+
+### LU-05 Access changes while I work
+**As a** member, **I want** my screens to follow my current role at once, **so that** I never act on something I may no longer change.
+
+**Acceptance criteria**
+1. **Given** my role is lowered to viewer, **when** the change arrives, **then** all screens of that space become read only at once, I see "Your role in <space> is now Viewer", and unsaved edits are handled as in LU-04 (copy or discard).
+2. **Given** my role is raised, **when** the change arrives, **then** edit actions appear without a reload.
+3. **Given** I am removed from a space or it is deleted, **when** the change arrives, **then** all its screens and open documents close and I land in my personal space with a message (NV-02, SP-07); unsaved text can be copied first.
+4. **Given** the server refuses a save because my role changed a moment earlier, **when** the answer arrives, **then** I see "You no longer have permission to edit this" and my text is kept for copying.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Summary of NV-02, SP-06, SP-07, DC-08 for one place in tests.
+
+### LU-06 Catching up after reconnecting
+**As a** member, **I want** the app to catch up after a connection gap, **so that** I don't work on stale data.
+
+**Acceptance criteria**
+1. **Given** the live connection was lost and comes back, **when** it reconnects, **then** open lists, the sidebar and open items reload in the background.
+2. **Given** something changed while I was disconnected, **when** the reload finishes, **then** I see a short notice "Updated while you were away" and changed rows are highlighted.
+3. **Given** I have unsaved edits from before the gap, **when** I save after reconnecting, **then** the normal conflict check applies (LU-03).
+4. **Given** my access changed during the gap, **when** I reconnect, **then** LU-05 applies.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Implemented: no replay of missed events; client refetches on reconnect.
+
+### Could
+- LU-07 Presence on tasks and events ("Anna is editing this task").
+- LU-08 Recent activity feed for the space.
+
+### Won't (v1)
+- Merging two versions of a description automatically.
+
+---
+
+## Epic: Connection & errors
+
+### CE-01 Connection indicator
+**As a** member, **I want** to see when the app is not connected, **so that** I know whether my changes reach the server.
+
+**Acceptance criteria**
+1. **Given** everything is connected, **when** I use the app, **then** no connection indicator is shown.
+2. **Given** the connection to the API or the live stream drops, **when** it is lost, **then** a bar "Reconnecting…" appears (web: top of the main area; mobile: under the screen header) and the app retries automatically.
+3. **Given** reconnecting fails for more than 30 seconds or the device reports no network, **when** the state changes, **then** the bar says "You're offline. Changes can't be saved until you're back online."
+4. **Given** the connection comes back, **when** it reconnects, **then** the bar shows "Back online" for 2 seconds and disappears; LU-06 catch-up runs.
+5. **Given** I am offline, **when** I try an action that needs the server (create, delete, invite, search…), **then** it is not started and I see "You're offline".
+6. **Given** a document is open, **when** the connection drops, **then** the document header shows its own save status (DC-07) in addition to the bar.
+
+**Platform:** both · **Priority:** Must
+
+### CE-02 Edits while offline
+**As a** member, **I want** a short connection gap not to lose my edits, **so that** I can keep working through a hiccup.
+
+**Acceptance criteria**
+1. **Given** I am offline, **when** I change a field of a task, event, project, area or folder, **then** the change stays on screen with the mark "Not saved yet".
+2. **Given** the connection comes back, **when** it reconnects, **then** pending changes are sent in the order made, with the normal conflict check (LU-03); the mark disappears when each is saved.
+3. **Given** a pending change fails after reconnecting (conflict, no permission, item gone), **when** the server answers, **then** the matching dialog appears (LU-03, LU-04, LU-05).
+4. **Given** I have pending changes, **when** I close the tab or reload (web), **then** the browser asks me to confirm leaving; on mobile, sending the app to the background keeps them while the app stays in memory.
+5. **Given** the app is closed or the tab is closed, **when** I reopen it, **then** pending changes are gone (not stored on the device).
+6. **Given** I am offline, **when** I try to create or delete something, **then** it is not queued; I see "You're offline" (CE-01).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decided: keep pending field changes in memory and retry on reconnect; nothing is stored on the device (decision 34). Offline mode is not a v1 goal.
+
+### CE-03 Live updates paused
+**As a** member, **I want** the app to keep me reasonably up to date when the live stream is down, **so that** I don't work on old data.
+
+**Acceptance criteria**
+1. **Given** API requests work but the live stream can't connect, **when** this lasts more than 10 seconds, **then** the app refreshes open views every 30 seconds and shows a small note "Live updates paused — refreshing every 30 s".
+2. **Given** the live stream reconnects, **when** it is back, **then** polling stops and the note disappears.
+3. **Given** polling is active, **when** I make changes, **then** saving works normally.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Implemented: 30 s client polling fallback.
+
+### CE-04 Server errors
+**As a** member, **I want** clear messages when the server fails, **so that** I know whether to retry.
+
+**Acceptance criteria**
+1. **Given** a request fails with a server error (5xx), **when** the answer arrives, **then** I see a toast "Something went wrong on our side." with "Retry", and what I typed is kept.
+2. **Given** the server answers 503 (maintenance), **when** any request fails this way, **then** I see a full screen "Organizer is under maintenance. We'll be back shortly." and the app retries every 30 seconds, returning to the same screen when it works.
+3. **Given** the server answers 429, **when** it happens, **then** I see "Too many requests. Try again in a moment." and the action is not retried automatically.
+4. **Given** the same error repeats, **when** several requests fail at once, **then** I see one toast, not a stack.
+5. **Given** a request fails with a validation error (400) the UI should have prevented, **when** it happens, **then** I see "Couldn't save: <short reason>" and my input stays.
+
+**Platform:** both · **Priority:** Must
+
+### CE-05 Slow network
+**As a** member, **I want** honest feedback on slow requests, **so that** I know the app is still working.
+
+**Acceptance criteria**
+1. **Given** a request takes longer than 300 ms, **when** I wait, **then** a loading indicator appears (not before, to avoid flicker).
+2. **Given** a request takes longer than 10 seconds, **when** I wait, **then** the indicator says "Still working…".
+3. **Given** a request takes longer than 30 seconds, **when** it times out, **then** I see "This is taking too long." with "Retry", and my input is kept.
+4. **Given** a save is in progress, **when** I click the same button again, **then** no duplicate request is sent.
+
+**Platform:** both · **Priority:** Must
+
+### CE-06 Unexpected app error
+**As a** member, **I want** the app to recover from a crash in one part, **so that** I can keep working.
+
+**Acceptance criteria**
+1. **Given** a part of the screen (a panel, the editor, the calendar) crashes, **when** it happens, **then** only that part shows "Something went wrong here" with "Reload this part"; the sidebar and the rest keep working.
+2. **Given** the whole app crashes, **when** it happens, **then** I see "Something went wrong" with "Reload" and "Copy error details" (error id, time, app version).
+3. **Given** I reload after a crash, **when** the app starts, **then** I return to the same URL.
+
+**Platform:** both · **Priority:** Must
+
+### CE-07 New app version
+**As a** member, **I want** to know when a new version is needed, **so that** the app keeps working with the server.
+
+**Acceptance criteria**
+1. **Given** a new web version is deployed, **when** the app notices it, **then** I see "A new version is available" with "Reload"; it does not reload by itself while I type.
+2. **Given** the mobile app is older than the minimum version the API supports, **when** I open it, **then** I see a full screen "Please update Organizer" with a link to the App Store / Google Play.
+3. **Given** a newer mobile version exists but mine is still supported, **when** I open the app, **then** I see a dismissible "Update available" notice once per version.
+
+**Platform:** both · **Priority:** Should
+**Notes:** Needs a way for the API to report the minimum supported client version (backend change, small).
+
+### Could
+- CE-08 Error reporting (e.g. Sentry) with user consent.
+- CE-09 Link to a service status page.
+
+### Won't (v1)
+- Full offline mode (local storage of data and queued changes).
+
+---
+
+## Epic: Mobile specifics
+
+### MB-01 Document editor in a WebView
+**As a** mobile user, **I want** the document editor to work well on a phone, **so that** I can write notes on the go.
+
+**Acceptance criteria**
+1. **Given** I open a document on mobile, **when** it loads, **then** the block editor shows with a 48 px left gutter so the block side menu stays on screen.
+2. **Given** the keyboard opens, **when** I type, **then** the line with the cursor stays visible above the keyboard and the save status stays visible in the header.
+3. **Given** I tap a web link in a document, **when** it opens, **then** it opens in the system browser; tapping an Organizer item link chip opens that item inside the app.
+4. **Given** I select text, **when** the formatting toolbar appears, **then** it is usable by touch (bold, italic, link, etc.) and does not cover the selection.
+5. **Given** I long-press a block handle, **when** I drag, **then** the block moves (DC-03).
+6. **Given** I am a viewer, **when** I open a document, **then** the keyboard never opens and the view is read only (DC-06).
+7. **Given** the WebView crashes or stops responding, **when** it happens, **then** I see "The editor stopped. Reload" and reloading keeps my unsent changes if the collab connection still has them; otherwise I am warned.
+8. **Given** the editor bundle can't load (e.g. no network on first open), **when** it fails, **then** I see "Couldn't open the editor" with "Retry".
+
+**Platform:** mobile · **Priority:** Must
+**Notes:** Implemented prototype: single inlined editor bundle, bridge protocol v1, 48 px gutter fix. Open: iOS device test, standalone build load time.
+
+### MB-02 Links open in the app
+**As a** mobile user, **I want** Organizer links to open in the app, **so that** I land on the right screen.
+
+**Acceptance criteria**
+1. **Given** the app is installed, **when** I tap an `https://organizer.zettelkast.com/...` link (iOS universal link / Android App Link), **then** the app opens at that item, space, or invite.
+2. **Given** the app is installed, **when** an `organizer://` link is opened, **then** the app opens at that target.
+3. **Given** the app is not installed, **when** I tap a web link, **then** it opens in the browser (web app).
+4. **Given** I am signed out, **when** a link opens the app, **then** ON-05 applies (sign in first, then go to the target).
+5. **Given** the link targets an unknown route, **when** the app opens, **then** I see "Page not found" (NV-07).
+
+**Platform:** mobile · **Priority:** Must
+**Notes:** Needs apple-app-site-association and assetlinks.json on organizer.zettelkast.com (deploy task; was open question ON-05).
+
+### MB-03 App lifecycle
+**As a** mobile user, **I want** the app to be up to date when I come back to it, **so that** I don't see stale data.
+
+**Acceptance criteria**
+1. **Given** the app returns to the foreground, **when** it becomes active, **then** it refreshes the token if needed, reconnects the live stream and catches up (LU-06), without a full-screen loader if data is already shown.
+2. **Given** the app has been in the background for more than 5 minutes with a document open, **when** it was backgrounded, **then** the document's live session is closed so I don't block text restores (VH-05); it reconnects when I return.
+3. **Given** the session can't be renewed on return, **when** the app becomes active, **then** ON-06 applies.
+4. **Given** I return to the app, **when** it opens, **then** I am on the same tab, screen and scroll position as before.
+
+**Platform:** mobile · **Priority:** Must
+
+### MB-04 Pull to refresh
+**As a** mobile user, **I want** to pull a list down to refresh it, **so that** I can force an update when I doubt it is current.
+
+**Acceptance criteria**
+1. **Given** I am on Inbox, Tasks, a project, an area, Resources/a folder, Archive or Trash, **when** I pull down at the top, **then** a refresh indicator shows and the list reloads.
+2. **Given** the refresh fails, **when** it ends, **then** I see "Couldn't refresh" and the old list stays.
+3. **Given** I am offline, **when** I pull to refresh, **then** I see "You're offline".
+
+**Platform:** mobile · **Priority:** Must
+
+### MB-05 Swipe actions on list rows
+**As a** mobile user, **I want** to swipe list rows for common actions, **so that** I can sort and complete things with one hand.
+
+**Acceptance criteria**
+1. **Given** a task row, **when** I swipe right, **then** it is marked Done (or back to To do if Done), with "Undo".
+2. **Given** any item row, **when** I swipe left, **then** I see "Archive" and "Delete"; tapping one does the action with "Undo".
+3. **Given** a row in Inbox, **when** I swipe left, **then** I also see "Move" (opens Move to…).
+4. **Given** a routine, **when** I swipe right, **then** TK-10 applies (Ask me opens the date picker).
+5. **Given** I am a viewer, **when** I swipe a row, **then** nothing happens.
+6. **Given** the action fails, **when** the server answers, **then** the row returns to its state with the error message.
+
+**Platform:** mobile · **Priority:** Must
+
+### MB-06 System settings and accessibility
+**As a** mobile user, **I want** the app to respect my phone's settings, **so that** it is comfortable and accessible.
+
+**Acceptance criteria**
+1. **Given** a device with a notch, rounded corners or gesture bar, **when** any screen shows, **then** content stays inside the safe areas.
+2. **Given** theme is "System" (Settings), **when** the device switches between light and dark, **then** the app follows at once.
+3. **Given** the device uses a larger text size, **when** the app shows text, **then** text scales and layouts don't cut off titles or buttons.
+4. **Given** VoiceOver or TalkBack is on, **when** I move through a screen, **then** every button, checkbox and icon has a clear label (e.g. "Mark 'Buy milk' as done").
+5. **Given** the device is rotated, **when** the app is open, **then** phone layouts stay in portrait (rotation locked on phones).
+
+**Platform:** mobile · **Priority:** Must
+
+### MB-07 Share to Organizer
+**As a** mobile user, **I want** to share text or a link from any app into my Inbox, **so that** I can capture ideas instantly.
+
+**Acceptance criteria**
+1. **Given** I share text or a URL from another app, **when** I choose Organizer in the share sheet, **then** a small screen shows the content, a title field (prefilled with the page title or first line), type (Document / Task), and space (default: last used).
+2. **Given** I tap "Save", **when** it succeeds, **then** a document or task is created in that space's Inbox with the shared content (URL as a link), and the sheet closes with "Saved to Inbox".
+3. **Given** I am a viewer in the chosen space, **when** I open the space list, **then** that space is not offered.
+4. **Given** I am signed out, **when** I share, **then** I see "Sign in to Organizer first" with "Open Organizer".
+5. **Given** I am offline or saving fails, **when** I tap "Save", **then** I see "Couldn't save. Try again." and the content stays while the sheet is open.
+
+**Platform:** mobile · **Priority:** Should
+**Notes:** Native share extension (iOS) and share intent (Android) via an Expo config plugin. Decided: Should (decision 36).
+
+### Could
+- MB-08 Home screen widget (e.g. Today's tasks, quick add to Inbox).
+- MB-09 App icon quick actions ("New task", "Inbox").
+- MB-10 Biometric app lock.
+- MB-11 Tablet layout.
+
+### Won't (v1)
+- Push notifications (Could, decision 8).
+- Offline mode.
+
+---
+
+## Epic: Settings & account
+
+### ST-01 Settings screen
+**As a** user, **I want** one place for my account and preferences, **so that** I can adjust the app.
+
+**Acceptance criteria**
+1. **Given** I am signed in, **when** I choose "Settings" (web: user menu; mobile: Settings tab), **then** I see sections Profile, Preferences, Account and About.
+2. **Given** settings fail to load, **when** I open them, **then** I see "Couldn't load settings" with "Retry".
+3. **Given** I change a setting, **when** it saves, **then** it applies at once on this device and on my other devices after their next refresh.
+
+**Platform:** both · **Priority:** Must
+
+### ST-02 Profile and display name
+**As a** user, **I want** to set the name others see, **so that** colleagues recognise me.
+
+**Acceptance criteria**
+1. **Given** I open Profile, **when** it loads, **then** I see my avatar and email from my sign-in provider (read only, with "Managed by Google/GitHub") and my display name (editable).
+2. **Given** I change my display name (1–100 characters, trimmed), **when** I save, **then** it is shown everywhere: member lists, assignees, version history authors, document presence and cursors, for all members of all my spaces.
+3. **Given** I clear the name, **when** I try to save, **then** saving is blocked with "Name can't be empty".
+4. **Given** I never set a display name, **when** others see me, **then** they see the name from my provider (or my email if the provider gave none).
+5. **Given** saving fails, **when** the server returns an error, **then** my input stays and I see "Couldn't save. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decision 10): display name stored in Organizer. Open question: maximum display name length (100 proposed).
+
+### ST-03 Theme
+**As a** user, **I want** to choose light or dark mode, **so that** the app is comfortable to look at.
+
+**Acceptance criteria**
+1. **Given** I open Preferences, **when** I choose Light, Dark or System, **then** the app switches at once.
+2. **Given** I chose System, **when** the OS theme changes, **then** the app follows.
+3. **Given** I sign in on another device, **when** the app starts, **then** my saved theme is applied (System by default).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Stored per account (backend: user preferences). Open question: store per account or per device? Proposed: per account.
+
+### ST-04 First day of week
+**As a** user, **I want** to choose the first day of the week, **so that** calendars match my habits.
+
+**Acceptance criteria**
+1. **Given** I open Preferences, **when** I choose Monday, Sunday or Saturday, **then** the calendar month and week views and all date pickers start the week on that day.
+2. **Given** I never chose, **when** the app starts, **then** Monday is used.
+3. **Given** I change it while the calendar is open, **when** it saves, **then** the calendar redraws.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decision 29. Stored per account.
+
+### ST-05 Sign out
+**As a** user, **I want** to sign out, **so that** nobody else uses my account on this device.
+
+**Acceptance criteria**
+1. **Given** I choose "Sign out", **when** I have no unsaved changes, **then** I am signed out, the Keycloak session ends, and I see the sign-in screen.
+2. **Given** I have unsaved or pending changes (DC-07, CE-02), **when** I choose "Sign out", **then** I see "You have unsaved changes. Sign out anyway?".
+3. **Given** I signed out, **when** I press the browser back button, **then** no private screen is shown; I stay on sign-in.
+4. **Given** I signed out on one device, **when** I use another device, **then** I stay signed in there.
+5. **Given** sign-out can't reach the server, **when** it fails, **then** I am still signed out locally (tokens removed).
+
+**Platform:** both · **Priority:** Must
+
+### ST-06 Delete account
+**As a** user, **I want** to delete my account, **so that** my personal data is removed.
+
+**Acceptance criteria**
+1. **Given** I open Account, **when** I choose "Delete account", **then** I see what happens: my personal space goes to trash and is deleted after 30 days, I leave all shared spaces, content I created in shared spaces stays and shows "Deleted user", and this can't be undone.
+2. **Given** I am the only owner of one or more shared spaces, **when** I choose "Delete account", **then** deletion is blocked and I see those spaces, each with "Manage members" and "Delete space".
+3. **Given** I can delete, **when** I type my email exactly and confirm, **then** the account is deleted, I am signed out, and I see "Your account was deleted".
+4. **Given** my account is deleted, **when** other members look at things I created, assigned or edited, **then** they see "Deleted user" instead of my name and avatar; tasks assigned to me show "Deleted user (former member)".
+5. **Given** I sign in again later with the same provider account, **when** sign-in finishes, **then** a new empty account with a new personal space is created.
+6. **Given** deletion fails, **when** the server returns an error, **then** nothing is deleted and I see "Couldn't delete your account. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change (decisions 10, 37). Required by the App Store for apps with sign-up. Open question: does the Keycloak user also get deleted, or only the Organizer account?
+
+### ST-07 About
+**As a** user, **I want** to see the app version and legal links, **so that** I can report problems and read the policies.
+
+**Acceptance criteria**
+1. **Given** I open About, **when** it shows, **then** I see the app version (and build number on mobile) and links "Privacy policy" and "Terms of use".
+2. **Given** I tap a link, **when** it opens, **then** it opens in the browser.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Privacy policy is required for store publishing. Open question: who writes the policy texts.
+
+### Could
+- ST-08 Export all my data.
+- ST-09 Date and time format settings.
+- ST-10 Active sessions list and "Sign out everywhere".
+
+### Won't (v1)
+- Changing email or password inside Organizer (done at the sign-in provider).
+- Other interface languages.
+
+---
+
+## v1 scope summary
+
+| Epic | Must | Should | Could / Won't (one line each in the epic) |
+|---|---|---|---|
+| Onboarding & sign-in (ON) | 6 | — | ON-07 · Won't: tour, guest mode |
+| Navigation & app shell (NV) | 7 | NV-09 | NV-10–12 |
+| Spaces & sharing (SP) | 12 | — | SP-13–15 |
+| PARA structure (PA) | 13 | — | PA-14–16 |
+| Documents & co-editing (DC) | 11 | — | DC-12–17 |
+| Tasks incl. routines (TK) | 11 | — | TK-12–16 |
+| Events & calendar (EV) | 10 | EV-11 | EV-12–16 |
+| Trash (TR) | 6 | — | TR-07 |
+| Version history (VH) | 6 | — | VH-07–09 |
+| Live updates & conflicts (LU) | 6 | — | LU-07–08 |
+| Connection & errors (CE) | 6 | CE-07 | CE-08–09 |
+| Mobile specifics (MB) | 6 | MB-07 | MB-08–11 |
+| Settings & account (ST) | 7 | — | ST-08–10 |
+| **Total** | **107** | **4** | |
+
+NV-03 is replaced by PA-01 and PA-08 and is not counted.
+
+**v1 in one paragraph.** Web and mobile clients with full parity. Sign in with Google/GitHub; personal space plus shared spaces with owner/editor/viewer roles and email-bound invite links. Each space follows PARA: Inbox, Projects (deadline, Active/Completed), Areas, Resources (nested folders), Archive and Trash; items live in one home and are linked many-to-many to projects and areas. Block documents with real-time co-editing, presence and links to items; tasks with fixed statuses, assignee, date-only due dates and routines; events with time zones and recurrence; one calendar for events, due tasks and project deadlines. Everything is versioned, restorable from trash for 30 days, archived without expiry, updates live, resolves same-field conflicts by choice, and shows connection state honestly. In-app notifications only; no offline mode, no uploads, no push.
+
+## Backend changes required by these stories
+
+Changes to the "decided and implemented" backend, collected from the decisions above. Each needs its own design step before the web client depends on it.
+
+1. **PARA data model** (21, 25, 26, 27): Inbox, projects (deadline, status), areas, folders in Resources; item home; many-to-many links with position; replaces generic nested areas.
+2. **Archive** (22): `archived_at` on all entities, archive dialog logic for projects/areas, archived filtering everywhere, search label.
+3. **Inbox** (23): system Inbox per space; default home for new items.
+4. **Routines** (21): repeat rule on tasks, completion log, next-due modes.
+5. **Recurring events and time zones** (6, 7): rule storage, occurrence expansion by date range, exceptions, `timezone`.
+6. **Search** (9): global search route across the user's spaces, document text included, archived labelled, trash excluded.
+7. **Invites** (15, 17): `GET /api/invites/:token` with distinct error codes; `revoked_at` instead of delete; list all statuses.
+8. **Auth** (16): `403 missing_email`.
+9. **Trash** (30, 31): delete forever / empty trash (owner only), history removed with the item; route for deleted spaces (TR-04).
+10. **Account** (10, 37): display name, preferences (theme, first day of week), delete account with anonymisation.
+11. **Calendar and lists** (28, open questions 3, 6, 7): date-range queries across events/tasks/project deadlines; task filters and sorts; batch resolve of linked item ids.
+12. **Client version** (35): minimum supported client version.
+
+## Draft screen list
+
+| # | Screen | Platform | Stories |
+|---|---|---|---|
+| S-01 | Sign-in | both | ON-01, ON-02, ON-05 |
+| S-02 | Session expired dialog | both | ON-06 |
+| S-03 | App shell: sidebar (web) / tab bar + Spaces tab (mobile) | both | NV-01, NV-08, NV-09, PA-01, CE-01, CE-03 |
+| S-04 | Space switcher (menu / bottom sheet), incl. "Deleted spaces" | both | NV-02, TR-04 |
+| S-05 | Create space dialog | both | SP-01 |
+| S-06 | Space settings: General, Members, Invites, Danger zone | both | SP-02–SP-10 |
+| S-07 | Invite link dialog | both | SP-09 |
+| S-08 | Invite acceptance and invite error screens | both | SP-11, SP-12, ON-05 |
+| S-09 | Inbox | both | PA-02, TK-01, MB-04, MB-05 |
+| S-10 | Projects list and project page | both | PA-01, PA-03, PA-04, PA-10 |
+| S-11 | New / edit project form | both | PA-03 |
+| S-12 | Areas list and area page | both | PA-05, PA-06 |
+| S-13 | Resources and folder page | both | PA-08 |
+| S-14 | Move to… dialog | both | PA-08, PA-02 |
+| S-15 | Link to project/area picker; Link existing item picker | both | PA-04, PA-06, PA-07 |
+| S-16 | Archive dialog (project/area options) | both | PA-11 |
+| S-17 | Archive section | both | PA-12 |
+| S-18 | Document editor (web; mobile WebView) | both | DC-01–DC-11, MB-01 |
+| S-19 | Task list rows and quick add (shared component) | both | TK-01, TK-03, MB-05 |
+| S-20 | Task details (side panel / full screen) | both | TK-02–TK-06, TK-08, TK-09–TK-11, PA-09 |
+| S-21 | "Tasks" view with filters | both | TK-07 |
+| S-22 | Calendar: month / week / day | both | EV-07, EV-08, EV-09, EV-11 |
+| S-23 | Event form and event details | both | EV-01–EV-06, EV-10, PA-09 |
+| S-24 | Repeat rule editor (events and routines) | both | EV-05, TK-09 |
+| S-25 | Recurring scope dialog | both | EV-06, EV-10, EV-11 |
+| S-26 | Trash section and trash preview | both | TR-01–TR-03, TR-05, TR-06 |
+| S-27 | Version history panel (fields; document Text/Details tabs) | both | VH-01–VH-06 |
+| S-28 | Conflict dialog and "changed by" field warning | both | LU-03, SP-02, TK-03–TK-06, EV-02 |
+| S-29 | Item removed / access changed notice | both | LU-04, LU-05, DC-08 |
+| S-30 | Global search (Cmd/Ctrl+K overlay / Search tab) | both | NV-05 |
+| S-31 | Quick create menu | both | NV-06 |
+| S-32 | Not found / no access / in trash screens | both | NV-07, ON-05 |
+| S-33 | System states: maintenance, crash, update required, slow/timeout | both | CE-04–CE-07 |
+| S-34 | Settings: Profile, Preferences, Account (delete), About | both | ST-01–ST-07 |
+| S-35 | Share to Organizer sheet | mobile | MB-07 |
+| S-36 | Empty states for first use | both | ON-03, PA-02 |
+
+---
+
+## Resolved questions
+- ON-04: last space is stored per device (no backend change).
+- NV-01: viewers see the trash, read only.
+- NV-05: search returns everything the user can open, regardless of role.
+- SP-01: title limit 200 characters, as in DB and API (an earlier choice of 100 was dropped because it contradicted the backend). Document titles may be empty ("Untitled").
+- SP-11/SP-12: add `GET /api/invites/:token` with distinct error codes (backend change).
+- ON-02: add `403 missing_email` (backend change); Keycloak's own behaviour is a manual pre-deploy check.
+- SP-10: all invites listed, newest first, paged by 100; "Pending only" filter on by default. Needs backend change (decision 17).
+- SP-11: "Decline" only navigates away; the invite stays Pending until it expires.
+
+## Backend notes (from the read-only check, not stories)
+- DB does not reject whitespace-only titles; only the API does.
+- API (Zod, UTF-16 units) and DB (`char_length`, code points) count the 200 limit differently; titles with many emoji may be refused by the API below 200 characters.
+
+## Open questions
+1. PA-08: does the backend limit folder nesting depth?
+2. PA-11: can the API return, for a project/area, how many linked items are used by no other active project/area (for the archive dialog)?
+3. DC-11: can the API resolve many linked item ids (title, type, trashed/purged/no access) in one request?
+4. TK-05: does the backend store the task due date as a date (not a timestamp)?
+5. TK-06: maximum task description length?
+6. TK-07: does the tasks list API support the needed filters (status, assignee, due range, area subtree) and sorts?
+7. EV-07/TK-07: does the API offer date-range queries across events (with recurrence expansion), tasks by due date and project deadlines?
+8. ST-02: maximum display name length (100 proposed).
+9. ST-03/ST-04: preferences stored per account (proposed) — needs a user preferences field.
+10. ST-06: is the Keycloak user deleted too, or only the Organizer account?
+11. ST-07: who writes the privacy policy and terms texts.
+12. MB-02: apple-app-site-association and assetlinks.json on organizer.zettelkast.com (deploy task).
