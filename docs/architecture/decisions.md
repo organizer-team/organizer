@@ -2,7 +2,9 @@
 
 Stack and application architecture decisions. They continue the numbering of the database log in
 [`../database/decisions.md`](../database/decisions.md) (ADR-001 to ADR-005). The overview is in
-[`README.md`](README.md). All were accepted on 2026-11-27, the date the proposal was settled step by step.
+[`README.md`](README.md). ADR-006 to ADR-015 were accepted on 2026-11-27, the date the proposal was settled
+step by step. ADR-016 to ADR-018 are in the database log; ADR-019 onwards (proposed 2026-12-12) design the
+backend changes for the user stories and are detailed in [`para-model.md`](para-model.md).
 Items marked "guess" are points not checked against code or measurements; they are collected in "Open items" at
 the end.
 
@@ -282,6 +284,239 @@ Consequences:
 Rejected alternatives:
 
 - Keeping guest mode: not needed, since registration is open.
+
+## ADR-019: PARA data model: spaces, Inbox, projects, areas, folders, item homes
+
+- Status: Proposed
+- Date: 2026-12-12
+
+Context: decision 21 of [`../user-stories.md`](../user-stories.md) replaces the generic nested areas with
+PARA sections (PA-01 to PA-13, D23, D25). Today a space is a row of `areas` without a parent and every item
+has an `area_id`. Design: [`para-model.md`](para-model.md) sections a, b, j.
+
+Decision:
+
+- Spaces move to their own table `spaces` (membership, personal flag, space trash). `areas` becomes the flat
+  PARA area (title, description, list position). New tables `projects` (title, description, date-only
+  deadline, status active/completed) and `folders` (Resources only, nested by `parent_id`, at most 20
+  levels, no cycles).
+- Inbox is virtual: an item with `home = 'inbox'`; one per space by construction, never renamed or deleted;
+  ordered by arrival (`home_changed_at`), newest first.
+- Every document, task and event has exactly one home: `home` (`inbox` | `resources`) and `folder_id` (null
+  = the Resources root). `area_id`, `parent_document_id`, `parent_task_id` and the unused `links jsonb` go.
+- Items created without a place go to Inbox; created inside a project or area, to the Resources root, linked
+  at once.
+- Titles are trimmed and 1–200 code points (documents 0–200) also in the database; descriptions are plain
+  text up to 10 000.
+- RLS stays per space role: select viewer, insert and update editor; hard deletes only through security
+  definer functions (ADR-024). Composite FKs with `space_id` make cross-space references impossible.
+
+Consequences:
+
+- `db/schema.sql` is rewritten in place (no production data); most of `db/tests.sql`, the API content routes
+  and the collab access check change (para-model.md j).
+- The nested-area triggers and `area_is_live` disappear; `folder_state` / `item_is_active` replace them.
+- PROPOSED points are listed in para-model.md "Open questions" (1–7, 29).
+
+Rejected alternatives: keeping spaces as top-level rows of `areas` (two meanings of one table, parent tests
+in every policy); an Inbox row per space (needs protection triggers for nothing); one shared `items` table
+for the three item kinds (a large refactor of working code without a story needing it).
+
+## ADR-020: Links and positions
+
+- Status: Proposed
+- Date: 2026-12-12
+
+Context: projects and areas hold no items, only many-to-many links (D21); folders hold links to other items
+in Resources (PA-08 c6); order is manual in folders, the Resources root, each project and area, and the
+Projects and Areas lists (D26); link changes must be listed and undoable (D32, VH-06). Design:
+[`para-model.md`](para-model.md) sections b.4, b.5, g, i.2.
+
+Decision:
+
+- `project_areas`: one row per project↔area link with two positions, `project_position` (the project's
+  "Areas" order) and `area_position` (the area's "Projects" order). Stored once, ordered from both sides.
+- `item_links`: one table for project, area and folder links to documents, tasks and events, with exactly
+  one owner column and one target column (real composite FKs, cascade on delete), and `position` in the
+  owner's order.
+- Fractional keys (`is_valid_position`, collate "C") on projects, areas, folders, items and links.
+  Reordering and moves do not use `baseVersion`; the last write wins.
+- PROPOSED (needs Sergey's approval): links are not versioned with their ends. Adds and removes are
+  logged in `link_log` (security definer trigger); history of a project or area merges revisions and log entries; each entry can be undone, and the
+  undo is logged too. Restoring a version never changes links.
+- Live updates: `link.created`, `link.deleted`, `link.updated` with the link id and `version` null.
+
+Consequences:
+
+- Adding and removing different links never conflict (PA-07 c5).
+- Every list query must join only active ends (links are kept while an end is archived or trashed).
+- Amends ADR-003: a link change is not a "full snapshot" revision; the log row is its record. This is an
+  exception to the CLAUDE.md rule "every change to every entity leaves a full snapshot in `revisions`" and
+  differs from the PA-07 note "versioned with the project/area"; D32 does not require it. The CLAUDE.md
+  rule change needs Sergey's approval (para-model.md, Open questions).
+
+Rejected alternatives: a polymorphic `(type, id)` target without FKs (no cascade, no same-space check);
+links inside the project or area snapshot, with `restore_revision` skipping them (possible and D32-safe,
+but every tick in the link picker would bump the version of the project, the area and the item, and undo per
+link entry would need diffing snapshots; kept as the fallback if the exception is not approved); a separate table per owner kind (three copies of the same rules).
+
+## ADR-021: Archive
+
+- Status: Proposed
+- Date: 2026-12-12
+
+Context: decision 22 and PA-11, PA-12: projects, areas, folders and items can be archived without expiry,
+are read only while archived, and archiving a project or area asks what to do with linked items no other
+active project or area uses. Design: [`para-model.md`](para-model.md) section c, i.3.
+
+Decision:
+
+- `archived_at` and `archived_by` (set by trigger) on the six content tables. Archiving a folder marks only
+  the folder; its contents are archived with it through the folder chain, like the trash.
+- Read only is enforced in the database: a before-update trigger refuses any metadata change of an
+  effectively archived row except unarchive and trash (409 `archived`); new links to archived ends are
+  refused; collab gives at most viewer access to an archived document. Exemptions: `home`, `folder_id`,
+  `position` (and a folder's `parent_id`) may change in the update that clears `archived_at` or
+  `deleted_at`, and inside `delete_forever`, `empty_trash`, `purge_trash` through `app.system_move`
+  (honoured only for the table owner; the trigger runs with invoker rights).
+- `archive_preview` returns the counts of unique and shared linked items; `archive_container` applies
+  keep / archive / move to Inbox and archives the project or area in one transaction with a `baseVersion`
+  check.
+- Unarchive returns an item to its home, or to Inbox when the home folder is archived, trashed or gone.
+- Live ops `archived` and `unarchived`.
+
+Consequences:
+
+- Every working view must exclude archived rows and rows under an archived folder.
+- Search includes archived rows with a label; the purge never deletes archived rows that are not effectively trashed
+  (own `deleted_at` or under a trashed folder).
+
+Rejected alternatives: read only enforced only in the API (the database is the enforcement point, ADR-002);
+cascading `archived_at` onto every row under a folder (unarchive would need to know which rows came with
+it).
+
+## ADR-022: Routines (repeating tasks)
+
+- Status: Proposed
+- Date: 2026-12-12
+
+Context: decision 21 (routines) and TK-09 to TK-11: a task with a repeat rule stays one task; on Done the
+completion is logged and the task gets its next due date; modes by schedule, from completion, ask; undo of a
+completion; due dates are dates only (D20). Design: [`para-model.md`](para-model.md) section e.
+
+Decision:
+
+- Tasks get `due_date date` (replaces `due_at`), `repeat_rule` (the event RRULE subset on dates),
+  `repeat_start`, `repeat_mode`, `repeat_count`; statuses are todo, in progress, done.
+- `task_completions` logs each completion with the state before it and the task version it produced.
+- `POST /api/tasks/:id/complete` is atomic (`complete_task`): the API computes the next date with the same
+  rule code as events; the client sends its local date. At the rule's end the task stays done and stops
+  repeating.
+- Undo is allowed for the latest completion while the task is unchanged since; it writes a new task version
+  and removes the log row.
+- PATCH `status: done` on a routine is refused (422 `use_complete`).
+
+Consequences:
+
+- Each completion and undo is a normal task revision, so `baseVersion` conflicts work unchanged.
+- Version restore restores the rule fields, never completion rows.
+
+Rejected alternatives: one new task per occurrence (the stories want one current task with a history);
+computing the next date in SQL (the rule code already exists in TypeScript for events).
+
+## ADR-023: Recurring events and time zones
+
+- Status: Proposed
+- Date: 2026-12-12
+
+Context: decisions 6 and 7, EV-04 to EV-07: events repeat (daily, weekly on weekdays, monthly, yearly, every
+N, end never / on date / after N), can be edited for one occurrence, this and following, or all; times keep
+the wall clock of the event's zone; all-day events are plain dates; the calendar shows a date range (D28).
+Design: [`para-model.md`](para-model.md) section f, i.5.
+
+Decision:
+
+- Timed events store `start_local`, `end_local` and an IANA `timezone`; all-day events store `start_date`,
+  `end_date`. `start_at`, `end_at` (instants of the first occurrence) and `recurrence_end_at` are derived
+  for indexing, computed by the API with the expansion's zone code (not by a trigger with `at time zone`).
+- `rrule` holds an RRULE subset (FREQ, INTERVAL, BYDAY, BYMONTHDAY, UNTIL or COUNT), checked by the API and
+  by a grammar CHECK.
+- "Only this event": `exceptions jsonb` keyed by the original local start (cancelled or overridden fields),
+  merged per key. "This and following": the series ends with UNTIL and a new event starts at the occurrence,
+  with the same home and links.
+- Expansion for a date range in the API (proposed `rrule` and `luxon`), at most 1000 occurrences per series
+  and 5000 per request; a nonexistent local time moves forward by the DST gap, an ambiguous one takes the
+  earlier instant.
+- `GET /api/spaces/:id/calendar` returns occurrences, tasks by due date and project deadlines.
+
+Consequences:
+
+- Exceptions share the event's version, revisions and restore.
+- Two third-party libraries in the API bundle; DST behaviour is pinned by tests.
+
+Rejected alternatives: storing instants only (a zone change or DST would move the wall-clock time); an
+exceptions table (separate versioning and conflict rules); expanding in SQL (no RRULE support in
+PostgreSQL 16 without an extension).
+
+## ADR-024: Trash with links, delete forever and empty trash
+
+- Status: Proposed
+- Date: 2026-12-12
+
+Context: decisions 27, 30, 31 and TR-01 to TR-06: trashing keeps links; restore brings them back; owners
+delete forever or empty the trash at once, and the history goes with the item; the 30-day purge stays;
+viewers see the trash read only. Design: [`para-model.md`](para-model.md) section d, i.4.
+
+Decision:
+
+- Links are never removed by trashing; list queries hide links whose end is not active.
+- Restoring an item whose folder is trashed answers 409 `parent_trashed` with the folder, or restores into
+  Inbox with `{ toInbox: true }`.
+- `delete_forever` and `empty_trash` (security definer, owner only) lock and re-check each entry (409
+  `not_in_trash` if restored meanwhile), move separately trashed items out of a deleted folder to Inbox,
+  delete the rows (links and completions cascade) and their revisions and link log rows.
+  `purge_trash` uses the same removal after 30 days.
+- The owner hard-delete RLS policy on content tables goes; only these functions delete.
+- `list_trash` is readable by viewers, by section, with `purgeAt`; trashed entries can be previewed.
+
+Consequences:
+
+- Revisions are no longer kept forever for permanently deleted items (amends ADR-016 for decision 31).
+- A purged item cannot be told apart from a never-existing id except through `resolve_items`.
+
+Rejected alternatives: deleting links on trash (restore could not bring them back, D27); allowing editors to
+delete forever (D30).
+
+## ADR-025: Account deletion with anonymisation, display name and preferences
+
+- Status: Proposed
+- Date: 2026-12-12
+
+Context: decisions 5, 10, 29, 37 and ST-02 to ST-06: an editable display name, theme and first day of week
+per account, and account deletion that keeps content in shared spaces with "Deleted user", trashes the
+personal space and is blocked while the user is the only owner of a shared space. Today the name is
+overwritten from the token on every sign-in, account deletion is a hard delete, and leaving a space clears
+assignees. Design: [`para-model.md`](para-model.md) sections i.8, i.9.
+
+Decision:
+
+- `users.idp_name` holds the token name; `users.display_name` (nullable, 1–100) the name set in Organizer;
+  the shown name is the first non-null. Preferences in `users.settings` (`theme`, `weekStart`).
+- `delete_account()` in one transaction: refuse while sole owner of a live shared space (409 `sole_owner`);
+  delete solely owned shared spaces already in the trash; leave all shared spaces; trash the personal space;
+  keep the user row as an anonymised tombstone (no sub, email, names, avatar). A new sign-in creates a new
+  account. The Keycloak user is not deleted.
+- `tasks.assignee_id` references `users`; `space_former_members` keeps former members' names readable, so
+  "(former member)" and "Deleted user" can be shown.
+
+Consequences:
+
+- `users.keycloak_sub` and `users.email` become nullable for tombstones; `resolveUser` and the
+  `users_select` policy change.
+- The personal-space guard allows trashing only inside `delete_account`.
+
+Rejected alternatives: hard delete of the user (breaks authorship and assignees, against D37); deleting the
+Keycloak user (the realm is shared with other apps, ADR-009).
 
 ## Open items (guesses to verify before building)
 
