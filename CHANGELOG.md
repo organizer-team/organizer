@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-12-12 · Backend design for the PARA model and the v1 user stories
+
+Not committed yet.
+
+**Changes**
+
+- `docs/architecture/para-model.md` (new): the backend design for `docs/user-stories.md` (decisions 1–37). All SQL in it is a sketch and is not applied.
+  - Current state (a).
+  - PARA target model (b): a `spaces` table split from `areas`; a virtual Inbox; projects, areas and nested folders; one home per item; many-to-many links with a position on each side; RLS per role.
+  - Archive (c): `archived_at`, a read-only trigger with move exemptions, the archive dialog query and an atomic archive call.
+  - Trash with links (d): delete forever, empty trash (owner only) and the 30-day purge.
+  - Routines (e): repeat rule, next-due modes, `task_completions`, complete and undo.
+  - Recurring events (f): an RRULE subset with a local time and an IANA zone, exceptions, edit scopes, range expansion in the API, DST rules.
+  - Version history (g): links in a `link_log`, undoable one by one.
+  - New live update types (h) and the API surface (i).
+  - Migration as an in-place rewrite of `db/schema.sql` (j), with the tests that must change.
+  - Answers to the stories' open questions (k), risks and a 12-step PR plan (l), and 35 open questions.
+- `docs/architecture/decisions.md`: ADR-019 to ADR-025 (Proposed): PARA model, links and positions, archive, routines, recurring events and time zones, trash and delete forever, account deletion. The header now notes that ADR-016 to ADR-018 are in the database log.
+
+**Verified**
+
+- Docs only. No test suite covers `docs/` (it is in `.prettierignore`), so none was run.
+- Strict review: rounds 1 and 2 rejected (4 blockers, then 1); round 3 approved.
+- File and function references were checked against the code by grep.
+
+**Open**
+
+- The 35 PROPOSED choices in para-model.md "Open questions" need Sergey's decision. That includes OQ 30: link changes go outside `revisions`, an exception to the CLAUDE.md snapshot rule and ADR-003.
+- Story questions 11 (privacy and terms texts) and 12 (app association files, a deploy task) remain open.
+- Nit: ADR-021 still says "except unarchive and trash" just before the exemption sentence; it is redundant.
+
 ## 2026-12-11 · Co-editing server (apps/collab) on Hocuspocus
 
 Not committed yet.
