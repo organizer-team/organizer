@@ -6,7 +6,8 @@
   "overrides": {
     "columns": {
       "documents.search": "ColumnType<string | null, never, never>",
-      "revisions.id": "ColumnType<string, never, never>"
+      "revisions.id": "ColumnType<string, never, never>",
+      "spaces.space_id": "ColumnType<string, never, never>"
     }
   }
 }

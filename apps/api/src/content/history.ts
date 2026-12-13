@@ -3,11 +3,11 @@ import type { RevisionKind } from '@organizer/shared';
 import { sql, type Transaction } from 'kysely';
 import { ApiError, editConflict, invalidPosition, notFound } from '../errors.js';
 import { isValidPosition } from './position.js';
-import { lockLive, parentColumn, requireAreaIn, TABLE, type Kind, type RowOf } from './store.js';
+import { lockLive, requireFolderIn, TABLE, type Kind, type RowOf } from './store.js';
 
 /**
  * History (H1–H4): mapping of the `revisions` table to the API. The revision snapshot is turned into
- * the object's API shape by the routes' mappers (toArea, …), so it never exposes content, ydoc,
+ * the object's API shape by the routes' mappers (toDocument, …), so it never exposes content, ydoc,
  * plain_text or search.
  */
 
@@ -18,19 +18,23 @@ export function revisionKind(restoredFrom: number | null, source: string): Revis
   return 'edit';
 }
 
-const COMMON = { title: 'title', position: 'position', deleted_at: 'deletedAt' } as const;
+const COMMON = {
+  title: 'title',
+  position: 'position',
+  home: 'home',
+  folder_id: 'folderId',
+  deleted_at: 'deletedAt',
+} as const;
 
 /**
  * Database column → API field, per kind (M3). `deletedAt` (trash, untrash) and, for documents,
  * `content` (a checkpoint) have no field in the object but are kept: they say what the revision
- * did. Columns not listed (labels, links, color, …: not exposed by the API) are dropped.
+ * did. Columns not listed (labels, is_pinned, …: not exposed by the API) are dropped.
  */
 export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
-  area: { ...COMMON, parent_id: 'parentId' },
-  document: { ...COMMON, area_id: 'areaId', content: 'content' },
+  document: { ...COMMON, content: 'content' },
   task: {
     ...COMMON,
-    area_id: 'areaId',
     description: 'description',
     status: 'status',
     completed_at: 'completedAt',
@@ -39,7 +43,6 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
   },
   event: {
     ...COMMON,
-    area_id: 'areaId',
     description: 'description',
     start_at: 'startsAt',
     end_at: 'endsAt',
@@ -120,12 +123,11 @@ export async function getRevision(
 /**
  * Restore version `version` as a new version (H2, M1, M4), in the caller's transaction: the row is
  * locked; `baseVersion` above the current version is 422, below it 409 conflict (every API field
- * changed since `baseVersion`; nothing changes); an unknown version is 404 (checked first). The snapshot's parent must
- * be a live area of the same space when it differs from the current one (409 parent_trashed, 422
- * cross_space, like a move; a cycle is 422 from the database), its position a valid key (400
- * invalid_position). `restore_revision` raises 42501 (403) for a viewer. If the snapshot equals the
+ * changed since `baseVersion`; nothing changes); an unknown version is 404 (checked first). The snapshot's folder must
+ * be a live folder of the same space when it differs from the current one (409 parent_trashed, 422
+ * cross_space, like a move), its position a valid key (400 invalid_position). `restore_revision` raises 42501 (403) for a viewer. If the snapshot equals the
  * current state nothing is written and the current row is returned. Documents: metadata only (title,
- * area, position); content, Yjs state and `has_unversioned_changes` are never touched (content is
+ * home, folder, position); content, Yjs state and `has_unversioned_changes` are never touched (content is
  * restored through the co-editing server, ADR-018).
  */
 export async function restoreVersion<K extends Kind>(
@@ -146,13 +148,12 @@ export async function restoreVersion<K extends Kind>(
     // Only fields the API does not expose changed: still a conflict, reported as `version`.
     throw editConflict(toApi(row), fields.length > 0 ? fields : ['version']);
   }
-  const col = parentColumn(kind);
-  const parent = rev.snapshot[col];
+  const folder = rev.snapshot.folder_id;
   const position = rev.snapshot.position;
-  if (typeof parent !== 'string') throw notFound(); // a space's revision: never restored here
+  if (folder !== null && typeof folder !== 'string') throw notFound();
   if (typeof position !== 'string' || !isValidPosition(position)) throw invalidPosition();
-  if (parent !== (row as unknown as Record<string, unknown>)[col]) {
-    await requireAreaIn(trx, row.space_id, parent);
+  if (folder !== null && folder !== row.folder_id) {
+    await requireFolderIn(trx, row.space_id, folder);
   }
   await sql`select restore_revision(${kind}::entity_type, ${id}, ${version})`.execute(trx);
   const { rows } = await sql<RowOf[K]>`

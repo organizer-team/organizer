@@ -7,13 +7,14 @@ import type { LiveSpace } from './registry.js';
 export async function loadLiveSpaces(db: Kysely<DB>, userId: string): Promise<LiveSpace[]> {
   return withUserTx(db, userId, (trx) =>
     trx
-      .selectFrom('areas')
+      .selectFrom('spaces')
       .innerJoin('space_members', (j) =>
-        j.onRef('space_members.space_id', '=', 'areas.id').on('space_members.user_id', '=', userId),
+        j
+          .onRef('space_members.space_id', '=', 'spaces.id')
+          .on('space_members.user_id', '=', userId),
       )
-      .select(['areas.id as id', 'space_members.role as role'])
-      .where('areas.parent_id', 'is', null)
-      .where('areas.deleted_at', 'is', null)
+      .select(['spaces.id as id', 'space_members.role as role'])
+      .where('spaces.deleted_at', 'is', null)
       .execute(),
   );
 }

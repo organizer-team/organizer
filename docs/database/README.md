@@ -1,7 +1,10 @@
 # Database design (PostgreSQL)
 
-A PostgreSQL 16 design for the notes and tasks app: four entities (area, document, task, event), one
-shared revision log (`revisions`), and spaces with roles that enforce access in the database.
+A PostgreSQL 16 design for the notes and tasks app, PARA model (ADR-019,
+[`../architecture/para-model.md`](../architecture/para-model.md)): spaces with roles that enforce access in
+the database; projects, areas and folders; documents, tasks and events, each with exactly one home (the
+Inbox or Resources); links between them; one shared revision log (`revisions`) for the seven entity
+kinds (space, project, area, folder, document, task, event).
 
 The application code was removed on 2026-11-26 to start again from the database design, so this design is
 the starting point for the new application (see the root `CLAUDE.md`). The reasons behind the main choices
@@ -35,8 +38,8 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `areas`, `space_members`, `space_invites`, `documents`, `tasks`, `events`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, cycle guard, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (303 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `project_areas`, `item_links`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, personal-space and owner protection); Row Level Security policies; functions. |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (400 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -48,10 +51,11 @@ Main functions in `schema.sql`:
 - Versions: `restore_revision`, `changed_fields_since`, `document_content_at`.
 - Co-editing server (`organizer_collab` only, ADR-018): `collab_resolve_user`, `collab_check_access`,
   `collab_load_document`, `collab_store_document`, `collab_create_checkpoint`, `collab_load_content_at`.
-- Trash: `area_is_live`, `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
+- Live state and trash: `folder_state`, `item_is_active`, `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
-  `trash_set_deleted_by`, `notify_change`, `notify_member_change`, `forbid_cycles`, `area_set_space`, `area_add_owner`, `area_protect_personal`,
+  `trash_set_deleted_by`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `forbid_cycles`, `folder_check_depth`,
+  `space_check_owner`, `space_add_owner`, `space_protect_personal`,
   `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
 
 ## Identity: Keycloak
@@ -76,9 +80,10 @@ passwords and has no guest mode.
   (the invite stays unused). Errors raised by our functions and triggers that the API maps carry a
   constraint name (`last_owner`, `personal_space`, `email_not_verified`, `invite_invalid`,
   `invite_expired`, `already_member`), so the API never parses message text.
-- Only an owner may update a space row (a top-level area, e.g. rename); nested areas need editor
-  (`areas_update`).
-- A personal space is single-user: it is created only by the sign-up trigger (`areas_insert` rejects a
+- Only an owner may update a space row (rename, trash; `spaces_update`). The app role cannot hard-delete
+  any space or content row (no DELETE grant, no delete policy): rows are removed only by security definer
+  functions (`purge_trash`, account deletion).
+- A personal space is single-user: it is created only by the sign-up trigger (`spaces_insert` rejects a
   client insert with `is_personal`), its only member is its creator as owner (`member_protect_personal`
   rejects other members and changes to that row; the creator's row is removed only with the space), it has no invites
   (`invite_protect_personal`), and it cannot be trashed or deleted by the app role.
@@ -89,42 +94,74 @@ passwords and has no guest mode.
   `id`, `email`, `display_name`, `avatar_url`, `settings` and `created_at` of itself and of people it shares
   a space with, can update `display_name`, `avatar_url` and `settings`, and cannot read `keycloak_sub`.
 
+## Model (ADR-019)
+
+- `spaces`: the top level (membership, roles, invites, the personal flag, the space trash).
+  `space_id uuid generated always as (id) stored` lets the shared triggers read `new.space_id`, so space
+  revisions and notifications carry it. It is NULL inside BEFORE triggers (PostgreSQL computes it
+  afterwards), so `meta_changed_fields` ignores `space_id` (immutable everywhere anyway).
+- `projects` (title, plain-text description, date-only `deadline`, `status` active|completed with
+  `completed_at`), `areas` (flat: title, description), `folders` (Resources only, nested by `parent_id`, null
+  = the Resources root; trigger `t4_cycles` refuses a loop, `t4_depth` more than 20 levels:
+  `folder_too_deep`, SQLSTATE 23514). Titles are trimmed and 1–200 code points (documents 0–200);
+  descriptions at most 10 000.
+- Items (`documents`, `tasks`, `events`) have exactly one home: `home` (`inbox` | `resources`, default
+  `inbox`) and `folder_id` (null = the Resources root; only with `resources`, CHECK `<t>_home_check`;
+  composite FK to `folders (space_id, id)`, no action). `home_changed_at` is set by trigger `t2_home` on
+  insert and whenever `home` changes (Inbox order, newest arrival first) and cannot be written otherwise.
+  `position` is the order in the home. There are no `area_id`, `parent_document_id`, `parent_task_id` or
+  `links` columns any more.
+- Links (not entities: no version, no revision, no notification): `project_areas` (project ↔ area, one row,
+  a position per side, unique pair) and `item_links` (exactly one owner of project, area, folder and
+  exactly one target of document, task, event; `item_links_one_owner`, `item_links_one_target`; unique pair
+  `item_links_pair_idx`). Every FK is composite with `space_id`, so both ends are in the link's space; they
+  cascade when an end is deleted. `created_by` defaults to the current user and cannot be supplied (column
+  INSERT grant); only positions can be updated. The link rules (both ends live, folder targets in
+  Resources, `already_linked`) come with the link routes.
+- RLS: content and link tables are readable by any member (viewer); insert and update need editor; links
+  can be deleted (unlinked) by an editor; content rows have no delete policy.
+
 ## Trash
 
-- `areas`, `documents`, `tasks` and `events` have `deleted_at` and `deleted_by`. Moving a row to the trash
-  sets `deleted_at`; trigger `t2_trash` (`trash_set_deleted_by`) sets `deleted_by` to `app_user_id()` when
-  `deleted_at` becomes non-null and clears it on restore (a client value is ignored). `deleted_by` is not a
-  metadata field (`meta_changed_fields` skips it), so the `delete`/`restore` revision lists only
-  `deleted_at`.
-- Only the trashed row is marked. `area_is_live(area)` is true when the area and every ancestor up to the
-  space have `deleted_at` null; a document, task or event is visible when its own `deleted_at` is null and
-  its area is live. So trashing an area or a whole space hides everything under it, and restoring brings
-  it back unchanged. `area_is_live` is not security definer (RLS applies).
-- `list_trash(space)` returns the trashed rows of a space (`entity_type, id, title, deleted_at,
-  deleted_by`); it raises 42501 for anyone below editor.
-- A space is trashed by its owner (`areas_update` needs owner for a space); a personal space cannot be
-  trashed. `accept_invite` refuses an invite to a trashed space (`invite_invalid`).
+- `spaces`, `projects`, `areas`, `folders`, `documents`, `tasks` and `events` have `deleted_at` and
+  `deleted_by`. Moving a row to the trash sets `deleted_at`; trigger `t2_trash` (`trash_set_deleted_by`)
+  sets `deleted_by` to `app_user_id()` when `deleted_at` becomes non-null and clears it on restore (a client
+  value is ignored). `deleted_by` is not a metadata field (`meta_changed_fields` skips it), so the
+  `delete`/`restore` revision lists only `deleted_at`.
+- Only the trashed row is marked. `folder_state(folder)` is `'trashed'` when the folder or a folder above it
+  is in the trash, `'live'` otherwise, NULL for an unknown or invisible folder. `item_is_active(type, id)`
+  (document, task, event) is true when the item's own `deleted_at` is null, its folder chain is live (or it
+  has no folder) and its space is not in the trash. So trashing a folder or a whole space hides everything
+  under it, and restoring brings it back unchanged. Neither is security definer (RLS applies).
+- `list_trash(space)` returns the trashed rows of a space of all six content kinds (`entity_type, id, title,
+  deleted_at, deleted_by`); it raises 42501 for anyone below editor.
+- A space is trashed by its owner (`spaces_update`); a personal space cannot be trashed
+  (`personal_space`). `accept_invite` refuses an invite to a trashed space (`invite_invalid`).
 - `purge_trash(older_than interval default '30 days')` (cron, as the database owner; not executable by
-  `PUBLIC`) deletes rows trashed longer ago than the interval with their revisions. Deleting a trashed area
-  or space cascades to everything under it. Personal spaces are never purged. It replaces `purge_deleted`.
-  Revisions are kept forever otherwise (ADR-016).
+  `PUBLIC`) deletes rows trashed longer ago than the interval with their revisions; links go with them
+  (cascade). A trashed folder goes with its whole subtree and every item in it (deleted first, as the item
+  → folder FK has no action); a trashed space cascades to everything in it. Personal spaces are never
+  purged. Revisions are kept forever otherwise (ADR-016).
 - `restore_revision(type, id, version)` (H2): the snapshot's restorable fields become a new version
   (`op = restore`, `restored_from` set). Editor or owner (42501 otherwise); never a space (P0002). It never
-  changes `deleted_at` and is not a checkpoint. Areas: title, description, color, icon, labels, links,
-  position, archived_at and `parent_id`; documents: only title, `area_id`, position (never content, ydoc,
-  `plain_text`); tasks: every metadata field and `area_id` (the assignee only if still a member); events:
-  every metadata field and `area_id`. Cycle, `cross_space` and the position CHECK apply through the
-  triggers; the API checks the target area is live first (`parent_trashed`). Restoring the current state
-  creates no version.
-- Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of `areas`, `documents`, `tasks`, `events`
-  except `created_by`, `updated_by`, `deleted_by` (and the generated `documents.search`), and on `documents`
-  also not `content`, `ydoc`, `plain_text`, `has_unversioned_changes` (written only by the co-editing
-  functions, ADR-018). No function is executable by PUBLIC; the API roles get them back explicitly; only triggers and
-  the FK actions on account deletion (run as the table owner) change them. INSERT keeps its table-wide grant,
-  but (L4) `bump_version` overwrites `created_by` (and so `updated_by`) with `app.user_id` whenever it is set;
-  only without it (the sign-up trigger, the superuser) is a supplied `created_by` kept.
-- Errors carry constraint names for the API: `cycle` (an area or task tree loop) and `cross_space` (an area
-  moved under another space's area, or a `space_id` change), both SQLSTATE 23514.
+  changes `deleted_at` and is not a checkpoint. Projects: title, description, deadline, status,
+  `completed_at`, position; areas: title, description, position; folders: title, `parent_id`, position;
+  documents: only title, `home`, `folder_id`, position (never content, ydoc, `plain_text`); tasks: every
+  metadata field with `home` and `folder_id` (the assignee only if still a member); events: every metadata
+  field with `home` and `folder_id`. Cycle, `folder_too_deep`, the home CHECK and the position CHECK apply
+  through the triggers and constraints; the API checks the target folder is live first
+  (`parent_trashed`). Restoring the current state creates no version.
+- Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of the seven entity tables except
+  `created_by`, `updated_by`, `deleted_by` (and the generated `spaces.space_id`, `documents.search`, and
+  `home_changed_at`), and on `documents` also not `content`, `ydoc`, `plain_text`, `has_unversioned_changes`
+  (written only by the co-editing functions, ADR-018). It has no `DELETE` on them. No function is executable
+  by PUBLIC; the API roles get them back explicitly; only triggers and the FK actions on account deletion
+  (run as the table owner) change them. INSERT keeps its table-wide grant, but (L4) `bump_version`
+  overwrites `created_by` (and so `updated_by`) with `app.user_id` whenever it is set; only without it (the
+  sign-up trigger, the superuser) is a supplied `created_by` kept.
+- Errors carry constraint names for the API: `cycle` (a folder tree loop), `folder_too_deep` (more than 20
+  folder levels) and `cross_space` (a `space_id` change), all SQLSTATE 23514. A reference to a folder,
+  project or area of another space fails its composite FK (23503).
 
 ## Live updates: channel `organizer_changes`
 
@@ -132,7 +169,7 @@ Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent E
 `CLAUDE.md`, Live updates, and ADR-017) → the client refetches.
 
 - Trigger `t9_notify` (function `notify_change`) runs `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` on
-  `areas`, `documents`, `tasks` and `events`; trigger `t9_notify` (function `notify_member_change`) on
+  `spaces`, `projects`, `areas`, `folders`, `documents`, `tasks` and `events`; trigger `t9_notify` (function `notify_member_change`) on
   `space_members` and `space_invites`.
 - They call `public.organizer_send_notify('organizer_changes', payload)`, schema-qualified; that small
   function calls `pg_catalog.pg_notify`. The functions have a fixed `search_path = pg_catalog, public`, so
@@ -143,16 +180,17 @@ Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent E
   {"type": "<kind>.<op>", "id": "<uuid>", "spaceId": "<uuid>", "version": 3}
   ```
 
-  - `kind`: `area`, `document`, `task`, `event`; `space` for an area without a parent; `member` (`id` = the
+  - `kind`: `space`, `project`, `area`, `folder`, `document`, `task`, `event` (the table's kind; links send
+    nothing yet); `member` (`id` = the
     member's `user_id`) and `invite` (`id` = the invite id), whose `version` is `null`.
   - `op`: `created` (INSERT); `deleted` (`deleted_at` set, i.e. moved to the trash, or a hard DELETE such as
     `purge_trash`, with `id` and `version` from `OLD`); `restored` (`deleted_at` cleared); `updated` (any other
     change; for members a role change, for invites the acceptance).
   - Creating a space sends `member.created` (the owner row, trigger `t8_owner`) and `space.created`; accepting
     an invite sends `member.created` and `invite.updated`; revoking one `invite.deleted`.
-- An `UPDATE` of the four content tables notifies only when a metadata field changed (the same rule as
+- An `UPDATE` of the seven entity tables notifies only when a metadata field changed (the same rule as
   `meta_changed_fields`, which ignores `version`, `updated_at`, `updated_by`, `search`, `ydoc`, `content`,
-  `plain_text`, `has_unversioned_changes` and `content_updated_at`) or a new version was created. So a no-op
+  `plain_text`, `has_unversioned_changes`, `content_updated_at`, `space_id` and `home_changed_at`) or a new version was created. So a no-op
   update and a document content edit (`ydoc`, `content`, `plain_text`) send nothing through the trigger, and
   a document checkpoint or content restore sends `document.updated` with the new version.
 - `collab_store_document` (the co-editing server's autosave, ADR-018) sends its own payload on the same
@@ -186,7 +224,7 @@ new version). The generated `search` column (GIN index) follows `plain_text`, so
   a Yjs copy), `contributor_ids` the users whose edits went in, `created_by` the requester of a manual
   checkpoint or content restore (NULL for an automatic one), and `restored_from` the version a content
   restore came from (`op = restore`).
-- Every other revision (metadata through the API, tasks, events, areas) has `content` NULL ("content
+- Every other revision (metadata through the API, tasks, events, the other kinds) has `content` NULL ("content
   unchanged"), `created_by` the current user and `contributor_ids = {created_by}`. The content at version N is
   that of the latest revision at or below N with non-null `content` (`document_content_at`, `'[]'` if none).
 - The document snapshot in `revisions.snapshot` carries no `content`, `plain_text`, `ydoc` or
@@ -194,15 +232,17 @@ new version). The generated `search` column (GIN index) follows `plain_text`, so
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 295 `ok:` lines (on 2026-12-11): one per call of `test.check(...)`,
+A run of `tests.sql` prints 400 `ok:` lines (on 2026-12-13): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
-`test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (the D4 section runs its checks in a
-loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
+`test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (some sections
+run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
 
 - Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
-  message fragment; a self-test shows that `test.fails` rejects a wrong code or message.
+  message fragment or the constraint name; a self-test shows that `test.fails` rejects a wrong code or message.
 - `keycloak_sub` is required and unique; two users with different `keycloak_sub` may share an email.
-- Sign-up creates a personal space and an owner membership; each entity writes revision 1 on create.
+- Sign-up creates a personal space and an owner membership; `spaces.space_id = id`, and every space
+  revision carries it; each entity writes revision 1 on create; a new item is in the Inbox with
+  `home_changed_at` set.
 - Updates bump the version and record `changed_fields`; no-op updates and document autosaves do not create
   versions; checkpoints do, with all contributors and the content (no Yjs copy, `created_by` NULL when
   automatic); a second checkpoint without changes does nothing; a metadata revision stores content NULL,
@@ -210,42 +250,55 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
 - Delete and restore from the trash write the right `op`; `restore_revision` creates a new version
   (`op = restore`, `restored_from` set) and leaves older revisions unchanged; it never changes `deleted_at`;
   restoring the current state creates no version; an unknown version or a space fails (P0002); a document
-  restore changes only the title (content, `plain_text` and Yjs state untouched, not a checkpoint); an area
-  restore brings its parent back and refuses a cycle; a viewer gets 42501.
+  restore changes only the title (content, `plain_text` and Yjs state untouched, not a checkpoint); a folder
+  restore brings its parent back and refuses a cycle; an item restore brings its home and folder back; a
+  project restore its status; a viewer gets 42501.
 - Stale writes (`WHERE version = $base`) touch zero rows; `changed_fields_since` returns the union of later
   changes.
 - Isolation: another user sees none of the data or history, and the app role cannot read `keycloak_sub`; a viewer can read but not
-  write; an editor can write but not hard-delete or manage members; invites work once, only for the right
-  email, and store only a hash.
-- Integrity: cross-space references, assignees outside the space, `space_id` changes, cycles in task trees,
-  invalid events and done tasks without `completed_at` are rejected; removing the last owner is rejected;
-  a personal space cannot be trashed or deleted, created by a client, given other members or invites, and
-  its owner row cannot be changed or removed; `accept_invite` refuses an unverified email.
+  write; an editor can write but not hard-delete (no DELETE grant) or manage members; invites work once, only
+  for the right email, and store only a hash.
+- Integrity: references to a folder of another space, an Inbox item with a folder, assignees outside the
+  space, `space_id` changes (also the generated `spaces.space_id`), invalid events and done tasks without
+  `completed_at` are rejected; items have no `area_id`, `parent_*_id` or `links`; removing the last owner is
+  rejected; a personal space cannot be trashed or deleted (also by a non-owner role with a DELETE grant, or
+  with a forged temp `pg_class`), created by a client, given other members or invites, and its owner row
+  cannot be changed or removed; `accept_invite` refuses an unverified email.
+- Projects, areas, folders: a project is completed exactly when `completed_at` is set; titles are trimmed,
+  1–200 code points (documents may be empty), descriptions at most 10 000; areas have no parent; folders nest
+  20 levels, a 21st level and a move that would push a subtree past 20 are `folder_too_deep`, a loop is
+  `cycle`; deleting a folder deletes its subfolders.
+- Links: `project_areas` and `item_links` reject cross-space ends (FK), duplicates (unique), no or two owners
+  and no or two targets (CHECKs) and malformed positions; only positions can be updated; a viewer reads but
+  cannot link, reorder or unlink; an editor reorders and unlinks (the item never moves); deleting an item,
+  project or area deletes its links; `created_by` is the current user and cannot be supplied.
 - Live updates: a payload has exactly the keys `type`, `id`, `spaceId`, `version`; exactly one notification
-  on `organizer_changes`, with the expected payload, for each create, update and hard delete of an area,
-  document, task and event, for trashing and restoring an area and a task (`deleted` / `restored` with the
-  new version), for creating, renaming, trashing and restoring a space, for adding a member, changing their
-  role and removing them, and for creating and revoking an invite; `member.created` and `invite.updated` on
-  accepting an invite; `space.deleted` and the cascaded `member.deleted` when a space is hard-deleted; one
-  notification each for a task and its area when the area is hard-deleted; none for a no-op task update, a
-  `ydoc`-only or `content`/`plain_text`-only document update; `document.updated` with the new version for a
-  document checkpoint. For this section the
+  on `organizer_changes`, with the expected payload, for each create, update, trash, restore and hard delete
+  of a project, area and folder, and each create, update and hard delete of a document, task and event, for
+  trashing and restoring a task (`deleted` / `restored` with the new version), for creating, renaming,
+  trashing and restoring a space, for adding a member, changing their role and removing them, and for
+  creating and revoking an invite; `member.created` and `invite.updated` on accepting an invite;
+  `space.deleted` and the cascaded `member.deleted` when a space is hard-deleted; none for a link insert, a
+  no-op task update, a `ydoc`-only or `content`/`plain_text`-only document update; `document.updated` with
+  the new version for a document checkpoint. For this section the
   tests replace `public.organizer_send_notify` with a recording version that writes each call to
   `test.notices` (no `search_path` shadowing), and restore the real one afterwards (a check confirms the restored body calls
   `pg_catalog.pg_notify`); they do not test delivery
   over `LISTEN` (the API test `apps/api/src/stream.db.test.ts` does).
-- L4: an insert as a user that supplies another user's `created_by` (nested area, document, task, event and
-  a new space) records the current user as `created_by` and `updated_by`, and the new space's owner is the
-  current user.
-- Trash: trashing sets `deleted_by` and writes a `delete` revision whose `changed_fields` is only
-  `deleted_at`; a trashed area hides its sub-areas, documents, tasks and events (`area_is_live`) without
-  marking them, and restoring brings them back; `list_trash` lists trashed rows for an editor and refuses a
-  viewer; a trashed space hides all its content and its invites cannot be accepted.
+- L4: an insert as a user that supplies another user's `created_by` (project, area, folder, document, task,
+  event and a new space) records the current user as `created_by` and `updated_by`, and the new space's
+  owner is the current user.
+- Trash and homes: trashing sets `deleted_by` and writes a `delete` revision whose `changed_fields` is only
+  `deleted_at`; a trashed folder hides its subfolders and their items (`folder_state`, `item_is_active`)
+  without marking them, and restoring brings them back; the Inbox is not affected; `list_trash` lists
+  trashed rows for an editor and refuses a viewer; a trashed space hides all its content (the Inbox too) and
+  its invites cannot be accepted; `home_changed_at` stays while `home` stays and is set when it changes (the
+  revision lists `home` and `folder_id`, not `home_changed_at`).
 - Column grants (L2): `organizer_app` cannot update `created_by`, `updated_by` or `deleted_by` of any of the
-  four tables (42501); the triggers still set `updated_by` and `deleted_by`.
-- Moves and RLS per entity: an area cannot move under its descendant or itself (`cycle`) or into another
-  space (`cross_space`); an editor can insert and update areas, documents, tasks and events, a viewer can do
-  neither.
+  seven entity tables, nor `home_changed_at` (42501); the triggers still set `updated_by` and `deleted_by`.
+- Moves and RLS per entity: a folder cannot move into another space and an item not into a folder of another
+  space (FK); an editor can insert and update projects, areas, folders, documents, tasks and events, a
+  viewer can do neither.
 - Order keys: `is_valid_position` accepts fractional-index keys and rejects malformed ones; the CHECK
   rejects a malformed `position`.
 - Account deletion clears `created_by`, `updated_by` and `deleted_by` of the user's content in other
@@ -261,7 +314,8 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
   `collab_create_checkpoint` refuses a non-member `created_by` or contributor (22023) and a restore without
   stored changes (55000); `collab_resolve_user`
   maps a known `sub` and returns NULL for an unknown one; `collab_check_access` returns the role, NULL for
-  non-members, a trashed document or a trashed space; `collab_store_document` stores without a version or
+  non-members, a trashed document, a trashed space or a trashed folder above the document (and the role
+  again once the folder is restored); `collab_store_document` stores without a version or
   revision, sets the flag and `content_updated_at`, sends exactly one `document.content` notification and
   fails for a trashed document (P0002); a store, then a rename through the metadata path (which keeps the
   flag; the API cannot clear it), then a checkpoint gives a content revision; `collab_create_checkpoint`
@@ -270,8 +324,9 @@ loop for two users). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups
   `document_content_at` and `collab_load_content_at` return the content valid at a metadata-only version;
   `collab_load_content_at` fails (P0002) for version 0, a version above the current one and a version
   before any content.
-- Maintenance: `purge_trash` removes records trashed longer ago than the interval (an old trashed area with
-  everything under it) together with their versions and keeps newer trash; deleting a user removes
+- Maintenance: `purge_trash` removes records trashed longer ago than the interval (an old trashed folder with
+  its subfolders and the items in them, old trashed projects and areas, an old trashed space with its
+  folders and items) together with their versions and keeps newer trash; deleting a user removes
   memberships and the personal space.
 
 ## Not covered

@@ -17,6 +17,8 @@ describe('mapDbError', () => {
     ['42501', 'email_not_verified', 422, 'email_not_verified'],
     ['23514', 'last_owner', 422, 'last_owner'],
     ['23514', 'personal_space', 422, 'personal_space'],
+    ['23514', 'cycle', 422, 'cycle'],
+    ['23514', 'folder_too_deep', 422, 'folder_too_deep'],
     ['22023', 'invite_invalid', 410, 'invite_invalid'],
     ['22023', 'invite_expired', 410, 'invite_expired'],
     ['23505', 'already_member', 409, 'already_member'],

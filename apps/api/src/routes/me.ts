@@ -24,11 +24,10 @@ export function registerMeRoutes(app: FastifyInstance, db: Kysely<DB>): void {
       // My personal space is the one I created (the schema allows no other member in it).
       // The ordering is defensive only (sign-up creates exactly one).
       const space = await trx
-        .selectFrom('areas')
+        .selectFrom('spaces')
         .select('id')
         .where('created_by', '=', me.id)
         .where('is_personal', '=', true)
-        .where('parent_id', 'is', null)
         .orderBy('created_at')
         .orderBy('id')
         .limit(1)
@@ -44,26 +43,25 @@ export function registerMeRoutes(app: FastifyInstance, db: Kysely<DB>): void {
     const me = currentUser(request);
     // A personal space has only its creator as member (enforced in the schema), so a
     // personal space I am a member of is my own.
-    const isMine = sql<boolean>`areas.is_personal`;
+    const isMine = sql<boolean>`spaces.is_personal`;
     const rows = await withUserTx(db, me.id, (trx) =>
       trx
-        .selectFrom('areas')
+        .selectFrom('spaces')
         .innerJoin('space_members', (j) =>
           j
-            .onRef('space_members.space_id', '=', 'areas.id')
+            .onRef('space_members.space_id', '=', 'spaces.id')
             .on('space_members.user_id', '=', me.id),
         )
         .select([
-          'areas.id as id',
-          'areas.title as name',
+          'spaces.id as id',
+          'spaces.title as name',
           'space_members.role as role',
           isMine.as('isPersonal'),
         ])
-        .where('areas.parent_id', 'is', null)
-        .where('areas.deleted_at', 'is', null)
+        .where('spaces.deleted_at', 'is', null)
         .orderBy(isMine, 'desc')
-        .orderBy('areas.title')
-        .orderBy('areas.id')
+        .orderBy('spaces.title')
+        .orderBy('spaces.id')
         .execute(),
     );
     return SpacesResponse.parse({ spaces: rows });

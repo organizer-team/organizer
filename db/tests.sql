@@ -134,14 +134,17 @@ begin
   perform test.fails('insert into users (keycloak_sub, email, display_name) values (''sub-a'', ''e@x.io'', ''Eve'')',
                      'keycloak_sub is unique', '23505', 'users_keycloak_sub_key');
 
-  perform test.check((select count(*) from areas where is_personal) = 4, 'each user gets a personal space');
+  perform test.check((select count(*) from spaces where is_personal) = 4, 'each user gets a personal space');
   perform test.check((select count(*) from space_members where role = 'owner') = 4, 'creator is owner of the personal space');
   perform test.check((select bool_and(a.is_personal and m.user_id = a.created_by and m.role = 'owner')
-                        from space_members m join areas a on a.id = m.space_id) and (select count(*) from space_members) = 4,
+                        from space_members m join spaces a on a.id = m.space_id) and (select count(*) from space_members) = 4,
                      'the sign-up trigger creates is_personal spaces whose only member is the creator as owner');
   perform test.check(not (select email_verified from users where id = b), 'email_verified defaults to false');
-  perform test.check((select count(*) from revisions where entity_type = 'area' and op = 'create') = 4,
+  perform test.check((select count(*) from revisions where entity_type = 'space' and op = 'create') = 4,
                      'creating a space writes revision 1');
+  perform test.check((select bool_and(r.space_id = r.entity_id and (r.snapshot ->> 'space_id')::uuid = r.entity_id)
+                        from revisions r where r.entity_type = 'space') and (select bool_and(space_id = id) from spaces),
+                     'spaces.space_id = id; a space revision carries it as space_id and in the snapshot');
   -- email is not unique: two Keycloak accounts may share one (removed again so later counts hold)
   insert into users (keycloak_sub, email, display_name) values ('sub-e', 'a@x.io', 'Alice 2');
   perform test.check((select count(*) from users where email = 'a@x.io') = 2,
@@ -156,19 +159,24 @@ select test.as_user('a');
 do $$
 declare sp uuid; d uuid; t uuid; e uuid;
 begin
-  select id into sp from areas where is_personal;      -- RLS: only Alice's own space is visible
-  perform test.check((select count(*) from areas) = 1, 'Alice sees only her own space');
+  select id into sp from spaces where is_personal;      -- RLS: only Alice's own space is visible
+  perform test.check((select count(*) from spaces) = 1, 'Alice sees only her own space');
   perform set_config('t.space_a', sp::text, false);
 
-  insert into documents (space_id, area_id, title) values (sp, sp, 'Notes') returning id into d;
-  insert into tasks (space_id, area_id, title) values (sp, sp, 'Write schema') returning id into t;
-  insert into events (space_id, area_id, title, start_at, end_at)
-    values (sp, sp, 'Review', now(), now() + interval '1 hour') returning id into e;
+  insert into documents (space_id, title) values (sp, 'Notes') returning id into d;
+  insert into tasks (space_id, title) values (sp, 'Write schema') returning id into t;
+  insert into events (space_id, title, start_at, end_at)
+    values (sp, 'Review', now(), now() + interval '1 hour') returning id into e;
   perform set_config('t.doc', d::text, false);
   perform set_config('t.task', t::text, false);
   perform set_config('t.event', e::text, false);
 
   perform test.check((select version from tasks where id = t) = 1, 'new task has version 1');
+  perform test.check((select bool_and(home = 'inbox' and folder_id is null and home_changed_at = now())
+                        from (select home, folder_id, home_changed_at from documents where id = d
+                              union all select home, folder_id, home_changed_at from tasks where id = t
+                              union all select home, folder_id, home_changed_at from events where id = e) x),
+                     'a new item is in the Inbox (home inbox, no folder), home_changed_at set on insert');
   perform test.check((select created_by from tasks where id = t) = test.id('a'), 'created_by is taken from app.user_id');
   perform test.check((select count(*) from revisions where entity_id in (d, t, e) and op = 'create') = 3,
                      'create writes one revision for each of document, task, event');
@@ -305,7 +313,7 @@ begin
   perform test.check(n = 7 and (select count(*) from revisions where entity_id = t) = 7,
                      'restoring a version equal to the current state creates no version');
   perform test.fails(format('select restore_revision(''task'', %L, 99)', t), 'restoring an unknown version fails', 'P0002');
-  perform test.fails(format('select restore_revision(''area'', %L, 1)', test.id('space_a')),
+  perform test.fails(format('select restore_revision(''space'', %L, 1)', test.id('space_a')),
                      'a space cannot be restored through restore_revision', 'P0002');
 end $$;
 
@@ -321,7 +329,7 @@ begin
                      and (select content from documents where id = d) = '[{"type":"paragraph","text":"hello world"}]'::jsonb,
                      'document restore leaves content, plain_text and ydoc untouched');
   perform test.check((select labels = '{x}' and is_pinned from documents where id = d),
-                     'document restore touches only title, area and position');
+                     'document restore touches only title, home, folder and position');
   perform test.check((select changed_fields from revisions where entity_id = d and version = n) = array['title'],
                      'document restore is not a checkpoint: changed_fields has no content');
 end $$;
@@ -335,8 +343,8 @@ begin
   perform test.check((select count(*) from tasks) = 0 and (select count(*) from documents) = 0
                      and (select count(*) from revisions where space_id = test.id('space_a')::uuid) = 0,
                      'Bob cannot read Alice''s data or history');
-  perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
-                            test.id('space_a'), test.id('space_a'), 'intruder'),
+  perform test.fails(format('insert into tasks (space_id, title) values (%L, %L)',
+                            test.id('space_a'), 'intruder'),
                      'Bob cannot insert into Alice''s space', '42501', 'row-level security policy');
   perform test.fails('select keycloak_sub from users', 'app role cannot read keycloak_sub', '42501', 'permission denied');
   perform test.check((select count(*) from users) = 1, 'Bob sees only himself in users');
@@ -349,9 +357,9 @@ select test.as_user('a');
 do $$
 declare sp uuid := test.id('space_a');
 begin
-  perform test.fails('insert into areas (title, is_personal, created_by) values (''Fake'', true, app_user_id())',
+  perform test.fails('insert into spaces (title, is_personal, created_by) values (''Fake'', true, app_user_id())',
                      'a client cannot create a personal space', '42501', 'row-level security policy');
-  perform test.fails(format('update areas set is_personal = false where id = %L', sp),
+  perform test.fails(format('update spaces set is_personal = false where id = %L', sp),
                      'is_personal cannot be changed', '23514', 'is_personal is immutable');
   perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''viewer'')', sp, test.id('b')),
                      'the owner cannot add a member to a personal space', '23514', 'personal space cannot have other members');
@@ -363,16 +371,18 @@ begin
                      'a direct invite insert on a personal space is rejected', '23514', 'personal space cannot have invites');
   perform test.fails_c(format('delete from space_members where space_id = %L and user_id = %L', sp, test.id('a')),
                      'personal-space member errors carry constraint personal_space', '23514', 'personal_space');
-  perform test.fails_c(format('delete from areas where id = %L', sp),
-                     'personal-space delete error carries constraint personal_space', '23514', 'personal_space');
+  perform test.fails(format('delete from spaces where id = %L', sp),
+                     'the app role cannot hard-delete a space (no DELETE grant)', '42501', 'permission denied');
+  perform test.fails_c(format('update spaces set deleted_at = now() where id = %L', sp),
+                     'trashing a personal space carries constraint personal_space', '23514', 'personal_space');
   perform test.fails(format('delete from space_members where space_id = %L and user_id = %L', sp, test.id('a')),
                      'the creator cannot leave the personal space', '23514', 'personal space owner cannot be removed');
   perform test.fails(format('update space_members set role = ''editor'' where space_id = %L and user_id = %L', sp, test.id('a')),
                      'the creator''s role in the personal space cannot be changed', '23514', 'personal space membership cannot be changed');
   -- the old session switch app.allow_personal_delete grants nothing
   perform set_config('app.allow_personal_delete', 'on', true);
-  perform test.fails(format('delete from areas where id = %L', sp),
-                     'the app role cannot delete a personal space, even with app.allow_personal_delete on', '23514', 'personal space cannot be deleted');
+  perform test.fails(format('delete from spaces where id = %L', sp),
+                     'the app role cannot delete a personal space, even with app.allow_personal_delete on', '42501', 'permission denied');
   perform test.fails(format('delete from space_members where space_id = %L and user_id = %L', sp, test.id('a')),
                      'the creator row cannot be deleted, even with app.allow_personal_delete on', '23514', 'personal space owner cannot be removed');
   perform set_config('app.allow_personal_delete', '', true);
@@ -392,29 +402,48 @@ end $$;
 -- Every function that reads tables has search_path pg_catalog, public, pg_temp (pg_temp last), so a
 -- temp table of the caller named like a catalog or schema table is never used by it.
 
-select set_config('t.space_b', (select id::text from areas where is_personal and created_by = test.id('b')), false);
+select set_config('t.space_b', (select id::text from spaces where is_personal and created_by = test.id('b')), false);
 select test.check((select p.proowner from pg_catalog.pg_proc p where p.oid = 'public.delete_user_spaces()'::regprocedure)
-                  = (select c.relowner from pg_catalog.pg_class c where c.oid = 'public.areas'::regclass),
-                  'delete_user_spaces is owned by the owner of areas (area_protect_personal relies on it)');
+                  = (select c.relowner from pg_catalog.pg_class c where c.oid = 'public.spaces'::regclass),
+                  'delete_user_spaces is owned by the owner of spaces (space_protect_personal relies on it)');
+
+-- The personal-space delete guard, for a role that may delete spaces but is not the table owner:
+-- organizer_auth gets a DELETE grant and policy for this block only.
+grant delete on spaces to organizer_auth;
+create policy test_auth_delete on spaces for all to organizer_auth using (true);
+grant usage on schema test to organizer_auth;
+grant execute on all functions in schema test to organizer_auth;
+set role organizer_auth;
+do $$
+declare sp uuid := test.id('space_a');
+begin
+  perform test.fails_c(format('delete from spaces where id = %L', sp),
+                       'a non-owner role cannot delete a personal space (constraint personal_space)', '23514', 'personal_space');
+  create temp table pg_class (oid oid, relowner oid);
+  insert into pg_temp.pg_class values ('public.spaces'::regclass, (select oid from pg_catalog.pg_roles where rolname = current_user));
+  perform test.fails(format('delete from public.spaces where id = %L', sp),
+                     'a temp pg_class with a forged owner does not allow deleting a personal space', '23514', 'personal space cannot be deleted');
+  drop table pg_temp.pg_class;
+end $$;
+reset role;
+drop policy test_auth_delete on spaces;
+revoke delete on spaces from organizer_auth;
+
 select test.as_user('a');
 
 do $$
 declare sp uuid := test.id('space_a');
 begin
-  create temp table pg_class (oid oid, relowner oid);
-  insert into pg_temp.pg_class values ('public.areas'::regclass, (select oid from pg_catalog.pg_roles where rolname = current_user));
   create temp table space_members (space_id uuid, user_id uuid, role space_role);
   insert into pg_temp.space_members values (test.id('space_b'), test.id('a'), 'owner');
-  create temp table areas (id uuid, is_personal boolean, created_by uuid);
-  insert into pg_temp.areas values (sp, false, test.id('a'));
+  create temp table spaces (id uuid, is_personal boolean, created_by uuid);
+  insert into pg_temp.spaces values (sp, false, test.id('a'));
 
-  perform test.fails(format('delete from public.areas where id = %L', sp),
-                     'a temp pg_class with a forged owner does not allow deleting a personal space', '23514', 'personal space cannot be deleted');
-  perform test.check((select count(*) from public.areas where id = test.id('space_b')) = 0,
+  perform test.check((select count(*) from public.spaces where id = test.id('space_b')) = 0,
                      'a temp space_members with a forged membership does not reveal a foreign space');
   perform test.fails(format('insert into public.space_members (space_id, user_id, role) values (%L, %L, ''viewer'')', sp, test.id('b')),
-                     'a temp areas row marking the space as not personal does not allow adding a member', '23514', 'personal space cannot have other members');
-  drop table pg_temp.pg_class, pg_temp.space_members, pg_temp.areas;
+                     'a temp spaces row marking the space as not personal does not allow adding a member', '23514', 'personal space cannot have other members');
+  drop table pg_temp.space_members, pg_temp.spaces;
 end $$;
 
 -- ---------------------------------------------------------------- invites and roles
@@ -425,12 +454,14 @@ do $$
 declare team uuid; t uuid; r record;
 begin
   -- Alice creates a second, shared space through a plain INSERT ... RETURNING
-  insert into areas (title) values ('Team') returning id into team;
+  insert into spaces (title) values ('Team') returning id into team;
   perform set_config('t.space_team', team::text, false);
-  perform test.check((select space_id from areas where id = team) = team
+  perform test.check((select space_id from spaces where id = team) = team
                      and (select role from space_members where space_id = team and user_id = test.id('a')) = 'owner',
-                     'a new top-level area becomes a space with its creator as owner');
-  insert into tasks (space_id, area_id, title) values (team, team, 'Team task') returning id into t;
+                     'a new space gets space_id = id and its creator as owner');
+  perform test.fails(format('update spaces set space_id = %L where id = %L', test.id('space_a'), team),
+                     'spaces.space_id is generated and cannot be written', '428C9');
+  insert into tasks (space_id, title) values (team, 'Team task') returning id into t;
   perform set_config('t.task_team', t::text, false);
 
   select * into r from create_invite(team, 'viewer', 'b@x.io', test.h('tok_b'));
@@ -470,8 +501,8 @@ begin
   perform test.check((select role from space_members where user_id = test.id('b') and space_id = test.id('space_team')) = 'viewer',
                      'a verified Bob joined as viewer');
   perform test.check((select count(*) from tasks) = 1, 'viewer can read tasks');
-  perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
-                            test.id('space_team'), test.id('space_team'), 'viewer write'),
+  perform test.fails(format('insert into tasks (space_id, title) values (%L, %L)',
+                            test.id('space_team'), 'viewer write'),
                      'viewer cannot insert', '42501', 'row-level security policy');
 end $$;
 
@@ -492,10 +523,11 @@ do $$
 declare t2 uuid;
 begin
   perform accept_invite(test.h('tok_c'));
-  insert into tasks (space_id, area_id, title) values (test.id('space_team'), test.id('space_team'), 'by Carol') returning id into t2;
+  insert into tasks (space_id, title) values (test.id('space_team'), 'by Carol') returning id into t2;
   perform test.check((select created_by from tasks where id = t2) = test.id('c'), 'editor can create; author recorded');
   perform set_config('t.task_c', t2::text, false);
-  perform test.zero_rows(format('delete from tasks where id = %L', t2), 'editor cannot hard-delete');
+  perform test.fails(format('delete from tasks where id = %L', t2), 'editor cannot hard-delete (no DELETE grant)',
+                     '42501', 'permission denied');
   perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''viewer'')',
                             test.id('space_team'), test.id('d')), 'editor cannot manage members', '42501', 'row-level security policy');
 end $$;
@@ -508,40 +540,39 @@ do $$
 declare other_space uuid := test.id('space_team'); x uuid;
 begin
 
-  perform test.fails(format('insert into tasks (space_id, area_id, title) values (%L, %L, %L)',
-                            test.id('space_a'), other_space, 'wrong area'),
-                     'task cannot point to an area of another space', '23503', 'tasks_space_id_area_id_fkey');
+  insert into folders (space_id, title) values (other_space, 'Team folder') returning id into x;
+  perform test.fails(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''wrong folder'')',
+                            test.id('space_a'), x),
+                     'task cannot point to a folder of another space', '23503', 'tasks_space_id_folder_id_fkey');
+  perform test.fails(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''inbox'', %L, ''inbox in folder'')',
+                            other_space, x),
+                     'an Inbox item cannot have a folder', '23514', 'tasks_home_check');
   perform test.fails(format('update tasks set space_id = %L where id = %L', other_space, test.id('task')),
                      'space_id is immutable', '23514', 'space_id is immutable');
-  perform test.fails(format('insert into tasks (space_id, area_id, title, assignee_id) values (%L, %L, %L, %L)',
-                            test.id('space_a'), test.id('space_a'), 'bad assignee', test.id('d')),
+  perform test.fails(format('insert into tasks (space_id, title, assignee_id) values (%L, %L, %L)',
+                            test.id('space_a'), 'bad assignee', test.id('d')),
                      'assignee must be a member of the space', '23503', 'tasks_space_id_assignee_id_fkey');
 
-  insert into areas (parent_id, title) values (other_space, 'Backend') returning id into x;
-  perform test.check((select space_id from areas where id = x) = other_space, 'nested area inherits space_id from the parent');
+  insert into areas (space_id, title) values (other_space, 'Backend') returning id into x;
   perform set_config('t.area_backend', x::text, false);
-  perform test.fails(format('update areas set parent_id = %L where id = %L', x, other_space),
-                     'a space cannot become nested', '23514', 'a space cannot become a nested area');
-  perform test.fails(format('update areas set deleted_at = now() where id = %L', test.id('space_a')),
-                     'personal space cannot be trashed', '23514', 'personal space cannot be archived or deleted');
-end $$;
-
-do $$
-declare t1 uuid; t2 uuid; t3 uuid; sp uuid := test.id('space_team');
-begin
-  insert into tasks (space_id, area_id, title) values (sp, sp, 'parent') returning id into t1;
-  insert into tasks (space_id, area_id, title, parent_task_id) values (sp, sp, 'child', t1) returning id into t2;
-  insert into tasks (space_id, area_id, title, parent_task_id) values (sp, sp, 'grandchild', t2) returning id into t3;
-  perform test.fails(format('update tasks set parent_task_id = %L where id = %L', t3, t1), 'task tree cannot contain a cycle', '23514', 'cycle in tasks tree');
-  perform test.check((select count(*) from tasks where parent_task_id is not null) = 2, 'subtasks are ordinary tasks');
+  perform test.fails(format('update spaces set deleted_at = now() where id = %L', test.id('space_a')),
+                     'personal space cannot be trashed', '23514', 'personal space cannot be trashed or deleted');
 end $$;
 
 do $$
 begin
-  perform test.fails(format('insert into events (space_id, area_id, title, start_at, end_at) values (%L, %L, ''bad'', now(), now() - interval ''1 hour'')',
-                            test.id('space_a'), test.id('space_a')), 'event end cannot be before start', '23514', 'events_check');
-  perform test.fails(format('insert into tasks (space_id, area_id, title, status) values (%L, %L, ''x'', ''done'')',
-                            test.id('space_a'), test.id('space_a')), 'done task requires completed_at', '23514', 'tasks_check');
+  perform test.check(not exists (select 1 from information_schema.columns
+                                  where table_schema = 'public' and table_name in ('documents', 'tasks', 'events')
+                                    and column_name in ('area_id', 'parent_document_id', 'parent_task_id', 'links')),
+                     'items have no area_id, parent_document_id, parent_task_id or links (one home each)');
+end $$;
+
+do $$
+begin
+  perform test.fails(format('insert into events (space_id, title, start_at, end_at) values (%L, ''bad'', now(), now() - interval ''1 hour'')',
+                            test.id('space_a')), 'event end cannot be before start', '23514', 'events_check');
+  perform test.fails(format('insert into tasks (space_id, title, status) values (%L, ''x'', ''done'')',
+                            test.id('space_a')), 'done task requires completed_at', '23514', 'tasks_check');
 end $$;
 
 -- memberships and invites cannot be moved into a personal space
@@ -559,8 +590,8 @@ do $$
 declare t uuid;
 begin
   insert into space_members (space_id, user_id, role) values (test.id('space_team'), test.id('d'), 'editor');
-  insert into tasks (space_id, area_id, title, assignee_id)
-    values (test.id('space_team'), test.id('space_team'), 'assigned', test.id('d')) returning id into t;
+  insert into tasks (space_id, title, assignee_id)
+    values (test.id('space_team'), 'assigned', test.id('d')) returning id into t;
   delete from space_members where space_id = test.id('space_team') and user_id = test.id('d');
   perform test.check((select assignee_id from tasks where id = t) is null, 'assignee is cleared when the member is removed');
 end $$;
@@ -673,9 +704,10 @@ begin
     perform test.fails(format('select list_invites(%L)', test.id('space_team')), who || ': list_invites is forbidden', '42501', 'only owner');
     perform test.fails(format('select revoke_invite(%L, gen_random_uuid())', test.id('space_team')),
                        who || ': revoke_invite is forbidden', '42501', 'only owner');
-    perform test.zero_rows(format('update areas set title = ''Renamed'' where id = %L', test.id('space_team')),
+    perform test.zero_rows(format('update spaces set title = ''Renamed'' where id = %L', test.id('space_team')),
                            who || ': cannot rename the space');
-    perform test.zero_rows(format('delete from areas where id = %L', test.id('space_team')), who || ': cannot delete the space');
+    perform test.fails(format('delete from spaces where id = %L', test.id('space_team')), who || ': cannot delete the space',
+                       '42501', 'permission denied');
   end loop;
 end $$;
 
@@ -685,14 +717,14 @@ declare n int;
 begin
   update areas set title = 'Backend 2' where id = test.id('area_backend');
   get diagnostics n = row_count;
-  perform test.check(n = 1, 'an editor can still update a nested area');
+  perform test.check(n = 1, 'an editor can update an area');
 end $$;
 
 select test.as_user('a');
 do $$
 declare n int;
 begin
-  update areas set title = 'Team' where id = test.id('space_team');
+  update spaces set title = 'Team' where id = test.id('space_team');
   get diagnostics n = row_count;
   perform test.check(n = 1, 'the owner can rename the space');
 end $$;
@@ -747,25 +779,42 @@ grant execute on all functions in schema test to organizer_app;
 select test.as_user('a');
 
 do $$
-declare sp uuid := test.id('space_team'); ar uuid; d uuid; t uuid; e uuid; lv uuid; inv uuid; inv2 uuid;
+declare sp uuid := test.id('space_team'); pr uuid; ar uuid; f uuid; d uuid; t uuid; e uuid; lv uuid; inv uuid; inv2 uuid;
+        tbl text; x uuid;
 begin
   delete from test.notices;
 
-  -- area
-  insert into areas (parent_id, title) values (sp, 'Notify') returning id into ar;
+  -- project, area, folder
+  insert into projects (space_id, title) values (sp, 'Notify') returning id into pr;
   perform test.check((select array_agg(k order by k) from test.notices, jsonb_object_keys(payload) k)
                        = array['id', 'spaceId', 'type', 'version'],
                      'a notice payload has exactly the keys type, id, spaceId, version');
+  perform test.one_notice(test.n('project.created', pr, sp, 1), 'project insert notifies project.created');
+  insert into areas (space_id, title) values (sp, 'Notify') returning id into ar;
   perform test.one_notice(test.n('area.created', ar, sp, 1), 'area insert notifies area.created');
-  update areas set title = 'Notify 2' where id = ar;
-  perform test.one_notice(test.n('area.updated', ar, sp, 2), 'area update notifies area.updated');
-  update areas set deleted_at = now() where id = ar;
-  perform test.one_notice(test.n('area.deleted', ar, sp, 3), 'trashing an area notifies area.deleted');
-  update areas set deleted_at = null where id = ar;
-  perform test.one_notice(test.n('area.restored', ar, sp, 4), 'restoring an area notifies area.restored');
+  insert into folders (space_id, title) values (sp, 'Notify') returning id into f;
+  perform test.one_notice(test.n('folder.created', f, sp, 1), 'folder insert notifies folder.created');
+  foreach tbl in array array['projects', 'areas', 'folders'] loop
+    x := case tbl when 'projects' then pr when 'areas' then ar else f end;
+    execute format('update %I set title = ''Notify 2'' where id = %L', tbl, x);
+    perform test.one_notice(test.n(rtrim(tbl, 's') || '.updated', x, sp, 2), tbl || ': update notifies <kind>.updated');
+    execute format('update %I set deleted_at = now() where id = %L', tbl, x);
+    perform test.one_notice(test.n(rtrim(tbl, 's') || '.deleted', x, sp, 3), tbl || ': trashing notifies <kind>.deleted');
+    execute format('update %I set deleted_at = null where id = %L', tbl, x);
+    perform test.one_notice(test.n(rtrim(tbl, 's') || '.restored', x, sp, 4), tbl || ': restoring notifies <kind>.restored');
+  end loop;
+  perform set_config('t.notify_project', pr::text, false);
+  perform set_config('t.notify_area', ar::text, false);
+  perform set_config('t.notify_folder', f::text, false);
+
+  -- links are not entities: no notification, no revision
+  insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar);
+  perform test.no_notice('a project_areas insert does not notify');
+  perform test.check((select version from projects where id = pr) = 4 and (select version from areas where id = ar) = 4,
+                     'linking does not create a version of either end');
 
   -- document
-  insert into documents (space_id, area_id, title) values (sp, ar, 'Doc') returning id into d;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Doc') returning id into d;
   perform test.one_notice(test.n('document.created', d, sp, 1), 'document insert notifies document.created');
   update documents set title = 'Doc 2' where id = d;
   perform test.one_notice(test.n('document.updated', d, sp, 2), 'document metadata update notifies document.updated');
@@ -781,7 +830,7 @@ begin
                           'document checkpoint notifies document.updated with the new version');
 
   -- task
-  insert into tasks (space_id, area_id, title) values (sp, ar, 'Task') returning id into t;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Task') returning id into t;
   perform test.one_notice(test.n('task.created', t, sp, 1), 'task insert notifies task.created');
   update tasks set priority = 3 where id = t;
   perform test.one_notice(test.n('task.updated', t, sp, 2), 'task update notifies task.updated');
@@ -793,35 +842,34 @@ begin
   perform test.one_notice(test.n('task.restored', t, sp, 4), 'restoring a task notifies task.restored');
 
   -- event
-  insert into events (space_id, area_id, title, start_at, end_at)
-    values (sp, ar, 'Event', now(), now() + interval '1 hour') returning id into e;
+  insert into events (space_id, home, folder_id, title, start_at, end_at)
+    values (sp, 'resources', f, 'Event', now(), now() + interval '1 hour') returning id into e;
   perform test.one_notice(test.n('event.created', e, sp, 1), 'event insert notifies event.created');
   update events set location = 'Room 1' where id = e;
   perform test.one_notice(test.n('event.updated', e, sp, 2), 'event update notifies event.updated');
 
-  -- hard deletes (purge; Alice owns the space) notify <kind>.deleted with the last version
+  -- hard deletes (only the table owner, e.g. purge_trash) notify <kind>.deleted with the last version
+  perform test.as_admin();
   delete from events where id = e;
   perform test.one_notice(test.n('event.deleted', e, sp, 2), 'event hard delete notifies event.deleted');
   delete from tasks where id = t;
   perform test.one_notice(test.n('task.deleted', t, sp, 4), 'task hard delete notifies task.deleted');
   delete from documents where id = d;
   perform test.one_notice(test.n('document.deleted', d, sp, 3), 'document hard delete notifies document.deleted');
+  delete from projects where id = pr;
+  perform test.one_notice(test.n('project.deleted', pr, sp, 4), 'project hard delete notifies project.deleted (the link goes silently)');
+  perform test.check(not exists (select 1 from project_areas where project_id = pr), 'deleting a project deletes its links');
   delete from areas where id = ar;
-  perform test.one_notice(test.n('area.deleted', ar, sp, 4), 'area hard delete (purge) notifies area.deleted');
+  perform test.one_notice(test.n('area.deleted', ar, sp, 4), 'area hard delete notifies area.deleted');
+  delete from folders where id = f;
+  perform test.one_notice(test.n('folder.deleted', f, sp, 4), 'folder hard delete notifies folder.deleted');
+  perform test.as_user('a');
 
-  -- hard-deleting an area that still holds a task notifies both rows
-  insert into areas (parent_id, title) values (sp, 'Notify 3') returning id into ar;
-  insert into tasks (space_id, area_id, title) values (sp, ar, 'Task 2') returning id into t;
-  delete from test.notices;
-  delete from areas where id = ar;
-  perform test.notices_are(array[test.n('task.deleted', t, sp, 1), test.n('area.deleted', ar, sp, 1)],
-                           'deleting an area with a task notifies the task and the area');
-
-  -- spaces (top-level areas) and their owner membership
-  insert into areas (title) values ('Live') returning id into lv;
+  -- spaces and their owner membership
+  insert into spaces (title) values ('Live') returning id into lv;
   perform test.notices_are(array[test.n('space.created', lv, lv, 1), test.n('member.created', test.id('a'), lv, null)],
                            'creating a space notifies space.created and member.created for the owner');
-  update areas set title = 'Live 2' where id = lv;
+  update spaces set title = 'Live 2' where id = lv;
   perform test.one_notice(test.n('space.updated', lv, lv, 2), 'renaming a space notifies space.updated');
 
   -- members (owner adds, changes the role, removes)
@@ -857,11 +905,15 @@ select test.as_user('a');
 do $$
 declare lv uuid := test.id('space_live');
 begin
-  update areas set deleted_at = now() where id = lv;
+  update spaces set deleted_at = now() where id = lv;
   perform test.one_notice(test.n('space.deleted', lv, lv, 3), 'trashing a space notifies space.deleted');
-  update areas set deleted_at = null where id = lv;
+  update spaces set deleted_at = null where id = lv;
   perform test.one_notice(test.n('space.restored', lv, lv, 4), 'restoring a space notifies space.restored');
-  delete from areas where id = lv;
+  perform test.check((select bool_and(space_id = lv) from revisions where entity_type = 'space' and entity_id = lv)
+                     and (select count(*) from revisions where entity_type = 'space' and entity_id = lv) = 4,
+                     'every revision of a space carries spaces.space_id');
+  perform test.as_admin();
+  delete from spaces where id = lv;
   perform test.check(exists (select 1 from test.notices where payload = test.n('space.deleted', lv, lv, 4))
                      and exists (select 1 from test.notices where payload = test.n('member.deleted', test.id('c'), lv, null)),
                      'hard-deleting a space notifies space.deleted (and its cascaded members)');
@@ -882,132 +934,382 @@ select test.as_user('a');
 -- L4: under the API (app.user_id set) created_by is always the current user, whatever the insert supplies
 do $$
 declare sp uuid := test.id('space_team'); b uuid := test.id('b'); a uuid := test.id('a');
-        ar uuid; d uuid; t uuid; e uuid; s2 uuid;
+        pr uuid; ar uuid; f uuid; d uuid; t uuid; e uuid; s2 uuid;
 begin
-  insert into areas (parent_id, title, created_by) values (sp, 'L4', b) returning id into ar;
-  insert into documents (space_id, area_id, title, created_by) values (sp, ar, 'L4', b) returning id into d;
-  insert into tasks (space_id, area_id, title, created_by) values (sp, ar, 'L4', b) returning id into t;
-  insert into events (space_id, area_id, title, start_at, end_at, created_by)
-    values (sp, ar, 'L4', now(), now() + interval '1 hour', b) returning id into e;
-  insert into areas (title, created_by) values ('L4 space', b) returning id into s2;
-  perform test.check((select (created_by, updated_by) = (a, a) from areas where id = ar)
+  insert into projects (space_id, title, created_by) values (sp, 'L4', b) returning id into pr;
+  insert into areas (space_id, title, created_by) values (sp, 'L4', b) returning id into ar;
+  insert into folders (space_id, title, created_by) values (sp, 'L4', b) returning id into f;
+  insert into documents (space_id, title, created_by) values (sp, 'L4', b) returning id into d;
+  insert into tasks (space_id, title, created_by) values (sp, 'L4', b) returning id into t;
+  insert into events (space_id, title, start_at, end_at, created_by)
+    values (sp, 'L4', now(), now() + interval '1 hour', b) returning id into e;
+  insert into spaces (title, created_by) values ('L4 space', b) returning id into s2;
+  perform test.check((select (created_by, updated_by) = (a, a) from projects where id = pr)
+                     and (select (created_by, updated_by) = (a, a) from areas where id = ar)
+                     and (select (created_by, updated_by) = (a, a) from folders where id = f)
                      and (select (created_by, updated_by) = (a, a) from documents where id = d)
                      and (select (created_by, updated_by) = (a, a) from tasks where id = t)
                      and (select (created_by, updated_by) = (a, a) from events where id = e),
                      'L4: an insert supplying another created_by records the current user as creator and updater');
-  perform test.check((select created_by from areas where id = s2) = a
+  perform test.check((select created_by from spaces where id = s2) = a
                      and exists (select 1 from space_members where space_id = s2 and user_id = a and role = 'owner')
                      and not exists (select 1 from space_members where space_id = s2 and user_id = b),
                      'L4: a new space supplying another created_by is owned by the current user');
-  delete from areas where id in (ar, s2);
+  perform test.fails(format('insert into project_areas (space_id, project_id, area_id, created_by) values (%L, %L, %L, %L)',
+                            sp, pr, ar, b),
+                     'a link''s created_by cannot be supplied (column-level INSERT grant)', '42501', 'permission denied');
+  insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar);
+  perform test.check((select created_by from project_areas where project_id = pr) = a,
+                     'a link''s created_by is the current user');
+  perform test.as_admin();
+  delete from events where id = e;
+  delete from tasks where id = t;
+  delete from documents where id = d;
+  delete from folders where id = f;
+  delete from projects where id = pr;
+  delete from areas where id = ar;
+  delete from spaces where id = s2;
+  perform test.as_user('a');
 end $$;
 
--- ---------------------------------------------------------------- trash, visibility, moves (E1, E3)
+-- ---------------------------------------------------------------- projects, areas, folders: basics
+
+do $$
+declare sp uuid := test.id('space_team'); pr uuid;
+begin
+  insert into projects (space_id, title, description, deadline) values (sp, 'Launch', 'Plain text', '2027-01-31')
+    returning id into pr;
+  perform test.check((select status = 'active' and completed_at is null and version = 1 from projects where id = pr),
+                     'a new project is active, version 1');
+  update projects set status = 'completed', completed_at = now() where id = pr;
+  perform test.check((select version from projects where id = pr) = 2
+                     and (select changed_fields from revisions where entity_id = pr and version = 2) = array['completed_at', 'status'],
+                     'completing a project creates a version');
+  perform test.fails_c(format('update projects set status = ''active'' where id = %L', pr),
+                       'a project is completed exactly when completed_at is set', '23514', 'projects_check');
+  perform test.fails_c(format('insert into projects (space_id, title) values (%L, '' padded'')', sp),
+                       'titles are trimmed in the database', '23514', 'projects_title_check');
+  perform test.fails_c(format('insert into areas (space_id, title) values (%L, ''   '')', sp),
+                       'a whitespace-only title is rejected', '23514', 'areas_title_check');
+  perform test.fails_c(format('insert into folders (space_id, title) values (%L, %L)', sp, repeat('x', 201)),
+                       'a title has at most 200 code points', '23514', 'folders_title_check');
+  perform test.fails_c(format('insert into tasks (space_id, title) values (%L, '''')', sp),
+                       'a task needs a title', '23514', 'tasks_title_check');
+  perform test.fails_c(format('insert into documents (space_id, title) values (%L, ''x '')', sp),
+                       'a document title is trimmed too', '23514', 'documents_title_check');
+  perform test.fails_c(format('insert into spaces (title) values (''Team '')'),
+                       'a space title is trimmed', '23514', 'spaces_title_check');
+  perform test.fails_c(format('insert into areas (space_id, title, description) values (%L, ''A'', %L)', sp, repeat('x', 10001)),
+                       'a description has at most 10 000 code points', '23514', 'areas_description_check');
+  insert into documents (space_id, title) values (sp, '');
+  perform test.check(exists (select 1 from documents where space_id = sp and title = ''), 'a document title may be empty');
+  perform test.check(not exists (select 1 from information_schema.columns
+                                  where table_schema = 'public' and table_name = 'areas' and column_name = 'parent_id'),
+                     'areas are flat (no parent_id)');
+  perform set_config('t.project_launch', pr::text, false);
+end $$;
+
+-- folder depth (at most 20 levels) and cycles
+do $$
+declare sp uuid := test.id('space_team'); f uuid; prev uuid; top uuid; i int; mid uuid; side uuid;
+begin
+  for i in 1..20 loop
+    insert into folders (space_id, parent_id, title) values (sp, prev, 'Level ' || i) returning id into f;
+    if i = 1 then top := f; end if;
+    if i = 18 then mid := f; end if;
+    prev := f;
+  end loop;
+  perform test.check((with recursive up as (select id, parent_id, 1 as n from folders where id = prev
+                                             union all
+                                             select f.id, f.parent_id, up.n + 1 from folders f join up on f.id = up.parent_id)
+                      select max(n) from up) = 20,
+                     'folders nest 20 levels (the 20th folder is 20 levels from the root)');
+  perform test.fails_c(format('insert into folders (space_id, parent_id, title) values (%L, %L, ''Level 21'')', sp, prev),
+                       'a 21st folder level is rejected', '23514', 'folder_too_deep');
+  -- a folder with one subfolder moved under level 18 would reach level 20: allowed; under 19 (prev's parent): 21
+  insert into folders (space_id, title) values (sp, 'Side') returning id into side;
+  insert into folders (space_id, parent_id, title) values (sp, side, 'Side child');
+  update folders set parent_id = mid where id = side;
+  perform test.check((select parent_id from folders where id = side) = mid, 'a moved subtree that stays within 20 levels is allowed');
+  perform test.fails_c(format('update folders set parent_id = (select parent_id from folders where id = %L) where id = %L', prev, side),
+                       'moving a subtree below level 20 is rejected', '23514', 'folder_too_deep');
+  perform test.fails_c(format('update folders set parent_id = %L where id = %L', prev, top),
+                       'a folder cannot be moved under its own descendant', '23514', 'cycle');
+  perform test.fails_c(format('update folders set parent_id = %L where id = %L', top, top),
+                       'a folder cannot be its own parent', '23514', 'cycle');
+  perform test.as_admin();
+  delete from folders where id in (top, side);   -- cascades to the subfolders
+  perform test.as_user('a');
+  perform test.check(not exists (select 1 from folders where title like 'Level %' or title like 'Side%'),
+                     'deleting a folder deletes its subfolders');
+end $$;
+
+-- ---------------------------------------------------------------- links: project_areas, item_links
 -- Team: Alice owner, Bob viewer, Carol editor.
 
 do $$
-declare sp uuid := test.id('space_team'); p uuid; q uuid; d uuid; t uuid; tp uuid; e uuid;
+declare sp uuid := test.id('space_team'); pr uuid; ar uuid; f uuid; t uuid; other_t uuid; other_ar uuid; l uuid;
 begin
-  insert into areas (parent_id, title) values (sp, 'Projects') returning id into p;
-  insert into areas (parent_id, title) values (p, 'Project X') returning id into q;
-  insert into documents (space_id, area_id, title) values (sp, q, 'Spec') returning id into d;
-  insert into tasks (space_id, area_id, title) values (sp, q, 'Build X') returning id into t;
-  insert into tasks (space_id, area_id, title) values (sp, p, 'Plan') returning id into tp;
-  insert into events (space_id, area_id, title, start_at, end_at)
-    values (sp, q, 'Kickoff', now(), now() + interval '1 hour') returning id into e;
-  perform set_config('t.area_p', p::text, false);
-  perform set_config('t.area_q', q::text, false);
+  insert into projects (space_id, title) values (sp, 'Linked') returning id into pr;
+  insert into areas (space_id, title) values (sp, 'Linked') returning id into ar;
+  insert into folders (space_id, title) values (sp, 'Linked') returning id into f;
+  insert into tasks (space_id, home, title) values (sp, 'resources', 'Linked') returning id into t;
+  select id into other_t from tasks where id = test.id('task');                 -- Alice's personal space
+  insert into areas (space_id, title) values (test.id('space_a'), 'Personal area') returning id into other_ar;
+
+  insert into project_areas (space_id, project_id, area_id, project_position, area_position)
+    values (sp, pr, ar, 'a0', 'a1') returning id into l;
+  perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr, ar),
+                       'a project and an area are linked at most once', '23505', 'project_areas_project_id_area_id_key');
+  perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr, other_ar),
+                       'a project cannot be linked to an area of another space', '23503', 'project_areas_space_id_area_id_fkey');
+  perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id, area_position) values (%L, %L, %L, ''a10'')',
+                              sp, pr, ar),
+                       'a link position is a fractional-index key', '23514', 'project_areas_area_position_check');
+  update project_areas set area_position = 'a2' where id = l;
+  perform test.check((select (project_position, area_position) = ('a0', 'a2') from project_areas where id = l),
+                     'a project_areas side position changes alone');
+  perform test.fails(format('update project_areas set area_id = %L where id = %L', ar, l),
+                     'only the positions of a link can be updated', '42501', 'permission denied');
+
+  insert into item_links (space_id, project_id, task_id) values (sp, pr, t);
+  insert into item_links (space_id, area_id, task_id) values (sp, ar, t);
+  insert into item_links (space_id, folder_id, task_id, position) values (sp, f, t, 'a5');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, t),
+                       'an item is linked to a container at most once', '23505', 'item_links_pair_idx');
+  perform test.fails_c(format('insert into item_links (space_id, task_id) values (%L, %L)', sp, t),
+                       'an item link needs an owner', '23514', 'item_links_one_owner');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, area_id, task_id) values (%L, %L, %L, %L)', sp, pr, ar, t),
+                       'an item link has exactly one owner', '23514', 'item_links_one_owner');
+  perform test.fails_c(format('insert into item_links (space_id, project_id) values (%L, %L)', sp, pr),
+                       'an item link needs a target', '23514', 'item_links_one_target');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id, document_id) values (%L, %L, %L, %L)',
+                              sp, pr, t, test.id('doc')),
+                       'an item link has exactly one target', '23514', 'item_links_one_target');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, other_t),
+                       'an item cannot be linked to a project of another space', '23503', 'item_links_space_id_task_id_fkey');
+  perform test.fails(format('update item_links set task_id = %L where task_id = %L and project_id = %L', other_t, t, pr),
+                     'only the position of an item link can be updated', '42501', 'permission denied');
+  perform test.fails(format('update projects set space_id = %L where id = %L', test.id('space_a'), pr),
+                     'a project cannot move to another space', '23514', 'space_id is immutable');
+  perform set_config('t.link_project', pr::text, false);
+  perform set_config('t.link_area', ar::text, false);
+  perform set_config('t.link_task', t::text, false);
+  perform set_config('t.link_pa', l::text, false);
+  perform set_config('t.link_folder', f::text, false);
+end $$;
+
+-- a non-member (Dave) sees nothing of the team's PARA tables and links and cannot write them
+select test.as_user('d');
+do $$
+declare sp uuid := test.id('space_team');
+begin
+  perform test.check((select count(*) from projects where space_id = sp) = 0
+                     and (select count(*) from areas where space_id = sp) = 0
+                     and (select count(*) from folders where space_id = sp) = 0
+                     and (select count(*) from project_areas where space_id = sp) = 0
+                     and (select count(*) from item_links where space_id = sp) = 0,
+                     'a non-member sees no projects, areas, folders or links of the space');
+  perform test.fails(format('insert into projects (space_id, title) values (%L, ''x'')', sp),
+                     'a non-member cannot insert projects', '42501', 'row-level security policy');
+  perform test.fails(format('insert into areas (space_id, title) values (%L, ''x'')', sp),
+                     'a non-member cannot insert areas', '42501', 'row-level security policy');
+  perform test.fails(format('insert into folders (space_id, title) values (%L, ''x'')', sp),
+                     'a non-member cannot insert folders', '42501', 'row-level security policy');
+  perform test.fails(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)',
+                            sp, test.id('link_project'), test.id('link_area')),
+                     'a non-member cannot insert project_areas', '42501', 'row-level security policy');
+  perform test.fails(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)',
+                            sp, test.id('link_folder'), test.id('task_team')),
+                     'a non-member cannot insert item_links', '42501', 'row-level security policy');
+end $$;
+
+select test.as_user('b');
+do $$
+declare sp uuid := test.id('space_team');
+begin
+  perform test.check((select count(*) from project_areas where id = test.id('link_pa')) = 1
+                     and (select count(*) from item_links where task_id = test.id('link_task')) = 3,
+                     'a viewer reads links');
+  perform test.fails(format('insert into item_links (space_id, area_id, task_id) values (%L, %L, %L)',
+                            sp, test.id('link_area'), test.id('task_team')),
+                     'a viewer cannot link', '42501', 'row-level security policy');
+  perform test.zero_rows(format('update project_areas set area_position = ''a3'' where id = %L', test.id('link_pa')),
+                         'a viewer cannot reorder links');
+  perform test.zero_rows(format('delete from item_links where task_id = %L', test.id('link_task')),
+                         'a viewer cannot unlink');
+end $$;
+
+select test.as_user('c');
+do $$
+declare n int;
+begin
+  update item_links set position = 'a1' where task_id = test.id('link_task') and project_id = test.id('link_project');
+  get diagnostics n = row_count;
+  perform test.check(n = 1, 'an editor reorders an item link');
+  delete from item_links where task_id = test.id('link_task') and area_id = test.id('link_area');
+  get diagnostics n = row_count;
+  perform test.check(n = 1, 'an editor unlinks');
+  perform test.check((select home from tasks where id = test.id('link_task')) = 'resources',
+                     'unlinking never moves the item');
+end $$;
+
+select test.as_admin();
+do $$
+begin
+  delete from tasks where id = test.id('link_task');
+  perform test.check(not exists (select 1 from item_links where task_id = test.id('link_task')),
+                     'deleting an item deletes its links');
+  delete from areas where id = test.id('link_area');
+  perform test.check(not exists (select 1 from project_areas where id = test.id('link_pa')),
+                     'deleting an area deletes its project links');
+end $$;
+select test.as_user('a');
+
+-- ---------------------------------------------------------------- trash, visibility, homes (E1, E3)
+-- Team: Alice owner, Bob viewer, Carol editor.
+
+do $$
+declare sp uuid := test.id('space_team'); p uuid; q uuid; d uuid; t uuid; tp uuid; e uuid; pf uuid;
+begin
+  insert into folders (space_id, title) values (sp, 'Projects') returning id into p;
+  insert into folders (space_id, parent_id, title) values (sp, p, 'Project X') returning id into q;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', q, 'Spec') returning id into d;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', q, 'Build X') returning id into t;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', p, 'Plan') returning id into tp;
+  insert into events (space_id, home, folder_id, title, start_at, end_at)
+    values (sp, 'resources', q, 'Kickoff', now(), now() + interval '1 hour') returning id into e;
+  insert into folders (space_id, title) values (test.id('space_a'), 'Personal folder') returning id into pf;
+  perform set_config('t.folder_p', p::text, false);
+  perform set_config('t.folder_q', q::text, false);
   perform set_config('t.doc_q', d::text, false);
   perform set_config('t.task_q', t::text, false);
   perform set_config('t.task_p', tp::text, false);
   perform set_config('t.event_q', e::text, false);
-  perform test.check(area_is_live(sp) and area_is_live(p) and area_is_live(q), 'area_is_live: live tree');
-  perform test.check(not area_is_live(gen_random_uuid()), 'area_is_live: unknown area is not live');
+  perform set_config('t.task_p_arrived', (select home_changed_at::text from tasks where id = tp), false);
+  perform test.check(folder_state(p) = 'live' and folder_state(q) = 'live', 'folder_state: live tree');
+  perform test.check(folder_state(gen_random_uuid()) is null, 'folder_state: unknown folder is NULL');
+  perform test.check(item_is_active('task', t) and item_is_active('document', d) and item_is_active('event', e)
+                     and item_is_active('task', test.id('task_team')),
+                     'item_is_active: items in a live folder and in the Inbox are active');
+  perform test.check(not item_is_active('task', gen_random_uuid()), 'item_is_active: unknown item is not active');
+  perform test.fails(format('select item_is_active(''folder'', %L)', p), 'item_is_active takes only item types', '22023');
 
-  perform test.fails_c(format('update areas set parent_id = %L where id = %L', q, p),
-                       'an area cannot be moved under its own descendant', '23514', 'cycle');
-  perform test.fails_c(format('update areas set parent_id = %L where id = %L', p, p),
-                       'an area cannot be its own parent', '23514', 'cycle');
-  perform test.fails_c(format('update areas set parent_id = %L where id = %L', test.id('space_a'), q),
-                       'an area cannot be moved into another space', '23514', 'cross_space');
-  perform test.fails(format('update tasks set area_id = %L where id = %L', test.id('space_a'), t),
-                     'a task cannot be moved to an area of another space', '23503', 'tasks_space_id_area_id_fkey');
+  perform test.fails(format('update folders set parent_id = %L where id = %L', pf, q),
+                     'a folder cannot be moved into another space', '23503', 'folders_space_id_parent_id_fkey');
+  perform test.fails(format('insert into folders (space_id, parent_id, title) values (%L, %L, ''x'')', sp, pf),
+                     'a folder under a parent of another space gets the FK error, not folder_too_deep',
+                     '23503', 'folders_space_id_parent_id_fkey');
+  perform test.fails(format('update tasks set folder_id = %L where id = %L', pf, t),
+                     'a task cannot be moved to a folder of another space', '23503', 'tasks_space_id_folder_id_fkey');
+  perform test.fails_c(format('update tasks set home = ''inbox'' where id = %L', t),
+                       'an item in a folder cannot go to the Inbox without leaving the folder', '23514', 'tasks_home_check');
+  perform test.as_admin();
+  delete from folders where id = pf;
+  perform test.as_user('a');
+end $$;
+
+-- home_changed_at follows home (a later transaction, so now() differs)
+do $$
+declare tp uuid := test.id('task_p'); r revisions;
+begin
+  update tasks set title = 'Plan 2' where id = tp;
+  perform test.check((select home_changed_at from tasks where id = tp) = current_setting('t.task_p_arrived')::timestamptz,
+                     'home_changed_at does not change while home stays');
+  update tasks set home = 'inbox', folder_id = null where id = tp;
+  perform test.check((select home_changed_at from tasks where id = tp) > current_setting('t.task_p_arrived')::timestamptz,
+                     'moving an item to another home sets home_changed_at');
+  select * into r from revisions where entity_id = tp order by version desc limit 1;
+  perform test.check(r.changed_fields = array['folder_id', 'home'],
+                     'a home change lists home and folder_id, not home_changed_at: ' || r.changed_fields::text);
+  update tasks set home = 'resources', folder_id = test.id('folder_p') where id = tp;
 end $$;
 
 select test.as_user('c');
 
 do $$
-declare sp uuid := test.id('space_team'); p uuid := test.id('area_p'); q uuid := test.id('area_q'); r revisions;
+declare sp uuid := test.id('space_team'); p uuid := test.id('folder_p'); q uuid := test.id('folder_q'); r revisions;
 begin
-  update areas set deleted_at = now() where id = p;
-  perform test.check((select deleted_by from areas where id = p) = test.id('c'), 'trashing sets deleted_by to the current user');
+  update folders set deleted_at = now() where id = p;
+  perform test.check((select deleted_by from folders where id = p) = test.id('c'), 'trashing sets deleted_by to the current user');
   select * into r from revisions where entity_id = p order by version desc limit 1;
   perform test.check(r.op = 'delete' and r.changed_fields = array['deleted_at'],
                      'trashing writes a delete revision listing only deleted_at: ' || r.changed_fields::text);
-  perform test.check((select deleted_at from areas where id = q) is null, 'children of a trashed area are not marked');
-  perform test.check(not area_is_live(p) and not area_is_live(q) and area_is_live(sp),
-                     'a trashed area and its sub-areas are not live; the space is');
-  perform test.check((select count(*) from tasks where space_id = sp and area_is_live(area_id)
-                        and id in (test.id('task_q'), test.id('task_p'))) = 0
-                     and (select count(*) from documents where id = test.id('doc_q') and area_is_live(area_id)) = 0
-                     and (select count(*) from events where id = test.id('event_q') and area_is_live(area_id)) = 0
-                     and (select count(*) from areas where id = q and area_is_live(id)) = 0,
-                     'tasks, documents, events and sub-areas under a trashed area are hidden');
-  perform test.check((select count(*) from list_trash(sp) where id = p and entity_type = 'area' and deleted_by = test.id('c')) = 1
+  perform test.check((select deleted_at from folders where id = q) is null, 'subfolders of a trashed folder are not marked');
+  perform test.check(folder_state(p) = 'trashed' and folder_state(q) = 'trashed',
+                     'a trashed folder and its subfolders are trashed by folder_state');
+  perform test.check(not item_is_active('task', test.id('task_q')) and not item_is_active('task', test.id('task_p'))
+                     and not item_is_active('document', test.id('doc_q')) and not item_is_active('event', test.id('event_q'))
+                     and item_is_active('task', test.id('task_team')),
+                     'tasks, documents and events under a trashed folder are hidden; the Inbox is not');
+  perform test.check((select count(*) from list_trash(sp) where id = p and entity_type = 'folder' and deleted_by = test.id('c')) = 1
                      and (select count(*) from list_trash(sp) where id = q) = 0,
-                     'list_trash lists the trashed area, not its untouched children');
-  update areas set deleted_at = null where id = p;
-  perform test.check((select deleted_by from areas where id = p) is null, 'restoring clears deleted_by');
+                     'list_trash lists the trashed folder, not its untouched children');
+  update folders set deleted_at = null where id = p;
+  perform test.check((select deleted_by from folders where id = p) is null, 'restoring clears deleted_by');
   perform test.check((select op from revisions where entity_id = p order by version desc limit 1) = 'restore',
                      'restoring writes a restore revision');
-  perform test.check((select count(*) from tasks where id in (test.id('task_q'), test.id('task_p')) and area_is_live(area_id)) = 2
-                     and area_is_live(q), 'restoring the area brings its children back');
+  perform test.check(item_is_active('task', test.id('task_q')) and item_is_active('task', test.id('task_p'))
+                     and folder_state(q) = 'live', 'restoring the folder brings its children back');
 end $$;
 
--- restore_revision brings the parent back, under the same rules as a move
+-- restore_revision brings the parent folder or the home back, under the same rules as a move
 do $$
-declare sp uuid := test.id('space_team'); p uuid := test.id('area_p'); q uuid := test.id('area_q'); n int;
+declare p uuid := test.id('folder_p'); q uuid := test.id('folder_q'); t uuid := test.id('task_q'); n int;
 begin
-  update areas set parent_id = sp where id = q;
-  n := restore_revision('area', q, 1);
-  perform test.check((select parent_id from areas where id = q) = p
+  update folders set parent_id = null where id = q;
+  n := restore_revision('folder', q, 1);
+  perform test.check((select parent_id from folders where id = q) = p
                      and (select op from revisions where entity_id = q and version = n) = 'restore',
-                     'restoring an area version brings back its parent');
-  update areas set parent_id = sp where id = q;
-  update areas set parent_id = q where id = p;
-  perform test.fails_c(format('select restore_revision(''area'', %L, 1)', q),
-                       'restoring an area under its own descendant is a cycle', '23514', 'cycle');
-  update areas set parent_id = sp where id = p;
-  update areas set parent_id = p where id = q;
-  perform test.check((select parent_id from areas where id = q) = p and (select parent_id from areas where id = p) = sp,
-                     'tree back to space > P > Q');
+                     'restoring a folder version brings back its parent');
+  update folders set parent_id = null where id = q;
+  update folders set parent_id = q where id = p;
+  perform test.fails_c(format('select restore_revision(''folder'', %L, 1)', q),
+                       'restoring a folder under its own descendant is a cycle', '23514', 'cycle');
+  update folders set parent_id = null where id = p;
+  update folders set parent_id = p where id = q;
+  perform test.check((select parent_id from folders where id = q) = p and (select parent_id from folders where id = p) is null,
+                     'tree back to root > P > Q');
+  update tasks set home = 'inbox', folder_id = null where id = t;
+  n := restore_revision('task', t, 1);
+  perform test.check((select home = 'resources' and folder_id = q from tasks where id = t),
+                     'restoring an item version brings back its home and folder');
+  n := restore_revision('project', test.id('project_launch'), 1);
+  perform test.check((select status = 'active' and completed_at is null from projects where id = test.id('project_launch')),
+                     'restoring a project version brings back its status');
 end $$;
 
 -- L2: a client cannot write created_by, updated_by or deleted_by (column-level UPDATE grants)
 do $$
 declare tbl text; col text;
 begin
-  foreach tbl in array array['areas', 'documents', 'tasks', 'events'] loop
+  foreach tbl in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
     foreach col in array array['created_by', 'updated_by', 'deleted_by'] loop
       perform test.fails(format('update %I set %I = %L where space_id = %L', tbl, col, test.id('a'), test.id('space_team')),
                          format('organizer_app cannot update %s.%s', tbl, col), '42501', 'permission denied');
     end loop;
   end loop;
+  perform test.fails(format('update tasks set home_changed_at = now() where space_id = %L', test.id('space_team')),
+                     'organizer_app cannot update home_changed_at', '42501', 'permission denied');
 end $$;
 
--- RLS on the four entities: an editor writes, a viewer only reads
+-- RLS on the content tables: an editor writes, a viewer only reads
 do $$
 declare sp uuid := test.id('space_team'); x uuid;
 begin
-  insert into areas (parent_id, title) values (sp, 'Carol area') returning id into x;
-  insert into documents (space_id, area_id, title) values (sp, x, 'Carol doc');
-  insert into events (space_id, area_id, title, start_at, end_at) values (sp, x, 'Carol event', now(), now());
-  perform test.check((select count(*) from areas where id = x) + (select count(*) from documents where area_id = x)
-                     + (select count(*) from events where area_id = x) = 3, 'editor can insert areas, documents and events');
+  insert into projects (space_id, title) values (sp, 'Carol project');
+  insert into areas (space_id, title) values (sp, 'Carol area');
+  insert into folders (space_id, title) values (sp, 'Carol folder') returning id into x;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', x, 'Carol doc');
+  insert into events (space_id, home, folder_id, title, start_at, end_at) values (sp, 'resources', x, 'Carol event', now(), now());
+  perform test.check((select count(*) from projects where title = 'Carol project') + (select count(*) from areas where title = 'Carol area')
+                     + (select count(*) from folders where id = x) + (select count(*) from documents where folder_id = x)
+                     + (select count(*) from events where folder_id = x) = 5,
+                     'editor can insert projects, areas, folders, documents and events');
 end $$;
 
 do $$
-declare n1 int; n2 int; n3 int; n4 int;
+declare n1 int; n2 int; n3 int; n4 int; n5 int;
 begin
   update areas set title = 'Carol area 2' where title = 'Carol area';
   get diagnostics n1 = row_count;
@@ -1017,12 +1319,17 @@ begin
   get diagnostics n3 = row_count;
   update events set title = 'Carol event 2' where title = 'Carol event';
   get diagnostics n4 = row_count;
-  perform test.check(n1 = 1 and n2 = 1 and n3 = 1 and n4 = 1, 'editor can update areas, documents, tasks and events');
+  update projects set title = 'Carol project 2' where title = 'Carol project';
+  get diagnostics n5 = row_count;
+  perform test.check(n1 = 1 and n2 = 1 and n3 = 1 and n4 = 1 and n5 = 1,
+                     'editor can update projects, areas, documents, tasks and events');
   perform test.check((select updated_by from areas where title = 'Carol area 2') = test.id('c')
                      and (select updated_by from tasks where id = test.id('task_q')) = test.id('c'),
                      'the trigger still sets updated_by without a column grant');
-  perform test.zero_rows(format('update areas set deleted_at = now() where id = %L', test.id('space_team')),
+  perform test.zero_rows(format('update spaces set deleted_at = now() where id = %L', test.id('space_team')),
                          'editor cannot trash the space');
+  perform test.fails(format('delete from projects where title = ''Carol project 2'''), 'editor cannot hard-delete a project',
+                     '42501', 'permission denied');
 end $$;
 
 select test.as_user('b');
@@ -1030,13 +1337,18 @@ select test.as_user('b');
 do $$
 declare sp uuid := test.id('space_team');
 begin
-  perform test.fails(format('insert into areas (parent_id, title) values (%L, ''v'')', sp),
+  perform test.fails(format('insert into projects (space_id, title) values (%L, ''v'')', sp),
+                     'viewer cannot insert projects', '42501', 'row-level security policy');
+  perform test.fails(format('insert into areas (space_id, title) values (%L, ''v'')', sp),
                      'viewer cannot insert areas', '42501', 'row-level security policy');
-  perform test.fails(format('insert into documents (space_id, area_id, title) values (%L, %L, ''v'')', sp, sp),
+  perform test.fails(format('insert into folders (space_id, title) values (%L, ''v'')', sp),
+                     'viewer cannot insert folders', '42501', 'row-level security policy');
+  perform test.fails(format('insert into documents (space_id, title) values (%L, ''v'')', sp),
                      'viewer cannot insert documents', '42501', 'row-level security policy');
-  perform test.fails(format('insert into events (space_id, area_id, title, start_at, end_at) values (%L, %L, ''v'', now(), now())', sp, sp),
+  perform test.fails(format('insert into events (space_id, title, start_at, end_at) values (%L, ''v'', now(), now())', sp),
                      'viewer cannot insert events', '42501', 'row-level security policy');
-  perform test.zero_rows(format('update areas set title = ''v'' where id = %L', test.id('area_p')), 'viewer cannot update areas');
+  perform test.zero_rows(format('update folders set title = ''v'' where id = %L', test.id('folder_p')), 'viewer cannot update folders');
+  perform test.zero_rows(format('update projects set title = ''v'' where id = %L', test.id('project_launch')), 'viewer cannot update projects');
   perform test.zero_rows(format('update documents set title = ''v'' where id = %L', test.id('doc_q')), 'viewer cannot update documents');
   perform test.zero_rows(format('update tasks set deleted_at = now() where id = %L', test.id('task_q')), 'viewer cannot trash tasks');
   perform test.zero_rows(format('update events set title = ''v'' where id = %L', test.id('event_q')), 'viewer cannot update events');
@@ -1051,10 +1363,10 @@ select test.as_user('a');
 do $$
 declare sp uuid := test.id('space_team');
 begin
-  update areas set deleted_at = now() where id = sp;
-  perform test.check(not area_is_live(sp) and not area_is_live(test.id('area_q'))
-                     and (select count(*) from tasks where space_id = sp and area_is_live(area_id)) = 0,
-                     'trashing a space hides all its content');
+  update spaces set deleted_at = now() where id = sp;
+  perform test.check(not item_is_active('task', test.id('task_q')) and not item_is_active('task', test.id('task_team'))
+                     and not item_is_active('document', test.id('doc_q')),
+                     'trashing a space hides all its content (also the Inbox)');
   perform create_invite(sp, 'viewer', 'd@x.io', test.h('tok_trashed'));
 end $$;
 
@@ -1065,8 +1377,9 @@ select test.as_user('a');
 do $$
 declare sp uuid := test.id('space_team');
 begin
-  update areas set deleted_at = null where id = sp;
-  perform test.check(area_is_live(sp) and area_is_live(test.id('area_q')), 'restoring the space brings its content back');
+  update spaces set deleted_at = null where id = sp;
+  perform test.check(item_is_active('task', test.id('task_q')) and item_is_active('task', test.id('task_team')),
+                     'restoring the space brings its content back');
   delete from space_invites where token_hash = test.h('tok_trashed');
 end $$;
 
@@ -1082,24 +1395,43 @@ select test.as_admin();
 
 -- trash purge removes records and their versions, keeps everything else
 do $$
-declare t uuid; young uuid;
+declare t uuid; young uuid; pr uuid; ar uuid; old_space uuid; old_task uuid;
 begin
   select id into t from tasks where title = 'by Carol';
   update tasks set deleted_at = now() - interval '40 days' where id = t;
-  insert into tasks (space_id, area_id, title, deleted_at)
-    values (test.id('space_team'), test.id('space_team'), 'trashed recently', now() - interval '10 days')
+  insert into tasks (space_id, title, deleted_at)
+    values (test.id('space_team'), 'trashed recently', now() - interval '10 days')
     returning id into young;
-  -- area P trashed long ago: purge removes it with everything under it
-  update areas set deleted_at = now() - interval '40 days' where id = test.id('area_p');
+  -- folder P trashed long ago: purge removes it with its subfolder and every item in them (task_p
+  -- and task_q are not trashed themselves)
+  update folders set deleted_at = now() - interval '40 days' where id = test.id('folder_p');
+  insert into projects (space_id, title, deleted_at) values (test.id('space_team'), 'Old project', now() - interval '40 days')
+    returning id into pr;
+  insert into areas (space_id, title, deleted_at) values (test.id('space_team'), 'Old area', now() - interval '40 days')
+    returning id into ar;
+  insert into project_areas (space_id, project_id, area_id) values (test.id('space_team'), pr, ar);
+  -- a trashed space with a folder and an item in it
+  insert into spaces (title, created_by) values ('Old space', test.id('a')) returning id into old_space;
+  insert into folders (space_id, title) values (old_space, 'F');
+  insert into tasks (space_id, home, folder_id, title)
+    values (old_space, 'resources', (select id from folders where space_id = old_space), 'In old space') returning id into old_task;
+  update spaces set deleted_at = now() - interval '40 days' where id = old_space;
   perform purge_trash(interval '30 days');
   perform test.check(exists (select 1 from tasks where id = young), 'purge_trash keeps items trashed more recently than the interval');
-  perform test.check(not exists (select 1 from areas where id in (test.id('area_p'), test.id('area_q')))
+  perform test.check(not exists (select 1 from folders where id in (test.id('folder_p'), test.id('folder_q')))
                      and not exists (select 1 from tasks where id in (test.id('task_p'), test.id('task_q')))
                      and not exists (select 1 from documents where id = test.id('doc_q'))
-                     and not exists (select 1 from revisions where entity_id in (test.id('area_p'), test.id('area_q'),
+                     and not exists (select 1 from events where id = test.id('event_q'))
+                     and not exists (select 1 from revisions where entity_id in (test.id('folder_p'), test.id('folder_q'),
                                      test.id('task_q'), test.id('task_p'), test.id('doc_q'), test.id('event_q'))),
-                     'purge_trash removes an old trashed area with its sub-areas, content and versions');
-  perform test.check(exists (select 1 from areas where id = test.id('space_team')), 'purge_trash keeps the live space');
+                     'purge_trash removes an old trashed folder with its subfolders, items and versions');
+  perform test.check(not exists (select 1 from projects where id = pr) and not exists (select 1 from areas where id = ar)
+                     and not exists (select 1 from revisions where entity_id in (pr, ar)),
+                     'purge_trash removes old trashed projects and areas with their versions');
+  perform test.check(not exists (select 1 from spaces where id = old_space) and not exists (select 1 from tasks where id = old_task)
+                     and not exists (select 1 from revisions where space_id = old_space),
+                     'purge_trash removes an old trashed space with its folders, items and revisions');
+  perform test.check(exists (select 1 from spaces where id = test.id('space_team')), 'purge_trash keeps the live space');
   perform test.check(not exists (select 1 from tasks where id = t) and not exists (select 1 from revisions where entity_id = t),
                      'purge removes old trashed records together with their versions');
   perform test.check(exists (select 1 from tasks where id = test.id('task')), 'purge keeps live records');
@@ -1135,8 +1467,8 @@ $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['users', 'areas', 'space_members', 'space_invites', 'documents', 'tasks', 'events',
-                           'revisions'] loop
+  foreach t in array array['users', 'spaces', 'space_members', 'space_invites', 'projects', 'areas', 'folders',
+                           'documents', 'tasks', 'events', 'project_areas', 'item_links', 'revisions'] loop
     perform test.check(not has_table_privilege('organizer_collab', 'public.' || t, 'select')
                        and not has_table_privilege('organizer_collab', 'public.' || t, 'insert')
                        and not has_table_privilege('organizer_collab', 'public.' || t, 'update')
@@ -1172,10 +1504,10 @@ do $$
 declare sp uuid; d uuid; d2 uuid;
 begin
   perform set_config('app.user_id', test.id('c')::text, false);
-  insert into areas (title, created_by) values ('Collab space', test.id('c')) returning id into sp;
+  insert into spaces (title, created_by) values ('Collab space', test.id('c')) returning id into sp;
   insert into space_members (space_id, user_id, role) values (sp, test.id('a'), 'editor');
-  insert into documents (space_id, area_id, title) values (sp, sp, 'Co-edited') returning id into d;
-  insert into documents (space_id, area_id, title) values (sp, sp, 'Trashed later') returning id into d2;
+  insert into documents (space_id, title) values (sp, 'Co-edited') returning id into d;
+  insert into documents (space_id, title) values (sp, 'Trashed later') returning id into d2;
   perform set_config('app.user_id', '', false);
   perform set_config('t.collab_space', sp::text, false);
   perform set_config('t.collab_doc', d::text, false);
@@ -1348,9 +1680,9 @@ begin
   reset role;
 end $$;
 
--- trashed documents and spaces
+-- trashed documents, folders and spaces
 do $$
-declare d2 uuid := test.id('collab_doc2'); sp uuid := test.id('collab_space');
+declare d2 uuid := test.id('collab_doc2'); sp uuid := test.id('collab_space'); f uuid; g uuid;
 begin
   perform set_config('app.user_id', test.id('c')::text, false);
   update documents set deleted_at = now() where id = d2;
@@ -1362,12 +1694,30 @@ begin
                      'collab_load_document fails for a soft-deleted document', 'P0002');
   perform test.check(collab_check_access(test.id('c'), d2) is null, 'collab_check_access: NULL for a soft-deleted document');
   reset role;
-  update areas set deleted_at = now() where id = sp;
+  update spaces set deleted_at = now() where id = sp;
   set role organizer_collab;
   perform test.check(collab_check_access(test.id('c'), test.id('collab_doc')) is null,
                      'collab_check_access: NULL when the space is in the trash');
   reset role;
-  update areas set deleted_at = null where id = sp;
+  update spaces set deleted_at = null where id = sp;
+  -- a document in a subfolder of a trashed folder
+  insert into folders (space_id, title) values (sp, 'Outer') returning id into f;
+  insert into folders (space_id, parent_id, title) values (sp, f, 'Inner') returning id into g;
+  update documents set home = 'resources', folder_id = g where id = test.id('collab_doc');
+  set role organizer_collab;
+  perform test.check(collab_check_access(test.id('a'), test.id('collab_doc')) = 'editor',
+                     'collab_check_access: the role for a document in a live folder');
+  reset role;
+  update folders set deleted_at = now() where id = f;
+  set role organizer_collab;
+  perform test.check(collab_check_access(test.id('a'), test.id('collab_doc')) is null,
+                     'collab_check_access: NULL when a folder above the document is in the trash');
+  reset role;
+  update folders set deleted_at = null where id = f;
+  set role organizer_collab;
+  perform test.check(collab_check_access(test.id('a'), test.id('collab_doc')) = 'editor',
+                     'collab_check_access: the role again after the folder is restored');
+  reset role;
 end $$;
 delete from test.notices;
 create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
@@ -1388,7 +1738,7 @@ select test.as_user('x');
 do $$
 declare t uuid;
 begin
-  insert into tasks (space_id, area_id, title) values (test.id('space_team'), test.id('space_team'), 'by Xavier')
+  insert into tasks (space_id, title) values (test.id('space_team'), 'by Xavier')
     returning id into t;
   update tasks set title = 'by Xavier 2' where id = t;
   update tasks set deleted_at = now() where id = t;
@@ -1412,26 +1762,26 @@ end $$;
 
 -- account deletion cascades
 do $$
-declare sp_b uuid := (select id from areas where is_personal and created_by = test.id('b'));
+declare sp_b uuid := (select id from spaces where is_personal and created_by = test.id('b'));
 begin
   perform test.check(sp_b is not null, 'Bob has a personal space before deletion');
   delete from users where id = test.id('b');
   perform test.check(not exists (select 1 from space_members where user_id = test.id('b'))
-                     and not exists (select 1 from areas where id = sp_b),
+                     and not exists (select 1 from spaces where id = sp_b),
                      'deleting a user removes memberships and their personal space');
 end $$;
 
 -- account deletion by organizer_auth (the API's user-resolution role) runs delete_user_spaces as definer
 grant usage on schema test to organizer_auth;
 grant execute on all functions in schema test to organizer_auth;
-select set_config('t.space_d', (select id from areas where is_personal and created_by = test.id('d'))::text, false);
+select set_config('t.space_d', (select id from spaces where is_personal and created_by = test.id('d'))::text, false);
 set role organizer_auth;
 do $$
 begin
   delete from users where id = test.id('d');
 end $$;
 reset role;
-select test.check(not exists (select 1 from areas where id = test.id('space_d')),
+select test.check(not exists (select 1 from spaces where id = test.id('space_d')),
                   'organizer_auth deleting a user removes their personal space');
 
 select 'ALL TESTS PASSED' as result;

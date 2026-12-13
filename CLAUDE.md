@@ -30,14 +30,18 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 
 ## Domain rules
 
-- Every item is one of four entities: area, document, task, event. Every entity belongs to a space (a top-level area); each user has a personal space.
+- PARA model (ADR-019, `docs/architecture/para-model.md`): a space (table `spaces`) holds projects, areas
+  (flat), folders (Resources, nested, at most 20 levels) and items (document, task, event). Every item has
+  exactly one home: the Inbox (`home = 'inbox'`) or Resources (`home = 'resources'`, `folder_id` null = the
+  Resources root); new items go to the Inbox. Projects, areas and folders link items (`item_links`) and
+  projects link areas (`project_areas`); links are not entities. Each user has a personal space.
 - A personal space is single-user, enforced in the schema: `is_personal` is set only by the sign-up trigger
   (a client insert with it is rejected by RLS, and it is immutable); its only member is its creator as owner
   (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
   delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
-- Every change to every entity leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Exception (2026-12-12): links between entities are versioned in `link_log` (ADR-020); version restore never touches links.
-- Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events and areas are edited with a `baseVersion` and a field-level conflict check, not co-edited.
+- Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Exception (2026-12-12): links between entities are versioned in `link_log` (ADR-020); version restore never touches links.
+- Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events, projects, areas and folders are edited with a `baseVersion` and a field-level conflict check, not co-edited.
 - Schema changes are additive migrations; an applied migration is never edited. Exception: until there is production data, the initial schema (`db/schema.sql`) may be edited in place; after that, only new additive migrations.
 
 ## Conventions
@@ -47,7 +51,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Schema and migrations are hand-written plain SQL (additivity: see Domain rules).
 - Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only user resolution (lookup by `keycloak_sub`, first-sign-in insert, claim refresh) runs as `organizer_auth` (ADR-009).
 - `organizer_app` cannot update `created_by`, `updated_by`, `deleted_by` (column-level UPDATE grants on
-  the four content tables, L2); triggers set them. L4: on INSERT, `created_by` (and `updated_by`) is always
+  the seven entity tables, L2); triggers set them. It has no DELETE on them: hard deletes only through
+  security definer functions (`purge_trash`, account deletion). L4: on INSERT, `created_by` (and `updated_by`) is always
   `app.user_id` when it is set, whatever the insert supplies (`bump_version`); only the sign-up trigger and
   the superuser (no `app.user_id`) keep a supplied `created_by`.
 - Handlers touch user data only through `withUserTx(db, request.user.id, (trx) => …)` (`apps/api/src/db/with-user-tx.ts`: `set local role organizer_app`, `set_config('app.user_id', …, true)`, commit or rollback), never through `db` directly.
@@ -80,32 +85,33 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `GET …/invites` → pending `{ invites: [{ id, email, role, expiresAt, createdAt }] }`;
   `DELETE …/invites/:inviteId` → 204 (revoke); `POST /api/invites/accept` `{ token }` → 200 SpaceSummary.
 - Content routes (`apps/api/src/routes/content.ts`, helpers in `apps/api/src/content/`, shapes in
-  `@organizer/shared` `content.ts`): `GET /api/spaces/:id/areas` (flat list of nested areas with `parentId`,
-  by parent, position, id), `…/documents?areaId=`, `…/tasks?areaId=&done=true|false&dueBefore=&dueAfter=`
+  `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/tasks?done=true|false&dueBefore=&dueAfter=`
   (by position, id), `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; events overlapping
-  `[from, to)`, by start, id), `…/trash` (owner and editor; `{ type, id, title, deletedAt, deletedBy }`, newest
-  first); `POST /api/areas|documents|tasks|events` (`spaceId`, optional `areaId` / `parentId` = the space's
-  root area, i.e. the space id) → 201; `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` → 200
-  object. Every object has `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy`. Documents are
-  metadata only (title may be empty). Tasks expose `status` and derived `done`; PATCH `status` sets
-  `completedAt`. Events: `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400). The
-  `/api/areas/:id` routes never act on a space (404); use the space routes.
+  `[from, to)`, by start, id), `…/trash` (owner and editor; `{ type, id, title, deletedAt, deletedBy }`,
+  `type` any of project, area, folder, document, task, event; newest first);
+  `POST /api/documents|tasks|events` (`spaceId`; created in the Inbox; `areaId` is gone: 400) → 201;
+  `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` → 200 object. Every object has
+  `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy`; items also have `home` (`inbox` |
+  `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
+  be empty). Tasks expose `status` and derived `done`; PATCH `status` sets `completedAt`. Events:
+  `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400). There are no routes for
+  projects, areas, folders, moves between homes or links yet (para-model.md section l, steps 2 and 3).
 - History (H1–H4): `GET /api/<kind>/:id/revisions` (any member; paginated like lists, newest first) →
   items `{ version, authorIds, changedFields, createdAt, kind }`, `kind` = `restore` (restored_from set) |
   `checkpoint` (source checkpoint/manual) | `edit`; `changedFields` in API names (plus `deletedAt`, and
   `content` for documents). `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
   content/ydoc). `POST …/revisions/:version/restore` `{ baseVersion }` (editor, owner) → 200 object: a new
-  version (`restore_revision`) with the snapshot's fields and parent, never `deleted_at`; documents only
-  title, area, position (metadata only: content is restored through collab, ADR-018). Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
-  since; if only fields the API does not expose changed, `conflictingFields` is `["version"]`); below: 422; parent rules as a move (409 `parent_trashed`, 422 `cross_space` / `cycle`); unknown
+  version (`restore_revision`) with the snapshot's fields and home (`home`, `folderId`), never `deleted_at`;
+  documents only title, home, folder, position (metadata only: content is restored through collab, ADR-018). Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
+  since; if only fields the API does not expose changed, `conflictingFields` is `["version"]`); below: 422; a snapshot folder that differs from the current one must be live (409 `parent_trashed`, 422 `cross_space`); unknown
   version 404, bad `:version` 400; trashed object or a space 404; the current state again: no new version.
   Revisions are kept forever (removed only with their object by `purge_trash` or account deletion).
 - Lists: `?limit` (1–100, default 100) and `?cursor` (opaque base64url JSON of the last sort key) →
   `{ items, nextCursor | null }`; a bad cursor is 400 `invalid_request`.
 - Trash (E1): DELETE sets `deleted_at` (`deleted_by` is set by the database), restore clears it. Trashed
-  objects are 404 and missing from lists; everything under a trashed area or space is hidden with it
-  (`area_is_live`, not marked) and returns on restore. Restoring, creating in or moving into an area whose
-  area chain is trashed: 409 `parent_trashed`. Restoring an object not in the trash: 404. Editors trash and
+  objects are 404 and missing from lists; everything under a trashed folder or space is hidden with it
+  (`folder_state`, `item_is_active`, not marked) and returns on restore. Restoring an item whose folder
+  chain or space is trashed: 409 `parent_trashed`. Restoring an object not in the trash: 404. Editors trash and
   restore content; only an owner trashes or restores a space; trashed spaces are hidden from `GET /api/spaces`
   and their invites cannot be accepted (`invite_invalid`). A trashed space answers 404 on every space route
   except restore (so members cannot leave it while it is in the trash); `GET /api/spaces/trash` →
@@ -114,10 +120,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   does not touch merge; an overlap is 409 `{ error: "conflict", current, conflictingFields }` (API field
   names) and changes nothing; `baseVersion` above the current version is 422 `invalid_request`.
 - Position (E3): fractional-index keys (`fractional-indexing`, base-62, collate "C"; a CHECK with
-  `is_valid_position` in the schema enforces the format); create or move to a new
-  parent without `position` appends after the last sibling; a malformed key is 400 `invalid_position`.
-  Moving an area: same space only (422 `cross_space`), no cycle (422 `cycle`); an `areaId` outside the
-  object's space is 422 `cross_space`.
+  `is_valid_position` in the schema enforces the format); `position` is the order in the item's home;
+  create without `position` appends after the last sibling in the same home; a malformed key is 400
+  `invalid_position`. Folders: same space only (composite FKs), no cycle (422 `cycle`), at most 20 levels
+  (422 `folder_too_deep`).
 - Roles (enforced by the database only): owner renames/deletes the space, changes roles, removes members,
   manages invites; editor edits content only (not the space name); viewer reads. Any member may leave; a space
   keeps ≥ 1 owner. A personal space can be renamed, not deleted or shared. Not visible under RLS → 404; visible
@@ -130,7 +136,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `live.ts`): first `{type:"ready"}`; changes `{ type: "<kind>.<op>", id, spaceId, version }` (kind area,
   document, task, event, space, member, invite; op created, updated, deleted, restored; no entity data,
   `version` null for member/invite) for the live spaces the user is a member of (`invite.*` only to
-  owners); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
+  owners; the database also sends `project.*` and `folder.*`, which the API drops until those kinds are in
+  `ChangeKind`, step 2); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
   (every member; refetch at most every ~5 s, only if visible); `{type:"resync"}` after the
   server's LISTEN connection reconnected; `{type:"access_revoked", spaceId}` when the user is removed or the
   space is trashed; `{type:"token_expired"}` at the token's `exp` (no `exp`: after 1 h, `maxStreamMs`), then the stream ends. Heartbeat comment
@@ -146,8 +153,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
   (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
   `conflict` (PATCH: plus `current`, `conflictingFields`) / `parent_trashed`, 410 `invite_invalid` /
-  `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `cross_space` /
-  `invalid_request` (`baseVersion` too high), 429 `too_many_streams`.
+  `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
+  `cross_space` / `invalid_request` (`baseVersion` too high), 429 `too_many_streams`.
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
@@ -179,7 +186,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Database: connects as a login granted `organizer_collab` (no table privileges), only through the
   `collab_*` security definer functions; never `withUserTx`, never `app.user_id`.
 - Token checked at connect only (`@organizer/auth`); viewers are read-only; access loss (member removed or
-  downgraded, document or space trashed) closes the connection (LISTEN `organizer_changes`).
+  downgraded, document, a folder above it or the space trashed) closes the connection (LISTEN
+  `organizer_changes`; `folder.deleted` and `space.deleted` recheck every connection).
 - Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; keeps `search` current),
   `has_unversioned_changes`, `content_updated_at` only and
   notifies `document.content` (forwarded by `GET /api/stream`); revisions come only from checkpoints (last

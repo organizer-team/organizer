@@ -54,7 +54,7 @@ interface Space {
   isPersonal: boolean;
 }
 
-describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real database)', () => {
+describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', () => {
   const config = loadConfig({
     OIDC_ISSUER: ISS,
     DATABASE_URL: 'postgres://x:y@localhost/z',
@@ -190,36 +190,31 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
   const DAY = '2027-01-10T00:00:00.000Z';
   const EVENTS_Q = range('2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z');
 
-  it('CRUD for areas, documents, tasks and events with the common fields', async () => {
+  it('CRUD for documents, tasks and events with the common fields; new items go to the Inbox', async () => {
     const t = await team('crud');
     expect((await spaces(t.owner)).map((s) => s.id)).toContain(t.space);
-    const area = await create(t.editor, 'areas', { spaceId: t.space, title: 'Work' });
-    expect(area).toMatchObject({
+    const doc = await create(t.editor, 'documents', { spaceId: t.space, title: '' });
+    expect(doc).toMatchObject({
       spaceId: t.space,
-      parentId: t.space,
-      title: 'Work',
+      home: 'inbox',
+      folderId: null,
+      title: '',
       position: 'a0',
       version: 1,
       createdBy: t.editorId,
       updatedBy: t.editorId,
     });
-    const sub = await create(t.editor, 'areas', {
-      spaceId: t.space,
-      parentId: area.id,
-      title: 'Sub',
-    });
-    expect(sub.parentId).toBe(area.id);
-    const doc = await create(t.editor, 'documents', { spaceId: t.space, title: '' });
-    expect(doc).toMatchObject({ areaId: t.space, title: '', version: 1 });
     expect(doc).not.toHaveProperty('content');
+    expect(doc).not.toHaveProperty('areaId');
     const task = await create(t.editor, 'tasks', {
       spaceId: t.space,
-      areaId: area.id,
       title: 'Do it',
       dueAt: DAY,
       priority: 2,
     });
     expect(task).toMatchObject({
+      home: 'inbox',
+      folderId: null,
       status: 'todo',
       done: false,
       completedAt: null,
@@ -234,11 +229,28 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
       endsAt: '2027-01-10T01:00:00.000Z',
       timezone: 'Europe/Berlin',
     });
-    expect(event).toMatchObject({ startsAt: DAY, allDay: false, timezone: 'Europe/Berlin' });
+    expect(event).toMatchObject({
+      home: 'inbox',
+      folderId: null,
+      startsAt: DAY,
+      allDay: false,
+      timezone: 'Europe/Berlin',
+    });
+    // home_changed_at: the creation time on insert, later when the home changes (a probe task,
+    // removed again so the lists below hold)
+    const probe = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Probe' });
+    const arrival = async () =>
+      (await q(`select home_changed_at, created_at from tasks where id = $1`, [probe.id]))
+        .rows[0] as { home_changed_at: Date; created_at: Date };
+    const first = await arrival();
+    expect(first.home_changed_at.getTime()).toBe(first.created_at.getTime());
+    await q(`update tasks set home = 'resources' where id = $1`, [probe.id]);
+    const moved = await arrival();
+    expect(moved.home_changed_at.getTime()).toBeGreaterThan(first.home_changed_at.getTime());
+    await q(`delete from tasks where id = $1`, [probe.id]);
 
     // GET by id (viewer reads)
     for (const [path, obj] of [
-      ['areas', area],
       ['documents', doc],
       ['tasks', task],
       ['events', event],
@@ -247,15 +259,12 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
       expect([path, res.statusCode, res.json()]).toEqual([path, 200, obj]);
     }
     // lists
-    expect((await items(t.viewer, `/api/spaces/${t.space}/areas`)).map((a) => a.id).sort()).toEqual(
-      [area.id, sub.id].sort(),
-    );
     expect((await items(t.viewer, `/api/spaces/${t.space}/documents`)).map((d) => d.id)).toEqual([
       doc.id,
     ]);
-    expect(
-      (await items(t.viewer, `/api/spaces/${t.space}/tasks?areaId=${area.id}`)).map((x) => x.id),
-    ).toEqual([task.id]);
+    expect((await items(t.viewer, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
+      task.id,
+    ]);
     expect((await items(t.viewer, `/api/spaces/${t.space}/events?${EVENTS_Q}`))[0]).toEqual(event);
 
     // PATCH
@@ -286,9 +295,8 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
     res = await call('PATCH', `/api/documents/${doc.id}`, t.editor, {
       baseVersion: 1,
       title: 'Notes',
-      areaId: area.id,
     });
-    expect(json(res)).toMatchObject({ version: 2, title: 'Notes', areaId: area.id });
+    expect(json(res)).toMatchObject({ version: 2, title: 'Notes', home: 'inbox', folderId: null });
     res = await call('PATCH', `/api/events/${event.id}`, t.editor, {
       baseVersion: 1,
       endsAt: '2027-01-09T00:00:00Z',
@@ -300,14 +308,17 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
       allDay: true,
     });
     expect(json(res)).toMatchObject({ version: 2, location: 'Room 1', allDay: true });
-    res = await call('PATCH', `/api/areas/${sub.id}`, t.editor, { baseVersion: 1, title: 'Sub 2' });
-    expect(json(res)).toMatchObject({ version: 2, title: 'Sub 2' });
     // baseVersion above the current version
-    res = await call('PATCH', `/api/areas/${sub.id}`, t.editor, { baseVersion: 9, title: 'x' });
+    res = await call('PATCH', `/api/tasks/${task.id}`, t.editor, { baseVersion: 9, title: 'x' });
     expect([res.statusCode, res.json()]).toEqual([422, { error: 'invalid_request' }]);
-    // the space itself is not reachable through /api/areas
-    res = await call('GET', `/api/areas/${t.space}`, t.owner);
-    expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
+    // the nested-area routes are gone
+    for (const r of [
+      await call('GET', `/api/areas/${t.space}`, t.owner),
+      await call('GET', `/api/spaces/${t.space}/areas`, t.owner),
+      await call('POST', '/api/areas', t.owner, { spaceId: t.space, title: 'A' }),
+    ]) {
+      expect(r.statusCode).toBe(404);
+    }
   });
 
   it('validation: bodies, positions, cursors, event ranges', async () => {
@@ -336,12 +347,23 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
         t.editor,
       ),
       await call('GET', '/api/tasks/not-a-uuid', t.editor),
+      // areaId is no longer accepted (items are created in the Inbox)
+      await call('POST', '/api/tasks', t.editor, { spaceId: t.space, title: 'x', areaId: t.space }),
+      await call('POST', '/api/documents', t.editor, {
+        spaceId: t.space,
+        title: '',
+        areaId: t.space,
+      }),
     ]) {
       expect([res.statusCode, res.json()]).toEqual([400, { error: 'invalid_request' }]);
     }
     for (const res of [
       await call('POST', '/api/tasks', t.editor, { spaceId: t.space, title: 'x', position: 'a00' }),
-      await call('POST', '/api/areas', t.editor, { spaceId: t.space, title: 'x', position: '!' }),
+      await call('POST', '/api/documents', t.editor, {
+        spaceId: t.space,
+        title: 'x',
+        position: '!',
+      }),
     ]) {
       expect([res.statusCode, res.json()]).toEqual([400, { error: 'invalid_position' }]);
     }
@@ -350,10 +372,9 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
   it('viewer gets 403 on writes; a non-member gets 404', async () => {
     const t = await team('perm');
     const task = await create(t.editor, 'tasks', { spaceId: t.space, title: 'T' });
-    const area = await create(t.editor, 'areas', { spaceId: t.space, title: 'A' });
+    const doc = await create(t.editor, 'documents', { spaceId: t.space, title: 'D' });
     for (const res of [
       await call('POST', '/api/tasks', t.viewer, { spaceId: t.space, title: 'v' }),
-      await call('POST', '/api/areas', t.viewer, { spaceId: t.space, title: 'v' }),
       await call('POST', '/api/documents', t.viewer, { spaceId: t.space, title: 'v' }),
       await call('POST', '/api/events', t.viewer, {
         spaceId: t.space,
@@ -362,7 +383,7 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
         endsAt: DAY,
       }),
       await call('PATCH', `/api/tasks/${task.id}`, t.viewer, { baseVersion: 1, title: 'v' }),
-      await call('PATCH', `/api/areas/${area.id}`, t.viewer, { baseVersion: 1, title: 'v' }),
+      await call('PATCH', `/api/documents/${doc.id}`, t.viewer, { baseVersion: 1, title: 'v' }),
       await call('DELETE', `/api/tasks/${task.id}`, t.viewer),
       await call('GET', `/api/spaces/${t.space}/trash`, t.viewer),
     ]) {
@@ -380,9 +401,9 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
       await call('PATCH', `/api/tasks/${task.id}`, stranger, { baseVersion: 1, title: 'x' }),
       await call('DELETE', `/api/tasks/${task.id}`, stranger),
       await call('POST', `/api/tasks/${task.id}/restore`, stranger),
-      await call('GET', `/api/areas/${area.id}`, stranger),
+      await call('GET', `/api/documents/${doc.id}`, stranger),
       await call('GET', `/api/spaces/${t.space}/tasks`, stranger),
-      await call('GET', `/api/spaces/${t.space}/areas`, stranger),
+      await call('GET', `/api/spaces/${t.space}/documents`, stranger),
       await call('POST', '/api/tasks', stranger, { spaceId: t.space, title: 'x' }),
     ]) {
       expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
@@ -448,32 +469,38 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
     expect([c.statusCode, d.statusCode].sort()).toEqual([200, 409]);
   });
 
+  /** A folder (no folder routes yet: created through the database) and items moved into it. */
+  async function folder(space: string, title: string, parentId: string | null = null) {
+    const { rows } = await q(
+      `insert into folders (space_id, parent_id, title) values ($1, $2, $3) returning id`,
+      [space, parentId, title],
+    );
+    return (rows[0] as { id: string }).id;
+  }
+  async function moveInto(table: string, id: string, folderId: string) {
+    await q(`update ${table} set home = 'resources', folder_id = $2 where id = $1`, [id, folderId]);
+  }
+
   it('delete and restore; trashed objects are 404 and missing from lists; trash list', async () => {
     const t = await team('del');
-    const area = await create(t.editor, 'areas', { spaceId: t.space, title: 'Area' });
-    const sub = await create(t.editor, 'areas', {
-      spaceId: t.space,
-      parentId: area.id,
-      title: 'Sub',
-    });
-    const inArea = await create(t.editor, 'tasks', {
-      spaceId: t.space,
-      areaId: sub.id,
-      title: 'In sub',
-    });
-    const doc = await create(t.editor, 'documents', {
-      spaceId: t.space,
-      areaId: area.id,
-      title: 'Doc',
-    });
+    const outer = await folder(t.space, 'Outer');
+    const inner = await folder(t.space, 'Inner', outer);
+    const inFolder = await create(t.editor, 'tasks', { spaceId: t.space, title: 'In inner' });
+    const doc = await create(t.editor, 'documents', { spaceId: t.space, title: 'Doc' });
     const ev = await create(t.editor, 'events', {
       spaceId: t.space,
-      areaId: area.id,
       title: 'Ev',
       startsAt: DAY,
       endsAt: DAY,
     });
+    await moveInto('tasks', inFolder.id, inner);
+    await moveInto('documents', doc.id, outer);
+    await moveInto('events', ev.id, outer);
     const loose = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Loose' });
+    expect(json(await call('GET', `/api/tasks/${inFolder.id}`, t.viewer))).toMatchObject({
+      home: 'resources',
+      folderId: inner,
+    });
 
     // delete a task, restore it
     expect((await call('DELETE', `/api/tasks/${loose.id}`, t.editor)).statusCode).toBe(204);
@@ -485,7 +512,7 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
       expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
     }
     expect((await items(t.editor, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
-      inArea.id,
+      inFolder.id,
     ]);
     let res = await call('GET', `/api/spaces/${t.space}/trash`, t.editor);
     expect(res.statusCode).toBe(200);
@@ -504,39 +531,34 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
     res = await call('POST', `/api/tasks/${loose.id}/restore`, t.editor);
     expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
 
-    // trashing an area hides its sub-areas and their content (not marked) until it is restored
-    expect((await call('DELETE', `/api/areas/${area.id}`, t.editor)).statusCode).toBe(204);
+    // trashing a folder hides its subfolders and their items (not marked) until it is restored
+    await q(`update folders set deleted_at = now() where id = $1`, [outer]);
     expect((await items(t.editor, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
       loose.id,
     ]);
-    expect(await items(t.editor, `/api/spaces/${t.space}/areas`)).toEqual([]);
     expect(await items(t.editor, `/api/spaces/${t.space}/documents`)).toEqual([]);
     expect(await items(t.editor, `/api/spaces/${t.space}/events?${EVENTS_Q}`)).toEqual([]);
     for (const url of [
-      `/api/tasks/${inArea.id}`,
-      `/api/areas/${sub.id}`,
+      `/api/tasks/${inFolder.id}`,
       `/api/documents/${doc.id}`,
       `/api/events/${ev.id}`,
     ]) {
       const r = await call('GET', url, t.editor);
       expect([url, r.statusCode]).toEqual([url, 404]);
     }
-    // a task under the trashed area cannot be restored or moved there
-    await q('update tasks set deleted_at = now() where id = $1', [inArea.id]);
-    res = await call('POST', `/api/tasks/${inArea.id}/restore`, t.editor);
+    // the trash lists the folder (any kind is listed)
+    expect(
+      (await items(t.editor, `/api/spaces/${t.space}/trash`)).map((x) => [x.type, x.id]),
+    ).toEqual([['folder', outer]]);
+    // a task under the trashed folder cannot be restored
+    await q('update tasks set deleted_at = now() where id = $1', [inFolder.id]);
+    res = await call('POST', `/api/tasks/${inFolder.id}/restore`, t.editor);
     expect([res.statusCode, res.json()]).toEqual([409, { error: 'parent_trashed' }]);
-    res = await call('POST', '/api/tasks', t.editor, {
-      spaceId: t.space,
-      areaId: area.id,
-      title: 'x',
-    });
-    expect([res.statusCode, res.json()]).toEqual([409, { error: 'parent_trashed' }]);
-    await q('update tasks set deleted_at = null where id = $1', [inArea.id]);
+    await q('update tasks set deleted_at = null where id = $1', [inFolder.id]);
 
-    res = await call('POST', `/api/areas/${area.id}/restore`, t.editor);
-    expect(res.statusCode).toBe(200);
+    await q(`update folders set deleted_at = null where id = $1`, [outer]);
     expect((await items(t.editor, `/api/spaces/${t.space}/tasks`)).map((x) => x.id).sort()).toEqual(
-      [inArea.id, loose.id].sort(),
+      [inFolder.id, loose.id].sort(),
     );
     expect((await call('GET', `/api/events/${ev.id}`, t.editor)).statusCode).toBe(200);
   });
@@ -592,41 +614,6 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
     expect((await call('GET', `/api/tasks/${task.id}`, t.viewer)).statusCode).toBe(200);
   });
 
-  it('area moves: same space only, no cycles, appended at the end of the new parent', async () => {
-    const t = await team('move');
-    const other = await newSpace(t.owner, 'Other');
-    const otherArea = await create(t.owner, 'areas', { spaceId: other, title: 'O' });
-    const a = await create(t.editor, 'areas', { spaceId: t.space, title: 'A' });
-    const b = await create(t.editor, 'areas', { spaceId: t.space, parentId: a.id, title: 'B' });
-    const c = await create(t.editor, 'areas', { spaceId: t.space, title: 'C' });
-    expect([a.position, c.position]).toEqual(['a0', 'a1']);
-    let res = await call('PATCH', `/api/areas/${a.id}`, t.editor, {
-      baseVersion: 1,
-      parentId: b.id,
-    });
-    expect([res.statusCode, res.json()]).toEqual([422, { error: 'cycle' }]);
-    res = await call('PATCH', `/api/areas/${a.id}`, t.editor, { baseVersion: 1, parentId: a.id });
-    expect([res.statusCode, res.json()]).toEqual([422, { error: 'cycle' }]);
-    for (const parentId of [otherArea.id, other]) {
-      res = await call('PATCH', `/api/areas/${b.id}`, t.owner, { baseVersion: 1, parentId });
-      expect([res.statusCode, res.json()]).toEqual([422, { error: 'cross_space' }]);
-    }
-    res = await call(
-      'PATCH',
-      `/api/tasks/${(await create(t.editor, 'tasks', { spaceId: t.space, title: 'x' })).id}`,
-      t.owner,
-      {
-        baseVersion: 1,
-        areaId: otherArea.id,
-      },
-    );
-    expect([res.statusCode, res.json()]).toEqual([422, { error: 'cross_space' }]);
-    res = await call('PATCH', `/api/areas/${c.id}`, t.editor, { baseVersion: 1, parentId: a.id });
-    expect(json(res)).toMatchObject({ parentId: a.id, position: 'a1' });
-    const list = await items(t.editor, `/api/spaces/${t.space}/areas`);
-    expect(list.filter((x) => x.parentId === a.id).map((x) => x.id)).toEqual([b.id, c.id]);
-  });
-
   it('task order: inserting between two tasks with a client position', async () => {
     const t = await team('order');
     const first = await create(t.editor, 'tasks', { spaceId: t.space, title: '1' });
@@ -670,8 +657,8 @@ describe.skipIf(!adminUrl)('content: areas, documents, tasks, events (real datab
       i % 3 === 0 ? all[0]! : k,
     );
     await q(
-      `insert into tasks (space_id, area_id, title, position, created_by)
-       select $1, $1, 'T' || u.i, u.k, $2 from unnest($3::text[]) with ordinality as u(k, i)`,
+      `insert into tasks (space_id, title, position, created_by)
+       select $1, 'T' || u.i, u.k, $2 from unnest($3::text[]) with ordinality as u(k, i)`,
       [t.space, t.editorId, keys],
     );
     const seen: string[] = [];

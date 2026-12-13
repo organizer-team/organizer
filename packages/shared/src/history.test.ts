@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TrashedSpacesResponse } from './api.js';
 import {
-  AreaRevision,
+  DocumentRevision,
   RestoreRevisionBody,
   RevisionDetail,
   RevisionParams,
@@ -31,7 +31,8 @@ const base = {
 };
 const task = {
   ...base,
-  areaId: id,
+  home: 'resources',
+  folderId: id,
   title: 'T',
   description: [],
   status: 'done',
@@ -71,10 +72,12 @@ describe('history schemas', () => {
       snapshot: task,
     });
     expect(RevisionDetail.parse({ ...summary, snapshot: task }).snapshot).toEqual(task);
-    const area = { ...base, parentId: id, title: 'A', position: 'a0' };
-    expect(AreaRevision.parse({ ...summary, snapshot: area }).snapshot).toEqual(area);
-    expect(RevisionDetail.parse({ ...summary, snapshot: area }).snapshot).toEqual(area);
-    expect(AreaRevision.safeParse({ ...summary, snapshot: task }).success).toBe(false);
+    const doc = { ...base, home: 'inbox', folderId: null, title: '', position: 'a0' };
+    expect(DocumentRevision.parse({ ...summary, snapshot: doc }).snapshot).toEqual(doc);
+    expect(RevisionDetail.parse({ ...summary, snapshot: doc }).snapshot).toEqual(doc);
+    expect(
+      DocumentRevision.safeParse({ ...summary, snapshot: { ...doc, home: 'area' } }).success,
+    ).toBe(false);
     expect(RevisionDetail.safeParse(summary).success).toBe(false);
   });
 

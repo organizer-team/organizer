@@ -6,12 +6,14 @@
 
 import type { ColumnType } from 'kysely';
 
-export type EntityType = 'area' | 'document' | 'event' | 'task';
+export type EntityType = 'area' | 'document' | 'event' | 'folder' | 'project' | 'space' | 'task';
 
 export type Generated<T> =
   T extends ColumnType<infer S, infer I, infer U>
     ? ColumnType<S, I | undefined, U>
     : ColumnType<T, T | undefined, T>;
+
+export type ItemHome = 'inbox' | 'resources';
 
 export type Json = JsonValue;
 
@@ -25,6 +27,8 @@ export type JsonPrimitive = boolean | number | string | null;
 
 export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
+export type ProjectStatus = 'active' | 'completed';
+
 export type RevisionOp = 'create' | 'delete' | 'restore' | 'update';
 
 export type RevisionSource = 'checkpoint' | 'manual' | 'system' | 'user';
@@ -36,19 +40,12 @@ export type TaskStatus = 'cancelled' | 'done' | 'in_progress' | 'todo';
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Areas {
-  archived_at: Timestamp | null;
-  color: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
-  description: string | null;
-  icon: string | null;
+  description: Generated<string>;
   id: Generated<string>;
-  is_personal: Generated<boolean>;
-  labels: Generated<string[]>;
-  links: Generated<Json>;
-  parent_id: string | null;
   position: Generated<string>;
   space_id: string;
   title: string;
@@ -58,19 +55,19 @@ export interface Areas {
 }
 
 export interface Documents {
-  area_id: string;
   content: Generated<Json>;
   content_updated_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
+  folder_id: string | null;
   has_unversioned_changes: Generated<boolean>;
+  home: Generated<ItemHome>;
+  home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
   is_pinned: Generated<boolean>;
   labels: Generated<string[]>;
-  links: Generated<Json>;
-  parent_document_id: string | null;
   plain_text: Generated<string>;
   position: Generated<string>;
   search: ColumnType<string | null, never, never>;
@@ -87,7 +84,6 @@ export interface Documents {
 
 export interface Events {
   all_day: Generated<boolean>;
-  area_id: string;
   attendee_ids: Generated<string[]>;
   created_at: Generated<Timestamp>;
   created_by: string | null;
@@ -95,9 +91,11 @@ export interface Events {
   deleted_by: string | null;
   description: Generated<Json>;
   end_at: Timestamp;
+  folder_id: string | null;
+  home: Generated<ItemHome>;
+  home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
   labels: Generated<string[]>;
-  links: Generated<Json>;
   location: string | null;
   position: Generated<string>;
   recurrence: string | null;
@@ -105,6 +103,64 @@ export interface Events {
   space_id: string;
   start_at: Timestamp;
   timezone: Generated<string>;
+  title: string;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+  version: Generated<number>;
+}
+
+export interface Folders {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  deleted_at: Timestamp | null;
+  deleted_by: string | null;
+  id: Generated<string>;
+  parent_id: string | null;
+  position: Generated<string>;
+  space_id: string;
+  title: string;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+  version: Generated<number>;
+}
+
+export interface ItemLinks {
+  area_id: string | null;
+  created_at: Generated<Timestamp>;
+  created_by: Generated<string | null>;
+  document_id: string | null;
+  event_id: string | null;
+  folder_id: string | null;
+  id: Generated<string>;
+  position: Generated<string>;
+  project_id: string | null;
+  space_id: string;
+  task_id: string | null;
+}
+
+export interface ProjectAreas {
+  area_id: string;
+  area_position: Generated<string>;
+  created_at: Generated<Timestamp>;
+  created_by: Generated<string | null>;
+  id: Generated<string>;
+  project_id: string;
+  project_position: Generated<string>;
+  space_id: string;
+}
+
+export interface Projects {
+  completed_at: Timestamp | null;
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  deadline: Timestamp | null;
+  deleted_at: Timestamp | null;
+  deleted_by: string | null;
+  description: Generated<string>;
+  id: Generated<string>;
+  position: Generated<string>;
+  space_id: string;
+  status: Generated<ProjectStatus>;
   title: string;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
@@ -149,8 +205,21 @@ export interface SpaceMembers {
   user_id: string;
 }
 
+export interface Spaces {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  deleted_at: Timestamp | null;
+  deleted_by: string | null;
+  id: Generated<string>;
+  is_personal: Generated<boolean>;
+  space_id: ColumnType<string, never, never>;
+  title: string;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+  version: Generated<number>;
+}
+
 export interface Tasks {
-  area_id: string;
   assignee_id: string | null;
   completed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
@@ -159,10 +228,11 @@ export interface Tasks {
   deleted_by: string | null;
   description: Generated<Json>;
   due_at: Timestamp | null;
+  folder_id: string | null;
+  home: Generated<ItemHome>;
+  home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
   labels: Generated<string[]>;
-  links: Generated<Json>;
-  parent_task_id: string | null;
   position: Generated<string>;
   priority: Generated<number>;
   space_id: string;
@@ -188,9 +258,14 @@ export interface DB {
   areas: Areas;
   documents: Documents;
   events: Events;
+  folders: Folders;
+  item_links: ItemLinks;
+  project_areas: ProjectAreas;
+  projects: Projects;
   revisions: Revisions;
   space_invites: SpaceInvites;
   space_members: SpaceMembers;
+  spaces: Spaces;
   tasks: Tasks;
   users: Users;
 }

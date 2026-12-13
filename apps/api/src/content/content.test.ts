@@ -92,13 +92,13 @@ describe('conflict check', () => {
       'startsAt',
     ]);
     // a delete and restore in between conflicts with nothing
-    expect(conflictingFields(['title'], ['deleted_at'], FIELD_COLUMNS.area)).toEqual([]);
+    expect(conflictingFields(['title'], ['deleted_at'], FIELD_COLUMNS.document)).toEqual([]);
   });
 
   it('requestedFields ignores baseVersion and undefined values', () => {
-    expect(requestedFields({ baseVersion: 1, title: 'x', dueAt: null, areaId: undefined })).toEqual(
-      ['title', 'dueAt'],
-    );
+    expect(
+      requestedFields({ baseVersion: 1, title: 'x', dueAt: null, position: undefined }),
+    ).toEqual(['title', 'dueAt']);
   });
 
   it('sameValue: JSON-equal values and equal instants', () => {

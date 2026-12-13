@@ -205,12 +205,19 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     expect([res.statusCode, res.json()]).toEqual([200, expect.anything()]);
     return json(res);
   };
+  /** A folder (no folder routes yet: created through the database). */
+  async function folder(space: string, title: string): Promise<string> {
+    const { rows } = await q(`insert into folders (space_id, title) values ($1, $2) returning id`, [
+      space,
+      title,
+    ]);
+    return (rows[0] as { id: string }).id;
+  }
   const restore = (t: string, path: string, id: string, version: number | string, base: number) =>
     call('POST', `/api/${path}/${id}/revisions/${version}/restore`, t, { baseVersion: base });
 
-  it('lists, reads and restores revisions of areas, documents, tasks and events', async () => {
+  it('lists, reads and restores revisions of documents, tasks and events', async () => {
     const t = await team('h');
-    const area = await create(t.editor, 'areas', { spaceId: t.space, title: 'A1' });
     const doc = await create(t.editor, 'documents', { spaceId: t.space, title: 'D1' });
     const task = await create(t.editor, 'tasks', { spaceId: t.space, title: 'T1', priority: 1 });
     const event = await create(t.editor, 'events', {
@@ -220,7 +227,6 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
       endsAt: HOUR,
     });
     const cases = [
-      ['areas', area, { title: 'A2' }],
       ['documents', doc, { title: 'D2' }],
       ['tasks', task, { title: 'T2', status: 'done', priority: 3 }],
       ['events', event, { title: 'E2', allDay: true }],
@@ -300,22 +306,18 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     expect(
       (await call('POST', `/api/tasks/${task.id}/revisions/1/restore`, t.editor, {})).statusCode,
     ).toBe(400);
-    // a space is never reached through /api/areas
+    // the nested-area routes (and so a space through them) are gone
     expect((await call('GET', `/api/areas/${t.space}/revisions`, t.owner)).statusCode).toBe(404);
     expect((await restore(t.owner, 'areas', t.space, 1, 1)).statusCode).toBe(404);
-    // trashed object, and an object under a trashed area: 404
-    const area = await create(t.editor, 'areas', { spaceId: t.space, title: 'Box' });
-    const inner = await create(t.editor, 'tasks', {
-      spaceId: t.space,
-      areaId: area.id,
-      title: 'In',
-    });
+    // trashed object, and an object under a trashed folder: 404
+    const box = await folder(t.space, 'Box');
+    const inner = await create(t.editor, 'tasks', { spaceId: t.space, title: 'In' });
+    await q(`update tasks set home = 'resources', folder_id = $2 where id = $1`, [inner.id, box]);
     expect((await call('DELETE', `/api/tasks/${task.id}`, t.editor)).statusCode).toBe(204);
-    expect((await call('DELETE', `/api/areas/${area.id}`, t.editor)).statusCode).toBe(204);
+    await q(`update folders set deleted_at = now() where id = $1`, [box]);
     for (const [path, id, v] of [
       ['tasks', task.id, 6],
-      ['tasks', inner.id, 1],
-      ['areas', area.id, 2],
+      ['tasks', inner.id, 2],
     ] as const) {
       expect((await call('GET', `/api/${path}/${id}/revisions`, t.viewer)).statusCode).toBe(404);
       expect((await call('GET', `/api/${path}/${id}/revisions/1`, t.viewer)).statusCode).toBe(404);
@@ -359,33 +361,35 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
       'version',
     ]);
 
-    // the snapshot's area is in the trash now: 409 parent_trashed
-    const a = await create(t.editor, 'areas', { spaceId: t.space, title: 'A' });
-    const b = await create(t.editor, 'areas', { spaceId: t.space, title: 'B' });
-    const d1 = await create(t.editor, 'documents', {
-      spaceId: t.space,
-      areaId: a.id,
-      title: 'Doc',
-    });
-    const d2 = await patch(t.editor, 'documents', d1, { areaId: b.id, title: 'Doc 2' });
-    expect((await call('DELETE', `/api/areas/${a.id}`, t.editor)).statusCode).toBe(204);
-    const trashed = await restore(t.editor, 'documents', d1.id, 1, 2);
+    // the snapshot's folder is in the trash now: 409 parent_trashed (no move routes yet: the
+    // document is moved through the database)
+    const a = await folder(t.space, 'A');
+    const b = await folder(t.space, 'B');
+    const d0 = await create(t.editor, 'documents', { spaceId: t.space, title: 'Doc' });
+    await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [d0.id, a]);
+    const d1 = json(await call('GET', `/api/documents/${d0.id}`, t.viewer));
+    expect(d1).toMatchObject({ version: 2, home: 'resources', folderId: a });
+    await q(`update documents set folder_id = $2, title = 'Doc 2' where id = $1`, [d0.id, b]);
+    const d2 = json(await call('GET', `/api/documents/${d0.id}`, t.viewer));
+    expect(d2).toMatchObject({ version: 3, folderId: b, title: 'Doc 2' });
+    await q(`update folders set deleted_at = now() where id = $1`, [a]);
+    const trashed = await restore(t.editor, 'documents', d0.id, 2, 3);
     expect([trashed.statusCode, trashed.json()]).toEqual([409, { error: 'parent_trashed' }]);
-    expect((await call('POST', `/api/areas/${a.id}/restore`, t.editor)).statusCode).toBe(200);
+    await q(`update folders set deleted_at = null where id = $1`, [a]);
 
-    // document restore (metadata only): title and area; content, ydoc, plain_text and the
+    // document restore (metadata only): title, home and folder; content, ydoc, plain_text and the
     // unversioned-content flag untouched
     await q(
       `update documents set content = $2, plain_text = 'kept', ydoc = '\\x0102' where id = $1`,
-      [d1.id, JSON.stringify([{ type: 'paragraph', text: 'kept' }])],
+      [d0.id, JSON.stringify([{ type: 'paragraph', text: 'kept' }])],
     );
-    const res = await restore(t.editor, 'documents', d1.id, 1, d2.version);
+    const res = await restore(t.editor, 'documents', d0.id, 2, d2.version);
     expect(res.statusCode).toBe(200);
-    expect(json(res)).toMatchObject({ areaId: a.id, title: 'Doc', version: 3 });
+    expect(json(res)).toMatchObject({ home: 'resources', folderId: a, title: 'Doc', version: 4 });
     expect(json(res)).not.toHaveProperty('content');
     const { rows } = await q(
       `select content, plain_text, ydoc, has_unversioned_changes from documents where id = $1`,
-      [d1.id],
+      [d0.id],
     );
     expect(rows[0]).toEqual({
       content: [{ type: 'paragraph', text: 'kept' }],
@@ -395,8 +399,8 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     });
     // the metadata revision stores no content
     const revRows = await q(
-      `select content, created_by, contributor_ids from revisions where entity_id = $1 and version = 3`,
-      [d1.id],
+      `select content, created_by, contributor_ids from revisions where entity_id = $1 and version = 4`,
+      [d0.id],
     );
     expect(revRows.rows[0]).toEqual({
       content: null,
@@ -404,19 +408,15 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
       contributor_ids: [t.editorId],
     });
     const detail = (
-      await call('GET', `/api/documents/${d1.id}/revisions/3`, t.viewer)
+      await call('GET', `/api/documents/${d0.id}/revisions/4`, t.viewer)
     ).json() as Rev;
     expect(detail.kind).toBe('restore');
-    expect(Object.keys(detail.snapshot!).sort()).toEqual(Object.keys(d1).sort());
+    expect(Object.keys(detail.snapshot!).sort()).toEqual(Object.keys(d0).sort());
+    expect(detail.changedFields.sort()).toEqual(['folderId', 'title']);
 
-    // an area restored under its own descendant: 422 cycle
-    const x1 = await create(t.editor, 'areas', { spaceId: t.space, parentId: a.id, title: 'X' });
-    const y = await create(t.editor, 'areas', { spaceId: t.space, parentId: a.id, title: 'Y' });
-    const x2 = await patch(t.editor, 'areas', x1, { parentId: t.space });
-    await patch(t.editor, 'areas', y, { parentId: x1.id });
-    await patch(t.editor, 'areas', a, { parentId: y.id });
-    const cycle = await restore(t.editor, 'areas', x1.id, 1, x2.version);
-    expect([cycle.statusCode, cycle.json()]).toEqual([422, { error: 'cycle' }]);
+    // back to the Inbox (version 1): no folder check, home and folder restored together
+    const inbox = await restore(t.editor, 'documents', d0.id, 1, 4);
+    expect(json(inbox)).toMatchObject({ home: 'inbox', folderId: null, version: 5 });
   });
 
   it('GET /api/spaces/trash lists only trashed spaces I own', async () => {
