@@ -78,27 +78,12 @@ describe.skipIf(!adminUrl)('generated types against the schema (RLS as organizer
       await sql`set local role organizer_app`.execute(trx);
       await sql`select set_config('app.user_id', ${user.id}, true)`.execute(trx);
       await trx
-        .insertInto('areas')
-        .values({
-          id: spaceId,
-          space_id: spaceId,
-          parent_id: null,
-          title: 'Team',
-          created_by: user.id,
-        })
+        .insertInto('spaces')
+        .values({ id: spaceId, title: 'Team', created_by: user.id })
         .execute();
       const space = await trx
-        .selectFrom('areas')
-        .select([
-          'id',
-          'space_id',
-          'parent_id',
-          'title',
-          'labels',
-          'links',
-          'version',
-          'created_at',
-        ])
+        .selectFrom('spaces')
+        .select(['id', 'space_id', 'title', 'is_personal', 'version', 'created_at'])
         .where('id', '=', spaceId)
         .executeTakeFirstOrThrow();
       const members = await trx
@@ -107,9 +92,8 @@ describe.skipIf(!adminUrl)('generated types against the schema (RLS as organizer
         .where('space_id', '=', spaceId)
         .execute();
       const spaces = await trx
-        .selectFrom('areas')
+        .selectFrom('spaces')
         .select(['title', 'is_personal'])
-        .where('parent_id', 'is', null)
         .orderBy('title')
         .execute();
       const revision = await trx
@@ -122,22 +106,20 @@ describe.skipIf(!adminUrl)('generated types against the schema (RLS as organizer
 
     const { space, members, spaces, revision } = result;
     expectTypeOf(space.title).toEqualTypeOf<string>();
-    expectTypeOf(space.labels).toEqualTypeOf<string[]>();
+    expectTypeOf(space.space_id).toEqualTypeOf<string>();
     expectTypeOf(space.version).toEqualTypeOf<number>();
     expectTypeOf(space.created_at).toEqualTypeOf<Date>();
     expectTypeOf(revision.id).toEqualTypeOf<string>();
     expect(space).toMatchObject({
       id: spaceId,
       space_id: spaceId,
-      parent_id: null,
       title: 'Team',
-      labels: [],
-      links: [],
+      is_personal: false,
       version: 1,
     });
     expect(space.created_at).toBeInstanceOf(Date);
     expect(typeof revision.id).toBe('string');
-    expect(revision).toMatchObject({ op: 'create', version: 1, entity_type: 'area' });
+    expect(revision).toMatchObject({ op: 'create', version: 1, entity_type: 'space' });
     expect(members).toEqual([{ user_id: user.id, role: 'owner' }]);
     expect(spaces).toEqual([
       { title: 'Personal', is_personal: true },

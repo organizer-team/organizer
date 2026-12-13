@@ -90,6 +90,7 @@ itself, which the default types would wrongly allow in inserts and updates:
 
 - `documents.search` (`tsvector generated always`): `ColumnType<string | null, never, never>`, select only.
 - `revisions.id` (`bigint generated always as identity`): `ColumnType<string, never, never>`, select only.
+- `spaces.space_id` (`uuid generated always as (id) stored`): `ColumnType<string, never, never>`, select only.
 
 If a later schema change produces `unknown` or a wrong type, add an entry there and list it here.
 

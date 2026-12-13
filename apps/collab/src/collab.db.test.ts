@@ -268,7 +268,7 @@ describe.skipIf(!adminUrl)(
       members: Record<string, 'editor' | 'viewer' | 'owner'> = {},
     ) {
       const { rows } = await q<{ id: string }>(
-        `insert into areas (title, created_by) values ('Team', $1) returning id`,
+        `insert into spaces (title, created_by) values ('Team', $1) returning id`,
         [owner],
       );
       const sp = rows[0]!.id;
@@ -285,11 +285,35 @@ describe.skipIf(!adminUrl)(
     async function newDoc(sp: string, by: string): Promise<string> {
       await q(`select set_config('app.user_id', $1, false)`, [by]);
       const { rows } = await q<{ id: string }>(
-        `insert into documents (space_id, area_id, title) values ($1, $1, 'Doc') returning id`,
+        `insert into documents (space_id, title) values ($1, 'Doc') returning id`,
         [sp],
       );
       await q(`select set_config('app.user_id', '', false)`);
       return rows[0]!.id;
+    }
+
+    /** Moves `doc` into Resources, folder `inner` inside folder `outer` of space `sp`. */
+    async function nestedFolder(
+      sp: string,
+      doc: string,
+    ): Promise<{ outer: string; inner: string }> {
+      const outer = (
+        await q<{ id: string }>(
+          `insert into folders (space_id, title) values ($1, 'Outer') returning id`,
+          [sp],
+        )
+      ).rows[0]!.id;
+      const inner = (
+        await q<{ id: string }>(
+          `insert into folders (space_id, parent_id, title) values ($1, $2, 'Inner') returning id`,
+          [sp, outer],
+        )
+      ).rows[0]!.id;
+      await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [
+        doc,
+        inner,
+      ]);
+      return { outer, inner };
     }
 
     async function team() {
@@ -450,10 +474,34 @@ describe.skipIf(!adminUrl)(
         reason: 'forbidden',
       });
       const t2 = await team();
-      await q(`update areas set deleted_at = now() where id = $1`, [t2.sp]);
+      await q(`update spaces set deleted_at = now() where id = $1`, [t2.sp]);
       expect((await open(url, t2.doc, t2.owner.token)).result).toEqual({
         ok: false,
         reason: 'forbidden',
+      });
+      // a document in a subfolder of a trashed folder
+      const t3 = await team();
+      const inner = await nestedFolder(t3.sp, t3.doc);
+      await q(`update folders set deleted_at = now() where id = $1`, [inner.outer]);
+      expect((await open(url, t3.doc, t3.owner.token)).result).toEqual({
+        ok: false,
+        reason: 'forbidden',
+      });
+    });
+
+    it('trashing a folder above the document during a session closes the connection; restoring it allows reconnecting', async () => {
+      const { url } = await start();
+      const t = await team();
+      const { outer } = await nestedFolder(t.sp, t.doc);
+      const e = await open(url, t.doc, t.editor.token);
+      expect(e.result).toEqual({ ok: true, readOnly: false });
+      await q(`update folders set deleted_at = now() where id = $1`, [outer]);
+      await waitFor(() => e.closed !== null);
+      expect(e.closed).toEqual({ reason: 'access_revoked' });
+      await q(`update folders set deleted_at = null where id = $1`, [outer]);
+      expect((await open(url, t.doc, t.editor.token)).result).toEqual({
+        ok: true,
+        readOnly: false,
       });
     });
 

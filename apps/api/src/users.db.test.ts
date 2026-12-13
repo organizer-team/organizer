@@ -68,7 +68,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
     const { rows } = await q<{ users: number; spaces: number; members: number }>(
       `select
          (select count(*)::int from users where keycloak_sub = $1) as users,
-         (select count(*)::int from areas a join users u on a.created_by = u.id
+         (select count(*)::int from spaces a join users u on a.created_by = u.id
            where u.keycloak_sub = $1 and a.is_personal) as spaces,
          (select count(*)::int from space_members m join users u on m.user_id = u.id
            where u.keycloak_sub = $1) as members`,
@@ -320,7 +320,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
     );
     expect(res.statusCode).toBe(200);
     const { rows } = await q<{ id: string; space: string }>(
-      `select u.id, a.id as space from users u join areas a on a.created_by = u.id and a.is_personal
+      `select u.id, a.id as space from users u join spaces a on a.created_by = u.id and a.is_personal
         where u.keycloak_sub = $1`,
       [sub],
     );

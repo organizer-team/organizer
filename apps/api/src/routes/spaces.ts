@@ -40,28 +40,26 @@ const iso = (v: Date | string) => new Date(v).toISOString();
 /** The space as I see it under RLS (my role, isPersonal), or undefined if not visible. */
 function selectSpace(trx: Transaction<DB>, spaceId: string, userId: string) {
   return trx
-    .selectFrom('areas')
+    .selectFrom('spaces')
     .innerJoin('space_members', (j) =>
-      j.onRef('space_members.space_id', '=', 'areas.id').on('space_members.user_id', '=', userId),
+      j.onRef('space_members.space_id', '=', 'spaces.id').on('space_members.user_id', '=', userId),
     )
     .select([
-      'areas.id as id',
-      'areas.title as name',
+      'spaces.id as id',
+      'spaces.title as name',
       'space_members.role as role',
-      'areas.is_personal as isPersonal',
+      'spaces.is_personal as isPersonal',
     ])
-    .where('areas.id', '=', spaceId)
-    .where('areas.parent_id', 'is', null)
+    .where('spaces.id', '=', spaceId)
     .executeTakeFirst();
 }
 
 /** M6: a space that is not visible under RLS, or is in the trash, is 404. */
 async function requireSpace(trx: Transaction<DB>, spaceId: string): Promise<void> {
   const row = await trx
-    .selectFrom('areas')
+    .selectFrom('spaces')
     .select('id')
     .where('id', '=', spaceId)
-    .where('parent_id', 'is', null)
     .where('deleted_at', 'is', null)
     .executeTakeFirst();
   if (!row) throw notFound();
@@ -90,13 +88,12 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
   app.post('/api/spaces', async (request, reply) => {
     const me = currentUser(request);
     const { name } = parse(SpaceNameBody, request.body);
-    // The generated Insertable<Areas> requires space_id (no default); for a space it equals its own
-    // id, which the t0_space trigger sets anyway.
+    // The id is chosen here so the new space can be read back (spaces_select creation branch).
     const spaceId = randomUUID();
     const row = await withUserTx(db, me.id, async (trx) => {
       await trx
-        .insertInto('areas')
-        .values({ id: spaceId, space_id: spaceId, title: name, created_by: me.id })
+        .insertInto('spaces')
+        .values({ id: spaceId, title: name, created_by: me.id })
         .execute();
       return selectSpace(trx, spaceId, me.id);
     });
@@ -111,10 +108,9 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     const row = await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
       const updated = await trx
-        .updateTable('areas')
+        .updateTable('spaces')
         .set({ title: name })
         .where('id', '=', id)
-        .where('parent_id', 'is', null)
         .returning('id')
         .executeTakeFirst();
       if (!updated) throw forbidden(); // visible but not updatable under RLS
@@ -125,17 +121,16 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
   });
 
   // Soft delete (E1): the space goes to the trash with everything in it (hidden, not marked);
-  // only an owner may do it (areas_update), a personal space never (422 personal_space).
+  // only an owner may do it (spaces_update), a personal space never (422 personal_space).
   app.delete('/api/spaces/:id', async (request, reply) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
     await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
       const res = await trx
-        .updateTable('areas')
+        .updateTable('spaces')
         .set({ deleted_at: sql<Date>`now()` })
         .where('id', '=', id)
-        .where('parent_id', 'is', null)
         .where('deleted_at', 'is', null)
         .executeTakeFirst();
       if (res.numUpdatedRows === 0n) throw forbidden();
@@ -143,29 +138,28 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     return reply.code(204).send();
   });
 
-  // L1: trashed spaces I own, newest first. Trashed spaces stay visible under RLS (areas_select),
+  // L1: trashed spaces I own, newest first. Trashed spaces stay visible under RLS (spaces_select),
   // so a plain query suffices; static, so `/api/spaces/:id` never captures it.
   app.get('/api/spaces/trash', async (request) => {
     const me = currentUser(request);
     const rows = await withUserTx(db, me.id, (trx) =>
       trx
-        .selectFrom('areas')
+        .selectFrom('spaces')
         .innerJoin('space_members', (j) =>
           j
-            .onRef('space_members.space_id', '=', 'areas.id')
+            .onRef('space_members.space_id', '=', 'spaces.id')
             .on('space_members.user_id', '=', me.id)
             .on('space_members.role', '=', 'owner'),
         )
         .select([
-          'areas.id as id',
-          'areas.title as name',
-          'areas.deleted_at as deletedAt',
-          'areas.deleted_by as deletedBy',
+          'spaces.id as id',
+          'spaces.title as name',
+          'spaces.deleted_at as deletedAt',
+          'spaces.deleted_by as deletedBy',
         ])
-        .where('areas.parent_id', 'is', null)
-        .where('areas.deleted_at', 'is not', null)
-        .orderBy('areas.deleted_at', 'desc')
-        .orderBy('areas.id', 'desc')
+        .where('spaces.deleted_at', 'is not', null)
+        .orderBy('spaces.deleted_at', 'desc')
+        .orderBy('spaces.id', 'desc')
         .execute(),
     );
     return TrashedSpacesResponse.parse({
@@ -180,17 +174,15 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     const { id } = parse(SpaceParams, request.params);
     const row = await withUserTx(db, me.id, async (trx) => {
       const space = await trx
-        .selectFrom('areas')
+        .selectFrom('spaces')
         .select('deleted_at')
         .where('id', '=', id)
-        .where('parent_id', 'is', null)
         .executeTakeFirst();
       if (!space || space.deleted_at === null) throw notFound();
       const res = await trx
-        .updateTable('areas')
+        .updateTable('spaces')
         .set({ deleted_at: null })
         .where('id', '=', id)
-        .where('parent_id', 'is', null)
         .where('deleted_at', 'is not', null)
         .executeTakeFirst();
       if (res.numUpdatedRows === 0n) throw forbidden();

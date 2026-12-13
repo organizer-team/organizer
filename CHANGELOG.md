@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-12-13 · PARA step 1: spaces, projects, areas, folders, item homes, links (schema)
+
+Not committed yet.
+
+**Changes**
+
+- `db/schema.sql` rewritten in place (para-model l step 1, ADR-019, ADR-020):
+  - Types: `entity_type` with seven kinds, `item_home`, `project_status`.
+  - `spaces` is split out of `areas` (`space_id` generated as `id`); members and invites reference it. The personal-space triggers moved over with the same behaviour.
+  - New tables `projects`, `areas` (flat), `folders` (`t4_cycles`, `t4_depth` ≤ 20 levels → 422 `folder_too_deep`). Titles are trimmed, 1–200 code points (documents 0–200); descriptions ≤ 10 000.
+  - Documents, tasks and events get `home`, `folder_id` and `home_changed_at`. `area_id`, `parent_document_id`, `parent_task_id` and `links` are dropped.
+  - New `project_areas` and `item_links` tables, with positions on the link. Links stay in the same space and cannot be duplicated.
+  - Versioning, revision and notification triggers on all seven tables; `restore_revision` and `changed_fields_since` handle the new kinds.
+  - `folder_state` and `item_is_active` replace `area_is_live`.
+  - No hard delete by `organizer_app` on spaces and content tables (no policy, no grant). L2 column grants on the new tables.
+  - The `collab_*` functions use the new helpers.
+- API: area routes and `areaId` removed. Documents, tasks and events are created in Inbox and return `home` and `folderId`. History handles the new kinds; `folder_too_deep` is mapped; space routes use `spaces`.
+- Collab: `folder.deleted` (instead of `area.deleted`) rechecks access.
+- `db/tests.sql` rewritten and extended (400 checks, was 303). API, collab and shared tests updated. `packages/db/src/types.ts` regenerated.
+- `docs/database/README.md`, `db/README.md` and `CLAUDE.md` updated.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (400 checks).
+- `pnpm test`: exit 0; shared 74, editor 6, auth 10, api 172, collab 24 passed, none skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- strict-reviewer: APPROVED. Its major finding (no non-member tests for the new tables) and minor findings 3 and 5 are fixed.
+
+**Open**
+
+- Step 2: collab rechecks on `folder.updated` / `document.updated`; locking against races in the cycle and depth checks; error for restoring into a purged folder; `project.*` / `folder.*` notifications logged as warnings until `ChangeKind` grows; the `deadline` date type in codegen.
+- Step 3: `link_log` and `t5_link_check`. Until then `organizer_app` can already write the link tables, but no route does.
+- Steps 4–11 as planned in `docs/architecture/para-model.md`.
+
 ## 2026-12-12 · Account deletion: self-service Keycloak delete instead of a service account
 
 Not committed yet.

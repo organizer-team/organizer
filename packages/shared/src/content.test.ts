@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CreateDocumentBody,
   CreateEventBody,
   CreateTaskBody,
+  DocumentMeta,
   EventsQuery,
   ListQuery,
   TasksQuery,
@@ -47,6 +49,39 @@ describe('content request schemas', () => {
     expect(CreateTaskBody.safeParse({ spaceId: space, title: 'x', priority: 4 }).success).toBe(
       false,
     );
+  });
+
+  it('create and update bodies take no areaId (items are created in the Inbox)', () => {
+    expect(CreateTaskBody.safeParse({ spaceId: space, title: 'x', areaId: space }).success).toBe(
+      false,
+    );
+    expect(CreateDocumentBody.safeParse({ spaceId: space, title: '', areaId: space }).success).toBe(
+      false,
+    );
+    expect(UpdateTaskBody.safeParse({ baseVersion: 1, areaId: space }).success).toBe(false);
+  });
+
+  it('DocumentMeta: an item has a home (inbox or resources) and a nullable folderId', () => {
+    const ts = '2027-01-10T00:00:00.000Z';
+    const doc = {
+      id: space,
+      spaceId: space,
+      version: 1,
+      createdAt: ts,
+      updatedAt: ts,
+      createdBy: null,
+      updatedBy: null,
+      home: 'inbox',
+      folderId: null,
+      title: '',
+      position: 'a0',
+    };
+    expect(DocumentMeta.parse(doc)).toEqual(doc);
+    expect(DocumentMeta.safeParse({ ...doc, home: 'resources', folderId: space }).success).toBe(
+      true,
+    );
+    expect(DocumentMeta.safeParse({ ...doc, home: 'area' }).success).toBe(false);
+    expect(DocumentMeta.safeParse({ ...doc, folderId: undefined }).success).toBe(false);
   });
 
   it('UpdateTaskBody: baseVersion is required and positive', () => {

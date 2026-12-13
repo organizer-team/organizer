@@ -12,16 +12,14 @@ describe('history mapping', () => {
   });
 
   it('apiFields maps columns to API names per kind (M3)', () => {
-    expect(apiFields('area', ['parent_id', 'position', 'title'])).toEqual([
-      'parentId',
+    expect(apiFields('document', ['folder_id', 'home', 'position', 'title'])).toEqual([
+      'folderId',
+      'home',
       'position',
       'title',
     ]);
-    expect(apiFields('area', ['color', 'labels', 'deleted_at'])).toEqual(['deletedAt']);
-    expect(apiFields('document', ['area_id', 'content', 'is_pinned'])).toEqual([
-      'areaId',
-      'content',
-    ]);
+    expect(apiFields('document', ['labels', 'is_pinned', 'deleted_at'])).toEqual(['deletedAt']);
+    expect(apiFields('document', ['home_changed_at', 'content', 'is_pinned'])).toEqual(['content']);
     expect(apiFields('task', ['completed_at', 'due_at', 'status', 'assignee_id'])).toEqual([
       'completedAt',
       'dueAt',

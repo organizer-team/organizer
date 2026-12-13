@@ -1,13 +1,15 @@
 -- Organizer: PostgreSQL 16 schema.
--- Four entities (areas, documents, tasks, events), a shared revision log,
--- spaces with roles, and Row Level Security.
+-- Spaces with roles; the PARA entities (projects, areas, folders) and the items (documents, tasks,
+-- events) with one home each; links; a shared revision log; Row Level Security (ADR-019).
 -- Verified by tests.sql on PostgreSQL 16.
 
 create extension if not exists citext;
 
 -- ---------------------------------------------------------------- types
 
-create type entity_type as enum ('area', 'document', 'task', 'event');
+create type entity_type as enum ('space', 'project', 'area', 'folder', 'document', 'task', 'event');
+create type item_home as enum ('inbox', 'resources');
+create type project_status as enum ('active', 'completed');
 create type revision_op as enum ('create', 'update', 'delete', 'restore');
 create type revision_source as enum ('user', 'checkpoint', 'manual', 'system');
 -- order matters: viewer < editor < owner, comparison works with >=
@@ -79,45 +81,31 @@ begin
   return p <> 'A' || repeat('0', 26);
 end $$;
 
--- ---------------------------------------------------------------- areas
+-- ---------------------------------------------------------------- spaces
 
-create table areas (
+-- A space is the top level: membership, roles, invites, the personal flag and the space trash
+-- (ADR-019). Personal spaces are created only by the sign-up trigger (user_create_personal_space).
+create table spaces (
   id          uuid primary key default gen_random_uuid(),
-  space_id    uuid not null,
-  parent_id   uuid,
+  -- = id; lets guard_immutable, write_revision and notify_change read new.space_id like on the
+  -- content tables, so revisions.space_id and the notification's spaceId are set. NULL in BEFORE
+  -- triggers (PostgreSQL computes it afterwards), so meta_changed_fields ignores space_id.
+  space_id    uuid generated always as (id) stored,
+  title       text not null check (title = btrim(title) and char_length(title) between 1 and 200),
   is_personal boolean not null default false,
-  title       text not null check (char_length(title) between 1 and 200),
-  description text,
-  color       text check (color ~ '^#[0-9a-fA-F]{6}$'),
-  icon        text,
-  labels      text[] not null default '{}',
-  links       jsonb not null default '[]',
-  position    text not null default 'a0' collate "C" check (is_valid_position(position)),
-  archived_at timestamptz,
   version     int not null default 1,
   created_by  uuid references users (id) on delete set null,
   updated_by  uuid references users (id) on delete set null,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   deleted_at  timestamptz,
-  deleted_by  uuid references users (id) on delete set null,  -- set by trigger t2_trash
-  unique (space_id, id),
-  -- a space is an area without a parent; its space_id = id
-  check ((parent_id is null and space_id = id) or (parent_id is not null and space_id <> id)),
-  check (not is_personal or parent_id is null),
-  foreign key (space_id, parent_id) references areas (space_id, id) on delete cascade
-    deferrable initially deferred
+  deleted_by  uuid references users (id) on delete set null  -- set by trigger t2_trash
 );
--- for a space, space_id points to the row itself
-alter table areas add foreign key (space_id) references areas (id) on delete cascade
-  deferrable initially deferred;
-
-create index areas_tree_idx on areas (space_id, parent_id, position) where deleted_at is null;
 
 -- ---------------------------------------------------------------- space members
 
 create table space_members (
-  space_id   uuid not null references areas (id) on delete cascade,
+  space_id   uuid not null references spaces (id) on delete cascade,
   user_id    uuid not null references users (id) on delete cascade,
   role       space_role not null,
   invited_by uuid references users (id) on delete set null,
@@ -128,7 +116,7 @@ create index space_members_user_idx on space_members (user_id);
 
 create table space_invites (
   id          uuid primary key default gen_random_uuid(),
-  space_id    uuid not null references areas (id) on delete cascade,
+  space_id    uuid not null references spaces (id) on delete cascade,
   email       citext not null,              -- only this (verified) email can accept
   role        space_role not null check (role <> 'owner'),
   token_hash  bytea not null unique check (octet_length(token_hash) = 32),  -- sha256 of the token, computed by the API
@@ -138,16 +126,84 @@ create table space_invites (
   created_at  timestamptz not null default now()
 );
 
--- ---------------------------------------------------------------- documents
+-- ---------------------------------------------------------------- projects, areas, folders (PARA)
+
+-- A project: holds only links (project_areas, item_links), never items (D21).
+create table projects (
+  id           uuid primary key default gen_random_uuid(),
+  space_id     uuid not null references spaces (id) on delete cascade,
+  title        text not null check (title = btrim(title) and char_length(title) between 1 and 200),
+  description  text not null default '' check (char_length(description) <= 10000),  -- plain text
+  deadline     date,                                   -- date only, independent of linked items
+  status       project_status not null default 'active',
+  completed_at timestamptz,
+  position     text not null default 'a0' collate "C" check (is_valid_position(position)),  -- Projects list
+  version      int not null default 1,
+  created_by   uuid references users (id) on delete set null,
+  updated_by   uuid references users (id) on delete set null,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  deleted_at   timestamptz,
+  deleted_by   uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  unique (space_id, id),
+  check ((status = 'completed') = (completed_at is not null))
+);
+create index projects_list_idx on projects (space_id, status, position) where deleted_at is null;
+create index projects_deadline_idx on projects (space_id, deadline)
+  where deadline is not null and deleted_at is null;
+
+-- A PARA area: flat (no parent), holds only links.
+create table areas (
+  id          uuid primary key default gen_random_uuid(),
+  space_id    uuid not null references spaces (id) on delete cascade,
+  title       text not null check (title = btrim(title) and char_length(title) between 1 and 200),
+  description text not null default '' check (char_length(description) <= 10000),  -- plain text
+  position    text not null default 'a0' collate "C" check (is_valid_position(position)),   -- Areas list
+  version     int not null default 1,
+  created_by  uuid references users (id) on delete set null,
+  updated_by  uuid references users (id) on delete set null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  deleted_at  timestamptz,
+  deleted_by  uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  unique (space_id, id)
+);
+create index areas_list_idx on areas (space_id, position) where deleted_at is null;
+
+-- A folder of Resources; nested by parent_id (null: the Resources root), at most 20 levels, no
+-- cycles (triggers t4_cycles, t4_depth).
+create table folders (
+  id          uuid primary key default gen_random_uuid(),
+  space_id    uuid not null references spaces (id) on delete cascade,
+  parent_id   uuid,
+  title       text not null check (title = btrim(title) and char_length(title) between 1 and 200),
+  position    text not null default 'a0' collate "C" check (is_valid_position(position)),
+  version     int not null default 1,
+  created_by  uuid references users (id) on delete set null,
+  updated_by  uuid references users (id) on delete set null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  deleted_at  timestamptz,
+  deleted_by  uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  unique (space_id, id),
+  foreign key (space_id, parent_id) references folders (space_id, id) on delete cascade
+);
+create index folders_tree_idx on folders (space_id, parent_id, position) where deleted_at is null;
+
+-- ---------------------------------------------------------------- items: documents, tasks, events
+-- Every item has exactly one home: Inbox (home = 'inbox', folder_id null) or Resources
+-- (home = 'resources'; folder_id null = the Resources root). home_changed_at is set by trigger
+-- t2_home on insert and whenever home changes (Inbox order: newest arrival first). The folder FK
+-- has no action: deleting a folder must delete its items first (purge_trash).
 
 create table documents (
   id                      uuid primary key default gen_random_uuid(),
-  space_id                uuid not null references areas (id) on delete cascade,
-  area_id                 uuid not null,
-  parent_document_id      uuid,
-  title                   text not null check (char_length(title) <= 200),
+  space_id                uuid not null references spaces (id) on delete cascade,
+  home                    item_home not null default 'inbox',
+  folder_id               uuid,
+  home_changed_at         timestamptz not null default now(),
+  title                   text not null check (title = btrim(title) and char_length(title) <= 200),
   labels                  text[] not null default '{}',
-  links                   jsonb not null default '[]',
   position                text not null default 'a0' collate "C" check (is_valid_position(position)),
   is_pinned               boolean not null default false,
   content                 jsonb not null default '[]',   -- editor block tree (for reads and search)
@@ -166,24 +222,24 @@ create table documents (
   deleted_at              timestamptz,
   deleted_by              uuid references users (id) on delete set null,  -- set by trigger t2_trash
   unique (space_id, id),
-  foreign key (space_id, area_id) references areas (space_id, id) on delete cascade,
-  foreign key (space_id, parent_document_id) references documents (space_id, id) on delete cascade
+  constraint documents_home_check check (home = 'resources' or folder_id is null),
+  foreign key (space_id, folder_id) references folders (space_id, id)
 );
 comment on column documents.ydoc is
   'Yjs update (Y.encodeStateAsUpdate) of the document; the BlockNote XML fragment is named "blocknote".';
-create index documents_area_idx   on documents (space_id, area_id, position) where deleted_at is null;
+create index documents_home_idx   on documents (space_id, home, folder_id, position) where deleted_at is null;
+create index documents_inbox_idx  on documents (space_id, home_changed_at desc, id)
+  where home = 'inbox' and deleted_at is null;
 create index documents_search_idx on documents using gin (search);
-create index documents_links_idx  on documents using gin (links jsonb_path_ops);
 create index documents_labels_idx on documents using gin (labels);
-
--- ---------------------------------------------------------------- tasks
 
 create table tasks (
   id              uuid primary key default gen_random_uuid(),
-  space_id        uuid not null references areas (id) on delete cascade,
-  area_id         uuid not null,
-  parent_task_id  uuid,
-  title           text not null check (char_length(title) between 1 and 200),
+  space_id        uuid not null references spaces (id) on delete cascade,
+  home            item_home not null default 'inbox',
+  folder_id       uuid,
+  home_changed_at timestamptz not null default now(),
+  title           text not null check (title = btrim(title) and char_length(title) between 1 and 200),
   description     jsonb not null default '[]',           -- blocks, no real-time co-editing
   status          task_status not null default 'todo',
   priority        smallint not null default 0 check (priority between 0 and 3),
@@ -191,7 +247,6 @@ create table tasks (
   due_at          timestamptz,
   completed_at    timestamptz,
   labels          text[] not null default '{}',
-  links           jsonb not null default '[]',
   position        text not null default 'a0' collate "C" check (is_valid_position(position)),
   version         int not null default 1,
   created_by      uuid references users (id) on delete set null,
@@ -202,57 +257,110 @@ create table tasks (
   deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
   unique (space_id, id),
   check ((status = 'done') = (completed_at is not null)),
-  foreign key (space_id, area_id) references areas (space_id, id) on delete cascade,
-  foreign key (space_id, parent_task_id) references tasks (space_id, id) on delete cascade,
+  constraint tasks_home_check check (home = 'resources' or folder_id is null),
+  foreign key (space_id, folder_id) references folders (space_id, id),
   -- the assignee must be a member of the space; the field is nulled when the member leaves
   foreign key (space_id, assignee_id) references space_members (space_id, user_id)
     on delete set null (assignee_id)
 );
-create index tasks_area_idx     on tasks (space_id, area_id, status, position) where deleted_at is null;
+create index tasks_home_idx     on tasks (space_id, home, folder_id, position) where deleted_at is null;
+create index tasks_inbox_idx    on tasks (space_id, home_changed_at desc, id)
+  where home = 'inbox' and deleted_at is null;
 create index tasks_assignee_idx on tasks (assignee_id, status, due_at) where deleted_at is null;
-create index tasks_parent_idx   on tasks (parent_task_id, position) where parent_task_id is not null;
-create index tasks_links_idx    on tasks using gin (links jsonb_path_ops);
 create index tasks_labels_idx   on tasks using gin (labels);
 
--- ---------------------------------------------------------------- events
-
 create table events (
-  id           uuid primary key default gen_random_uuid(),
-  space_id     uuid not null references areas (id) on delete cascade,
-  area_id      uuid not null,
-  title        text not null check (char_length(title) between 1 and 200),
-  description  jsonb not null default '[]',
-  start_at     timestamptz not null,
-  end_at       timestamptz not null,
-  all_day      boolean not null default false,
-  timezone     text not null default 'UTC',
-  location     text,
-  recurrence   text,                                     -- RRULE
-  reminders    int[] not null default '{}',              -- minutes before start
-  attendee_ids uuid[] not null default '{}',
-  labels       text[] not null default '{}',
-  links        jsonb not null default '[]',
-  position     text not null default 'a0' collate "C" check (is_valid_position(position)),
-  version      int not null default 1,
-  created_by   uuid references users (id) on delete set null,
-  updated_by   uuid references users (id) on delete set null,
-  created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now(),
-  deleted_at   timestamptz,
-  deleted_by   uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  id              uuid primary key default gen_random_uuid(),
+  space_id        uuid not null references spaces (id) on delete cascade,
+  home            item_home not null default 'inbox',
+  folder_id       uuid,
+  home_changed_at timestamptz not null default now(),
+  title           text not null check (title = btrim(title) and char_length(title) between 1 and 200),
+  description     jsonb not null default '[]',
+  start_at        timestamptz not null,
+  end_at          timestamptz not null,
+  all_day         boolean not null default false,
+  timezone        text not null default 'UTC',
+  location        text,
+  recurrence      text,                                     -- RRULE
+  reminders       int[] not null default '{}',              -- minutes before start
+  attendee_ids    uuid[] not null default '{}',
+  labels          text[] not null default '{}',
+  position        text not null default 'a0' collate "C" check (is_valid_position(position)),
+  version         int not null default 1,
+  created_by      uuid references users (id) on delete set null,
+  updated_by      uuid references users (id) on delete set null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  deleted_at      timestamptz,
+  deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
   unique (space_id, id),
   check (end_at >= start_at),
-  foreign key (space_id, area_id) references areas (space_id, id) on delete cascade
+  constraint events_home_check check (home = 'resources' or folder_id is null),
+  foreign key (space_id, folder_id) references folders (space_id, id)
 );
+create index events_home_idx   on events (space_id, home, folder_id, position) where deleted_at is null;
+create index events_inbox_idx  on events (space_id, home_changed_at desc, id)
+  where home = 'inbox' and deleted_at is null;
 create index events_range_idx  on events (space_id, start_at) where deleted_at is null;
-create index events_links_idx  on events using gin (links jsonb_path_ops);
 create index events_labels_idx on events using gin (labels);
+
+-- ---------------------------------------------------------------- links (ADR-019, para-model b.4)
+-- Links are not entities: no version, no revision. Every FK is composite with space_id, so both ends
+-- are in the link's space. created_by defaults to the current user; organizer_app cannot supply it
+-- (column-level INSERT grant). The link rules (both ends live, folder targets in Resources, ...) come
+-- with the link routes.
+
+-- Project <-> area: one row, a position on each side (D26).
+create table project_areas (
+  id               uuid primary key default gen_random_uuid(),
+  space_id         uuid not null,
+  project_id       uuid not null,
+  area_id          uuid not null,
+  project_position text not null default 'a0' collate "C" check (is_valid_position(project_position)),
+  area_position    text not null default 'a0' collate "C" check (is_valid_position(area_position)),
+  created_by       uuid default app_user_id() references users (id) on delete set null,
+  created_at       timestamptz not null default now(),
+  unique (project_id, area_id),
+  foreign key (space_id, project_id) references projects (space_id, id) on delete cascade,
+  foreign key (space_id, area_id)    references areas    (space_id, id) on delete cascade
+);
+create index project_areas_area_idx on project_areas (area_id, area_position);
+create index project_areas_project_idx on project_areas (project_id, project_position);
+
+-- Container (project, area or folder) -> item (document, task or event): exactly one of each.
+create table item_links (
+  id          uuid primary key default gen_random_uuid(),
+  space_id    uuid not null,
+  project_id  uuid,
+  area_id     uuid,
+  folder_id   uuid,
+  document_id uuid,
+  task_id     uuid,
+  event_id    uuid,
+  position    text not null default 'a0' collate "C" check (is_valid_position(position)),  -- order in the owner
+  created_by  uuid default app_user_id() references users (id) on delete set null,
+  created_at  timestamptz not null default now(),
+  constraint item_links_one_owner check (num_nonnulls(project_id, area_id, folder_id) = 1),
+  constraint item_links_one_target check (num_nonnulls(document_id, task_id, event_id) = 1),
+  foreign key (space_id, project_id)  references projects  (space_id, id) on delete cascade,
+  foreign key (space_id, area_id)     references areas     (space_id, id) on delete cascade,
+  foreign key (space_id, folder_id)   references folders   (space_id, id) on delete cascade,
+  foreign key (space_id, document_id) references documents (space_id, id) on delete cascade,
+  foreign key (space_id, task_id)     references tasks     (space_id, id) on delete cascade,
+  foreign key (space_id, event_id)    references events    (space_id, id) on delete cascade
+);
+-- uuids are unique across tables, so coalesce() is a safe pair key
+create unique index item_links_pair_idx on item_links
+  (coalesce(project_id, area_id, folder_id), coalesce(document_id, task_id, event_id));
+create index item_links_owner_idx on item_links (coalesce(project_id, area_id, folder_id), position);
+create index item_links_target_idx on item_links (coalesce(document_id, task_id, event_id));
 
 -- ---------------------------------------------------------------- revision log
 
 create table revisions (
   id             bigint generated always as identity primary key,
-  space_id       uuid not null references areas (id) on delete cascade,
+  space_id       uuid not null references spaces (id) on delete cascade,
   entity_type    entity_type not null,
   entity_id      uuid not null,
   version        int not null,
@@ -305,16 +413,18 @@ $$;
 -- changes only together with deleted_at (trigger t2_trash), which is counted, so a delete or restore
 -- still creates its revision and changed_fields lists only deleted_at. created_by is excluded too: it is
 -- immutable (guard_immutable) and only cleared by the FK action when the user is deleted, which must not
--- create a version.
+-- create a version. space_id is excluded: it is immutable (guard_immutable), and on spaces it is a
+-- generated column that reads NULL in BEFORE triggers. home_changed_at is excluded: it follows home
+-- (trigger t2_home), which is counted.
 create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
 language sql immutable as $$
   with
     o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
-                               'deleted_by','created_by'] as j),
+                               'deleted_by','created_by','space_id','home_changed_at'] as j),
     n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
-                               'deleted_by','created_by'] as j)
+                               'deleted_by','created_by','space_id','home_changed_at'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -337,7 +447,7 @@ language sql stable set search_path = pg_catalog, public, pg_temp as $$
                           where oid = 'public.documents'::regclass)
 $$;
 
--- Common rules for all four tables: immutable fields.
+-- Common rules for the seven entity tables: immutable fields.
 create function guard_immutable() returns trigger
 language plpgsql as $$
 begin
@@ -506,38 +616,46 @@ begin
   return null;
 end $$;
 
--- Attach to the four tables. Triggers fire in alphabetical order of their names.
-create trigger t1_guard before update on areas     for each row execute function guard_immutable();
-create trigger t1_guard before update on documents for each row execute function guard_immutable();
-create trigger t1_guard before update on tasks     for each row execute function guard_immutable();
-create trigger t1_guard before update on events    for each row execute function guard_immutable();
+-- Items: home_changed_at is the time the item arrived in its home (Inbox order, newest first). Set on
+-- insert and whenever home changes; a client cannot set it otherwise.
+create function item_set_home_changed_at() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' or new.home is distinct from old.home then
+    new.home_changed_at := now();
+  else
+    new.home_changed_at := old.home_changed_at;
+  end if;
+  return new;
+end $$;
+
+-- Attach to the seven entity tables. Triggers fire in alphabetical order of their names.
+do $$
+declare
+  t text;
+  k text;
+begin
+  foreach t in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    k := case t when 'spaces' then 'space' when 'projects' then 'project' when 'areas' then 'area'
+                when 'folders' then 'folder' when 'documents' then 'document' when 'tasks' then 'task'
+                else 'event' end;
+    execute format('create trigger t1_guard before update on %I for each row execute function guard_immutable()', t);
+    execute format('create trigger t2_trash before insert or update on %I for each row execute function trash_set_deleted_by()', t);
+    execute format('create trigger t3_bump before insert or update on %I for each row execute function bump_version()', t);
+    execute format('create trigger t9_revision after insert or update on %I for each row execute function write_revision(%L)', t, k);
+  end loop;
+  foreach t in array array['documents', 'tasks', 'events'] loop
+    execute format('create trigger t2_home before insert or update on %I for each row execute function item_set_home_changed_at()', t);
+  end loop;
+end $$;
 
 create trigger t2_content before update on documents for each row execute function document_content_guard();
-
-create trigger t2_trash before insert or update on areas     for each row execute function trash_set_deleted_by();
-create trigger t2_trash before insert or update on documents for each row execute function trash_set_deleted_by();
-create trigger t2_trash before insert or update on tasks     for each row execute function trash_set_deleted_by();
-create trigger t2_trash before insert or update on events    for each row execute function trash_set_deleted_by();
-
-create trigger t3_bump before insert or update on areas     for each row execute function bump_version();
-create trigger t3_bump before insert or update on documents for each row execute function bump_version();
-create trigger t3_bump before insert or update on tasks     for each row execute function bump_version();
-create trigger t3_bump before insert or update on events    for each row execute function bump_version();
-
-create trigger t9_revision after insert or update on areas
-  for each row execute function write_revision('area');
-create trigger t9_revision after insert or update on documents
-  for each row execute function write_revision('document');
-create trigger t9_revision after insert or update on tasks
-  for each row execute function write_revision('task');
-create trigger t9_revision after insert or update on events
-  for each row execute function write_revision('event');
 
 -- Live updates: one notification per changed row on channel organizer_changes.
 -- The API LISTENs and forwards it over Server-Sent Events; the client refetches.
 -- The payload carries no row data (NOTIFY payloads are limited to 8000 bytes), only exactly
 -- {"type": "<kind>.<op>", "id", "spaceId", "version"}:
---   kind: area, document, task, event; 'space' for an area without a parent; member, invite (below).
+--   kind: space, project, area, folder, document, task, event; member, invite (below).
 --   op: created (INSERT), deleted (deleted_at null -> set, or a hard DELETE such as purge_trash),
 --       restored (deleted_at set -> null), updated (any other metadata change).
 -- An UPDATE notifies only when a metadata field changed (meta_changed_fields) or a new version was
@@ -576,9 +694,6 @@ begin
       v_op := 'updated';
     end if;
   end if;
-  if v_kind = 'area' and v_row ->> 'parent_id' is null then
-    v_kind := 'space';
-  end if;
   perform public.organizer_send_notify('organizer_changes', json_build_object(
     'type',    v_kind || '.' || v_op,
     'id',      v_row -> 'id',
@@ -607,59 +722,55 @@ create trigger t9_notify after insert or update or delete on space_members
 create trigger t9_notify after insert or update or delete on space_invites
   for each row execute function notify_member_change('invite', 'id');
 
-create trigger t9_notify after insert or update or delete on areas
-  for each row execute function notify_change('area');
-create trigger t9_notify after insert or update or delete on documents
-  for each row execute function notify_change('document');
-create trigger t9_notify after insert or update or delete on tasks
-  for each row execute function notify_change('task');
-create trigger t9_notify after insert or update or delete on events
-  for each row execute function notify_change('event');
-
--- ================================================================ area triggers
-
--- space_id: equals id for a space, taken from the parent for a nested area.
-create function area_set_space() returns trigger
-language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+do $$
+declare
+  t text;
 begin
-  if new.parent_id is null then
-    new.space_id := new.id;
-    if coalesce(new.created_by, app_user_id()) is null then
-      raise exception 'space needs an owner (created_by)';
-    end if;
-  else
-    select space_id into new.space_id from areas where id = new.parent_id;
-    if new.space_id is null then
-      raise exception 'parent area not found or not visible' using errcode = '23503';
-    end if;
+  foreach t in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    execute format('create trigger t9_notify after insert or update or delete on %I for each row execute function notify_change(%L)',
+                   t, case t when 'spaces' then 'space' when 'projects' then 'project' when 'areas' then 'area'
+                             when 'folders' then 'folder' when 'documents' then 'document' when 'tasks' then 'task'
+                             else 'event' end);
+  end loop;
+end $$;
+
+-- ================================================================ space triggers
+
+-- A space needs an owner: its creator (app.user_id under the API, bump_version L4; the supplied
+-- created_by for the sign-up trigger and the superuser).
+create function space_check_owner() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if coalesce(new.created_by, public.app_user_id()) is null then
+    raise exception 'space needs an owner (created_by)';
   end if;
   return new;
 end $$;
-create trigger t0_space before insert on areas for each row execute function area_set_space();
+create trigger t0_space before insert on spaces for each row execute function space_check_owner();
 
 -- The creator of a space becomes its owner.
-create function area_add_owner() returns trigger
+create function space_add_owner() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
   insert into space_members (space_id, user_id, role)
   values (new.id, new.created_by, 'owner');
   return null;
 end $$;
-create trigger t8_owner after insert on areas
-  for each row when (new.parent_id is null) execute function area_add_owner();
+create trigger t8_owner after insert on spaces
+  for each row execute function space_add_owner();
 
--- A personal space cannot be moved, archived, trashed or erased. Only the owner of the areas table
--- may delete it: that is delete_user_spaces (security definer) on account deletion, so
--- delete_user_spaces must be owned by the owner of areas (tests.sql checks it). Not security
--- definer on purpose, so current_user is the real caller and no setting can forge the permission.
--- pg_temp comes last in search_path and the catalog is qualified, so a temp table cannot shadow it.
-create function area_protect_personal() returns trigger
+-- A personal space cannot be trashed or erased. Only the owner of the spaces table may delete it:
+-- that is delete_user_spaces (security definer) on account deletion, so delete_user_spaces must be
+-- owned by the owner of spaces (tests.sql checks it). Not security definer on purpose, so
+-- current_user is the real caller and no setting can forge the permission. pg_temp comes last in
+-- search_path and the catalog is qualified, so a temp table cannot shadow it.
+create function space_protect_personal() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 begin
   if tg_op = 'DELETE' then
     if old.is_personal
        and current_user <> (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
-                           where oid = 'public.areas'::regclass) then
+                           where oid = 'public.spaces'::regclass) then
       raise exception 'personal space cannot be deleted' using errcode = '23514', constraint = 'personal_space';
     end if;
     return old;
@@ -667,25 +778,17 @@ begin
   if new.is_personal <> old.is_personal then
     raise exception 'is_personal is immutable' using errcode = '23514';
   end if;
-  if old.is_personal and (new.deleted_at is not null or new.archived_at is not null) then
-    raise exception 'personal space cannot be archived or deleted' using errcode = '23514', constraint = 'personal_space';
-  end if;
-  if new.parent_id is distinct from old.parent_id then
-    -- move inside a space: the parent must be in the same space (checked by the FK)
-    if old.parent_id is null or new.parent_id is null then
-      raise exception 'a space cannot become a nested area and vice versa' using errcode = '23514';
-    end if;
-    -- checked here, not only by the deferred FK, so the error comes at once and carries a name
-    if not exists (select 1 from public.areas where id = new.parent_id and space_id = old.space_id) then
-      raise exception 'parent area is in another space' using errcode = '23514', constraint = 'cross_space';
-    end if;
+  if old.is_personal and new.deleted_at is not null then
+    raise exception 'personal space cannot be trashed or deleted' using errcode = '23514', constraint = 'personal_space';
   end if;
   return new;
 end $$;
-create trigger t1_personal before update or delete on areas
-  for each row execute function area_protect_personal();
+create trigger t1_personal before update or delete on spaces
+  for each row execute function space_protect_personal();
 
--- Cycle protection for trees (parent_id, parent_task_id, parent_document_id).
+-- ================================================================ folder triggers
+
+-- Cycle protection for trees (folders.parent_id).
 create function forbid_cycles() returns trigger
 language plpgsql as $$
 declare
@@ -707,15 +810,52 @@ begin
   end if;
   return new;
 end $$;
-create trigger t4_cycles before update on areas
+create trigger t4_cycles before update on folders
   for each row when (new.parent_id is distinct from old.parent_id)
   execute function forbid_cycles('parent_id');
-create trigger t4_cycles before update on tasks
-  for each row when (new.parent_task_id is distinct from old.parent_task_id)
-  execute function forbid_cycles('parent_task_id');
-create trigger t4_cycles before update on documents
-  for each row when (new.parent_document_id is distinct from old.parent_document_id)
-  execute function forbid_cycles('parent_document_id');
+
+-- At most 20 folder levels below the Resources root: the new parent's chain plus the folder plus its
+-- deepest subfolder (a moved folder brings its subtree along). Error folder_too_deep (API 422).
+-- Security definer so that the whole chain counts, whatever the caller sees (RLS is per space, so
+-- in practice it sees all of it); it reads only folders of the row's own tree.
+create function folder_check_depth() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_above int;
+  v_below int;
+begin
+  -- a parent of another space (or none): leave it to the composite FK (23503)
+  if new.parent_id is not null
+     and not exists (select 1 from folders f where f.id = new.parent_id and f.space_id = new.space_id) then
+    return new;
+  end if;
+  if new.parent_id is null then
+    v_above := 0;
+  else
+    with recursive up as (
+      select f.id, f.parent_id, 1 as n from folders f where f.id = new.parent_id
+      union all
+      select f.id, f.parent_id, up.n + 1 from folders f join up on f.id = up.parent_id where up.n <= 21
+    )
+    select coalesce(max(n), 0) into v_above from up;
+  end if;
+  if tg_op = 'INSERT' then
+    v_below := 0;
+  else
+    with recursive down as (
+      select f.id, 1 as n from folders f where f.parent_id = new.id
+      union all
+      select f.id, down.n + 1 from folders f join down on f.parent_id = down.id where down.n <= 21
+    )
+    select coalesce(max(n), 0) into v_below from down;
+  end if;
+  if v_above + 1 + v_below > 20 then
+    raise exception 'folders nest at most 20 levels' using errcode = '23514', constraint = 'folder_too_deep';
+  end if;
+  return new;
+end $$;
+create trigger t4_depth before insert or update of parent_id on folders
+  for each row execute function folder_check_depth();
 
 -- ================================================================ member triggers
 
@@ -726,8 +866,8 @@ begin
   -- Serialize owner checks per space: two transactions removing or demoting each other's owner rows
   -- would otherwise each still see the other owner and both commit. The lock is taken in this
   -- statement, so the count below (a new snapshot) sees what the other transaction committed.
-  perform 1 from areas where id = old.space_id for no key update;
-  if exists (select 1 from areas where id = old.space_id)
+  perform 1 from spaces where id = old.space_id for no key update;
+  if exists (select 1 from spaces where id = old.space_id)
      and not exists (select 1 from space_members where space_id = old.space_id and role = 'owner') then
     raise exception 'last_owner' using errcode = '23514', constraint = 'last_owner',
       detail = 'space must keep at least one owner';
@@ -742,10 +882,10 @@ create constraint trigger t_owner_left after delete or update on space_members
 create function member_protect_personal() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
-  v_space areas;
+  v_space spaces;
 begin
   if tg_op in ('UPDATE', 'DELETE') then
-    select * into v_space from areas where id = old.space_id;
+    select * into v_space from spaces where id = old.space_id;
     if v_space.is_personal then
       if tg_op = 'DELETE' then
         if old.user_id = v_space.created_by then
@@ -759,7 +899,7 @@ begin
     end if;
     if tg_op = 'DELETE' then return old; end if;
   end if;
-  select * into v_space from areas where id = new.space_id;
+  select * into v_space from spaces where id = new.space_id;
   if v_space.is_personal and (new.user_id is distinct from v_space.created_by or new.role <> 'owner') then
     raise exception 'personal space cannot have other members' using errcode = '23514', constraint = 'personal_space';
   end if;
@@ -772,7 +912,7 @@ create trigger t1_personal before insert or update or delete on space_members
 create function invite_protect_personal() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  if exists (select 1 from areas where id = new.space_id and is_personal) then
+  if exists (select 1 from spaces where id = new.space_id and is_personal) then
     raise exception 'personal space cannot have invites' using errcode = '23514', constraint = 'personal_space';
   end if;
   return new;
@@ -785,9 +925,8 @@ create trigger t1_personal before insert or update of space_id on space_invites
 create function delete_user_spaces() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  delete from areas
-   where parent_id is null
-     and id in (select m.space_id from space_members m
+  delete from spaces
+   where id in (select m.space_id from space_members m
                  where m.user_id = old.id and m.role = 'owner'
                    and not exists (select 1 from space_members o
                                     where o.space_id = m.space_id and o.role = 'owner' and o.user_id <> old.id));
@@ -800,7 +939,7 @@ create trigger t1_spaces before delete on users
 create function user_create_personal_space() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  insert into areas (title, is_personal, created_by) values ('Personal', true, new.id);
+  insert into spaces (title, is_personal, created_by) values ('Personal', true, new.id);
   return null;
 end $$;
 create trigger t9_personal after insert on users
@@ -881,7 +1020,7 @@ begin
   if v_inv.expires_at <= now() then
     raise exception 'invite_expired' using errcode = '22023', constraint = 'invite_expired';
   end if;
-  if exists (select 1 from areas where id = v_inv.space_id and deleted_at is not null) then
+  if exists (select 1 from spaces where id = v_inv.space_id and deleted_at is not null) then
     raise exception 'invite_invalid' using errcode = '22023', constraint = 'invite_invalid',
       detail = 'the space is in the trash';
   end if;
@@ -912,17 +1051,20 @@ $$;
 -- otherwise; a space is never restored here: P0002, like an unknown version). The trash state
 -- (deleted_at) is never touched (trash and untrash are separate, E1), and this is not a checkpoint.
 -- Restored fields:
---   areas:     title, description, color, icon, labels, links, position, archived_at, parent_id;
---   documents: title, area_id, position only (never content, ydoc, plain_text or
+--   projects:  title, description, deadline, status, completed_at, position;
+--   areas:     title, description, position;
+--   folders:   title, parent_id, position;
+--   documents: title, home, folder_id, position only (never content, ydoc, plain_text or
 --              has_unversioned_changes: the text is co-edited, versioned through
 --              collab_create_checkpoint and restored through the co-editing server, ADR-018);
 --   tasks:     title, description, status, priority, assignee_id (kept only while the assignee is still
---              a member, else null), due_at, completed_at, labels, links, position, area_id;
+--              a member, else null), due_at, completed_at, labels, home, folder_id, position;
 --   events:    title, description, start_at, end_at, all_day, timezone, location, recurrence,
---              reminders, attendee_ids, labels, links, position, area_id.
--- The usual rules apply through the triggers and constraints (cycle, cross_space, position CHECK); that
--- the target parent is live (parent_trashed) is checked by the API before calling, as for a move. If the
--- snapshot equals the current state no version is created and the current version is returned.
+--              reminders, attendee_ids, labels, home, folder_id, position.
+-- The usual rules apply through the triggers and constraints (cycle, folder_too_deep, the home CHECK,
+-- position CHECK); that the target folder is live (parent_trashed) is checked by the API before
+-- calling, as for a move. If the snapshot equals the current state no version is created and the
+-- current version is returned.
 create function restore_revision(p_type entity_type, p_entity uuid, p_version int) returns int
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
@@ -932,7 +1074,7 @@ declare
 begin
   select * into v_rev from revisions
    where entity_type = p_type and entity_id = p_entity and version = p_version;
-  if v_rev.id is null or (p_type = 'area' and v_rev.snapshot ->> 'parent_id' is null) then
+  if v_rev.id is null or p_type = 'space' then
     raise exception 'revision not found' using errcode = 'P0002';
   end if;
   if not has_role(v_rev.space_id, 'editor') then
@@ -942,14 +1084,21 @@ begin
   perform set_config('app.revision_op', 'restore', true);
   perform set_config('app.restored_from', p_version::text, true);
 
-  if p_type = 'area' then
-    update areas a set title = r.title, description = r.description, color = r.color, icon = r.icon,
-           labels = r.labels, links = r.links, position = r.position,
-           archived_at = r.archived_at, parent_id = r.parent_id
+  if p_type = 'project' then
+    update projects x set title = r.title, description = r.description, deadline = r.deadline,
+           status = r.status, completed_at = r.completed_at, position = r.position
+      from jsonb_populate_record(null::projects, v_rev.snapshot) r
+     where x.id = p_entity;
+  elsif p_type = 'area' then
+    update areas x set title = r.title, description = r.description, position = r.position
       from jsonb_populate_record(null::areas, v_rev.snapshot) r
-     where a.id = p_entity and a.parent_id is not null;
+     where x.id = p_entity;
+  elsif p_type = 'folder' then
+    update folders x set title = r.title, parent_id = r.parent_id, position = r.position
+      from jsonb_populate_record(null::folders, v_rev.snapshot) r
+     where x.id = p_entity;
   elsif p_type = 'document' then
-    update documents d set title = r.title, area_id = r.area_id, position = r.position
+    update documents d set title = r.title, home = r.home, folder_id = r.folder_id, position = r.position
       from jsonb_populate_record(null::documents, v_rev.snapshot) r
      where d.id = p_entity;
   elsif p_type = 'task' then
@@ -958,15 +1107,15 @@ begin
            assignee_id = case when exists (select 1 from space_members m
                                             where m.space_id = t.space_id and m.user_id = r.assignee_id)
                               then r.assignee_id end,
-           due_at = r.due_at, completed_at = r.completed_at, labels = r.labels, links = r.links,
-           position = r.position, area_id = r.area_id
+           due_at = r.due_at, completed_at = r.completed_at, labels = r.labels,
+           home = r.home, folder_id = r.folder_id, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
      where t.id = p_entity;
   else
     update events e set title = r.title, description = r.description, start_at = r.start_at,
            end_at = r.end_at, all_day = r.all_day, timezone = r.timezone, location = r.location,
            recurrence = r.recurrence, reminders = r.reminders, attendee_ids = r.attendee_ids,
-           labels = r.labels, links = r.links, position = r.position, area_id = r.area_id
+           labels = r.labels, home = r.home, folder_id = r.folder_id, position = r.position
       from jsonb_populate_record(null::events, v_rev.snapshot) r
      where e.id = p_entity;
   end if;
@@ -980,7 +1129,8 @@ begin
   end if;
 
   execute format('select version from %I where id = $1',
-                 case p_type when 'area' then 'areas' when 'document' then 'documents'
+                 case p_type when 'project' then 'projects' when 'area' then 'areas'
+                             when 'folder' then 'folders' when 'document' then 'documents'
                              when 'task' then 'tasks' else 'events' end)
     into v_new using p_entity;
   return v_new;
@@ -1015,8 +1165,8 @@ begin
   return (select id from users where keycloak_sub = p_sub);
 end $$;
 
--- The user's role in the document's space, or NULL: no such document, not a member, the document is in
--- the trash, or its area chain (up to the space) is in the trash.
+-- The user's role in the document's space, or NULL: no such document, not a member, or the document is
+-- not active (item_is_active: it, its folder chain or its space is in the trash).
 create function collab_check_access(p_user uuid, p_doc uuid) returns space_role
 language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
@@ -1024,7 +1174,7 @@ begin
   return (select m.role
             from documents d
             join space_members m on m.space_id = d.space_id and m.user_id = p_user
-           where d.id = p_doc and d.deleted_at is null and area_is_live(d.area_id));
+           where d.id = p_doc and item_is_active('document', d.id));
 end $$;
 
 -- The stored Yjs state (NULL: never stored, an empty document). P0002 for a missing or trashed document.
@@ -1161,24 +1311,52 @@ end $$;
 
 -- ---------------------------------------------------------------- trash
 
--- An area is live when it and every ancestor up to its space have deleted_at null. Trashing an area or
--- a space marks only that row; its sub-areas and their documents, tasks and events are hidden with it
--- because their area is no longer live, and come back when it is restored. Returns false for an area
--- that does not exist or is not visible (not security definer: RLS applies).
-create function area_is_live(p_area uuid) returns boolean
+-- Live state (ADR-019, para-model b.8). Trashing a folder or a space marks only that row; the
+-- subfolders and items under it are hidden with it and come back when it is restored. Not security
+-- definer: RLS applies.
+
+-- The state of a folder and its chain up to the Resources root: 'trashed' if any of them is in the
+-- trash, else 'live'; NULL for a folder that does not exist or is not visible.
+create function folder_state(p_folder uuid) returns text
 language sql stable set search_path = pg_catalog, public, pg_temp as $$
   with recursive up as (
-    select a.id, a.parent_id, a.deleted_at, 1 as depth from public.areas a where a.id = p_area
+    select f.id, f.parent_id, f.deleted_at, 1 as depth from public.folders f where f.id = p_folder
     union all
-    select a.id, a.parent_id, a.deleted_at, up.depth + 1
-      from public.areas a join up on a.id = up.parent_id
+    select f.id, f.parent_id, f.deleted_at, up.depth + 1
+      from public.folders f join up on f.id = up.parent_id
      where up.depth < 1000
   )
-  select exists (select 1 from up) and not exists (select 1 from up where deleted_at is not null)
+  select case when not exists (select 1 from up) then null
+              when exists (select 1 from up where deleted_at is not null) then 'trashed'
+              else 'live' end
 $$;
 
--- The trash of a space: every area, document, task and event of it with deleted_at set (also those
--- under a trashed area). Owner and editor only: raises 42501 for a viewer or a non-member.
+-- An item (document, task, event) is active when it is not in the trash, its folder chain is live
+-- (or it has no folder) and its space is not in the trash. False for an unknown or invisible item.
+create function item_is_active(p_type entity_type, p_id uuid) returns boolean
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid;
+  v_folder uuid;
+  v_deleted timestamptz;
+begin
+  if p_type = 'document' then
+    select space_id, folder_id, deleted_at into v_space, v_folder, v_deleted from public.documents where id = p_id;
+  elsif p_type = 'task' then
+    select space_id, folder_id, deleted_at into v_space, v_folder, v_deleted from public.tasks where id = p_id;
+  elsif p_type = 'event' then
+    select space_id, folder_id, deleted_at into v_space, v_folder, v_deleted from public.events where id = p_id;
+  else
+    raise exception 'item_is_active: % is not an item type', p_type using errcode = '22023';
+  end if;
+  return v_space is not null and v_deleted is null
+     and (v_folder is null or public.folder_state(v_folder) = 'live')
+     and exists (select 1 from public.spaces s where s.id = v_space and s.deleted_at is null);
+end $$;
+
+-- The trash of a space: every project, area, folder, document, task and event of it with deleted_at
+-- set (also those under a trashed folder). Owner and editor only: raises 42501 for a viewer or a
+-- non-member.
 create function list_trash(p_space uuid)
 returns table (entity_type entity_type, id uuid, title text, deleted_at timestamptz, deleted_by uuid)
 language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
@@ -1187,8 +1365,14 @@ begin
     raise exception 'only owner or editor can list the trash' using errcode = '42501';
   end if;
   return query
+    select 'project'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by from projects x
+     where x.space_id = p_space and x.deleted_at is not null
+    union all
     select 'area'::entity_type, a.id, a.title, a.deleted_at, a.deleted_by from areas a
-     where a.space_id = p_space and a.parent_id is not null and a.deleted_at is not null
+     where a.space_id = p_space and a.deleted_at is not null
+    union all
+    select 'folder'::entity_type, f.id, f.title, f.deleted_at, f.deleted_by from folders f
+     where f.space_id = p_space and f.deleted_at is not null
     union all
     select 'document'::entity_type, d.id, d.title, d.deleted_at, d.deleted_by from documents d
      where d.space_id = p_space and d.deleted_at is not null
@@ -1203,31 +1387,52 @@ end $$;
 -- Maintenance (daily cron, run as the database owner).
 
 -- Empty the trash: rows trashed more than p_older_than ago are deleted permanently together with their
--- versions. Deleting a trashed area or space cascades to everything under it (also live rows: they
--- were hidden with it). Personal spaces are never deleted here (they cannot be trashed anyway).
+-- versions; links go with them (cascade). A folder goes with its whole subtree and every item in it
+-- (also live ones: they were hidden with it); the items are deleted first because the item -> folder
+-- FK has no action. Deleting a trashed space cascades to everything in it. Personal spaces are never
+-- deleted here (they cannot be trashed anyway).
 create function purge_trash(p_older_than interval default interval '30 days') returns void
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_cutoff timestamptz := now() - p_older_than;
+  v_folders uuid[];
 begin
-  delete from events    where deleted_at < now() - p_older_than;
-  delete from tasks     where deleted_at < now() - p_older_than;
-  delete from documents where deleted_at < now() - p_older_than;
-  delete from areas     where deleted_at < now() - p_older_than and not is_personal;
+  with recursive doomed as (
+    select f.id from folders f where f.deleted_at < v_cutoff
+    union
+    select f.id from folders f join doomed d on f.parent_id = d.id
+  )
+  select coalesce(array_agg(id), '{}') into v_folders from doomed;
+  delete from events    where deleted_at < v_cutoff or folder_id = any (v_folders);
+  delete from tasks     where deleted_at < v_cutoff or folder_id = any (v_folders);
+  delete from documents where deleted_at < v_cutoff or folder_id = any (v_folders);
+  delete from folders   where id = any (v_folders);
+  delete from projects  where deleted_at < v_cutoff;
+  delete from areas     where deleted_at < v_cutoff;
+  delete from spaces    where deleted_at < v_cutoff and not is_personal;
   delete from revisions r where
-       (r.entity_type = 'event'    and not exists (select 1 from events    e where e.id = r.entity_id))
-    or (r.entity_type = 'task'     and not exists (select 1 from tasks     t where t.id = r.entity_id))
-    or (r.entity_type = 'document' and not exists (select 1 from documents d where d.id = r.entity_id))
-    or (r.entity_type = 'area'     and not exists (select 1 from areas     a where a.id = r.entity_id));
+       (r.entity_type = 'event'    and not exists (select 1 from events    x where x.id = r.entity_id))
+    or (r.entity_type = 'task'     and not exists (select 1 from tasks     x where x.id = r.entity_id))
+    or (r.entity_type = 'document' and not exists (select 1 from documents x where x.id = r.entity_id))
+    or (r.entity_type = 'folder'   and not exists (select 1 from folders   x where x.id = r.entity_id))
+    or (r.entity_type = 'project'  and not exists (select 1 from projects  x where x.id = r.entity_id))
+    or (r.entity_type = 'area'     and not exists (select 1 from areas     x where x.id = r.entity_id));
 end $$;
 
 -- ================================================================ Row Level Security
 
 alter table users         enable row level security;
-alter table areas         enable row level security;
+alter table spaces        enable row level security;
 alter table space_members enable row level security;
 alter table space_invites enable row level security;
+alter table projects      enable row level security;
+alter table areas         enable row level security;
+alter table folders       enable row level security;
 alter table documents     enable row level security;
 alter table tasks         enable row level security;
 alter table events        enable row level security;
+alter table project_areas enable row level security;
+alter table item_links    enable row level security;
 alter table revisions     enable row level security;
 
 -- users: yourself and people you share a space with. The sub lookup and the first-sign-in insert run as organizer_auth.
@@ -1237,22 +1442,18 @@ create policy users_update on users for update to organizer_app
   using (id = app_user_id()) with check (id = app_user_id());
 create policy users_auth on users for all to organizer_auth using (true) with check (true);
 
--- areas
+-- spaces
 -- The second branch lets INSERT ... RETURNING see a space created in the current transaction:
 -- the owner membership is added by an AFTER trigger and is not yet visible to the statement.
-create policy areas_select on areas for select to organizer_app
-  using (has_role(space_id, 'viewer')
-         or (parent_id is null and created_by = app_user_id() and created_at = now()));
-create policy areas_insert on areas for insert to organizer_app
+-- No delete policy: a space is removed only by purge_trash and account deletion (security definer).
+create policy spaces_select on spaces for select to organizer_app
+  using (has_role(id, 'viewer') or (created_by = app_user_id() and created_at = now()));
+create policy spaces_insert on spaces for insert to organizer_app
   with check (not is_personal  -- personal spaces are created only by the sign-up trigger
-              and ((parent_id is null and created_by = app_user_id())
-                   or (parent_id is not null and has_role(space_id, 'editor'))));
--- Renaming or otherwise changing a space (top-level area) needs owner; nested areas need editor.
-create policy areas_update on areas for update to organizer_app
-  using (has_role(space_id, case when parent_id is null then 'owner' else 'editor' end::space_role))
-  with check (has_role(space_id, case when parent_id is null then 'owner' else 'editor' end::space_role));
-create policy areas_delete on areas for delete to organizer_app
-  using (has_role(space_id, 'owner'));
+              and created_by = app_user_id());
+-- Renaming or trashing a space needs owner.
+create policy spaces_update on spaces for update to organizer_app
+  using (has_role(id, 'owner')) with check (has_role(id, 'owner'));
 
 -- space_members: visible to all members; owner can change; anyone can leave on their own
 create policy members_select on space_members for select to organizer_app
@@ -1267,24 +1468,28 @@ create policy members_delete on space_members for delete to organizer_app
 create policy invites_all on space_invites for all to organizer_app
   using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
 
--- documents, tasks, events
-create policy documents_select on documents for select to organizer_app using (has_role(space_id, 'viewer'));
-create policy documents_insert on documents for insert to organizer_app with check (has_role(space_id, 'editor'));
-create policy documents_update on documents for update to organizer_app
-  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
-create policy documents_delete on documents for delete to organizer_app using (has_role(space_id, 'owner'));
-
-create policy tasks_select on tasks for select to organizer_app using (has_role(space_id, 'viewer'));
-create policy tasks_insert on tasks for insert to organizer_app with check (has_role(space_id, 'editor'));
-create policy tasks_update on tasks for update to organizer_app
-  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
-create policy tasks_delete on tasks for delete to organizer_app using (has_role(space_id, 'owner'));
-
-create policy events_select on events for select to organizer_app using (has_role(space_id, 'viewer'));
-create policy events_insert on events for insert to organizer_app with check (has_role(space_id, 'editor'));
-create policy events_update on events for update to organizer_app
-  using (has_role(space_id, 'editor')) with check (has_role(space_id, 'editor'));
-create policy events_delete on events for delete to organizer_app using (has_role(space_id, 'owner'));
+-- Content (projects, areas, folders, documents, tasks, events): select viewer, insert and update
+-- editor. No delete policy: hard deletes only through security definer functions (purge_trash).
+-- Links (project_areas, item_links): select viewer, insert, update (positions only, column grants)
+-- and delete (unlink) editor.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events',
+                           'project_areas', 'item_links'] loop
+    execute format('create policy %I on %I for select to organizer_app using (has_role(space_id, ''viewer''))',
+                   t || '_select', t);
+    execute format('create policy %I on %I for insert to organizer_app with check (has_role(space_id, ''editor''))',
+                   t || '_insert', t);
+    execute format('create policy %I on %I for update to organizer_app using (has_role(space_id, ''editor'')) with check (has_role(space_id, ''editor''))',
+                   t || '_update', t);
+  end loop;
+  foreach t in array array['project_areas', 'item_links'] loop
+    execute format('create policy %I on %I for delete to organizer_app using (has_role(space_id, ''editor''))',
+                   t || '_delete', t);
+  end loop;
+end $$;
 
 -- revisions: members can read; only triggers (security definer) can write
 create policy revisions_select on revisions for select to organizer_app
@@ -1298,22 +1503,37 @@ grant usage on schema public to organizer_app, organizer_auth;
 -- (bump_version, trash_set_deleted_by) and cleared only by the FK actions on account deletion (run as the
 -- table owner), so the app role may update every other column but never these three. INSERT keeps its
 -- table-wide grant, but a created_by it supplies is overwritten with app.user_id (bump_version, L4).
-grant select, insert, delete on areas, documents, tasks, events to organizer_app;
-grant update (id, space_id, parent_id, is_personal, title, description, color, icon, labels, links,
-              position, archived_at, version, created_at, updated_at, deleted_at)
+-- No DELETE: hard deletes only through security definer functions.
+grant select, insert on spaces, projects, areas, folders, documents, tasks, events to organizer_app;
+grant update (id, is_personal, title, version, created_at, updated_at, deleted_at)
+  on spaces to organizer_app;
+grant update (id, space_id, title, description, deadline, status, completed_at, position, version,
+              created_at, updated_at, deleted_at)
+  on projects to organizer_app;
+grant update (id, space_id, title, description, position, version, created_at, updated_at, deleted_at)
   on areas to organizer_app;
+grant update (id, space_id, parent_id, title, position, version, created_at, updated_at, deleted_at)
+  on folders to organizer_app;
 -- content, ydoc, plain_text and has_unversioned_changes are written only by the co-editing server
--- (collab_store_document, collab_create_checkpoint; ADR-018).
-grant update (id, space_id, area_id, parent_document_id, title, labels, links, position, is_pinned,
+-- (collab_store_document, collab_create_checkpoint; ADR-018). home_changed_at only by trigger t2_home.
+grant update (id, space_id, home, folder_id, title, labels, position, is_pinned,
               version, created_at, updated_at, deleted_at)
   on documents to organizer_app;
-grant update (id, space_id, area_id, parent_task_id, title, description, status, priority, assignee_id,
-              due_at, completed_at, labels, links, position, version, created_at, updated_at, deleted_at)
+grant update (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
+              due_at, completed_at, labels, position, version, created_at, updated_at, deleted_at)
   on tasks to organizer_app;
-grant update (id, space_id, area_id, title, description, start_at, end_at, all_day, timezone, location,
-              recurrence, reminders, attendee_ids, labels, links, position, version, created_at,
+grant update (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
+              location, recurrence, reminders, attendee_ids, labels, position, version, created_at,
               updated_at, deleted_at)
   on events to organizer_app;
+-- Links: created_by and created_at come from their defaults; only positions change after insert.
+grant select, delete on project_areas, item_links to organizer_app;
+grant insert (id, space_id, project_id, area_id, project_position, area_position)
+  on project_areas to organizer_app;
+grant update (project_position, area_position) on project_areas to organizer_app;
+grant insert (id, space_id, project_id, area_id, folder_id, document_id, task_id, event_id, position)
+  on item_links to organizer_app;
+grant update (position) on item_links to organizer_app;
 grant select, insert, update, delete on space_members, space_invites to organizer_app;
 grant select on revisions to organizer_app;
 
@@ -1323,8 +1543,7 @@ grant select (id, email, email_verified, display_name, avatar_url, settings, cre
 grant update (display_name, avatar_url, settings) on users to organizer_app;
 
 grant select, insert, update, delete on users to organizer_auth;
-grant select on areas, space_members to organizer_auth;
-
+grant select on spaces, space_members to organizer_auth;
 -- No function is executable by PUBLIC (also those created later in this schema): organizer_collab must
 -- not reach the security definer functions that trust app.user_id (create_invite, accept_invite, ...),
 -- which it could otherwise call after setting app.user_id itself. The API roles get every function back

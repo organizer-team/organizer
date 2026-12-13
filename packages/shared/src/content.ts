@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Content API (areas, documents, tasks, events): request and response shapes.
+// Content API (documents, tasks, events): request and response shapes.
 // Positions are fractional-index strings; the API validates their format (400 invalid_position).
 
 const Timestamp = z.iso.datetime({ offset: true });
@@ -39,19 +39,20 @@ const EntityBase = {
   updatedBy: z.uuid().nullable(),
 };
 
-/** A nested area (never a space); `parentId` is the parent area or the space itself. */
-export const Area = z.object({
-  ...EntityBase,
-  parentId: z.uuid(),
-  title: z.string(),
-  position: z.string(),
-});
-export type Area = z.infer<typeof Area>;
+/** Where an item lives (ADR-019): the Inbox, or Resources (`folderId` null = the Resources root). */
+export const ItemHome = z.enum(['inbox', 'resources']);
+export type ItemHome = z.infer<typeof ItemHome>;
+
+/** The home fields of every item. */
+const HomeFields = {
+  home: ItemHome,
+  folderId: z.uuid().nullable(),
+};
 
 /** Document metadata (no content: that is co-edited through the collaboration server). */
 export const DocumentMeta = z.object({
   ...EntityBase,
-  areaId: z.uuid(),
+  ...HomeFields,
   title: z.string(),
   position: z.string(),
 });
@@ -63,7 +64,7 @@ export type TaskStatus = z.infer<typeof TaskStatus>;
 /** A task; `done` is derived (`status === 'done'`), `completedAt` is set by the server. */
 export const Task = z.object({
   ...EntityBase,
-  areaId: z.uuid(),
+  ...HomeFields,
   title: z.string(),
   description: Blocks,
   status: TaskStatus,
@@ -77,7 +78,7 @@ export type Task = z.infer<typeof Task>;
 
 export const CalendarEvent = z.object({
   ...EntityBase,
-  areaId: z.uuid(),
+  ...HomeFields,
   title: z.string(),
   description: Blocks,
   startsAt: Timestamp,
@@ -93,8 +94,6 @@ export type CalendarEvent = z.infer<typeof CalendarEvent>;
 export const page = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), nextCursor: z.string().nullable() });
 
-export const AreasPage = page(Area);
-export type AreasPage = z.infer<typeof AreasPage>;
 export const DocumentsPage = page(DocumentMeta);
 export type DocumentsPage = z.infer<typeof DocumentsPage>;
 export const TasksPage = page(Task);
@@ -104,7 +103,7 @@ export type EventsPage = z.infer<typeof EventsPage>;
 
 /** One item in a space's trash. */
 export const TrashItem = z.object({
-  type: z.enum(['area', 'document', 'task', 'event']),
+  type: z.enum(['project', 'area', 'folder', 'document', 'task', 'event']),
   id: z.uuid(),
   title: z.string(),
   deletedAt: Timestamp,
@@ -135,11 +134,10 @@ export const ListQuery = z.object({
 });
 export type ListQuery = z.infer<typeof ListQuery>;
 
-export const DocumentsQuery = ListQuery.extend({ areaId: z.uuid().optional() });
+export const DocumentsQuery = ListQuery;
 export type DocumentsQuery = z.infer<typeof DocumentsQuery>;
 
 export const TasksQuery = ListQuery.extend({
-  areaId: z.uuid().optional(),
   done: z.enum(['true', 'false']).optional(),
   dueBefore: Timestamp.optional(),
   dueAfter: Timestamp.optional(),
@@ -158,29 +156,12 @@ export type EventsQuery = z.infer<typeof EventsQuery>;
 
 // ---------------------------------------------------------------- bodies
 
-const AreaTitle = z.string().trim().min(1).max(200);
 const DocumentTitle = z.string().trim().max(200);
 const ItemTitle = z.string().trim().min(1).max(200);
 
-export const CreateAreaBody = z.strictObject({
-  spaceId: z.uuid(),
-  parentId: z.uuid().optional(),
-  title: AreaTitle,
-  position: Position.optional(),
-});
-export type CreateAreaBody = z.infer<typeof CreateAreaBody>;
-
-export const UpdateAreaBody = z.strictObject({
-  baseVersion: BaseVersion,
-  title: AreaTitle.optional(),
-  parentId: z.uuid().optional(),
-  position: Position.optional(),
-});
-export type UpdateAreaBody = z.infer<typeof UpdateAreaBody>;
-
+/** New items go to the Inbox of the space. */
 export const CreateDocumentBody = z.strictObject({
   spaceId: z.uuid(),
-  areaId: z.uuid().optional(),
   title: DocumentTitle,
   position: Position.optional(),
 });
@@ -189,14 +170,12 @@ export type CreateDocumentBody = z.infer<typeof CreateDocumentBody>;
 export const UpdateDocumentBody = z.strictObject({
   baseVersion: BaseVersion,
   title: DocumentTitle.optional(),
-  areaId: z.uuid().optional(),
   position: Position.optional(),
 });
 export type UpdateDocumentBody = z.infer<typeof UpdateDocumentBody>;
 
 export const CreateTaskBody = z.strictObject({
   spaceId: z.uuid(),
-  areaId: z.uuid().optional(),
   title: ItemTitle,
   description: Blocks.optional(),
   status: TaskStatus.optional(),
@@ -213,7 +192,6 @@ export const UpdateTaskBody = z.strictObject({
   status: TaskStatus.optional(),
   dueAt: Timestamp.nullable().optional(),
   priority: z.number().int().min(0).max(3).optional(),
-  areaId: z.uuid().optional(),
   position: Position.optional(),
 });
 export type UpdateTaskBody = z.infer<typeof UpdateTaskBody>;
@@ -221,7 +199,6 @@ export type UpdateTaskBody = z.infer<typeof UpdateTaskBody>;
 export const CreateEventBody = z
   .strictObject({
     spaceId: z.uuid(),
-    areaId: z.uuid().optional(),
     title: ItemTitle,
     description: Blocks.optional(),
     startsAt: Timestamp,
@@ -244,7 +221,6 @@ export const UpdateEventBody = z.strictObject({
   allDay: z.boolean().optional(),
   location: z.string().max(500).nullable().optional(),
   timezone: TimeZone.optional(),
-  areaId: z.uuid().optional(),
   position: Position.optional(),
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
@@ -294,17 +270,11 @@ export type RevisionsPage = z.infer<typeof RevisionsPage>;
 /** A revision with the object as it was at that version (same shape as the object's API). */
 export const revisionDetail = <T extends z.ZodType>(snapshot: T) =>
   RevisionSummary.extend({ snapshot });
-export const AreaRevision = revisionDetail(Area);
 export const DocumentRevision = revisionDetail(DocumentMeta);
 export const TaskRevision = revisionDetail(Task);
 export const EventRevision = revisionDetail(CalendarEvent);
 /** Any revision detail; the most specific snapshot shapes are tried first. */
-export const RevisionDetail = z.union([
-  TaskRevision,
-  EventRevision,
-  AreaRevision,
-  DocumentRevision,
-]);
+export const RevisionDetail = z.union([TaskRevision, EventRevision, DocumentRevision]);
 export type RevisionDetail = z.infer<typeof RevisionDetail>;
 
 /** `POST /api/<kind>/:id/revisions/:version/restore` body: the version the client saw. */

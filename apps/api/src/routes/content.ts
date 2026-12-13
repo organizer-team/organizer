@@ -1,10 +1,6 @@
 import type { DB } from '@organizer/db';
 import {
-  Area,
-  AreaRevision,
-  AreasPage,
   CalendarEvent,
-  CreateAreaBody,
   CreateDocumentBody,
   CreateEventBody,
   CreateTaskBody,
@@ -25,8 +21,8 @@ import {
   TaskRevision,
   TasksPage,
   TasksQuery,
+  TrashItem,
   TrashPage,
-  UpdateAreaBody,
   UpdateDocumentBody,
   UpdateEventBody,
   UpdateTaskBody,
@@ -40,14 +36,15 @@ import { isValidPosition } from '../content/position.js';
 import {
   appendPosition,
   getLive,
+  inLiveHome,
   jsonb,
-  liveAreasCte,
+  liveFoldersCte,
   parse,
   patchRow,
-  requireAreaIn,
   requireLiveSpace,
   restoreRow,
   trashRow,
+  type Home,
   type Kind,
   type RowOf,
 } from '../content/store.js';
@@ -71,16 +68,18 @@ function base(row: RowOf[Kind]) {
   };
 }
 
-export const toArea = (r: RowOf['area']): Area =>
-  Area.parse({ ...base(r), parentId: r.parent_id, title: r.title, position: r.position });
+/** The home of an item (ADR-019): Inbox, or Resources with its folder (null = the root). */
+function homeOf(row: RowOf[Kind]) {
+  return { home: row.home, folderId: row.folder_id };
+}
 
 export const toDocument = (r: RowOf['document']): DocumentMeta =>
-  DocumentMeta.parse({ ...base(r), areaId: r.area_id, title: r.title, position: r.position });
+  DocumentMeta.parse({ ...base(r), ...homeOf(r), title: r.title, position: r.position });
 
 export const toTask = (r: RowOf['task']): Task =>
   Task.parse({
     ...base(r),
-    areaId: r.area_id,
+    ...homeOf(r),
     title: r.title,
     description: r.description,
     status: r.status,
@@ -94,7 +93,7 @@ export const toTask = (r: RowOf['task']): Task =>
 export const toEvent = (r: RowOf['event']): CalendarEvent =>
   CalendarEvent.parse({
     ...base(r),
-    areaId: r.area_id,
+    ...homeOf(r),
     title: r.title,
     description: r.description,
     startsAt: iso(r.start_at),
@@ -107,15 +106,13 @@ export const toEvent = (r: RowOf['event']): CalendarEvent =>
 
 /** API field of a PATCH body → the columns it writes (for the conflict check). */
 export const FIELD_COLUMNS = {
-  area: { title: ['title'], parentId: ['parent_id'], position: ['position'] },
-  document: { title: ['title'], areaId: ['area_id'], position: ['position'] },
+  document: { title: ['title'], position: ['position'] },
   task: {
     title: ['title'],
     description: ['description'],
     status: ['status', 'completed_at'],
     dueAt: ['due_at'],
     priority: ['priority'],
-    areaId: ['area_id'],
     position: ['position'],
   },
   event: {
@@ -126,7 +123,6 @@ export const FIELD_COLUMNS = {
     allDay: ['all_day'],
     location: ['location'],
     timezone: ['timezone'],
-    areaId: ['area_id'],
     position: ['position'],
   },
 } as const satisfies Record<Kind, Record<string, readonly string[]>>;
@@ -138,35 +134,37 @@ export function checkPosition(position: string | undefined): void {
 
 // Cursor shapes: the sort key of the last item on the page.
 const PosCursor = z.tuple([z.string(), z.uuid()]);
-const AreaCursor = z.tuple([z.uuid(), z.string(), z.uuid()]);
 const TimeCursor = z.tuple([z.iso.datetime({ offset: true }), z.uuid()]);
 const VersionCursor = z.tuple([z.number().int().min(1).max(2147483647)]);
 
 const cond = (enabled: boolean, fragment: () => RawBuilder<unknown>) =>
   enabled ? sql`and ${fragment()}` : sql``;
 
-/** New position: the client's (validated), or after the last sibling under `parentId`. */
+/** New items go to the Inbox (ADR-019, D23); moves between homes come with the move routes. */
+const INBOX: Home = { home: 'inbox', folderId: null };
+
+/** New position: the client's (validated), or after the last sibling in the same home. */
 async function positionFor(
   trx: Transaction<DB>,
   kind: Kind,
-  parentId: string,
+  spaceId: string,
+  home: Home,
   position: string | undefined,
 ): Promise<string> {
-  return position ?? appendPosition(trx, kind, parentId);
+  return position ?? appendPosition(trx, kind, spaceId, home);
 }
 
 /**
- * Areas, documents, tasks and events (metadata). Visibility and write permission come from RLS;
+ * Documents, tasks and events (metadata). Visibility and write permission come from RLS;
  * trash, conflict and position rules are described in CLAUDE.md (Auth) and content/store.ts.
  */
 export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): void {
   const tx = <T>(userId: string, fn: (trx: Transaction<DB>) => Promise<T>) =>
     withUserTx(db, userId, fn);
 
-  // Common item routes for all four kinds: GET by id, DELETE (to the trash), restore.
+  // Common item routes for the three item kinds: GET by id, DELETE (to the trash), restore.
   // History (H1–H3): list and read revisions (any member), restore one (editor, owner).
   const routes = [
-    ['area', 'areas', toArea, AreaRevision],
     ['document', 'documents', toDocument, DocumentRevision],
     ['task', 'tasks', toTask, TaskRevision],
     ['event', 'events', toEvent, EventRevision],
@@ -221,8 +219,8 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         snapshot: map(rev.snapshot as unknown as RowOf[Kind]),
       });
     });
-    // Restore a version as a new version. For documents this restores METADATA ONLY (title, area,
-    // position): the text is restored through the co-editing server (`apps/collab`, stateless
+    // Restore a version as a new version. For documents this restores METADATA ONLY (title, home,
+    // folder, position): the text is restored through the co-editing server (`apps/collab`, stateless
     // `{type:"restore", version}`, ADR-018), never here.
     app.post(`/api/${path}/:id/revisions/:version/restore`, async (request) => {
       const me = currentUser(request);
@@ -234,66 +232,6 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     });
   }
 
-  // ------------------------------------------------------------ areas
-
-  app.get('/api/spaces/:id/areas', async (request) => {
-    const me = currentUser(request);
-    const { id } = parse(SpaceParams, request.params);
-    const q = parse(ListQuery, request.query);
-    const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, AreaCursor);
-    const rows = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, id);
-      const { rows } = await sql<RowOf['area']>`
-        ${liveAreasCte(id)}
-        select t.* from areas t join live_areas l on l.id = t.id
-         where t.space_id = ${id} and t.parent_id is not null
-           ${cond(after !== undefined, () => sql`(t.parent_id, t.position, t.id) > (${after![0]}::uuid, ${after![1]}::text collate "C", ${after![2]}::uuid)`)}
-         order by t.parent_id, t.position, t.id
-         limit ${q.limit + 1}`.execute(trx);
-      return rows;
-    });
-    return AreasPage.parse(toPage(rows, q.limit, toArea, (r) => [r.parent_id, r.position, r.id]));
-  });
-
-  app.post('/api/areas', async (request, reply) => {
-    const me = currentUser(request);
-    const body = parse(CreateAreaBody, request.body);
-    checkPosition(body.position);
-    const row = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, body.spaceId);
-      const parentId = body.parentId ?? body.spaceId;
-      await requireAreaIn(trx, body.spaceId, parentId);
-      const position = await positionFor(trx, 'area', parentId, body.position);
-      return trx
-        .insertInto('areas')
-        .values({ space_id: body.spaceId, parent_id: parentId, title: body.title, position })
-        .returningAll()
-        .executeTakeFirstOrThrow();
-    });
-    return reply.code(201).send(toArea(row));
-  });
-
-  app.patch('/api/areas/:id', async (request) => {
-    const me = currentUser(request);
-    const { id } = parse(EntityParams, request.params);
-    const body = parse(UpdateAreaBody, request.body);
-    checkPosition(body.position);
-    const row = await tx(me.id, (trx) =>
-      patchRow(trx, 'area', id, body, FIELD_COLUMNS.area, toArea, async (cur) => {
-        const set: Record<string, unknown> = {};
-        if (body.title !== undefined) set.title = body.title;
-        if (body.parentId !== undefined && body.parentId !== cur.parent_id) {
-          await requireAreaIn(trx, cur.space_id, body.parentId);
-          set.parent_id = body.parentId;
-          set.position = await positionFor(trx, 'area', body.parentId, body.position);
-        }
-        if (body.position !== undefined) set.position = body.position;
-        return set;
-      }),
-    );
-    return toArea(row);
-  });
-
   // ------------------------------------------------------------ documents
 
   app.get('/api/spaces/:id/documents', async (request) => {
@@ -304,10 +242,9 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const rows = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, id);
       const { rows } = await sql<RowOf['document']>`
-        ${liveAreasCte(id)}
-        select t.* from documents t join live_areas l on l.id = t.area_id
-         where t.space_id = ${id} and t.deleted_at is null
-           ${cond(q.areaId !== undefined, () => sql`t.area_id = ${q.areaId}`)}
+        ${liveFoldersCte(id)}
+        select t.* from documents t
+         where t.space_id = ${id} and t.deleted_at is null and ${inLiveHome}
            ${cond(after !== undefined, () => sql`(t.position, t.id) > (${after![0]}::text collate "C", ${after![1]}::uuid)`)}
          order by t.position, t.id
          limit ${q.limit + 1}`.execute(trx);
@@ -322,12 +259,10 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     checkPosition(body.position);
     const row = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, body.spaceId);
-      const areaId = body.areaId ?? body.spaceId;
-      await requireAreaIn(trx, body.spaceId, areaId);
-      const position = await positionFor(trx, 'document', areaId, body.position);
+      const position = await positionFor(trx, 'document', body.spaceId, INBOX, body.position);
       return trx
         .insertInto('documents')
-        .values({ space_id: body.spaceId, area_id: areaId, title: body.title, position })
+        .values({ space_id: body.spaceId, home: 'inbox', title: body.title, position })
         .returningAll()
         .executeTakeFirstOrThrow();
     });
@@ -340,10 +275,10 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const body = parse(UpdateDocumentBody, request.body);
     checkPosition(body.position);
     const row = await tx(me.id, (trx) =>
-      patchRow(trx, 'document', id, body, FIELD_COLUMNS.document, toDocument, async (cur) => {
+      patchRow(trx, 'document', id, body, FIELD_COLUMNS.document, toDocument, async () => {
         const set: Record<string, unknown> = {};
         if (body.title !== undefined) set.title = body.title;
-        await moveArea(trx, 'document', cur, body.areaId, body.position, set);
+        if (body.position !== undefined) set.position = body.position;
         return set;
       }),
     );
@@ -360,10 +295,9 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const rows = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, id);
       const { rows } = await sql<RowOf['task']>`
-        ${liveAreasCte(id)}
-        select t.* from tasks t join live_areas l on l.id = t.area_id
-         where t.space_id = ${id} and t.deleted_at is null
-           ${cond(q.areaId !== undefined, () => sql`t.area_id = ${q.areaId}`)}
+        ${liveFoldersCte(id)}
+        select t.* from tasks t
+         where t.space_id = ${id} and t.deleted_at is null and ${inLiveHome}
            ${cond(q.done === 'true', () => sql`t.status = 'done'`)}
            ${cond(q.done === 'false', () => sql`t.status <> 'done'`)}
            ${cond(q.dueBefore !== undefined, () => sql`t.due_at < ${q.dueBefore}::timestamptz`)}
@@ -382,15 +316,13 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     checkPosition(body.position);
     const row = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, body.spaceId);
-      const areaId = body.areaId ?? body.spaceId;
-      await requireAreaIn(trx, body.spaceId, areaId);
-      const position = await positionFor(trx, 'task', areaId, body.position);
+      const position = await positionFor(trx, 'task', body.spaceId, INBOX, body.position);
       const status = body.status ?? 'todo';
       return trx
         .insertInto('tasks')
         .values({
           space_id: body.spaceId,
-          area_id: areaId,
+          home: 'inbox',
           title: body.title,
           description: jsonb(body.description ?? []),
           status,
@@ -421,7 +353,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         }
         if (body.dueAt !== undefined) set.due_at = body.dueAt;
         if (body.priority !== undefined) set.priority = body.priority;
-        await moveArea(trx, 'task', cur, body.areaId, body.position, set);
+        if (body.position !== undefined) set.position = body.position;
         return set;
       }),
     );
@@ -440,10 +372,9 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       // Overlapping [from, to): starts before `to` and ends after `from` (a zero-length event
       // at `from` counts).
       const { rows } = await sql<RowOf['event'] & { _start: string }>`
-        ${liveAreasCte(id)}
+        ${liveFoldersCte(id)}
         select t.*, to_json(t.start_at) #>> '{}' as "_start" from events t
-          join live_areas l on l.id = t.area_id
-         where t.space_id = ${id} and t.deleted_at is null
+         where t.space_id = ${id} and t.deleted_at is null and ${inLiveHome}
            and t.start_at < ${q.to}::timestamptz
            and (t.end_at > ${q.from}::timestamptz or t.start_at >= ${q.from}::timestamptz)
            ${cond(after !== undefined, () => sql`(t.start_at, t.id) > (${after![0]}::timestamptz, ${after![1]}::uuid)`)}
@@ -460,14 +391,12 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     checkPosition(body.position);
     const row = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, body.spaceId);
-      const areaId = body.areaId ?? body.spaceId;
-      await requireAreaIn(trx, body.spaceId, areaId);
-      const position = await positionFor(trx, 'event', areaId, body.position);
+      const position = await positionFor(trx, 'event', body.spaceId, INBOX, body.position);
       return trx
         .insertInto('events')
         .values({
           space_id: body.spaceId,
-          area_id: areaId,
+          home: 'inbox',
           title: body.title,
           description: jsonb(body.description ?? []),
           start_at: body.startsAt,
@@ -501,7 +430,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         if (body.allDay !== undefined) set.all_day = body.allDay;
         if (body.location !== undefined) set.location = body.location;
         if (body.timezone !== undefined) set.timezone = body.timezone;
-        await moveArea(trx, 'event', cur, body.areaId, body.position, set);
+        if (body.position !== undefined) set.position = body.position;
         return set;
       }),
     );
@@ -519,7 +448,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       await requireLiveSpace(trx, id);
       // list_trash raises 42501 (403) for a viewer.
       const { rows } = await sql<{
-        entity_type: Kind;
+        entity_type: TrashItem['type'];
         id: string;
         title: string;
         deleted_at: Date;
@@ -547,25 +476,4 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       ),
     );
   });
-}
-
-/**
- * PATCH `areaId` / `position` of a document, task or event: a new area must be a live area of
- * the same space; moving without a position appends after the last item of the new area.
- */
-async function moveArea(
-  trx: Transaction<DB>,
-  kind: Exclude<Kind, 'area'>,
-  cur: { space_id: string; area_id: string },
-  areaId: string | undefined,
-  position: string | undefined,
-  set: Record<string, unknown>,
-): Promise<void> {
-  if (areaId !== undefined && areaId !== cur.area_id) {
-    await requireAreaIn(trx, cur.space_id, areaId);
-    set.area_id = areaId;
-    set.position = await positionFor(trx, kind, areaId, position);
-  } else if (position !== undefined) {
-    set.position = position;
-  }
 }

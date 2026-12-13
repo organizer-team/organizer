@@ -192,7 +192,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     }
     expect((await call('DELETE', `/api/spaces/${t.space}`, t.owner)).statusCode).toBe(204);
     // soft delete: the row stays with deleted_at and deleted_by set
-    const { rows } = await q('select deleted_at, deleted_by from areas where id = $1', [t.space]);
+    const { rows } = await q('select deleted_at, deleted_by from spaces where id = $1', [t.space]);
     expect(rows[0].deleted_at).not.toBeNull();
     expect(rows[0].deleted_by).toBe(t.ownerId);
     // hidden from every member's list; normal routes 404

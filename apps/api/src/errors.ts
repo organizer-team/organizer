@@ -51,6 +51,7 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'last_owner') return new ApiError(422, 'last_owner');
       if (constraint === 'personal_space') return new ApiError(422, 'personal_space');
       if (constraint === 'cycle') return new ApiError(422, 'cycle');
+      if (constraint === 'folder_too_deep') return new ApiError(422, 'folder_too_deep');
       if (constraint === 'cross_space') return crossSpace();
       return null;
     case '22023':

@@ -352,7 +352,7 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
           closeTrashed(c);
         }
       });
-    } else if (type === 'space.deleted' || type === 'area.deleted') {
+    } else if (type === 'space.deleted' || type === 'folder.deleted') {
       enqueue(recheckAll);
     }
   }
