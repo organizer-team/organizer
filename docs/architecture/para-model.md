@@ -1,13 +1,13 @@
 # PARA model and the backend changes for the v1 user stories
 
-Status: Proposed, 2026-12-12. Not applied. Design for the backend changes that
-[`../user-stories.md`](../user-stories.md) needs (decisions 1–37, "Backend changes required by these
+Status: Accepted, 2026-12-12. Not applied. Design for the backend changes that
+[`../user-stories.md`](../user-stories.md) needs (decisions 1–40, "Backend changes required by these
 stories", "Open questions"). The decisions behind it are ADR-019 to ADR-025 in [`decisions.md`](decisions.md).
 
 Every SQL block in this document is a **sketch, not applied**. `db/schema.sql` stays the source of truth;
 the sketches show intent (columns, constraints, policies) and are written out in full only in the
-implementation steps of section l. A choice that is not settled by a decision in the user stories is marked
-**PROPOSED** and listed in "Open questions" at the end.
+implementation steps of section l. The choices that the user stories left open were decided by Sergey on
+2026-12-12; they are marked "decided 2026-12-12" where they appear.
 
 Story ids (PA-01, TK-10, …) and decision numbers (D21, …) refer to `docs/user-stories.md`.
 
@@ -73,7 +73,7 @@ anonymisation, and a set of new routes.
 | Item | `documents`, `tasks`, `events` | exactly one home | Inbox, Resources root or a folder |
 | Link | `project_areas`, `item_links` | space | many-to-many, with positions |
 
-**Spaces get their own table, and `areas` becomes the PARA area (PROPOSED).** Today a space is a row of
+**Spaces get their own table, and `areas` becomes the PARA area (decided 2026-12-12).** Today a space is a row of
 `areas` without a parent. With D21 an area is a flat container of links with no parent, no items and no
 members, so the old shape no longer fits either meaning. Keeping both in one table would need
 `parent_id is null` tests in every policy and trigger and two meanings of "area". Splitting is simpler:
@@ -82,7 +82,7 @@ members, so the old shape no longer fits either meaning. Keeping both in one tab
 `area_protect_personal` and of the `areas_*` policies, `area_is_live`) disappear. The `space` live-update
 kind and the space routes stay as they are.
 
-**Inbox is virtual (PROPOSED).** It has no row: it cannot be renamed or deleted by construction (D23), and a
+**Inbox is virtual (decided 2026-12-12).** It has no row: it cannot be renamed or deleted by construction (D23), and a
 count is `select count(*) … where home = 'inbox'`. Its archive and trash tabs are the archived or trashed
 items whose home is Inbox.
 
@@ -105,7 +105,7 @@ title text not null check (title = btrim(title) and char_length(title) <= 200)
 
 The API keeps counting with Zod (UTF-16 units) and the database with `char_length` (code points); the API
 limit is the stricter one, so the database never refuses what the API accepted. Descriptions of projects,
-areas, tasks and events: plain text, at most 10 000 code points (**PROPOSED**, open question TK-06).
+areas, tasks and events: plain text, at most 10 000 code points (decided 2026-12-12, open question TK-06).
 
 ### b.3 Tables (sketch)
 
@@ -183,7 +183,7 @@ create index folders_tree_idx on folders (space_id, parent_id, position) where d
 ```
 
 Items keep their three tables. Each gets the home columns and loses `area_id`, `links`,
-`parent_document_id` / `parent_task_id` (a second tree contradicts "exactly one home"; **PROPOSED**):
+`parent_document_id` / `parent_task_id` (a second tree contradicts "exactly one home"; decided 2026-12-12):
 
 ```sql
 -- sketch, not applied: added to documents, tasks and events
@@ -207,7 +207,7 @@ Task and event fields that change are in sections e and f.
 
 ### b.4 Links
 
-Two link tables. A link is not an entity (**PROPOSED**, see g): it has no version and no snapshot; its changes are logged in
+Two link tables. A link is not an entity (decided 2026-12-12, see g): it has no version and no snapshot; its changes are logged in
 `link_log` (section g).
 
 **Project ↔ area: one row, two positions (D26).** The link "project P belongs to area A" is stored once.
@@ -274,7 +274,7 @@ Rules (trigger `t5_link_check`, before insert):
   is archived or trashed and hidden by the list queries (D27, c, d).
 - A folder link targets only an item whose home is Resources and which does not live in that same folder
   (that would duplicate the item there). If the target later moves to Inbox, the link stays and is hidden
-  while the item is not in Resources (**PROPOSED**).
+  while the item is not in Resources (decided 2026-12-12).
 - Linking an item to the project or area it is already linked to: 409 `already_linked`.
 - Projects ↔ items, areas ↔ items, projects ↔ areas only; area ↔ area, project ↔ project and folder ↔ folder
   links do not exist (D21).
@@ -292,7 +292,7 @@ never conflict (PA-07 c5); they carry no `baseVersion`.
   links share the folder's order with its own items and subfolders), and the two columns of `project_areas`.
 - Inbox is not ordered manually: newest arrival first, by `home_changed_at desc, id`. `home_changed_at` is
   set by a trigger whenever `home` changes (also on insert), so an item moved back to Inbox comes first.
-- Projects list: Active projects by `position`; Completed group by `completed_at desc` (**PROPOSED**).
+- Projects list: Active projects by `position`; Completed group by `completed_at desc` (decided 2026-12-12).
   Reopening a project appends it at the end of the Active list (PA-10 c2: the API sets a new position).
 - Reordering (`POST …/move`, i) does not use `baseVersion`: two people reordering both apply, the last write
   wins for the same row (PA-08 c5). An item move still writes a revision.
@@ -317,13 +317,14 @@ not allowed → 403 (`apps/api/src/errors.ts`).
 
 | Table | select | insert | update | delete (hard) |
 | --- | --- | --- | --- | --- |
-| `spaces` | viewer (+ the creation branch kept from `areas_select`) | own, not personal | owner | none: the `areas_delete` owner policy is not carried over; spaces are removed only by `purge_trash` and `delete_account` (security definer) |
+| `spaces` | viewer (+ the creation branch kept from `areas_select`) | own, not personal | owner | none: the `areas_delete` owner policy is not carried over; spaces are removed only by `purge_trash`, `delete_space_forever` and `delete_account` (security definer) |
 | `space_former_members` | viewer | none: written only by a security definer trigger on `space_members` | none | none |
 | `projects`, `areas`, `folders`, `documents`, `tasks`, `events` | viewer | editor | editor | none: only `delete_forever` / `empty_trash` (security definer, owner) |
 | `project_areas`, `item_links` | viewer | editor | editor (positions only, column grant) | editor (unlink) |
 | `link_log` | viewer | none (trigger, security definer) | none | none |
 | `task_completions` | viewer | none (`complete_task`) | none | none (`undo_task_completion`) |
 | `revisions` | viewer | none | none | none |
+| `deleted_accounts` | none (RLS on, no policies, no grants to `organizer_app`; read only through `account_deleted()`, `organizer_auth`) | none (only `delete_account`) | none | none |
 
 ```sql
 -- sketch, not applied
@@ -343,7 +344,7 @@ create policy item_links_delete on item_links for delete to organizer_app using 
 Cross-space links are impossible: every FK above is composite with `space_id`, and `t1_guard` keeps
 `space_id` immutable. Column grants (L2) extend to the new tables: `organizer_app` cannot update
 `created_by`, `updated_by`, `deleted_by`, `archived_by`. The hard-delete policy for owners on content tables
-goes away (**PROPOSED**): permanent deletion must also remove revisions and links, which only a security
+goes away (decided 2026-12-12): permanent deletion must also remove revisions and links, which only a security
 definer function can do.
 
 Personal-space rules (CLAUDE.md, Domain rules) move unchanged from `areas` to `spaces`:
@@ -403,7 +404,7 @@ Enforced in the database by a trigger `t1_archived` (before update) on the six c
   `app.checkpoint`).
 - Trashing an archived row is allowed (PA-12 c5, "Delete" in Archive).
 - Links: `t5_link_check` refuses new links to or from an archived end (409 `archived`); removing a link is
-  allowed (**PROPOSED**: unlinking is housekeeping, not an edit of the archived object).
+  allowed (decided 2026-12-12: unlinking is housekeeping, not an edit of the archived object).
 - Documents: `collab_check_access` returns at most `viewer` while the document is effectively archived, and
   `collab_store_document` refuses (P0002) an archived document. `apps/collab/src/collab.ts` rechecks open
   connections on `document.archived` and `folder.archived` (h) and makes them read-only (PA-11 c6).
@@ -439,7 +440,7 @@ select count(*) filter (where item_id not in (select item_id from shared)) as un
 ```
 
 `archive_preview(p_type, p_id)` returns these two counts (open question PA-11: yes, one call). Folder links
-do not count as a "use" (**PROPOSED**: a folder link is a shortcut, not a project or area).
+do not count as a "use" (decided 2026-12-12: a folder link is a shortcut, not a project or area).
 
 `archive_container(p_type, p_id, p_base_version, p_action)` does everything in one transaction, with the
 project or area row locked (`for update`):
@@ -452,7 +453,7 @@ project or area row locked (`for update`):
    between the computation and step 3. The counts may differ from the preview; the result returns them.
 3. Apply `p_action` to the unique items:
    - `keep` (default): items whose home is Resources stay; items whose home is Inbox stay in Inbox
-     (**PROPOSED**: "Keep them in Resources" never moves an item).
+     (decided 2026-12-12: "Keep them in Resources" never moves an item).
    - `archive`: set `archived_at` on each unique item (one revision each).
    - `inbox`: set `home = 'inbox'`, `folder_id = null` on each unique item (one revision each).
 4. Set `archived_at` on the project or area; its links are kept.
@@ -466,10 +467,10 @@ Returns `{ object, affected: n, shared: m }`.
 - Projects and areas return with all their links (they were kept).
 - A folder returns with its contents.
 - An item returns to its home. If its folder chain is archived or trashed, or its folder no longer exists,
-  the item moves to Inbox in the same update and the response says `movedToInbox: true` (**PROPOSED** for
+  the item moves to Inbox in the same update and the response says `movedToInbox: true` (decided 2026-12-12 for
   the trashed case; the story names "gone or archived").
 - Unarchiving a row that is not archived: 404 `not_found` (same rule as restoring a row not in the trash;
-  **PROPOSED**).
+  decided 2026-12-12).
 
 ## d. Trash with links (D27, D30, D31)
 
@@ -490,7 +491,7 @@ their links (PA-13 c2). The list queries join only active ends.
   (`home = 'inbox'`, one revision). Restoring the folder first and then the item is the "Restore folder too"
   path.
 - Home folder archived: the item is restored and stays hidden in the archived folder (it is listed in
-  Archive with it) (**PROPOSED**).
+  Archive with it) (decided 2026-12-12).
 - Home folder no longer exists: cannot happen through the normal paths (d.3 moves such items to Inbox before
   the folder is removed); the item is in Inbox (TR-03 c3).
 - Restoring a folder brings back only what was hidden with it; items trashed separately before stay in the
@@ -504,7 +505,7 @@ trash read only) and gains `section` (inbox, projects, areas, resources), `purge
 days), `items_inside` for folders, title search, cursor paging. Only rows whose own `deleted_at` is set are
 listed (as today); rows hidden by a trashed folder are listed under it (TR-01 c2).
 
-A trashed entry can be previewed read-only (TR-02): `GET /api/trash/<kind>/:id` (any member; path **PROPOSED**) returns the
+A trashed entry can be previewed read-only (TR-02): `GET /api/trash/<kind>/:id` (any member; path decided 2026-12-12) returns the
 object, `deletedAt`, `deletedBy`, `purgeAt`; for documents also `content` (the stored block tree; no collab
 session); for projects and areas their links to existing items.
 
@@ -536,13 +537,34 @@ Each one:
    `entity_id`).
 6. Sends `<kind>.deleted` (hard delete, existing `t9_notify` path).
 
-Spaces: no manual delete forever (not in the stories; **PROPOSED** to keep only the 30-day purge).
+Spaces (decided 2026-12-12, decision 39 in the user stories; TR-04): an owner can delete a trashed space
+forever from Deleted spaces, confirmed by typing its name. One security definer function:
+
+```sql
+-- sketch, not applied
+create function delete_space_forever(p_space uuid, p_confirm_name text) returns void;
+```
+
+1. Not a member: 404 `not_found`. Not an owner: 42501 → 403 `forbidden`.
+2. Locks the space row `for update`; not in the trash (restored meanwhile): 409 `not_in_trash`.
+3. A personal space: 422 `personal_space` (it is removed only by account deletion and the purge, i.8).
+4. `p_confirm_name` must equal the space title exactly (no trimming or case folding; the client compares the
+   same way): otherwise 422 `name_mismatch`.
+5. Deletes the space row. The FKs (`on delete cascade` from `spaces`) remove its content tables, links,
+   `task_completions`, `link_log`, invites, memberships and former members. `revisions` has no FK, so the
+   function first deletes `revisions where space_id = p_space` explicitly (and `link_log where space_id =
+   p_space`, so nothing depends on cascade order). The purge (d.4) removes a trashed space the same way.
+6. Sends `space.deleted`; the API sends `access_revoked` to every member's open streams (as on trash), and
+   collab closes the space's connections.
+
+The 30-day purge of trashed spaces stays.
 
 ### d.4 Automatic purge and deleted spaces
 
 `purge_trash(interval '30 days')` stays the daily cron and calls the same removal as d.3 for every entry older
 than 30 days (spaces included, personal spaces of deleted accounts included, d.3 step 3 for folders). The
-deleted spaces list for owners exists (`GET /api/spaces/trash`, TR-04); it gains `purgeAt`.
+deleted spaces list for owners exists (`GET /api/spaces/trash`, TR-04); it gains `purgeAt`, and each entry can
+be deleted forever at once (`delete_space_forever`, d.3).
 
 ## e. Routines (D21; TK-09, TK-10, TK-11)
 
@@ -589,7 +611,7 @@ create index task_completions_task_idx on task_completions (task_id, completed_a
 `POST /api/tasks/:id/complete { baseVersion, completedOn, nextDueDate? }` (editor, owner) runs
 `complete_task(p_task, p_base_version, p_completed_on, p_next_due)` in one transaction, task row locked:
 
-- Not a routine: same as PATCH `status: done` (no completion row; **PROPOSED**: the log is for routines,
+- Not a routine: same as PATCH `status: done` (no completion row; decided 2026-12-12: the log is for routines,
   TK-11).
 - Routine: the API computes the next due date in TypeScript with the same rule code as events (f.4):
   - `by_schedule`: the next date of the rule (anchored on `repeat_start`) after the current `due_date` (so a
@@ -599,15 +621,15 @@ create index task_completions_task_idx on task_completions (task_id, completed_a
     the next matching weekday after `completedOn`);
   - `ask`: `nextDueDate` from the body (the client's date picker; closing it sends no value and the
     scheduled date is used); `nextDueDate: null` means "No date" (the task then has no due date and stays a
-    routine; the next completion then computes from `completedOn` as above; **PROPOSED**).
+    routine; the next completion then computes from `completedOn` as above; decided 2026-12-12).
   - If the rule ends (UNTIL passed or `repeat_count + 1 = COUNT`): status `done`, `repeat_rule = null`
     (TK-10 c4). This final completion is logged too, with `next_due_date = null`, so it shows in the
     history and can be undone.
   - Otherwise: insert the completion row, set `due_date = next`, `status = 'todo'`, `completed_at = null`,
     `repeat_count + 1`. One task revision (changed fields `dueDate`, `repeatCount`).
 - `completedOn` is the client's local date (overdue and "today" are in the viewer's zone, D20); the server
-  accepts it only within one day of its own UTC date (400 otherwise; **PROPOSED**).
-- PATCH `status: done` on a routine: 422 `use_complete` (**PROPOSED**), so a routine is never left Done by
+  accepts it only within one day of its own UTC date (400 otherwise; decided 2026-12-12).
+- PATCH `status: done` on a routine: 422 `use_complete` (decided 2026-12-12), so a routine is never left Done by
   accident.
 
 Returns `{ task, completion }`. Live: `task.updated` (the client refetches the history, TK-11 c3).
@@ -633,11 +655,11 @@ task restores the rule fields and `due_date`, never completion rows. `GET /api/t
 RRULE subset (RFC 5545 syntax, one line without `RRULE:`), validated by the API (Zod plus a parser) and by a
 `is_valid_rrule(text)` CHECK in the database (grammar only):
 
-- `FREQ` = `DAILY | WEEKLY | MONTHLY | YEARLY`, `INTERVAL` = 1–999 (**PROPOSED** bound);
+- `FREQ` = `DAILY | WEEKLY | MONTHLY | YEARLY`, `INTERVAL` = 1–999 (bound decided 2026-12-12);
 - `BYDAY` for WEEKLY (list of `MO`–`SU`); for MONTHLY either `BYMONTHDAY` = 1–31 or `BYDAY` with one ordinal
   (`1MO`…`4MO`, `-1MO`) for "the Nth weekday" (EV-05 c1);
 - at most one of `UNTIL` (a local date-time for timed events, a date for all-day and tasks) and `COUNT`
-  (1–1000, **PROPOSED** bound);
+  (1–1000, bound decided 2026-12-12);
 - nothing else (`BYSETPOS`, `BYHOUR`, `WKST`, … are rejected).
 
 Monthly on day 31 skips shorter months (RFC behaviour, EV-05 c3). COUNT < 1 or UNTIL before the start: 400
@@ -687,12 +709,12 @@ Stored in `events.exceptions`, keyed by the occurrence's original local start (I
   "2027-03-09T09:00": { "fields": { "startLocal": "2027-03-09T10:00", "title": "Moved" } } }
 ```
 
-**PROPOSED: a column, not a table.** Exceptions then share the event's version, revisions, restore and
+**A column, not a table (decided 2026-12-12).** Exceptions then share the event's version, revisions, restore and
 `baseVersion` check for free. Two people editing different occurrences touch the same field `exceptions`.
 `changed_fields_since` only knows columns, so when it reports `exceptions` the API diffs the column per key
 between the snapshot at `baseVersion` (from `revisions`) and the current value; only keys changed on both
 sides conflict (`conflictingFields: ["exceptions.<key>"]`), other keys merge.
-At most 500 keys per series (CHECK on `jsonb` key count, **PROPOSED**).
+At most 500 keys per series (CHECK on `jsonb` key count, decided 2026-12-12).
 
 "All events" edits the series fields and removes those same fields from every override, so other overridden
 fields stay (EV-06 c4). Changing the rule clears overrides whose key is no longer an occurrence.
@@ -710,11 +732,11 @@ One API transaction (`withUserTx`), series row locked with `baseVersion`:
 3. On the first occurrence it is "All events" (EV-06 c8). Delete with "This and following" is step 1 only;
    delete "All events" trashes the series.
 
-The new series is a separate event with its own history (**PROPOSED**: no `series_parent_id`).
+The new series is a separate event with its own history (decided 2026-12-12: no `series_parent_id`).
 
 ### f.5 Expansion
 
-In the API, in TypeScript (**PROPOSED** libraries: `rrule` 2.x for the rule arithmetic on floating local
+In the API, in TypeScript (libraries decided 2026-12-12: `rrule` 2.x for the rule arithmetic on floating local
 times, `luxon` 3.x for zone conversion; both pinned in `apps/api` `dependencies`, which `build:api` requires).
 Steps for `[from, to)`:
 
@@ -724,7 +746,7 @@ Steps for `[from, to)`:
 3. Convert each local start to an instant in the event's zone; the duration is kept in local time
    (`end_local - start_local`).
 4. Keep occurrences overlapping `[from, to)`; at most 1000 occurrences per series and 5000 per request
-   (**PROPOSED**; above that 422 `range_too_large`).
+   (decided 2026-12-12; above that 422 `range_too_large`).
 
 DST (EV-04 c4): the wall-clock time is kept in the event's zone, so a weekly 09:00 Amsterdam event stays at
 09:00 local and its UTC instant moves. A local time that does not exist (spring-forward gap) moves forward by
@@ -742,7 +764,7 @@ Tasks use the same rule code on dates only (e.3); no zone is involved.
   `exceptions`. `archived_by` is excluded from `meta_changed_fields` like `deleted_by`; `home_changed_at`,
   `start_at`, `end_at`, `recurrence_end_at` are derived and excluded too.
 - `changedFields` in API names; new kinds: `archivedAt` like `deletedAt`. History item `kind` gains
-  `archive` (archived_at set or cleared) (**PROPOSED**).
+  `archive` (archived_at set or cleared) (decided 2026-12-12).
 - `restore_revision` per kind restores: project title, description, deadline, status, completed_at,
   position; area title, description, position; folder title, parent_id, position (move rules); items their
   fields and `home`, `folder_id`, `position` (move rules: 409 `parent_trashed`, 409 `archived`). Never
@@ -752,7 +774,7 @@ Tasks use the same rule code on dates only (e.3); no zone is involved.
   `changed_fields`, so this adds no version).
 - Restoring an archived object: 409 `archived` (unarchive first).
 
-**Link changes (D32, VH-06).** **PROPOSED:** links are not versioned with the project or area; every add or
+**Link changes (D32, VH-06).** Decided 2026-12-12: links are not versioned with the project or area; every add or
 remove is a row in `link_log`, written by a security definer trigger on `item_links` and `project_areas` (insert and delete;
 position changes are not logged):
 
@@ -775,12 +797,11 @@ create index link_log_target_idx on link_log (target_id, created_at desc, id);
 ```
 
 This is an exception to the rule "every change to every entity leaves a full snapshot in `revisions`"
-(CLAUDE.md, Domain rules; ADR-003) and differs from the PA-07 note "versioned with the project/area". D32
-does not require it: links could also be part of the project or area snapshot if `restore_revision` skipped
-them. Reasons for the log: link changes would otherwise bump the version of the project, the area and the
-item on every tick in the picker, and undo per entry (VH-06) needs one record per link change anyway. If
-Sergey approves, the CLAUDE.md rule gets the exception "link changes are recorded in `link_log`"; otherwise
-links go into the snapshot and restore skips them.
+(CLAUDE.md, Domain rules; ADR-003, amended 2026-12-12; ADR-020) and replaces the PA-07 note "versioned with
+the project/area" (decision 40 in the user stories). Reasons for the log: link changes would otherwise bump
+the version of the project, the area and the item on every tick in the picker, and undo per entry (VH-06)
+needs one record per link change anyway. CLAUDE.md states the exception: links are versioned in `link_log`,
+and version restore never touches links.
 
 A project↔area change is shown in both histories (owner = project, target = area; the area's history
 reads it through `link_log_target_idx`). `GET /api/projects/:id/revisions` and `…/areas/:id/revisions`
@@ -808,7 +829,7 @@ Same channel, same notification-only payload `{ type, id, spaceId, version }` (A
 | `member.*`, `invite.*` | as today | null | `invite.updated` also on revoke (no more delete) |
 | `document.content` | as today | — | unchanged |
 
-- New ops `archived` / `unarchived` (`archived_at` null → set, set → null) (**PROPOSED**, so clients and
+- New ops `archived` / `unarchived` (`archived_at` null → set, set → null) (decided 2026-12-12, so clients and
   collab can react without diffing).
 - A routine completion is `task.updated` (no `task.completed`; the completion row is read with the task).
 - Undo of a link log entry sends `link.created` or `link.deleted`.
@@ -882,6 +903,9 @@ and the `areaId` filters are removed.
 | `DELETE /api/trash/<kind>/:id` | | 204 | 403, 404, 409 `not_in_trash` |
 | `POST /api/spaces/:id/trash/empty` | | `{ deleted: n, skipped: [{ type, id, title }] }` | 403, 404 |
 | `GET /api/spaces/trash` | | as today plus `purgeAt` | |
+| `POST /api/spaces/:id/delete-forever` | `{ confirmName }` (owner) | 204 | 403, 404, 409 `not_in_trash`, 422 `name_mismatch` / `personal_space` |
+
+`DELETE /api/spaces/:id` stays the soft delete (to the trash), so deleting a space forever has its own route.
 
 ### i.5 Tasks, routines, calendar
 
@@ -908,7 +932,7 @@ Calendar (D28, EV-07, open question EV-07/TK-07): `to - from` ≤ 366 days; the 
 00:00, to 00:00)` in `tz`. `Occurrence = { eventId, key, title, startsAt, endsAt, allDay, startDate?,
 endDate?, timezone, recurring, modified }`; tasks with `due_date` in the range (incl. Done; the client hides
 them); projects with `deadline` in the range (both statuses, `status` included). No pagination
-(**PROPOSED**; bounded by f.5 limits).
+(decided 2026-12-12; bounded by f.5 limits).
 
 ### i.6 Search (D9, NV-05)
 
@@ -923,7 +947,7 @@ Item: `{ type, id, spaceId, spaceName, title, homePath: [{ id, title }], archive
 matches before text matches, then `updated_at desc, id`. `snippet` is up to 160 characters of `plain_text`
 around the first match, with the match offsets (`[start, end]`) so the client highlights it.
 
-**PROPOSED:** `pg_trgm` GIN indexes on `title` (all six tables) and on `documents.plain_text`, queried with
+Decided 2026-12-12: `pg_trgm` GIN indexes on `title` (all six tables) and on `documents.plain_text`, queried with
 `ILIKE '%q%'` (substring, any language, works from 2 characters). The `search tsvector` column (fixed to
 `'russian'`) is dropped; collab keeps writing `plain_text`. Suggestions for `[[` (DC-11 c1) use the same
 route with `limit=10` and the current space first (`spaceId` boosts, not filters).
@@ -935,12 +959,12 @@ route with `limit=10` and the current space first (`spaceId` boosts, not filters
 `type`, `title`, `spaceId` only for `ok`, `archived` and `trashed` (the reader is a member). Telling
 `no_access` from `purged` needs to see rows RLS hides: a security definer function `resolve_items(uuid[])`
 returns, for ids not visible to the caller, only whether a row exists anywhere (no data). This leaks the
-existence of a uuid, which is acceptable: ids come from documents the reader can open (**PROPOSED**).
+existence of a uuid, which is acceptable: ids come from documents the reader can open (decided 2026-12-12).
 
 ### i.8 Me, preferences, account (D10, D29, D37; ST-02 to ST-06)
 
-Users: `display_name` becomes the name set in Organizer (nullable, 1–100 trimmed code points, **PROPOSED**,
-open question ST-02); a new `idp_name` holds the token name (refreshed on sign-in as today, 1–80). The shown
+Users: `display_name` becomes the name set in Organizer (nullable, 1–100 trimmed code points, decided
+2026-12-12, open question ST-02); a new `idp_name` holds the token name (refreshed on sign-in as today, 1–80). The shown
 name is `coalesce(display_name, idp_name)` (ST-02 c4). `email` and `avatar_url` stay from the token.
 
 | Route | Body | Response | Errors |
@@ -952,22 +976,78 @@ name is `coalesce(display_name, idp_name)` (ST-02 c4). `email` and `avatar_url` 
 
 - Preferences live in the existing `users.settings jsonb` (open question ST-03: per account), validated by
   Zod: `theme` `system|light|dark` (default `system`), `weekStart` `monday|sunday|saturday` (default
-  `monday`). PATCH of `/api/me` is last write wins, no `baseVersion` (**PROPOSED**: one user, rare writes).
-- Name changes notify nothing new; other members see them on their next refetch (**PROPOSED**).
+  `monday`). PATCH of `/api/me` is last write wins, no `baseVersion` (decided 2026-12-12: one user, rare writes).
+- Name changes notify nothing new; other members see them on their next refetch (decided 2026-12-12).
 - `delete_account()` (security definer, called as `organizer_app` with `app.user_id`) in one transaction:
   1. Refuse with `sole_owner` if the user is the only owner of a shared live space (ST-06 c2).
   2. Shared spaces in the trash where the user is the only owner are deleted for good (nobody else can
-     restore them) (**PROPOSED**).
+     restore them) (decided 2026-12-12).
   3. Remove the user's memberships of shared spaces (they become former members, i.9).
   4. Trash the personal space (`app.account_deletion`, b.7); the purge deletes it after 30 days.
   5. Anonymise the row (a tombstone keeps every `created_by`, `updated_by`, `assignee_id`, revision author
      valid): `keycloak_sub = null`, `email = null`, `display_name = null`, `idp_name = null`,
      `avatar_url = null`, `settings = '{}'`, `deleted_at = now()`. `keycloak_sub` and `email` become
      nullable, with `check (deleted_at is not null or (keycloak_sub is not null and email is not null))`.
-  Clients show "Deleted user" for a tombstone (ST-06 c4). Signing in again with the same provider account
-  finds no `keycloak_sub` and creates a new user with a new personal space (ST-06 c5).
-- The Keycloak user is not deleted (**PROPOSED**, open question ST-06): the realm `myapps` is shared with
-  other apps (ADR-009); the user can delete it at the provider.
+  Clients show "Deleted user" for a tombstone (ST-06 c4). While a `deleted_accounts` row exists for a
+  sub, sign-in with it is refused (below). Once the Keycloak user is gone, signing up again creates a new
+  Keycloak user with a new `sub`, so `resolveUser` creates a new user with a new personal space (ST-06 c5).
+- The Keycloak user is deleted too (decided 2026-12-12, decision 38 in the user stories; ADR-025), by the
+  user, through Keycloak's own "Delete Account" required action. The API holds no Keycloak admin secret.
+  The realm `myapps` is shared with other apps (ADR-009), so this removes the user's sign-in for every app
+  on it; ST-06 shows a warning. Design:
+  - In the same transaction as steps 1–5, `delete_account` inserts the user's `keycloak_sub` into
+    `deleted_accounts` (a tombstone: sub and date only, no email or name; only the date, so it cannot be
+    matched to `users.deleted_at`) before nulling it on the users row:
+
+    ```sql
+    -- sketch, not applied
+    create table deleted_accounts (
+      keycloak_sub text primary key,
+      deleted_on   date not null default current_date
+    );
+    alter table deleted_accounts enable row level security;  -- no policies
+    -- no grants to anyone but the owner; written only by delete_account (security definer)
+    create function account_deleted(p_sub text) returns boolean;  -- security definer
+    -- execute granted to organizer_auth only (the API login uses it with `set local role`, ADR-009);
+    -- never to organizer_app
+    -- after insert on users: if deleted_accounts holds new.keycloak_sub, raise SQLSTATE 42501 with
+    -- constraint 'account_deleted' (mapDbError → 403 account_deleted); the trigger function is
+    -- security definer (owned by the table owner, search_path pinned): organizer_auth has no grants
+    -- on deleted_accounts
+    ```
+
+  - `DELETE /api/me` answers 204 after commit. The client then drops only its own tokens (no RP-initiated
+    logout: the Keycloak session must stay alive) and starts an auth request with `kc_action=delete_account`
+    (Keycloak 26 application-initiated action; web: redirect; mobile: system browser auth session).
+    Keycloak shows its own "Delete account" confirmation. Keycloak 26 may first ask the user to sign in
+    again (maximum authentication age for application-initiated actions).
+  - Success: Keycloak deletes the user and shows its own "account deleted" page, with no redirect back to
+    Organizer (accepted; no custom theme, the realm is shared).
+  - Cancel or error: Keycloak redirects to `redirect_uri` (the Organizer "kc_action return page") with
+    `kc_action_status=cancelled` or `error`. The page shows "Your sign-in account was not deleted" with
+    "Delete sign-in account" (cancelled) or "Try again" (error); it never claims success.
+  - Mobile: a dismissed auth sheet gives no callback, so the outcome is unknown; the app goes to the sign-in
+    screen (ON-02 c6 covers an account that still exists).
+  - This is Keycloak 26's documented and source behaviour; confirm it on the real realm before release.
+  - Account still present: the Organizer data is already gone. Sign-in with that `sub` gets 403
+    `{ "error": "account_deleted" }`: `resolveUser` (as `organizer_auth`) selects by `sub` and, only when
+    that misses, calls `account_deleted(sub)` and creates nothing. The sign-in screen explains it and offers
+    "Delete sign-in account", which starts the `kc_action` again (the user signs in on the Keycloak page,
+    then confirms).
+  - Race: a sign-in that started before the deletion committed could pass the `account_deleted()` check
+    and then insert a new user. The after-insert trigger on `users` closes this: it runs after the
+    unique-index wait on `keycloak_sub`, with a fresh snapshot, and `delete_account` nulls `keycloak_sub` in
+    the same transaction that inserts the tombstone, so the trigger always sees the tombstone.
+  - Tombstones are kept forever: Keycloak never reuses a `sub` and the row is tiny. A still-valid access
+    token of the deleted account is refused for good; the trigger means no new user can ever be created
+    for that `sub`. Signing in later with the same provider account, after the Keycloak user is gone,
+    creates a new Keycloak user with a new `sub` and so a normal new Organizer account (ST-06 c5). The
+    privacy texts (written by Sergey) must say that the `sub` is kept forever.
+  - Realm configuration (deploy item, l): in realm `myapps` enable the "Delete Account" required action and
+    give users the `account` client role `delete-account` (through the default roles); add the kc_action
+    return page to the `organizer` client's valid redirect URIs. Side effect, accepted: on the shared
+    realm, users of every app (such as finance-tracker) can then delete their Keycloak account from the
+    account console.
 - `delete_user_spaces` (hard delete of solely owned spaces) is removed with the hard user delete.
 
 ### i.9 Members, former members, assignees (D5, D13)
@@ -978,7 +1058,7 @@ name is `coalesce(display_name, idp_name)` (ST-02 c4). `email` and `avatar_url` 
   dropped when the user joins again. `shares_space_with` also returns true for former members of my spaces,
   so their names stay readable ("(former member)"). Their emails stay visible too, through `users_select`
   (members already see each other's emails, D13; a former member's email stays visible to the space they
-  left, **PROPOSED**). RLS: select viewer; writes only by the security definer trigger (b.7). `GET /api/spaces/:id/members?former=true` lists them.
+  left, decided 2026-12-12). RLS: select viewer; writes only by the security definer trigger (b.7). `GET /api/spaces/:id/members?former=true` lists them.
 - The members list is already readable by editors and viewers (D13; `members_select`).
 
 ### i.10 Invites (D15, D16, D17; SP-10 to SP-12)
@@ -990,7 +1070,7 @@ Status is derived: `revoked` (revoked_at) > `used` (accepted_at) > `expired` (ex
 | Route | Body / query | Response | Errors |
 | --- | --- | --- | --- |
 | `GET /api/spaces/:id/invites` | `status=pending?`, `limit`, `cursor` | `{ items: [{ id, email, role, status, createdAt, createdBy, expiresAt, acceptedAt?, acceptedBy?, revokedAt? }], nextCursor }` newest first | 403, 404 |
-| `DELETE /api/spaces/:id/invites/:inviteId` | | 200 Invite (now revoked; was 204, **PROPOSED**) | 404, 409 `invite_used` / `invite_revoked` |
+| `DELETE /api/spaces/:id/invites/:inviteId` | | 200 Invite (now revoked; was 204, decided 2026-12-12) | 404, 409 `invite_used` / `invite_revoked` |
 | `GET /api/invites/:token` | | `{ spaceId, spaceName, inviterName, role, expiresAt }` | see below |
 | `POST /api/invites/accept` | `{ token }` | SpaceSummary | same codes |
 
@@ -1005,7 +1085,7 @@ codes:
 5. Space trashed: 410 `space_deleted`.
 6. Email differs: 403 `invite_email_mismatch` with `maskedEmail` (`s***@gmail.com`; never the full email,
    never the space name).
-7. Email not verified: 403 `email_not_verified` (was 422 on accept; **PROPOSED** 403 for both routes).
+7. Email not verified: 403 `email_not_verified` (was 422 on accept; 403 for both routes, decided 2026-12-12).
 8. Already a member: 409 `already_member` with `spaceId`, `spaceName`.
 
 Codes 2–5 and 7 return no space name. `accept_invite` uses the same order and codes and replaces `invite_invalid`.
@@ -1014,19 +1094,21 @@ Codes 2–5 and 7 return no space name. `accept_invite` uses the same order and 
 
 - A token without `email`: 403 `{ "error": "missing_email" }` (D16); other `UserForbiddenError` reasons
   keep `forbidden`.
-- `GET /api/client-config` (public, `config: { public: true }`, **PROPOSED** path) →
+- `GET /api/client-config` (public, `config: { public: true }`, path decided 2026-12-12) →
   `{ minVersion: { ios, android }, latestVersion: { ios, android } }` from env `MIN_CLIENT_VERSION_IOS`,
   `MIN_CLIENT_VERSION_ANDROID`, `LATEST_CLIENT_VERSION_*` (CE-07). The web client detects new deployments by
   its own build hash (no API).
 
 ### i.12 New error codes
 
-- 403 `missing_email`, `invite_email_mismatch`, `email_not_verified` (invite routes).
+- 403 `missing_email`, `invite_email_mismatch`, `email_not_verified` (invite routes), `account_deleted`
+  (sign-in or API call with the `sub` of a deleted account, a `deleted_accounts` row, i.8).
 - 404 `invite_not_found`.
 - 409 `archived`, `already_linked`, `already_unlinked`, `not_in_trash`, `sole_owner`; on revoke
   `invite_used`, `invite_revoked`.
 - 410 `invite_revoked`, `invite_used`, `invite_expired` (existing), `space_deleted`.
-- 422 `use_complete`, `folder_too_deep`, `range_too_large`, `not_a_member`.
+- 422 `use_complete`, `folder_too_deep`, `range_too_large`, `not_a_member`, `name_mismatch` (delete a space
+  forever; `personal_space` exists already).
 - Removed: 410 `invite_invalid`, 422 `email_not_verified`.
 
 All are keyed on SQLSTATE + constraint name in `apps/api/src/errors.ts` (`mapDbError`).
@@ -1041,14 +1123,16 @@ rules); no migration file. Order inside `schema.sql`:
    new `is_valid_rrule`).
 2. `spaces`, `space_members`, `space_former_members`, `space_invites` (+ `revoked_at`, `accepted_by`).
 3. `projects`, `areas`, `folders`, then `documents`, `tasks`, `events` (home columns; new task and event
-   columns), `task_completions`, `project_areas`, `item_links`, `link_log`, `revisions`.
+   columns), `task_completions`, `project_areas`, `item_links`, `link_log`, `revisions`,
+   `deleted_accounts`.
 4. Versioning triggers on the seven tables; `t1_archived`, `t2_archive`, `t5_link_check`, `t4_depth`, home
    and event-time triggers.
 5. Notifications (new kinds and ops, `link.*`).
 6. Space and member triggers moved to `spaces`; `delete_user_spaces` removed; `delete_account`.
 7. Application functions: invites, `changed_fields_since`, `restore_revision` (seven kinds),
    `archive_preview`, `archive_container`, `complete_task`, `undo_task_completion`, `folder_state`,
-   `item_is_active`, `list_trash`, `delete_forever`, `empty_trash`, `purge_trash`, `resolve_items`,
+   `item_is_active`, `list_trash`, `delete_forever`, `empty_trash`, `delete_space_forever`, `purge_trash`,
+   `resolve_items`,
    `inspect_invite`; `collab_*` with `folder_state` instead of `area_is_live` and the archived rules.
 8. RLS, grants (column grants for the new tables), `pg_trgm` and its indexes.
 
@@ -1080,7 +1164,7 @@ Tests and code that must change:
 
 ## k. Answers to the open questions in the user stories
 
-| # | Question | Proposed answer |
+| # | Question | Answer |
 | --- | --- | --- |
 | 1 | PA-08: folder nesting limit? | Yes, 20 levels (trigger, 422 `folder_too_deep`); cycles refused (422 `cycle`) |
 | 2 | PA-11: count of linked items used by no other active project/area? | Yes: `GET …/archive-preview` → `{ unique, shared }` (c.3) |
@@ -1091,8 +1175,8 @@ Tests and code that must change:
 | 7 | EV-07/TK-07: date-range queries with recurrence? | `GET /api/spaces/:id/calendar` (i.5, f.5) |
 | 8 | ST-02: display name length? | 1–100, trimmed (i.8) |
 | 9 | ST-03/ST-04: preferences per account? | Yes, in `users.settings` (i.8) |
-| 10 | ST-06: delete the Keycloak user too? | No, only the Organizer account (i.8) |
-| 11 | ST-07: who writes the policy texts? | Not a backend question; stays open for Sergey |
+| 10 | ST-06: delete the Keycloak user too? | Yes: the user deletes it on Keycloak's own "Delete account" page right after `DELETE /api/me`; no admin secret in the API (i.8) |
+| 11 | ST-07: who writes the policy texts? | Sergey writes them; the app links to /privacy and /terms on organizer.zettelkast.com |
 | 12 | MB-02: association files on the domain? | Deploy task; no API change (static files at the proxy) |
 
 ## l. Risks and implementation plan
@@ -1113,6 +1197,15 @@ Risks:
 - **Link fan-out.** A project with many links makes the archive dialog query heavier; indexes on both ends of
   `item_links` cover it.
 - **Library choice** (`rrule`, `luxon`) adds third-party code to the API bundle; check size and maintenance.
+- **Shared Keycloak realm.** Deleting an account deletes the Keycloak user of the realm `myapps`, which
+  removes access to every app on it (such as finance-tracker). Mitigations: the warning on the ST-06 screen
+  and typing the email to confirm. Enabling self-service deletion in the realm also lets users of every app
+  delete their Keycloak account from the account console (accepted).
+- **Cancelled Keycloak deletion.** The user may cancel or close Keycloak's page after `DELETE /api/me`,
+  leaving a Keycloak account with no Organizer data (accepted). Sign-in then answers 403 `account_deleted`,
+  and the screen explains it and offers "Delete sign-in account".
+- **Delete a space forever** is not undoable. Mitigations: only from Deleted spaces, owner only, the name
+  typed to confirm.
 
 Plan, one PR each, in dependency order:
 
@@ -1126,7 +1219,8 @@ Plan, one PR each, in dependency order:
 2. **API: projects, areas, folders, homes, moves, Inbox, Resources** (i.1), live kinds in `@organizer/shared`.
 3. **API: links** (i.2), `link_log`, link history and undo (g).
 4. **Archive** (c, i.3): columns, read-only trigger, preview and atomic archive, unarchive, collab read-only.
-5. **Trash** (d, i.4): sections for viewers, preview, restore to Inbox, delete forever, empty trash, purge.
+5. **Trash** (d, i.4): sections for viewers, preview, restore to Inbox, delete forever, empty trash, purge,
+   delete a space forever (`delete_space_forever`, `POST /api/spaces/:id/delete-forever`).
 6. **Tasks** (e, i.5 list part): `due_date`, statuses, description text, filters and sorts, assignee to users
    and former members (i.9).
 7. **Routines** (e): rule columns, `task_completions`, complete and undo.
@@ -1135,51 +1229,11 @@ Plan, one PR each, in dependency order:
 9. **Search and batch resolve** (i.6, i.7): `pg_trgm`, `resolve_items`.
 10. **Invites** (i.10): `revoked_at`, statuses, `GET /api/invites/:token`, distinct codes.
 11. **Me and account** (i.8, i.11): `idp_name`, display name, preferences, `missing_email`, client config,
-    account deletion with tombstones.
+    account deletion with tombstones, `deleted_accounts` and `account_deleted(sub)` (`organizer_auth`
+    only), 403 `account_deleted` in `resolveUser`, the client flow with `kc_action=delete_account`.
+    Deploy item: in realm `myapps` enable the "Delete Account" required action, give users the `account`
+    client role `delete-account` (default roles), and add the kc_action return page redirect URI to the
+    `organizer` client; the `users` after-insert trigger raising `account_deleted`.
 12. **Docs**: `docs/database/README.md`, `CLAUDE.md`, ADR-019 to ADR-025 accepted.
 
 Steps 6, 9, 10 and 11 depend only on step 1 and can be reordered.
-
-## Open questions
-
-Every PROPOSED choice above, for Sergey to confirm:
-
-1. Spaces in their own `spaces` table; `areas` becomes the flat PARA area (b.1).
-2. Inbox is virtual (no row), ordered by `home_changed_at` (b.1, b.5).
-3. Drop `parent_document_id`, `parent_task_id` and the unused `links jsonb` columns (b.3).
-4. Descriptions: plain text, at most 10 000 characters (b.2).
-5. A folder link to an item that moved to Inbox stays and is hidden (b.4).
-6. Completed projects ordered by completion date, newest first (b.5).
-7. Content tables lose the owner hard-delete policy; only `delete_forever` / `empty_trash` delete (b.7).
-8. Unlinking is allowed while an end is archived (c.2).
-9. Folder links do not count as a "use" in the archive dialog (c.3).
-10. "Keep them in Resources" never moves an item (Inbox items stay in Inbox) (c.3).
-11. Unarchive falls back to Inbox also when the home folder is trashed (c.4).
-12. Restoring an item into an archived folder leaves it hidden there (d.2).
-13. No manual delete forever for spaces; only the 30-day purge (d.3).
-14. The completion log holds routines only; PATCH `status: done` on a routine is 422 `use_complete` (e.3).
-15. "No date" in the Ask-me picker leaves the routine without a due date; the CHECK allows it and the next
-    completion computes from `completedOn` (e.3).
-16. Rule bounds: `INTERVAL` ≤ 999, `COUNT` ≤ 1000; limits 1000 occurrences per series and 5000 per request
-    (f.1, f.5).
-17. Event exceptions stored as a `jsonb` column with per-key merge, at most 500 (f.3).
-18. "This and following" creates an unrelated new event (no series parent id) (f.4).
-19. Expansion libraries `rrule` 2.x and `luxon` 3.x (f.5).
-20. History kind `archive`; live ops `archived` / `unarchived` (g, h).
-21. Calendar route without pagination (i.5).
-22. Search by `pg_trgm` substring; drop the `'russian'` `tsvector` column (i.6).
-23. Batch resolve may reveal that an invisible uuid exists (`no_access` vs `purged`) (i.7).
-24. Display name 1–100; `PATCH /api/me` last write wins; name changes send no notification (i.8).
-25. Solely owned shared spaces already in the trash are deleted with the account (i.8).
-26. The Keycloak user is not deleted (i.8).
-27. `email_not_verified` becomes 403 on both invite routes (i.10).
-28. Client version route `GET /api/client-config` and its env names (i.11).
-29. Folder nesting limit 20 (k).
-30. Links are not versioned with their ends; link changes go to `link_log`. Exception to the CLAUDE.md rule
-    "every change leaves a full snapshot" (amends ADR-003; differs from the PA-07 note); the CLAUDE.md rule
-    change needs Sergey's approval. Fallback: links in the snapshot, skipped by restore (g).
-31. `DELETE /api/spaces/:id/invites/:inviteId` answers 200 with the revoked invite instead of 204 (i.10).
-32. `completedOn` accepted within one day of the server's UTC date (e.3).
-33. Trash preview path `GET /api/trash/<kind>/:id` (d.2, i.4).
-34. Unarchiving a row that is not archived: 404 `not_found` (c.4).
-35. Former members' emails stay visible to the spaces they left (i.9).
