@@ -505,6 +505,69 @@ describe.skipIf(!adminUrl)(
       });
     });
 
+    it('moving the document under a trashed folder closes its connections; other documents stay open', async () => {
+      const { url } = await start();
+      const t = await team();
+      const other = await newDoc(t.sp, t.owner.id);
+      const trashed = (
+        await q<{ id: string }>(
+          `insert into folders (space_id, title, deleted_at) values ($1, 'Bin', now()) returning id`,
+          [t.sp],
+        )
+      ).rows[0]!.id;
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, other, t.editor.token);
+      expect([e.result, o.result]).toEqual([
+        { ok: true, readOnly: false },
+        { ok: true, readOnly: false },
+      ]);
+      // a plain metadata change (document.updated) keeps an accessible connection open
+      await q(`update documents set title = 'Renamed' where id = $1`, [t.doc]);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(e.closed).toBeNull();
+      await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [
+        t.doc,
+        trashed,
+      ]);
+      await waitFor(() => e.closed !== null);
+      expect(e.closed).toEqual({ reason: 'access_revoked' });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(o.closed).toBeNull();
+    });
+
+    it('trashing a folder, or moving it under a trashed folder, closes the connections below it only', async () => {
+      const { url } = await start();
+      const t = await team();
+      const outside = await newDoc(t.sp, t.owner.id);
+      const { outer } = await nestedFolder(t.sp, t.doc);
+      const bin = (
+        await q<{ id: string }>(
+          `insert into folders (space_id, title, deleted_at) values ($1, 'Bin', now()) returning id`,
+          [t.sp],
+        )
+      ).rows[0]!.id;
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, outside, t.editor.token);
+      expect([e.result, o.result]).toEqual([
+        { ok: true, readOnly: false },
+        { ok: true, readOnly: false },
+      ]);
+      // moving the folder under a trashed folder (folder.updated)
+      await q(`update folders set parent_id = $2 where id = $1`, [outer, bin]);
+      await waitFor(() => e.closed !== null);
+      expect(e.closed).toEqual({ reason: 'access_revoked' });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(o.closed).toBeNull();
+      // back to the root: reconnect; then trash the folder itself (folder.deleted)
+      await q(`update folders set parent_id = null where id = $1`, [outer]);
+      const e2 = await open(url, t.doc, t.editor.token);
+      expect(e2.result).toEqual({ ok: true, readOnly: false });
+      await q(`update folders set deleted_at = now() where id = $1`, [outer]);
+      await waitFor(() => e2.closed !== null);
+      expect(e2.closed).toEqual({ reason: 'access_revoked' });
+      expect(o.closed).toBeNull();
+    });
+
     it('scenario 4: edit, stop and restart the server, reconnect: the content is there', async () => {
       const first = await start();
       const t = await team();

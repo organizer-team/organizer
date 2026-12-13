@@ -23,6 +23,8 @@ describe('mapDbError', () => {
     ['22023', 'invite_expired', 410, 'invite_expired'],
     ['23505', 'already_member', 409, 'already_member'],
     ['23505', 'space_members_pkey', 409, 'conflict'],
+    ['40P01', undefined, 409, 'conflict'],
+    ['40001', undefined, 409, 'conflict'],
   ])('%s / %s -> %i %s', (code, constraint, status, apiCode) => {
     expect(mapped(pgError(code, constraint))).toEqual({ status, code: apiCode });
   });

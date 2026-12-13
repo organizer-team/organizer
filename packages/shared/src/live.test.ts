@@ -4,10 +4,15 @@ import { ChangeMessage, ChangeType, StreamMessage } from './index.js';
 const id = '00000000-0000-4000-8000-000000000001';
 
 describe('StreamMessage', () => {
-  it('has 28 change types', () => {
-    expect(ChangeType.options).toHaveLength(28);
+  it('has 36 change types, project and folder included', () => {
+    expect(ChangeType.options).toHaveLength(36);
     expect(ChangeType.options).toContain('space.restored');
     expect(ChangeType.options).toContain('invite.deleted');
+    for (const kind of ['project', 'area', 'folder']) {
+      for (const op of ['created', 'updated', 'deleted', 'restored']) {
+        expect(ChangeType.options).toContain(`${kind}.${op}`);
+      }
+    }
   });
 
   it.each([
@@ -17,6 +22,9 @@ describe('StreamMessage', () => {
     { type: 'access_revoked', spaceId: id },
     { type: 'task.updated', id, spaceId: id, version: 2 },
     { type: 'member.created', id, spaceId: id, version: null },
+    { type: 'project.created', id, spaceId: id, version: 1 },
+    { type: 'folder.deleted', id, spaceId: id, version: 3 },
+    { type: 'area.restored', id, spaceId: id, version: 4 },
   ])('accepts %j', (msg) => {
     expect(StreamMessage.parse(msg)).toEqual(msg);
   });

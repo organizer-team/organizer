@@ -4,6 +4,18 @@ import type { DB } from './types.js';
 
 export type * from './types.js';
 
+/** PostgreSQL `date` (OID 1082). */
+const DATE_OID = 1082;
+
+/**
+ * pg's type parsers, except `date`: kept as the `YYYY-MM-DD` string (the generated types say `string`,
+ * kysely-codegen `dateParser: "string"`), never a `Date` at local midnight. Per pool, not global.
+ */
+const getTypeParser = ((oid: number, format?: 'text' | 'binary') =>
+  oid === DATE_OID && format !== 'binary'
+    ? (value: string) => value
+    : pg.types.getTypeParser(oid, format ?? 'text')) as typeof pg.types.getTypeParser;
+
 /**
  * Creates a Kysely instance with its own connection pool. The caller owns it and
  * must call `destroy()` when done. Every request must run in a transaction as
@@ -15,6 +27,8 @@ export type * from './types.js';
  *   resolution, request transactions, readiness). A statement that runs longer
  *   fails with SQLSTATE 57014 (query_canceled).
  * - `max`: the pool size (pg's default 10).
+ *
+ * `date` columns (e.g. `projects.deadline`) are returned as `YYYY-MM-DD` strings.
  */
 export function createDb(
   connectionString: string,
@@ -30,6 +44,7 @@ export function createDb(
 ): Kysely<DB> {
   const pool = new pg.Pool({
     connectionString,
+    types: { getTypeParser },
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 5000,
     statement_timeout: options.statementTimeoutMillis ?? 10000,
     ...(options.max === undefined ? {} : { max: options.max }),

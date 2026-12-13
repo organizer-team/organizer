@@ -3,6 +3,7 @@
   "defaultSchemas": ["public"],
   "camelCase": false,
   "runtimeEnums": false,
+  "dateParser": "string",
   "overrides": {
     "columns": {
       "documents.search": "ColumnType<string | null, never, never>",

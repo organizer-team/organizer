@@ -1,0 +1,44 @@
+import { Area, Folder, Project } from '@organizer/shared';
+import type { RowOf } from './store.js';
+
+/** Row → API mappers of projects, areas and folders (ADR-019); items are in `routes/content.ts`. */
+
+const iso = (v: Date | string) => new Date(v).toISOString();
+
+/** Fields every content object has (E5). */
+function base(row: RowOf['project'] | RowOf['area'] | RowOf['folder']) {
+  return {
+    id: row.id,
+    spaceId: row.space_id,
+    version: row.version,
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+    createdBy: row.created_by,
+    updatedBy: row.updated_by,
+  };
+}
+
+/** `deadline` is a `date`: pg returns it as `YYYY-MM-DD` (createDb), as does a revision snapshot. */
+export const toProject = (r: RowOf['project']): Project =>
+  Project.parse({
+    ...base(r),
+    title: r.title,
+    description: r.description,
+    deadline: r.deadline,
+    status: r.status,
+    completedAt: r.completed_at === null ? null : iso(r.completed_at),
+    position: r.position,
+  });
+
+export const toArea = (r: RowOf['area']): Area =>
+  Area.parse({ ...base(r), title: r.title, description: r.description, position: r.position });
+
+export const toFolder = (r: RowOf['folder']): Folder =>
+  Folder.parse({ ...base(r), parentId: r.parent_id, title: r.title, position: r.position });
+
+/** API field of a PATCH body → the columns it writes (for the conflict check). */
+export const PARA_FIELD_COLUMNS = {
+  project: { title: ['title'], description: ['description'], deadline: ['deadline'] },
+  area: { title: ['title'], description: ['description'] },
+  folder: { title: ['title'] },
+} as const;

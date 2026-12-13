@@ -1,5 +1,5 @@
-/** The four entity kinds of the data model. */
-export const entityKinds = ['area', 'document', 'task', 'event'] as const;
+/** The content entity kinds of the data model (PARA, ADR-019). */
+export const entityKinds = ['project', 'area', 'folder', 'document', 'task', 'event'] as const;
 
 export type EntityKind = (typeof entityKinds)[number];
 
@@ -11,3 +11,4 @@ export * from './api.js';
 export * from './content.js';
 export * from './collab.js';
 export * from './live.js';
+export * from './para.js';

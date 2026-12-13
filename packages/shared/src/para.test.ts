@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CreateDocumentBody,
+  CreateEventBody,
+  CreateFolderBody,
+  CreateProjectBody,
+  CreateTaskBody,
+  InboxPage,
+  MoveFolderBody,
+  MoveItemBody,
+  Project,
+  ProjectsQuery,
+  ReorderBody,
+  ResourceEntry,
+  RestoredFolder,
+  RestoredTask,
+  UpdateFolderBody,
+  UpdateProjectBody,
+} from './index.js';
+
+const id = '00000000-0000-4000-8000-000000000001';
+const at = '2027-01-10T00:00:00.000Z';
+const base = {
+  id,
+  spaceId: id,
+  version: 1,
+  createdAt: at,
+  updatedAt: at,
+  createdBy: id,
+  updatedBy: id,
+};
+
+describe('Project', () => {
+  it('has a date-only deadline string', () => {
+    const p = {
+      ...base,
+      title: 'P',
+      description: '',
+      deadline: '2027-03-01',
+      status: 'active',
+      completedAt: null,
+      position: 'a0',
+    };
+    expect(Project.parse(p)).toEqual(p);
+    expect(Project.safeParse({ ...p, deadline: '2027-03-01T00:00:00Z' }).success).toBe(false);
+  });
+
+  it.each([
+    [{ spaceId: id, title: 'P' }, true],
+    [{ spaceId: id, title: 'P', deadline: '2027-02-28', areaIds: [id] }, true],
+    [{ spaceId: id, title: 'P', deadline: '2027-02-30' }, false],
+    [{ spaceId: id, title: '  ' }, false],
+    [{ spaceId: id, title: 'P', areaIds: [id, id] }, false],
+    [{ spaceId: id, title: 'P', status: 'completed' }, false],
+  ])('CreateProjectBody %j → %s', (body, ok) => {
+    expect(CreateProjectBody.safeParse(body).success).toBe(ok);
+  });
+
+  it('PATCH cannot change status or position', () => {
+    expect(UpdateProjectBody.safeParse({ baseVersion: 1, deadline: null }).success).toBe(true);
+    expect(UpdateProjectBody.safeParse({ baseVersion: 1, status: 'completed' }).success).toBe(
+      false,
+    );
+    expect(UpdateProjectBody.safeParse({ baseVersion: 1, position: 'a1' }).success).toBe(false);
+  });
+
+  it('list status defaults to active', () => {
+    expect(ProjectsQuery.parse({}).status).toBe('active');
+    expect(ProjectsQuery.safeParse({ status: 'archived' }).success).toBe(false);
+  });
+});
+
+describe('folders', () => {
+  it('create, PATCH (title only), move', () => {
+    expect(CreateFolderBody.safeParse({ spaceId: id, title: 'F', parentId: null }).success).toBe(
+      true,
+    );
+    expect(UpdateFolderBody.safeParse({ baseVersion: 1, parentId: id }).success).toBe(false);
+    expect(MoveFolderBody.safeParse({ parentId: null }).success).toBe(true);
+    expect(MoveFolderBody.safeParse({ home: 'inbox' }).success).toBe(false);
+    expect(ReorderBody.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('item placement', () => {
+  it.each([
+    [{}, true],
+    [{ home: 'resources' }, true],
+    [{ folderId: id }, true],
+    [{ home: 'resources', folderId: id }, true],
+    [{ home: 'inbox', folderId: id }, false],
+    [{ linkTo: [{ type: 'project', id }] }, true],
+    [{ linkTo: [{ type: 'folder', id }] }, false],
+  ])('create body %j → %s', (extra, ok) => {
+    expect(CreateDocumentBody.safeParse({ spaceId: id, title: '', ...extra }).success).toBe(ok);
+    expect(CreateTaskBody.safeParse({ spaceId: id, title: 'T', ...extra }).success).toBe(ok);
+    expect(
+      CreateEventBody.safeParse({ spaceId: id, title: 'E', startsAt: at, endsAt: at, ...extra })
+        .success,
+    ).toBe(ok);
+  });
+
+  it('move body', () => {
+    expect(MoveItemBody.safeParse({ home: 'inbox' }).success).toBe(true);
+    expect(MoveItemBody.safeParse({ folderId: id, position: 'a0' }).success).toBe(true);
+    expect(MoveItemBody.safeParse({ home: 'inbox', folderId: id }).success).toBe(false);
+    expect(MoveItemBody.safeParse({ baseVersion: 1 }).success).toBe(false);
+    expect(MoveItemBody.safeParse({ folderId: null }).success).toBe(false);
+    expect(MoveItemBody.safeParse({ folderId: null, home: 'resources' }).success).toBe(true);
+  });
+
+  it('restore answers carry movedToInbox / movedToRoot only as true', () => {
+    const f = { ...base, parentId: null, title: 'F', position: 'a0' };
+    expect(RestoredFolder.parse({ ...f, movedToRoot: true })).toMatchObject({ movedToRoot: true });
+    expect(RestoredFolder.parse(f)).not.toHaveProperty('movedToRoot');
+    expect(RestoredFolder.safeParse({ ...f, movedToRoot: false }).success).toBe(false);
+    const task = {
+      ...base,
+      home: 'inbox',
+      folderId: null,
+      title: 'T',
+      description: [],
+      status: 'todo',
+      done: false,
+      completedAt: null,
+      dueAt: null,
+      priority: 0,
+      position: 'a0',
+    };
+    expect(RestoredTask.parse({ ...task, movedToInbox: true })).toMatchObject({
+      movedToInbox: true,
+    });
+  });
+});
+
+describe('lists', () => {
+  const doc = { ...base, home: 'resources', folderId: null, title: 'D', position: 'a0' };
+  it('resource entries: folder or typed item', () => {
+    expect(
+      ResourceEntry.parse({ ...base, entry: 'folder', parentId: null, title: 'F', position: 'a0' }),
+    ).toMatchObject({ entry: 'folder' });
+    expect(ResourceEntry.parse({ ...doc, entry: 'item', type: 'document' })).toMatchObject({
+      entry: 'item',
+      type: 'document',
+    });
+    expect(ResourceEntry.safeParse({ ...doc, entry: 'link', type: 'document' }).success).toBe(
+      false,
+    );
+  });
+
+  it('inbox items carry their type', () => {
+    expect(
+      InboxPage.parse({ items: [{ ...doc, home: 'inbox', type: 'document' }], nextCursor: null })
+        .items[0],
+    ).toMatchObject({ type: 'document' });
+    expect(InboxPage.safeParse({ items: [doc], nextCursor: null }).success).toBe(false);
+  });
+});

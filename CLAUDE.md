@@ -74,7 +74,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   Unknown routes get 401 without a token and 404 with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
 - Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. A token without `email` gets 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
-  (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any 5xx answers `{"error":"internal"}` (details only in the log).
+  (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any unexpected 5xx answers `{"error":"internal"}` (details only in the log); the one deliberate 5xx is 501
+  `{"error":"not_implemented"}` (`linkTo` on create, until step 3).
 - Routes: `GET /api/me` → `{ id, name, email, emailVerified, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
   SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204 (soft: to the trash);
@@ -89,22 +90,50 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (by position, id), `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; events overlapping
   `[from, to)`, by start, id), `…/trash` (owner and editor; `{ type, id, title, deletedAt, deletedBy }`,
   `type` any of project, area, folder, document, task, event; newest first);
-  `POST /api/documents|tasks|events` (`spaceId`; created in the Inbox; `areaId` is gone: 400) → 201;
+  `POST /api/documents|tasks|events` (`spaceId`; optional `home`, `folderId`, `linkTo` (b.6): none → the
+  Inbox, `folderId` → that folder (404 not visible, 422 `cross_space`, 409 `parent_trashed`), `home:
+"resources"` → the Resources root, `home: "inbox"` with a folder 400; a non-empty `linkTo` is 501
+  `not_implemented` until step 3; `areaId` is gone: 400) → 201;
   `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` → 200 object. Every object has
   `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy`; items also have `home` (`inbox` |
   `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
   be empty). Tasks expose `status` and derived `done`; PATCH `status` sets `completedAt`. Events:
-  `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400). There are no routes for
-  projects, areas, folders, moves between homes or links yet (para-model.md section l, steps 2 and 3).
+  `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400). No link routes yet (step 3).
+- PARA routes (`apps/api/src/routes/para.ts`, mappers `content/para-map.ts`, shapes in `@organizer/shared`
+  `para.ts`; GET, DELETE, restore and history of projects, areas and folders are the common routes above):
+  `POST /api/projects` `{ spaceId, title, description?, deadline? (YYYY-MM-DD), areaIds? }` → 201 Project
+  (`deadline` a date string, `status`, `completedAt`; appended to Active; `areaIds` insert `project_areas`
+  in the same transaction: an invisible or trashed area 404, another space's 422 `cross_space`);
+  `POST /api/areas` `{ spaceId, title, description? }`; `POST /api/folders` `{ spaceId, parentId?, title,
+position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder_too_deep`); PATCH
+  `{ baseVersion, … }` of projects (title, description, deadline), areas (title, description), folders
+  (title) never changes home, parent, position or status; `POST /api/projects/:id/complete|reopen`
+  `{ baseVersion }` (stale: 409 conflict; reopen appends to Active); moves without `baseVersion` (last write
+  wins): `POST /api/documents|tasks|events/:id/move` `{ home?, folderId?, position? }` (neither home nor
+  folder: reorder in place; `folderId: null` without `home`: 400), `POST /api/folders/:id/move` `{ parentId? (null = root), position? }` (422
+  `cycle` / `folder_too_deep`, 409 `parent_trashed`), `POST /api/projects|areas/:id/move` `{ position }`
+  (completed project: 422 `invalid_request`); a new home without `position` appends (Resources: folders and
+  items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type`, `home_changed_at desc, id`),
+  `…/resources?folderId=` (`{ entry: "folder" | "item", … }` by `position, id`; folder not active: 404),
+  `…/projects?status=active|completed` (active by position; completed by `completed_at desc, id`),
+  `…/areas` (by position) are paginated like every list; `…/folders` → `{ folders: [{ id, parentId, title,
+position }] }` (whole active tree, not paginated); `…/counts` → `{ inbox }`. Every list and get uses the
+  one visible/active expression of `content/store.ts` (`visibleExpr`, `activeInList`).
 - History (H1–H4): `GET /api/<kind>/:id/revisions` (any member; paginated like lists, newest first) →
   items `{ version, authorIds, changedFields, createdAt, kind }`, `kind` = `restore` (restored_from set) |
   `checkpoint` (source checkpoint/manual) | `edit`; `changedFields` in API names (plus `deletedAt`, and
-  `content` for documents). `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
+  `content` for documents); `<kind>` includes projects, areas and folders. `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
   content/ydoc). `POST …/revisions/:version/restore` `{ baseVersion }` (editor, owner) → 200 object: a new
   version (`restore_revision`) with the snapshot's fields and home (`home`, `folderId`), never `deleted_at`;
   documents only title, home, folder, position (metadata only: content is restored through collab, ADR-018). Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
   since; if only fields the API does not expose changed, `conflictingFields` is `["version"]`); below: 422; a snapshot folder that differs from the current one must be live (409 `parent_trashed`, 422 `cross_space`); unknown
   version 404, bad `:version` 400; trashed object or a space 404; the current state again: no new version.
+  An item whose snapshot folder no longer exists for the user (deleted forever, or in a space they cannot
+  see: indistinguishable) is restored into the Inbox and the answer adds `movedToInbox: true`; a folder
+  whose snapshot parent is gone goes to the Resources root with `movedToRoot: true` (both absent
+  otherwise; Zod `Restored<Kind>` in `@organizer/shared`). A trashed folder that still exists stays 409
+  `parent_trashed`; a visible folder of another space 422 `cross_space`. Restoring an active version of a
+  completed project appends it to the Active list.
   Revisions are kept forever (removed only with their object by `purge_trash` or account deletion).
 - Lists: `?limit` (1–100, default 100) and `?cursor` (opaque base64url JSON of the last sort key) →
   `{ items, nextCursor | null }`; a bad cursor is 400 `invalid_request`.
@@ -116,14 +145,16 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   and their invites cannot be accepted (`invite_invalid`). A trashed space answers 404 on every space route
   except restore (so members cannot leave it while it is in the trash); `GET /api/spaces/trash` →
   `{ spaces: [{ id, name, deletedAt, deletedBy }] }` lists the trashed spaces I own, newest first. `purge_trash(interval)` empties old trash (cron).
-- PATCH (E2) carries `baseVersion`; row locked (`for update`). Fields changed since then that the request
+- PATCH (E2) carries `baseVersion`; row locked (`for no key update`, so concurrent foreign-key checks are not blocked). Fields changed since then that the request
   does not touch merge; an overlap is 409 `{ error: "conflict", current, conflictingFields }` (API field
   names) and changes nothing; `baseVersion` above the current version is 422 `invalid_request`.
 - Position (E3): fractional-index keys (`fractional-indexing`, base-62, collate "C"; a CHECK with
   `is_valid_position` in the schema enforces the format); `position` is the order in the item's home;
   create without `position` appends after the last sibling in the same home; a malformed key is 400
-  `invalid_position`. Folders: same space only (composite FKs), no cycle (422 `cycle`), at most 20 levels
-  (422 `folder_too_deep`).
+  `invalid_position`. In Resources (root or a folder) subfolders and items share one order, so appending
+  counts all of them; projects (Active list) and areas have their own list order. Folders: same space only
+  (composite FKs), no cycle (422 `cycle`), at most 20 levels (422 `folder_too_deep`), both checked under a
+  per-space advisory lock (trigger `t4_0lock`).
 - Roles (enforced by the database only): owner renames/deletes the space, changes roles, removes members,
   manages invites; editor edits content only (not the space name); viewer reads. Any member may leave; a space
   keeps ≥ 1 owner. A personal space can be renamed, not deleted or shared. Not visible under RLS → 404; visible
@@ -133,11 +164,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `Connection: keep-alive`, `X-Accel-Buffering: no`); the token only in the `Authorization` header (never
   in the URL).
   Each message is one `data: <json>` line (no `event:` field; `StreamMessage` in `@organizer/shared`
-  `live.ts`): first `{type:"ready"}`; changes `{ type: "<kind>.<op>", id, spaceId, version }` (kind area,
-  document, task, event, space, member, invite; op created, updated, deleted, restored; no entity data,
+  `live.ts`): first `{type:"ready"}`; changes `{ type: "<kind>.<op>", id, spaceId, version }` (kind project,
+  area, folder, document, task, event, space, member, invite; op created, updated, deleted, restored; no entity data,
   `version` null for member/invite) for the live spaces the user is a member of (`invite.*` only to
-  owners; the database also sends `project.*` and `folder.*`, which the API drops until those kinds are in
-  `ChangeKind`, step 2); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
+  owners); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
   (every member; refetch at most every ~5 s, only if visible); `{type:"resync"}` after the
   server's LISTEN connection reconnected; `{type:"access_revoked", spaceId}` when the user is removed or the
   space is trashed; `{type:"token_expired"}` at the token's `exp` (no `exp`: after 1 h, `maxStreamMs`), then the stream ends. Heartbeat comment
@@ -152,9 +182,11 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   reconnect with a fresh token. Polling is client side only; there is no polling endpoint.
 - Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
   (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
-  `conflict` (PATCH: plus `current`, `conflictingFields`) / `parent_trashed`, 410 `invite_invalid` /
+  `conflict` (PATCH: plus `current`, `conflictingFields`; also SQLSTATE 40001/40P01, a serialization
+  failure or deadlock, as a retry backstop) / `parent_trashed`, 410 `invite_invalid` /
   `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
-  `cross_space` / `invalid_request` (`baseVersion` too high), 429 `too_many_streams`.
+  `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project), 429
+  `too_many_streams`, 501 `not_implemented` (`linkTo` on create, until step 3).
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
@@ -186,8 +218,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Database: connects as a login granted `organizer_collab` (no table privileges), only through the
   `collab_*` security definer functions; never `withUserTx`, never `app.user_id`.
 - Token checked at connect only (`@organizer/auth`); viewers are read-only; access loss (member removed or
-  downgraded, document, a folder above it or the space trashed) closes the connection (LISTEN
-  `organizer_changes`; `folder.deleted` and `space.deleted` recheck every connection).
+  downgraded, document, a folder above it or the space trashed, or the document or a folder above it moved
+  under a trashed folder) closes the connection (LISTEN `organizer_changes`; `document.updated` rechecks
+  that document's connections; `folder.deleted`, `folder.updated` and `space.deleted` recheck every
+  connection).
 - Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; keeps `search` current),
   `has_unversioned_changes`, `content_updated_at` only and
   notifies `document.content` (forwarded by `GET /api/stream`); revisions come only from checkpoints (last

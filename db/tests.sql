@@ -1437,6 +1437,127 @@ begin
   perform test.check(exists (select 1 from tasks where id = test.id('task')), 'purge keeps live records');
 end $$;
 
+-- restore of an item version whose folder was deleted forever: the item goes to the Inbox; a folder
+-- that still exists (also in the trash) is kept (the API answers 409 parent_trashed before calling)
+do $$
+declare sp uuid := test.id('space_team'); f uuid; g uuid; t uuid; n int;
+begin
+  perform set_config('app.user_id', test.id('a')::text, false);
+  insert into folders (space_id, title) values (sp, 'Doomed') returning id into f;
+  insert into folders (space_id, title) values (sp, 'Kept') returning id into g;
+  insert into tasks (space_id, title) values (sp, 'Survivor') returning id into t;
+  update tasks set home = 'resources', folder_id = f where id = t;        -- v2: in Doomed
+  update tasks set home = 'resources', folder_id = g where id = t;        -- v3: in Kept
+  update tasks set home = 'inbox', folder_id = null where id = t;         -- v4: Inbox
+  perform set_config('app.user_id', '', false);
+  update folders set deleted_at = now() - interval '40 days' where id = f;
+  perform purge_trash(interval '30 days');
+  perform test.check(not folder_exists(f) and folder_exists(g), 'folder_exists tells a purged folder from a live one');
+  perform test.as_user('a');
+  update tasks set title = 'Survivor 2' where id = t;                     -- v5
+  n := restore_revision('task', t, 2);
+  perform test.check((select home = 'inbox' and folder_id is null and title = 'Survivor' and version = n from tasks where id = t)
+                     and (select restored_from = 2 from revisions where entity_id = t and version = n),
+                     'restoring an item version whose folder was deleted forever restores it into the Inbox');
+  perform test.as_admin();
+  update folders set deleted_at = now() where id = g;
+  perform test.as_user('a');
+  n := restore_revision('task', t, 3);
+  perform test.check((select home = 'resources' and folder_id = g from tasks where id = t),
+                     'restore_revision keeps a snapshot folder that still exists in the trash');
+  perform test.as_admin();
+  update folders set deleted_at = null where id = g;
+end $$;
+select test.as_admin();
+
+-- position_after matches npm fractional-indexing generateKeyBetween(key, null)
+do $$
+declare pair text[];
+begin
+  foreach pair slice 1 in array array[['a0','a1'],['a1','a2'],['az','b00'],['aZ','aa'],['a9','aA'],['Zz','a0'],
+                                       ['Z0','Z1'],['Yzz','Z0'],['b0z','b10'],['bzz','c000'],['a0V','a1']] loop
+    perform test.check(position_after(pair[1]) = pair[2], format('position_after(%s) = %s', pair[1], pair[2]));
+  end loop;
+  perform test.check(position_after(null) = 'a0' and position_after('a00') = 'a0', 'position_after of nothing or an invalid key is a0');
+end $$;
+
+-- a folder version whose parent was deleted forever (or is invisible) is restored to the Resources root
+do $$
+declare sp uuid := test.id('space_team'); p uuid; f uuid; n int; other uuid;
+begin
+  perform test.as_admin();
+  insert into folders (space_id, title) values (sp, 'Old parent') returning id into p;
+  insert into folders (space_id, parent_id, title) values (sp, p, 'Moved out') returning id into f;  -- v1 under P
+  update folders set parent_id = null where id = f;                                                  -- v2 root
+  update folders set title = 'Moved out 2' where id = f;                                             -- v3
+  update folders set deleted_at = now() - interval '40 days' where id = p;
+  perform purge_trash(interval '30 days');
+  perform test.as_user('a');
+  n := restore_revision('folder', f, 1);
+  perform test.check((select parent_id is null and title = 'Moved out' and version = n from folders where id = f),
+                     'restoring a folder version whose parent was deleted forever restores it to the Resources root');
+  perform test.as_admin();
+  insert into folders (space_id, title)
+    values ((select id from spaces where is_personal and created_by = test.id('b')), 'Not yours') returning id into other;
+  perform test.as_user('a');
+  perform test.check(not folder_exists(other) and folder_exists(f),
+                     'folder_exists applies RLS: a folder of a space the caller cannot see counts as gone');
+  perform test.as_admin();
+  delete from folders where id = other;
+end $$;
+select test.as_admin();
+
+-- restoring an active snapshot over a completed project appends it to the Active list
+do $$
+declare sp uuid := test.id('space_team'); pr uuid; n int; last text;
+begin
+  perform test.as_user('a');
+  insert into projects (space_id, title, position) values (sp, 'Reopen by restore', 'a0') returning id into pr;  -- v1 active
+  update projects set status = 'completed', completed_at = now() where id = pr;                                -- v2
+  insert into projects (space_id, title, position) values (sp, 'Later', 'Zz') returning id into last;
+  select max(position) into last from projects where space_id = sp and status = 'active';
+  n := restore_revision('project', pr, 1);
+  perform test.check((select status = 'active' and completed_at is null and position = position_after(last) from projects where id = pr),
+                     'restoring an active version of a completed project appends it after the last active project');
+  n := restore_revision('project', pr, 2);
+  perform test.check((select status = 'completed' and position = 'a0' from projects where id = pr),
+                     'restoring a completed version keeps the snapshot position');
+end $$;
+select test.as_admin();
+
+-- folder tree changes take a per-space advisory lock before the cycle and depth checks
+do $$
+declare sp uuid := test.id('space_team'); a uuid; b uuid; k bigint := hashtextextended('folders:' || test.id('space_team')::text, 0);
+begin
+  perform test.check(exists (select 1 from pg_trigger where tgrelid = 'folders'::regclass and tgname = 't4_0lock')
+                     and 't4_0lock' < 't4_cycles' and 't4_0lock' < 't4_depth',
+                     'trigger t4_0lock on folders fires before t4_cycles and t4_depth');
+  insert into folders (space_id, title) values (sp, 'Lock A') returning id into a;
+  perform test.check(not exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
+                                   and ((objid::bigint) | (classid::bigint << 32)) = k),
+                     'a root folder insert takes no advisory lock');
+  insert into folders (space_id, parent_id, title) values (sp, a, 'Lock B') returning id into b;
+  perform test.check(exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
+                               and ((objid::bigint) | (classid::bigint << 32)) = k),
+                     'a folder insert with a parent takes the advisory lock of its space');
+  delete from folders where id = a;
+end $$;
+do $$
+declare sp uuid := test.id('space_team'); a uuid; b uuid; k bigint := hashtextextended('folders:' || test.id('space_team')::text, 0);
+begin
+  insert into folders (space_id, title) values (sp, 'Lock C') returning id into a;
+  insert into folders (space_id, title) values (sp, 'Lock D') returning id into b;
+  update folders set title = 'Lock D2' where id = b;
+  perform test.check(not exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
+                                   and ((objid::bigint) | (classid::bigint << 32)) = k),
+                     'a folder update without a parent change takes no advisory lock');
+  update folders set parent_id = a where id = b;
+  perform test.check(exists (select 1 from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
+                               and ((objid::bigint) | (classid::bigint << 32)) = k),
+                     'a parent_id change takes the advisory lock of its space');
+  delete from folders where id = a;
+end $$;
+
 -- position: only fractional-index keys are stored
 do $$
 begin

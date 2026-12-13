@@ -72,6 +72,23 @@ describe('LiveRegistry', () => {
     expect(() => open(U1)).not.toThrow();
   });
 
+  it('forwards project, area and folder changes without a warning (PARA kinds)', async () => {
+    const warn = vi.fn();
+    const registry = new LiveRegistry({ loadSpaces: async () => [], log: { warn } });
+    const sent: unknown[] = [];
+    const sub = registry.add(U1, { send: (m) => sent.push(m), end: vi.fn() });
+    sub.spaces = new Map([[S1, 'viewer']]);
+    const msgs = [
+      { type: 'project.created', id: T1, spaceId: S1, version: 1 },
+      { type: 'area.updated', id: T1, spaceId: S1, version: 2 },
+      { type: 'folder.deleted', id: T1, spaceId: S1, version: 3 },
+      { type: 'folder.restored', id: T1, spaceId: S1, version: 4 },
+    ];
+    for (const m of msgs) await registry.notify(JSON.stringify(m));
+    expect(sent).toEqual(msgs);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('delivers a change only to streams holding its space', async () => {
     const { registry, open } = setup();
     const a = open(U1, { [S1]: 'viewer' });
