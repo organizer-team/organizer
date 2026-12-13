@@ -100,6 +100,8 @@ Decision:
   position) and never touches `ydoc`, `content` or `plain_text`; restoring document content belongs to the
   co-editing step and is allowed only when no other clients are connected.
 - Deleting sets `deleted_at` and writes `op = delete`; clearing `deleted_at` writes `op = restore`.
+- *2026-12-12:* Exception: links between entities are versioned in `link_log` (ADR-020 in
+  `docs/architecture/decisions.md`); version restore never touches links.
 
 Consequences:
 

@@ -36,7 +36,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
   delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
-- Every change to every entity leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten.
+- Every change to every entity leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Exception (2026-12-12): links between entities are versioned in `link_log` (ADR-020); version restore never touches links.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events and areas are edited with a `baseVersion` and a field-level conflict check, not co-edited.
 - Schema changes are additive migrations; an applied migration is never edited. Exception: until there is production data, the initial schema (`db/schema.sql`) may be edited in place; after that, only new additive migrations.
 

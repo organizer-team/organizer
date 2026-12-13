@@ -3,7 +3,7 @@
 Stack and application architecture decisions. They continue the numbering of the database log in
 [`../database/decisions.md`](../database/decisions.md) (ADR-001 to ADR-005). The overview is in
 [`README.md`](README.md). ADR-006 to ADR-015 were accepted on 2026-11-27, the date the proposal was settled
-step by step. ADR-016 to ADR-018 are in the database log; ADR-019 onwards (proposed 2026-12-12) design the
+step by step. ADR-016 to ADR-018 are in the database log; ADR-019 onwards (accepted 2026-12-12) design the
 backend changes for the user stories and are detailed in [`para-model.md`](para-model.md).
 Items marked "guess" are points not checked against code or measurements; they are collected in "Open items" at
 the end.
@@ -112,6 +112,10 @@ Consequences:
   Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place (no production data yet):
   `password_hash` was dropped entirely and `keycloak_sub` is `not null unique`.
 - Guest mode is not needed because anyone can register; see ADR-015.
+- Note (2026-12-12): deleting an Organizer account also deletes the user in realm `myapps`: the user
+  confirms it on Keycloak's own "Delete account" page (`kc_action=delete_account`, ADR-025); the API holds no
+  admin secret. This ends the user's sign-in to every app on the realm. The realm enables the "Delete Account"
+  required action and the `account` role `delete-account`, so users of every app on it can delete their account.
 
 Rejected alternatives:
 
@@ -287,7 +291,7 @@ Rejected alternatives:
 
 ## ADR-019: PARA data model: spaces, Inbox, projects, areas, folders, item homes
 
-- Status: Proposed
+- Status: Accepted (2026-12-12)
 - Date: 2026-12-12
 
 Context: decision 21 of [`../user-stories.md`](../user-stories.md) replaces the generic nested areas with
@@ -316,7 +320,8 @@ Consequences:
 - `db/schema.sql` is rewritten in place (no production data); most of `db/tests.sql`, the API content routes
   and the collab access check change (para-model.md j).
 - The nested-area triggers and `area_is_live` disappear; `folder_state` / `item_is_active` replace them.
-- PROPOSED points are listed in para-model.md "Open questions" (1–7, 29).
+- The choices the stories left open (spaces table, virtual Inbox, dropped columns, description length,
+  folder links, Completed order, no owner hard-delete policy, nesting limit 20) were decided on 2026-12-12.
 
 Rejected alternatives: keeping spaces as top-level rows of `areas` (two meanings of one table, parent tests
 in every policy); an Inbox row per space (needs protection triggers for nothing); one shared `items` table
@@ -324,7 +329,7 @@ for the three item kinds (a large refactor of working code without a story needi
 
 ## ADR-020: Links and positions
 
-- Status: Proposed
+- Status: Accepted (2026-12-12)
 - Date: 2026-12-12
 
 Context: projects and areas hold no items, only many-to-many links (D21); folders hold links to other items
@@ -341,8 +346,8 @@ Decision:
   owner's order.
 - Fractional keys (`is_valid_position`, collate "C") on projects, areas, folders, items and links.
   Reordering and moves do not use `baseVersion`; the last write wins.
-- PROPOSED (needs Sergey's approval): links are not versioned with their ends. Adds and removes are
-  logged in `link_log` (security definer trigger); history of a project or area merges revisions and log entries; each entry can be undone, and the
+- Links are not versioned with their ends (decided 2026-12-12, decision 40 in the user stories). Adds and
+  removes are logged in `link_log` (security definer trigger); history of a project or area merges revisions and log entries; each entry can be undone, and the
   undo is logged too. Restoring a version never changes links.
 - Live updates: `link.created`, `link.deleted`, `link.updated` with the link id and `version` null.
 
@@ -350,19 +355,18 @@ Consequences:
 
 - Adding and removing different links never conflict (PA-07 c5).
 - Every list query must join only active ends (links are kept while an end is archived or trashed).
-- Amends ADR-003: a link change is not a "full snapshot" revision; the log row is its record. This is an
-  exception to the CLAUDE.md rule "every change to every entity leaves a full snapshot in `revisions`" and
-  differs from the PA-07 note "versioned with the project/area"; D32 does not require it. The CLAUDE.md
-  rule change needs Sergey's approval (para-model.md, Open questions).
+- Amends ADR-003 (note of 2026-12-12 there): a link change is not a "full snapshot" revision; the log row
+  is its record, and version restore never touches links. CLAUDE.md (Domain rules) states this exception;
+  it replaces the PA-07 note "versioned with the project/area".
 
 Rejected alternatives: a polymorphic `(type, id)` target without FKs (no cascade, no same-space check);
 links inside the project or area snapshot, with `restore_revision` skipping them (possible and D32-safe,
 but every tick in the link picker would bump the version of the project, the area and the item, and undo per
-link entry would need diffing snapshots; kept as the fallback if the exception is not approved); a separate table per owner kind (three copies of the same rules).
+link entry would need diffing snapshots); a separate table per owner kind (three copies of the same rules).
 
 ## ADR-021: Archive
 
-- Status: Proposed
+- Status: Accepted (2026-12-12)
 - Date: 2026-12-12
 
 Context: decision 22 and PA-11, PA-12: projects, areas, folders and items can be archived without expiry,
@@ -373,8 +377,9 @@ Decision:
 
 - `archived_at` and `archived_by` (set by trigger) on the six content tables. Archiving a folder marks only
   the folder; its contents are archived with it through the folder chain, like the trash.
-- Read only is enforced in the database: a before-update trigger refuses any metadata change of an
-  effectively archived row except unarchive and trash (409 `archived`); new links to archived ends are
+- Read only is enforced in the database: on an effectively archived row (own `archived_at` or an archived
+  folder chain) a before-update trigger refuses every metadata change with 409 `archived`; only unarchive
+  and trash are allowed. New links to archived ends are
   refused; collab gives at most viewer access to an archived document. Exemptions: `home`, `folder_id`,
   `position` (and a folder's `parent_id`) may change in the update that clears `archived_at` or
   `deleted_at`, and inside `delete_forever`, `empty_trash`, `purge_trash` through `app.system_move`
@@ -397,7 +402,7 @@ it).
 
 ## ADR-022: Routines (repeating tasks)
 
-- Status: Proposed
+- Status: Accepted (2026-12-12)
 - Date: 2026-12-12
 
 Context: decision 21 (routines) and TK-09 to TK-11: a task with a repeat rule stays one task; on Done the
@@ -426,7 +431,7 @@ computing the next date in SQL (the rule code already exists in TypeScript for e
 
 ## ADR-023: Recurring events and time zones
 
-- Status: Proposed
+- Status: Accepted (2026-12-12)
 - Date: 2026-12-12
 
 Context: decisions 6 and 7, EV-04 to EV-07: events repeat (daily, weekly on weekdays, monthly, yearly, every
@@ -444,7 +449,7 @@ Decision:
 - "Only this event": `exceptions jsonb` keyed by the original local start (cancelled or overridden fields),
   merged per key. "This and following": the series ends with UNTIL and a new event starts at the occurrence,
   with the same home and links.
-- Expansion for a date range in the API (proposed `rrule` and `luxon`), at most 1000 occurrences per series
+- Expansion for a date range in the API (`rrule` and `luxon`), at most 1000 occurrences per series
   and 5000 per request; a nonexistent local time moves forward by the DST gap, an ambiguous one takes the
   earlier instant.
 - `GET /api/spaces/:id/calendar` returns occurrences, tasks by due date and project deadlines.
@@ -460,12 +465,12 @@ PostgreSQL 16 without an extension).
 
 ## ADR-024: Trash with links, delete forever and empty trash
 
-- Status: Proposed
+- Status: Accepted (2026-12-12)
 - Date: 2026-12-12
 
-Context: decisions 27, 30, 31 and TR-01 to TR-06: trashing keeps links; restore brings them back; owners
-delete forever or empty the trash at once, and the history goes with the item; the 30-day purge stays;
-viewers see the trash read only. Design: [`para-model.md`](para-model.md) section d, i.4.
+Context: decisions 27, 30, 31, 39 and TR-01 to TR-06: trashing keeps links; restore brings them back; owners
+delete forever or empty the trash at once, and the history goes with the item; owners can delete a trashed
+space forever from Deleted spaces; the 30-day purge stays; viewers see the trash read only. Design: [`para-model.md`](para-model.md) section d, i.4.
 
 Decision:
 
@@ -478,6 +483,11 @@ Decision:
   `purge_trash` uses the same removal after 30 days.
 - The owner hard-delete RLS policy on content tables goes; only these functions delete.
 - `list_trash` is readable by viewers, by section, with `purgeAt`; trashed entries can be previewed.
+- `delete_space_forever(p_space, p_confirm_name)` (security definer; `POST /api/spaces/:id/delete-forever`
+  `{ confirmName }` → 204): owner only (403), the space must be in the trash (409 `not_in_trash`), the name
+  must match exactly (422 `name_mismatch`), a personal space is refused (422 `personal_space`). It removes
+  the space, its content, revisions, link log, invites and memberships at once, with the purge's removal, and
+  sends `space.deleted` (members get `access_revoked`).
 
 Consequences:
 
@@ -485,14 +495,15 @@ Consequences:
 - A purged item cannot be told apart from a never-existing id except through `resolve_items`.
 
 Rejected alternatives: deleting links on trash (restore could not bring them back, D27); allowing editors to
-delete forever (D30).
+delete forever (D30); only the 30-day purge for spaces (owners asked for a manual delete, decision 39);
+reusing `DELETE /api/spaces/:id` (it is the soft delete).
 
 ## ADR-025: Account deletion with anonymisation, display name and preferences
 
-- Status: Proposed
+- Status: Accepted (2026-12-12)
 - Date: 2026-12-12
 
-Context: decisions 5, 10, 29, 37 and ST-02 to ST-06: an editable display name, theme and first day of week
+Context: decisions 5, 10, 29, 37, 38 and ST-02 to ST-06: an editable display name, theme and first day of week
 per account, and account deletion that keeps content in shared spaces with "Deleted user", trashes the
 personal space and is blocked while the user is the only owner of a shared space. Today the name is
 overwritten from the token on every sign-in, account deletion is a hard delete, and leaving a space clears
@@ -504,8 +515,29 @@ Decision:
   the shown name is the first non-null. Preferences in `users.settings` (`theme`, `weekStart`).
 - `delete_account()` in one transaction: refuse while sole owner of a live shared space (409 `sole_owner`);
   delete solely owned shared spaces already in the trash; leave all shared spaces; trash the personal space;
-  keep the user row as an anonymised tombstone (no sub, email, names, avatar). A new sign-in creates a new
-  account. The Keycloak user is not deleted.
+  keep the user row as an anonymised tombstone (no sub, email, names, avatar). A new account is created
+  only after the Keycloak user is gone; signing up again then gives a new `sub`.
+- The Keycloak user is deleted too (decision 38), by the user, without any admin secret in the API. In the
+  same transaction `delete_account` inserts the `keycloak_sub` into `deleted_accounts (keycloak_sub text
+  primary key, deleted_on date)` (sub and date only; RLS on, no policies, no `organizer_app` access). After
+  the 204 the client drops only its own tokens (no RP-initiated logout) and starts an auth request with
+  `kc_action=delete_account` (Keycloak 26 "Delete Account" required action). On success Keycloak deletes the
+  user and shows its own "account deleted" page, with no redirect (accepted; no custom theme on the shared
+  realm). On cancel or error it redirects to the Organizer kc_action return page with
+  `kc_action_status=cancelled|error`, which shows "Your sign-in account was not deleted" and never claims
+  success. A dismissed mobile sheet gives no outcome; the app goes to sign-in. This is Keycloak 26's
+  documented and source behaviour, to confirm on the real realm before release.
+- `resolveUser` (as `organizer_auth`) calls `account_deleted(p_sub) returns boolean` (security definer,
+  executable by `organizer_auth` only) only when the select by `sub` misses; for a tombstoned `sub` it
+  answers 403 `account_deleted` and creates nothing. The sign-in screen then offers "Delete sign-in
+  account" (the `kc_action` again).
+- An after-insert trigger on `users` (security definer function, since `organizer_auth` has no grants on
+  `deleted_accounts`) raises `account_deleted` (SQLSTATE 42501) when `deleted_accounts`
+  holds `new.keycloak_sub`. It runs after the unique-index wait with a fresh snapshot, and `keycloak_sub` is
+  nulled in the same transaction as the tombstone insert, so a sign-in racing the deletion cannot create
+  an orphaned account.
+- Tombstones are kept forever: Keycloak never reuses a `sub`, and a still-valid access token of the deleted
+  account stays refused. The privacy texts must say the `sub` is kept forever.
 - `tasks.assignee_id` references `users`; `space_former_members` keeps former members' names readable, so
   "(former member)" and "Deleted user" can be shown.
 
@@ -514,9 +546,19 @@ Consequences:
 - `users.keycloak_sub` and `users.email` become nullable for tombstones; `resolveUser` and the
   `users_select` policy change.
 - The personal-space guard allows trashing only inside `delete_account`.
+- The realm `myapps` is shared (ADR-009): deleting an account removes the user's sign-in to every app on it
+  (such as finance-tracker). ST-06 warns about this on screen.
+- If the user cancels Keycloak's page, the Organizer data is gone but the Keycloak account remains; sign-in
+  answers 403 `account_deleted` and offers to finish the deletion (accepted).
+- Realm `myapps` must enable the "Delete Account" required action and give users the `account` role
+  `delete-account` (default roles); users of every app on the shared realm can then delete their Keycloak
+  account from the account console (accepted). Deploy item: that realm setting and the kc_action return
+  page redirect URI on the `organizer` client.
 
-Rejected alternatives: hard delete of the user (breaks authorship and assignees, against D37); deleting the
-Keycloak user (the realm is shared with other apps, ADR-009).
+Rejected alternatives: hard delete of the user (breaks authorship and assignees, against D37); keeping the
+Keycloak user (the user asked for the sign-in to go too, decision 38); calling Keycloak inside the database
+transaction (a slow or failed call would hold or undo the Organizer deletion); a service account with the
+Keycloak admin API (rejected 2026-12-12: a powerful secret in the API).
 
 ## Open items (guesses to verify before building)
 

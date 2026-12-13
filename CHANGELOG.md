@@ -1,5 +1,93 @@
 # Changelog
 
+## 2026-12-12 · Account deletion: self-service Keycloak delete instead of a service account
+
+Not committed yet.
+
+**Changes**
+
+- Replaces the service-account design of the entry below (OQ 26, decision 38). The API holds no Keycloak admin secret.
+- `docs/architecture/para-model.md`:
+  - i.8, deleting an account:
+    - `DELETE /api/me` anonymises the Organizer data and, in the same transaction, writes a `deleted_accounts (keycloak_sub, deleted_on date)` tombstone, then returns 204. Only the date is stored, so the row cannot be matched to `users.deleted_at`.
+    - The client drops only its own tokens (no RP-initiated logout) and starts `kc_action=delete_account` (web redirect, mobile system browser). Keycloak may ask the user to sign in again.
+    - On success the user ends on Keycloak's own page, with no redirect back. The Organizer return page reads `kc_action_status` (`cancelled` / `error`) and never claims success. A dismissed mobile sheet goes to the sign-in screen.
+  - i.8, signing in with a deleted account:
+    - `resolveUser` calls `account_deleted(p_sub)` (security definer, `organizer_auth` only) when the lookup by sub misses.
+    - An after-insert trigger on `users` (security definer) raises 42501 `account_deleted`, so a sign-in racing the deletion cannot create an account. The client gets 403 `account_deleted` and the sign-in screen offers "Delete sign-in account".
+    - Tombstones are kept forever. A later sign-up gets a new `sub` and a new account. The privacy texts must say that the sub is kept.
+  - Also changed: b.7 (`deleted_accounts` row), d.4 (retry removed), i.12, j (table renamed), k row 10, l (risks; plan step 11; realm deploy item).
+- `docs/architecture/decisions.md`: the ADR-009 note, and the ADR-025 decision, consequences and rejected alternatives (service account rejected 2026-12-12).
+- `docs/user-stories.md`:
+  - decision 38;
+  - ON-02 c6 (deleted-account sign-in, "Delete sign-in account");
+  - ST-06: c3 (app tokens only), c8 (success on Keycloak's page), c9 (cancel or error on the return page), c10 (dismissed mobile sheet), the note; the warning text is unchanged;
+  - backend changes item 10 and resolved question 10.
+- Removed: Keycloak service account, `KEYCLOAK_ADMIN_CLIENT_ID` / `KEYCLOAK_ADMIN_CLIENT_SECRET`, the admin API call, `pending_idp_deletions` and the retry process with its functions, and the secret risks.
+
+**Verified**
+
+- Docs only; no test suite covers `docs/`. `npx -y pnpm@12.28.0 format:check`: exit 0, "All matched files use Prettier code style!".
+- Grep for the old design (service account, admin API, `KEYCLOAK_ADMIN`, `pending_idp`, `idp_deletion`, `manage-users`, retry) finds only the rejected alternative in ADR-025 and unrelated retries.
+- Strict review:
+  - round 1 rejected (1 blocker: Keycloak's success redirect was wrong; 4 minor), fixed;
+  - round 2 rejected (stale changelog entry; trigger not marked security definer), fixed;
+  - round 3 approved.
+
+**Open**
+
+- Deploy item for realm `myapps`:
+  - enable the "Delete Account" required action;
+  - give users the `account` role `delete-account` (default roles);
+  - add the kc_action return page to the `organizer` client's redirect URIs.
+
+  Accepted side effect: users of every app on the realm can delete their Keycloak account from the account console.
+- Confirm Keycloak 26's `kc_action=delete_account` behaviour (success page, `kc_action_status`, re-authentication) on the real realm before release.
+- The orphaned-account item in the entry below is closed by permanent tombstones and the after-insert trigger.
+
+## 2026-12-12 · PARA design decisions: accepted choices, space delete forever, Keycloak user deletion
+
+Not committed yet.
+
+**Changes**
+
+- `docs/architecture/para-model.md`: status is Accepted. Every PROPOSED choice is marked decided on 2026-12-12, and the "Open questions" list is gone. Changed sections:
+  - d.3 and d.4: delete a space forever (`delete_space_forever`, `POST /api/spaces/:id/delete-forever { confirmName }`). Owner only, the space must be in the trash, and the name must match (422 `name_mismatch`). A personal space is refused. Revisions and `link_log` are removed explicitly.
+  - g: link changes are recorded in `link_log` as an exception to ADR-003.
+  - i.4, i.8, i.12: the new routes and error codes.
+  - i.8: account deletion also deletes the Keycloak user:
+    - a service account (`KEYCLOAK_ADMIN_CLIENT_ID` / `KEYCLOAK_ADMIN_CLIENT_SECRET`) calls the Keycloak admin API after the Organizer transaction commits;
+    - `pending_idp_deletions` is retried daily by a Node process as `organizer_auth`;
+    - while a deletion is pending, signing in with that account gets 403 `account_deleted`.
+  - j, k, l: schema order list, answers, risks (shared realm, power of the secret), plan steps 5 and 11.
+- `docs/architecture/decisions.md`:
+  - ADR-019 to ADR-025 are Accepted.
+  - ADR-024 and ADR-025 now cover delete forever and the Keycloak deletion.
+  - ADR-020 states the `link_log` decision.
+  - The ADR-021 sentence about archived rows is reworded.
+  - ADR-009 gains a note on Keycloak user deletion.
+- `docs/database/decisions.md`: ADR-003 gains a dated exception: links are versioned in `link_log` (ADR-020), and version restore never touches links.
+- `CLAUDE.md`: the snapshot rule in "Domain rules" gains the same exception.
+- `docs/user-stories.md`:
+  - decisions 38–40;
+  - TR-04 gains Delete forever (c6–c9);
+  - ST-06 gains the warning text (c7) and a note that the Keycloak user is deleted;
+  - ST-07 links to /privacy and /terms, whose texts Sergey writes;
+  - the backend changes list is updated;
+  - open questions 8–11 are closed and the others point to their para-model.md answers;
+  - the PA-07 note and other stale notes are fixed.
+
+**Verified**
+
+- Docs only; no test suite covers `docs/`. `npx -y pnpm@12.28.0 format:check`: exit 0, "All matched files use Prettier code style!".
+- Strict review: round 1 rejected (pending Keycloak deletion let a re-sign-in create an orphaned account; plus 4 minor points), fixed; round 2 approved.
+
+**Open**
+
+- Implementation (plan in para-model.md l). Deploy item: create the Keycloak service-account client with the minimal role and store its secret.
+- Sergey writes the /privacy and /terms texts.
+- Reviewer minor (round 2): after a successful Keycloak delete, an unexpired access token for the old `sub` could create an orphaned account. Suggested fix: keep the `pending_idp_deletions` row as done for at least the maximum token lifetime and keep answering 403 `account_deleted`.
+
 ## 2026-12-12 · Backend design for the PARA model and the v1 user stories
 
 Not committed yet.

@@ -51,6 +51,9 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 35. **Backend change (small):** the API reports the minimum supported client version (CE-07).
 36. "Share to Organizer" (share sheet → Inbox) is Should for mobile v1 (MB-07).
 37. **Backend change:** deleting an account keeps content in shared spaces; author/assignee shows "Deleted user"; name, email and avatar are removed; the personal space goes to trash.
+38. **Backend change (decided 2026-12-12):** deleting an account also deletes the Keycloak user (realm `myapps`, shared with other apps such as finance-tracker): right after the Organizer data is deleted, the user confirms on Keycloak's own "Delete account" page; the delete screen warns about it (ST-06).
+39. **Backend change (decided 2026-12-12):** owners can delete a space forever from Deleted spaces, confirmed by typing its name (TR-04); the 30-day purge stays.
+40. Link history (decided 2026-12-12): link changes are recorded in `link_log`, not in the project/area version; an exception to ADR-003 (decision 32 unchanged).
 
 ---
 
@@ -79,6 +82,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 3. **Given** Keycloak or the provider is unreachable or returns an error, **when** sign-in fails, **then** I see "Sign-in failed. Please try again." with "Try again", and no partial session is created.
 4. **Given** I have no internet connection, **when** I press a provider button, **then** I see "You're offline. Check your connection and try again." and I am not sent to the provider.
 5. **Given** sign-in at the provider succeeded but the Organizer API is unavailable, **when** the app cannot load my profile, **then** I see "Organizer is unavailable right now" with "Retry", and I stay signed in so that a retry does not need the provider again.
+6. **Given** my Organizer account was deleted but my sign-in account still exists, **when** I sign in, **then** I see "Your Organizer account was deleted." with "Delete sign-in account", which opens Keycloak's delete confirmation again (API `403 account_deleted`).
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: API returns `403 missing_email` (today generic `403 forbidden`). Manual check before deploy: how Keycloak itself behaves when a Google/GitHub account has no email (it may stop the flow before Organizer).
@@ -121,7 +125,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** I am on mobile with the app installed, **when** I tap an Organizer web link, **then** it opens in the app at the same item.
 
 **Platform:** both · **Priority:** Must
-**Notes:** Depends on invite stories and NV-07. Open question: universal links (iOS) / App Links (Android) need domain association files on organizer.zettelkast.com.
+**Notes:** Depends on invite stories and NV-07. Universal links (iOS) / App Links (Android) need domain association files on organizer.zettelkast.com (deploy task; answered: para-model.md k).
 
 ### ON-06 Session expiry
 **As a** signed-in user, **I want** my session to renew without interrupting me, and to sign in again without losing my work when it cannot, **so that** I don't lose edits.
@@ -553,7 +557,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 7. **Given** saving fails, **when** the server returns an error, **then** the previous links come back and I see "Couldn't update links."
 
 **Platform:** both · **Priority:** Must
-**Notes:** Links are many-to-many and versioned with the project/area (decision 21). Completed projects are not offered in the picker, but existing links to them stay.
+**Notes:** Links are many-to-many; link changes are recorded in the link history (`link_log`), not in the project/area version (decisions 21, 40). Completed projects are not offered in the picker, but existing links to them stay.
 
 ### PA-08 Resources and folders
 **As an** editor or owner, **I want** to keep reference material in Resources with nested folders, **so that** every item has a clear home.
@@ -570,7 +574,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 9. **Given** I am a viewer, **when** I browse Resources, **then** create, move, rename and drag are not available.
 
 **Platform:** both · **Priority:** Must
-**Notes:** Replaces the former area stories (create, rename, move, order). Backend change: folders only in Resources; positions on items, folders and links (decision 26). Open question: does the backend limit folder nesting depth?
+**Notes:** Replaces the former area stories (create, rename, move, order). Backend change: folders only in Resources; positions on items, folders and links (decision 26). Folder nesting is limited to 20 levels (answered: para-model.md k).
 
 ### PA-09 An item's home and links
 **As a** member, **I want** to see where an item lives and what it is linked to, **so that** I understand its context.
@@ -909,7 +913,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 7. **Given** saving fails, **when** the server returns an error, **then** my text stays and I see "Couldn't save. Try again."
 
 **Platform:** both · **Priority:** Must
-**Notes:** The description is not co-edited in real time (only documents are). Open question: maximum description length (check backend).
+**Notes:** The description is not co-edited in real time (only documents are). Description: plain text, at most 10 000 characters (answered: para-model.md b.2).
 
 ### TK-07 Space-wide "Tasks" view
 **As a** member, **I want** to see all tasks of the space in one list with filters, **so that** I can plan my work across areas.
@@ -1211,9 +1215,13 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 3. **Given** I am not an owner of a deleted space, **when** I open the switcher, **then** that space is not listed.
 4. **Given** the space was purged meanwhile, **when** I restore, **then** I see "This space no longer exists".
 5. **Given** restore fails, **when** the server returns an error, **then** I see "Couldn't restore the space."
+6. **Given** I am an owner of a deleted space, **when** I choose "Delete forever", **then** a dialog asks me to type the space name; the "Delete forever" button stays disabled until the typed text matches the name exactly.
+7. **Given** I typed the name and confirm, **when** it succeeds, **then** the space, its content and its history are removed at once (not undoable) and it disappears from Deleted spaces for every owner.
+8. **Given** I am not an owner of the space, **when** I see it anywhere, **then** "Delete forever" is not offered.
+9. **Given** delete forever fails, **when** the server returns an error, **then** I see "Couldn't delete the space." and the space stays in Deleted spaces.
 
 **Platform:** both · **Priority:** Must
-**Notes:** Needs a route listing deleted spaces for their owners (was a leftover in the backend plan).
+**Notes:** Needs a route listing deleted spaces for their owners (was a leftover in the backend plan). Delete forever: decision 39, backend change (`POST /api/spaces/:id/delete-forever`, para-model.md d.3).
 
 ### TR-05 Automatic purge after 30 days
 **As a** member, **I want** to know when deleted things disappear for good, **so that** nothing vanishes by surprise.
@@ -1646,7 +1654,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** saving fails, **when** the server returns an error, **then** my input stays and I see "Couldn't save. Try again."
 
 **Platform:** both · **Priority:** Must
-**Notes:** Backend change (decision 10): display name stored in Organizer. Open question: maximum display name length (100 proposed).
+**Notes:** Backend change (decision 10): display name stored in Organizer. Display name 1–100 characters, trimmed (decided 2026-12-12).
 
 ### ST-03 Theme
 **As a** user, **I want** to choose light or dark mode, **so that** the app is comfortable to look at.
@@ -1657,7 +1665,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 3. **Given** I sign in on another device, **when** the app starts, **then** my saved theme is applied (System by default).
 
 **Platform:** both · **Priority:** Must
-**Notes:** Stored per account (backend: user preferences). Open question: store per account or per device? Proposed: per account.
+**Notes:** Stored per account (backend: user preferences). Stored per account (decided 2026-12-12).
 
 ### ST-04 First day of week
 **As a** user, **I want** to choose the first day of the week, **so that** calendars match my habits.
@@ -1688,23 +1696,27 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Acceptance criteria**
 1. **Given** I open Account, **when** I choose "Delete account", **then** I see what happens: my personal space goes to trash and is deleted after 30 days, I leave all shared spaces, content I created in shared spaces stays and shows "Deleted user", and this can't be undone.
 2. **Given** I am the only owner of one or more shared spaces, **when** I choose "Delete account", **then** deletion is blocked and I see those spaces, each with "Manage members" and "Delete space".
-3. **Given** I can delete, **when** I type my email exactly and confirm, **then** the account is deleted, I am signed out, and I see "Your account was deleted".
+3. **Given** I can delete, **when** I type my email exactly and confirm, **then** my Organizer data is deleted, the app drops its own tokens (my Keycloak session stays, no full sign-out yet), and I go to the second step "Confirm deletion of your sign-in account", handled by Keycloak's own "Delete account" page.
 4. **Given** my account is deleted, **when** other members look at things I created, assigned or edited, **then** they see "Deleted user" instead of my name and avatar; tasks assigned to me show "Deleted user (former member)".
 5. **Given** I sign in again later with the same provider account, **when** sign-in finishes, **then** a new empty account with a new personal space is created.
 6. **Given** deletion fails, **when** the server returns an error, **then** nothing is deleted and I see "Couldn't delete your account. Try again."
+7. **Given** I choose "Delete account", **when** the confirmation shows, **then** it includes the warning "This also deletes your sign-in for all apps that use this account (e.g. finance-tracker). This can't be undone."
+8. **Given** I confirm on Keycloak's page, **when** it finishes, **then** my sign-in account is deleted and Keycloak shows its own "account deleted" page (no return to Organizer).
+9. **Given** I cancel on Keycloak's page (or it fails), **when** I return to Organizer, **then** I see "Your sign-in account was not deleted" with "Delete sign-in account" (cancelled) or "Try again" (error); my Organizer data stays deleted, and a later sign-in shows ON-02 c6.
+10. **Given** I am on mobile, **when** I dismiss the Keycloak sheet, **then** the app goes to the sign-in screen (the outcome is unknown; if my sign-in account still exists, ON-02 c6 applies).
 
 **Platform:** both · **Priority:** Must
-**Notes:** Backend change (decisions 10, 37). Required by the App Store for apps with sign-up. Open question: does the Keycloak user also get deleted, or only the Organizer account?
+**Notes:** Backend change (decisions 10, 37, 38). Required by the App Store for apps with sign-up. The Keycloak user is deleted too, by the user on Keycloak's own page (`kc_action=delete_account`); the API holds no Keycloak admin secret (decision 38; para-model.md i.8).
 
 ### ST-07 About
 **As a** user, **I want** to see the app version and legal links, **so that** I can report problems and read the policies.
 
 **Acceptance criteria**
 1. **Given** I open About, **when** it shows, **then** I see the app version (and build number on mobile) and links "Privacy policy" and "Terms of use".
-2. **Given** I tap a link, **when** it opens, **then** it opens in the browser.
+2. **Given** I tap a link, **when** it opens, **then** it opens in the browser: "Privacy policy" at `/privacy` and "Terms of use" at `/terms` on organizer.zettelkast.com.
 
 **Platform:** both · **Priority:** Must
-**Notes:** Privacy policy is required for store publishing. Open question: who writes the policy texts.
+**Notes:** Privacy policy is required for store publishing. Sergey writes the policy texts.
 
 ### Could
 - ST-08 Export all my data.
@@ -1752,8 +1764,8 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 6. **Search** (9): global search route across the user's spaces, document text included, archived labelled, trash excluded.
 7. **Invites** (15, 17): `GET /api/invites/:token` with distinct error codes; `revoked_at` instead of delete; list all statuses.
 8. **Auth** (16): `403 missing_email`.
-9. **Trash** (30, 31): delete forever / empty trash (owner only), history removed with the item; route for deleted spaces (TR-04).
-10. **Account** (10, 37): display name, preferences (theme, first day of week), delete account with anonymisation.
+9. **Trash** (30, 31, 39): delete forever / empty trash (owner only), history removed with the item; route for deleted spaces (TR-04); delete a space forever, confirmed by its name (TR-04).
+10. **Account** (10, 37, 38): display name, preferences (theme, first day of week), delete account with anonymisation; realm configuration: the "Delete Account" required action and the `delete-account` role in realm `myapps`, so the user deletes the Keycloak user on Keycloak's page; tombstones refuse a deleted account's sign-in (`403 account_deleted`).
 11. **Calendar and lists** (28, open questions 3, 6, 7): date-range queries across events/tasks/project deadlines; task filters and sorts; batch resolve of linked item ids.
 12. **Client version** (35): minimum supported client version.
 
@@ -1809,21 +1821,27 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 - ON-02: add `403 missing_email` (backend change); Keycloak's own behaviour is a manual pre-deploy check.
 - SP-10: all invites listed, newest first, paged by 100; "Pending only" filter on by default. Needs backend change (decision 17).
 - SP-11: "Decline" only navigates away; the invite stays Pending until it expires.
+- ST-02: display name 1–100 characters, trimmed (2026-12-12; was open question 8).
+- ST-03/ST-04: preferences stored per account, in `users.settings` (2026-12-12; was open question 9).
+- ST-06: the Keycloak user is deleted too, by the user on Keycloak's own "Delete account" page; the screen warns about it (2026-12-12, decision 38; was open question 10).
+- ST-07: Sergey writes the privacy policy and terms texts; the app links to /privacy and /terms on organizer.zettelkast.com (2026-12-12; was open question 11).
 
 ## Backend notes (from the read-only check, not stories)
 - DB does not reject whitespace-only titles; only the API does.
 - API (Zod, UTF-16 units) and DB (`char_length`, code points) count the 200 limit differently; titles with many emoji may be refused by the API below 200 characters.
 
 ## Open questions
-1. PA-08: does the backend limit folder nesting depth?
-2. PA-11: can the API return, for a project/area, how many linked items are used by no other active project/area (for the archive dialog)?
-3. DC-11: can the API resolve many linked item ids (title, type, trashed/purged/no access) in one request?
-4. TK-05: does the backend store the task due date as a date (not a timestamp)?
-5. TK-06: maximum task description length?
-6. TK-07: does the tasks list API support the needed filters (status, assignee, due range, area subtree) and sorts?
-7. EV-07/TK-07: does the API offer date-range queries across events (with recurrence expansion), tasks by due date and project deadlines?
-8. ST-02: maximum display name length (100 proposed).
-9. ST-03/ST-04: preferences stored per account (proposed) — needs a user preferences field.
-10. ST-06: is the Keycloak user deleted too, or only the Organizer account?
-11. ST-07: who writes the privacy policy and terms texts.
-12. MB-02: apple-app-site-association and assetlinks.json on organizer.zettelkast.com (deploy task).
+All answered on 2026-12-12; numbers kept because stories refer to them.
+
+1. PA-08: does the backend limit folder nesting depth? Answered: yes, 20 levels, cycles refused (para-model.md k, b.3).
+2. PA-11: can the API return, for a project/area, how many linked items are used by no other active project/area (for the archive dialog)? Answered: yes, `GET …/archive-preview` (para-model.md c.3).
+3. DC-11: can the API resolve many linked item ids (title, type, trashed/purged/no access) in one request? Answered: yes, `POST /api/items/resolve` (para-model.md i.7).
+4. TK-05: does the backend store the task due date as a date (not a timestamp)? Answered: it becomes `due_date date` (para-model.md e.1).
+5. TK-06: maximum task description length? Answered: 10 000 characters, plain text (para-model.md b.2).
+6. TK-07: does the tasks list API support the needed filters (status, assignee, due range, area subtree) and sorts? Answered: added (para-model.md i.5).
+7. EV-07/TK-07: does the API offer date-range queries across events (with recurrence expansion), tasks by due date and project deadlines? Answered: `GET /api/spaces/:id/calendar` (para-model.md i.5, f.5).
+8. ST-02: maximum display name length. Closed: see Resolved questions.
+9. ST-03/ST-04: preferences stored per account. Closed: see Resolved questions.
+10. ST-06: is the Keycloak user deleted too? Closed: see Resolved questions.
+11. ST-07: who writes the privacy policy and terms texts. Closed: see Resolved questions.
+12. MB-02: apple-app-site-association and assetlinks.json on organizer.zettelkast.com (deploy task). Answered: a deploy task, no API change (para-model.md k).
