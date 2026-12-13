@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 /** Kinds of change notifications on `GET /api/stream`. */
 export const ChangeKind = z.enum([
+  'project',
   'area',
+  'folder',
   'document',
   'task',
   'event',

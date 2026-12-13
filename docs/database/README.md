@@ -48,13 +48,15 @@ Main functions in `schema.sql`:
 
 - Access helpers: `app_user_id`, `space_role_of`, `has_role`, `shares_space_with`.
 - Invites: `create_invite`, `accept_invite`, `list_invites`, `revoke_invite`.
-- Versions: `restore_revision`, `changed_fields_since`, `document_content_at`.
+- Versions: `restore_revision`, `changed_fields_since`, `document_content_at`, `folder_exists` (whether the
+  caller sees a folder; RLS applies), `position_after` (the fractional-index key after a key, as npm
+  `fractional-indexing`).
 - Co-editing server (`organizer_collab` only, ADR-018): `collab_resolve_user`, `collab_check_access`,
   `collab_load_document`, `collab_store_document`, `collab_create_checkpoint`, `collab_load_content_at`.
 - Live state and trash: `folder_state`, `item_is_active`, `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
-  `trash_set_deleted_by`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `forbid_cycles`, `folder_check_depth`,
+  `trash_set_deleted_by`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `folder_lock_tree`, `forbid_cycles`, `folder_check_depth`,
   `space_check_owner`, `space_add_owner`, `space_protect_personal`,
   `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
 
@@ -103,7 +105,10 @@ passwords and has no guest mode.
 - `projects` (title, plain-text description, date-only `deadline`, `status` active|completed with
   `completed_at`), `areas` (flat: title, description), `folders` (Resources only, nested by `parent_id`, null
   = the Resources root; trigger `t4_cycles` refuses a loop, `t4_depth` more than 20 levels:
-  `folder_too_deep`, SQLSTATE 23514). Titles are trimmed and 1–200 code points (documents 0–200);
+  `folder_too_deep`, SQLSTATE 23514). Before both, trigger `t4_0lock` (`folder_lock_tree`) takes
+  `pg_advisory_xact_lock(hashtextextended('folders:' || space_id, 0))` on every folder insert with a parent
+  and every `parent_id` change, so concurrent tree changes of a space are checked one after the other and
+  cannot together form a cycle or exceed 20 levels (item moves do not take it). Titles are trimmed and 1–200 code points (documents 0–200);
   descriptions at most 10 000.
 - Items (`documents`, `tasks`, `events`) have exactly one home: `home` (`inbox` | `resources`, default
   `inbox`) and `folder_id` (null = the Resources root; only with `resources`, CHECK `<t>_home_check`;
@@ -150,7 +155,12 @@ passwords and has no guest mode.
   metadata field with `home` and `folder_id` (the assignee only if still a member); events: every metadata
   field with `home` and `folder_id`. Cycle, `folder_too_deep`, the home CHECK and the position CHECK apply
   through the triggers and constraints; the API checks the target folder is live first
-  (`parent_trashed`). Restoring the current state creates no version.
+  (`parent_trashed`). A snapshot folder that no longer exists for the caller (deleted forever by
+  `purge_trash`, or invisible; `folder_exists`) is replaced: an item goes to the Inbox (`home = 'inbox'`,
+  `folder_id` null; API `movedToInbox: true`), a folder to the Resources root (`parent_id` null; API
+  `movedToRoot: true`); a folder that still exists, even in the trash, is kept. An active snapshot
+  restored over a completed project gets a new position after the last active project
+  (`position_after`). Restoring the current state creates no version.
 - Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of the seven entity tables except
   `created_by`, `updated_by`, `deleted_by` (and the generated `spaces.space_id`, `documents.search`, and
   `home_changed_at`), and on `documents` also not `content`, `ydoc`, `plain_text`, `has_unversioned_changes`

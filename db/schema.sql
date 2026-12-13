@@ -788,6 +788,25 @@ create trigger t1_personal before update or delete on spaces
 
 -- ================================================================ folder triggers
 
+-- Serializes folder tree changes per space: every folder insert with a parent and every parent_id
+-- change takes a transaction-level advisory lock keyed on the space BEFORE the cycle and depth checks
+-- (t4_0lock sorts before t4_cycles and t4_depth). Without it two concurrent moves (A under B, B under
+-- A), each checked against a snapshot without the other, could both commit a cycle or more than 20
+-- levels. The checks below run their queries after the lock is granted, so under READ COMMITTED they
+-- see what the other transaction committed. Item moves do not take it (items form no tree).
+create function folder_lock_tree() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if (tg_op = 'INSERT' and new.parent_id is not null)
+     or (tg_op = 'UPDATE' and new.parent_id is distinct from old.parent_id) then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('folders:' || new.space_id::text, 0));
+  end if;
+  return new;
+end $$;
+create trigger t4_0lock before insert or update of parent_id on folders
+  for each row execute function folder_lock_tree();
+
 -- Cycle protection for trees (folders.parent_id).
 create function forbid_cycles() returns trigger
 language plpgsql as $$
@@ -1063,13 +1082,63 @@ $$;
 --              reminders, attendee_ids, labels, home, folder_id, position.
 -- The usual rules apply through the triggers and constraints (cycle, folder_too_deep, the home CHECK,
 -- position CHECK); that the target folder is live (parent_trashed) is checked by the API before
--- calling, as for a move. If the snapshot equals the current state no version is created and the
--- current version is returned.
+-- calling, as for a move. A snapshot folder that no longer exists for the caller (deleted forever by
+-- purge_trash, or invisible: folder_exists applies RLS) is replaced: an item goes to the Inbox (home
+-- 'inbox', folder_id null), a folder to the Resources root (parent_id null; a folder moved out of P
+-- keeps old revisions with parent P after P is purged). A folder that still exists, even in the
+-- trash, is kept (the API answers 409 parent_trashed first). Restoring an active snapshot over a
+-- completed project appends it at the end of the Active list (position_after), as reopen does. If the
+-- snapshot equals the current state no version is created and the current version is returned.
+-- The fractional-index key after p_last (npm fractional-indexing generateKeyBetween(p_last, null), base
+-- 62, heads A-Z / a-z): the integer part of p_last incremented. 'a0' when p_last is NULL or not a valid
+-- key, or when no integer can follow (head 'z' at its maximum); ties are then ordered by id, as in the API.
+create function position_after(p_last text) returns text
+language plpgsql immutable set search_path = pg_catalog, public, pg_temp as $$
+declare
+  c_digits constant text := '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  v_head text;
+  v_len int;
+  v_int text;
+  v_trailing text := '';
+  v_d int;
+  v_new text;
+  i int;
+begin
+  if p_last is null or not is_valid_position(p_last) then return 'a0'; end if;
+  v_head := substr(p_last, 1, 1);
+  v_len := case when ascii(v_head) >= ascii('a') then ascii(v_head) - ascii('a') + 2
+                else ascii('Z') - ascii(v_head) + 2 end;
+  v_int := substr(p_last, 1, v_len);
+  for i in reverse v_len..2 loop
+    v_d := strpos(c_digits, substr(v_int, i, 1));   -- index + 1 = the next digit's position
+    if v_d = 62 then
+      v_trailing := '0' || v_trailing;
+    else
+      return substr(v_int, 1, i - 1) || substr(c_digits, v_d + 1, 1) || v_trailing;
+    end if;
+  end loop;
+  if v_head = 'z' then return 'a0'; end if;
+  v_new := case when v_head = 'Z' then 'a' else chr(ascii(v_head) + 1) end;
+  -- positive heads grow the digit run by one, negative heads shrink it ('Z' -> 'a' keeps it)
+  if ascii(v_new) > ascii('a') then return v_new || v_trailing || '0'; end if;
+  if v_head = 'Z' then return v_new || v_trailing; end if;
+  return v_new || substr(v_trailing, 2);
+end $$;
+
+-- True if the caller sees a folder with this id (in or out of the trash). Not security definer: RLS
+-- applies, so a folder of a space the caller is not a member of counts as gone, exactly like a folder
+-- deleted forever (nothing about other spaces leaks).
+create function folder_exists(p_folder uuid) returns boolean
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  select exists (select 1 from public.folders where id = p_folder)
+$$;
+
 create function restore_revision(p_type entity_type, p_entity uuid, p_version int) returns int
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_rev revisions;
   v_new int;
+  v_gone boolean;
   n int;
 begin
   select * into v_rev from revisions
@@ -1081,12 +1150,26 @@ begin
     raise exception 'only owner or editor can restore a version' using errcode = '42501';
   end if;
 
+  -- an item whose snapshot folder was deleted forever goes to the Inbox
+  v_gone := (p_type in ('document', 'task', 'event')
+             and (v_rev.snapshot ->> 'folder_id') is not null
+             and not folder_exists((v_rev.snapshot ->> 'folder_id')::uuid))
+         or (p_type = 'folder'
+             and (v_rev.snapshot ->> 'parent_id') is not null
+             and not folder_exists((v_rev.snapshot ->> 'parent_id')::uuid));
+
   perform set_config('app.revision_op', 'restore', true);
   perform set_config('app.restored_from', p_version::text, true);
 
   if p_type = 'project' then
     update projects x set title = r.title, description = r.description, deadline = r.deadline,
-           status = r.status, completed_at = r.completed_at, position = r.position
+           status = r.status, completed_at = r.completed_at,
+           -- an active snapshot over a completed project: appended to the Active list, as reopen
+           position = case when r.status = 'active' and x.status = 'completed'
+                           then position_after((select max(p.position) filter (where is_valid_position(p.position))
+                                                  from projects p
+                                                 where p.space_id = x.space_id and p.status = 'active'))
+                           else r.position end
       from jsonb_populate_record(null::projects, v_rev.snapshot) r
      where x.id = p_entity;
   elsif p_type = 'area' then
@@ -1094,11 +1177,13 @@ begin
       from jsonb_populate_record(null::areas, v_rev.snapshot) r
      where x.id = p_entity;
   elsif p_type = 'folder' then
-    update folders x set title = r.title, parent_id = r.parent_id, position = r.position
+    update folders x set title = r.title,
+           parent_id = case when v_gone then null else r.parent_id end, position = r.position
       from jsonb_populate_record(null::folders, v_rev.snapshot) r
      where x.id = p_entity;
   elsif p_type = 'document' then
-    update documents d set title = r.title, home = r.home, folder_id = r.folder_id, position = r.position
+    update documents d set title = r.title, home = case when v_gone then 'inbox' else r.home end,
+           folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::documents, v_rev.snapshot) r
      where d.id = p_entity;
   elsif p_type = 'task' then
@@ -1108,14 +1193,16 @@ begin
                                             where m.space_id = t.space_id and m.user_id = r.assignee_id)
                               then r.assignee_id end,
            due_at = r.due_at, completed_at = r.completed_at, labels = r.labels,
-           home = r.home, folder_id = r.folder_id, position = r.position
+           home = case when v_gone then 'inbox' else r.home end,
+           folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
      where t.id = p_entity;
   else
     update events e set title = r.title, description = r.description, start_at = r.start_at,
            end_at = r.end_at, all_day = r.all_day, timezone = r.timezone, location = r.location,
            recurrence = r.recurrence, reminders = r.reminders, attendee_ids = r.attendee_ids,
-           labels = r.labels, home = r.home, folder_id = r.folder_id, position = r.position
+           labels = r.labels, home = case when v_gone then 'inbox' else r.home end,
+           folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::events, v_rev.snapshot) r
      where e.id = p_entity;
   end if;

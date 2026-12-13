@@ -58,6 +58,10 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');
       if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
       return null;
+    // Serialization failure or deadlock (concurrent writes; a backstop, e.g. for moves): retry.
+    case '40001':
+    case '40P01':
+      return new ApiError(409, 'conflict');
     case '23505':
       return constraint === 'already_member'
         ? new ApiError(409, 'already_member')

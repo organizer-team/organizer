@@ -1,4 +1,4 @@
-import type { DB, Documents, Events, Json, Tasks } from '@organizer/db';
+import type { Areas, DB, Documents, Events, Folders, Json, Projects, Tasks } from '@organizer/db';
 import { sql, type RawBuilder, type Selectable, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import {
@@ -18,22 +18,35 @@ import { isValidPosition, positionAfter } from './position.js';
  * decides what is visible and writable; these helpers only turn "not visible" into 404 and
  * "visible but not writable" into 403.
  *
- * Homes (ADR-019): every item has one home, the Inbox (`home = 'inbox'`) or Resources
- * (`home = 'resources'`, `folder_id` null = the Resources root). Trash (E1): an item is live
- * (`item_is_active`) when its own `deleted_at` is null, its folder chain is live (`folder_state`)
- * and its space is not in the trash. Children of a trashed folder or space are never marked; they
- * are hidden with it, and return when it is restored.
+ * PARA (ADR-019): a space holds projects, areas (flat), folders (Resources, nested) and items. Every
+ * item has one home, the Inbox (`home = 'inbox'`) or Resources (`home = 'resources'`, `folder_id` null
+ * = the Resources root). Trash (E1): an object is visible (`visibleExpr`) when it is not in the trash
+ * itself, its folder chain (items: `folder_id`; folders: the folder and its parents) has no trashed
+ * folder, and its space is not in the trash. Children of a trashed folder or space are never marked;
+ * they are hidden with it, and return when it is restored. "Active" (`activeExpr`, lists) is the same
+ * until archive exists (step 4 adds `archived_at`).
  */
 
-export type Kind = 'document' | 'task' | 'event';
+export type ItemKind = 'document' | 'task' | 'event';
+export type Kind = 'project' | 'area' | 'folder' | ItemKind;
 
 export const TABLE = {
+  project: 'projects',
+  area: 'areas',
+  folder: 'folders',
   document: 'documents',
   task: 'tasks',
   event: 'events',
 } as const;
 
+export const ITEM_KINDS: readonly ItemKind[] = ['document', 'task', 'event'];
+export const isItemKind = (kind: Kind): kind is ItemKind =>
+  kind === 'document' || kind === 'task' || kind === 'event';
+
 export interface RowOf {
+  project: Selectable<Projects>;
+  area: Selectable<Areas>;
+  folder: Selectable<Folders>;
   document: Selectable<Documents>;
   task: Selectable<Tasks>;
   event: Selectable<Events>;
@@ -48,9 +61,33 @@ export function parse<S extends z.ZodType>(schema: S, value: unknown): z.infer<S
   return result.data;
 }
 
-/** SQL: the item `t` is live (itself, its folder chain and its space not in the trash). */
-export function liveExpr(kind: Kind): RawBuilder<boolean> {
-  return sql<boolean>`item_is_active(${kind}::entity_type, t.id)`;
+const spaceLive = sql<boolean>`exists (select 1 from spaces s where s.id = t.space_id and s.deleted_at is null)`;
+
+/**
+ * SQL: the row `t` of `kind` is visible (GET by id answers 200): not in the trash itself, no trashed
+ * folder above it (items, folders) and its space not in the trash. The one per-row expression of
+ * every get, update, delete, move and revision route.
+ */
+export function visibleExpr(kind: Kind): RawBuilder<boolean> {
+  if (isItemKind(kind)) return sql<boolean>`item_is_active(${kind}::entity_type, t.id)`;
+  if (kind === 'folder') return sql<boolean>`(folder_state(t.id) = 'live' and ${spaceLive})`;
+  return sql<boolean>`(t.deleted_at is null and ${spaceLive})`;
+}
+
+/** SQL: the row `t` is active (shown in working views). Equal to visible until archive (step 4). */
+export const activeExpr = visibleExpr;
+
+/**
+ * SQL for lists: the row `t` is active. Needs `liveFoldersCte` in the same query (computed once
+ * instead of `folder_state` per row); means the same as `activeExpr` EXCEPT the space check, which
+ * it leaves out: every list route calls `requireLiveSpace` first (a test checks that both agree).
+ */
+export function activeInList(kind: Kind): RawBuilder<boolean> {
+  if (isItemKind(kind)) {
+    return sql<boolean>`(t.deleted_at is null and (t.folder_id is null or t.folder_id in (select id from live_folders)))`;
+  }
+  if (kind === 'folder') return sql<boolean>`(t.id in (select id from live_folders))`;
+  return sql<boolean>`(t.deleted_at is null)`;
 }
 
 /** The row as visible under RLS (in or out of the trash) with its liveness. */
@@ -61,16 +98,16 @@ async function loadRow<K extends Kind>(
   lock = false,
 ): Promise<Loaded<K> | undefined> {
   const { rows } = await sql<Loaded<K>>`
-    select t.*, ${liveExpr(kind)} as "_live" from ${sql.table(TABLE[kind])} t
+    select t.*, ${visibleExpr(kind)} as "_live" from ${sql.table(TABLE[kind])} t
      where t.id = ${id}
-     ${lock ? sql`for update of t` : sql``}`.execute(trx);
+     ${lock ? sql`for no key update of t` : sql``}`.execute(trx);
   return rows[0];
 }
 
 /** The row without its liveness flag (the mappers read only named columns, so it is harmless). */
 const stripLive = <K extends Kind>(row: Loaded<K>): RowOf[K] => row;
 
-/** A live row, or 404 (not visible, or hidden by the trash). */
+/** A visible row, or 404 (not visible under RLS, or hidden by the trash). */
 export async function getLive<K extends Kind>(
   trx: Transaction<DB>,
   kind: K,
@@ -82,8 +119,10 @@ export async function getLive<K extends Kind>(
 }
 
 /**
- * A live row locked `for update`: 404 if not visible or trashed; 403 if visible but the update
- * policy hides it from `select … for update` (e.g. a viewer).
+ * A visible row locked `for no key update`: 404 if not visible or trashed; 403 if visible but the
+ * update policy hides it from the locking select (e.g. a viewer). Not `for update`: that would block
+ * the KEY SHARE lock a concurrent foreign-key check (e.g. another folder moved under this one) takes,
+ * and with the folder advisory lock two moves could deadlock.
  */
 export async function lockLive<K extends Kind>(
   trx: Transaction<DB>,
@@ -116,7 +155,8 @@ export interface Home {
 
 /**
  * `folderId` must be a live folder of `spaceId`: 422 cross_space if it is not a folder of that
- * space (or not visible), 409 parent_trashed if it or a folder above it is trashed.
+ * space (or not visible), 409 parent_trashed if it or a folder above it is trashed. Used by the
+ * revision restore (H4), where an invisible folder is reported as cross_space.
  */
 export async function requireFolderIn(
   trx: Transaction<DB>,
@@ -131,28 +171,87 @@ export async function requireFolderIn(
 }
 
 /**
- * Position after the last sibling in the same home (Inbox, or the same Resources folder), trashed
- * siblings included. The CHECK on `position` keeps stored keys valid; invalid ones are skipped
- * anyway, and if no key can follow the last one, the item gets the first key (ties are ordered by
- * id), never a 500.
+ * A place (create, move) in a folder: 404 if the folder is not visible, 422 cross_space if it is a
+ * folder of another of the user's spaces, 409 parent_trashed if it or a folder above it is trashed.
  */
-export async function appendPosition(
+export async function requireTargetFolder(
   trx: Transaction<DB>,
-  kind: Kind,
   spaceId: string,
-  home: Home,
-): Promise<string> {
-  const { rows } = await sql<{ p: string | null }>`
-    select max(position) filter (where is_valid_position(position)) as p
-      from ${sql.table(TABLE[kind])}
-     where space_id = ${spaceId} and home = ${home.home}::item_home
-       and folder_id is not distinct from ${home.folderId}::uuid`.execute(trx);
-  const last = rows[0]?.p ?? null;
+  folderId: string,
+): Promise<void> {
+  const { rows } = await sql<{ space_id: string; state: string | null }>`
+    select space_id, folder_state(id) as state from folders where id = ${folderId}`.execute(trx);
+  const row = rows[0];
+  if (!row) throw notFound();
+  if (row.space_id !== spaceId) throw crossSpace();
+  if (row.state !== 'live') throw parentTrashed();
+}
+
+/** The key after `last`, or the first key if there is none or none can follow (ties: by id). */
+function after(last: string | null): string {
   try {
     return positionAfter(last !== null && isValidPosition(last) ? last : null);
   } catch {
     return positionAfter(null);
   }
+}
+
+/** SQL: the greatest valid position of `table` rows matching `where` (trashed rows included). */
+const maxPos = (table: string, where: RawBuilder<unknown>) =>
+  sql`(select max(position) filter (where is_valid_position(position)) from ${sql.table(table)} where ${where})`;
+
+/**
+ * Position after the last sibling (b.5), trashed siblings included. The Inbox: the same kind in the
+ * Inbox (the Inbox is ordered by arrival, the key only keeps the CHECK). Resources (root or a
+ * folder): folders and items share one order there, so every subfolder and item of that place
+ * counts. The CHECK on `position` keeps stored keys valid; invalid ones are skipped anyway, and if
+ * no key can follow the last one, the first key is used (ties are ordered by id), never a 500.
+ */
+export async function appendPosition(
+  trx: Transaction<DB>,
+  kind: ItemKind,
+  spaceId: string,
+  home: Home,
+): Promise<string> {
+  if (home.home === 'inbox') {
+    const { rows } = await sql<{ p: string | null }>`
+      select ${maxPos(TABLE[kind], sql`space_id = ${spaceId} and home = 'inbox'`)} as p`.execute(
+      trx,
+    );
+    return after(rows[0]?.p ?? null);
+  }
+  return appendInResources(trx, spaceId, home.folderId);
+}
+
+/** Position after the last folder or item of a Resources place (`folderId` null: the root). */
+export async function appendInResources(
+  trx: Transaction<DB>,
+  spaceId: string,
+  folderId: string | null,
+): Promise<string> {
+  const item = sql`space_id = ${spaceId} and home = 'resources' and folder_id is not distinct from ${folderId}::uuid`;
+  const { rows } = await sql<{ p: string | null }>`
+    select greatest(
+      ${maxPos('folders', sql`space_id = ${spaceId} and parent_id is not distinct from ${folderId}::uuid`)},
+      ${maxPos('documents', item)}, ${maxPos('tasks', item)}, ${maxPos('events', item)}) as p`.execute(
+    trx,
+  );
+  return after(rows[0]?.p ?? null);
+}
+
+/** Position after the last project of the Active list, or the last area. */
+export async function appendInList(
+  trx: Transaction<DB>,
+  kind: 'project' | 'area',
+  spaceId: string,
+): Promise<string> {
+  const where =
+    kind === 'project'
+      ? sql`space_id = ${spaceId} and status = 'active'`
+      : sql`space_id = ${spaceId}`;
+  const { rows } = await sql<{ p: string | null }>`
+    select ${maxPos(TABLE[kind], where)} as p`.execute(trx);
+  return after(rows[0]?.p ?? null);
 }
 
 /** Two API values are the same (JSON-equal, or the same instant for timestamps). */
@@ -170,7 +269,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
 
 /**
  * Live folders of a space (every folder with no trashed folder above it), computed once per query
- * as `live_folders(id)`; lists use it instead of calling `folder_state` per row.
+ * as `live_folders(id)`; lists use it (through `activeInList`) instead of `folder_state` per row.
  */
 export function liveFoldersCte(spaceId: string) {
   return sql`with recursive live_folders (id) as (
@@ -180,9 +279,6 @@ export function liveFoldersCte(spaceId: string) {
       select f.id from folders f join live_folders l on f.parent_id = l.id where f.deleted_at is null
     )`;
 }
-
-/** SQL: the item `t` (not trashed itself) is in the Inbox, the Resources root or a live folder. */
-export const inLiveHome = sql<boolean>`(t.folder_id is null or t.folder_id in (select id from live_folders))`;
 
 /**
  * PATCH with a field-level conflict check (E2), in the caller's transaction with the row locked.
@@ -234,7 +330,8 @@ export async function trashRow(trx: Transaction<DB>, kind: Kind, id: string): Pr
 
 /**
  * POST …/restore: take a row out of the trash. 404 if not visible or not itself in the trash;
- * 409 parent_trashed while its folder (or space) is still not live; 403 if not allowed.
+ * 409 parent_trashed while its folder chain (items: its folder; folders: its parent) or its space is
+ * still in the trash; 403 if not allowed.
  */
 export async function restoreRow<K extends Kind>(
   trx: Transaction<DB>,
@@ -243,8 +340,9 @@ export async function restoreRow<K extends Kind>(
 ): Promise<RowOf[K]> {
   const row = await loadRow(trx, kind, id);
   if (!row || row.deleted_at === null) throw notFound();
+  const above = parentFolderOf(kind, row);
   const { rows: live } = await sql<{ live: boolean }>`
-    select (${row.folder_id}::uuid is null or folder_state(${row.folder_id}::uuid) = 'live')
+    select (${above}::uuid is null or folder_state(${above}::uuid) = 'live')
        and exists (select 1 from spaces s where s.id = ${row.space_id} and s.deleted_at is null)
        as live`.execute(trx);
   if (!live[0]?.live) throw parentTrashed();
@@ -253,6 +351,13 @@ export async function restoreRow<K extends Kind>(
      where id = ${id} and deleted_at is not null returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
   return rows[0];
+}
+
+/** The folder directly above a row: an item's folder, a folder's parent; null otherwise. */
+export function parentFolderOf(kind: Kind, row: RowOf[Kind]): string | null {
+  if (kind === 'folder') return (row as RowOf['folder']).parent_id;
+  if (isItemKind(kind)) return (row as RowOf[ItemKind]).folder_id;
+  return null;
 }
 
 /** A JSON value for a jsonb column (pg would send a JS array as a PostgreSQL array). */

@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-13 · PARA step 2: API for projects, areas, folders, item homes, moves, Inbox and Resources
+
+Not committed yet.
+
+**Changes**
+
+- API (`apps/api/src/routes/para.ts`, `content/para-map.ts`, `content/store.ts`, `routes/content.ts`, `content/history.ts`), para-model i.1, b.5, b.6:
+  - Projects, areas and folders: create, get, PATCH with `baseVersion`, delete, restore, revisions and version restore. Project create takes `areaIds`, and projects have complete and reopen (reopen appends to Active).
+  - Lists: `GET /api/spaces/:id/inbox` (newest arrival first), `…/resources?folderId=` (folders and items in one order), `…/folders` (flat tree), `…/projects?status=`, `…/areas` and `…/counts`.
+  - Moves: `POST /api/<kind>/:id/move` for items, folders, projects and areas, with no `baseVersion` and last write wins.
+  - Item create takes `home` and `folderId`. A non-empty `linkTo` answers 501 `not_implemented` until step 3.
+  - One visible and one active expression in `store.ts`, used by every list.
+  - Row locks are `for no key update`, and 40001/40P01 map to 409 `conflict`.
+- Database (`db/schema.sql`):
+  - Trigger `t4_0lock` takes a per-space advisory lock before the folder cycle and depth checks.
+  - `restore_revision` puts an item into the Inbox, or a folder at the Resources root, when the snapshot folder is gone (purged or invisible). The answer then carries `movedToInbox` or `movedToRoot`. It also appends a restored active project to the Active list, using the new `position_after`.
+  - New function `folder_exists` (invoker).
+- `@organizer/shared`: new `para.ts` (Project, Area, Folder, list entries, bodies, `Restored*`). Live kinds now include `project`, `area` and `folder`, and the API forwards them instead of logging warnings.
+- `packages/db`: `date` columns are `string` (`YYYY-MM-DD`): a codegen `dateParser` and a per-pool pg parser. Types regenerated.
+- Collab: `document.updated` and `folder.updated` recheck access and close connections that lost it.
+- Docs: `CLAUDE.md` (routes, errors, live kinds), `docs/database/README.md`, `db/README.md`.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, 424 checks, ALL TESTS PASSED (2 s).
+- `pnpm test`: exit 0 (21 s); shared 100, editor 6, auth 10, api 188, collab 26 passed; 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm db:codegen` could not run on this host. The types were regenerated on a scratch database and are identical; CI should confirm.
+- strict-reviewer: round 1 rejected (API deadlock on concurrent folder moves; folder restore after a purged parent answered 422; test gaps; restore shape not in Zod), all fixed. Round 2 approved.
+
+**Open**
+
+- Review minors left as they are:
+  - `position_after` returns `a0` on key overflow, which cannot happen in practice.
+  - A 409 after a deadlock has no `current` or `conflictingFields`.
+  - Concurrent `project_areas` appends can tie on `area_position`.
+- Questions for Sergey:
+  - PATCH of documents, tasks and events still accepts `position`, against i.1.
+  - The b.6 rule "`linkTo` without a place → Resources root" waits for step 3.
+  - `invite_invalid` and `email_not_verified` stay until steps 10 and 11.
+- Step 3: links routes, `link_log`, `t5_link_check`, link entries in Resources. Steps 4–11 as planned.
+
 ## 2026-12-13 · PARA step 1: spaces, projects, areas, folders, item homes, links (schema)
 
 Not committed yet.

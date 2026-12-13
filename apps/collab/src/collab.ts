@@ -352,7 +352,15 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
           closeTrashed(c);
         }
       });
-    } else if (type === 'space.deleted' || type === 'folder.deleted') {
+    } else if (type === 'document.updated') {
+      // a move (into a trashed folder, …) can hide the document: recheck its connections
+      enqueue(async () => {
+        for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
+          await recheck(c);
+        }
+      });
+    } else if (type === 'space.deleted' || type === 'folder.deleted' || type === 'folder.updated') {
+      // a folder trashed, or moved under a trashed folder, hides every document below it
       enqueue(recheckAll);
     }
   }

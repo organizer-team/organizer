@@ -153,7 +153,7 @@ export interface Projects {
   completed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
-  deadline: Timestamp | null;
+  deadline: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
   description: Generated<string>;

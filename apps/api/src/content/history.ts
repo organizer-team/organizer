@@ -3,7 +3,15 @@ import type { RevisionKind } from '@organizer/shared';
 import { sql, type Transaction } from 'kysely';
 import { ApiError, editConflict, invalidPosition, notFound } from '../errors.js';
 import { isValidPosition } from './position.js';
-import { lockLive, requireFolderIn, TABLE, type Kind, type RowOf } from './store.js';
+import {
+  isItemKind,
+  lockLive,
+  parentFolderOf,
+  requireFolderIn,
+  TABLE,
+  type Kind,
+  type RowOf,
+} from './store.js';
 
 /**
  * History (H1–H4): mapping of the `revisions` table to the API. The revision snapshot is turned into
@@ -32,6 +40,27 @@ const COMMON = {
  * did. Columns not listed (labels, is_pinned, …: not exposed by the API) are dropped.
  */
 export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
+  project: {
+    title: 'title',
+    description: 'description',
+    deadline: 'deadline',
+    status: 'status',
+    completed_at: 'completedAt',
+    position: 'position',
+    deleted_at: 'deletedAt',
+  },
+  area: {
+    title: 'title',
+    description: 'description',
+    position: 'position',
+    deleted_at: 'deletedAt',
+  },
+  folder: {
+    title: 'title',
+    parent_id: 'parentId',
+    position: 'position',
+    deleted_at: 'deletedAt',
+  },
   document: { ...COMMON, content: 'content' },
   task: {
     ...COMMON,
@@ -123,12 +152,16 @@ export async function getRevision(
 /**
  * Restore version `version` as a new version (H2, M1, M4), in the caller's transaction: the row is
  * locked; `baseVersion` above the current version is 422, below it 409 conflict (every API field
- * changed since `baseVersion`; nothing changes); an unknown version is 404 (checked first). The snapshot's folder must
- * be a live folder of the same space when it differs from the current one (409 parent_trashed, 422
- * cross_space, like a move), its position a valid key (400 invalid_position). `restore_revision` raises 42501 (403) for a viewer. If the snapshot equals the
- * current state nothing is written and the current row is returned. Documents: metadata only (title,
- * home, folder, position); content, Yjs state and `has_unversioned_changes` are never touched (content is
- * restored through the co-editing server, ADR-018).
+ * changed since `baseVersion`; nothing changes); an unknown version is 404 (checked first). The
+ * snapshot's folder (items: `folder_id`; folders: `parent_id`), when it differs from the current one and
+ * is visible, must be a live folder of the same space (409 parent_trashed, 422 cross_space, like a
+ * move). A snapshot folder that is not visible (deleted forever, or in a space the user cannot see:
+ * indistinguishable) is replaced by `restore_revision`: an item goes to the Inbox (`movedToInbox`), a
+ * folder to the Resources root (`movedToRoot`); both flags are read from the restored row. Its position
+ * must be a valid key (400 invalid_position). `restore_revision` raises 42501 (403) for a viewer. If the
+ * snapshot equals the current state nothing is written and the current row is returned. Documents:
+ * metadata only (title, home, folder, position); content, Yjs state and `has_unversioned_changes` are
+ * never touched (content is restored through the co-editing server, ADR-018).
  */
 export async function restoreVersion<K extends Kind>(
   trx: Transaction<DB>,
@@ -137,7 +170,7 @@ export async function restoreVersion<K extends Kind>(
   version: number,
   baseVersion: number,
   toApi: (row: RowOf[K]) => unknown,
-): Promise<RowOf[K]> {
+): Promise<{ row: RowOf[K]; movedToInbox: boolean; movedToRoot: boolean }> {
   const row = await lockLive(trx, kind, id);
   const rev = await getRevision(trx, kind, id, version); // unknown version: 404 before any conflict
   if (baseVersion > row.version) throw new ApiError(422, 'invalid_request');
@@ -148,15 +181,26 @@ export async function restoreVersion<K extends Kind>(
     // Only fields the API does not expose changed: still a conflict, reported as `version`.
     throw editConflict(toApi(row), fields.length > 0 ? fields : ['version']);
   }
-  const folder = rev.snapshot.folder_id;
+  const folderKey = kind === 'folder' ? 'parent_id' : isItemKind(kind) ? 'folder_id' : null;
+  const folder = folderKey === null ? null : (rev.snapshot[folderKey] ?? null);
   const position = rev.snapshot.position;
   if (folder !== null && typeof folder !== 'string') throw notFound();
   if (typeof position !== 'string' || !isValidPosition(position)) throw invalidPosition();
-  if (folder !== null && folder !== row.folder_id) {
-    await requireFolderIn(trx, row.space_id, folder);
+  if (folder !== null && folder !== parentFolderOf(kind, row)) {
+    const { rows } = await sql<{ id: string }>`select id from folders where id = ${folder}`.execute(
+      trx,
+    );
+    if (rows.length > 0) await requireFolderIn(trx, row.space_id, folder);
   }
   await sql`select restore_revision(${kind}::entity_type, ${id}, ${version})`.execute(trx);
   const { rows } = await sql<RowOf[K]>`
     select * from ${sql.table(TABLE[kind])} where id = ${id}`.execute(trx);
-  return rows[0]!;
+  const restored = rows[0]!;
+  // the snapshot had a folder, the restored row has none: restore_revision replaced a gone folder
+  const lost = folder !== null && parentFolderOf(kind, restored) === null;
+  return {
+    row: restored,
+    movedToInbox: lost && isItemKind(kind),
+    movedToRoot: lost && kind === 'folder',
+  };
 }

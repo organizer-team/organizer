@@ -71,11 +71,13 @@ It recreates the scratch database `organizer_codegen`, loads `schema.sql`, runs 
 adds the "generated — do not edit" header, formats the file with Prettier and drops the database (also on
 failure). The output is deterministic: two runs give byte-identical files. Never edit `types.ts` by hand.
 
-Type mappings (the `pg` driver defaults; no type parser is installed):
+Type mappings (the `pg` driver defaults, except `date`: codegen `dateParser: "string"`, and `createDb`
+installs a per-pool parser that returns `date` as text):
 
 | PostgreSQL         | TypeScript (select)                         | Note                           |
 | ------------------ | ------------------------------------------- | ------------------------------ |
 | `timestamptz`      | `Date` (`Timestamp`; insert `Date\|string`) |                                |
+| `date`             | `string` (`YYYY-MM-DD`)                     | `projects.deadline`            |
 | `bigint` / `int8`  | `string`                                    | `revisions.id`                 |
 | `int`, `smallint`  | `number`                                    |                                |
 | `jsonb`            | `Json` (a JSON value type)                  |                                |

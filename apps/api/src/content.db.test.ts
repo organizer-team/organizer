@@ -311,14 +311,8 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     // baseVersion above the current version
     res = await call('PATCH', `/api/tasks/${task.id}`, t.editor, { baseVersion: 9, title: 'x' });
     expect([res.statusCode, res.json()]).toEqual([422, { error: 'invalid_request' }]);
-    // the nested-area routes are gone
-    for (const r of [
-      await call('GET', `/api/areas/${t.space}`, t.owner),
-      await call('GET', `/api/spaces/${t.space}/areas`, t.owner),
-      await call('POST', '/api/areas', t.owner, { spaceId: t.space, title: 'A' }),
-    ]) {
-      expect(r.statusCode).toBe(404);
-    }
+    // a space is no longer an area (the PARA area routes are in para.db.test.ts)
+    expect((await call('GET', `/api/areas/${t.space}`, t.owner)).statusCode).toBe(404);
   });
 
   it('validation: bodies, positions, cursors, event ranges', async () => {

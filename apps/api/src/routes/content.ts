@@ -1,5 +1,6 @@
 import type { DB } from '@organizer/db';
 import {
+  AreaRevision,
   CalendarEvent,
   CreateDocumentBody,
   CreateEventBody,
@@ -12,7 +13,16 @@ import {
   EventRevision,
   EventsPage,
   EventsQuery,
+  FolderRevision,
   ListQuery,
+  MoveItemBody,
+  ProjectRevision,
+  RestoredArea,
+  RestoredDocument,
+  RestoredEvent,
+  RestoredFolder,
+  RestoredProject,
+  RestoredTask,
   RestoreRevisionBody,
   RevisionParams,
   RevisionsPage,
@@ -33,30 +43,35 @@ import { z } from 'zod';
 import { decodeCursor, toPage } from '../content/cursor.js';
 import { getRevision, listRevisions, restoreVersion, toSummary } from '../content/history.js';
 import { isValidPosition } from '../content/position.js';
+import { toArea, toFolder, toProject } from '../content/para-map.js';
 import {
+  activeInList,
   appendPosition,
   getLive,
-  inLiveHome,
   jsonb,
   liveFoldersCte,
+  lockLive,
   parse,
   patchRow,
   requireLiveSpace,
+  requireTargetFolder,
   restoreRow,
+  TABLE,
   trashRow,
   type Home,
+  type ItemKind,
   type Kind,
   type RowOf,
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { invalidPosition, invalidRequest } from '../errors.js';
+import { ApiError, forbidden, invalidPosition, invalidRequest } from '../errors.js';
 import { currentUser } from './me.js';
 
 const iso = (v: Date | string) => new Date(v).toISOString();
 const isoOrNull = (v: Date | string | null) => (v === null ? null : iso(v));
 
 /** Fields every content object has (E5). */
-function base(row: RowOf[Kind]) {
+function base(row: RowOf[ItemKind]) {
   return {
     id: row.id,
     spaceId: row.space_id,
@@ -69,7 +84,7 @@ function base(row: RowOf[Kind]) {
 }
 
 /** The home of an item (ADR-019): Inbox, or Resources with its folder (null = the root). */
-function homeOf(row: RowOf[Kind]) {
+function homeOf(row: RowOf[ItemKind]) {
   return { home: row.home, folderId: row.folder_id };
 }
 
@@ -125,7 +140,7 @@ export const FIELD_COLUMNS = {
     timezone: ['timezone'],
     position: ['position'],
   },
-} as const satisfies Record<Kind, Record<string, readonly string[]>>;
+} as const satisfies Record<ItemKind, Record<string, readonly string[]>>;
 
 /** 400 invalid_position unless `position` is absent or a valid fractional-index key. */
 export function checkPosition(position: string | undefined): void {
@@ -140,36 +155,104 @@ const VersionCursor = z.tuple([z.number().int().min(1).max(2147483647)]);
 const cond = (enabled: boolean, fragment: () => RawBuilder<unknown>) =>
   enabled ? sql`and ${fragment()}` : sql``;
 
-/** New items go to the Inbox (ADR-019, D23); moves between homes come with the move routes. */
 const INBOX: Home = { home: 'inbox', folderId: null };
 
-/** New position: the client's (validated), or after the last sibling in the same home. */
-async function positionFor(
-  trx: Transaction<DB>,
-  kind: Kind,
-  spaceId: string,
-  home: Home,
-  position: string | undefined,
-): Promise<string> {
-  return position ?? appendPosition(trx, kind, spaceId, home);
+/** 501 not_implemented: `linkTo` on create needs the links of step 3 (para-model.md l). */
+export const linksNotImplemented = () => new ApiError(501, 'not_implemented');
+
+/**
+ * The home a create or move body asks for (b.5, b.6): a folder (`folderId`), the Resources root
+ * (`home: "resources"`), the Inbox (`home: "inbox"`), else `fallback` (create: the Inbox; move: the
+ * current home). A `folderId` of null counts as absent.
+ */
+export function requestedHome(
+  body: { home?: 'inbox' | 'resources'; folderId?: string | null },
+  fallback: Home,
+): Home {
+  if (typeof body.folderId === 'string') return { home: 'resources', folderId: body.folderId };
+  if (body.home === 'resources') return { home: 'resources', folderId: null };
+  if (body.home === 'inbox') return INBOX;
+  return fallback;
 }
 
 /**
- * Documents, tasks and events (metadata). Visibility and write permission come from RLS;
+ * Where a new item goes and its position (b.6), in the caller's transaction: the space must be live
+ * (404); a folder must be visible (404), of the space (422 cross_space) and live (409 parent_trashed).
+ * Position: the client's (validated before), or after the last sibling of that home.
+ */
+async function placeNew(
+  trx: Transaction<DB>,
+  kind: ItemKind,
+  body: {
+    spaceId: string;
+    home?: 'inbox' | 'resources';
+    folderId?: string | null;
+    position?: string;
+  },
+): Promise<Home & { position: string }> {
+  await requireLiveSpace(trx, body.spaceId);
+  const home = requestedHome(body, INBOX);
+  if (home.folderId !== null) await requireTargetFolder(trx, body.spaceId, home.folderId);
+  const position = body.position ?? (await appendPosition(trx, kind, body.spaceId, home));
+  return { ...home, position };
+}
+
+/** Rejects a non-empty `linkTo` (501) before anything is written. */
+function checkLinkTo(body: { linkTo?: unknown[] }): void {
+  if (body.linkTo !== undefined && body.linkTo.length > 0) throw linksNotImplemented();
+}
+
+/**
+ * `POST /api/<item>/:id/move` (b.5): to the Inbox, the Resources root or a folder, or a new position in
+ * the current home. No `baseVersion`: the last write wins. A new home without a position appends after
+ * its last sibling; the same home without one keeps the position. The update writes a revision (the
+ * entity triggers). 404 not visible, 403 viewer, 409 parent_trashed, 422 cross_space.
+ */
+export async function moveItem<K extends ItemKind>(
+  trx: Transaction<DB>,
+  kind: K,
+  id: string,
+  body: MoveItemBody,
+): Promise<RowOf[K]> {
+  const row = await lockLive(trx, kind, id);
+  const target = requestedHome(body, { home: row.home, folderId: row.folder_id });
+  const same = target.home === row.home && target.folderId === row.folder_id;
+  if (target.folderId !== null && target.folderId !== row.folder_id) {
+    await requireTargetFolder(trx, row.space_id, target.folderId);
+  }
+  const position =
+    body.position ?? (same ? row.position : await appendPosition(trx, kind, row.space_id, target));
+  if (same && position === row.position) return row;
+  const { rows } = await sql<RowOf[K]>`
+    update ${sql.table(TABLE[kind])}
+       set home = ${target.home}::item_home, folder_id = ${target.folderId}::uuid,
+           position = ${position}
+     where id = ${id} returning *`.execute(trx);
+  if (!rows[0]) throw forbidden();
+  return rows[0];
+}
+
+/**
+ * Documents, tasks and events (metadata), and the common routes (get, delete, restore, history) of
+ * every content kind; projects, areas, folders and the Inbox and Resources lists are in `para.ts`.
+ * Visibility and write permission come from RLS;
  * trash, conflict and position rules are described in CLAUDE.md (Auth) and content/store.ts.
  */
 export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): void {
   const tx = <T>(userId: string, fn: (trx: Transaction<DB>) => Promise<T>) =>
     withUserTx(db, userId, fn);
 
-  // Common item routes for the three item kinds: GET by id, DELETE (to the trash), restore.
+  // Common routes for every content kind: GET by id, DELETE (to the trash), restore.
   // History (H1–H3): list and read revisions (any member), restore one (editor, owner).
   const routes = [
-    ['document', 'documents', toDocument, DocumentRevision],
-    ['task', 'tasks', toTask, TaskRevision],
-    ['event', 'events', toEvent, EventRevision],
+    ['project', 'projects', toProject, ProjectRevision, RestoredProject],
+    ['area', 'areas', toArea, AreaRevision, RestoredArea],
+    ['folder', 'folders', toFolder, FolderRevision, RestoredFolder],
+    ['document', 'documents', toDocument, DocumentRevision, RestoredDocument],
+    ['task', 'tasks', toTask, TaskRevision, RestoredTask],
+    ['event', 'events', toEvent, EventRevision, RestoredEvent],
   ] as const;
-  for (const [kind, path, toApi, Detail] of routes) {
+  for (const [kind, path, toApi, Detail, Restored] of routes) {
     const map = toApi as (row: RowOf[Kind]) => unknown;
     app.get(`/api/${path}/:id`, async (request) => {
       const me = currentUser(request);
@@ -221,14 +304,38 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     });
     // Restore a version as a new version. For documents this restores METADATA ONLY (title, home,
     // folder, position): the text is restored through the co-editing server (`apps/collab`, stateless
-    // `{type:"restore", version}`, ADR-018), never here.
+    // `{type:"restore", version}`, ADR-018), never here. An item whose snapshot folder was deleted
+    // forever lands in the Inbox (`movedToInbox: true`), a folder whose parent was deleted forever
+    // at the Resources root (`movedToRoot: true`); absent otherwise.
     app.post(`/api/${path}/:id/revisions/:version/restore`, async (request) => {
       const me = currentUser(request);
       const { id, version } = parse(RevisionParams, request.params);
       const { baseVersion } = parse(RestoreRevisionBody, request.body);
-      return map(
-        await tx(me.id, (trx) => restoreVersion(trx, kind, id, version, baseVersion, map)),
+      const { row, movedToInbox, movedToRoot } = await tx(me.id, (trx) =>
+        restoreVersion(trx, kind, id, version, baseVersion, map),
       );
+      return Restored.parse({
+        ...(map(row) as object),
+        ...(movedToInbox ? { movedToInbox: true } : {}),
+        ...(movedToRoot ? { movedToRoot: true } : {}),
+      });
+    });
+  }
+
+  // Moves between homes and reorder (b.5) for the item kinds.
+  const itemRoutes = [
+    ['document', 'documents', toDocument],
+    ['task', 'tasks', toTask],
+    ['event', 'events', toEvent],
+  ] as const;
+  for (const [kind, path, toApi] of itemRoutes) {
+    const map = toApi as (row: RowOf[ItemKind]) => unknown;
+    app.post(`/api/${path}/:id/move`, async (request) => {
+      const me = currentUser(request);
+      const { id } = parse(EntityParams, request.params);
+      const body = parse(MoveItemBody, request.body);
+      checkPosition(body.position);
+      return map(await tx(me.id, (trx) => moveItem(trx, kind, id, body)));
     });
   }
 
@@ -244,7 +351,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       const { rows } = await sql<RowOf['document']>`
         ${liveFoldersCte(id)}
         select t.* from documents t
-         where t.space_id = ${id} and t.deleted_at is null and ${inLiveHome}
+         where t.space_id = ${id} and ${activeInList('document')}
            ${cond(after !== undefined, () => sql`(t.position, t.id) > (${after![0]}::text collate "C", ${after![1]}::uuid)`)}
          order by t.position, t.id
          limit ${q.limit + 1}`.execute(trx);
@@ -257,12 +364,18 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateDocumentBody, request.body);
     checkPosition(body.position);
+    checkLinkTo(body);
     const row = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, body.spaceId);
-      const position = await positionFor(trx, 'document', body.spaceId, INBOX, body.position);
+      const place = await placeNew(trx, 'document', body);
       return trx
         .insertInto('documents')
-        .values({ space_id: body.spaceId, home: 'inbox', title: body.title, position })
+        .values({
+          space_id: body.spaceId,
+          home: place.home,
+          folder_id: place.folderId,
+          title: body.title,
+          position: place.position,
+        })
         .returningAll()
         .executeTakeFirstOrThrow();
     });
@@ -297,7 +410,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       const { rows } = await sql<RowOf['task']>`
         ${liveFoldersCte(id)}
         select t.* from tasks t
-         where t.space_id = ${id} and t.deleted_at is null and ${inLiveHome}
+         where t.space_id = ${id} and ${activeInList('task')}
            ${cond(q.done === 'true', () => sql`t.status = 'done'`)}
            ${cond(q.done === 'false', () => sql`t.status <> 'done'`)}
            ${cond(q.dueBefore !== undefined, () => sql`t.due_at < ${q.dueBefore}::timestamptz`)}
@@ -314,15 +427,16 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateTaskBody, request.body);
     checkPosition(body.position);
+    checkLinkTo(body);
     const row = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, body.spaceId);
-      const position = await positionFor(trx, 'task', body.spaceId, INBOX, body.position);
+      const { position, ...home } = await placeNew(trx, 'task', body);
       const status = body.status ?? 'todo';
       return trx
         .insertInto('tasks')
         .values({
           space_id: body.spaceId,
-          home: 'inbox',
+          home: home.home,
+          folder_id: home.folderId,
           title: body.title,
           description: jsonb(body.description ?? []),
           status,
@@ -374,7 +488,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       const { rows } = await sql<RowOf['event'] & { _start: string }>`
         ${liveFoldersCte(id)}
         select t.*, to_json(t.start_at) #>> '{}' as "_start" from events t
-         where t.space_id = ${id} and t.deleted_at is null and ${inLiveHome}
+         where t.space_id = ${id} and ${activeInList('event')}
            and t.start_at < ${q.to}::timestamptz
            and (t.end_at > ${q.from}::timestamptz or t.start_at >= ${q.from}::timestamptz)
            ${cond(after !== undefined, () => sql`(t.start_at, t.id) > (${after![0]}::timestamptz, ${after![1]}::uuid)`)}
@@ -389,14 +503,15 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateEventBody, request.body);
     checkPosition(body.position);
+    checkLinkTo(body);
     const row = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, body.spaceId);
-      const position = await positionFor(trx, 'event', body.spaceId, INBOX, body.position);
+      const { position, ...home } = await placeNew(trx, 'event', body);
       return trx
         .insertInto('events')
         .values({
           space_id: body.spaceId,
-          home: 'inbox',
+          home: home.home,
+          folder_id: home.folderId,
           title: body.title,
           description: jsonb(body.description ?? []),
           start_at: body.startsAt,

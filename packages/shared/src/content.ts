@@ -29,7 +29,7 @@ export const TimeZone = z
   });
 
 /** Fields every content object has. */
-const EntityBase = {
+export const EntityBase = {
   id: z.uuid(),
   spaceId: z.uuid(),
   version: z.number().int().min(1),
@@ -159,12 +159,32 @@ export type EventsQuery = z.infer<typeof EventsQuery>;
 const DocumentTitle = z.string().trim().max(200);
 const ItemTitle = z.string().trim().min(1).max(200);
 
-/** New items go to the Inbox of the space. */
-export const CreateDocumentBody = z.strictObject({
-  spaceId: z.uuid(),
-  title: DocumentTitle,
-  position: Position.optional(),
-});
+/** A link target given when creating an item (b.6); links are step 3, so the API answers 501. */
+export const LinkTarget = z.strictObject({ type: z.enum(['project', 'area']), id: z.uuid() });
+export type LinkTarget = z.infer<typeof LinkTarget>;
+
+/**
+ * Where a new item goes (b.6): no `home`, `folderId` or `linkTo`: the Inbox; `folderId`: that folder of
+ * Resources (`home` absent or `resources`); `home: "resources"` without a folder: the Resources root.
+ * `home: "inbox"` with a folder is 400. A non-empty `linkTo` is answered 501 `not_implemented` until
+ * links exist (step 3).
+ */
+const Placement = {
+  home: ItemHome.optional(),
+  folderId: z.uuid().nullable().optional(),
+  linkTo: z.array(LinkTarget).max(100).optional(),
+};
+const placementOk = (b: { home?: ItemHome; folderId?: string | null }) =>
+  !(b.home === 'inbox' && typeof b.folderId === 'string');
+
+export const CreateDocumentBody = z
+  .strictObject({
+    spaceId: z.uuid(),
+    title: DocumentTitle,
+    position: Position.optional(),
+    ...Placement,
+  })
+  .refine(placementOk);
 export type CreateDocumentBody = z.infer<typeof CreateDocumentBody>;
 
 export const UpdateDocumentBody = z.strictObject({
@@ -174,15 +194,18 @@ export const UpdateDocumentBody = z.strictObject({
 });
 export type UpdateDocumentBody = z.infer<typeof UpdateDocumentBody>;
 
-export const CreateTaskBody = z.strictObject({
-  spaceId: z.uuid(),
-  title: ItemTitle,
-  description: Blocks.optional(),
-  status: TaskStatus.optional(),
-  dueAt: Timestamp.nullable().optional(),
-  priority: z.number().int().min(0).max(3).optional(),
-  position: Position.optional(),
-});
+export const CreateTaskBody = z
+  .strictObject({
+    spaceId: z.uuid(),
+    title: ItemTitle,
+    description: Blocks.optional(),
+    status: TaskStatus.optional(),
+    dueAt: Timestamp.nullable().optional(),
+    priority: z.number().int().min(0).max(3).optional(),
+    position: Position.optional(),
+    ...Placement,
+  })
+  .refine(placementOk);
 export type CreateTaskBody = z.infer<typeof CreateTaskBody>;
 
 export const UpdateTaskBody = z.strictObject({
@@ -207,8 +230,10 @@ export const CreateEventBody = z
     location: z.string().max(500).nullable().optional(),
     timezone: TimeZone.optional(),
     position: Position.optional(),
+    ...Placement,
   })
-  .refine((b) => Date.parse(b.endsAt) >= Date.parse(b.startsAt));
+  .refine((b) => Date.parse(b.endsAt) >= Date.parse(b.startsAt))
+  .refine(placementOk);
 export type CreateEventBody = z.infer<typeof CreateEventBody>;
 
 /** `endsAt >= startsAt` is checked by the API against the merged result. */
@@ -224,6 +249,22 @@ export const UpdateEventBody = z.strictObject({
   position: Position.optional(),
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
+
+/**
+ * `POST /api/documents|tasks|events/:id/move` (b.5): `folderId` (a folder of Resources; `home` absent or
+ * `resources`), `home: "resources"` (the Resources root), `home: "inbox"`; neither: the current home
+ * (reorder). `position` absent: appended after the last sibling. No `baseVersion` (last write wins).
+ */
+export const MoveItemBody = z
+  .strictObject({
+    home: ItemHome.optional(),
+    folderId: z.uuid().nullable().optional(),
+    position: Position.optional(),
+  })
+  .refine(placementOk)
+  // `folderId: null` alone names no place (use `home`)
+  .refine((b) => !(b.folderId === null && b.home === undefined));
+export type MoveItemBody = z.infer<typeof MoveItemBody>;
 
 // ---------------------------------------------------------------- history (H1–H4)
 
@@ -276,6 +317,20 @@ export const EventRevision = revisionDetail(CalendarEvent);
 /** Any revision detail; the most specific snapshot shapes are tried first. */
 export const RevisionDetail = z.union([TaskRevision, EventRevision, DocumentRevision]);
 export type RevisionDetail = z.infer<typeof RevisionDetail>;
+
+/**
+ * `POST …/revisions/:version/restore` answer: the object, plus `movedToInbox: true` (an item whose
+ * snapshot folder no longer exists, restored into the Inbox) or `movedToRoot: true` (a folder whose
+ * snapshot parent no longer exists, restored to the Resources root); absent otherwise.
+ */
+export const restoredObject = <T extends z.ZodObject>(object: T) =>
+  object.extend({
+    movedToInbox: z.literal(true).optional(),
+    movedToRoot: z.literal(true).optional(),
+  });
+export const RestoredDocument = restoredObject(DocumentMeta);
+export const RestoredTask = restoredObject(Task);
+export const RestoredEvent = restoredObject(CalendarEvent);
 
 /** `POST /api/<kind>/:id/revisions/:version/restore` body: the version the client saw. */
 export const RestoreRevisionBody = z.strictObject({ baseVersion: BaseVersion });

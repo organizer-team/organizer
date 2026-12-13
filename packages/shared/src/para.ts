@@ -1,0 +1,191 @@
+import { z } from 'zod';
+import {
+  BaseVersion,
+  CalendarEvent,
+  DocumentMeta,
+  EntityBase,
+  ListQuery,
+  page,
+  Position,
+  restoredObject,
+  revisionDetail,
+  Task,
+} from './content.js';
+
+// PARA API (ADR-019, para-model.md i.1): projects, areas, folders, the Inbox and Resources lists, moves.
+
+const Timestamp = z.iso.datetime({ offset: true });
+
+/** A calendar date `YYYY-MM-DD` (a real date: `2027-02-30` is rejected). */
+export const IsoDate = z.iso.date();
+
+const Title = z.string().trim().min(1).max(200);
+/** Plain text, at most 10 000 characters. */
+const Description = z.string().max(10000);
+
+export const ProjectStatus = z.enum(['active', 'completed']);
+export type ProjectStatus = z.infer<typeof ProjectStatus>;
+
+/** A project: holds only links (step 3). `position` orders the Active list. */
+export const Project = z.object({
+  ...EntityBase,
+  title: z.string(),
+  description: z.string(),
+  deadline: IsoDate.nullable(),
+  status: ProjectStatus,
+  completedAt: Timestamp.nullable(),
+  position: z.string(),
+});
+export type Project = z.infer<typeof Project>;
+
+/** A PARA area: flat, holds only links. `position` orders the Areas list. */
+export const Area = z.object({
+  ...EntityBase,
+  title: z.string(),
+  description: z.string(),
+  position: z.string(),
+});
+export type Area = z.infer<typeof Area>;
+
+/** A folder of Resources (`parentId` null: the Resources root); at most 20 levels. */
+export const Folder = z.object({
+  ...EntityBase,
+  parentId: z.uuid().nullable(),
+  title: z.string(),
+  position: z.string(),
+});
+export type Folder = z.infer<typeof Folder>;
+
+export const ItemType = z.enum(['document', 'task', 'event']);
+export type ItemType = z.infer<typeof ItemType>;
+
+/** An item with its `type` (Inbox list, Resources entries). */
+export const TypedItem = z.discriminatedUnion('type', [
+  DocumentMeta.extend({ type: z.literal('document') }),
+  Task.extend({ type: z.literal('task') }),
+  CalendarEvent.extend({ type: z.literal('event') }),
+]);
+export type TypedItem = z.infer<typeof TypedItem>;
+
+/** `GET /api/spaces/:id/inbox`: documents, tasks and events mixed, newest arrival first. */
+export const InboxPage = page(TypedItem);
+export type InboxPage = z.infer<typeof InboxPage>;
+
+/**
+ * One entry of `GET /api/spaces/:id/resources`: a subfolder (`entry: "folder"`, the Folder fields) or an
+ * item of the folder or the root (`entry: "item"`, the item with its `type`), in one order by
+ * `position, id`. Link entries (`entry: "link"`) come with step 3.
+ */
+export const ResourceEntry = z.union([
+  Folder.extend({ entry: z.literal('folder') }),
+  DocumentMeta.extend({ entry: z.literal('item'), type: z.literal('document') }),
+  Task.extend({ entry: z.literal('item'), type: z.literal('task') }),
+  CalendarEvent.extend({ entry: z.literal('item'), type: z.literal('event') }),
+]);
+export type ResourceEntry = z.infer<typeof ResourceEntry>;
+export const ResourcesPage = page(ResourceEntry);
+export type ResourcesPage = z.infer<typeof ResourcesPage>;
+
+/** One node of the flat folder tree (`GET /api/spaces/:id/folders`). */
+export const FolderNode = z.object({
+  id: z.uuid(),
+  parentId: z.uuid().nullable(),
+  title: z.string(),
+  position: z.string(),
+});
+export type FolderNode = z.infer<typeof FolderNode>;
+export const FoldersResponse = z.object({ folders: z.array(FolderNode) });
+export type FoldersResponse = z.infer<typeof FoldersResponse>;
+
+export const ProjectsPage = page(Project);
+export type ProjectsPage = z.infer<typeof ProjectsPage>;
+export const AreasPage = page(Area);
+export type AreasPage = z.infer<typeof AreasPage>;
+
+/** `GET /api/spaces/:id/counts`. */
+export const CountsResponse = z.object({ inbox: z.number().int().min(0) });
+export type CountsResponse = z.infer<typeof CountsResponse>;
+
+// ---------------------------------------------------------------- queries
+
+export const ResourcesQuery = ListQuery.extend({ folderId: z.uuid().optional() });
+export type ResourcesQuery = z.infer<typeof ResourcesQuery>;
+
+export const ProjectsQuery = ListQuery.extend({ status: ProjectStatus.default('active') });
+export type ProjectsQuery = z.infer<typeof ProjectsQuery>;
+
+// ---------------------------------------------------------------- bodies
+
+export const CreateProjectBody = z.strictObject({
+  spaceId: z.uuid(),
+  title: Title,
+  description: Description.optional(),
+  deadline: IsoDate.nullable().optional(),
+  /** Areas of the same space to link the project to (in this order). */
+  areaIds: z
+    .array(z.uuid())
+    .max(100)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional(),
+});
+export type CreateProjectBody = z.infer<typeof CreateProjectBody>;
+
+export const UpdateProjectBody = z.strictObject({
+  baseVersion: BaseVersion,
+  title: Title.optional(),
+  description: Description.optional(),
+  deadline: IsoDate.nullable().optional(),
+});
+export type UpdateProjectBody = z.infer<typeof UpdateProjectBody>;
+
+export const CreateAreaBody = z.strictObject({
+  spaceId: z.uuid(),
+  title: Title,
+  description: Description.optional(),
+});
+export type CreateAreaBody = z.infer<typeof CreateAreaBody>;
+
+export const UpdateAreaBody = z.strictObject({
+  baseVersion: BaseVersion,
+  title: Title.optional(),
+  description: Description.optional(),
+});
+export type UpdateAreaBody = z.infer<typeof UpdateAreaBody>;
+
+export const CreateFolderBody = z.strictObject({
+  spaceId: z.uuid(),
+  parentId: z.uuid().nullable().optional(),
+  title: Title,
+  position: Position.optional(),
+});
+export type CreateFolderBody = z.infer<typeof CreateFolderBody>;
+
+export const UpdateFolderBody = z.strictObject({
+  baseVersion: BaseVersion,
+  title: Title.optional(),
+});
+export type UpdateFolderBody = z.infer<typeof UpdateFolderBody>;
+
+/** `POST /api/folders/:id/move`: `parentId` null = the Resources root, absent = the current parent. */
+export const MoveFolderBody = z.strictObject({
+  parentId: z.uuid().nullable().optional(),
+  position: Position.optional(),
+});
+export type MoveFolderBody = z.infer<typeof MoveFolderBody>;
+
+/** `POST /api/projects/:id/move` and `/api/areas/:id/move`: reorder in their list. */
+export const ReorderBody = z.strictObject({ position: Position });
+export type ReorderBody = z.infer<typeof ReorderBody>;
+
+/** `POST /api/projects/:id/complete` and `…/reopen`. */
+export const ProjectStatusBody = z.strictObject({ baseVersion: BaseVersion });
+export type ProjectStatusBody = z.infer<typeof ProjectStatusBody>;
+
+// ---------------------------------------------------------------- history
+
+export const ProjectRevision = revisionDetail(Project);
+export const AreaRevision = revisionDetail(Area);
+export const FolderRevision = revisionDetail(Folder);
+export const RestoredProject = restoredObject(Project);
+export const RestoredArea = restoredObject(Area);
+export const RestoredFolder = restoredObject(Folder);
