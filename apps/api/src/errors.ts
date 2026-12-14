@@ -23,6 +23,8 @@ export const forbidden = () => new ApiError(403, 'forbidden');
 export const crossSpace = () => new ApiError(422, 'cross_space');
 /** Restore or move under an area (or space) that is itself in the trash. */
 export const parentTrashed = () => new ApiError(409, 'parent_trashed');
+/** The object (or a folder above it, or a link end) is archived: read only (ADR-021). */
+export const archived = () => new ApiError(409, 'archived');
 /** The pair is already linked (t5_link_check or the links' unique index / constraint). */
 export const alreadyLinked = () => new ApiError(409, 'already_linked');
 const LINK_UNIQUE = new Set([
@@ -66,7 +68,14 @@ export function mapDbError(err: unknown): ApiError | null {
     // A link end that is not visible or not active (t5_link_check).
     case 'P0002':
       return constraint === 'not_found' ? notFound() : null;
+    // An archived object is read only (t1_archived, t5_link_check, restore_revision, archive_container).
+    case '55000':
+      return constraint === 'archived' ? archived() : null;
     case '22023':
+      // archive_container: baseVersion above the current version
+      if (constraint === 'base_version_ahead') return new ApiError(422, 'invalid_request');
+      // archive_container: changed since baseVersion (the API answers the PATCH-shaped 409 first)
+      if (constraint === 'base_version_stale') return new ApiError(409, 'conflict');
       if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');
       if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
       return null;

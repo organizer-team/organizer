@@ -41,6 +41,11 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
 - Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
+- Archive (ADR-021): projects, areas, folders and items can be archived (no expiry). Archived objects are read
+  only for everyone, owners included, enforced in the database (trigger `t1_archived`, 409 `archived`):
+  only unarchive and trash are allowed; a folder's subfolders and items are archived with it (not marked).
+  They stay readable by id (`archivedAt`, `archivedBy`) and are hidden from every working view; archiving
+  and unarchiving are revisions. Completing a project and archiving it are separate.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events, projects, areas and folders are edited with a `baseVersion` and a field-level conflict check, not co-edited.
 - Schema changes are additive migrations; an applied migration is never edited. Exception: until there is production data, the initial schema (`db/schema.sql`) may be edited in place; after that, only new additive migrations.
 
@@ -94,9 +99,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 "resources"` → the Resources root, `home: "inbox"` with a folder or a non-empty `linkTo` 400; `linkTo: [{ type: project|area, id }]` without a
   place → the Resources root, the links appended in the same transaction (any invalid target, 404 / 422
   `cross_space` / 409, fails the whole create); `areaId` is gone: 400) → 201;
-  `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` → 200 object (PATCH never takes
+  `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` (items: optional `{ toInbox: true }`,
+  into the Inbox whatever the folder chain; other kinds 400) → 200 object (PATCH never takes
   `position`, `home` or `folderId`: 400; use `…/move`). Every object has
-  `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy`; items also have `home` (`inbox` |
+  `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy, archivedAt, archivedBy`; items also have `home` (`inbox` |
   `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
   be empty). Tasks expose `status` and derived `done`; PATCH `status` sets `completedAt`. Events:
   `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400).
@@ -133,11 +139,15 @@ toPosition? }` (area only from a project, else 400; `toPosition` = the area's si
   logged); `DELETE /api/links/:id` → 204; `POST /api/link-log/:logId/undo` → `{ link | null }` (editor;
   `linked`: removes the link it added (by `link_id`), gone (even if the pair was linked again) → 409
   `already_unlinked`; `unlinked`: re-adds it at the end, end
-  inactive 404, already linked 409 `already_linked`). Lists (active ends only, `activeInList`):
-  `GET /api/projects/:id/links` → `{ areas, items }`, `GET /api/areas/:id/links` → `{ projects, items }`
-  (in that owner's order), `GET /api/documents|tasks|events/:id/links` → `{ home: { type, folderPath },
-projects, areas }`; entries `{ linkId, position, otherPosition?, type, id, title, status? }`. Rules in the
-  database (`t5_link_check`): both ends active (404), same space (422 `cross_space`), a folder links only
+  inactive 404, archived 409 `archived`, already linked 409 `already_linked`). Lists (active ends only,
+  `activeInList`): `GET /api/projects/:id/links` → `{ areas, items, hiddenArchivedCount }`,
+  `GET /api/areas/:id/links` → `{ projects, items, hiddenArchivedCount }` (in that owner's order),
+  `GET /api/documents|tasks|events/:id/links` → `{ home: { type, folderPath }, projects, areas,
+hiddenArchivedCount }` (`hiddenArchivedCount`: links hidden because the other end is archived, itself or
+  under an archived folder, and not trashed; always 0 for items, whose chips list archived projects and
+  areas too, with `archived: true`); entries `{ linkId, position, otherPosition?, type, id, title, status? }`. Rules in the
+  database (`t5_link_check`, locks both ends `for key share`): both ends not trashed (404), neither archived
+  (409 `archived`; also a batch entry's `{ error: "archived" }`; removing is allowed), same space (422 `cross_space`), a folder links only
   items in Resources not directly in it (422 `invalid_request`), no duplicate (409 `already_linked`);
   existing links are never rechecked and stay (hidden) when an end is trashed or leaves Resources.
 - History (H1–H4): `GET /api/<kind>/:id/revisions` (any member; paginated like lists, newest first) →
@@ -158,16 +168,36 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   `parent_trashed`; a visible folder of another space 422 `cross_space`. Restoring an active version of a
   completed project appends it to the Active list.
   Revisions are kept forever (removed only with their object by `purge_trash` or account deletion).
+- Archive routes (`apps/api/src/routes/archive.ts`, helpers `content/archive.ts`, shapes in
+  `@organizer/shared` `archive.ts`; para-model c, i.3; editors and owners, a viewer 403, not visible 404):
+  `POST /api/documents|tasks|events|folders/:id/archive` `{ baseVersion }` → object (stale: PATCH-shaped 409
+  `conflict`; too high 422; already archived, itself or under an archived folder: 409 `archived`);
+  `GET /api/projects|areas/:id/archive-preview` → `{ unique, shared }` (active linked items no other
+  active project or area links / that one does; folder links do not count);
+  `POST /api/projects|areas/:id/archive` `{ baseVersion, linkedItems?: keep|archive|inbox }` (default
+  keep: nothing moves) → `{ object, affected, shared }` (`archive_container`, one transaction; `affected`
+  = items archived or moved to the Inbox); `POST /api/<kind>/:id/unarchive` (all six) → object (not
+  archived itself: 404); an item whose folder chain is archived, trashed or gone returns to the Inbox
+  with `movedToInbox: true`, a folder returns with its contents (a folder above it still archived: to
+  the Resources root, appended, with `movedToRoot: true`), projects and areas with their links;
+  `GET /api/spaces/:id/archive?section=inbox|projects|areas|resources&q=` (any member; no `section`: all)
+  → paginated `{ type, id, title, archivedAt, archivedBy }`, newest first (archivedAt desc, id): rows
+  whose own `archived_at` is set and that are not trashed (themselves or under a trashed folder). Visible
+  (GET by id) includes archived rows; lists, Inbox, counts, Resources (an archived folder: 404), the
+  folder tree, projects and areas exclude them (`activeInList`). Creating or moving into an archived
+  folder: 409 `archived`.
 - Lists: `?limit` (1–100, default 100) and `?cursor` (opaque base64url JSON of the last sort key) →
   `{ items, nextCursor | null }`; a bad cursor is 400 `invalid_request`.
 - Trash (E1): DELETE sets `deleted_at` (`deleted_by` is set by the database), restore clears it. Trashed
   objects are 404 and missing from lists; everything under a trashed folder or space is hidden with it
   (`folder_state`, `item_is_active`, not marked) and returns on restore. Restoring an item whose folder
-  chain or space is trashed: 409 `parent_trashed`. Restoring an object not in the trash: 404. Editors trash and
+  chain or space is trashed: 409 `parent_trashed` (`{ toInbox: true }` restores it into the Inbox instead;
+  an archived item stays archived); an archived folder chain is no obstacle (restored, hidden in it).
+  Restoring an object not in the trash: 404. Editors trash and
   restore content; only an owner trashes or restores a space; trashed spaces are hidden from `GET /api/spaces`
   and their invites cannot be accepted (`invite_invalid`). A trashed space answers 404 on every space route
   except restore (so members cannot leave it while it is in the trash); `GET /api/spaces/trash` →
-  `{ spaces: [{ id, name, deletedAt, deletedBy }] }` lists the trashed spaces I own, newest first. `purge_trash(interval)` empties old trash (cron).
+  `{ spaces: [{ id, name, deletedAt, deletedBy }] }` lists the trashed spaces I own, newest first. `purge_trash(interval)` empties old trash (cron); it never deletes archived rows that are not trashed, and in a purged folder moves separately (more recently) trashed items to the Inbox and detaches such subfolders to the root.
 - PATCH (E2) carries `baseVersion`; row locked (`for no key update`, so concurrent foreign-key checks are not blocked). Fields changed since then that the request
   does not touch merge; an overlap is 409 `{ error: "conflict", current, conflictingFields }` (API field
   names) and changes nothing; `baseVersion` above the current version is 422 `invalid_request`.
@@ -188,7 +218,8 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   in the URL).
   Each message is one `data: <json>` line (no `event:` field; `StreamMessage` in `@organizer/shared`
   `live.ts`): first `{type:"ready"}`; changes `{ type: "<kind>.<op>", id, spaceId, version }` (kind project,
-  area, folder, document, task, event, link, space, member, invite; op created, updated, deleted, restored;
+  area, folder, document, task, event, link, space, member, invite; op created, updated, deleted, restored,
+  and for the six content kinds archived, unarchived (`archived_at` set / cleared);
   `link.*` only created, updated (a position), deleted, `id` = the link id; no entity data,
   `version` null for link/member/invite) for the live spaces the user is a member of (`invite.*` only to
   owners); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
@@ -208,7 +239,8 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
   `already_linked` / `already_unlinked` /
   `conflict` (PATCH: plus `current`, `conflictingFields`; also SQLSTATE 40001/40P01, a serialization
-  failure or deadlock, as a retry backstop) / `parent_trashed`, 410 `invite_invalid` /
+  failure or deadlock, as a retry backstop) / `parent_trashed` / `archived` (SQLSTATE 55000, an archived
+  object or link end is read only), 410 `invite_invalid` /
   `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
   an item outside Resources or in that folder), 429 `too_many_streams`.
@@ -246,7 +278,10 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   downgraded, document, a folder above it or the space trashed, or the document or a folder above it moved
   under a trashed folder) closes the connection (LISTEN `organizer_changes`; `document.updated` rechecks
   that document's connections; `folder.deleted`, `folder.updated` and `space.deleted` recheck every
-  connection).
+  connection). An archived document (itself or a folder above it) is read only for everyone:
+  `collab_check_access` gives at most viewer, `collab_store_document` refuses it; on `document.archived` /
+  `document.unarchived` (that document) and `folder.archived` / `folder.unarchived` (every connection) open
+  connections become read-only (not closed) or writable again.
 - Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; keeps `search` current),
   `has_unversioned_changes`, `content_updated_at` only and
   notifies `document.content` (forwarded by `GET /api/stream`); revisions come only from checkpoints (last

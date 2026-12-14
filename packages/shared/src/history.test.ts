@@ -28,6 +28,8 @@ const base = {
   updatedAt: ts,
   createdBy: id,
   updatedBy: null,
+  archivedAt: null,
+  archivedBy: null,
 };
 const task = {
   ...base,

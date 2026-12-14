@@ -145,12 +145,15 @@ create table projects (
   updated_at   timestamptz not null default now(),
   deleted_at   timestamptz,
   deleted_by   uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  archived_at  timestamptz,                     -- archive (ADR-021), no expiry
+  archived_by  uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
   check ((status = 'completed') = (completed_at is not null))
 );
-create index projects_list_idx on projects (space_id, status, position) where deleted_at is null;
+create index projects_list_idx on projects (space_id, status, position)
+  where deleted_at is null and archived_at is null;
 create index projects_deadline_idx on projects (space_id, deadline)
-  where deadline is not null and deleted_at is null;
+  where deadline is not null and deleted_at is null and archived_at is null;
 
 -- A PARA area: flat (no parent), holds only links.
 create table areas (
@@ -166,9 +169,11 @@ create table areas (
   updated_at  timestamptz not null default now(),
   deleted_at  timestamptz,
   deleted_by  uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  archived_at timestamptz,                     -- archive (ADR-021), no expiry
+  archived_by uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id)
 );
-create index areas_list_idx on areas (space_id, position) where deleted_at is null;
+create index areas_list_idx on areas (space_id, position) where deleted_at is null and archived_at is null;
 
 -- A folder of Resources; nested by parent_id (null: the Resources root), at most 20 levels, no
 -- cycles (triggers t4_cycles, t4_depth).
@@ -185,6 +190,8 @@ create table folders (
   updated_at  timestamptz not null default now(),
   deleted_at  timestamptz,
   deleted_by  uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  archived_at timestamptz,                     -- archive (ADR-021), no expiry
+  archived_by uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
   foreign key (space_id, parent_id) references folders (space_id, id) on delete cascade
 );
@@ -221,15 +228,18 @@ create table documents (
   updated_at              timestamptz not null default now(),
   deleted_at              timestamptz,
   deleted_by              uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  archived_at             timestamptz,                     -- archive (ADR-021), no expiry
+  archived_by             uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
   constraint documents_home_check check (home = 'resources' or folder_id is null),
   foreign key (space_id, folder_id) references folders (space_id, id)
 );
 comment on column documents.ydoc is
   'Yjs update (Y.encodeStateAsUpdate) of the document; the BlockNote XML fragment is named "blocknote".';
-create index documents_home_idx   on documents (space_id, home, folder_id, position) where deleted_at is null;
+create index documents_home_idx   on documents (space_id, home, folder_id, position)
+  where deleted_at is null and archived_at is null;
 create index documents_inbox_idx  on documents (space_id, home_changed_at desc, id)
-  where home = 'inbox' and deleted_at is null;
+  where home = 'inbox' and deleted_at is null and archived_at is null;
 create index documents_search_idx on documents using gin (search);
 create index documents_labels_idx on documents using gin (labels);
 
@@ -255,6 +265,8 @@ create table tasks (
   updated_at      timestamptz not null default now(),
   deleted_at      timestamptz,
   deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  archived_at     timestamptz,                     -- archive (ADR-021), no expiry
+  archived_by     uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
   check ((status = 'done') = (completed_at is not null)),
   constraint tasks_home_check check (home = 'resources' or folder_id is null),
@@ -263,9 +275,10 @@ create table tasks (
   foreign key (space_id, assignee_id) references space_members (space_id, user_id)
     on delete set null (assignee_id)
 );
-create index tasks_home_idx     on tasks (space_id, home, folder_id, position) where deleted_at is null;
+create index tasks_home_idx     on tasks (space_id, home, folder_id, position)
+  where deleted_at is null and archived_at is null;
 create index tasks_inbox_idx    on tasks (space_id, home_changed_at desc, id)
-  where home = 'inbox' and deleted_at is null;
+  where home = 'inbox' and deleted_at is null and archived_at is null;
 create index tasks_assignee_idx on tasks (assignee_id, status, due_at) where deleted_at is null;
 create index tasks_labels_idx   on tasks using gin (labels);
 
@@ -294,14 +307,17 @@ create table events (
   updated_at      timestamptz not null default now(),
   deleted_at      timestamptz,
   deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  archived_at     timestamptz,                     -- archive (ADR-021), no expiry
+  archived_by     uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
   check (end_at >= start_at),
   constraint events_home_check check (home = 'resources' or folder_id is null),
   foreign key (space_id, folder_id) references folders (space_id, id)
 );
-create index events_home_idx   on events (space_id, home, folder_id, position) where deleted_at is null;
+create index events_home_idx   on events (space_id, home, folder_id, position)
+  where deleted_at is null and archived_at is null;
 create index events_inbox_idx  on events (space_id, home_changed_at desc, id)
-  where home = 'inbox' and deleted_at is null;
+  where home = 'inbox' and deleted_at is null and archived_at is null;
 create index events_range_idx  on events (space_id, start_at) where deleted_at is null;
 create index events_labels_idx on events using gin (labels);
 
@@ -441,10 +457,10 @@ language sql immutable as $$
   with
     o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
-                               'deleted_by','created_by','space_id','home_changed_at'] as j),
+                               'deleted_by','archived_by','created_by','space_id','home_changed_at'] as j),
     n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
-                               'deleted_by','created_by','space_id','home_changed_at'] as j)
+                               'deleted_by','archived_by','created_by','space_id','home_changed_at'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -511,6 +527,119 @@ begin
   else
     -- NULL passes so the FK action on delete set null (account deletion) can clear it
     new.deleted_by := case when new.deleted_by is null then null else old.deleted_by end;
+  end if;
+  return new;
+end $$;
+
+-- Archive (ADR-021, para-model c.1): archived_by is the user who archived the row (app.user_id), set
+-- when archived_at becomes non-null and cleared when it becomes null again; a client cannot set it.
+create function archive_set_archived_by() returns trigger
+language plpgsql as $$
+begin
+  if new.archived_at is null then
+    new.archived_by := null;
+  elsif tg_op = 'INSERT' or old.archived_at is null then
+    new.archived_by := app_user_id();
+  else
+    -- NULL passes so the FK action on delete set null (account deletion) can clear it
+    new.archived_by := case when new.archived_by is null then null else old.archived_by end;
+  end if;
+  return new;
+end $$;
+
+-- The system-move marker (para-model c.2) is honoured only for the owner of the tables, i.e. inside
+-- the security definer maintenance functions (purge_trash): any role can set app.system_move, but
+-- organizer_app (or any other caller) setting it has no effect (the is_checkpoint pattern).
+create function is_system_move() returns boolean
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  select coalesce(current_setting('app.system_move', true), '') = 'on'
+     and current_user = (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
+                          where oid = 'public.documents'::regclass)
+$$;
+
+-- True if the folder or a folder above it is archived (trashed or not). Not security definer: RLS
+-- applies (the caller's own space).
+create function folder_chain_archived(p_folder uuid) returns boolean
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  with recursive up as (
+    select f.id, f.parent_id, f.archived_at, 1 as depth from public.folders f where f.id = p_folder
+    union all
+    select f.id, f.parent_id, f.archived_at, up.depth + 1
+      from public.folders f join up on f.id = up.parent_id
+     where up.depth < 1000
+  )
+  select exists (select 1 from up where archived_at is not null)
+$$;
+
+-- t1_archived (para-model c.2): an effectively archived row (own archived_at, or for items and
+-- folders an archived folder above it) is read only: an update that changes any metadata field other
+-- than archived_at and deleted_at raises 55000 constraint archived (API 409 archived). Exemptions:
+-- - home, folder_id, position and parent_id may change in the update that clears archived_at
+--   (unarchive to the Inbox, c.4) or clears deleted_at (restore { toInbox: true }, d.2), and while
+--   app.system_move is honoured (is_system_move: only the table owner, i.e. purge_trash);
+-- - a task's assignee_id set to NULL by the table owner: the FK action when the assignee leaves the
+--   space (on delete set null).
+-- Not security definer on purpose: current_user is the real caller, so no client can forge the
+-- system move.
+create function archive_guard() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_old jsonb := to_jsonb(old);
+  v_new jsonb := to_jsonb(new);
+  v_folder uuid;
+  v_changed text[];
+begin
+  if old.archived_at is null then
+    v_folder := coalesce(v_old ->> 'folder_id', v_old ->> 'parent_id')::uuid;
+    if v_folder is null or not public.folder_chain_archived(v_folder) then
+      return new;
+    end if;
+  end if;
+  select coalesce(array_agg(f), '{}') into v_changed
+    from unnest(public.meta_changed_fields(v_old, v_new)) f
+   where f not in ('archived_at', 'deleted_at');
+  -- archived_at may be cleared (unarchive), never moved to another time while archived
+  if old.archived_at is not null and new.archived_at is not null
+     and new.archived_at is distinct from old.archived_at then
+    v_changed := array_append(v_changed, 'archived_at');
+  end if;
+  if 'assignee_id' = any (v_changed) and v_new ->> 'assignee_id' is null
+     and current_user = (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
+                          where oid = tg_relid) then
+    v_changed := array_remove(v_changed, 'assignee_id');
+  end if;
+  if (old.archived_at is not null and new.archived_at is null)
+     or (old.deleted_at is not null and new.deleted_at is null)
+     or public.is_system_move() then
+    select coalesce(array_agg(f), '{}') into v_changed
+      from unnest(v_changed) f
+     where f not in ('home', 'folder_id', 'position', 'parent_id');
+  end if;
+  if cardinality(v_changed) > 0 then
+    raise exception 'archived objects are read only (changed: %)', array_to_string(v_changed, ', ')
+      using errcode = '55000', constraint = 'archived';
+  end if;
+  return new;
+end $$;
+
+-- t1_archived_place (para-model c.2): nothing new goes into an archived folder. On insert, and when
+-- folder_id (items) or parent_id (folders) changes, a target folder whose chain is archived (not trashed:
+-- folder_state 'archived') raises 55000 constraint archived (API 409). Only app.system_move (the table
+-- owner, purge_trash) is exempt; unarchive and restore { toInbox } move to the Inbox (no folder).
+-- Invoker: RLS applies to folder_state.
+create function archive_place_check() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_col text := case when tg_table_name = 'folders' then 'parent_id' else 'folder_id' end;
+  v_target uuid := (to_jsonb(new) ->> v_col)::uuid;
+begin
+  if v_target is null
+     or (tg_op = 'UPDATE' and v_target is not distinct from (to_jsonb(old) ->> v_col)::uuid)
+     or public.is_system_move() then
+    return new;
+  end if;
+  if public.folder_state(v_target) = 'archived' then
+    raise exception 'an archived folder is read only' using errcode = '55000', constraint = 'archived';
   end if;
   return new;
 end $$;
@@ -667,6 +796,15 @@ begin
   foreach t in array array['documents', 'tasks', 'events'] loop
     execute format('create trigger t2_home before insert or update on %I for each row execute function item_set_home_changed_at()', t);
   end loop;
+  -- archive (ADR-021): the six content tables, not spaces
+  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    execute format('create trigger t1_archived before update on %I for each row execute function archive_guard()', t);
+    execute format('create trigger t2_archive before insert or update on %I for each row execute function archive_set_archived_by()', t);
+  end loop;
+  foreach t in array array['folders', 'documents', 'tasks', 'events'] loop
+    execute format('create trigger t1_archived_place before insert or update of %I on %I for each row execute function archive_place_check()',
+                   case t when 'folders' then 'parent_id' else 'folder_id' end, t);
+  end loop;
 end $$;
 
 create trigger t2_content before update on documents for each row execute function document_content_guard();
@@ -677,7 +815,8 @@ create trigger t2_content before update on documents for each row execute functi
 -- {"type": "<kind>.<op>", "id", "spaceId", "version"}:
 --   kind: space, project, area, folder, document, task, event; member, invite (below).
 --   op: created (INSERT), deleted (deleted_at null -> set, or a hard DELETE such as purge_trash),
---       restored (deleted_at set -> null), updated (any other metadata change).
+--       restored (deleted_at set -> null), archived (archived_at null -> set), unarchived
+--       (archived_at set -> null; the six content kinds, ADR-021), updated (any other metadata change).
 -- An UPDATE notifies only when a metadata field changed (meta_changed_fields) or a new version was
 -- created (a document checkpoint or content restore: document.updated with the new version), so
 -- document content stores (ydoc, content) stay silent here; collab_store_document sends its own
@@ -710,6 +849,10 @@ begin
       v_op := 'deleted';
     elsif old.deleted_at is not null and new.deleted_at is null then
       v_op := 'restored';
+    elsif (to_jsonb(old) ->> 'archived_at') is null and (v_row ->> 'archived_at') is not null then
+      v_op := 'archived';
+    elsif (to_jsonb(old) ->> 'archived_at') is not null and (v_row ->> 'archived_at') is null then
+      v_op := 'unarchived';
     else
       v_op := 'updated';
     end if;
@@ -1169,6 +1312,10 @@ begin
   if not has_role(v_rev.space_id, 'editor') then
     raise exception 'only owner or editor can restore a version' using errcode = '42501';
   end if;
+  -- an archived object is read only (c.2), also when the snapshot equals the current state
+  if entity_state(p_type, p_entity) = 'archived' then
+    raise exception 'archived objects are read only' using errcode = '55000', constraint = 'archived';
+  end if;
 
   -- an item whose snapshot folder was deleted forever goes to the Inbox
   v_gone := (p_type in ('document', 'task', 'event')
@@ -1260,7 +1407,7 @@ $$;
 
 -- The functions below are the only database access of organizer_collab (apps/collab). Security
 -- definer with a pinned search_path; they validate their input and never act for a user through
--- app.user_id. EXECUTE is revoked from PUBLIC and granted to organizer_collab only (grants below).
+-- app.user_id. Those that write documents clear app.system_move on entry (para-model c.2). EXECUTE is revoked from PUBLIC and granted to organizer_collab only (grants below).
 
 -- users.id of the token's sub, or NULL for an unknown user (collab never creates users: the API does).
 create function collab_resolve_user(p_sub text) returns uuid
@@ -1273,15 +1420,22 @@ begin
 end $$;
 
 -- The user's role in the document's space, or NULL: no such document, not a member, or the document is
--- not active (item_is_active: it, its folder chain or its space is in the trash).
+-- trashed (item_state: it, its folder chain or its space is in the trash). At most viewer while the
+-- document is effectively archived (it or a folder above it; para-model c.2): read only for everyone.
 create function collab_check_access(p_user uuid, p_doc uuid) returns space_role
 language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_state text;
+  v_role space_role;
 begin
   if p_user is null or p_doc is null then return null; end if;
-  return (select m.role
-            from documents d
-            join space_members m on m.space_id = d.space_id and m.user_id = p_user
-           where d.id = p_doc and item_is_active('document', d.id));
+  select m.role, item_state('document', d.id) into v_role, v_state
+    from documents d
+    join space_members m on m.space_id = d.space_id and m.user_id = p_user
+   where d.id = p_doc;
+  if v_state = 'live' then return v_role; end if;
+  if v_state = 'archived' then return 'viewer'; end if;
+  return null;
 end $$;
 
 -- The stored Yjs state (NULL: never stored, an empty document). P0002 for a missing or trashed document.
@@ -1301,7 +1455,8 @@ end $$;
 -- index follow), has_unversioned_changes = true and content_updated_at only (no
 -- revision, no new version: the triggers treat it as a content-only edit), then notifies
 -- {"type":"document.content","id","spaceId","contentUpdatedAt"} on organizer_changes. P0002 for a
--- missing or trashed document. Returns content_updated_at.
+-- missing or trashed document, and for an effectively archived one (read only, c.2). Returns
+-- content_updated_at.
 create function collab_store_document(p_doc uuid, p_ydoc bytea, p_content jsonb, p_plain_text text)
 returns timestamptz
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
@@ -1309,15 +1464,17 @@ declare
   v_space uuid;
   v_at timestamptz;
 begin
-  -- a store is never a checkpoint, whatever the session set
+  -- a store is never a checkpoint nor a system move, whatever the session set
   perform set_config('app.checkpoint', '', true);
+  perform set_config('app.system_move', '', true);
   if p_ydoc is null or p_content is null or jsonb_typeof(p_content) <> 'array' or p_plain_text is null then
     raise exception 'ydoc, a content array and plain_text are required' using errcode = '22023';
   end if;
   update documents
      set ydoc = p_ydoc, content = p_content, plain_text = p_plain_text, has_unversioned_changes = true,
          content_updated_at = clock_timestamp()
-   where id = p_doc and deleted_at is null
+   where id = p_doc and deleted_at is null and archived_at is null
+     and (folder_id is null or not folder_chain_archived(folder_id))
   returning space_id, content_updated_at into v_space, v_at;
   if v_space is null then
     raise exception 'document not found' using errcode = 'P0002';
@@ -1346,6 +1503,7 @@ declare
   v_doc documents;
   v_contributors uuid[];
 begin
+  perform set_config('app.system_move', '', true);
   select * into v_doc from documents where id = p_doc and deleted_at is null for update;
   if v_doc.id is null then
     raise exception 'document not found' using errcode = 'P0002';
@@ -1423,42 +1581,103 @@ end $$;
 -- definer: RLS applies.
 
 -- The state of a folder and its chain up to the Resources root: 'trashed' if any of them is in the
--- trash, else 'live'; NULL for a folder that does not exist or is not visible.
+-- trash, else 'archived' if any of them is archived (trashed wins), else 'live'; NULL for a folder that
+-- does not exist or is not visible.
 create function folder_state(p_folder uuid) returns text
 language sql stable set search_path = pg_catalog, public, pg_temp as $$
   with recursive up as (
-    select f.id, f.parent_id, f.deleted_at, 1 as depth from public.folders f where f.id = p_folder
+    select f.id, f.parent_id, f.deleted_at, f.archived_at, 1 as depth from public.folders f where f.id = p_folder
     union all
-    select f.id, f.parent_id, f.deleted_at, up.depth + 1
+    select f.id, f.parent_id, f.deleted_at, f.archived_at, up.depth + 1
       from public.folders f join up on f.id = up.parent_id
      where up.depth < 1000
   )
   select case when not exists (select 1 from up) then null
               when exists (select 1 from up where deleted_at is not null) then 'trashed'
+              when exists (select 1 from up where archived_at is not null) then 'archived'
               else 'live' end
 $$;
 
--- An item (document, task, event) is active when it is not in the trash, its folder chain is live
--- (or it has no folder) and its space is not in the trash. False for an unknown or invisible item.
-create function item_is_active(p_type entity_type, p_id uuid) returns boolean
+-- The state of an item (document, task, event): 'trashed' if it, its folder chain or its space is in
+-- the trash; else 'archived' if it or a folder above it is archived; else 'live'. NULL for an unknown
+-- or invisible item.
+create function item_state(p_type entity_type, p_id uuid) returns text
 language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_space uuid;
   v_folder uuid;
   v_deleted timestamptz;
+  v_archived timestamptz;
+  v_fstate text;
 begin
   if p_type = 'document' then
-    select space_id, folder_id, deleted_at into v_space, v_folder, v_deleted from public.documents where id = p_id;
+    select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
+      from public.documents where id = p_id;
   elsif p_type = 'task' then
-    select space_id, folder_id, deleted_at into v_space, v_folder, v_deleted from public.tasks where id = p_id;
+    select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
+      from public.tasks where id = p_id;
   elsif p_type = 'event' then
-    select space_id, folder_id, deleted_at into v_space, v_folder, v_deleted from public.events where id = p_id;
+    select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
+      from public.events where id = p_id;
   else
+    raise exception 'item_state: % is not an item type', p_type using errcode = '22023';
+  end if;
+  if v_space is null then return null; end if;
+  if v_deleted is not null
+     or not exists (select 1 from public.spaces s where s.id = v_space and s.deleted_at is null) then
+    return 'trashed';
+  end if;
+  if v_folder is not null then
+    v_fstate := public.folder_state(v_folder);
+    if v_fstate is distinct from 'live' and v_fstate is distinct from 'archived' then
+      return 'trashed';
+    end if;
+  end if;
+  if v_archived is not null or v_fstate = 'archived' then return 'archived'; end if;
+  return 'live';
+end $$;
+
+-- An item is active (shown in working views, para-model b.8) when item_state is 'live': not in the
+-- trash, not archived, its folder chain live (or no folder) and its space not in the trash. False for
+-- an unknown or invisible item.
+create function item_is_active(p_type entity_type, p_id uuid) returns boolean
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if p_type not in ('document', 'task', 'event') then
     raise exception 'item_is_active: % is not an item type', p_type using errcode = '22023';
   end if;
-  return v_space is not null and v_deleted is null
-     and (v_folder is null or public.folder_state(v_folder) = 'live')
-     and exists (select 1 from public.spaces s where s.id = v_space and s.deleted_at is null);
+  return coalesce(public.item_state(p_type, p_id) = 'live', false);
+end $$;
+
+-- The state of any content object (project, area, folder, document, task, event): 'trashed' (it, a
+-- folder above it or its space in the trash), 'archived' (it or a folder above it archived) or 'live';
+-- NULL for an unknown or invisible one. Not security definer: RLS applies.
+create function entity_state(p_type entity_type, p_id uuid) returns text
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid;
+  v_deleted timestamptz;
+  v_archived timestamptz;
+  v_state text;
+begin
+  if p_type in ('document', 'task', 'event') then
+    return public.item_state(p_type, p_id);
+  elsif p_type = 'folder' then
+    select space_id, public.folder_state(id) into v_space, v_state from public.folders where id = p_id;
+  elsif p_type = 'project' then
+    select space_id, deleted_at, archived_at into v_space, v_deleted, v_archived from public.projects where id = p_id;
+  elsif p_type = 'area' then
+    select space_id, deleted_at, archived_at into v_space, v_deleted, v_archived from public.areas where id = p_id;
+  else
+    return null;
+  end if;
+  if v_space is null then return null; end if;
+  if not exists (select 1 from public.spaces s where s.id = v_space and s.deleted_at is null) then
+    return 'trashed';
+  end if;
+  if p_type = 'folder' then return v_state; end if;
+  return case when v_deleted is not null then 'trashed'
+              when v_archived is not null then 'archived' else 'live' end;
 end $$;
 
 -- The trash of a space: every project, area, folder, document, task and event of it with deleted_at
@@ -1495,21 +1714,59 @@ end $$;
 
 -- Empty the trash: rows trashed more than p_older_than ago are deleted permanently together with their
 -- versions; links go with them (cascade). A folder goes with its whole subtree and every item in it
--- (also live ones: they were hidden with it); the items are deleted first because the item -> folder
--- FK has no action. Deleting a trashed space cascades to everything in it. Personal spaces are never
--- deleted here (they cannot be trashed anyway).
+-- that was hidden with it (also archived ones); the items are deleted first because the item -> folder
+-- FK has no action. Inside that subtree, items trashed separately and more recently (own deleted_at
+-- not yet due) are moved to the Inbox first (appended), and such subfolders are detached to the
+-- Resources root (appended) with their contents (para-model d.3): they stay in the trash with their own timer. These moves may
+-- touch archived rows, so they run with app.system_move (honoured only here: the table owner, c.2).
+-- Archived rows that are not effectively trashed are never deleted (no expiry, c.1). Deleting a
+-- trashed space cascades to everything in it. Personal spaces are never deleted here (they cannot be
+-- trashed anyway).
 create function purge_trash(p_older_than interval default interval '30 days') returns void
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_cutoff timestamptz := now() - p_older_than;
   v_folders uuid[];
+  v_table text;
+  v_r record;
 begin
+  perform set_config('app.system_move', '', true);
   with recursive doomed as (
     select f.id from folders f where f.deleted_at < v_cutoff
     union
     select f.id from folders f join doomed d on f.parent_id = d.id
+     where f.deleted_at is null or f.deleted_at < v_cutoff
   )
   select coalesce(array_agg(id), '{}') into v_folders from doomed;
+  perform set_config('app.system_move', 'on', true);
+  -- one row at a time, in id order, each appended after the last sibling of its new place (as the
+  -- API's appendPosition): subfolders at the Resources root (folders and items share that order),
+  -- items at the end of their kind in the Inbox
+  for v_r in select f.id, f.space_id from folders f
+            where f.parent_id = any (v_folders) and f.deleted_at >= v_cutoff order by f.id loop
+    update folders set parent_id = null,
+           position = position_after(greatest(
+             (select max(x.position) filter (where is_valid_position(x.position)) from folders x
+               where x.space_id = v_r.space_id and x.parent_id is null),
+             (select max(x.position) filter (where is_valid_position(x.position)) from documents x
+               where x.space_id = v_r.space_id and x.home = 'resources' and x.folder_id is null),
+             (select max(x.position) filter (where is_valid_position(x.position)) from tasks x
+               where x.space_id = v_r.space_id and x.home = 'resources' and x.folder_id is null),
+             (select max(x.position) filter (where is_valid_position(x.position)) from events x
+               where x.space_id = v_r.space_id and x.home = 'resources' and x.folder_id is null)))
+     where id = v_r.id;
+  end loop;
+  foreach v_table in array array['events', 'tasks', 'documents'] loop
+    for v_r in execute format('select id, space_id from %I where folder_id = any ($1) and deleted_at >= $2 order by id',
+                            v_table) using v_folders, v_cutoff loop
+      execute format(
+        'update %1$I set home = ''inbox'', folder_id = null,
+                position = position_after((select max(x.position) filter (where is_valid_position(x.position))
+                                             from %1$I x where x.space_id = $2 and x.home = ''inbox''))
+          where id = $1', v_table) using v_r.id, v_r.space_id;
+    end loop;
+  end loop;
+  perform set_config('app.system_move', '', true);
   delete from events    where deleted_at < v_cutoff or folder_id = any (v_folders);
   delete from tasks     where deleted_at < v_cutoff or folder_id = any (v_folders);
   delete from documents where deleted_at < v_cutoff or folder_id = any (v_folders);
@@ -1540,37 +1797,14 @@ begin
   return new;
 end $$;
 
--- The space of a link end if it is visible and active: not in the trash, its folder chain live
--- (folders, items) and its space not in the trash; NULL otherwise. Invoker: RLS applies, so an end the
--- user cannot see is NULL too.
-create function link_end_space(p_type entity_type, p_id uuid) returns uuid
-language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
-declare
-  v_space uuid;
-  v_ok boolean;
-begin
-  if p_type = 'project' then
-    select space_id, deleted_at is null into v_space, v_ok from projects where id = p_id;
-  elsif p_type = 'area' then
-    select space_id, deleted_at is null into v_space, v_ok from areas where id = p_id;
-  elsif p_type = 'folder' then
-    select space_id, folder_state(id) = 'live' into v_space, v_ok from folders where id = p_id;
-  elsif p_type in ('document', 'task', 'event') then
-    execute format('select space_id from %I where id = $1', p_type::text || 's') into v_space using p_id;
-    return case when item_is_active(p_type, p_id) then v_space end;
-  else
-    return null;
-  end if;
-  if v_space is null or not v_ok
-     or not exists (select 1 from spaces s where s.id = v_space and s.deleted_at is null) then
-    return null;
-  end if;
-  return v_space;
-end $$;
-
 -- t5_link_check (before insert; existing links are never checked again, they stay when an end is
 -- trashed or moves to the Inbox and are hidden by the list queries):
--- - both ends visible and active, else P0002 constraint not_found (API 404);
+-- - both ends are locked FOR KEY SHARE first (owner, then target: the order archive_container locks
+--   in), before their states are read: archiving (archive_container, and the API's archive of an item
+--   or folder) locks the row FOR UPDATE, which conflicts, so a link waits for a pending archive and then
+--   sees it (READ COMMITTED), and an archive waits for a pending link and counts it;
+-- - both ends visible and not trashed (entity_state), else P0002 constraint not_found (API 404);
+-- - neither end archived (it or a folder above it), else 55000 constraint archived (API 409; c.2);
 -- - both ends in the link's space, else 23514 cross_space (API 422; the composite FKs also hold it);
 -- - a folder links only an item whose home is Resources and that does not live directly in that
 --   folder, else 23514 link_folder_target (API 422 invalid_request);
@@ -1589,6 +1823,8 @@ declare
   v_home item_home;
   v_folder uuid;
   v_dup boolean;
+  v_state text;
+  v_end record;
 begin
   if tg_table_name = 'project_areas' then
     v_owner_type := 'project';
@@ -1610,10 +1846,18 @@ begin
   if v_owner is null or v_target is null then
     return new;   -- NOT NULL rejects it
   end if;
-  foreach v_space in array array[link_end_space(v_owner_type, v_owner), link_end_space(v_target_type, v_target)] loop
-    if v_space is null then
+  execute format('select 1 from %I where id = $1 for key share', v_owner_type::text || 's') using v_owner;
+  execute format('select 1 from %I where id = $1 for key share', v_target_type::text || 's') using v_target;
+  for v_end in select * from (values (1, v_owner_type, v_owner), (2, v_target_type, v_target)) e (n, t, id)
+                order by n loop
+    v_state := entity_state(v_end.t, v_end.id);
+    if v_state is null or v_state = 'trashed' then
       raise exception 'link end not found' using errcode = 'P0002', constraint = 'not_found';
     end if;
+    if v_state = 'archived' then
+      raise exception 'a link end is archived' using errcode = '55000', constraint = 'archived';
+    end if;
+    execute format('select space_id from %I where id = $1', v_end.t::text || 's') into v_space using v_end.id;
     if v_space <> new.space_id then
       raise exception 'link ends must be in the link''s space' using errcode = '23514', constraint = 'cross_space';
     end if;
@@ -1729,6 +1973,142 @@ begin
   end loop;
 end $$;
 
+-- ================================================================ archive (ADR-021, para-model c.3)
+
+-- The active items linked to project or area p_owner (item_links; folder links are not a "use"), each
+-- with is_shared: another active (not trashed, not archived) project or area links it too. A
+-- completed project is active. Not security definer: RLS applies.
+create function archive_candidates(p_owner uuid)
+returns table (item_type entity_type, item_id uuid, is_shared boolean)
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  with linked as (
+    select case when l.document_id is not null then 'document'
+                when l.task_id is not null then 'task' else 'event' end::entity_type as item_type,
+           coalesce(l.document_id, l.task_id, l.event_id) as item_id
+      from public.item_links l
+     where coalesce(l.project_id, l.area_id) = p_owner
+  ),
+  active as (
+    select k.* from linked k where public.item_is_active(k.item_type, k.item_id)
+  ),
+  shared as (
+    select distinct k.item_id
+      from active k
+      join public.item_links o on coalesce(o.document_id, o.task_id, o.event_id) = k.item_id
+                              and coalesce(o.project_id, o.area_id) is not null
+                              and coalesce(o.project_id, o.area_id) <> p_owner
+      left join public.projects p on p.id = o.project_id
+      left join public.areas a    on a.id = o.area_id
+     where coalesce(p.deleted_at, a.deleted_at) is null
+       and coalesce(p.archived_at, a.archived_at) is null
+  )
+  select k.item_type, k.item_id, k.item_id in (select item_id from shared) from active k
+$$;
+
+-- The archive dialog's counts (PA-11 c2): unique (linked only here) and shared active linked items of
+-- a project or area. 22023 for another type.
+create function archive_preview(p_type entity_type, p_id uuid)
+returns table (unique_count int, shared_count int)
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if p_type is null or p_type not in ('project', 'area') then
+    raise exception 'archive_preview: % is not a project or area', p_type using errcode = '22023';
+  end if;
+  return query
+    select (count(*) filter (where not c.is_shared))::int, (count(*) filter (where c.is_shared))::int
+      from archive_candidates(p_id) c;
+end $$;
+
+-- Archive a project or area in one transaction (PA-11 c3, para-model c.3), editor or owner:
+-- 1. the row is locked FOR UPDATE; p_base_version above its version: 22023 base_version_ahead (API
+--    422), below: 22023 base_version_stale (API 409 conflict; the API answers the PATCH-shaped conflict
+--    before calling); already
+--    archived: 55000 archived; trashed or invisible: P0002 not_found; a viewer: 42501;
+-- 2. the candidate items (every item it links) are locked FOR UPDATE in id order, then the unique ones
+--    are computed from that locked set (t5_link_check locks its target FOR KEY SHARE, so no link to
+--    another project or area can be added in between);
+-- 3. p_action on the unique items: keep (nothing moves; Inbox items stay in the Inbox), archive
+--    (archived_at set, one revision each), inbox (home inbox, folder null, appended; one revision each);
+-- 4. archived_at is set on the project or area; its links are kept.
+-- Returns affected (the rows p_action changed) and shared (the active items another active project or
+-- area also links). Not security definer: RLS and the triggers apply as for the caller.
+create function archive_container(p_type entity_type, p_id uuid, p_base_version int,
+                                  p_action text default 'keep')
+returns table (affected int, shared int)
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_table text;
+  v_space uuid;
+  v_version int;
+  v_archived timestamptz;
+  r record;
+  n int;
+  v_affected int := 0;
+  v_shared int := 0;
+begin
+  if p_type is null or p_type not in ('project', 'area') then
+    raise exception 'archive_container: % is not a project or area', p_type using errcode = '22023';
+  end if;
+  if p_action is null or p_action not in ('keep', 'archive', 'inbox') then
+    raise exception 'archive_container: unknown action %', p_action using errcode = '22023';
+  end if;
+  v_table := p_type::text || 's';
+  execute format('select space_id from %I where id = $1', v_table) into v_space using p_id;
+  if v_space is null then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if not has_role(v_space, 'editor') then
+    raise exception 'only owner or editor can archive' using errcode = '42501';
+  end if;
+  execute format('select version, archived_at from %I where id = $1 for update', v_table)
+    into v_version, v_archived using p_id;
+  if entity_state(p_type, p_id) is null or entity_state(p_type, p_id) = 'trashed' then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if p_base_version is null or p_base_version > v_version then
+    raise exception 'baseVersion is above the current version' using errcode = '22023',
+      constraint = 'base_version_ahead';
+  end if;
+  if p_base_version < v_version then
+    raise exception 'changed since baseVersion' using errcode = '22023', constraint = 'base_version_stale';
+  end if;
+  if v_archived is not null then
+    raise exception 'already archived' using errcode = '55000', constraint = 'archived';
+  end if;
+
+  for r in select x.t, x.id
+             from (select case when l.document_id is not null then 'documents'
+                               when l.task_id is not null then 'tasks' else 'events' end as t,
+                          coalesce(l.document_id, l.task_id, l.event_id) as id
+                     from item_links l where coalesce(l.project_id, l.area_id) = p_id) x
+            order by x.id loop
+    execute format('select 1 from %I where id = $1 for update', r.t) using r.id;
+  end loop;
+
+  for r in select c.item_type, c.item_id, c.is_shared from archive_candidates(p_id) c order by c.item_id loop
+    if r.is_shared then
+      v_shared := v_shared + 1;
+    elsif p_action = 'archive' then
+      execute format('update %I set archived_at = now() where id = $1', r.item_type::text || 's')
+        using r.item_id;
+      get diagnostics n = row_count;
+      v_affected := v_affected + n;
+    elsif p_action = 'inbox' then
+      execute format(
+        'update %1$I x set home = ''inbox'', folder_id = null,
+                position = position_after((select max(y.position) filter (where is_valid_position(y.position))
+                                             from %1$I y where y.space_id = x.space_id and y.home = ''inbox''))
+          where x.id = $1 and x.home <> ''inbox''', r.item_type::text || 's')
+        using r.item_id;
+      get diagnostics n = row_count;
+      v_affected := v_affected + n;
+    end if;
+  end loop;
+
+  execute format('update %I set archived_at = now() where id = $1', v_table) using p_id;
+  return query select v_affected, v_shared;
+end $$;
+
 -- ================================================================ Row Level Security
 
 alter table users         enable row level security;
@@ -1814,32 +2194,36 @@ create policy link_log_select on link_log for select to organizer_app
 
 grant usage on schema public to organizer_app, organizer_auth;
 
--- L2 (UPDATE only): on update, created_by, updated_by and deleted_by are set only by triggers
--- (bump_version, trash_set_deleted_by) and cleared only by the FK actions on account deletion (run as the
--- table owner), so the app role may update every other column but never these three. INSERT keeps its
+-- L2 (UPDATE only): on update, created_by, updated_by, deleted_by and archived_by are set only by
+-- triggers (bump_version, trash_set_deleted_by, archive_set_archived_by) and cleared only by the FK
+-- actions on account deletion (run as the table owner), so the app role may update every other column
+-- but never these four. INSERT keeps its
 -- table-wide grant, but a created_by it supplies is overwritten with app.user_id (bump_version, L4).
 -- No DELETE: hard deletes only through security definer functions.
 grant select, insert on spaces, projects, areas, folders, documents, tasks, events to organizer_app;
 grant update (id, is_personal, title, version, created_at, updated_at, deleted_at)
   on spaces to organizer_app;
 grant update (id, space_id, title, description, deadline, status, completed_at, position, version,
-              created_at, updated_at, deleted_at)
+              created_at, updated_at, deleted_at, archived_at)
   on projects to organizer_app;
-grant update (id, space_id, title, description, position, version, created_at, updated_at, deleted_at)
+grant update (id, space_id, title, description, position, version, created_at, updated_at, deleted_at,
+              archived_at)
   on areas to organizer_app;
-grant update (id, space_id, parent_id, title, position, version, created_at, updated_at, deleted_at)
+grant update (id, space_id, parent_id, title, position, version, created_at, updated_at, deleted_at,
+              archived_at)
   on folders to organizer_app;
 -- content, ydoc, plain_text and has_unversioned_changes are written only by the co-editing server
 -- (collab_store_document, collab_create_checkpoint; ADR-018). home_changed_at only by trigger t2_home.
 grant update (id, space_id, home, folder_id, title, labels, position, is_pinned,
-              version, created_at, updated_at, deleted_at)
+              version, created_at, updated_at, deleted_at, archived_at)
   on documents to organizer_app;
 grant update (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
-              due_at, completed_at, labels, position, version, created_at, updated_at, deleted_at)
+              due_at, completed_at, labels, position, version, created_at, updated_at, deleted_at,
+              archived_at)
   on tasks to organizer_app;
 grant update (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
               location, recurrence, reminders, attendee_ids, labels, position, version, created_at,
-              updated_at, deleted_at)
+              updated_at, deleted_at, archived_at)
   on events to organizer_app;
 -- Links: created_by and created_at are set by trigger t0_link_creator; only positions change after insert.
 grant select, delete on project_areas, item_links to organizer_app;

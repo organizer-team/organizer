@@ -4,6 +4,7 @@ import type { RowOf } from './store.js';
 /** Row → API mappers of projects, areas and folders (ADR-019); items are in `routes/content.ts`. */
 
 const iso = (v: Date | string) => new Date(v).toISOString();
+const isoOrNull = (v: Date | string | null) => (v === null ? null : iso(v));
 
 /** Fields every content object has (E5). */
 function base(row: RowOf['project'] | RowOf['area'] | RowOf['folder']) {
@@ -15,6 +16,9 @@ function base(row: RowOf['project'] | RowOf['area'] | RowOf['folder']) {
     updatedAt: iso(row.updated_at),
     createdBy: row.created_by,
     updatedBy: row.updated_by,
+    // a revision snapshot written before archive existed has no archived_* keys
+    archivedAt: isoOrNull(row.archived_at ?? null),
+    archivedBy: row.archived_by ?? null,
   };
 }
 

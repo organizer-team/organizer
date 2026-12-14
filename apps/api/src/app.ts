@@ -10,6 +10,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastif
 import type { Config } from './config.js';
 import { ApiError, mapDbError } from './errors.js';
 import authPlugin, { type CurrentUser } from './plugins/auth.js';
+import { registerArchiveRoutes } from './routes/archive.js';
 import { registerMeRoutes } from './routes/me.js';
 import { registerContentRoutes } from './routes/content.js';
 import { registerLinkRoutes } from './routes/links.js';
@@ -152,6 +153,7 @@ export async function buildApp({
   registerContentRoutes(app, db);
   registerParaRoutes(app, db);
   registerLinkRoutes(app, db);
+  registerArchiveRoutes(app, db);
   registerStreamRoutes(app, registry, {
     heartbeatMs: live.heartbeatMs,
     maxStreamMs: live.maxStreamMs,

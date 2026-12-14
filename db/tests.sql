@@ -1529,6 +1529,429 @@ begin
   delete from space_invites where token_hash = test.h('tok_trashed');
 end $$;
 
+-- ---------------------------------------------------------------- archive (ADR-021, para-model c)
+-- Team: Alice owner, Bob viewer, Carol editor.
+
+select test.as_admin();
+do $$
+declare t text;
+begin
+  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    perform test.check(exists (select 1 from information_schema.columns
+                                where table_schema = 'public' and table_name = t and column_name = 'archived_at')
+                       and exists (select 1 from information_schema.columns
+                                    where table_schema = 'public' and table_name = t and column_name = 'archived_by'),
+                       t || ' has archived_at and archived_by');
+    perform test.check(has_column_privilege('organizer_app', 'public.' || t, 'archived_at', 'update')
+                       and not has_column_privilege('organizer_app', 'public.' || t, 'archived_by', 'update'),
+                       'organizer_app may update ' || t || '.archived_at but not archived_by');
+    perform test.check((select count(*) from pg_trigger where tgrelid = ('public.' || t)::regclass
+                          and tgname in ('t1_archived', 't2_archive')) = 2,
+                       t || ' has the triggers t1_archived and t2_archive');
+  end loop;
+  perform test.check(not exists (select 1 from information_schema.columns
+                                  where table_schema = 'public' and table_name = 'spaces' and column_name like 'archived%'),
+                     'spaces have no archive columns');
+  perform test.check(not (select p.prosecdef from pg_proc p where p.oid = 'public.archive_guard()'::regprocedure),
+                     'the t1_archived function runs with invoker rights');
+end $$;
+
+-- data: Carol (editor) builds a small tree
+select test.as_user('c');
+do $$
+declare sp uuid := test.id('space_team'); f uuid; sub uuid; t uuid; t_f uuid; t_sub uuid; d uuid; pr uuid; ar uuid; ev uuid;
+begin
+  insert into folders (space_id, title) values (sp, 'Arch F') returning id into f;
+  insert into folders (space_id, parent_id, title) values (sp, f, 'Arch Sub') returning id into sub;
+  insert into tasks (space_id, title) values (sp, 'Arch inbox task') returning id into t;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Arch in F') returning id into t_f;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Arch in Sub') returning id into t_sub;
+  insert into documents (space_id, home, title) values (sp, 'resources', 'Arch doc') returning id into d;
+  insert into events (space_id, title, start_at, end_at) values (sp, 'Arch event', now(), now()) returning id into ev;
+  insert into projects (space_id, title) values (sp, 'Arch project') returning id into pr;
+  insert into areas (space_id, title) values (sp, 'Arch area') returning id into ar;
+  perform set_config('t.arch_f', f::text, false);
+  perform set_config('t.arch_sub', sub::text, false);
+  perform set_config('t.arch_t', t::text, false);
+  perform set_config('t.arch_t_f', t_f::text, false);
+  perform set_config('t.arch_t_sub', t_sub::text, false);
+  perform set_config('t.arch_d', d::text, false);
+  perform set_config('t.arch_ev', ev::text, false);
+  perform set_config('t.arch_pr', pr::text, false);
+  perform set_config('t.arch_ar', ar::text, false);
+end $$;
+
+-- archiving sets archived_by, a revision and the live state; read only afterwards
+do $$
+declare t uuid := test.id('arch_t'); v int;
+begin
+  v := (select version from tasks where id = t);
+  update tasks set archived_at = now() where id = t;
+  perform test.check((select archived_by = test.id('c') and version = v + 1 from tasks where id = t),
+                     'archiving sets archived_by to the current user and creates a version');
+  perform test.check((select changed_fields = '{archived_at}' from revisions where entity_id = t and version = v + 1),
+                     'the archive revision lists only archived_at');
+  perform test.check(item_state('task', t) = 'archived' and not item_is_active('task', t),
+                     'an archived item is archived (item_state) and not active');
+  perform test.fails_c(format('update tasks set title = ''x'' where id = %L', t),
+                       'an archived item cannot be edited', '55000', 'archived');
+  perform test.fails_c(format('update tasks set position = ''a5'' where id = %L', t),
+                       'an archived item cannot be moved', '55000', 'archived');
+  perform test.fails_c(format('update tasks set archived_at = null, title = ''x'' where id = %L', t),
+                       'unarchiving cannot change other fields than the home', '55000', 'archived');
+  perform test.fails_c(format('select restore_revision(''task'', %L, 1)', t),
+                       'restoring a version of an archived object is refused', '55000', 'archived');
+  perform set_config('app.system_move', 'on', false);
+  perform test.fails_c(format('update tasks set home = ''resources'' where id = %L', t),
+                       'a client setting app.system_move gains nothing', '55000', 'archived');
+  perform set_config('app.system_move', '', false);
+  -- trashing and restoring an archived row is allowed; it stays archived
+  update tasks set deleted_at = now() where id = t;
+  perform test.check(item_state('task', t) = 'trashed', 'an archived item in the trash is trashed (trash wins)');
+  perform test.fails_c(format('update tasks set deleted_at = null, title = ''x'' where id = %L', t),
+                       'restoring from the trash cannot change other fields than the home', '55000', 'archived');
+  update tasks set deleted_at = null where id = t;
+  perform test.check((select archived_at is not null and archived_by = test.id('c') from tasks where id = t),
+                     'trashing and restoring an archived item keeps it archived');
+  perform test.fails_c(format('update tasks set archived_at = archived_at - interval ''1 day'' where id = %L', t),
+                       'archived_at cannot be moved to another time while archived', '55000', 'archived');
+  -- unarchive clears archived_by
+  update tasks set archived_at = null where id = t;
+  perform test.check((select archived_by is null from tasks where id = t) and item_is_active('task', t),
+                     'unarchiving clears archived_by and makes the item active again');
+end $$;
+
+-- the owner of the tables with app.system_move may move an archived row (purge_trash)
+select test.as_admin();
+do $$
+declare t uuid := test.id('arch_t');
+begin
+  update tasks set archived_at = now() where id = t;
+  perform test.fails_c(format('update tasks set home = ''resources'' where id = %L', t),
+                       'even the table owner cannot move an archived row without app.system_move', '55000', 'archived');
+  perform set_config('app.system_move', 'on', true);
+  update tasks set home = 'resources' where id = t;
+  perform set_config('app.system_move', '', true);
+  perform test.check((select home = 'resources' from tasks where id = t), 'app.system_move is honoured for the table owner');
+  perform set_config('app.system_move', 'on', true);
+  perform test.fails_c(format('update tasks set title = ''x'' where id = %L', t),
+                       'app.system_move exempts only the home fields', '55000', 'archived');
+  perform set_config('app.system_move', '', true);
+end $$;
+
+-- an archived folder archives its subtree through folder_state; trash wins
+select test.as_user('c');
+do $$
+declare f uuid := test.id('arch_f'); sub uuid := test.id('arch_sub');
+begin
+  update folders set archived_at = now() where id = f;
+  perform test.check(folder_state(f) = 'archived' and folder_state(sub) = 'archived',
+                     'folder_state: an archived folder and its subfolders are archived');
+  perform test.check(item_state('task', test.id('arch_t_f')) = 'archived' and item_state('task', test.id('arch_t_sub')) = 'archived'
+                     and not item_is_active('task', test.id('arch_t_sub')),
+                     'items under an archived folder are archived and not active');
+  perform test.check((select archived_at is null from tasks where id = test.id('arch_t_sub')),
+                     'archiving a folder marks only the folder');
+  perform test.fails_c(format('update tasks set title = ''x'' where id = %L', test.id('arch_t_sub')),
+                       'an item under an archived folder is read only', '55000', 'archived');
+  perform test.fails_c(format('update folders set title = ''x'' where id = %L', sub),
+                       'a subfolder of an archived folder is read only', '55000', 'archived');
+  perform test.fails_c(format('update folders set parent_id = null where id = %L', sub),
+                       'a subfolder of an archived folder cannot be moved out', '55000', 'archived');
+  perform test.fails_c(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''x'')',
+                              test.id('space_team'), sub),
+                       'no new item in an archived folder', '55000', 'archived');
+  perform test.fails_c(format('insert into folders (space_id, parent_id, title) values (%L, %L, ''x'')', test.id('space_team'), f),
+                       'no new subfolder in an archived folder', '55000', 'archived');
+  perform test.fails_c(format('update tasks set home = ''resources'', folder_id = %L where id = %L', sub, test.id('arch_t')),
+                       'no item moves into an archived folder', '55000', 'archived');
+  perform test.fails_c(format('update folders set parent_id = %L where id = %L', f, test.id('folder_p')),
+                       'no folder moves into an archived folder', '55000', 'archived');
+  perform set_config('app.system_move', 'on', false);
+  perform test.fails_c(format('update tasks set home = ''resources'', folder_id = %L where id = %L', sub, test.id('arch_t')),
+                       'a client setting app.system_move still cannot move an item into an archived folder', '55000', 'archived');
+  perform set_config('app.system_move', '', false);
+  update folders set deleted_at = now() where id = sub;
+  perform test.check(folder_state(sub) = 'trashed' and item_state('task', test.id('arch_t_sub')) = 'trashed',
+                     'folder_state: trashed wins over archived');
+  update folders set deleted_at = null where id = sub;
+  -- unarchive of an item whose folder is archived: to the Inbox in the same update
+  update tasks set archived_at = now() where id = test.id('arch_t_f');
+  update tasks set archived_at = null, home = 'inbox', folder_id = null where id = test.id('arch_t_f');
+  perform test.check((select home = 'inbox' and folder_id is null and archived_at is null from tasks where id = test.id('arch_t_f'))
+                     and item_is_active('task', test.id('arch_t_f')),
+                     'unarchiving an item whose folder is archived moves it to the Inbox in the same update');
+  update folders set archived_at = null where id = f;
+  perform test.check(folder_state(sub) = 'live' and item_is_active('task', test.id('arch_t_sub')),
+                     'unarchiving the folder brings its contents back');
+end $$;
+
+-- restore { toInbox: true } of an archived-then-trashed item whose folder is in the trash
+do $$
+declare f uuid; t uuid;
+begin
+  insert into folders (space_id, title) values (test.id('space_team'), 'Arch to trash') returning id into f;
+  insert into tasks (space_id, home, folder_id, title) values (test.id('space_team'), 'resources', f, 'Arch then trash') returning id into t;
+  update tasks set archived_at = now() where id = t;
+  update tasks set deleted_at = now() where id = t;
+  update folders set deleted_at = now() where id = f;
+  update tasks set deleted_at = null, home = 'inbox', folder_id = null, position = 'a9' where id = t;
+  perform test.check((select deleted_at is null and archived_at is not null and home = 'inbox' and folder_id is null
+                        from tasks where id = t),
+                     'restore { toInbox: true } of an archived-then-trashed item: in the Inbox, still archived');
+end $$;
+
+-- projects and areas
+do $$
+declare pr uuid := test.id('arch_pr'); ar uuid := test.id('arch_ar');
+begin
+  update projects set archived_at = now() where id = pr;
+  update areas set archived_at = now() where id = ar;
+  perform test.check(entity_state('project', pr) = 'archived' and entity_state('area', ar) = 'archived'
+                     and entity_state('folder', test.id('arch_f')) = 'live',
+                     'entity_state of archived projects and areas');
+  perform test.fails_c(format('update projects set title = ''x'' where id = %L', pr), 'an archived project is read only', '55000', 'archived');
+  perform test.fails_c(format('update projects set status = ''completed'', completed_at = now() where id = %L', pr),
+                       'an archived project cannot be completed', '55000', 'archived');
+  perform test.fails_c(format('update areas set position = ''a7'' where id = %L', ar), 'an archived area cannot be reordered', '55000', 'archived');
+  perform test.fails_c(format('select restore_revision(''project'', %L, 1)', pr),
+                       'restoring a version of an archived project is refused', '55000', 'archived');
+end $$;
+
+-- links: no new link to or from an archived end; removing one is allowed
+do $$
+declare sp uuid := test.id('space_team'); pr uuid := test.id('arch_pr'); ar uuid := test.id('arch_ar');
+        pr2 uuid; ar2 uuid; f uuid; t uuid; l uuid;
+begin
+  insert into projects (space_id, title) values (sp, 'Arch live project') returning id into pr2;
+  insert into areas (space_id, title) values (sp, 'Arch live area') returning id into ar2;
+  insert into folders (space_id, title) values (sp, 'Arch link folder') returning id into f;
+  insert into tasks (space_id, home, title) values (sp, 'resources', 'Arch link task') returning id into t;
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, t),
+                       'no link from an archived project', '55000', 'archived');
+  perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr2, ar),
+                       'no link to an archived area', '55000', 'archived');
+  insert into item_links (space_id, area_id, task_id) values (sp, ar2, t) returning id into l;
+  update tasks set archived_at = now() where id = t;
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr2, t),
+                       'no link to an archived item', '55000', 'archived');
+  update folders set archived_at = now() where id = f;
+  update tasks set archived_at = null where id = t;
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, t),
+                       'no link from an archived folder', '55000', 'archived');
+  update tasks set home = 'resources', folder_id = (select id from folders where title = 'Arch Sub' and space_id = sp) where id = t;
+  update folders set archived_at = now() where id = test.id('arch_f');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr2, t),
+                       'no link to an item under an archived folder', '55000', 'archived');
+  delete from item_links where id = l;
+  perform test.check(not exists (select 1 from item_links where id = l), 'a link to an archived end can be removed');
+  update folders set archived_at = null where id in (f, test.id('arch_f'));
+  update tasks set deleted_at = now() where id = t;
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr2, t),
+                       'a trashed end is still not found', 'P0002', 'not_found');
+end $$;
+
+select test.as_admin();
+do $$
+begin
+  perform test.check((select prosrc like '%v_owner_type::text || ''s'') using v_owner%'
+                             and prosrc like '%v_target_type::text || ''s'') using v_target%'
+                             and (length(prosrc) - length(replace(prosrc, 'for key share', ''))) / length('for key share') = 2
+                        from pg_proc where proname = 'link_check'),
+                     't5_link_check locks its owner and its target FOR KEY SHARE before reading their states');
+end $$;
+
+-- archive_preview and archive_container (c.3)
+select test.as_user('c');
+do $$
+declare sp uuid := test.id('space_team'); pr uuid; other uuid; other_arch uuid; f uuid;
+        u_res uuid; u_inbox uuid; s_task uuid; s_arch uuid; f_only uuid; trashed uuid; r record; v int;
+begin
+  insert into projects (space_id, title) values (sp, 'Dialog') returning id into pr;
+  insert into projects (space_id, title, status, completed_at) values (sp, 'Other (completed)', 'completed', now()) returning id into other;
+  insert into areas (space_id, title) values (sp, 'Other archived') returning id into other_arch;
+  insert into folders (space_id, title) values (sp, 'Dialog F') returning id into f;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Unique res') returning id into u_res;
+  insert into tasks (space_id, title) values (sp, 'Unique inbox') returning id into u_inbox;
+  insert into tasks (space_id, home, title) values (sp, 'resources', 'Shared') returning id into s_task;
+  insert into tasks (space_id, home, title) values (sp, 'resources', 'Shared with archived') returning id into s_arch;
+  insert into tasks (space_id, home, title) values (sp, 'resources', 'Folder link only') returning id into f_only;
+  insert into tasks (space_id, title) values (sp, 'Trashed') returning id into trashed;
+  insert into item_links (space_id, project_id, task_id)
+    select sp, pr, x from unnest(array[u_res, u_inbox, s_task, s_arch, f_only, trashed]) x;
+  insert into item_links (space_id, project_id, task_id) values (sp, other, s_task);
+  insert into item_links (space_id, area_id, task_id) values (sp, other_arch, s_arch);
+  insert into item_links (space_id, folder_id, task_id) values (sp, f, f_only);
+  update areas set archived_at = now() where id = other_arch;
+  update tasks set deleted_at = now() where id = trashed;
+  select * into r from archive_preview('project', pr);
+  perform test.check(r.unique_count = 4 and r.shared_count = 1,
+                     'archive_preview: unique and shared counts (completed projects count, archived areas and folder links do not, trashed items are skipped)');
+  perform test.fails(format('select * from archive_preview(''folder'', %L)', f), 'archive_preview takes only projects and areas', '22023');
+  v := (select version from projects where id = pr);
+  perform test.fails_c(format('select * from archive_container(''project'', %L, %s, ''keep'')', pr, v + 1),
+                       'archive_container: baseVersion too high', '22023', 'base_version_ahead');
+  update projects set title = 'Dialog 2' where id = pr;
+  perform test.fails_c(format('select * from archive_container(''project'', %L, %s, ''keep'')', pr, v),
+                       'archive_container: stale baseVersion', '22023', 'base_version_stale');
+  perform test.fails(format('select * from archive_container(''project'', %L, %s, ''nope'')', pr, v + 1),
+                     'archive_container: unknown action', '22023');
+  select * into r from archive_container('project', pr, v + 1, 'keep');
+  perform test.check(r.affected = 0 and r.shared = 1, 'archive_container keep: nothing changed, one shared');
+  perform test.check((select archived_at is not null and archived_by = test.id('c') from projects where id = pr)
+                     and (select home = 'resources' and folder_id = f and archived_at is null from tasks where id = u_res)
+                     and (select home = 'inbox' and archived_at is null from tasks where id = u_inbox)
+                     and (select count(*) from item_links where project_id = pr) = 6,
+                     'archive_container keep: the project is archived, items stay where they are, links are kept');
+  perform test.fails_c(format('select * from archive_container(''project'', %L, %s, ''keep'')', pr, v + 2),
+                       'archive_container: already archived', '55000', 'archived');
+  perform set_config('t.dialog_pr', pr::text, false);
+  perform set_config('t.dialog_u_res', u_res::text, false);
+  perform set_config('t.dialog_u_inbox', u_inbox::text, false);
+  perform set_config('t.dialog_s_task', s_task::text, false);
+end $$;
+
+do $$
+declare sp uuid := test.id('space_team'); pr uuid; ar uuid; a uuid; b uuid; s uuid; r record;
+begin
+  -- archive: the unique items are archived (one revision each), the shared one is not
+  insert into areas (space_id, title) values (sp, 'Dialog area') returning id into ar;
+  insert into tasks (space_id, home, title) values (sp, 'resources', 'A') returning id into a;
+  insert into tasks (space_id, title) values (sp, 'B') returning id into b;
+  insert into item_links (space_id, area_id, task_id) values (sp, ar, a), (sp, ar, b), (sp, ar, test.id('dialog_s_task'));
+  select * into r from archive_container('area', ar, 1, 'archive');
+  perform test.check(r.affected = 2 and r.shared = 1, 'archive_container archive: two affected, one shared');
+  perform test.check((select archived_at is not null from tasks where id = a) and (select archived_at is not null from tasks where id = b)
+                     and (select archived_at is null from tasks where id = test.id('dialog_s_task'))
+                     and (select changed_fields = '{archived_at}' from revisions where entity_id = a and version = 2),
+                     'archive_container archive: unique items archived with a revision each, shared ones not');
+  -- inbox: the unique items move to the Inbox (one revision each)
+  insert into projects (space_id, title) values (sp, 'Dialog inbox') returning id into pr;
+  insert into folders (space_id, title) values (sp, 'Dialog F2') returning id into s;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', s, 'C') returning id into a;
+  insert into tasks (space_id, title) values (sp, 'D') returning id into b;
+  insert into item_links (space_id, project_id, task_id) values (sp, pr, a), (sp, pr, b);
+  select * into r from archive_container('project', pr, 1, 'inbox');
+  perform test.check(r.affected = 1 and r.shared = 0, 'archive_container inbox: one moved (the Inbox item already is there)');
+  perform test.check((select home = 'inbox' and folder_id is null and archived_at is null and version = 2 from tasks where id = a)
+                     and (select version = 1 from tasks where id = b),
+                     'archive_container inbox: the unique Resources item is in the Inbox, active');
+end $$;
+
+select test.as_user('b');
+select test.fails('select * from archive_container(''area'', (select id from areas where title = ''Arch live area''), 1, ''keep'')',
+                  'a viewer cannot archive a project or area', '42501');
+select test.zero_rows(format('update tasks set archived_at = now() where id = %L', test.id('arch_t_f')), 'a viewer cannot archive an item');
+
+-- live updates: ops archived and unarchived
+select test.as_admin();
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  insert into test.notices (channel, payload) values (p_channel, p_payload::jsonb)
+$$;
+delete from test.notices;
+select test.as_user('c');
+do $$
+declare sp uuid := test.id('space_team'); t uuid := test.id('arch_t_f'); f uuid := test.id('arch_sub');
+begin
+  update tasks set archived_at = now() where id = t;
+  perform test.one_notice(test.n('task.archived', t, sp, (select version from tasks where id = t)), 'archiving sends task.archived');
+  update tasks set archived_at = null where id = t;
+  perform test.one_notice(test.n('task.unarchived', t, sp, (select version from tasks where id = t)), 'unarchiving sends task.unarchived');
+  update folders set archived_at = now() where id = f;
+  perform test.one_notice(test.n('folder.archived', f, sp, (select version from folders where id = f)), 'archiving a folder sends folder.archived');
+  update folders set archived_at = null where id = f;
+  perform test.one_notice(test.n('folder.unarchived', f, sp, (select version from folders where id = f)), 'unarchiving a folder sends folder.unarchived');
+end $$;
+select test.as_admin();
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public, pg_temp as $$
+  select pg_catalog.pg_notify(p_channel, p_payload)
+$$;
+
+-- collab: at most viewer for an archived document, and no content store
+do $$
+declare d uuid := test.id('arch_d');
+begin
+  perform test.check(collab_check_access(test.id('c'), d) = 'editor', 'collab_check_access: editor on a live document');
+  update documents set archived_at = now() where id = d;
+  perform test.check(collab_check_access(test.id('c'), d) = 'viewer' and collab_check_access(test.id('a'), d) = 'viewer',
+                     'collab_check_access: at most viewer on an archived document, owners included');
+  perform test.check(collab_check_access(test.id('d'), d) is null, 'collab_check_access: a non-member still gets nothing');
+  perform test.fails(format('select collab_store_document(%L, ''\x01''::bytea, ''[]''::jsonb, '''')', d),
+                     'collab_store_document refuses an archived document', 'P0002');
+  update documents set archived_at = null where id = d;
+  update documents set home = 'resources', folder_id = test.id('arch_sub') where id = d;
+  update folders set archived_at = now() where id = test.id('arch_f');
+  perform test.check(collab_check_access(test.id('c'), d) = 'viewer', 'collab_check_access: viewer under an archived folder');
+  perform test.fails(format('select collab_store_document(%L, ''\x01''::bytea, ''[]''::jsonb, '''')', d),
+                     'collab_store_document refuses a document under an archived folder', 'P0002');
+  update folders set archived_at = null where id = test.id('arch_f');
+  perform set_config('app.system_move', 'on', false);
+  perform collab_store_document(d, '\x01'::bytea, '[]'::jsonb, '');
+  perform test.check(current_setting('app.system_move') = '', 'collab_store_document clears app.system_move on entry');
+  perform set_config('app.system_move', '', false);
+  update folders set deleted_at = now() where id = test.id('arch_f');
+  perform test.check(collab_check_access(test.id('c'), d) is null, 'collab_check_access: nothing under a trashed folder');
+  update folders set deleted_at = null where id = test.id('arch_f');
+end $$;
+
+-- a member who leaves is cleared from archived tasks (FK action as the table owner)
+do $$
+declare t uuid := test.id('arch_t_sub');
+begin
+  insert into space_members (space_id, user_id, role) values (test.id('space_team'), test.id('d'), 'editor');
+  update tasks set assignee_id = test.id('d') where id = t;
+  update tasks set archived_at = now() where id = t;
+  delete from space_members where space_id = test.id('space_team') and user_id = test.id('d');
+  perform test.check((select assignee_id is null and archived_at is not null from tasks where id = t),
+                     'an assignee who leaves is cleared from an archived task');
+  update tasks set archived_at = null where id = t;
+end $$;
+
+-- purge_trash and archive: archived rows that are not effectively trashed are never purged; in a
+-- purged folder, separately trashed (more recent) archived items go to the Inbox and such subfolders
+-- to the Resources root
+do $$
+declare sp uuid := test.id('space_team'); f uuid; sub uuid; t_hidden uuid; t_sep uuid; t_sub uuid; t_old uuid; p_old uuid;
+begin
+  perform set_config('app.user_id', test.id('c')::text, false);
+  insert into folders (space_id, title) values (sp, 'Purge F') returning id into f;
+  insert into folders (space_id, parent_id, title) values (sp, f, 'Purge Sub') returning id into sub;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden with F') returning id into t_hidden;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Trashed separately') returning id into t_sep;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
+  insert into tasks (space_id, title) values (sp, 'Archived long ago') returning id into t_old;
+  insert into projects (space_id, title) values (sp, 'Archived project long ago') returning id into p_old;
+  update tasks set archived_at = now() - interval '400 days' where id = t_old;
+  update projects set archived_at = now() - interval '400 days' where id = p_old;
+  update tasks set archived_at = now() where id in (t_hidden, t_sep);
+  update folders set archived_at = now() where id = sub;
+  update tasks set deleted_at = now() - interval '1 day' where id = t_sep;
+  update folders set deleted_at = now() - interval '1 day' where id = sub;
+  update folders set deleted_at = now() - interval '40 days' where id = f;
+  perform set_config('app.user_id', '', false);
+  perform purge_trash(interval '30 days');
+  perform test.check(current_setting('app.system_move', true) = '', 'purge_trash clears app.system_move after its moves');
+  perform test.check(not exists (select 1 from folders where id = f) and not exists (select 1 from tasks where id = t_hidden),
+                     'purge_trash removes the folder and the archived item hidden with it');
+  perform test.check((select home = 'inbox' and folder_id is null and deleted_at is not null and archived_at is not null
+                        from tasks where id = t_sep),
+                     'purge_trash moves an archived, separately trashed item of a purged folder to the Inbox (still trashed and archived)');
+  perform test.check((select position from tasks where id = t_sep)
+                       > (select max(position) from tasks where space_id = sp and home = 'inbox' and id <> t_sep),
+                     'purge_trash appends a moved item after the last item of the Inbox');
+  perform test.check((select position from folders where id = sub)
+                       > (select max(position) from folders where space_id = sp and parent_id is null and id <> sub),
+                     'purge_trash appends a detached subfolder at the end of the Resources root');
+  perform test.check((select parent_id is null and deleted_at is not null and archived_at is not null from folders where id = sub)
+                     and (select folder_id = sub from tasks where id = t_sub),
+                     'purge_trash detaches an archived, separately trashed subfolder to the Resources root with its contents');
+  perform test.check(exists (select 1 from tasks where id = t_old) and exists (select 1 from projects where id = p_old),
+                     'purge_trash never deletes archived rows that are not trashed, however old');
+end $$;
+select test.as_admin();
+
 -- ---------------------------------------------------------------- feed, maintenance
 
 do $$

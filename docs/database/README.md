@@ -39,7 +39,7 @@ non-zero exit status.
 | File | What it is |
 | --- | --- |
 | [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (459 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (557 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -53,10 +53,12 @@ Main functions in `schema.sql`:
   `fractional-indexing`).
 - Co-editing server (`organizer_collab` only, ADR-018): `collab_resolve_user`, `collab_check_access`,
   `collab_load_document`, `collab_store_document`, `collab_create_checkpoint`, `collab_load_content_at`.
-- Live state and trash: `folder_state`, `item_is_active`, `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
+- Live state, archive and trash: `folder_state`, `item_state`, `item_is_active`, `entity_state`,
+  `folder_chain_archived`, `is_system_move`, `archive_candidates`, `archive_preview`, `archive_container`,
+  `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
-  `trash_set_deleted_by`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `folder_lock_tree`, `forbid_cycles`, `folder_check_depth`,
+  `trash_set_deleted_by`, `archive_set_archived_by`, `archive_guard`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `folder_lock_tree`, `forbid_cycles`, `folder_check_depth`,
   `space_check_owner`, `space_add_owner`, `space_protect_personal`,
   `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
 
@@ -123,9 +125,9 @@ passwords and has no guest mode.
   cascade when an end is deleted. `created_by` is the current user: trigger `t0_link_creator`
   (`link_set_creator`) sets it from `app.user_id` like L4, and `organizer_app` cannot supply it (column
   INSERT grant); only positions can be updated. Triggers on both tables:
-  - `t5_link_check` (`link_check`, before insert, invoker so RLS applies; `link_end_space` gives an end's
-    space if it is visible and active): both ends active (not trashed, folder chain live, space live), else
-    SQLSTATE P0002 constraint `not_found`; both in the link's space, else 23514 `cross_space`; a folder links
+  - `t5_link_check` (`link_check`, before insert, invoker so RLS applies): locks the owner, then the target `FOR KEY SHARE` before reading their states (an archive locks the row `FOR UPDATE`, so a link waits for a pending archive and an archive for a pending link), then reads
+    `entity_state`: an end not visible or trashed (itself, folder chain, space) is SQLSTATE P0002
+    constraint `not_found`; an archived end (itself or under an archived folder) is 55000 `archived`; both in the link's space, else 23514 `cross_space`; a folder links
     only an item with `home = 'resources'` that does not live directly in that folder, else 23514
     `link_folder_target`; a pair at most once, else 23505 `already_linked` (the unique index and constraint
     back it up under concurrency; the API maps all three to 409 `already_linked`). Existing links are never
@@ -154,9 +156,10 @@ passwords and has no guest mode.
   value is ignored). `deleted_by` is not a metadata field (`meta_changed_fields` skips it), so the
   `delete`/`restore` revision lists only `deleted_at`.
 - Only the trashed row is marked. `folder_state(folder)` is `'trashed'` when the folder or a folder above it
-  is in the trash, `'live'` otherwise, NULL for an unknown or invisible folder. `item_is_active(type, id)`
-  (document, task, event) is true when the item's own `deleted_at` is null, its folder chain is live (or it
-  has no folder) and its space is not in the trash. So trashing a folder or a whole space hides everything
+  is in the trash, `'archived'` when one is archived (see Archive), `'live'` otherwise, NULL for an unknown
+  or invisible folder. `item_is_active(type, id)` (document, task, event) is true when the item's own
+  `deleted_at` and `archived_at` are null, its folder chain is live (or it has no folder) and its space is
+  not in the trash. So trashing a folder or a whole space hides everything
   under it, and restoring brings it back unchanged. Neither is security definer (RLS applies).
 - `list_trash(space)` returns the trashed rows of a space of all six content kinds (`entity_type, id, title,
   deleted_at, deleted_by`); it raises 42501 for anyone below editor.
@@ -164,8 +167,9 @@ passwords and has no guest mode.
   (`personal_space`). `accept_invite` refuses an invite to a trashed space (`invite_invalid`).
 - `purge_trash(older_than interval default '30 days')` (cron, as the database owner; not executable by
   `PUBLIC`) deletes rows trashed longer ago than the interval with their revisions; links go with them
-  (cascade). A trashed folder goes with its whole subtree and every item in it (deleted first, as the item
-  → folder FK has no action); a trashed space cascades to everything in it. Personal spaces are never
+  (cascade). A trashed folder goes with its whole subtree and every item in it that was hidden with it
+  (deleted first, as the item → folder FK has no action; separately trashed items and subfolders of the
+  subtree are kept, see Archive); a trashed space cascades to everything in it. Personal spaces are never
   purged. Revisions are kept forever otherwise (ADR-016).
 - `restore_revision(type, id, version)` (H2): the snapshot's restorable fields become a new version
   (`op = restore`, `restored_from` set). Editor or owner (42501 otherwise); never a space (P0002). It never
@@ -182,7 +186,7 @@ passwords and has no guest mode.
   restored over a completed project gets a new position after the last active project
   (`position_after`). Restoring the current state creates no version.
 - Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of the seven entity tables except
-  `created_by`, `updated_by`, `deleted_by` (and the generated `spaces.space_id`, `documents.search`, and
+  `created_by`, `updated_by`, `deleted_by`, `archived_by` (and the generated `spaces.space_id`, `documents.search`, and
   `home_changed_at`), and on `documents` also not `content`, `ydoc`, `plain_text`, `has_unversioned_changes`
   (written only by the co-editing functions, ADR-018). It has no `DELETE` on them. No function is executable
   by PUBLIC; the API roles get them back explicitly; only triggers and the FK actions on account deletion
@@ -192,6 +196,47 @@ passwords and has no guest mode.
 - Errors carry constraint names for the API: `cycle` (a folder tree loop), `folder_too_deep` (more than 20
   folder levels) and `cross_space` (a `space_id` change), all SQLSTATE 23514. A reference to a folder,
   project or area of another space fails its composite FK (23503).
+
+## Archive (ADR-021, para-model c)
+
+- `projects`, `areas`, `folders`, `documents`, `tasks` and `events` have `archived_at` and `archived_by`
+  (not `spaces`). Trigger `t2_archive` (`archive_set_archived_by`) sets `archived_by` to `app_user_id()`
+  when `archived_at` becomes non-null and clears it when it is cleared; `organizer_app` has no UPDATE grant
+  on `archived_by` (L2), and `meta_changed_fields` skips it, so an archive revision lists only
+  `archived_at`. No expiry. The list and Inbox indexes are partial on `deleted_at is null and archived_at is
+  null`.
+- Only the archived row is marked. `folder_state(folder)` is `'trashed'` if the folder or one above it is
+  trashed, else `'archived'` if one is archived, else `'live'` (trash wins). `item_state(type, id)` is
+  `trashed` / `archived` / `live` (NULL if unknown or invisible); `item_is_active` is `item_state = 'live'`;
+  `entity_state(type, id)` covers all six kinds (and the space). The API's visible expression (GET by id)
+  includes archived rows; the active expression (lists) excludes them and everything under an archived
+  folder.
+- Read only (`t1_archived`, `archive_guard`, before update, invoker): on an effectively archived row (own
+  `archived_at`, or for folders and items an archived folder above it) any metadata change other than
+  `archived_at` and `deleted_at` raises SQLSTATE 55000 constraint `archived` (API 409). `home`,
+  `folder_id`, `position` and `parent_id` may change in the update that clears `archived_at` (unarchive to
+  the Inbox) or `deleted_at` (restore `{ toInbox: true }`), and while `app.system_move` is honoured
+  (`is_system_move`: only for the table owner, so only inside `purge_trash`; a client setting it gains
+  nothing). A task's `assignee_id` cleared by the FK action (the assignee left the space, run as the table
+  owner) passes. `archived_at` may be cleared but not moved to another time while archived. Trashing and
+  restoring an archived row is allowed; it stays archived. `t1_archived_place` (`archive_place_check`, on
+  insert and on a `folder_id` / `parent_id` change of items and folders) refuses a target folder whose
+  chain is archived (55000 `archived`; only `app.system_move` is exempt).
+  `restore_revision` of an archived object raises 55000 `archived`. `collab_store_document` and
+  `collab_create_checkpoint` clear `app.system_move` on entry.
+- `archive_candidates(owner)`, `archive_preview(type, id)` (`unique_count`, `shared_count`) and
+  `archive_container(type, id, base_version, action keep|archive|inbox)` (invoker): the project or area row
+  `FOR UPDATE`, `base_version` above the current one 22023 `base_version_ahead` (API 422), below 22023
+  `base_version_stale` (API 409 conflict; the API answers the PATCH-shaped 409 first), already archived 55000 `archived`, a viewer 42501; then the
+  linked items `FOR UPDATE` in id order, the unique ones (linked by no other active project or area; folder
+  links do not count) computed from that set; `archive` sets their `archived_at`, `inbox` moves those not
+  in the Inbox there (appended); `keep` moves nothing; finally the project or area is archived (links
+  kept). Returns `affected` (rows the action changed) and `shared`.
+- Co-editing: `collab_check_access` returns at most `viewer` for an effectively archived document;
+  `collab_store_document` refuses one (P0002).
+- `purge_trash` never deletes archived rows that are not effectively trashed. In a purged folder's subtree,
+  items trashed separately and more recently are moved to the Inbox first and such subfolders are detached
+  to the Resources root, each appended after the last sibling (under `app.system_move`); they stay in the trash with their own timer.
 
 ## Live updates: channel `organizer_changes`
 
@@ -215,7 +260,8 @@ Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent E
     cascaded); `member` (`id` = the
     member's `user_id`) and `invite` (`id` = the invite id), whose `version` is `null`.
   - `op`: `created` (INSERT); `deleted` (`deleted_at` set, i.e. moved to the trash, or a hard DELETE such as
-    `purge_trash`, with `id` and `version` from `OLD`); `restored` (`deleted_at` cleared); `updated` (any other
+    `purge_trash`, with `id` and `version` from `OLD`); `restored` (`deleted_at` cleared); `archived` /
+    `unarchived` (`archived_at` set / cleared; the six content kinds); `updated` (any other
     change; for members a role change, for invites the acceptance).
   - Creating a space sends `member.created` (the owner row, trigger `t8_owner`) and `space.created`; accepting
     an invite sends `member.created` and `invite.updated`; revoking one `invite.deleted`.
@@ -263,7 +309,7 @@ new version). The generated `search` column (GIN index) follows `plain_text`, so
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 459 `ok:` lines (on 2026-12-14): one per call of `test.check(...)`,
+A run of `tests.sql` prints 557 `ok:` lines (on 2026-12-14): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (some sections
 run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
@@ -363,6 +409,24 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   `document_content_at` and `collab_load_content_at` return the content valid at a metadata-only version;
   `collab_load_content_at` fails (P0002) for version 0, a version above the current one and a version
   before any content.
+- Archive: the six tables have `archived_at`, `archived_by` and the triggers `t1_archived`, `t2_archive`
+  (spaces none); `organizer_app` may update `archived_at`, not `archived_by`; archiving sets `archived_by`
+  and a revision listing only `archived_at`; an archived item, an item or subfolder under an archived
+  folder, an archived project or area cannot be edited, moved, completed, reordered or restored to a version
+  (55000 `archived`); unarchiving or restoring from the trash may change only the home fields; trashing and
+  restoring keeps an archived row archived; `folder_state` is `archived` for an archived folder and its
+  subfolders and `trashed` wins; `app.system_move` set by a client gains nothing, set by the table owner it
+  exempts only the home fields; an item whose folder is archived is unarchived into the Inbox in the same
+  update; restore `{ toInbox: true }` of an archived-then-trashed item; no new link to or from an archived
+  project, area, folder or item (or one under an archived folder), removing one is allowed, a trashed end is
+  still `not_found`; `archive_preview` counts (completed projects count, archived areas and folder links do
+  not, trashed items are skipped); `archive_container` keep / archive / inbox, `base_version_ahead`, stale
+  `base_version_stale`, unknown action, already archived, a viewer 42501; notifications `task.archived`,
+  `task.unarchived`, `folder.archived`, `folder.unarchived`; `collab_check_access` at most viewer for an
+  archived document (owners too) or one under an archived folder, `collab_store_document` refuses them and
+  clears `app.system_move`; an assignee who leaves is cleared from an archived task; `purge_trash` of a
+  folder holding an archived, separately trashed item (to the Inbox) and an archived, separately trashed
+  subfolder (to the root, with its contents), and never of archived rows that are not trashed.
 - Maintenance: `purge_trash` removes records trashed longer ago than the interval (an old trashed folder with
   its subfolders and the items in them, old trashed projects and areas, an old trashed space with its
   folders and items) together with their versions and keeps newer trash; deleting a user removes

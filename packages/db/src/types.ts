@@ -40,6 +40,8 @@ export type TaskStatus = 'cancelled' | 'done' | 'in_progress' | 'todo';
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Areas {
+  archived_at: Timestamp | null;
+  archived_by: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
@@ -55,6 +57,8 @@ export interface Areas {
 }
 
 export interface Documents {
+  archived_at: Timestamp | null;
+  archived_by: string | null;
   content: Generated<Json>;
   content_updated_at: Timestamp | null;
   created_at: Generated<Timestamp>;
@@ -84,6 +88,8 @@ export interface Documents {
 
 export interface Events {
   all_day: Generated<boolean>;
+  archived_at: Timestamp | null;
+  archived_by: string | null;
   attendee_ids: Generated<string[]>;
   created_at: Generated<Timestamp>;
   created_by: string | null;
@@ -110,6 +116,8 @@ export interface Events {
 }
 
 export interface Folders {
+  archived_at: Timestamp | null;
+  archived_by: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
@@ -163,6 +171,8 @@ export interface ProjectAreas {
 }
 
 export interface Projects {
+  archived_at: Timestamp | null;
+  archived_by: string | null;
   completed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
@@ -233,6 +243,8 @@ export interface Spaces {
 }
 
 export interface Tasks {
+  archived_at: Timestamp | null;
+  archived_by: string | null;
   assignee_id: string | null;
   completed_at: Timestamp | null;
   created_at: Generated<Timestamp>;

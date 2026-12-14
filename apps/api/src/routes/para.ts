@@ -33,6 +33,7 @@ import {
   activeInList,
   appendInList,
   appendInResources,
+  getActive,
   getLive,
   ITEM_KINDS,
   liveFoldersCte,
@@ -399,7 +400,7 @@ export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
     const result = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, id);
       if (folderId !== null) {
-        const f = await getLive(trx, 'folder', folderId); // 404 if not visible or not active
+        const f = await getActive(trx, 'folder', folderId); // 404 if not visible or not active
         if (f.space_id !== id) throw notFound();
       }
       const part = (kind: ItemKind) => sql`

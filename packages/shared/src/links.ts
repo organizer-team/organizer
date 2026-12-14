@@ -113,10 +113,17 @@ export type LinkedArea = z.infer<typeof LinkedArea>;
 export const LinkedItem = z.object({ ...Linked, type: ItemType });
 export type LinkedItem = z.infer<typeof LinkedItem>;
 
+/**
+ * How many links of the list are hidden because their other end is archived (itself or under an
+ * archived folder) and not in the trash (para-model i.1).
+ */
+const HiddenArchivedCount = z.number().int().min(0);
+
 /** `GET /api/projects/:id/links`: in the project's order; active ends only. */
 export const ProjectLinksResponse = z.object({
   areas: z.array(LinkedArea),
   items: z.array(LinkedItem),
+  hiddenArchivedCount: HiddenArchivedCount,
 });
 export type ProjectLinksResponse = z.infer<typeof ProjectLinksResponse>;
 
@@ -124,8 +131,15 @@ export type ProjectLinksResponse = z.infer<typeof ProjectLinksResponse>;
 export const AreaLinksResponse = z.object({
   projects: z.array(LinkedProject),
   items: z.array(LinkedItem),
+  hiddenArchivedCount: HiddenArchivedCount,
 });
 export type AreaLinksResponse = z.infer<typeof AreaLinksResponse>;
+
+/** An item's chip of a project or area: `archived` (itself archived, not trashed) is shown greyed. */
+export const ItemChipProject = LinkedProject.extend({ archived: z.boolean() });
+export type ItemChipProject = z.infer<typeof ItemChipProject>;
+export const ItemChipArea = LinkedArea.extend({ archived: z.boolean() });
+export type ItemChipArea = z.infer<typeof ItemChipArea>;
 
 /**
  * `GET /api/documents|tasks|events/:id/links`: the item's home (`folderPath` root → leaf, empty in
@@ -137,8 +151,10 @@ export const ItemLinksResponse = z.object({
     type: ItemHome,
     folderPath: z.array(z.object({ id: z.uuid(), title: z.string() })),
   }),
-  projects: z.array(LinkedProject),
-  areas: z.array(LinkedArea),
+  projects: z.array(ItemChipProject),
+  areas: z.array(ItemChipArea),
+  /** Always 0 here: archived projects and areas are listed with `archived: true` (shape symmetry). */
+  hiddenArchivedCount: HiddenArchivedCount,
 });
 export type ItemLinksResponse = z.infer<typeof ItemLinksResponse>;
 

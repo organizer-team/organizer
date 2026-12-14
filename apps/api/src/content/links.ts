@@ -120,8 +120,8 @@ async function requireEditor(trx: Transaction<DB>, spaceId: string): Promise<voi
  * Adds a link (`POST /api/links`, batch, undo, `linkTo` on create). A disallowed pair is 400; an end
  * that is not visible or not active 404; ends of different spaces 422 cross_space. Without `position`
  * the link is appended at the end of the owner (project ↔ area: on both sides). The database rejects
- * a duplicate (409 already_linked), a folder link to an item outside Resources or in that folder (422)
- * and a viewer (403).
+ * a duplicate (409 already_linked), an archived end (409 archived: itself or under an archived
+ * folder), a folder link to an item outside Resources or in that folder (422) and a viewer (403).
  */
 export async function addLink(
   trx: Transaction<DB>,
@@ -209,7 +209,8 @@ export async function moveLink(
  * Undo one `link_log` entry (VH-06; editor, owner). `linked`: removes the link it added (by
  * `link_id`) if it still exists, else 409 already_unlinked (also when the pair was linked again since)
  * → null. `unlinked`: adds the pair again at the end of the owner
- * (both sides for project ↔ area) → the new link; an end trashed or gone 404, already linked 409. The
+ * (both sides for project ↔ area) → the new link; an end trashed or gone 404, archived 409 archived,
+ * already linked 409. The
  * undo is logged by the database like any change; the log is never rewritten. An unknown or
  * invisible entry, or one of a trashed space, is 404; a viewer 403.
  */

@@ -24,6 +24,7 @@ import {
   RestoredFolder,
   RestoredProject,
   RestoredTask,
+  RestoreBody,
   RestoreRevisionBody,
   RevisionParams,
   RevisionsPage,
@@ -91,6 +92,9 @@ function base(row: RowOf[ItemKind]) {
     updatedAt: iso(row.updated_at),
     createdBy: row.created_by,
     updatedBy: row.updated_by,
+    // a revision snapshot written before archive existed has no archived_* keys
+    archivedAt: isoOrNull(row.archived_at ?? null),
+    archivedBy: row.archived_by ?? null,
   };
 }
 
@@ -289,10 +293,12 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       await tx(me.id, (trx) => trashRow(trx, kind, id));
       return reply.code(204).send();
     });
+    // Out of the trash; items accept `{ toInbox: true }` (into the Inbox instead of their folder, d.2).
     app.post(`/api/${path}/:id/restore`, async (request) => {
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
-      return map(await tx(me.id, (trx) => restoreRow(trx, kind, id)));
+      const body = parse(RestoreBody, request.body ?? {});
+      return map(await tx(me.id, (trx) => restoreRow(trx, kind, id, body.toInbox === true)));
     });
     app.get(`/api/${path}/:id/revisions`, async (request) => {
       const me = currentUser(request);

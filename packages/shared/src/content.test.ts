@@ -71,6 +71,8 @@ describe('content request schemas', () => {
       updatedAt: ts,
       createdBy: null,
       updatedBy: null,
+      archivedAt: null,
+      archivedBy: null,
       home: 'inbox',
       folderId: null,
       title: '',
