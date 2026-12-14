@@ -103,14 +103,21 @@ export const InviteToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const AcceptInviteBody = z.object({ token: InviteToken });
 export type AcceptInviteBody = z.infer<typeof AcceptInviteBody>;
 
-/** A space in the trash that I own. */
+/**
+ * A space in the trash that I own (Deleted spaces, TR-04): `purgeAt` (= `deletedAt` + 30 days) is when
+ * the daily purge removes it; `POST /api/spaces/:id/delete-forever` removes it at once.
+ */
 export const TrashedSpace = z.object({
   id: z.uuid(),
   name: z.string(),
   deletedAt: z.iso.datetime({ offset: true }),
   deletedBy: z.uuid().nullable(),
+  purgeAt: z.iso.datetime({ offset: true }),
 });
 export type TrashedSpace = z.infer<typeof TrashedSpace>;
+/** The name para-model.md uses for an entry of Deleted spaces. */
+export const DeletedSpace = TrashedSpace;
+export type DeletedSpace = TrashedSpace;
 
 /** `GET /api/spaces/trash`: trashed spaces I own, newest `deletedAt` first. */
 export const TrashedSpacesResponse = z.object({ spaces: z.array(TrashedSpace) });

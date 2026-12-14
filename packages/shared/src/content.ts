@@ -106,18 +106,6 @@ export type TasksPage = z.infer<typeof TasksPage>;
 export const EventsPage = page(CalendarEvent);
 export type EventsPage = z.infer<typeof EventsPage>;
 
-/** One item in a space's trash. */
-export const TrashItem = z.object({
-  type: z.enum(['project', 'area', 'folder', 'document', 'task', 'event']),
-  id: z.uuid(),
-  title: z.string(),
-  deletedAt: Timestamp,
-  deletedBy: z.uuid().nullable(),
-});
-export type TrashItem = z.infer<typeof TrashItem>;
-export const TrashPage = page(TrashItem);
-export type TrashPage = z.infer<typeof TrashPage>;
-
 /** 409 answer to a PATCH whose fields were changed by someone else since `baseVersion`. */
 export const ConflictResponse = z.object({
   error: z.literal('conflict'),

@@ -222,6 +222,8 @@ describe.skipIf(!adminUrl)(
     async function start(
       env: Record<string, string> = {},
       testHooks?: { duringRestore?: () => Promise<void> },
+      /** Collects the server's log lines (JSON, level warn and above) when given. */
+      logLines?: string[],
     ) {
       const config = loadConfig({
         DATABASE_URL: collabUrl,
@@ -238,7 +240,9 @@ describe.skipIf(!adminUrl)(
         db: createDb(collabUrl),
         listenUrl: collabUrl,
         address: '127.0.0.1',
-        logger: pino({ level: 'silent' }),
+        logger: logLines
+          ? pino({ level: 'warn' }, { write: (line: string) => void logLines.push(line) })
+          : pino({ level: 'silent' }),
         ...(testHooks ? { testHooks } : {}),
       });
       servers.push(server);
@@ -619,6 +623,134 @@ describe.skipIf(!adminUrl)(
       expect(fresh.result).toEqual({ ok: true, readOnly: false });
       write(fresh.doc, 'back');
       await stored(t.doc, 'back');
+    });
+
+    it('edits made just before an archive are stored on document.archived (no revision, no new version); later ones are refused', async () => {
+      // a long debounce: only the flush on the archive notification can store the edits
+      const logs: string[] = [];
+      const { server, url } = await start(
+        { STORE_DEBOUNCE_MS: '20000', STORE_MAX_DEBOUNCE_MS: '30000' },
+        undefined,
+        logs,
+      );
+      const t = await team();
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, t.doc, t.owner.token);
+      write(e.doc, 'justbefore');
+      await waitFor(() => o.text().includes('justbefore')); // the server has applied the edit
+      const before = await docRow(t.doc);
+      const revs = (await revisions(t.doc)).length;
+      await sleep(20);
+      await q(`update documents set archived_at = now() where id = $1`, [t.doc]);
+      await stored(t.doc, 'justbefore');
+      const after = await docRow(t.doc);
+      expect(after.version).toBe(before.version + 1); // the archive itself, not the store
+      expect((await revisions(t.doc)).length).toBe(revs + 1);
+      expect(e.closed).toBeNull();
+      // the clients leave: the unload checkpoint of the archived document writes nothing
+      e.close();
+      o.close();
+      await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(t.doc)));
+      await sleep(200);
+      expect((await docRow(t.doc)).version).toBe(after.version);
+      // compared in SQL (microseconds): no revision after the archive's own
+      expect(
+        (
+          await q(
+            `select 1 from revisions r join documents d on d.id = r.entity_id
+              where r.entity_id = $1 and r.created_at > d.archived_at`,
+            [t.doc],
+          )
+        ).rowCount,
+      ).toBe(0);
+
+      // edits made after the archive time are refused: the archive time lies before the pending edit
+      const t2 = await team();
+      const e2 = await open(url, t2.doc, t2.editor.token);
+      const o2 = await open(url, t2.doc, t2.owner.token);
+      write(e2.doc, 'toolate');
+      await waitFor(() => o2.text().includes('toolate'));
+      const storedAt = (await docRow(t2.doc)).content_updated_at;
+      await q(`update documents set archived_at = now() - interval '1 minute' where id = $1`, [
+        t2.doc,
+      ]);
+      // the flush on document.archived attempted the store and the database refused it
+      await waitFor(() => logs.some((l) => l.includes('store refused') && l.includes(t2.doc)));
+      const row = await docRow(t2.doc);
+      expect(JSON.stringify(row.content)).not.toContain('toolate');
+      expect(row.content_updated_at).toEqual(storedAt);
+      expect(e2.closed).toBeNull();
+    });
+
+    it('contributors of edits made before an archive reach the checkpoint after the unarchive', async () => {
+      const { server, url } = await start({
+        STORE_DEBOUNCE_MS: '20000',
+        STORE_MAX_DEBOUNCE_MS: '30000',
+      });
+      const t = await team();
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, t.doc, t.owner.token);
+      write(e.doc, 'byeditor');
+      await waitFor(() => o.text().includes('byeditor'));
+      await sleep(20);
+      await q(`update documents set archived_at = now() where id = $1`, [t.doc]);
+      await stored(t.doc, 'byeditor');
+      // everyone leaves: the unload checkpoint of the archived document writes no revision
+      const before = (await revisions(t.doc)).length;
+      e.close();
+      o.close();
+      await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(t.doc)));
+      await sleep(200);
+      expect((await revisions(t.doc)).length).toBe(before);
+      await q(`update documents set archived_at = null where id = $1`, [t.doc]);
+      // after the unarchive the owner checkpoints (no edits of their own)
+      const o2 = await open(url, t.doc, t.owner.token);
+      expect(o2.result).toEqual({ ok: true, readOnly: false });
+      const from = o2.replies.length;
+      o2.send({ type: 'checkpoint' });
+      const done = await o2.reply(from);
+      expect(done.type).toBe('checkpoint_done');
+      const last = (await revisions(t.doc)).at(-1)!;
+      expect(last.content).not.toBeNull();
+      expect(JSON.stringify(last.content)).toContain('byeditor');
+      expect(last.contributor_ids).toContain(t.editor.id);
+    });
+
+    it('archiving a folder stores the pending edits of the documents below it first', async () => {
+      const { url } = await start({ STORE_DEBOUNCE_MS: '20000', STORE_MAX_DEBOUNCE_MS: '30000' });
+      const t = await team();
+      const { outer } = await nestedFolder(t.sp, t.doc);
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, t.doc, t.owner.token);
+      write(e.doc, 'folderflush');
+      await waitFor(() => o.text().includes('folderflush'));
+      // a document of another space with pending edits is not flushed by this folder's archive
+      const other = await team();
+      const x = await open(url, other.doc, other.editor.token);
+      const y = await open(url, other.doc, other.owner.token);
+      write(x.doc, 'otherspace');
+      await waitFor(() => y.text().includes('otherspace'));
+      await sleep(20);
+      await q(`update folders set archived_at = now() where id = $1`, [outer]);
+      await stored(t.doc, 'folderflush');
+      await sleep(300);
+      expect(JSON.stringify((await docRow(other.doc)).content)).not.toContain('otherspace');
+    });
+
+    it('deleting a trashed space forever closes the connections of its documents', async () => {
+      const { url } = await start();
+      const t = await team();
+      const e = await open(url, t.doc, t.editor.token);
+      expect(e.result).toEqual({ ok: true, readOnly: false });
+      // trash and delete forever in one transaction: the open connection sees both notifications
+      await q('begin');
+      await q(`select set_config('app.user_id', $1, true)`, [t.owner.id]);
+      await q(`update spaces set deleted_at = now() where id = $1`, [t.sp]);
+      await q(`select delete_space_forever($1, 'Team')`, [t.sp]);
+      await q('commit');
+      await waitFor(() => e.closed !== null);
+      expect(e.closed).toEqual({ reason: 'access_revoked' });
+      expect((await q(`select 1 from documents where id = $1`, [t.doc])).rowCount).toBe(0);
     });
 
     it('scenario 4: edit, stop and restart the server, reconnect: the content is there', async () => {

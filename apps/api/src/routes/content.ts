@@ -33,8 +33,6 @@ import {
   TaskRevision,
   TasksPage,
   TasksQuery,
-  TrashItem,
-  TrashPage,
   UpdateDocumentBody,
   UpdateEventBody,
   UpdateTaskBody,
@@ -586,45 +584,5 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       }),
     );
     return toEvent(row);
-  });
-
-  // ------------------------------------------------------------ trash
-
-  app.get('/api/spaces/:id/trash', async (request) => {
-    const me = currentUser(request);
-    const { id } = parse(SpaceParams, request.params);
-    const q = parse(ListQuery, request.query);
-    const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, TimeCursor);
-    const rows = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, id);
-      // list_trash raises 42501 (403) for a viewer.
-      const { rows } = await sql<{
-        entity_type: TrashItem['type'];
-        id: string;
-        title: string;
-        deleted_at: Date;
-        deleted_by: string | null;
-        _deleted: string;
-      }>`
-        select x.*, to_json(x.deleted_at) #>> '{}' as "_deleted" from list_trash(${id}) x
-         ${after === undefined ? sql`` : sql`where (x.deleted_at, x.id) < (${after[0]}::timestamptz, ${after[1]}::uuid)`}
-         order by x.deleted_at desc, x.id desc
-         limit ${q.limit + 1}`.execute(trx);
-      return rows;
-    });
-    return TrashPage.parse(
-      toPage(
-        rows,
-        q.limit,
-        (r) => ({
-          type: r.entity_type,
-          id: r.id,
-          title: r.title,
-          deletedAt: iso(r.deleted_at),
-          deletedBy: r.deleted_by,
-        }),
-        (r) => [r._deleted, r.id],
-      ),
-    );
   });
 }

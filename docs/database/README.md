@@ -55,7 +55,10 @@ Main functions in `schema.sql`:
   `collab_load_document`, `collab_store_document`, `collab_create_checkpoint`, `collab_load_content_at`.
 - Live state, archive and trash: `folder_state`, `item_state`, `item_is_active`, `entity_state`,
   `folder_chain_archived`, `is_system_move`, `archive_candidates`, `archive_preview`, `archive_container`,
-  `list_trash`. Order keys: `is_valid_position` (CHECK on every `position`). Maintenance: `purge_trash`.
+  `list_trash`, `trash_items_inside`. Delete forever (security definer, `organizer_app` only):
+  `delete_forever`, `empty_trash`, `delete_space_forever` (with `trash_require_owner`; the shared removal
+  `trash_remove_entry` is executable by no API role). Order keys: `is_valid_position` (CHECK on every
+  `position`). Maintenance: `purge_trash`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
   `trash_set_deleted_by`, `archive_set_archived_by`, `archive_guard`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `folder_lock_tree`, `forbid_cycles`, `folder_check_depth`,
@@ -86,7 +89,7 @@ passwords and has no guest mode.
   `invite_expired`, `already_member`), so the API never parses message text.
 - Only an owner may update a space row (rename, trash; `spaces_update`). The app role cannot hard-delete
   any space or content row (no DELETE grant, no delete policy): rows are removed only by security definer
-  functions (`purge_trash`, account deletion).
+  functions (`delete_forever`, `empty_trash`, `delete_space_forever`, `purge_trash`, account deletion).
 - A personal space is single-user: it is created only by the sign-up trigger (`spaces_insert` rejects a
   client insert with `is_personal`), its only member is its creator as owner (`member_protect_personal`
   rejects other members and changes to that row; the creator's row is removed only with the space), it has no invites
@@ -161,16 +164,35 @@ passwords and has no guest mode.
   `deleted_at` and `archived_at` are null, its folder chain is live (or it has no folder) and its space is
   not in the trash. So trashing a folder or a whole space hides everything
   under it, and restoring brings it back unchanged. Neither is security definer (RLS applies).
-- `list_trash(space)` returns the trashed rows of a space of all six content kinds (`entity_type, id, title,
-  deleted_at, deleted_by`); it raises 42501 for anyone below editor.
+- `list_trash(space, section default null, q default null)` returns the rows of a space of all six content
+  kinds whose own `deleted_at` is set (`entity_type, id, title, deleted_at, deleted_by, section, purge_at`);
+  rows hidden by a trashed folder are not listed, they count in the folder's `trash_items_inside(folder)`
+  (items in its subtree not trashed themselves, stopping at subfolders trashed separately; the API calls
+  it only for the folders of the returned page). `section` is `inbox` (items in the Inbox), `projects`, `areas` or `resources`
+  (folders and items in Resources); another value raises 22023. `q` is a case-insensitive literal title
+  search (`ILIKE` with `%`, `_` and `\` escaped). `purge_at` = `deleted_at` + 30 days. Any member may
+  call it (viewers read the trash); a non-member gets 42501. The API pages it (deleted_at desc, id).
+- Delete forever (para-model d.3, ADR-024, D31; owner only, not undoable): `delete_forever(type, id)`,
+  `empty_trash(space)` → `(deleted, skipped jsonb)`, `delete_space_forever(space, confirm_name)`. A
+  non-member (or a trashed space, for the first two) gets P0002 `not_found`, a non-owner 42501; the row is
+  locked `FOR UPDATE` and `deleted_at` re-read: not in the trash 55000 `not_in_trash` (`empty_trash`
+  skips such an entry and returns it as `{type, id, title}`). `delete_space_forever` also refuses a
+  personal space (23514 `personal_space`) and a name that is not exactly the title (22023
+  `name_mismatch`). All three, and `purge_trash`, remove an entry with one routine,
+  `trash_remove_entry(type, id)`: a space with its revisions and link log (the FKs cascade the rest); a
+  folder with its subfolders hidden with it and every item in them, after moving items trashed separately
+  to the Inbox and detaching subfolders trashed separately to the Resources root (appended, under
+  `app.system_move`, which is set right before these moves and cleared right after; they stay in the
+  trash); any other row by itself; then the `revisions` and `link_log` rows (as owner or target) of every
+  removed row. Hard deletes notify `<kind>.deleted`.
 - A space is trashed by its owner (`spaces_update`); a personal space cannot be trashed
   (`personal_space`). `accept_invite` refuses an invite to a trashed space (`invite_invalid`).
 - `purge_trash(older_than interval default '30 days')` (cron, as the database owner; not executable by
-  `PUBLIC`) deletes rows trashed longer ago than the interval with their revisions; links go with them
-  (cascade). A trashed folder goes with its whole subtree and every item in it that was hidden with it
-  (deleted first, as the item → folder FK has no action; separately trashed items and subfolders of the
-  subtree are kept, see Archive); a trashed space cascades to everything in it. Personal spaces are never
-  purged. Revisions are kept forever otherwise (ADR-016).
+  `PUBLIC`) removes every entry trashed longer ago than the interval with `trash_remove_entry` (spaces
+  first, then projects, areas, folders and items; each locked and re-read), so with its revisions and link
+  log; links go with their ends (cascade). Items and subfolders trashed separately inside a purged folder
+  are moved out and keep their own timer. Personal spaces are never purged. Revisions are kept until their
+  object is deleted forever (ADR-016, D31).
 - `restore_revision(type, id, version)` (H2): the snapshot's restorable fields become a new version
   (`op = restore`, `restored_from` set). Editor or owner (42501 otherwise); never a space (P0002). It never
   changes `deleted_at` and is not a checkpoint. Projects: title, description, deadline, status,
@@ -216,12 +238,15 @@ passwords and has no guest mode.
   `archived_at` and `deleted_at` raises SQLSTATE 55000 constraint `archived` (API 409). `home`,
   `folder_id`, `position` and `parent_id` may change in the update that clears `archived_at` (unarchive to
   the Inbox) or `deleted_at` (restore `{ toInbox: true }`), and while `app.system_move` is honoured
-  (`is_system_move`: only for the table owner, so only inside `purge_trash`; a client setting it gains
+  (`is_system_move`: only for the table owner, so only inside `delete_forever`, `empty_trash` and
+  `purge_trash`; a client setting it gains
   nothing). A task's `assignee_id` cleared by the FK action (the assignee left the space, run as the table
   owner) passes. `archived_at` may be cleared but not moved to another time while archived. Trashing and
   restoring an archived row is allowed; it stays archived. `t1_archived_place` (`archive_place_check`, on
   insert and on a `folder_id` / `parent_id` change of items and folders) refuses a target folder whose
-  chain is archived (55000 `archived`; only `app.system_move` is exempt).
+  chain is archived (55000 `archived`; only `app.system_move` is exempt); it locks the target folder
+  `FOR KEY SHARE` before reading its state, so a create or move into a folder whose archive (`FOR UPDATE`)
+  is not yet committed waits for it and then gets 409.
   `restore_revision` of an archived object raises 55000 `archived`. `collab_store_document` and
   `collab_create_checkpoint` clear `app.system_move` on entry.
 - `archive_candidates(owner)`, `archive_preview(type, id)` (`unique_count`, `shared_count`) and
@@ -233,7 +258,17 @@ passwords and has no guest mode.
   in the Inbox there (appended); `keep` moves nothing; finally the project or area is archived (links
   kept). Returns `affected` (rows the action changed) and `shared`.
 - Co-editing: `collab_check_access` returns at most `viewer` for an effectively archived document;
-  `collab_store_document` refuses one (P0002).
+  `collab_store_document(doc, ydoc, content, plain_text, edited_at default null)` refuses one (P0002)
+  unless `edited_at` (the time of the last edit in the store, the co-editing server's clock; NULL = now)
+  is not later than the archive time (the earliest `archived_at` of the document and the folders above
+  it). That final store of edits made before the archive is written like any store (content only: no
+  revision, no new version; `document_archive_time` locks the folder chain `FOR KEY SHARE`). `edited_at`
+  comes from the co-editing server's clock and `archived_at` from the database's: the hosts must be
+  clock-synced (NTP). `collab_create_checkpoint` writes nothing for an archived document (current version,
+  flag kept; the contributors are kept in `documents.unversioned_contributor_ids`, not metadata, and merged
+  into the next checkpoint's authors if still members) and raises P0002 for a content restore of one. `collab_load_document` returns `(ydoc,
+  space_id)`. The co-editing server stores pending edits on `document.archived` (that document) and
+  `folder.archived` (the loaded documents of that space) before making connections read-only.
 - `purge_trash` never deletes archived rows that are not effectively trashed. In a purged folder's subtree,
   items trashed separately and more recently are moved to the Inbox first and such subfolders are detached
   to the Resources root, each appended after the last sibling (under `app.system_move`); they stay in the trash with their own timer.
@@ -354,7 +389,8 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   project or area deletes its links; `created_by` is the current user and cannot be supplied (forced also
   for the table owner when `app.user_id` is set). `link_log` gets a row on link and unlink, none on a position
   change; `organizer_app` cannot insert, update or delete it; viewers read it, non-members do not;
-  `purge_trash` removes links with their ends without logging them and the log of a purged space; restoring
+  `purge_trash` removes links with their ends without logging them, and the log of every purged object and
+  of a purged space; restoring
   a project or item version leaves links and the log unchanged.
 - Live updates: a payload has exactly the keys `type`, `id`, `spaceId`, `version`; exactly one notification
   on `organizer_changes`, with the expected payload, for each create, update, trash, restore and hard delete
@@ -427,6 +463,15 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   clears `app.system_move`; an assignee who leaves is cleared from an archived task; `purge_trash` of a
   folder holding an archived, separately trashed item (to the Inbox) and an archived, separately trashed
   subfolder (to the root, with its contents), and never of archived rows that are not trashed.
+- Trash: viewers list the trash; sections, `purge_at`, `trash_items_inside` and the literal title search;
+  non-members get nothing; `delete_forever` and `empty_trash` (owner only: 404 non-member first, 403
+  others, 409 `not_in_trash` for a live or merely hidden row) remove the object with its links,
+  revisions and link log, keep the other ends; a folder holding an archived, separately trashed item and
+  subfolder (moved to the Inbox / detached to the root, still trashed and archived) with `delete_forever`,
+  `empty_trash` and `purge_trash`; `app.system_move` cleared after every call; a client setting it gains
+  nothing; `delete_space_forever` (not in the trash, personal, non-member, editor, name compared exactly)
+  removes the space with its content, revisions, link log and memberships; `collab_store_document`
+  accepts edits made before `archived_at` (no revision, no version) and refuses later ones.
 - Maintenance: `purge_trash` removes records trashed longer ago than the interval (an old trashed folder with
   its subfolders and the items in them, old trashed projects and areas, an old trashed space with its
   folders and items) together with their versions and keeps newer trash; deleting a user removes

@@ -1,5 +1,60 @@
 # Changelog
 
+## 2026-12-14 · PARA step 5: trash
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`), para-model d, i.4, ADR-024:
+  - `list_trash(p_space, p_section, p_q)` is readable by any member. It returns `section` and `purge_at` (`deleted_at` + 30 days) and searches titles literally (`ILIKE`, escaped). `trash_items_inside(folder)` counts the items hidden with a folder.
+  - `delete_forever(type, id)`, `empty_trash(space)` and `delete_space_forever(space, confirm_name)` are security definer functions for owners only:
+    - A non-member gets 404 first, then a non-owner gets 403.
+    - Each entry is locked `for update` and re-read. If it was restored meanwhile, the answer is 55000 `not_in_trash` (409); `empty_trash` returns it as skipped instead.
+    - `delete_space_forever` gives 22023 `name_mismatch` (422) unless the name matches exactly, and 422 `personal_space`.
+  - One internal removal, `trash_remove_entry`, serves all three and `purge_trash` (spaces first). For a folder it:
+    - moves separately trashed items to the Inbox and detaches separately trashed subfolders to the Resources root, with `app.system_move` set only around those moves;
+    - deletes the revisions and `link_log` rows of every removed row. `purge_trash` now removes log rows too.
+  - Step 4 leftovers:
+    - `archive_place_check` locks the target folder `for key share` before reading its state.
+    - `collab_store_document(…, p_edited_at)` accepts a final store of edits made before `archived_at`, with no revision and no version bump. Edits made later are refused.
+    - `document_archive_time` locks the folder chain.
+    - `collab_create_checkpoint` writes nothing for an archived document. It keeps the contributors in the new column `documents.unversioned_contributor_ids` for the checkpoint after unarchive.
+    - `collab_load_document` also returns `space_id`.
+- API (`routes/trash.ts`):
+  - `GET /api/spaces/:id/trash?section=&q=&limit=&cursor=` (any member; `itemsInside` for folders on the page).
+  - `GET /api/trash/<kind>/:id` (preview, with `content` for documents and links for projects and areas).
+  - `DELETE /api/trash/<kind>/:id` → 204.
+  - `POST /api/spaces/:id/trash/empty` → `{ deleted, skipped }`.
+  - `POST /api/spaces/:id/delete-forever` `{ confirmName }` → 204.
+  - 409 `parent_trashed` adds `folderId` and `folderTitle` (the topmost trashed folder).
+  - `GET /api/spaces/trash` adds `purgeAt`.
+  - Item link lists no longer have `hiddenArchivedCount`.
+  - New errors: `not_in_trash`, `name_mismatch`. The `lockLive` comment now mentions `archiveRow`'s `FOR UPDATE`.
+- Collab: pending edits are stored as soon as `document.archived` arrives, or `folder.archived` for documents of that space, before the switch to read-only. The comment about lost edits is gone.
+- `@organizer/shared`: new `trash.ts` (list entry, page, previews, empty result, delete-forever body, `parent_trashed` body); `TrashedSpace.purgeAt`. `packages/db` types regenerated.
+- Docs: `CLAUDE.md` (routes, errors, collab, Domain rules: revisions and link log rows go with a permanently deleted object), `docs/database/README.md`, `db/README.md`.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, 610 checks, ALL TESTS PASSED (2 s).
+- `pnpm test`: exit 0 (27 s). Passed: shared 143, editor 6, auth 10, api 229, collab 32. 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm db:codegen`: exit 0, no drift.
+- All runs were on a scratch postgres:16 container through a psql wrapper, with `npx -y pnpm@12.28.0`.
+- strict-reviewer:
+  - Round 1 rejected the change over one blocker: a checkpoint still wrote a revision of an archived document. It was fixed, along with 6 minor findings: the chain lock in the store, the clock note, a test that could not fail, missing tests (empty-trash skip, area and folder link restore, stream after delete forever), `itemsInside` per page, and the flush scoped to the space.
+  - Round 2 approved it with 2 minor findings: contributors lost on an archived checkpoint, and a non-null assertion. Both were fixed.
+  - Round 3 approved it with 3 minor findings left open (see Open).
+
+**Open**
+
+- From review round 3:
+  - `organizer_app` can supply `unversioned_contributor_ids`, `content`, `ydoc` and `has_unversioned_changes` on INSERT (table-wide grant). Force them in a BEFORE INSERT trigger or use column grants.
+  - `unversioned_contributor_ids` has no foreign key. Account deletion (step 11) should clear a deleted user's id.
+- The pre-archive cut-off compares collab's clock with the database's clock, so the hosts must be NTP-synced.
+- The purge cron (Deploy) and `delete_account` (step 11) are not done.
+
 ## 2026-12-14 · PARA step 4: archive
 
 Not committed yet.

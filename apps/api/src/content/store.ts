@@ -167,7 +167,10 @@ export async function getActive<K extends Kind>(
  * A visible row locked `for no key update`: 404 if not visible or trashed; 403 if visible but the
  * update policy hides it from the locking select (e.g. a viewer). Not `for update`: that would block
  * the KEY SHARE lock a concurrent foreign-key check (e.g. another folder moved under this one) takes,
- * and with the folder advisory lock two moves could deadlock.
+ * and with the folder advisory lock two moves could deadlock. The exception is `archiveRow`
+ * (`content/archive.ts`), which takes `FOR UPDATE` after this on purpose: an archive must block the
+ * KEY SHARE locks of `t5_link_check` and `archive_place_check`, so a concurrent link to the row or
+ * create into the folder waits for the archive and then sees it.
  */
 export async function lockLive<K extends Kind>(
   trx: Transaction<DB>,
@@ -407,7 +410,7 @@ export async function restoreRow<K extends Kind>(
     select (${above}::uuid is null or folder_state(${above}::uuid) in ('live', 'archived'))
        and exists (select 1 from spaces s where s.id = ${row.space_id} and s.deleted_at is null)
        as live`.execute(trx);
-  if (!live[0]?.live) throw parentTrashed();
+  if (!live[0]?.live) throw parentTrashed(await topTrashedFolder(trx, above));
   const move = toInbox && (row as RowOf[ItemKind]).home !== 'inbox';
   const set = move
     ? sql`, home = 'inbox', folder_id = null,
@@ -417,6 +420,27 @@ export async function restoreRow<K extends Kind>(
     update ${sql.table(TABLE[kind])} set deleted_at = null ${set}
      where id = ${id} and deleted_at is not null returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
+  return rows[0];
+}
+
+/**
+ * The topmost trashed folder of the chain from `folderId` up to the Resources root (the one to restore
+ * first, TR-03 c2), or undefined (no folder, or only the space is in the trash).
+ */
+async function topTrashedFolder(
+  trx: Transaction<DB>,
+  folderId: string | null,
+): Promise<{ id: string; title: string } | undefined> {
+  if (folderId === null) return undefined;
+  const { rows } = await sql<{ id: string; title: string }>`
+    with recursive up as (
+      select f.id, f.parent_id, f.title, f.deleted_at, 1 as depth from folders f where f.id = ${folderId}
+      union all
+      select f.id, f.parent_id, f.title, f.deleted_at, up.depth + 1
+        from folders f join up on f.id = up.parent_id
+       where up.depth < 1000
+    )
+    select id, title from up where deleted_at is not null order by depth desc limit 1`.execute(trx);
   return rows[0];
 }
 

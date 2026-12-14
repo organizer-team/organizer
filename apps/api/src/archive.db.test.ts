@@ -606,15 +606,17 @@ describe.skipIf(!adminUrl)(
       expect(
         json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor)) as unknown as {
           projects: unknown[];
-          hiddenArchivedCount: number;
         },
-      ).toMatchObject({ projects: [{ id: pr.id, archived: false }], hiddenArchivedCount: 0 });
+      ).toMatchObject({ projects: [{ id: pr.id, archived: false }] });
+      // item link lists have no hiddenArchivedCount (archived chips are listed, marked archived)
+      expect(json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor))).not.toHaveProperty(
+        'hiddenArchivedCount',
+      );
       await archive(t.editor, 'projects', await get(t.editor, 'projects', pr), {});
       // item chips keep archived projects and areas, marked archived
       expect(json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor))).toMatchObject({
         projects: [{ id: pr.id, archived: true, status: 'active' }],
         areas: [],
-        hiddenArchivedCount: 0,
       });
       expect(json(await call('GET', `/api/areas/${ar.id}/links`, t.editor))).toMatchObject({
         projects: [],
@@ -625,7 +627,6 @@ describe.skipIf(!adminUrl)(
       expect((await call('DELETE', `/api/projects/${pr.id}`, t.editor)).statusCode).toBe(204);
       expect(json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor))).toMatchObject({
         projects: [],
-        hiddenArchivedCount: 0,
       });
       // removing a link to an archived end is allowed
       expect((await call('DELETE', `/api/links/${prTask.id}`, t.editor)).statusCode).toBe(204);
@@ -713,7 +714,7 @@ describe.skipIf(!adminUrl)(
       expect((await call('DELETE', `/api/folders/${f.id}`, t.editor)).statusCode).toBe(204);
       expect(err(await call('POST', `/api/tasks/${task.id}/restore`, t.editor))).toEqual([
         409,
-        { error: 'parent_trashed' },
+        { error: 'parent_trashed', folderId: f.id, folderTitle: 'F' },
       ]);
       expect(
         err(await call('POST', `/api/tasks/${task.id}/restore`, t.editor, { toInbox: 'yes' })),

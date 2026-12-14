@@ -278,8 +278,6 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
         home: { type: result.home, folderPath: result.path },
         projects: result.projects.map(chip),
         areas: result.areas.map(chip),
-        // archived ends are listed (with `archived`), so nothing is hidden here: always 0
-        hiddenArchivedCount: 0,
       });
     });
   }

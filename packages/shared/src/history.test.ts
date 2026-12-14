@@ -91,8 +91,11 @@ describe('history schemas', () => {
   });
 
   it('TrashedSpacesResponse', () => {
-    const s = { id, name: 'Team', deletedAt: ts, deletedBy: id };
+    const s = { id, name: 'Team', deletedAt: ts, deletedBy: id, purgeAt: ts };
     expect(TrashedSpacesResponse.parse({ spaces: [s] })).toEqual({ spaces: [s] });
+    // purgeAt is required (TR-04)
+    const noPurge = { ...s, purgeAt: undefined };
+    expect(TrashedSpacesResponse.safeParse({ spaces: [noPurge] }).success).toBe(false);
     expect(TrashedSpacesResponse.safeParse({ spaces: [{ ...s, deletedAt: null }] }).success).toBe(
       false,
     );

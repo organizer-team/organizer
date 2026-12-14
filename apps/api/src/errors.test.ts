@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { withUserTx } from './db/with-user-tx.js';
-import { ApiError, mapDbError } from './errors.js';
+import { ApiError, mapDbError, parentTrashed } from './errors.js';
 import { fakeDb } from './test-utils/fake-db.js';
 
 const pgError = (code: string, constraint?: string) =>
@@ -34,8 +34,21 @@ describe('mapDbError', () => {
     ['55000', 'archived', 409, 'archived'],
     ['22023', 'base_version_ahead', 422, 'invalid_request'],
     ['22023', 'base_version_stale', 409, 'conflict'],
+    ['55000', 'not_in_trash', 409, 'not_in_trash'],
+    ['22023', 'name_mismatch', 422, 'name_mismatch'],
   ])('%s / %s -> %i %s', (code, constraint, status, apiCode) => {
     expect(mapped(pgError(code, constraint))).toEqual({ status, code: apiCode });
+  });
+
+  it('parent_trashed names the topmost trashed folder when there is one', () => {
+    const id = '0b7e7f3e-8c1a-4a57-9d6e-2f0c6a1b2c3d';
+    const e = parentTrashed({ id, title: 'Projects' });
+    expect([e.status, e.code, e.extra]).toEqual([
+      409,
+      'parent_trashed',
+      { folderId: id, folderTitle: 'Projects' },
+    ]);
+    expect(parentTrashed().extra).toEqual({});
   });
 
   it('returns null (500 internal) for unknown pg errors and non-pg errors', () => {

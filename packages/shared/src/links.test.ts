@@ -144,7 +144,6 @@ describe('link lists', () => {
         home: { type: 'resources', folderPath: [{ id, title: 'F' }] },
         projects: [{ ...entry, type: 'project', status: 'active', archived: true }],
         areas: [],
-        hiddenArchivedCount: 0,
       }).home.folderPath,
     ).toHaveLength(1);
     // an item chip says whether the project or area is archived
@@ -153,9 +152,12 @@ describe('link lists', () => {
         home: { type: 'inbox', folderPath: [] },
         projects: [{ ...entry, type: 'project', status: 'active' }],
         areas: [],
-        hiddenArchivedCount: 0,
       }).success,
     ).toBe(false);
+    // item lists have no hiddenArchivedCount (archived chips are listed with `archived`)
+    expect(
+      ItemLinksResponse.parse({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
+    ).not.toHaveProperty('hiddenArchivedCount');
     // hiddenArchivedCount is required and a count
     expect(ProjectLinksResponse.safeParse({ areas: [], items: [] }).success).toBe(false);
     expect(

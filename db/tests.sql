@@ -1498,7 +1498,10 @@ begin
   perform test.zero_rows(format('update documents set title = ''v'' where id = %L', test.id('doc_q')), 'viewer cannot update documents');
   perform test.zero_rows(format('update tasks set deleted_at = now() where id = %L', test.id('task_q')), 'viewer cannot trash tasks');
   perform test.zero_rows(format('update events set title = ''v'' where id = %L', test.id('event_q')), 'viewer cannot update events');
-  perform test.fails(format('select * from list_trash(%L)', sp), 'viewer cannot list the trash', '42501', 'only owner or editor');
+  perform test.check((select count(*) from list_trash(sp)) >= 0, 'a viewer can list the trash (read only)');
+  perform test.fails(format('select delete_forever(''task'', %L)', test.id('task_q')),
+                     'a viewer cannot delete forever', '42501', 'only an owner');
+  perform test.fails(format('select * from empty_trash(%L)', sp), 'a viewer cannot empty the trash', '42501', 'only an owner');
   perform test.fails(format('select restore_revision(''task'', %L, 1)', test.id('task_q')),
                      'viewer cannot restore a version', '42501', 'only owner or editor');
 end $$;
@@ -1896,6 +1899,53 @@ begin
   update folders set deleted_at = null where id = test.id('arch_f');
 end $$;
 
+-- collab: the final store of edits made before an archive is accepted (content only: no revision, no
+-- new version); edits after the archive time are refused (p_edited_at, step-4 leftover)
+do $$
+declare d uuid := test.id('arch_d'); v int; v2 int; n int; at timestamptz;
+begin
+  update documents set archived_at = now() - interval '1 minute' where id = d;
+  select version into v from documents where id = d;
+  select count(*) into n from revisions where entity_id = d;
+  at := (select archived_at from documents where id = d);
+  perform collab_store_document(d, '\x0f'::bytea, '[{"type":"paragraph","content":"last words"}]', 'last words',
+                                at - interval '1 second');
+  perform test.check((select plain_text = 'last words' and ydoc = '\x0f'::bytea and version = v from documents where id = d)
+                     and (select count(*) from revisions where entity_id = d) = n,
+                     'collab_store_document accepts edits made before archived_at: content stored, no revision, no new version');
+  -- a checkpoint of the archived document writes nothing and keeps the flag (after the unarchive)
+  v2 := collab_create_checkpoint(d, null, array[test.id('c')]);
+  perform test.check(v2 = v
+                     and (select version = v and has_unversioned_changes and unversioned_contributor_ids = array[test.id('c')]
+                            from documents where id = d)
+                     and (select count(*) from revisions where entity_id = d) = n,
+                     'collab_create_checkpoint of an archived document: no revision, same version, flag and contributors kept');
+  perform test.fails(format('select collab_create_checkpoint(%L, null, ''{}'', 1)', d),
+                     'collab_create_checkpoint refuses a content restore of an archived document', 'P0002');
+  perform collab_store_document(d, '\x10'::bytea, '[]'::jsonb, 'exactly', at);
+  perform test.check((select plain_text = 'exactly' from documents where id = d), 'an edit at archived_at itself is accepted');
+  perform test.fails(format('select collab_store_document(%L, ''\x11''::bytea, ''[]''::jsonb, ''late'', %L::timestamptz)',
+                            d, at + interval '1 millisecond'),
+                     'collab_store_document refuses edits made after archived_at', 'P0002');
+  -- under an archived folder: the earliest archive time counts
+  update documents set archived_at = null where id = d;
+  update folders set archived_at = now() - interval '2 minutes' where id = test.id('arch_f');
+  perform test.fails(format('select collab_store_document(%L, ''\x12''::bytea, ''[]''::jsonb, ''late'', %L::timestamptz)',
+                            d, now() - interval '1 minute'),
+                     'collab_store_document refuses edits made after a folder above was archived', 'P0002');
+  perform collab_store_document(d, '\x13'::bytea, '[]'::jsonb, 'early', now() - interval '3 minutes');
+  perform test.check((select plain_text = 'early' from documents where id = d),
+                     'collab_store_document accepts edits made before a folder above was archived');
+  update folders set archived_at = null where id = test.id('arch_f');
+  v2 := collab_create_checkpoint(d, null, '{}');
+  perform test.check(v2 > v and (select count(*) from revisions where entity_id = d and version = v2 and 'content' = any (changed_fields)
+                                                        and contributor_ids = array[test.id('c')]) = 1
+                     and (select not has_unversioned_changes and unversioned_contributor_ids = '{}' from documents where id = d),
+                     'after the unarchive the kept changes are checkpointed with the contributors kept while archived');
+  perform test.check(not has_function_privilege('organizer_app', 'document_archive_time(timestamptz, uuid)', 'execute'),
+                     'the API roles cannot call document_archive_time');
+end $$;
+
 -- a member who leaves is cleared from archived tasks (FK action as the table owner)
 do $$
 declare t uuid := test.id('arch_t_sub');
@@ -1952,6 +2002,270 @@ begin
 end $$;
 select test.as_admin();
 
+-- ---------------------------------------------------------------- trash: list, delete forever, empty (para-model d)
+-- A fresh space: Alice owner, Bob viewer, Carol editor; Dave is not a member.
+select test.as_admin();
+do $$
+declare sp uuid;
+begin
+  insert into spaces (title, created_by) values ('Trash space', test.id('a')) returning id into sp;
+  insert into space_members (space_id, user_id, role) values (sp, test.id('b'), 'viewer'), (sp, test.id('c'), 'editor');
+  perform set_config('t.space_tr', sp::text, false);
+end $$;
+
+select test.as_user('c');
+do $$
+declare sp uuid := test.id('space_tr'); f uuid; sub uuid; sub2 uuid; t_hidden uuid; t_sep uuid; t_sub uuid; d_in uuid;
+        pr uuid; ar uuid; t_link uuid; t_pct uuid;
+begin
+  insert into folders (space_id, title) values (sp, 'Big folder') returning id into f;
+  insert into folders (space_id, parent_id, title) values (sp, f, 'Nested') returning id into sub;
+  insert into folders (space_id, parent_id, title) values (sp, f, 'Trashed sub') returning id into sub2;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden 1') returning id into t_hidden;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Hidden 2') returning id into d_in;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Separately trashed') returning id into t_sep;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub2, 'In trashed sub') returning id into t_sub;
+  insert into projects (space_id, title) values (sp, 'Project 100%_\') returning id into pr;
+  insert into areas (space_id, title) values (sp, 'Area') returning id into ar;
+  insert into tasks (space_id, title) values (sp, 'Linked inbox task') returning id into t_link;
+  insert into tasks (space_id, title) values (sp, 'Percent task') returning id into t_pct;
+  insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar);
+  insert into item_links (space_id, project_id, task_id) values (sp, pr, t_link);
+  insert into item_links (space_id, area_id, task_id) values (sp, ar, t_hidden);
+  update tasks set archived_at = now() where id = t_sep;
+  update folders set archived_at = now() where id = sub2;
+  update tasks set deleted_at = now() - interval '3 minutes' where id = t_sep;
+  update folders set deleted_at = now() - interval '2 minutes' where id = sub2;
+  update folders set deleted_at = now() - interval '1 minute' where id = f;
+  update projects set deleted_at = now() where id = pr;
+  update tasks set deleted_at = now() where id = t_pct;
+  perform set_config('t.tr_f', f::text, false);
+  perform set_config('t.tr_sub', sub::text, false);
+  perform set_config('t.tr_sub2', sub2::text, false);
+  perform set_config('t.tr_hidden', t_hidden::text, false);
+  perform set_config('t.tr_doc', d_in::text, false);
+  perform set_config('t.tr_sep', t_sep::text, false);
+  perform set_config('t.tr_tsub', t_sub::text, false);
+  perform set_config('t.tr_pr', pr::text, false);
+  perform set_config('t.tr_ar', ar::text, false);
+  perform set_config('t.tr_link', t_link::text, false);
+  perform set_config('t.tr_pct', t_pct::text, false);
+end $$;
+
+-- list_trash: viewers read it, by section, with purge_at, items_inside and a literal title search
+select test.as_user('b');
+do $$
+declare sp uuid := test.id('space_tr'); r record;
+begin
+  perform test.check((select count(*) from list_trash(sp)) = 5,
+                     'a viewer lists the trash: only rows with their own deleted_at (5)');
+  perform test.check(not exists (select 1 from list_trash(sp) where id in (test.id('tr_hidden'), test.id('tr_doc'), test.id('tr_sub'))),
+                     'rows hidden by a trashed folder are not listed separately');
+  select * into r from list_trash(sp) where id = test.id('tr_f');
+  perform test.check(r.section = 'resources' and trash_items_inside(r.id) = 2 and r.purge_at = r.deleted_at + interval '30 days',
+                     'a trashed folder: section resources, purge_at = deleted_at + 30 days, items_inside counts its hidden items (not the separately trashed ones)');
+  perform test.check(trash_items_inside(test.id('tr_sub2')) = 1,
+                     'trash_items_inside: a separately trashed subfolder counts its own');
+  perform test.check((select array_agg(id order by id) from list_trash(sp, 'projects')) = array[test.id('tr_pr')]
+                     and (select array_agg(id order by id) from list_trash(sp, 'inbox')) = array[test.id('tr_pct')]
+                     and (select count(*) from list_trash(sp, 'resources')) = 3
+                     and (select count(*) from list_trash(sp, 'areas')) = 0,
+                     'list_trash filters by section');
+  perform test.fails(format('select * from list_trash(%L, ''nope'')', sp), 'list_trash refuses an unknown section', '22023');
+  perform test.check((select array_agg(id) from list_trash(sp, null, '100%_\')) = array[test.id('tr_pr')]
+                     and (select count(*) from list_trash(sp, null, '%')) = 1
+                     and (select count(*) from list_trash(sp, null, '_')) = 1
+                     and (select count(*) from list_trash(sp, null, 'BIG')) = 1,
+                     'the title search is literal (%, _ and \ escaped) and case-insensitive');
+end $$;
+
+select test.as_user('d');
+select test.fails(format('select * from list_trash(%L)', test.id('space_tr')), 'a non-member cannot list the trash', '42501');
+select test.fails_c(format('select delete_forever(''project'', %L)', test.id('tr_pr')),
+                    'delete_forever: a non-member gets not_found first', 'P0002', 'not_found');
+select test.fails_c(format('select * from empty_trash(%L)', test.id('space_tr')),
+                    'empty_trash: a non-member gets not_found first', 'P0002', 'not_found');
+
+select test.as_user('c');
+select test.fails(format('select delete_forever(''project'', %L)', test.id('tr_pr')),
+                  'an editor cannot delete forever', '42501', 'only an owner');
+select test.fails(format('select * from empty_trash(%L)', test.id('space_tr')),
+                  'an editor cannot empty the trash', '42501', 'only an owner');
+
+-- a client setting app.system_move gains nothing: an archived row stays read only
+do $$
+begin
+  perform set_config('app.system_move', 'on', false);
+  perform test.fails_c(format('update tasks set home = ''inbox'', folder_id = null where id = %L', test.id('tr_tsub')),
+                       'a client setting app.system_move still cannot move an item of an archived folder', '55000', 'archived');
+  perform set_config('app.system_move', '', false);
+end $$;
+
+select test.as_admin();
+do $$
+begin
+  perform test.check(not has_function_privilege('organizer_app', 'trash_remove_entry(entity_type, uuid)', 'execute')
+                     and not has_function_privilege('organizer_auth', 'trash_remove_entry(entity_type, uuid)', 'execute'),
+                     'the API roles cannot call the internal removal directly');
+  perform test.check(has_function_privilege('organizer_app', 'delete_forever(entity_type, uuid)', 'execute')
+                     and has_function_privilege('organizer_app', 'empty_trash(uuid)', 'execute')
+                     and has_function_privilege('organizer_app', 'delete_space_forever(uuid, text)', 'execute')
+                     and not has_function_privilege('organizer_auth', 'delete_forever(entity_type, uuid)', 'execute')
+                     and not has_function_privilege('organizer_auth', 'empty_trash(uuid)', 'execute')
+                     and not has_function_privilege('organizer_auth', 'delete_space_forever(uuid, text)', 'execute'),
+                     'delete_forever, empty_trash, delete_space_forever: organizer_app only');
+  perform test.check((select bool_and(p.prosecdef and p.proconfig::text like '%search_path=%') from pg_proc p
+                       where p.pronamespace = 'public'::regnamespace
+                         and p.proname in ('delete_forever', 'empty_trash', 'delete_space_forever', 'purge_trash')),
+                     'delete_forever, empty_trash, delete_space_forever, purge_trash are security definer with a pinned search_path');
+end $$;
+
+-- delete_forever (owner)
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('space_tr');
+begin
+  perform test.fails_c(format('select delete_forever(''task'', %L)', test.id('tr_link')),
+                       'delete_forever of a live row: not_in_trash', '55000', 'not_in_trash');
+  perform test.fails_c(format('select delete_forever(''task'', %L)', test.id('tr_hidden')),
+                       'delete_forever of a row only hidden by a trashed folder: not_in_trash', '55000', 'not_in_trash');
+  perform test.fails_c(format('select delete_forever(''task'', %L)', gen_random_uuid()),
+                       'delete_forever of an unknown row: not_found', 'P0002', 'not_found');
+  perform test.fails(format('select delete_forever(''space'', %L)', sp), 'delete_forever refuses a space', '22023');
+
+  -- a project: its links (to an area and an item) cascade; its revisions and link log go with it
+  perform delete_forever('project', test.id('tr_pr'));
+  perform test.check(not exists (select 1 from projects where id = test.id('tr_pr'))
+                     and not exists (select 1 from revisions where entity_id = test.id('tr_pr'))
+                     and not exists (select 1 from link_log where owner_id = test.id('tr_pr') or target_id = test.id('tr_pr'))
+                     and not exists (select 1 from project_areas where project_id = test.id('tr_pr'))
+                     and not exists (select 1 from item_links where project_id = test.id('tr_pr')),
+                     'delete_forever removes a project with its links, revisions and link log');
+  perform test.check(exists (select 1 from areas where id = test.id('tr_ar')) and exists (select 1 from tasks where id = test.id('tr_link'))
+                     and exists (select 1 from link_log where owner_id = test.id('tr_ar')),
+                     'delete_forever keeps the other ends and their own link log');
+
+  -- a folder holding an archived, separately trashed item and an archived, separately trashed subfolder
+  perform delete_forever('folder', test.id('tr_f'));
+  perform test.check(current_setting('app.system_move', true) = '', 'delete_forever clears app.system_move after its moves');
+  perform test.check(not exists (select 1 from folders where id in (test.id('tr_f'), test.id('tr_sub')))
+                     and not exists (select 1 from tasks where id = test.id('tr_hidden'))
+                     and not exists (select 1 from documents where id = test.id('tr_doc'))
+                     and not exists (select 1 from revisions where entity_id in (test.id('tr_f'), test.id('tr_sub'), test.id('tr_hidden'), test.id('tr_doc')))
+                     and not exists (select 1 from link_log where target_id = test.id('tr_hidden')),
+                     'delete_forever of a folder removes its subtree and the items hidden with it, with their revisions and link log');
+  perform test.check((select home = 'inbox' and folder_id is null and deleted_at is not null and archived_at is not null
+                        from tasks where id = test.id('tr_sep')),
+                     'delete_forever moves an archived, separately trashed item of the folder to the Inbox (still trashed and archived)');
+  perform test.check((select parent_id is null and deleted_at is not null and archived_at is not null from folders where id = test.id('tr_sub2'))
+                     and (select folder_id = test.id('tr_sub2') from tasks where id = test.id('tr_tsub')),
+                     'delete_forever detaches an archived, separately trashed subfolder to the Resources root with its contents');
+  perform test.check(exists (select 1 from revisions where entity_id = test.id('tr_sep')),
+                     'a moved item keeps its revisions');
+end $$;
+
+-- empty_trash: everything with its own deleted_at; again a folder with archived, separately trashed content
+select test.as_user('c');
+do $$
+declare sp uuid := test.id('space_tr'); f uuid; sub uuid; t_sep uuid; t_in uuid;
+begin
+  insert into folders (space_id, title) values (sp, 'Folder 2') returning id into f;
+  insert into folders (space_id, parent_id, title) values (sp, f, 'Sub 2') returning id into sub;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 2') returning id into t_sep;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 2') returning id into t_in;
+  update tasks set archived_at = now() where id = t_sep;
+  update folders set archived_at = now() where id = sub;
+  update tasks set deleted_at = now() where id = t_sep;
+  update folders set deleted_at = now() where id = sub;
+  update folders set deleted_at = now() where id = f;
+  perform set_config('t.tr2_f', f::text, false);
+  perform set_config('t.tr2_in', t_in::text, false);
+end $$;
+
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('space_tr'); r record; before int;
+begin
+  before := (select count(*) from list_trash(sp));
+  select * into r from empty_trash(sp);
+  perform test.check(r.deleted = before and r.skipped = '[]'::jsonb,
+                     format('empty_trash returns the number removed (%s of %s) and no skipped entries', r.deleted, before));
+  perform test.check(current_setting('app.system_move', true) = '', 'empty_trash clears app.system_move');
+  perform test.check((select count(*) from list_trash(sp)) = 0
+                     and not exists (select 1 from folders where space_id = sp)
+                     and not exists (select 1 from tasks where id in (test.id('tr_sep'), test.id('tr_tsub'), test.id('tr2_in')))
+                     and not exists (select 1 from revisions where entity_id in (test.id('tr2_f'), test.id('tr2_in'), test.id('tr_sep'))),
+                     'empty_trash removes every entry, folders with archived, separately trashed content too, and their revisions');
+  perform test.check(exists (select 1 from tasks where id = test.id('tr_link')) and exists (select 1 from areas where id = test.id('tr_ar')),
+                     'empty_trash keeps live rows');
+end $$;
+
+-- purge_trash of a folder holding an archived, separately trashed (older, also due) item and subfolder
+select test.as_admin();
+do $$
+declare sp uuid := test.id('space_tr'); f uuid; sub uuid; t_sep uuid; t_in uuid;
+begin
+  perform set_config('app.user_id', test.id('c')::text, false);
+  insert into folders (space_id, title) values (sp, 'Folder 3') returning id into f;
+  insert into folders (space_id, parent_id, title) values (sp, f, 'Sub 3') returning id into sub;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 3') returning id into t_sep;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 3') returning id into t_in;
+  update tasks set archived_at = now() where id = t_sep;
+  update folders set archived_at = now() where id = sub;
+  update tasks set deleted_at = now() - interval '50 days' where id = t_sep;
+  update folders set deleted_at = now() - interval '45 days' where id = sub;
+  update folders set deleted_at = now() - interval '40 days' where id = f;
+  perform set_config('app.user_id', '', false);
+  perform purge_trash(interval '30 days');
+  perform test.check(not exists (select 1 from folders where id in (f, sub)) and not exists (select 1 from tasks where id in (t_sep, t_in))
+                     and not exists (select 1 from revisions where entity_id in (f, sub, t_sep, t_in)),
+                     'purge_trash removes a folder and its archived, separately trashed item and subfolder once all are due');
+  perform test.check(current_setting('app.system_move', true) = '', 'purge_trash clears app.system_move');
+end $$;
+
+-- delete_space_forever
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('space_tr'); n int;
+begin
+  perform test.fails_c(format('select delete_space_forever(%L, ''Trash space'')', sp),
+                       'delete_space_forever of a live space: not_in_trash', '55000', 'not_in_trash');
+  perform test.fails_c(format('select delete_space_forever(%L, ''Personal'')', test.id('space_a')),
+                       'delete_space_forever of a personal space (never in the trash): not_in_trash', '55000', 'not_in_trash');
+  insert into item_links (space_id, area_id, task_id) values (sp, test.id('tr_ar'), test.id('tr_link'));
+  update spaces set deleted_at = now() where id = sp;
+end $$;
+select test.as_user('c');
+select test.fails(format('select delete_space_forever(%L, ''Trash space'')', test.id('space_tr')),
+                  'an editor cannot delete a space forever', '42501', 'only an owner');
+select test.as_user('d');
+select test.fails_c(format('select delete_space_forever(%L, ''Trash space'')', test.id('space_tr')),
+                    'delete_space_forever: a non-member gets not_found', 'P0002', 'not_found');
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('space_tr');
+begin
+  perform test.fails_c(format('select delete_space_forever(%L, ''trash space'')', sp),
+                       'the confirmation name is compared exactly (case)', '22023', 'name_mismatch');
+  perform test.fails_c(format('select delete_space_forever(%L, ''Trash space '')', sp),
+                       'the confirmation name is compared exactly (no trimming)', '22023', 'name_mismatch');
+  perform test.check((select count(*) from link_log where space_id = sp) > 0, 'the space has a link log before');
+  perform delete_space_forever(sp, 'Trash space');
+end $$;
+select test.as_admin();
+do $$
+declare sp uuid := test.id('space_tr');
+begin
+  perform test.check(not exists (select 1 from spaces where id = sp)
+                     and not exists (select 1 from revisions where space_id = sp)
+                     and not exists (select 1 from link_log where space_id = sp)
+                     and not exists (select 1 from space_members where space_id = sp)
+                     and not exists (select 1 from tasks where space_id = sp)
+                     and not exists (select 1 from areas where space_id = sp),
+                     'delete_space_forever removes the space, its content, revisions, link log and memberships');
+end $$;
+select test.as_admin();
+
 -- ---------------------------------------------------------------- feed, maintenance
 
 do $$
@@ -1995,11 +2309,12 @@ begin
                      and not exists (select 1 from item_links where project_id = pr or space_id = old_space)
                      and not exists (select 1 from link_log where space_id = old_space),
                      'purge_trash removes links with their ends and the link log of a deleted space');
-  -- The purged project's 'linked' row stays (no FK to the ends): orphan log rows are kept until step 5
-  -- (purge of link_log rows), which will change this assertion.
-  perform test.check(exists (select 1 from link_log where owner_id = pr and op = 'linked')
-                     and not exists (select 1 from link_log where owner_id = pr and op = 'unlinked'),
-                     'purge_trash does not log the links it removes with their ends as unlinked');
+  -- D31: the link log of a purged object goes with it (as owner and as target); removing its links
+  -- is not logged as unlinks
+  perform test.check(not exists (select 1 from link_log where owner_id in (pr, ar) or target_id in (pr, ar)),
+                     'purge_trash removes the link log of purged objects and logs no unlinks');
+  perform test.check(not exists (select 1 from link_log where target_id = test.id('task_p')),
+                     'purge_trash removes the link log of items purged with their folder');
   perform test.check(exists (select 1 from tasks where id = young), 'purge_trash keeps items trashed more recently than the interval');
   perform test.check(not exists (select 1 from folders where id in (test.id('folder_p'), test.id('folder_q')))
                      and not exists (select 1 from tasks where id in (test.id('task_p'), test.id('task_q')))
@@ -2187,7 +2502,7 @@ begin
   perform test.check((select bool_and(p.prosecdef and p.proconfig::text like '%search_path=%')
                         from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%'),
                      'collab_* functions are security definer with a pinned search_path');
-  perform test.check(not has_function_privilege('organizer_app', 'collab_store_document(uuid, bytea, jsonb, text)', 'execute')
+  perform test.check(not has_function_privilege('organizer_app', 'collab_store_document(uuid, bytea, jsonb, text, timestamptz)', 'execute')
                      and not has_function_privilege('organizer_auth', 'collab_check_access(uuid, uuid)', 'execute')
                      and not has_function_privilege('organizer_app', 'collab_create_checkpoint(uuid, uuid, uuid[], int)', 'execute'),
                      'only organizer_collab can execute the collab_* functions');
@@ -2244,11 +2559,12 @@ begin
                      and collab_check_access(test.id('b'), d) is null
                      and collab_check_access(test.id('a'), gen_random_uuid()) is null,
                      'collab_check_access returns the role in the document''s space, NULL for non-members');
-  perform test.check(collab_load_document(d) is null, 'collab_load_document: a never-stored document has ydoc NULL');
+  perform test.check((select ydoc is null and space_id is not null from collab_load_document(d)),
+                     'collab_load_document: a never-stored document has ydoc NULL; it returns the space');
 
   delete from test.notices;
   at := collab_store_document(d, '\x0a0b'::bytea, '[{"type":"paragraph","content":"one"}]', 'one кенгуру');
-  perform test.check(collab_load_document(d) = '\x0a0b'::bytea, 'collab_store_document stores the ydoc');
+  perform test.check((select ydoc from collab_load_document(d)) = '\x0a0b'::bytea, 'collab_store_document stores the ydoc');
   perform test.check((select count(*) from test.notices) = 1
                      and (select payload from test.notices) = jsonb_build_object(
                            'type', 'document.content', 'id', d, 'spaceId', sp,
