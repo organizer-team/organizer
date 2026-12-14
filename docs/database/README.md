@@ -38,8 +38,8 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `project_areas`, `item_links`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (400 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (459 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -116,15 +116,35 @@ passwords and has no guest mode.
   insert and whenever `home` changes (Inbox order, newest arrival first) and cannot be written otherwise.
   `position` is the order in the home. There are no `area_id`, `parent_document_id`, `parent_task_id` or
   `links` columns any more.
-- Links (not entities: no version, no revision, no notification): `project_areas` (project ↔ area, one row,
+- Links (not entities: no version, no revision; ADR-020): `project_areas` (project ↔ area, one row,
   a position per side, unique pair) and `item_links` (exactly one owner of project, area, folder and
   exactly one target of document, task, event; `item_links_one_owner`, `item_links_one_target`; unique pair
   `item_links_pair_idx`). Every FK is composite with `space_id`, so both ends are in the link's space; they
-  cascade when an end is deleted. `created_by` defaults to the current user and cannot be supplied (column
-  INSERT grant); only positions can be updated. The link rules (both ends live, folder targets in
-  Resources, `already_linked`) come with the link routes.
-- RLS: content and link tables are readable by any member (viewer); insert and update need editor; links
-  can be deleted (unlinked) by an editor; content rows have no delete policy.
+  cascade when an end is deleted. `created_by` is the current user: trigger `t0_link_creator`
+  (`link_set_creator`) sets it from `app.user_id` like L4, and `organizer_app` cannot supply it (column
+  INSERT grant); only positions can be updated. Triggers on both tables:
+  - `t5_link_check` (`link_check`, before insert, invoker so RLS applies; `link_end_space` gives an end's
+    space if it is visible and active): both ends active (not trashed, folder chain live, space live), else
+    SQLSTATE P0002 constraint `not_found`; both in the link's space, else 23514 `cross_space`; a folder links
+    only an item with `home = 'resources'` that does not live directly in that folder, else 23514
+    `link_folder_target`; a pair at most once, else 23505 `already_linked` (the unique index and constraint
+    back it up under concurrency; the API maps all three to 409 `already_linked`). Existing links are never
+    checked again: they stay when an end is trashed or moves to the Inbox, and the list queries hide them.
+    The allowed pairs are the table shapes (project ↔ area, project/area/folder → item).
+  - `t9_log` (`link_write_log`, security definer, after insert or delete, not on position updates): one
+    `link_log` row (`op` `linked` | `unlinked`, `owner_type`/`owner_id` = project, area or folder,
+    `target_type`/`target_id` = area for `project_areas`, else the item, `link_id`, `created_by` =
+    `app.user_id`). A delete cascaded from deleting an end or the space (`purge_trash`, account deletion)
+    is not logged.
+  - `t9_notify` (`notify_link_change`): `link.created`, `link.deleted`, and `link.updated` when a position
+    changed; `id` = the link id, `version` null.
+- `link_log` (para-model g): the record of link changes (a project↔area change is read by both ends through
+  `link_log_owner_idx` and `link_log_target_idx`); no FK to the ends, so it outlives the link; it cascades
+  with its space. `organizer_app` can only select it (viewer, RLS); it is never updated or deleted, and an
+  undo (API) is a new row.
+- RLS: content and link tables and `link_log` are readable by any member (viewer); insert and update need
+  editor; links can be deleted (unlinked) by an editor; content rows have no delete policy; `link_log` has
+  no write policy or grant.
 
 ## Trash
 
@@ -190,8 +210,9 @@ Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent E
   {"type": "<kind>.<op>", "id": "<uuid>", "spaceId": "<uuid>", "version": 3}
   ```
 
-  - `kind`: `space`, `project`, `area`, `folder`, `document`, `task`, `event` (the table's kind; links send
-    nothing yet); `member` (`id` = the
+  - `kind`: `space`, `project`, `area`, `folder`, `document`, `task`, `event` (the table's kind); `link`
+    (`id` = the link id, `version` null; `created`, `updated` on a position change, `deleted`, also when
+    cascaded); `member` (`id` = the
     member's `user_id`) and `invite` (`id` = the invite id), whose `version` is `null`.
   - `op`: `created` (INSERT); `deleted` (`deleted_at` set, i.e. moved to the trash, or a hard DELETE such as
     `purge_trash`, with `id` and `version` from `OLD`); `restored` (`deleted_at` cleared); `updated` (any other
@@ -242,7 +263,7 @@ new version). The generated `search` column (GIN index) follows `plain_text`, so
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 400 `ok:` lines (on 2026-12-13): one per call of `test.check(...)`,
+A run of `tests.sql` prints 459 `ok:` lines (on 2026-12-14): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (some sections
 run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
@@ -278,17 +299,25 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   1–200 code points (documents may be empty), descriptions at most 10 000; areas have no parent; folders nest
   20 levels, a 21st level and a move that would push a subtree past 20 are `folder_too_deep`, a loop is
   `cycle`; deleting a folder deletes its subfolders.
-- Links: `project_areas` and `item_links` reject cross-space ends (FK), duplicates (unique), no or two owners
-  and no or two targets (CHECKs) and malformed positions; only positions can be updated; a viewer reads but
+- Links: `project_areas` and `item_links` reject cross-space ends (`cross_space`), duplicates
+  (`already_linked`), no or two owners and no or two targets (CHECKs), malformed positions, missing or
+  disallowed pairs, trashed ends and ends under a trashed folder (`not_found`, also for a non-member), and
+  folder links to an Inbox item or an item of that folder (`link_folder_target`); existing links stay when
+  an end is trashed or moved to the Inbox; only positions can be updated; a viewer reads but
   cannot link, reorder or unlink; an editor reorders and unlinks (the item never moves); deleting an item,
-  project or area deletes its links; `created_by` is the current user and cannot be supplied.
+  project or area deletes its links; `created_by` is the current user and cannot be supplied (forced also
+  for the table owner when `app.user_id` is set). `link_log` gets a row on link and unlink, none on a position
+  change; `organizer_app` cannot insert, update or delete it; viewers read it, non-members do not;
+  `purge_trash` removes links with their ends without logging them and the log of a purged space; restoring
+  a project or item version leaves links and the log unchanged.
 - Live updates: a payload has exactly the keys `type`, `id`, `spaceId`, `version`; exactly one notification
   on `organizer_changes`, with the expected payload, for each create, update, trash, restore and hard delete
   of a project, area and folder, and each create, update and hard delete of a document, task and event, for
   trashing and restoring a task (`deleted` / `restored` with the new version), for creating, renaming,
   trashing and restoring a space, for adding a member, changing their role and removing them, and for
   creating and revoking an invite; `member.created` and `invite.updated` on accepting an invite;
-  `space.deleted` and the cascaded `member.deleted` when a space is hard-deleted; none for a link insert, a
+  `space.deleted` and the cascaded `member.deleted` when a space is hard-deleted; `link.created`,
+  `link.updated` and the cascaded `link.deleted` for links; none for a no-op link update, a
   no-op task update, a `ydoc`-only or `content`/`plain_text`-only document update; `document.updated` with
   the new version for a document checkpoint. For this section the
   tests replace `public.organizer_send_notify` with a recording version that writes each call to

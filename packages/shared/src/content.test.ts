@@ -89,6 +89,8 @@ describe('content request schemas', () => {
     expect(UpdateTaskBody.safeParse({ baseVersion: 0, title: 'x' }).success).toBe(false);
     expect(UpdateTaskBody.safeParse({ baseVersion: 1, status: 'done' }).success).toBe(true);
     expect(UpdateTaskBody.safeParse({ baseVersion: 1, status: 'finished' }).success).toBe(false);
+    // position, home and folder change only through …/move
+    expect(UpdateTaskBody.safeParse({ baseVersion: 1, position: 'a1' }).success).toBe(false);
   });
 
   it('CreateEventBody: endsAt >= startsAt, valid time zone', () => {

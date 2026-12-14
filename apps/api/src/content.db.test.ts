@@ -630,10 +630,20 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     ]);
     // move the last one to the front
     const front = generateKeyBetween(null, first.position);
-    const res = await call('PATCH', `/api/tasks/${last.id}`, t.editor, {
+    // PATCH no longer takes a position (reorder is …/move)
+    const patched = await call('PATCH', `/api/tasks/${last.id}`, t.editor, {
       baseVersion: 1,
       position: front,
     });
+    expect([patched.statusCode, patched.json()]).toEqual([400, { error: 'invalid_request' }]);
+    for (const path of ['documents', 'events']) {
+      const r = await call('PATCH', `/api/${path}/${crypto.randomUUID()}`, t.editor, {
+        baseVersion: 1,
+        position: front,
+      });
+      expect([path, r.statusCode]).toEqual([path, 400]);
+    }
+    const res = await call('POST', `/api/tasks/${last.id}/move`, t.editor, { position: front });
     expect(json(res).position).toBe(front);
     expect((await items(t.viewer, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
       last.id,

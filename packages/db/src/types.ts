@@ -127,7 +127,7 @@ export interface Folders {
 export interface ItemLinks {
   area_id: string | null;
   created_at: Generated<Timestamp>;
-  created_by: Generated<string | null>;
+  created_by: ColumnType<string | null, never, never>;
   document_id: string | null;
   event_id: string | null;
   folder_id: string | null;
@@ -138,11 +138,24 @@ export interface ItemLinks {
   task_id: string | null;
 }
 
+export interface LinkLog {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  id: ColumnType<string, never, never>;
+  link_id: string;
+  op: string;
+  owner_id: string;
+  owner_type: EntityType;
+  space_id: string;
+  target_id: string;
+  target_type: EntityType;
+}
+
 export interface ProjectAreas {
   area_id: string;
   area_position: Generated<string>;
   created_at: Generated<Timestamp>;
-  created_by: Generated<string | null>;
+  created_by: ColumnType<string | null, never, never>;
   id: Generated<string>;
   project_id: string;
   project_position: Generated<string>;
@@ -260,6 +273,7 @@ export interface DB {
   events: Events;
   folders: Folders;
   item_links: ItemLinks;
+  link_log: LinkLog;
   project_areas: ProjectAreas;
   projects: Projects;
   revisions: Revisions;

@@ -1,0 +1,241 @@
+import type { DB } from '@organizer/db';
+import {
+  AreaLinksResponse,
+  CreateLinkBody,
+  EntityParams,
+  ItemLinksResponse,
+  Link,
+  LinkBatchBody,
+  LinkBatchResponse,
+  LinkLogParams,
+  ProjectLinksResponse,
+  UndoLinkResponse,
+  UpdateLinkBody,
+  type LinkBatchResult,
+  type ProjectStatus,
+} from '@organizer/shared';
+import type { FastifyInstance } from 'fastify';
+import { sql, type Kysely, type Transaction } from 'kysely';
+import { addLink, moveLink, removeLink, toLink, undoLinkLog } from '../content/links.js';
+import {
+  activeInList,
+  getLive,
+  ITEM_KINDS,
+  liveFoldersCte,
+  parse,
+  TABLE,
+  type ItemKind,
+} from '../content/store.js';
+import { withUserTx } from '../db/with-user-tx.js';
+import { ApiError, mapDbError } from '../errors.js';
+import { checkPosition } from './content.js';
+import { currentUser } from './me.js';
+
+/**
+ * Link routes (ADR-020, para-model.md i.1, i.2): add, batch, reorder, remove, undo a link log entry,
+ * and the link lists of a project, an area and an item. Rules and permissions come from the database
+ * (t5_link_check, RLS); every list shows only active ends (`activeInList`).
+ */
+
+interface LinkedRow {
+  link_id: string;
+  position: string;
+  other: string | null;
+  type: string;
+  id: string;
+  title: string;
+  status: ProjectStatus | null;
+}
+
+const toLinked = (r: LinkedRow) => ({
+  linkId: r.link_id,
+  position: r.position,
+  ...(r.other === null ? {} : { otherPosition: r.other }),
+  type: r.type,
+  id: r.id,
+  title: r.title,
+  ...(r.status === null ? {} : { status: r.status }),
+});
+
+/** Active items linked by `owner` (`project_id`, `area_id`), in the owner's order. */
+async function linkedItems(
+  trx: Transaction<DB>,
+  spaceId: string,
+  ownerCol: 'project_id' | 'area_id',
+  ownerId: string,
+): Promise<LinkedRow[]> {
+  const part = (kind: ItemKind) => sql`
+    select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, t.title,
+           null::text as status
+      from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+     where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${activeInList(kind)}`;
+  const { rows } = await sql<LinkedRow>`
+    ${liveFoldersCte(spaceId)}
+    select x.* from (${sql.join(
+      ITEM_KINDS.map((k) => part(k)),
+      sql` union all `,
+    )}) x
+    order by x.position collate "C", x.link_id`.execute(trx);
+  return rows;
+}
+
+/** Runs one batch entry in its own savepoint: its error becomes `{ error }`, never the whole call. */
+async function entry(
+  trx: Transaction<DB>,
+  fn: () => Promise<LinkBatchResult>,
+): Promise<LinkBatchResult> {
+  await sql`savepoint link_batch_entry`.execute(trx);
+  try {
+    const result = await fn();
+    await sql`release savepoint link_batch_entry`.execute(trx);
+    return result;
+  } catch (err) {
+    await sql`rollback to savepoint link_batch_entry`.execute(trx);
+    await sql`release savepoint link_batch_entry`.execute(trx);
+    const api = err instanceof ApiError ? err : mapDbError(err);
+    if (!api) throw err;
+    return { error: api.code };
+  }
+}
+
+export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
+  const tx = <T>(userId: string, fn: (trx: Transaction<DB>) => Promise<T>) =>
+    withUserTx(db, userId, fn);
+
+  app.post('/api/links', async (request, reply) => {
+    const me = currentUser(request);
+    const body = parse(CreateLinkBody, request.body);
+    checkPosition(body.position);
+    const link = await tx(me.id, (trx) => addLink(trx, body.from, body.to, body.position));
+    return reply.code(201).send(Link.parse(toLink(link)));
+  });
+
+  // Adds, then removes, each in its own savepoint (PA-07 c4: never all-or-nothing). A viewer gets
+  // `forbidden` per entry.
+  app.post('/api/links/batch', async (request) => {
+    const me = currentUser(request);
+    const body = parse(LinkBatchBody, request.body);
+    const results = await tx(me.id, async (trx) => {
+      const out: LinkBatchResult[] = [];
+      for (const pair of body.add) {
+        out.push(
+          await entry(trx, async () => ({
+            ok: true,
+            link: toLink(await addLink(trx, pair.from, pair.to)),
+          })),
+        );
+      }
+      for (const id of body.remove) {
+        out.push(
+          await entry(trx, async () => {
+            await removeLink(trx, id);
+            return { ok: true };
+          }),
+        );
+      }
+      return out;
+    });
+    return LinkBatchResponse.parse({ results });
+  });
+
+  app.patch('/api/links/:id', async (request) => {
+    const me = currentUser(request);
+    const { id } = parse(EntityParams, request.params);
+    const body = parse(UpdateLinkBody, request.body);
+    checkPosition(body.position);
+    const link = await tx(me.id, (trx) => moveLink(trx, id, body.side, body.position));
+    return Link.parse(toLink(link));
+  });
+
+  app.delete('/api/links/:id', async (request, reply) => {
+    const me = currentUser(request);
+    const { id } = parse(EntityParams, request.params);
+    await tx(me.id, (trx) => removeLink(trx, id));
+    return reply.code(204).send();
+  });
+
+  app.post('/api/link-log/:logId/undo', async (request) => {
+    const me = currentUser(request);
+    const { logId } = parse(LinkLogParams, request.params);
+    const link = await tx(me.id, (trx) => undoLinkLog(trx, logId));
+    return UndoLinkResponse.parse({ link: link === null ? null : toLink(link) });
+  });
+
+  // ------------------------------------------------------------ link lists
+
+  app.get('/api/projects/:id/links', async (request) => {
+    const me = currentUser(request);
+    const { id } = parse(EntityParams, request.params);
+    const result = await tx(me.id, async (trx) => {
+      const project = await getLive(trx, 'project', id);
+      const { rows: areas } = await sql<LinkedRow>`
+        select pa.id as link_id, pa.project_position as position, pa.area_position as other,
+               'area' as type, t.id, t.title, null::text as status
+          from project_areas pa join areas t on t.id = pa.area_id
+         where pa.project_id = ${id} and ${activeInList('area')}
+         order by pa.project_position, pa.id`.execute(trx);
+      const items = await linkedItems(trx, project.space_id, 'project_id', id);
+      return { areas, items };
+    });
+    return ProjectLinksResponse.parse({
+      areas: result.areas.map(toLinked),
+      items: result.items.map(toLinked),
+    });
+  });
+
+  app.get('/api/areas/:id/links', async (request) => {
+    const me = currentUser(request);
+    const { id } = parse(EntityParams, request.params);
+    const result = await tx(me.id, async (trx) => {
+      const area = await getLive(trx, 'area', id);
+      const { rows: projects } = await sql<LinkedRow>`
+        select pa.id as link_id, pa.area_position as position, pa.project_position as other,
+               'project' as type, t.id, t.title, t.status::text as status
+          from project_areas pa join projects t on t.id = pa.project_id
+         where pa.area_id = ${id} and ${activeInList('project')}
+         order by pa.area_position, pa.id`.execute(trx);
+      const items = await linkedItems(trx, area.space_id, 'area_id', id);
+      return { projects, items };
+    });
+    return AreaLinksResponse.parse({
+      projects: result.projects.map(toLinked),
+      items: result.items.map(toLinked),
+    });
+  });
+
+  // An item's home (with its folder path) and the active projects and areas it is linked to, in the
+  // order they were linked.
+  for (const kind of ITEM_KINDS) {
+    app.get(`/api/${TABLE[kind]}/:id/links`, async (request) => {
+      const me = currentUser(request);
+      const { id } = parse(EntityParams, request.params);
+      const result = await tx(me.id, async (trx) => {
+        const item = await getLive(trx, kind, id);
+        const { rows: path } = await sql<{ id: string; title: string }>`
+          with recursive up as (
+            select f.id, f.parent_id, f.title, 1 as depth from folders f
+             where f.id = ${item.folder_id}::uuid
+            union all
+            select f.id, f.parent_id, f.title, up.depth + 1
+              from folders f join up on f.id = up.parent_id
+             where up.depth < 1000
+          )
+          select id, title from up order by depth desc`.execute(trx);
+        const ends = (owner: 'project' | 'area') => sql<LinkedRow>`
+          select l.id as link_id, l.position, null::text as other, ${owner}::text as type, t.id,
+                 t.title, ${owner === 'project' ? sql`t.status::text` : sql`null::text`} as status
+            from item_links l join ${sql.table(TABLE[owner])} t on t.id = ${sql.ref(`l.${owner}_id`)}
+           where ${sql.ref(`l.${kind}_id`)} = ${id} and ${activeInList(owner)}
+           order by l.created_at, l.id`;
+        const { rows: projects } = await ends('project').execute(trx);
+        const { rows: areas } = await ends('area').execute(trx);
+        return { home: item.home, path, projects, areas };
+      });
+      return ItemLinksResponse.parse({
+        home: { type: result.home, folderPath: result.path },
+        projects: result.projects.map(toLinked),
+        areas: result.areas.map(toLinked),
+      });
+    });
+  }
+}

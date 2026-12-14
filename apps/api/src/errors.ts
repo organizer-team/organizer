@@ -23,6 +23,13 @@ export const forbidden = () => new ApiError(403, 'forbidden');
 export const crossSpace = () => new ApiError(422, 'cross_space');
 /** Restore or move under an area (or space) that is itself in the trash. */
 export const parentTrashed = () => new ApiError(409, 'parent_trashed');
+/** The pair is already linked (t5_link_check or the links' unique index / constraint). */
+export const alreadyLinked = () => new ApiError(409, 'already_linked');
+const LINK_UNIQUE = new Set([
+  'already_linked',
+  'item_links_pair_idx',
+  'project_areas_project_id_area_id_key',
+]);
 /** PATCH: a requested field was changed by someone else since `baseVersion`. */
 export function editConflict(current: unknown, conflictingFields: string[]): ApiError {
   const body = ConflictResponse.parse({ error: 'conflict', current, conflictingFields });
@@ -53,7 +60,12 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'cycle') return new ApiError(422, 'cycle');
       if (constraint === 'folder_too_deep') return new ApiError(422, 'folder_too_deep');
       if (constraint === 'cross_space') return crossSpace();
+      // a folder links only items in Resources that do not live in that folder (t5_link_check)
+      if (constraint === 'link_folder_target') return new ApiError(422, 'invalid_request');
       return null;
+    // A link end that is not visible or not active (t5_link_check).
+    case 'P0002':
+      return constraint === 'not_found' ? notFound() : null;
     case '22023':
       if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');
       if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
@@ -63,9 +75,10 @@ export function mapDbError(err: unknown): ApiError | null {
     case '40P01':
       return new ApiError(409, 'conflict');
     case '23505':
-      return constraint === 'already_member'
-        ? new ApiError(409, 'already_member')
-        : new ApiError(409, 'conflict');
+      if (constraint === 'already_member') return new ApiError(409, 'already_member');
+      // t5_link_check, or the unique index / constraint under concurrent adds
+      if (LINK_UNIQUE.has(constraint as string)) return alreadyLinked();
+      return new ApiError(409, 'conflict');
     default:
       return null;
   }

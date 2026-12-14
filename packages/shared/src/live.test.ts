@@ -4,8 +4,11 @@ import { ChangeMessage, ChangeType, StreamMessage } from './index.js';
 const id = '00000000-0000-4000-8000-000000000001';
 
 describe('StreamMessage', () => {
-  it('has 36 change types, project and folder included', () => {
-    expect(ChangeType.options).toHaveLength(36);
+  it('has 40 change types, project, folder and link included', () => {
+    expect(ChangeType.options).toHaveLength(40);
+    for (const op of ['created', 'updated', 'deleted']) {
+      expect(ChangeType.options).toContain(`link.${op}`);
+    }
     expect(ChangeType.options).toContain('space.restored');
     expect(ChangeType.options).toContain('invite.deleted');
     for (const kind of ['project', 'area', 'folder']) {
@@ -25,6 +28,7 @@ describe('StreamMessage', () => {
     { type: 'project.created', id, spaceId: id, version: 1 },
     { type: 'folder.deleted', id, spaceId: id, version: 3 },
     { type: 'area.restored', id, spaceId: id, version: 4 },
+    { type: 'link.created', id, spaceId: id, version: null },
   ])('accepts %j', (msg) => {
     expect(StreamMessage.parse(msg)).toEqual(msg);
   });

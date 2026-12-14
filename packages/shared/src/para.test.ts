@@ -91,6 +91,9 @@ describe('item placement', () => {
     [{ home: 'inbox', folderId: id }, false],
     [{ linkTo: [{ type: 'project', id }] }, true],
     [{ linkTo: [{ type: 'folder', id }] }, false],
+    [{ home: 'resources', linkTo: [{ type: 'area', id }] }, true],
+    [{ home: 'inbox', linkTo: [{ type: 'area', id }] }, false],
+    [{ home: 'inbox', linkTo: [] }, true],
   ])('create body %j → %s', (extra, ok) => {
     expect(CreateDocumentBody.safeParse({ spaceId: id, title: '', ...extra }).success).toBe(ok);
     expect(CreateTaskBody.safeParse({ spaceId: id, title: 'T', ...extra }).success).toBe(ok);
@@ -146,6 +149,14 @@ describe('lists', () => {
     expect(ResourceEntry.safeParse({ ...doc, entry: 'link', type: 'document' }).success).toBe(
       false,
     );
+    expect(
+      ResourceEntry.parse({
+        entry: 'link',
+        linkId: id,
+        position: 'a1',
+        item: { ...doc, type: 'document' },
+      }),
+    ).toMatchObject({ entry: 'link', linkId: id });
   });
 
   it('inbox items carry their type', () => {

@@ -306,10 +306,10 @@ create index events_range_idx  on events (space_id, start_at) where deleted_at i
 create index events_labels_idx on events using gin (labels);
 
 -- ---------------------------------------------------------------- links (ADR-019, para-model b.4)
--- Links are not entities: no version, no revision. Every FK is composite with space_id, so both ends
--- are in the link's space. created_by defaults to the current user; organizer_app cannot supply it
--- (column-level INSERT grant). The link rules (both ends live, folder targets in Resources, ...) come
--- with the link routes.
+-- Links are not entities: no version, no revision; adds and removes are logged in link_log (ADR-020).
+-- Every FK is composite with space_id, so both ends are in the link's space. created_by is the current
+-- user (trigger t0_link_creator; organizer_app cannot supply it: column-level INSERT grant). The link
+-- rules (both ends active, folder targets in Resources, no duplicate) are trigger t5_link_check.
 
 -- Project <-> area: one row, a position on each side (D26).
 create table project_areas (
@@ -355,6 +355,26 @@ create unique index item_links_pair_idx on item_links
   (coalesce(project_id, area_id, folder_id), coalesce(document_id, task_id, event_id));
 create index item_links_owner_idx on item_links (coalesce(project_id, area_id, folder_id), position);
 create index item_links_target_idx on item_links (coalesce(document_id, task_id, event_id));
+
+-- Link changes (para-model g, ADR-020): one row per add ('linked') or remove ('unlinked') of a link,
+-- written only by the security definer trigger t9_log on project_areas and item_links (position
+-- changes are not logged). owner = project, area or folder; target = area (project_areas), document,
+-- task or event. No FK to the ends: the log outlives the link; it goes with its space (cascade).
+-- Never updated or deleted by organizer_app (no grants); an undo is a new row.
+create table link_log (
+  id          bigint generated always as identity primary key,
+  space_id    uuid not null references spaces (id) on delete cascade,
+  op          text not null check (op in ('linked', 'unlinked')),
+  owner_type  entity_type not null,   -- project | area | folder
+  owner_id    uuid not null,
+  target_type entity_type not null,   -- area (for project_areas) | document | task | event
+  target_id   uuid not null,
+  link_id     uuid not null,
+  created_by  uuid references users (id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+create index link_log_owner_idx  on link_log (owner_id, created_at desc, id);
+create index link_log_target_idx on link_log (target_id, created_at desc, id);
 
 -- ---------------------------------------------------------------- revision log
 
@@ -1506,6 +1526,209 @@ begin
     or (r.entity_type = 'area'     and not exists (select 1 from areas     x where x.id = r.entity_id));
 end $$;
 
+-- ================================================================ links (ADR-020, para-model b.4, g, h)
+
+-- t0_link_creator: under the API (app.user_id set) a link's creator is always the current user (like
+-- L4 in bump_version), and created_at is the insert time.
+create function link_set_creator() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if app_user_id() is not null then
+    new.created_by := app_user_id();
+  end if;
+  new.created_at := now();
+  return new;
+end $$;
+
+-- The space of a link end if it is visible and active: not in the trash, its folder chain live
+-- (folders, items) and its space not in the trash; NULL otherwise. Invoker: RLS applies, so an end the
+-- user cannot see is NULL too.
+create function link_end_space(p_type entity_type, p_id uuid) returns uuid
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid;
+  v_ok boolean;
+begin
+  if p_type = 'project' then
+    select space_id, deleted_at is null into v_space, v_ok from projects where id = p_id;
+  elsif p_type = 'area' then
+    select space_id, deleted_at is null into v_space, v_ok from areas where id = p_id;
+  elsif p_type = 'folder' then
+    select space_id, folder_state(id) = 'live' into v_space, v_ok from folders where id = p_id;
+  elsif p_type in ('document', 'task', 'event') then
+    execute format('select space_id from %I where id = $1', p_type::text || 's') into v_space using p_id;
+    return case when item_is_active(p_type, p_id) then v_space end;
+  else
+    return null;
+  end if;
+  if v_space is null or not v_ok
+     or not exists (select 1 from spaces s where s.id = v_space and s.deleted_at is null) then
+    return null;
+  end if;
+  return v_space;
+end $$;
+
+-- t5_link_check (before insert; existing links are never checked again, they stay when an end is
+-- trashed or moves to the Inbox and are hidden by the list queries):
+-- - both ends visible and active, else P0002 constraint not_found (API 404);
+-- - both ends in the link's space, else 23514 cross_space (API 422; the composite FKs also hold it);
+-- - a folder links only an item whose home is Resources and that does not live directly in that
+--   folder, else 23514 link_folder_target (API 422 invalid_request);
+-- - a pair is linked at most once, else 23505 already_linked (API 409; the unique index
+--   item_links_pair_idx and the unique constraint of project_areas back it up under concurrency).
+-- The allowed pairs (project-area, project/area/folder-item) are the table shapes themselves.
+create function link_check() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_row jsonb := to_jsonb(new);
+  v_owner_type entity_type;
+  v_owner uuid;
+  v_target_type entity_type;
+  v_target uuid;
+  v_space uuid;
+  v_home item_home;
+  v_folder uuid;
+  v_dup boolean;
+begin
+  if tg_table_name = 'project_areas' then
+    v_owner_type := 'project';
+    v_owner := new.project_id;
+    v_target_type := 'area';
+    v_target := new.area_id;
+  else
+    if num_nonnulls(v_row ->> 'project_id', v_row ->> 'area_id', v_row ->> 'folder_id') <> 1
+       or num_nonnulls(v_row ->> 'document_id', v_row ->> 'task_id', v_row ->> 'event_id') <> 1 then
+      return new;   -- the CHECKs item_links_one_owner / item_links_one_target reject it
+    end if;
+    v_owner_type := case when v_row ->> 'project_id' is not null then 'project'
+                         when v_row ->> 'area_id' is not null then 'area' else 'folder' end;
+    v_owner := coalesce(v_row ->> 'project_id', v_row ->> 'area_id', v_row ->> 'folder_id')::uuid;
+    v_target_type := case when v_row ->> 'document_id' is not null then 'document'
+                          when v_row ->> 'task_id' is not null then 'task' else 'event' end;
+    v_target := coalesce(v_row ->> 'document_id', v_row ->> 'task_id', v_row ->> 'event_id')::uuid;
+  end if;
+  if v_owner is null or v_target is null then
+    return new;   -- NOT NULL rejects it
+  end if;
+  foreach v_space in array array[link_end_space(v_owner_type, v_owner), link_end_space(v_target_type, v_target)] loop
+    if v_space is null then
+      raise exception 'link end not found' using errcode = 'P0002', constraint = 'not_found';
+    end if;
+    if v_space <> new.space_id then
+      raise exception 'link ends must be in the link''s space' using errcode = '23514', constraint = 'cross_space';
+    end if;
+  end loop;
+  if v_owner_type = 'folder' then
+    execute format('select home, folder_id from %I where id = $1', v_target_type::text || 's')
+      into v_home, v_folder using v_target;
+    if v_home is distinct from 'resources' or v_folder is not distinct from v_owner then
+      raise exception 'a folder links only items in Resources outside that folder'
+        using errcode = '23514', constraint = 'link_folder_target';
+    end if;
+  end if;
+  if tg_table_name = 'project_areas' then
+    v_dup := exists (select 1 from project_areas where project_id = v_owner and area_id = v_target);
+  else
+    v_dup := exists (select 1 from item_links
+                      where coalesce(project_id, area_id, folder_id) = v_owner
+                        and coalesce(document_id, task_id, event_id) = v_target);
+  end if;
+  if v_dup then
+    raise exception 'already linked' using errcode = '23505', constraint = 'already_linked';
+  end if;
+  return new;
+end $$;
+
+-- t9_log: writes link_log ('linked' on insert, 'unlinked' on delete; not on position updates).
+-- created_by is app.user_id. A delete cascaded from deleting an end or the space (purge_trash,
+-- account deletion) is not an unlink and is not logged (the log of a deleted space goes with it).
+create function link_write_log() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_row jsonb;
+  v_owner_type entity_type;
+  v_owner uuid;
+  v_target_type entity_type;
+  v_target uuid;
+  v_space uuid;
+  v_exists boolean;
+begin
+  v_row := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  v_space := (v_row ->> 'space_id')::uuid;
+  if tg_table_name = 'project_areas' then
+    v_owner_type := 'project';
+    v_owner := (v_row ->> 'project_id')::uuid;
+    v_target_type := 'area';
+    v_target := (v_row ->> 'area_id')::uuid;
+  else
+    v_owner_type := case when v_row ->> 'project_id' is not null then 'project'
+                         when v_row ->> 'area_id' is not null then 'area' else 'folder' end;
+    v_owner := coalesce(v_row ->> 'project_id', v_row ->> 'area_id', v_row ->> 'folder_id')::uuid;
+    v_target_type := case when v_row ->> 'document_id' is not null then 'document'
+                          when v_row ->> 'task_id' is not null then 'task' else 'event' end;
+    v_target := coalesce(v_row ->> 'document_id', v_row ->> 'task_id', v_row ->> 'event_id')::uuid;
+  end if;
+  if tg_op = 'DELETE' then
+    if not exists (select 1 from spaces where id = v_space) then
+      return null;
+    end if;
+    execute format('select exists (select 1 from %I where id = $1) and exists (select 1 from %I where id = $2)',
+                   v_owner_type::text || 's', v_target_type::text || 's')
+      into v_exists using v_owner, v_target;
+    if not v_exists then
+      return null;
+    end if;
+  end if;
+  insert into link_log (space_id, op, owner_type, owner_id, target_type, target_id, link_id, created_by)
+  values (v_space, case when tg_op = 'DELETE' then 'unlinked' else 'linked' end,
+          v_owner_type, v_owner, v_target_type, v_target, (v_row ->> 'id')::uuid, app_user_id());
+  return null;
+end $$;
+
+-- t9_notify: {"type": "link.created" | "link.deleted" | "link.updated", "id": link id, "spaceId",
+-- "version": null}; updated only when a position changed (para-model h).
+create function notify_link_change() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_row jsonb;
+  v_op text;
+begin
+  if tg_op = 'INSERT' then
+    v_row := to_jsonb(new);
+    v_op := 'created';
+  elsif tg_op = 'DELETE' then
+    v_row := to_jsonb(old);
+    v_op := 'deleted';
+  else
+    -- only a position change (not e.g. created_by cleared by account deletion)
+    if (to_jsonb(new) ->> 'position', to_jsonb(new) ->> 'project_position', to_jsonb(new) ->> 'area_position')
+       is not distinct from
+       (to_jsonb(old) ->> 'position', to_jsonb(old) ->> 'project_position', to_jsonb(old) ->> 'area_position') then
+      return null;
+    end if;
+    v_row := to_jsonb(new);
+    v_op := 'updated';
+  end if;
+  perform public.organizer_send_notify('organizer_changes', json_build_object(
+    'type',    'link.' || v_op,
+    'id',      v_row -> 'id',
+    'spaceId', v_row -> 'space_id',
+    'version', null)::text);
+  return null;
+end $$;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['project_areas', 'item_links'] loop
+    execute format('create trigger t0_link_creator before insert on %I for each row execute function link_set_creator()', t);
+    execute format('create trigger t5_link_check before insert on %I for each row execute function link_check()', t);
+    execute format('create trigger t9_log after insert or delete on %I for each row execute function link_write_log()', t);
+    execute format('create trigger t9_notify after insert or update or delete on %I for each row execute function notify_link_change()', t);
+  end loop;
+end $$;
+
 -- ================================================================ Row Level Security
 
 alter table users         enable row level security;
@@ -1521,6 +1744,7 @@ alter table events        enable row level security;
 alter table project_areas enable row level security;
 alter table item_links    enable row level security;
 alter table revisions     enable row level security;
+alter table link_log      enable row level security;
 
 -- users: yourself and people you share a space with. The sub lookup and the first-sign-in insert run as organizer_auth.
 create policy users_select on users for select to organizer_app
@@ -1582,6 +1806,10 @@ end $$;
 create policy revisions_select on revisions for select to organizer_app
   using (has_role(space_id, 'viewer'));
 
+-- link_log: members can read; only the trigger t9_log (security definer) writes it
+create policy link_log_select on link_log for select to organizer_app
+  using (has_role(space_id, 'viewer'));
+
 -- ================================================================ role grants
 
 grant usage on schema public to organizer_app, organizer_auth;
@@ -1613,7 +1841,7 @@ grant update (id, space_id, home, folder_id, title, description, start_at, end_a
               location, recurrence, reminders, attendee_ids, labels, position, version, created_at,
               updated_at, deleted_at)
   on events to organizer_app;
--- Links: created_by and created_at come from their defaults; only positions change after insert.
+-- Links: created_by and created_at are set by trigger t0_link_creator; only positions change after insert.
 grant select, delete on project_areas, item_links to organizer_app;
 grant insert (id, space_id, project_id, area_id, project_position, area_position)
   on project_areas to organizer_app;
@@ -1623,6 +1851,7 @@ grant insert (id, space_id, project_id, area_id, folder_id, document_id, task_id
 grant update (position) on item_links to organizer_app;
 grant select, insert, update, delete on space_members, space_invites to organizer_app;
 grant select on revisions to organizer_app;
+grant select on link_log to organizer_app;
 
 -- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
 grant select (id, email, email_verified, display_name, avatar_url, settings, created_at)

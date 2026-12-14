@@ -388,8 +388,8 @@ export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
     return CountsResponse.parse({ inbox });
   });
 
-  // Resources: the subfolders and items of a folder (or the root) in ONE order by position, id
-  // (b.5, PA-01 c4), paginated. 404 if the folder is not visible, not of this space or not active.
+  // Resources: the subfolders, items and (folders only) links of a folder (or the root) in ONE order
+  // by position, id (b.5, PA-01 c4), paginated. 404 if the folder is not visible, not of this space or not active.
   app.get('/api/spaces/:id/resources', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
@@ -403,16 +403,39 @@ export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
         if (f.space_id !== id) throw notFound();
       }
       const part = (kind: ItemKind) => sql`
-        select ${kind}::text as type, t.id, t.position from ${sql.table(TABLE[kind])} t
+        select ${kind}::text as type, t.id, t.position, null::uuid as item_id, null::text as link_type
+          from ${sql.table(TABLE[kind])} t
          where t.space_id = ${id} and t.home = 'resources'
            and t.folder_id is not distinct from ${folderId}::uuid and ${activeInList(kind)}`;
-      const { rows } = await sql<{ type: 'folder' | ItemType; id: string; position: string }>`
+      // The folder's links to items elsewhere in Resources: shown while the item is active, still in
+      // Resources and not directly in this folder (then it is listed as an item; the link stays, hidden,
+      // as when its item moves to the Inbox). The root has no links.
+      const linkPart = (kind: ItemKind) => sql`
+        select 'link'::text as type, l.id, l.position, t.id as item_id, ${kind}::text as link_type
+          from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+         where l.folder_id = ${folderId}::uuid and t.home = 'resources'
+           and t.folder_id is distinct from l.folder_id and ${activeInList(kind)}`;
+      const { rows } = await sql<{
+        type: 'folder' | 'link' | ItemType;
+        id: string;
+        position: string;
+        item_id: string | null;
+        link_type: ItemType | null;
+      }>`
         ${liveFoldersCte(id)}
-        select x.type, x.id, x.position from (
-          select 'folder'::text as type, t.id, t.position from folders t
+        select x.type, x.id, x.position, x.item_id, x.link_type from (
+          select 'folder'::text as type, t.id, t.position, null::uuid as item_id,
+                 null::text as link_type
+            from folders t
            where t.space_id = ${id} and t.parent_id is not distinct from ${folderId}::uuid
              and ${activeInList('folder')}
           union all ${part('document')} union all ${part('task')} union all ${part('event')}
+          ${
+            folderId === null
+              ? sql``
+              : sql`union all ${linkPart('document')} union all ${linkPart('task')}
+                    union all ${linkPart('event')}`
+          }
         ) x
         ${
           after === undefined
@@ -424,8 +447,12 @@ export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
       const page = rows.slice(0, q.limit);
       const loaded = await loadTyped(
         trx,
-        page.filter(
-          (r): r is { type: ItemType; id: string; position: string } => r.type !== 'folder',
+        page.flatMap((r) =>
+          r.type === 'folder'
+            ? []
+            : r.type === 'link'
+              ? [{ type: r.link_type!, id: r.item_id! }]
+              : [{ type: r.type, id: r.id }],
         ),
       );
       const folderIds = page.filter((r) => r.type === 'folder').map((r) => r.id);
@@ -441,6 +468,14 @@ export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
         result.rows,
         q.limit,
         (r) => {
+          if (r.type === 'link') {
+            return {
+              entry: 'link',
+              linkId: r.id,
+              position: r.position,
+              item: result.loaded.get(r.item_id!)!,
+            };
+          }
           const v = result.loaded.get(r.id)!;
           return r.type === 'folder' ? v : { ...v, entry: 'item' };
         },

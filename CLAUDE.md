@@ -40,7 +40,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
   delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
-- Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Exception (2026-12-12): links between entities are versioned in `link_log` (ADR-020); version restore never touches links.
+- Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events, projects, areas and folders are edited with a `baseVersion` and a field-level conflict check, not co-edited.
 - Schema changes are additive migrations; an applied migration is never edited. Exception: until there is production data, the initial schema (`db/schema.sql`) may be edited in place; after that, only new additive migrations.
 
@@ -74,8 +74,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   Unknown routes get 401 without a token and 404 with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
 - Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. A token without `email` gets 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
-  (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any unexpected 5xx answers `{"error":"internal"}` (details only in the log); the one deliberate 5xx is 501
-  `{"error":"not_implemented"}` (`linkTo` on create, until step 3).
+  (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any unexpected 5xx answers `{"error":"internal"}` (details only in the log).
 - Routes: `GET /api/me` → `{ id, name, email, emailVerified, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
   SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204 (soft: to the trash);
@@ -92,13 +91,15 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `type` any of project, area, folder, document, task, event; newest first);
   `POST /api/documents|tasks|events` (`spaceId`; optional `home`, `folderId`, `linkTo` (b.6): none → the
   Inbox, `folderId` → that folder (404 not visible, 422 `cross_space`, 409 `parent_trashed`), `home:
-"resources"` → the Resources root, `home: "inbox"` with a folder 400; a non-empty `linkTo` is 501
-  `not_implemented` until step 3; `areaId` is gone: 400) → 201;
-  `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` → 200 object. Every object has
+"resources"` → the Resources root, `home: "inbox"` with a folder or a non-empty `linkTo` 400; `linkTo: [{ type: project|area, id }]` without a
+  place → the Resources root, the links appended in the same transaction (any invalid target, 404 / 422
+  `cross_space` / 409, fails the whole create); `areaId` is gone: 400) → 201;
+  `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` → 200 object (PATCH never takes
+  `position`, `home` or `folderId`: 400; use `…/move`). Every object has
   `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy`; items also have `home` (`inbox` |
   `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
   be empty). Tasks expose `status` and derived `done`; PATCH `status` sets `completedAt`. Events:
-  `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400). No link routes yet (step 3).
+  `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400).
 - PARA routes (`apps/api/src/routes/para.ts`, mappers `content/para-map.ts`, shapes in `@organizer/shared`
   `para.ts`; GET, DELETE, restore and history of projects, areas and folders are the common routes above):
   `POST /api/projects` `{ spaceId, title, description?, deadline? (YYYY-MM-DD), areaIds? }` → 201 Project
@@ -114,15 +115,37 @@ position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder
   `cycle` / `folder_too_deep`, 409 `parent_trashed`), `POST /api/projects|areas/:id/move` `{ position }`
   (completed project: 422 `invalid_request`); a new home without `position` appends (Resources: folders and
   items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type`, `home_changed_at desc, id`),
-  `…/resources?folderId=` (`{ entry: "folder" | "item", … }` by `position, id`; folder not active: 404),
+  `…/resources?folderId=` (`{ entry: "folder" | "item", … }`, and for a folder `{ entry: "link", linkId,
+position, item }` while the item is active, in Resources and not directly in that folder, all by `position, id`; folder not active: 404),
   `…/projects?status=active|completed` (active by position; completed by `completed_at desc, id`),
   `…/areas` (by position) are paginated like every list; `…/folders` → `{ folders: [{ id, parentId, title,
 position }] }` (whole active tree, not paginated); `…/counts` → `{ inbox }`. Every list and get uses the
   one visible/active expression of `content/store.ts` (`visibleExpr`, `activeInList`).
+- Link routes (`apps/api/src/routes/links.ts`, helpers `content/links.ts`, shapes in `@organizer/shared`
+  `links.ts`; ADR-020, para-model i.1, i.2): `POST /api/links` `{ from: { type: project|area|folder, id },
+to: { type: area|document|task|event, id }, position? }` → 201 Link `{ id, spaceId, from, to, position,
+toPosition? }` (area only from a project, else 400; `toPosition` = the area's side of project ↔ area; no
+  position: appended to the owner, both sides for project ↔ area, a folder's shared order of subfolders,
+  items and links; a viewer 403 before any other check of the target); `POST /api/links/batch` `{ add: [{ from, to }], remove: [linkId] }` (≤ 100, else 400)
+  → `{ results: [{ ok: true, link? } | { error }] }` in order (adds, then removes), each in its own
+  savepoint (a viewer gets `forbidden` per entry); `PATCH /api/links/:id` `{ position }`, project ↔ area
+  `{ side: project|area, position }` (side required there, forbidden otherwise: 400; last write wins, not
+  logged); `DELETE /api/links/:id` → 204; `POST /api/link-log/:logId/undo` → `{ link | null }` (editor;
+  `linked`: removes the link it added (by `link_id`), gone (even if the pair was linked again) → 409
+  `already_unlinked`; `unlinked`: re-adds it at the end, end
+  inactive 404, already linked 409 `already_linked`). Lists (active ends only, `activeInList`):
+  `GET /api/projects/:id/links` → `{ areas, items }`, `GET /api/areas/:id/links` → `{ projects, items }`
+  (in that owner's order), `GET /api/documents|tasks|events/:id/links` → `{ home: { type, folderPath },
+projects, areas }`; entries `{ linkId, position, otherPosition?, type, id, title, status? }`. Rules in the
+  database (`t5_link_check`): both ends active (404), same space (422 `cross_space`), a folder links only
+  items in Resources not directly in it (422 `invalid_request`), no duplicate (409 `already_linked`);
+  existing links are never rechecked and stay (hidden) when an end is trashed or leaves Resources.
 - History (H1–H4): `GET /api/<kind>/:id/revisions` (any member; paginated like lists, newest first) →
   items `{ version, authorIds, changedFields, createdAt, kind }`, `kind` = `restore` (restored_from set) |
   `checkpoint` (source checkpoint/manual) | `edit`; `changedFields` in API names (plus `deletedAt`, and
-  `content` for documents); `<kind>` includes projects, areas and folders. `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
+  `content` for documents); `<kind>` includes projects, areas and folders, whose lists also merge their
+  `link_log` entries (as owner or target) by `createdAt` desc: `{ kind: "link", op: linked|unlinked,
+target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `HistoryEntry`). `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
   content/ydoc). `POST …/revisions/:version/restore` `{ baseVersion }` (editor, owner) → 200 object: a new
   version (`restore_revision`) with the snapshot's fields and home (`home`, `folderId`), never `deleted_at`;
   documents only title, home, folder, position (metadata only: content is restored through collab, ADR-018). Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
@@ -165,8 +188,9 @@ position }] }` (whole active tree, not paginated); `…/counts` → `{ inbox }`.
   in the URL).
   Each message is one `data: <json>` line (no `event:` field; `StreamMessage` in `@organizer/shared`
   `live.ts`): first `{type:"ready"}`; changes `{ type: "<kind>.<op>", id, spaceId, version }` (kind project,
-  area, folder, document, task, event, space, member, invite; op created, updated, deleted, restored; no entity data,
-  `version` null for member/invite) for the live spaces the user is a member of (`invite.*` only to
+  area, folder, document, task, event, link, space, member, invite; op created, updated, deleted, restored;
+  `link.*` only created, updated (a position), deleted, `id` = the link id; no entity data,
+  `version` null for link/member/invite) for the live spaces the user is a member of (`invite.*` only to
   owners); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
   (every member; refetch at most every ~5 s, only if visible); `{type:"resync"}` after the
   server's LISTEN connection reconnected; `{type:"access_revoked", spaceId}` when the user is removed or the
@@ -182,11 +206,12 @@ position }] }` (whole active tree, not paginated); `…/counts` → `{ inbox }`.
   reconnect with a fresh token. Polling is client side only; there is no polling endpoint.
 - Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
   (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
+  `already_linked` / `already_unlinked` /
   `conflict` (PATCH: plus `current`, `conflictingFields`; also SQLSTATE 40001/40P01, a serialization
   failure or deadlock, as a retry backstop) / `parent_trashed`, 410 `invite_invalid` /
   `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
-  `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project), 429
-  `too_many_streams`, 501 `not_implemented` (`linkTo` on create, until step 3).
+  `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
+  an item outside Resources or in that folder), 429 `too_many_streams`.
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.

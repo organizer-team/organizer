@@ -1,5 +1,54 @@
 # Changelog
 
+## 2026-12-14 · PARA step 3: links, link log, link history and undo
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`), para-model b.4, g, h, ADR-020:
+  - Trigger `t5_link_check` on `item_links` and `project_areas` checks every new link:
+    - Both ends must be active: not trashed, with a live folder chain and a live space. Otherwise 404 `not_found` (SQLSTATE P0002).
+    - Only allowed pairs, in the same space.
+    - A folder links only items in Resources that are not directly in that folder. Otherwise 422 `invalid_request`, constraint `link_folder_target`.
+    - A duplicate is 409 `already_linked`.
+  - Existing links are never rechecked.
+  - Trigger `t0_link_creator` sets a link's `created_by` from `app.user_id`.
+  - New table `link_log` with two indexes. A security definer trigger writes `linked` and `unlinked` on insert and delete, not on position changes. `organizer_app` can only read it (RLS: viewers).
+  - Deletes that cascade from a purge or an account deletion are not logged.
+  - `notify_link_change` sends `link.created`, `link.deleted`, and `link.updated` (position changes only), with `version` null.
+- API (`apps/api/src/routes/links.ts`, `content/links.ts`), i.2:
+  - Link routes:
+    - `POST /api/links`.
+    - `POST /api/links/batch`: at most 100 entries, one result per entry, never all-or-nothing.
+    - `PATCH /api/links/:id`: position, with `side` for project↔area.
+    - `DELETE /api/links/:id`.
+    - `POST /api/link-log/:logId/undo`. Undoing `linked` removes the logged link; if it is gone, 409 `already_unlinked`. Undoing `unlinked` re-adds the link at the end of the order; an inactive end is 404, an existing link 409 `already_linked`.
+  - Editors and owners only: a viewer gets 403 before any other check (`forbidden` per entry in a batch).
+- History: `GET /api/projects|areas|folders/:id/revisions` merges revisions and link log entries, newest first. Link entries have `kind: "link"`, `op`, `target`, `authorIds`, `createdAt` and `logId`. A project↔area change shows in both histories, and the cursor key covers both sources. Version restore never touches links.
+- Lists:
+  - `GET /api/projects/:id/links`, `GET /api/areas/:id/links` and `GET /api/documents|tasks|events/:id/links` show active ends only, in the owner's order.
+  - `…/resources?folderId=` adds `entry: "link"` entries to the folder's shared order. It hides links whose target is not in Resources or now lives in that folder.
+- Item create: `linkTo` replaces the 501. With no folder it puts the item in the Resources root; with `folderId`, in that folder. Any invalid target rolls back the whole create.
+- Step 2 leftover: PATCH of documents, tasks and events no longer accepts `position` (400). Order changes only through `POST …/move`.
+- `@organizer/shared`: new `links.ts` (Link, bodies, batch, link lists, history union, undo result). `link` is a new live kind.
+- `packages/db`: types regenerated. `link_log.id` and the links' `created_by` are not insertable (codegen overrides).
+- Docs: `CLAUDE.md` (routes, errors, live kinds, links in `link_log`), `docs/database/README.md`, `db/README.md`.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, 459 checks, ALL TESTS PASSED (2 s).
+- `pnpm test`: exit 0 (23 s); shared 125, editor 6, auth 10, api 204, collab 26 passed; 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm db:codegen`: exit 0, no drift. Run on a scratch postgres:16 container through a psql wrapper, because this host has no psql.
+- strict-reviewer: approved in round 1 with no blockers. Its 9 minor findings are fixed: undo by logged `link_id`, a duplicate folder entry, a spurious `link.updated`, viewer 403, insertable `created_by`, test gaps, the check count, a purge note and this entry.
+
+**Open**
+
+- Step 4: 409 `archived` on links and undo, `hiddenArchivedCount` in the link lists.
+- Step 5: purge and delete forever must remove link log rows. Today the log rows of a purged object stay, and `db/tests.sql` asserts it.
+- The link lists are not paginated.
+
 ## 2026-12-13 · PARA step 2: API for projects, areas, folders, item homes, moves, Inbox and Resources
 
 Not committed yet.

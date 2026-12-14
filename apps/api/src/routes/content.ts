@@ -14,6 +14,7 @@ import {
   EventsPage,
   EventsQuery,
   FolderRevision,
+  HistoryPage,
   ListQuery,
   MoveItemBody,
   ProjectRevision,
@@ -36,12 +37,22 @@ import {
   UpdateDocumentBody,
   UpdateEventBody,
   UpdateTaskBody,
+  type LinkTarget,
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { decodeCursor, toPage } from '../content/cursor.js';
-import { getRevision, listRevisions, restoreVersion, toSummary } from '../content/history.js';
+import { addLink } from '../content/links.js';
+import {
+  getRevision,
+  historyKey,
+  listHistory,
+  listRevisions,
+  restoreVersion,
+  toHistoryEntry,
+  toSummary,
+} from '../content/history.js';
 import { isValidPosition } from '../content/position.js';
 import { toArea, toFolder, toProject } from '../content/para-map.js';
 import {
@@ -64,7 +75,7 @@ import {
   type RowOf,
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { ApiError, forbidden, invalidPosition, invalidRequest } from '../errors.js';
+import { forbidden, invalidPosition, invalidRequest } from '../errors.js';
 import { currentUser } from './me.js';
 
 const iso = (v: Date | string) => new Date(v).toISOString();
@@ -121,14 +132,13 @@ export const toEvent = (r: RowOf['event']): CalendarEvent =>
 
 /** API field of a PATCH body → the columns it writes (for the conflict check). */
 export const FIELD_COLUMNS = {
-  document: { title: ['title'], position: ['position'] },
+  document: { title: ['title'] },
   task: {
     title: ['title'],
     description: ['description'],
     status: ['status', 'completed_at'],
     dueAt: ['due_at'],
     priority: ['priority'],
-    position: ['position'],
   },
   event: {
     title: ['title'],
@@ -138,7 +148,6 @@ export const FIELD_COLUMNS = {
     allDay: ['all_day'],
     location: ['location'],
     timezone: ['timezone'],
-    position: ['position'],
   },
 } as const satisfies Record<ItemKind, Record<string, readonly string[]>>;
 
@@ -151,14 +160,18 @@ export function checkPosition(position: string | undefined): void {
 const PosCursor = z.tuple([z.string(), z.uuid()]);
 const TimeCursor = z.tuple([z.iso.datetime({ offset: true }), z.uuid()]);
 const VersionCursor = z.tuple([z.number().int().min(1).max(2147483647)]);
+/** Container history: `created_at` (UTC, microseconds), 0 revision / 1 link entry, version or log id. */
+const HistoryCursor = z.tuple([
+  z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
+  z.union([z.literal(0), z.literal(1)]),
+  z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
+]);
 
 const cond = (enabled: boolean, fragment: () => RawBuilder<unknown>) =>
   enabled ? sql`and ${fragment()}` : sql``;
 
 const INBOX: Home = { home: 'inbox', folderId: null };
-
-/** 501 not_implemented: `linkTo` on create needs the links of step 3 (para-model.md l). */
-export const linksNotImplemented = () => new ApiError(501, 'not_implemented');
+const RESOURCES_ROOT: Home = { home: 'resources', folderId: null };
 
 /**
  * The home a create or move body asks for (b.5, b.6): a folder (`folderId`), the Resources root
@@ -178,7 +191,8 @@ export function requestedHome(
 /**
  * Where a new item goes and its position (b.6), in the caller's transaction: the space must be live
  * (404); a folder must be visible (404), of the space (422 cross_space) and live (409 parent_trashed).
- * Position: the client's (validated before), or after the last sibling of that home.
+ * With a non-empty `linkTo` and no place: the Resources root (D25). Position: the client's (validated
+ * before), or after the last sibling of that home.
  */
 async function placeNew(
   trx: Transaction<DB>,
@@ -188,18 +202,28 @@ async function placeNew(
     home?: 'inbox' | 'resources';
     folderId?: string | null;
     position?: string;
+    linkTo?: readonly LinkTarget[];
   },
 ): Promise<Home & { position: string }> {
   await requireLiveSpace(trx, body.spaceId);
-  const home = requestedHome(body, INBOX);
+  const linked = (body.linkTo?.length ?? 0) > 0;
+  const home = requestedHome(body, linked ? RESOURCES_ROOT : INBOX);
   if (home.folderId !== null) await requireTargetFolder(trx, body.spaceId, home.folderId);
   const position = body.position ?? (await appendPosition(trx, kind, body.spaceId, home));
   return { ...home, position };
 }
 
-/** Rejects a non-empty `linkTo` (501) before anything is written. */
-function checkLinkTo(body: { linkTo?: unknown[] }): void {
-  if (body.linkTo !== undefined && body.linkTo.length > 0) throw linksNotImplemented();
+/**
+ * Links a new item to the projects and areas of `linkTo` (b.6), appended at their ends, in the create's
+ * transaction: any invalid target (404, 422 cross_space, 409) fails the whole create.
+ */
+async function linkNew(
+  trx: Transaction<DB>,
+  kind: ItemKind,
+  id: string,
+  linkTo: readonly LinkTarget[] | undefined,
+): Promise<void> {
+  for (const target of linkTo ?? []) await addLink(trx, target, { type: kind, id });
 }
 
 /**
@@ -274,6 +298,15 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
       const q = parse(ListQuery, request.query);
+      if (kind === 'project' || kind === 'area' || kind === 'folder') {
+        // Containers: revisions merged with link changes (para-model g).
+        const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, HistoryCursor);
+        const rows = await tx(me.id, async (trx) => {
+          await getLive(trx, kind, id);
+          return listHistory(trx, kind, id, after, q.limit + 1);
+        });
+        return HistoryPage.parse(toPage(rows, q.limit, (r) => toHistoryEntry(kind, r), historyKey));
+      }
       const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, VersionCursor);
       const rows = await tx(me.id, async (trx) => {
         await getLive(trx, kind, id);
@@ -364,10 +397,9 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateDocumentBody, request.body);
     checkPosition(body.position);
-    checkLinkTo(body);
     const row = await tx(me.id, async (trx) => {
       const place = await placeNew(trx, 'document', body);
-      return trx
+      const row = await trx
         .insertInto('documents')
         .values({
           space_id: body.spaceId,
@@ -378,6 +410,8 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         })
         .returningAll()
         .executeTakeFirstOrThrow();
+      await linkNew(trx, 'document', row.id, body.linkTo);
+      return row;
     });
     return reply.code(201).send(toDocument(row));
   });
@@ -386,12 +420,10 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const { id } = parse(EntityParams, request.params);
     const body = parse(UpdateDocumentBody, request.body);
-    checkPosition(body.position);
     const row = await tx(me.id, (trx) =>
       patchRow(trx, 'document', id, body, FIELD_COLUMNS.document, toDocument, async () => {
         const set: Record<string, unknown> = {};
         if (body.title !== undefined) set.title = body.title;
-        if (body.position !== undefined) set.position = body.position;
         return set;
       }),
     );
@@ -427,11 +459,10 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateTaskBody, request.body);
     checkPosition(body.position);
-    checkLinkTo(body);
     const row = await tx(me.id, async (trx) => {
       const { position, ...home } = await placeNew(trx, 'task', body);
       const status = body.status ?? 'todo';
-      return trx
+      const row = await trx
         .insertInto('tasks')
         .values({
           space_id: body.spaceId,
@@ -447,6 +478,8 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         })
         .returningAll()
         .executeTakeFirstOrThrow();
+      await linkNew(trx, 'task', row.id, body.linkTo);
+      return row;
     });
     return reply.code(201).send(toTask(row));
   });
@@ -455,7 +488,6 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const { id } = parse(EntityParams, request.params);
     const body = parse(UpdateTaskBody, request.body);
-    checkPosition(body.position);
     const row = await tx(me.id, (trx) =>
       patchRow(trx, 'task', id, body, FIELD_COLUMNS.task, toTask, async (cur) => {
         const set: Record<string, unknown> = {};
@@ -467,7 +499,6 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         }
         if (body.dueAt !== undefined) set.due_at = body.dueAt;
         if (body.priority !== undefined) set.priority = body.priority;
-        if (body.position !== undefined) set.position = body.position;
         return set;
       }),
     );
@@ -503,10 +534,9 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateEventBody, request.body);
     checkPosition(body.position);
-    checkLinkTo(body);
     const row = await tx(me.id, async (trx) => {
       const { position, ...home } = await placeNew(trx, 'event', body);
-      return trx
+      const row = await trx
         .insertInto('events')
         .values({
           space_id: body.spaceId,
@@ -523,6 +553,8 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         })
         .returningAll()
         .executeTakeFirstOrThrow();
+      await linkNew(trx, 'event', row.id, body.linkTo);
+      return row;
     });
     return reply.code(201).send(toEvent(row));
   });
@@ -531,7 +563,6 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const { id } = parse(EntityParams, request.params);
     const body = parse(UpdateEventBody, request.body);
-    checkPosition(body.position);
     const row = await tx(me.id, (trx) =>
       patchRow(trx, 'event', id, body, FIELD_COLUMNS.event, toEvent, async (cur) => {
         const start = body.startsAt ?? cur.start_at;
@@ -545,7 +576,6 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         if (body.allDay !== undefined) set.all_day = body.allDay;
         if (body.location !== undefined) set.location = body.location;
         if (body.timezone !== undefined) set.timezone = body.timezone;
-        if (body.position !== undefined) set.position = body.position;
         return set;
       }),
     );

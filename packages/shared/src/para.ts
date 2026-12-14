@@ -26,7 +26,7 @@ const Description = z.string().max(10000);
 export const ProjectStatus = z.enum(['active', 'completed']);
 export type ProjectStatus = z.infer<typeof ProjectStatus>;
 
-/** A project: holds only links (step 3). `position` orders the Active list. */
+/** A project: holds only links. `position` orders the Active list. */
 export const Project = z.object({
   ...EntityBase,
   title: z.string(),
@@ -72,15 +72,22 @@ export const InboxPage = page(TypedItem);
 export type InboxPage = z.infer<typeof InboxPage>;
 
 /**
- * One entry of `GET /api/spaces/:id/resources`: a subfolder (`entry: "folder"`, the Folder fields) or an
- * item of the folder or the root (`entry: "item"`, the item with its `type`), in one order by
- * `position, id`. Link entries (`entry: "link"`) come with step 3.
+ * One entry of `GET /api/spaces/:id/resources`: a subfolder (`entry: "folder"`, the Folder fields), an
+ * item of the folder or the root (`entry: "item"`, the item with its `type`) or a link of the folder to
+ * an item elsewhere in Resources (`entry: "link"`, `linkId`, the link's `position`, the `item`), in
+ * one order by `position, id`. The root has no links.
  */
 export const ResourceEntry = z.union([
   Folder.extend({ entry: z.literal('folder') }),
   DocumentMeta.extend({ entry: z.literal('item'), type: z.literal('document') }),
   Task.extend({ entry: z.literal('item'), type: z.literal('task') }),
   CalendarEvent.extend({ entry: z.literal('item'), type: z.literal('event') }),
+  z.object({
+    entry: z.literal('link'),
+    linkId: z.uuid(),
+    position: z.string(),
+    item: TypedItem,
+  }),
 ]);
 export type ResourceEntry = z.infer<typeof ResourceEntry>;
 export const ResourcesPage = page(ResourceEntry);

@@ -401,7 +401,17 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
 
     // history: revisions in API names; restore of the first version brings the deadline back
     const revs = await page(t.viewer, `/api/projects/${p1.id}/revisions`);
-    expect(revs.items.map((r) => r.version)).toEqual([6, 5, 4, 3, 2, 1]);
+    // the two areaIds links of the create are link entries, after version 1 (same instant)
+    expect(revs.items.map((r) => (r.kind === 'link' ? r.kind : r.version))).toEqual([
+      6,
+      5,
+      4,
+      3,
+      2,
+      'link',
+      'link',
+      1,
+    ]);
     expect([...(revs.items[2]!.changedFields as string[])].sort()).toEqual([
       'completedAt',
       'status',
@@ -584,7 +594,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     expect(json(res)).toMatchObject({ parentId: root2.id, version: 5 });
   });
 
-  it('item create rules: Inbox, Resources root, a folder; 404/409/422/400; linkTo is 501', async () => {
+  it('item create rules: Inbox, Resources root, a folder; 404/409/422/400; linkTo checks', async () => {
     const t = await team('place');
     const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
     const inbox = await create(t.editor, 'tasks', { spaceId: t.space, title: 'In' });
@@ -622,9 +632,10 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
       [{ folderId: foreign.id }, [422, { error: 'cross_space' }]],
       [{ folderId: bin.id }, [409, { error: 'parent_trashed' }]],
       [{ home: 'inbox', folderId: f.id }, [400, { error: 'invalid_request' }]],
+      [{ linkTo: [{ type: 'project', id: crypto.randomUUID() }] }, [404, { error: 'not_found' }]],
       [
-        { linkTo: [{ type: 'project', id: crypto.randomUUID() }] },
-        [501, { error: 'not_implemented' }],
+        { home: 'inbox', linkTo: [{ type: 'project', id: crypto.randomUUID() }] },
+        [400, { error: 'invalid_request' }],
       ],
       [
         { linkTo: [{ type: 'folder', id: crypto.randomUUID() }] },

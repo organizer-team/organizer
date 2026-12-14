@@ -23,6 +23,12 @@ describe('mapDbError', () => {
     ['22023', 'invite_expired', 410, 'invite_expired'],
     ['23505', 'already_member', 409, 'already_member'],
     ['23505', 'space_members_pkey', 409, 'conflict'],
+    ['23505', 'already_linked', 409, 'already_linked'],
+    ['23505', 'item_links_pair_idx', 409, 'already_linked'],
+    ['23505', 'project_areas_project_id_area_id_key', 409, 'already_linked'],
+    ['23514', 'cross_space', 422, 'cross_space'],
+    ['23514', 'link_folder_target', 422, 'invalid_request'],
+    ['P0002', 'not_found', 404, 'not_found'],
     ['40P01', undefined, 409, 'conflict'],
     ['40001', undefined, 409, 'conflict'],
   ])('%s / %s -> %i %s', (code, constraint, status, apiCode) => {
@@ -32,6 +38,7 @@ describe('mapDbError', () => {
   it('returns null (500 internal) for unknown pg errors and non-pg errors', () => {
     expect(mapDbError(pgError('23514', 'areas_title_check'))).toBeNull();
     expect(mapDbError(pgError('22023'))).toBeNull();
+    expect(mapDbError(pgError('P0002'))).toBeNull();
     expect(mapDbError(pgError('57014'))).toBeNull();
     expect(mapDbError(new Error('boom'))).toBeNull();
     expect(mapDbError(null)).toBeNull();

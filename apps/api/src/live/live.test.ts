@@ -89,6 +89,29 @@ describe('LiveRegistry', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it('forwards link changes (version null) to the members of the space only', async () => {
+    const warn = vi.fn();
+    const registry = new LiveRegistry({ loadSpaces: async () => [], log: { warn } });
+    const sent: unknown[] = [];
+    const other: unknown[] = [];
+    registry.add(U1, { send: (m) => sent.push(m), end: vi.fn() }).spaces = new Map([
+      [S1, 'viewer'],
+    ]);
+    registry.add(U2, { send: (m) => other.push(m), end: vi.fn() }).spaces = new Map([
+      [S2, 'owner'],
+    ]);
+    const msgs = ['created', 'updated', 'deleted'].map((op) => ({
+      type: `link.${op}`,
+      id: T1,
+      spaceId: S1,
+      version: null,
+    }));
+    for (const m of msgs) await registry.notify(JSON.stringify(m));
+    expect(sent).toEqual(msgs);
+    expect(other).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('delivers a change only to streams holding its space', async () => {
     const { registry, open } = setup();
     const a = open(U1, { [S1]: 'viewer' });
