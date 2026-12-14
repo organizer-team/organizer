@@ -35,8 +35,8 @@ after that, changes are additive migrations.
   `localhost`, `5432`; values are not URL-encoded).
 - In that `PG*` fallback `PGHOST` must be a TCP host name, not a Unix socket directory, and `PGPASSWORD` is not
   URL-encoded, so a password with `@`, `:`, `/` or `%` breaks the URL; set `DB_TEST_ADMIN_URL` instead.
-- The scratch databases have fixed names (`organizer_test`, `organizer_codegen`, and `organizer_api_test` for the
-  api test), so concurrent runs against one server clash; run them one at a time.
+- The scratch databases have fixed names (`organizer_test`, `organizer_codegen`, and `organizer_api_*_test` /
+  `organizer_collab_test` for the api and collab tests, e.g. `organizer_api_trash_test`), so concurrent runs against one server clash; run them one at a time.
 
 ## Running the checks
 

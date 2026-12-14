@@ -77,6 +77,7 @@ export interface Documents {
   search: ColumnType<string | null, never, never>;
   space_id: string;
   title: string;
+  unversioned_contributor_ids: Generated<string[]>;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
   version: Generated<number>;

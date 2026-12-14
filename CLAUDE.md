@@ -40,7 +40,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
   delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
-- Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
+- Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Deleting forever (owner only: delete forever, empty trash, delete a space forever, or the 30-day purge) removes the object together with its revisions and `link_log` rows (D31); it is not undoable. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
 - Archive (ADR-021): projects, areas, folders and items can be archived (no expiry). Archived objects are read
   only for everyone, owners included, enforced in the database (trigger `t1_archived`, 409 `archived`):
   only unarchive and trash are allowed; a folder's subfolders and items are archived with it (not marked).
@@ -57,7 +57,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only user resolution (lookup by `keycloak_sub`, first-sign-in insert, claim refresh) runs as `organizer_auth` (ADR-009).
 - `organizer_app` cannot update `created_by`, `updated_by`, `deleted_by` (column-level UPDATE grants on
   the seven entity tables, L2); triggers set them. It has no DELETE on them: hard deletes only through
-  security definer functions (`purge_trash`, account deletion). L4: on INSERT, `created_by` (and `updated_by`) is always
+  security definer functions (`delete_forever`, `empty_trash`, `delete_space_forever`, `purge_trash`, account deletion). L4: on INSERT, `created_by` (and `updated_by`) is always
   `app.user_id` when it is set, whatever the insert supplies (`bump_version`); only the sign-up trigger and
   the superuser (no `app.user_id`) keep a supplied `created_by`.
 - Handlers touch user data only through `withUserTx(db, request.user.id, (trx) => …)` (`apps/api/src/db/with-user-tx.ts`: `set local role organizer_app`, `set_config('app.user_id', …, true)`, commit or rollback), never through `db` directly.
@@ -92,8 +92,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Content routes (`apps/api/src/routes/content.ts`, helpers in `apps/api/src/content/`, shapes in
   `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/tasks?done=true|false&dueBefore=&dueAfter=`
   (by position, id), `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; events overlapping
-  `[from, to)`, by start, id), `…/trash` (owner and editor; `{ type, id, title, deletedAt, deletedBy }`,
-  `type` any of project, area, folder, document, task, event; newest first);
+  `[from, to)`, by start, id) (the trash list is in the Trash routes below);
   `POST /api/documents|tasks|events` (`spaceId`; optional `home`, `folderId`, `linkTo` (b.6): none → the
   Inbox, `folderId` → that folder (404 not visible, 422 `cross_space`, 409 `parent_trashed`), `home:
 "resources"` → the Resources root, `home: "inbox"` with a folder or a non-empty `linkTo` 400; `linkTo: [{ type: project|area, id }]` without a
@@ -141,11 +140,11 @@ toPosition? }` (area only from a project, else 400; `toPosition` = the area's si
   `already_unlinked`; `unlinked`: re-adds it at the end, end
   inactive 404, archived 409 `archived`, already linked 409 `already_linked`). Lists (active ends only,
   `activeInList`): `GET /api/projects/:id/links` → `{ areas, items, hiddenArchivedCount }`,
-  `GET /api/areas/:id/links` → `{ projects, items, hiddenArchivedCount }` (in that owner's order),
-  `GET /api/documents|tasks|events/:id/links` → `{ home: { type, folderPath }, projects, areas,
-hiddenArchivedCount }` (`hiddenArchivedCount`: links hidden because the other end is archived, itself or
-  under an archived folder, and not trashed; always 0 for items, whose chips list archived projects and
-  areas too, with `archived: true`); entries `{ linkId, position, otherPosition?, type, id, title, status? }`. Rules in the
+  `GET /api/areas/:id/links` → `{ projects, items, hiddenArchivedCount }` (in that owner's order;
+  `hiddenArchivedCount`: links hidden because the other end is archived, itself or under an archived
+  folder, and not trashed), `GET /api/documents|tasks|events/:id/links` → `{ home: { type, folderPath },
+projects, areas }` (no `hiddenArchivedCount`: an item's chips list archived projects and areas too, with
+  `archived: true`); entries `{ linkId, position, otherPosition?, type, id, title, status? }`. Rules in the
   database (`t5_link_check`, locks both ends `for key share`): both ends not trashed (404), neither archived
   (409 `archived`; also a batch entry's `{ error: "archived" }`; removing is allowed), same space (422 `cross_space`), a folder links only
   items in Resources not directly in it (422 `invalid_request`), no duplicate (409 `already_linked`);
@@ -167,7 +166,8 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   otherwise; Zod `Restored<Kind>` in `@organizer/shared`). A trashed folder that still exists stays 409
   `parent_trashed`; a visible folder of another space 422 `cross_space`. Restoring an active version of a
   completed project appends it to the Active list.
-  Revisions are kept forever (removed only with their object by `purge_trash` or account deletion).
+  Revisions are kept until their object is deleted forever (`delete_forever`, `empty_trash`,
+  `delete_space_forever`, `purge_trash`) or by account deletion.
 - Archive routes (`apps/api/src/routes/archive.ts`, helpers `content/archive.ts`, shapes in
   `@organizer/shared` `archive.ts`; para-model c, i.3; editors and owners, a viewer 403, not visible 404):
   `POST /api/documents|tasks|events|folders/:id/archive` `{ baseVersion }` → object (stale: PATCH-shaped 409
@@ -191,13 +191,35 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
 - Trash (E1): DELETE sets `deleted_at` (`deleted_by` is set by the database), restore clears it. Trashed
   objects are 404 and missing from lists; everything under a trashed folder or space is hidden with it
   (`folder_state`, `item_is_active`, not marked) and returns on restore. Restoring an item whose folder
-  chain or space is trashed: 409 `parent_trashed` (`{ toInbox: true }` restores it into the Inbox instead;
+  chain or space is trashed: 409 `{ error: "parent_trashed", folderId?, folderTitle? }` (the topmost trashed
+  folder of the chain, absent when only the space is trashed; also for a folder whose parent chain is
+  trashed) (`{ toInbox: true }` restores it into the Inbox instead;
   an archived item stays archived); an archived folder chain is no obstacle (restored, hidden in it).
   Restoring an object not in the trash: 404. Editors trash and
   restore content; only an owner trashes or restores a space; trashed spaces are hidden from `GET /api/spaces`
   and their invites cannot be accepted (`invite_invalid`). A trashed space answers 404 on every space route
   except restore (so members cannot leave it while it is in the trash); `GET /api/spaces/trash` →
-  `{ spaces: [{ id, name, deletedAt, deletedBy }] }` lists the trashed spaces I own, newest first. `purge_trash(interval)` empties old trash (cron); it never deletes archived rows that are not trashed, and in a purged folder moves separately (more recently) trashed items to the Inbox and detaches such subfolders to the root.
+  `{ spaces: [{ id, name, deletedAt, deletedBy, purgeAt }] }` lists the trashed spaces I own, newest first
+  (`purgeAt` = `deletedAt` + 30 days). Restoring a project, area or folder brings its links back (links are
+  kept while an end is trashed); links to items still in the trash come back with those items.
+- Trash routes (`apps/api/src/routes/trash.ts`, shapes in `@organizer/shared` `trash.ts`; ADR-024,
+  para-model d, i.4): `GET /api/spaces/:id/trash?section=inbox|projects|areas|resources&q=` (any member,
+  viewers read only; `list_trash`; paginated `{ type, id, title, deletedAt, deletedBy, purgeAt,
+itemsInside? }`, newest first (deletedAt desc, id); only rows whose own `deleted_at` is set, rows hidden
+  by a trashed folder count in its `itemsInside`; `q`: case-insensitive literal title search);
+  `GET /api/trash/<kind>/:id` (any member; only an entry itself in the trash, else 404) → the object plus
+  `deletedAt`, `deletedBy`, `purgeAt`; documents also `content` (the stored block tree, no collab), projects
+  `links: { areas, items }` and areas `links: { projects, items }` (ends not in the trash, `archived` flag);
+  owner only (D30): `DELETE /api/trash/<kind>/:id` → 204 (`delete_forever`; 404 not a member, 403, 409
+  `not_in_trash` if not (or no longer) in the trash), `POST /api/spaces/:id/trash/empty` → `{ deleted,
+skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile),
+  `POST /api/spaces/:id/delete-forever` `{ confirmName }` → 204 (`delete_space_forever`; reaches a trashed
+  space; 404, 403, 409 `not_in_trash`, 422 `personal_space`, 422 `name_mismatch`: exact compare, no trim or
+  case folding; sends `space.deleted`). Deleting a folder forever deletes the items hidden with it, moves
+  items trashed separately to the Inbox and detaches subfolders trashed separately to the Resources root
+  (both stay in the trash). `purge_trash(interval)` (cron, not the API) runs the same removal
+  (`trash_remove_entry`) for every entry older than the interval, spaces included; it never deletes archived
+  rows that are not trashed.
 - PATCH (E2) carries `baseVersion`; row locked (`for no key update`, so concurrent foreign-key checks are not blocked). Fields changed since then that the request
   does not touch merge; an overlap is 409 `{ error: "conflict", current, conflictingFields }` (API field
   names) and changes nothing; `baseVersion` above the current version is 422 `invalid_request`.
@@ -239,11 +261,13 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
   `already_linked` / `already_unlinked` /
   `conflict` (PATCH: plus `current`, `conflictingFields`; also SQLSTATE 40001/40P01, a serialization
-  failure or deadlock, as a retry backstop) / `parent_trashed` / `archived` (SQLSTATE 55000, an archived
-  object or link end is read only), 410 `invite_invalid` /
+  failure or deadlock, as a retry backstop) / `parent_trashed` (restore: plus `folderId`, `folderTitle`) /
+  `archived` (SQLSTATE 55000, an archived object or link end is read only) / `not_in_trash` (SQLSTATE
+  55000: delete forever of an entry not in the trash), 410 `invite_invalid` /
   `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
-  an item outside Resources or in that folder), 429 `too_many_streams`.
+  an item outside Resources or in that folder) / `name_mismatch` (SQLSTATE 22023: delete a space forever
+  with another name), 429 `too_many_streams`.
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
@@ -279,9 +303,19 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   under a trashed folder) closes the connection (LISTEN `organizer_changes`; `document.updated` rechecks
   that document's connections; `folder.deleted`, `folder.updated` and `space.deleted` recheck every
   connection). An archived document (itself or a folder above it) is read only for everyone:
-  `collab_check_access` gives at most viewer, `collab_store_document` refuses it; on `document.archived` /
-  `document.unarchived` (that document) and `folder.archived` / `folder.unarchived` (every connection) open
-  connections become read-only (not closed) or writable again.
+  `collab_check_access` gives at most viewer, `collab_store_document` refuses it unless its `p_edited_at`
+  (the time of the last pending edit, collab's clock) is not later than the archive time (the earliest
+  `archived_at` of the document and the folders above it, chain locked `for key share`): that final store is
+  written (content only, no revision, no new version), so no edit made before an archive is lost. Clock
+  assumption: `p_edited_at` (collab's clock) is compared with `archived_at` (the database's `now()`), so the
+  collab and database hosts must be clock-synced (NTP); skew shifts the cut-off by as much.
+  `collab_create_checkpoint` writes nothing for an archived document (same version, the flag stays set, so
+  the checkpoint happens after the unarchive; its contributors are kept in `unversioned_contributor_ids` and
+  merged into that checkpoint's authors) and refuses a content restore of one. On `document.archived`
+  (that document) and `folder.archived` (the loaded documents of that space; `collab_load_document` returns
+  the space) collab stores the pending edits first; then on `document.archived` / `document.unarchived`
+  (that document) and `folder.archived` / `folder.unarchived` (every connection) open connections become
+  read-only (not closed) or writable again.
 - Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; keeps `search` current),
   `has_unversioned_changes`, `content_updated_at` only and
   notifies `document.content` (forwarded by `GET /api/stream`); revisions come only from checkpoints (last

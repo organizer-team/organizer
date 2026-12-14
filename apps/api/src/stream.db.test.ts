@@ -343,6 +343,42 @@ describe.skipIf(!adminUrl)('live updates over SSE (real database)', () => {
     }
   });
 
+  it('e2: deleting a trashed space forever sends members nothing further (revoked at trash time)', async () => {
+    const owner = await mint('e2-owner');
+    const member = await mint('e2-member');
+    const space = await newSpace(owner, 'Gone');
+    await join(owner, space, member, 'e2-member');
+    const so = await ready(owner);
+    const sm = await ready(member);
+    expect((await call('DELETE', `/api/spaces/${space}`, owner)).statusCode).toBe(204);
+    for (const s of [so, sm]) await s.next((m) => m.type === 'access_revoked');
+    const from = { so: so.messages.length, sm: sm.messages.length };
+    const res = await call('POST', `/api/spaces/${space}/delete-forever`, owner, {
+      confirmName: 'Gone',
+    });
+    expect(res.statusCode).toBe(204);
+    // a marker in each user's personal space: everything sent before it has arrived
+    for (const [t, s] of [
+      [owner, so],
+      [member, sm],
+    ] as const) {
+      const personal = ((await call('GET', '/api/me', t)).json() as { personalSpaceId: string })
+        .personalSpaceId;
+      const task = await newTask(t, personal);
+      await s.next((m) => m.type === 'task.created' && 'id' in m && m.id === task.id);
+    }
+    // the hard delete (space.deleted, member.deleted of the cascade) reaches no stream: the space
+    // already left every set when it was trashed
+    for (const [s, n] of [
+      [so, from.so],
+      [sm, from.sm],
+    ] as const) {
+      const after = s.messages.slice(n);
+      expect(after.filter((m) => 'spaceId' in m && m.spaceId === space)).toEqual([]);
+      s.close();
+    }
+  });
+
   it('f: 401 without a header (also with ?access_token=), 429 for the sixth stream', async () => {
     const token = await mint('f-user');
     let s = await stream();

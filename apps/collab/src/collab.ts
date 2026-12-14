@@ -96,6 +96,13 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
   const contributors = new Map<string, Set<string>>();
   /** The Yjs state last loaded or stored, per document name (an identical state is not stored again). */
   const lastStored = new Map<string, Uint8Array>();
+  /**
+   * The time of the last change not yet stored, per document name: passed to the store as the edit
+   * time, so the final store of edits made before an archive is accepted (collab_store_document).
+   */
+  const lastChangeAt = new Map<string, Date>();
+  /** The space of each loaded document (from collab_load_document; a document never changes space). */
+  const spaceOf = new Map<string, string>();
   const checkpointTimers = new Map<string, NodeJS.Timeout>();
   /** Authenticated connections not yet registered on their document (key: socketId). */
   const pending = new Map<string, Map<string, Pending>>();
@@ -139,12 +146,18 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     if (state.byteLength > LARGE_YDOC_BYTES) {
       log.warn({ docId, bytes: state.byteLength }, 'collab: large document state');
     }
+    const editedAt = lastChangeAt.get(name);
     try {
-      await store.storeDocument(docId, state, content, blocksToPlainText(content));
+      await store.storeDocument(
+        docId,
+        state,
+        content,
+        blocksToPlainText(content),
+        editedAt ?? new Date(),
+      );
     } catch (err) {
       if (err instanceof NotFoundError) {
-        // Trashed, deleted or archived (read only, ADR-021) meanwhile: the store is refused; for an
-        // archived document the edits since the last store are dropped (see `recheck`).
+        // Trashed, deleted, or archived before these edits were made (read only, ADR-021): refused.
         log.warn(
           { docId },
           'collab: store refused, the document is gone, in the trash or archived (read only)',
@@ -153,6 +166,8 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       }
       throw err;
     }
+    // a change applied while storing keeps its own (later) time for the next store
+    if (lastChangeAt.get(name) === editedAt) lastChangeAt.delete(name);
     lastStored.set(name, state);
     log.info({ docId, bytes: state.byteLength }, 'collab: stored');
   }
@@ -185,7 +200,9 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
    * A checkpoint (caller holds the document lock): the contributor set is taken and swapped first,
    * then a forced store and `collab_create_checkpoint`; the set is put back if either fails.
    * Contributors who are no longer members of the space are left out (the function requires
-   * members). Returns the version.
+   * members). For an archived document the function writes no revision but keeps the contributors
+   * in the database (`unversioned_contributor_ids`) for the checkpoint after the unarchive, so the
+   * swapped-out set is not lost even when the document unloads meanwhile. Returns the version.
    */
   async function checkpointLocked(
     name: string,
@@ -316,10 +333,6 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       log.warn({ err, docId: ctx.docId }, 'collab: access re-check failed');
       return;
     }
-    // Edits made between the archive's commit and this recheck (at most the store debounce,
-    // STORE_MAX_DEBOUNCE_MS) cannot be flushed: the archive is already committed when its notification
-    // arrives, so `collab_store_document` refuses them (P0002) and they are lost. Flushing first is not
-    // possible from here; this window is accepted (archive is an explicit user action on the document).
     if (archive && role !== null) {
       const readOnly = role === 'viewer';
       if (connection.readOnly !== readOnly) {
@@ -361,13 +374,13 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
   }
 
   function onNotification(payload: string): void {
-    let msg: { type?: unknown; id?: unknown };
+    let msg: { type?: unknown; id?: unknown; spaceId?: unknown };
     try {
       msg = JSON.parse(payload) as typeof msg;
     } catch {
       return;
     }
-    const { type, id } = msg;
+    const { type, id, spaceId } = msg;
     if (typeof type !== 'string' || typeof id !== 'string') return;
     if (type === 'member.deleted' || type === 'member.updated') {
       enqueue(async () => {
@@ -388,20 +401,43 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
         }
       });
     } else if (type === 'document.archived' || type === 'document.unarchived') {
-      // archived: read only for everyone; unarchived: writable again for editors and owners
+      // archived: read only for everyone; unarchived: writable again for editors and owners. On
+      // archive the pending edits are stored first: made before the archive, they are accepted.
       enqueue(async () => {
+        if (type === 'document.archived') {
+          await flushWhere((d) => parseDocumentName(d.name) === id);
+        }
         for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
           await recheck(c, true);
         }
       });
     } else if (type === 'folder.archived' || type === 'folder.unarchived') {
-      // every document below the folder is archived or unarchived with it
+      // every document below the folder is archived or unarchived with it (which ones is not known
+      // here: on archive every loaded document of that space with pending edits is stored first)
       enqueue(async () => {
+        if (type === 'folder.archived') {
+          await flushWhere((d) => spaceOf.get(d.name) === spaceId);
+        }
         for (const c of connectionsWhere(() => true)) await recheck(c, true);
       });
     } else if (type === 'space.deleted' || type === 'folder.deleted' || type === 'folder.updated') {
       // a folder trashed, or moved under a trashed folder, hides every document below it
       enqueue(recheckAll);
+    }
+  }
+
+  /**
+   * Stores the pending edits of the loaded documents matching `pred` now (not after the debounce), so
+   * edits made before an archive reach the database before the connections become read-only.
+   */
+  async function flushWhere(pred: (d: Document) => boolean): Promise<void> {
+    for (const [name, document] of server.hocuspocus.documents) {
+      if (!pred(document) || !lastChangeAt.has(name)) continue;
+      try {
+        await forceStore(name, document);
+      } catch (err) {
+        log.warn({ err, docId: docIdOf(name) }, 'collab: store before archive failed');
+      }
     }
   }
 
@@ -528,7 +564,9 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     async onLoadDocument({ documentName, document }) {
       let state: Uint8Array | null;
       try {
-        state = await store.loadDocument(docIdOf(documentName));
+        const loaded = await store.loadDocument(docIdOf(documentName));
+        state = loaded.state;
+        spaceOf.set(documentName, loaded.spaceId);
       } catch (err) {
         // Every connection waiting for this load fails with it: they never reach `connected`.
         for (const socketId of [...(pending.get(documentName)?.keys() ?? [])]) {
@@ -550,6 +588,8 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     },
 
     async onChange({ documentName, connection }) {
+      // The time of the last change not yet stored (the edit time of the next store).
+      lastChangeAt.set(documentName, new Date());
       // Only updates applied from a read-write connection count; a viewer's are dropped earlier.
       if (!connection || connection.readOnly) return;
       const set = contributors.get(documentName) ?? new Set<string>();
@@ -571,6 +611,8 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       stopTimer(documentName);
       contributors.delete(documentName);
       lastStored.delete(documentName);
+      lastChangeAt.delete(documentName);
+      spaceOf.delete(documentName);
     },
 
     async onStateless({ connection, document, payload }) {

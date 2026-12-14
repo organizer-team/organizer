@@ -1,4 +1,4 @@
-import { ConflictResponse } from '@organizer/shared';
+import { ConflictResponse, ParentTrashedResponse } from '@organizer/shared';
 
 /** An error the API answers with `status` and body `{"error": code, ...extra}`. */
 export class ApiError extends Error {
@@ -21,8 +21,20 @@ export const notFound = () => new ApiError(404, 'not_found');
 export const forbidden = () => new ApiError(403, 'forbidden');
 /** The target area/parent is not an area of the object's space (or not visible). */
 export const crossSpace = () => new ApiError(422, 'cross_space');
-/** Restore or move under an area (or space) that is itself in the trash. */
-export const parentTrashed = () => new ApiError(409, 'parent_trashed');
+/**
+ * Restore or move under a folder (or space) that is itself in the trash. A restore names the topmost
+ * trashed folder of the chain (`folderId`, `folderTitle`; para-model d.2).
+ */
+export function parentTrashed(folder?: { id: string; title: string }): ApiError {
+  const body = ParentTrashedResponse.parse({
+    error: 'parent_trashed',
+    ...(folder ? { folderId: folder.id, folderTitle: folder.title } : {}),
+  });
+  const { error, ...extra } = body;
+  return new ApiError(409, error, extra);
+}
+/** Delete forever of an entry that is not (or no longer) in the trash (restored meanwhile). */
+export const notInTrash = () => new ApiError(409, 'not_in_trash');
 /** The object (or a folder above it, or a link end) is archived: read only (ADR-021). */
 export const archived = () => new ApiError(409, 'archived');
 /** The pair is already linked (t5_link_check or the links' unique index / constraint). */
@@ -69,8 +81,11 @@ export function mapDbError(err: unknown): ApiError | null {
     case 'P0002':
       return constraint === 'not_found' ? notFound() : null;
     // An archived object is read only (t1_archived, t5_link_check, restore_revision, archive_container).
+    // delete_forever, empty_trash, delete_space_forever: the entry is not in the trash (any more).
     case '55000':
-      return constraint === 'archived' ? archived() : null;
+      if (constraint === 'archived') return archived();
+      if (constraint === 'not_in_trash') return notInTrash();
+      return null;
     case '22023':
       // archive_container: baseVersion above the current version
       if (constraint === 'base_version_ahead') return new ApiError(422, 'invalid_request');
@@ -78,6 +93,8 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'base_version_stale') return new ApiError(409, 'conflict');
       if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');
       if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
+      // delete_space_forever: the typed name is not exactly the space's name
+      if (constraint === 'name_mismatch') return new ApiError(422, 'name_mismatch');
       return null;
     // Serialization failure or deadlock (concurrent writes; a backstop, e.g. for moves): retry.
     case '40001':

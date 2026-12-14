@@ -8,13 +8,22 @@ import { sql, type Kysely } from 'kysely';
 export interface CollabStore {
   resolveUser(sub: string): Promise<string | null>;
   checkAccess(userId: string, docId: string): Promise<SpaceRole | null>;
-  /** The stored Yjs state, null if never stored. Throws NotFoundError for a missing or trashed document. */
-  loadDocument(docId: string): Promise<Uint8Array | null>;
+  /**
+   * The stored Yjs state (null if never stored) and the document's space. Throws NotFoundError for a
+   * missing or trashed document.
+   */
+  loadDocument(docId: string): Promise<{ state: Uint8Array | null; spaceId: string }>;
+  /**
+   * Stores the content (collab_store_document). `editedAt` is the time of the last edit the state
+   * contains: an archived document accepts it only if that is not later than its archive time (a
+   * final store of edits made before the archive); NotFoundError otherwise.
+   */
   storeDocument(
     docId: string,
     ydoc: Uint8Array,
     content: unknown[],
     plainText: string,
+    editedAt: Date,
   ): Promise<void>;
   createCheckpoint(
     docId: string,
@@ -67,16 +76,21 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
       return rows[0]?.role ?? null;
     },
     async loadDocument(docId) {
-      const { rows } = await sql<{ ydoc: Buffer | null }>`
-        select collab_load_document(${docId}::uuid) as ydoc`
+      const { rows } = await sql<{ ydoc: Buffer | null; space_id: string }>`
+        select ydoc, space_id from collab_load_document(${docId}::uuid)`
         .execute(db)
         .catch(mapError);
-      const ydoc = rows[0]?.ydoc ?? null;
-      return ydoc === null ? null : new Uint8Array(ydoc);
+      const row = rows[0];
+      if (!row) throw new NotFoundError();
+      return {
+        state: row.ydoc === null ? null : new Uint8Array(row.ydoc),
+        spaceId: row.space_id,
+      };
     },
-    async storeDocument(docId, ydoc, content, plainText) {
+    async storeDocument(docId, ydoc, content, plainText, editedAt) {
       await sql`select collab_store_document(${docId}::uuid, ${Buffer.from(ydoc)},
-                                             ${JSON.stringify(content)}::jsonb, ${plainText}::text)`
+                                             ${JSON.stringify(content)}::jsonb, ${plainText}::text,
+                                             ${editedAt.toISOString()}::timestamptz)`
         .execute(db)
         .catch(mapError);
     },

@@ -201,7 +201,7 @@ create index folders_tree_idx on folders (space_id, parent_id, position) where d
 -- Every item has exactly one home: Inbox (home = 'inbox', folder_id null) or Resources
 -- (home = 'resources'; folder_id null = the Resources root). home_changed_at is set by trigger
 -- t2_home on insert and whenever home changes (Inbox order: newest arrival first). The folder FK
--- has no action: deleting a folder must delete its items first (purge_trash).
+-- has no action: deleting a folder must delete its items first (trash_remove_entry).
 
 create table documents (
   id                      uuid primary key default gen_random_uuid(),
@@ -217,6 +217,9 @@ create table documents (
   ydoc                    bytea,                         -- Yjs update, source of truth during co-editing
   plain_text              text not null default '',
   has_unversioned_changes boolean not null default false,  -- content stored since the last checkpoint
+  -- contributors of stored content not yet in a revision because the document was archived when its
+  -- checkpoint ran (collab_create_checkpoint); merged into the next checkpoint's authors, then cleared
+  unversioned_contributor_ids uuid[] not null default '{}',
   content_updated_at      timestamptz,                   -- last content store (collab_store_document)
   search                  tsvector generated always as (
                             to_tsvector('russian', coalesce(title, '') || ' ' || plain_text)
@@ -457,10 +460,12 @@ language sql immutable as $$
   with
     o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
-                               'deleted_by','archived_by','created_by','space_id','home_changed_at'] as j),
+                               'deleted_by','archived_by','created_by','space_id','home_changed_at',
+                               'unversioned_contributor_ids'] as j),
     n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
-                               'deleted_by','archived_by','created_by','space_id','home_changed_at'] as j)
+                               'deleted_by','archived_by','created_by','space_id','home_changed_at',
+                               'unversioned_contributor_ids'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -548,7 +553,8 @@ begin
 end $$;
 
 -- The system-move marker (para-model c.2) is honoured only for the owner of the tables, i.e. inside
--- the security definer maintenance functions (purge_trash): any role can set app.system_move, but
+-- the security definer functions that delete forever (delete_forever, empty_trash, purge_trash, through
+-- trash_remove_entry): any role can set app.system_move, but
 -- organizer_app (or any other caller) setting it has no effect (the is_checkpoint pattern).
 create function is_system_move() returns boolean
 language sql stable set search_path = pg_catalog, public, pg_temp as $$
@@ -576,7 +582,7 @@ $$;
 -- than archived_at and deleted_at raises 55000 constraint archived (API 409 archived). Exemptions:
 -- - home, folder_id, position and parent_id may change in the update that clears archived_at
 --   (unarchive to the Inbox, c.4) or clears deleted_at (restore { toInbox: true }, d.2), and while
---   app.system_move is honoured (is_system_move: only the table owner, i.e. purge_trash);
+--   app.system_move is honoured (is_system_move: only the table owner, i.e. trash_remove_entry);
 -- - a task's assignee_id set to NULL by the table owner: the FK action when the assignee leaves the
 --   space (on delete set null).
 -- Not security definer on purpose: current_user is the real caller, so no client can forge the
@@ -625,7 +631,8 @@ end $$;
 -- t1_archived_place (para-model c.2): nothing new goes into an archived folder. On insert, and when
 -- folder_id (items) or parent_id (folders) changes, a target folder whose chain is archived (not trashed:
 -- folder_state 'archived') raises 55000 constraint archived (API 409). Only app.system_move (the table
--- owner, purge_trash) is exempt; unarchive and restore { toInbox } move to the Inbox (no folder).
+-- owner: delete_forever, empty_trash, purge_trash) is exempt; unarchive and restore { toInbox } move to
+-- the Inbox (no folder). The target folder is locked FOR KEY SHARE before its state is read.
 -- Invoker: RLS applies to folder_state.
 create function archive_place_check() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
@@ -638,6 +645,9 @@ begin
      or public.is_system_move() then
     return new;
   end if;
+  -- FOR KEY SHARE first: archiving the folder locks it FOR UPDATE, so an insert or move into a folder
+  -- whose archive is not yet committed waits for it and then sees it (READ COMMITTED)
+  perform 1 from public.folders where id = v_target for key share;
   if public.folder_state(v_target) = 'archived' then
     raise exception 'an archived folder is read only' using errcode = '55000', constraint = 'archived';
   end if;
@@ -758,7 +768,7 @@ begin
   insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, content,
                          changed_fields, author_ids, contributor_ids, created_by, source, restored_from)
   values (new.space_id, v_type, new.id, new.version, v_op,
-          v_new - 'search' - 'ydoc' - 'has_unversioned_changes'
+          v_new - 'search' - 'ydoc' - 'has_unversioned_changes' - 'unversioned_contributor_ids'
                 - 'content' - 'plain_text' - 'content_updated_at',
           case when v_type = 'document' and v_cp then v_new -> 'content' end,
           v_changed, v_authors, v_contributors, v_created_by, v_source, v_restored);
@@ -1438,30 +1448,65 @@ begin
   return null;
 end $$;
 
--- The stored Yjs state (NULL: never stored, an empty document). P0002 for a missing or trashed document.
-create function collab_load_document(p_doc uuid) returns bytea
+-- The stored Yjs state (ydoc NULL: never stored, an empty document) and the document's space (the
+-- co-editing server scopes folder notifications by it). P0002 for a missing or trashed document.
+create function collab_load_document(p_doc uuid) returns table (ydoc bytea, space_id uuid)
 language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_doc documents;
 begin
-  select * into v_doc from documents where id = p_doc and deleted_at is null;
+  select * into v_doc from documents d where d.id = p_doc and d.deleted_at is null;
   if v_doc.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
-  return v_doc.ydoc;
+  return query select v_doc.ydoc, v_doc.space_id;
+end $$;
+
+-- The archive time of a document (para-model c.2): the earliest archived_at of the document
+-- (p_own) and of the folders above it (from p_folder up), or NULL if none is archived. Every folder of
+-- the chain is locked FOR KEY SHARE before it is read (archiving a folder locks it FOR UPDATE), so a
+-- caller waits for an uncommitted folder archive and then sees it. Used only inside the security
+-- definer collab_* functions (EXECUTE revoked from the API roles).
+create function document_archive_time(p_own timestamptz, p_folder uuid) returns timestamptz
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_at timestamptz := p_own;
+  v_folder uuid := p_folder;
+  v_parent uuid;
+  v_archived timestamptz;
+  v_depth int := 0;
+begin
+  while v_folder is not null and v_depth < 1000 loop
+    select f.parent_id, f.archived_at into v_parent, v_archived
+      from folders f where f.id = v_folder for key share;
+    if not found then exit; end if;
+    v_at := least(v_at, v_archived);
+    v_folder := v_parent;
+    v_depth := v_depth + 1;
+  end loop;
+  return v_at;
 end $$;
 
 -- Autosave: writes ydoc, content, plain_text (search text; the generated `search` column and its GIN
 -- index follow), has_unversioned_changes = true and content_updated_at only (no
 -- revision, no new version: the triggers treat it as a content-only edit), then notifies
 -- {"type":"document.content","id","spaceId","contentUpdatedAt"} on organizer_changes. P0002 for a
--- missing or trashed document, and for an effectively archived one (read only, c.2). Returns
--- content_updated_at.
-create function collab_store_document(p_doc uuid, p_ydoc bytea, p_content jsonb, p_plain_text text)
+-- missing or trashed document. An effectively archived document (it or a folder above it archived) is
+-- read only (c.2): the store is refused (P0002) unless p_edited_at, the time of the last edit the store
+-- contains (the co-editing server's clock), is not later than the archive time (the earliest
+-- archived_at of the document and the archived folders above it; document_archive_time, which locks
+-- the folder chain FOR KEY SHARE). That final store of edits made before the archive is written like
+-- any store (content only: no revision, no new version), so no edit made before an archive is lost.
+-- p_edited_at NULL counts as now. Clock assumption: p_edited_at comes from the co-editing server's
+-- clock and is compared with archived_at, set from the database's now(); the hosts must be
+-- clock-synced (NTP), skew shifts the cut-off by as much. Returns content_updated_at.
+create function collab_store_document(p_doc uuid, p_ydoc bytea, p_content jsonb, p_plain_text text,
+                                      p_edited_at timestamptz default null)
 returns timestamptz
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
-  v_space uuid;
+  v_doc documents;
+  v_archived timestamptz;
   v_at timestamptz;
 begin
   -- a store is never a checkpoint nor a system move, whatever the session set
@@ -1470,19 +1515,23 @@ begin
   if p_ydoc is null or p_content is null or jsonb_typeof(p_content) <> 'array' or p_plain_text is null then
     raise exception 'ydoc, a content array and plain_text are required' using errcode = '22023';
   end if;
+  select * into v_doc from documents where id = p_doc and deleted_at is null for no key update;
+  if v_doc.id is null then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  v_archived := document_archive_time(v_doc.archived_at, v_doc.folder_id);
+  if v_archived is not null and coalesce(p_edited_at, clock_timestamp()) > v_archived then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
   update documents
      set ydoc = p_ydoc, content = p_content, plain_text = p_plain_text, has_unversioned_changes = true,
          content_updated_at = clock_timestamp()
-   where id = p_doc and deleted_at is null and archived_at is null
-     and (folder_id is null or not folder_chain_archived(folder_id))
-  returning space_id, content_updated_at into v_space, v_at;
-  if v_space is null then
-    raise exception 'document not found' using errcode = 'P0002';
-  end if;
+   where id = p_doc
+  returning content_updated_at into v_at;
   perform public.organizer_send_notify('organizer_changes', json_build_object(
     'type',             'document.content',
     'id',               p_doc,
-    'spaceId',          v_space,
+    'spaceId',          v_doc.space_id,
     'contentUpdatedAt', to_char(v_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text);
   return v_at;
 end $$;
@@ -1494,7 +1543,9 @@ end $$;
 -- current version is returned (no empty revisions), except for a restore (p_restored_from_version
 -- given), which raises 55000. P0002 for a missing or trashed document or an unknown
 -- p_restored_from_version; 22023 unless p_created_by (if given) and every contributor is a member of
--- the document's space.
+-- the document's space. An effectively archived document (it or a folder above it) is read only:
+-- nothing is written and the current version is returned, the flag stays set (the checkpoint happens
+-- after the unarchive); a restore of one raises P0002.
 create function collab_create_checkpoint(p_doc uuid, p_created_by uuid, p_contributor_ids uuid[],
                                          p_restored_from_version int default null)
 returns int
@@ -1522,6 +1573,22 @@ begin
                                              where space_id = v_doc.space_id and user_id = c)) then
     raise exception 'every contributor must be a member of the document''s space' using errcode = '22023';
   end if;
+  -- An effectively archived document is read only: nothing to checkpoint (no revision, no new
+  -- version); has_unversioned_changes stays set, so the checkpoint happens after the unarchive, and
+  -- the contributors are kept in unversioned_contributor_ids for it (not metadata: no version, no
+  -- notification). A content restore of an archived document is refused (P0002).
+  if document_archive_time(v_doc.archived_at, v_doc.folder_id) is not null then
+    if p_restored_from_version is not null then
+      raise exception 'document is archived' using errcode = 'P0002';
+    end if;
+    if v_doc.has_unversioned_changes and cardinality(p_contributor_ids) > 0 then
+      update documents
+         set unversioned_contributor_ids = (select array_agg(distinct c order by c)
+                                              from unnest(v_doc.unversioned_contributor_ids || p_contributor_ids) c)
+       where id = p_doc;
+    end if;
+    return v_doc.version;
+  end if;
   if not v_doc.has_unversioned_changes then
     if p_restored_from_version is not null then
       -- a restore must write its revision: its content was stored just before
@@ -1529,8 +1596,12 @@ begin
     end if;
     return v_doc.version;
   end if;
+  -- plus the contributors kept while the document was archived who are still members
   v_contributors := coalesce((select array_agg(distinct c order by c)
-                                from unnest(p_contributor_ids) c where c is not null), '{}');
+                                from unnest(p_contributor_ids || v_doc.unversioned_contributor_ids) c
+                               where c is not null
+                                 and exists (select 1 from space_members
+                                              where space_id = v_doc.space_id and user_id = c)), '{}');
 
   perform set_config('app.checkpoint', 'on', true);
   perform set_config('app.author_ids', array_to_string(v_contributors, ','), true);
@@ -1540,7 +1611,7 @@ begin
   perform set_config('app.restored_from', coalesce(p_restored_from_version::text, ''), true);
   perform set_config('app.revision_op',
                      case when p_restored_from_version is null then '' else 'restore' end, true);
-  update documents set updated_at = updated_at where id = p_doc;
+  update documents set updated_at = updated_at, unversioned_contributor_ids = '{}' where id = p_doc;
   perform set_config('app.checkpoint', '', true);
   perform set_config('app.author_ids', '', true);
   perform set_config('app.revision_created_by', '', true);
@@ -1680,107 +1751,313 @@ begin
               when v_archived is not null then 'archived' else 'live' end;
 end $$;
 
--- The trash of a space: every project, area, folder, document, task and event of it with deleted_at
--- set (also those under a trashed folder). Owner and editor only: raises 42501 for a viewer or a
--- non-member.
-create function list_trash(p_space uuid)
-returns table (entity_type entity_type, id uuid, title text, deleted_at timestamptz, deleted_by uuid)
+-- The number of items (documents, tasks, events) hidden in a trashed folder (TR-01 c2): the items of
+-- the folder and of its subfolders that are not themselves in the trash (a subfolder trashed
+-- separately, and its contents, are listed on their own). Not security definer: RLS applies.
+create function trash_items_inside(p_folder uuid) returns int
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  with recursive sub as (
+    select f.id from public.folders f where f.id = p_folder
+    union all
+    select f.id from public.folders f join sub on f.parent_id = sub.id where f.deleted_at is null
+  )
+  select ((select count(*) from public.documents x where x.folder_id in (select id from sub) and x.deleted_at is null)
+        + (select count(*) from public.tasks x     where x.folder_id in (select id from sub) and x.deleted_at is null)
+        + (select count(*) from public.events x    where x.folder_id in (select id from sub) and x.deleted_at is null))::int
+$$;
+
+-- The trash of a space (TR-01, para-model d.2): every project, area, folder, document, task and event
+-- of it whose own deleted_at is set (rows hidden by a trashed folder are not listed; they count in the
+-- folder's trash_items_inside, which the API computes only for the rows of the page it returns). Any member (viewers read the trash): raises 42501 for a non-member.
+-- section: inbox (items in the Inbox), projects, areas, resources (folders and items in Resources);
+-- NULL lists every section, another value raises 22023. p_q: title contains p_q (case-insensitive,
+-- literal: %, _ and \ are escaped). purge_at = deleted_at + 30 days (purge_trash). Unordered: the API
+-- pages it (deleted_at desc, id).
+create function list_trash(p_space uuid, p_section text default null, p_q text default null)
+returns table (entity_type entity_type, id uuid, title text, deleted_at timestamptz, deleted_by uuid,
+               section text, purge_at timestamptz)
 language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+#variable_conflict use_column
+declare
+  v_like text;
 begin
-  if not has_role(p_space, 'editor') then
-    raise exception 'only owner or editor can list the trash' using errcode = '42501';
+  if not has_role(p_space, 'viewer') then
+    raise exception 'only members can list the trash' using errcode = '42501';
+  end if;
+  if p_section is not null and p_section not in ('inbox', 'projects', 'areas', 'resources') then
+    raise exception 'list_trash: unknown section %', p_section using errcode = '22023';
+  end if;
+  if p_q is not null then
+    v_like := '%' || replace(replace(replace(p_q, '\', '\\'), '%', '\%'), '_', '\_') || '%';
   end if;
   return query
-    select 'project'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by from projects x
-     where x.space_id = p_space and x.deleted_at is not null
-    union all
-    select 'area'::entity_type, a.id, a.title, a.deleted_at, a.deleted_by from areas a
-     where a.space_id = p_space and a.deleted_at is not null
-    union all
-    select 'folder'::entity_type, f.id, f.title, f.deleted_at, f.deleted_by from folders f
-     where f.space_id = p_space and f.deleted_at is not null
-    union all
-    select 'document'::entity_type, d.id, d.title, d.deleted_at, d.deleted_by from documents d
-     where d.space_id = p_space and d.deleted_at is not null
-    union all
-    select 'task'::entity_type, t.id, t.title, t.deleted_at, t.deleted_by from tasks t
-     where t.space_id = p_space and t.deleted_at is not null
-    union all
-    select 'event'::entity_type, e.id, e.title, e.deleted_at, e.deleted_by from events e
-     where e.space_id = p_space and e.deleted_at is not null;
+    with entries as (
+      select 'project'::entity_type as t, x.id, x.title, x.deleted_at, x.deleted_by, 'projects' as sec
+        from projects x where x.space_id = p_space and x.deleted_at is not null
+      union all
+      select 'area'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, 'areas'
+        from areas x where x.space_id = p_space and x.deleted_at is not null
+      union all
+      select 'folder'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, 'resources'
+        from folders x where x.space_id = p_space and x.deleted_at is not null
+      union all
+      select 'document'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
+        from documents x where x.space_id = p_space and x.deleted_at is not null
+      union all
+      select 'task'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
+        from tasks x where x.space_id = p_space and x.deleted_at is not null
+      union all
+      select 'event'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
+        from events x where x.space_id = p_space and x.deleted_at is not null
+    )
+    select e.t, e.id, e.title, e.deleted_at, e.deleted_by, e.sec, e.deleted_at + interval '30 days'
+      from entries e
+     where (p_section is null or e.sec = p_section)
+       and (v_like is null or e.title ilike v_like);
 end $$;
 
--- Maintenance (daily cron, run as the database owner).
+-- Delete forever (para-model d.3, D31): the one removal of a trash entry, shared by delete_forever,
+-- empty_trash and purge_trash (the callers check roles, lock the row and re-read deleted_at). Runs
+-- with the caller's rights: only inside those security definer functions (EXECUTE revoked from the
+-- API roles), so as the table owner.
+-- - A space: its revisions and link log, then the row (the FKs cascade to everything in it).
+-- - A folder: the folder and its subfolders hidden with it (deleted_at null) go with every item in
+--   them; first, items there that were trashed separately (own deleted_at) move to the Inbox (home
+--   inbox, folder null, appended) and subfolders trashed separately are detached to the Resources root
+--   (parent null, appended) with their contents: both stay in the trash (TR-03 c3, c4). These moves may
+--   touch archived rows, so app.system_move is set right before them and cleared right after (c.2).
+--   The item -> folder FK has no action: an item missed here makes the delete fail, never vanish.
+-- - Any other row: deleted.
+-- Then the revisions and link_log rows of every removed row (revisions have no FK). Links and
+-- project_areas cascade with their ends (not logged as unlinks, t9_log); each deleted row notifies
+-- <kind>.deleted (t9_notify). Returns false if the row no longer exists.
+create function trash_remove_entry(p_type entity_type, p_id uuid) returns boolean
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_ids uuid[];
+  v_folders uuid[];
+  v_space uuid;
+  v_table text;
+  v_r record;
+  v_gone uuid[];
+  n int;
+begin
+  if p_type = 'space' then
+    delete from revisions where space_id = p_id;
+    delete from link_log where space_id = p_id;
+    delete from spaces where id = p_id;
+    get diagnostics n = row_count;
+    return n > 0;
+  end if;
+  if p_type = 'folder' then
+    select space_id into v_space from folders where id = p_id;
+    if v_space is null then return false; end if;
+    with recursive sub as (
+      select f.id from folders f where f.id = p_id
+      union all
+      select f.id from folders f join sub on f.parent_id = sub.id where f.deleted_at is null
+    )
+    select array_agg(id) into v_folders from sub;
+    perform set_config('app.system_move', 'on', true);
+    -- one row at a time, in id order, each appended after the last sibling of its new place (as the
+    -- API's appendPosition): subfolders at the Resources root (folders and items share that order),
+    -- items at the end of their kind in the Inbox
+    for v_r in select f.id from folders f
+                where f.parent_id = any (v_folders) and f.deleted_at is not null order by f.id loop
+      update folders set parent_id = null,
+             position = position_after(greatest(
+               (select max(x.position) filter (where is_valid_position(x.position)) from folders x
+                 where x.space_id = v_space and x.parent_id is null),
+               (select max(x.position) filter (where is_valid_position(x.position)) from documents x
+                 where x.space_id = v_space and x.home = 'resources' and x.folder_id is null),
+               (select max(x.position) filter (where is_valid_position(x.position)) from tasks x
+                 where x.space_id = v_space and x.home = 'resources' and x.folder_id is null),
+               (select max(x.position) filter (where is_valid_position(x.position)) from events x
+                 where x.space_id = v_space and x.home = 'resources' and x.folder_id is null)))
+       where id = v_r.id;
+    end loop;
+    foreach v_table in array array['events', 'tasks', 'documents'] loop
+      for v_r in execute format('select id from %I where folder_id = any ($1) and deleted_at is not null order by id',
+                              v_table) using v_folders loop
+        execute format(
+          'update %1$I set home = ''inbox'', folder_id = null,
+                  position = position_after((select max(x.position) filter (where is_valid_position(x.position))
+                                               from %1$I x where x.space_id = $2 and x.home = ''inbox''))
+            where id = $1', v_table) using v_r.id, v_space;
+      end loop;
+    end loop;
+    perform set_config('app.system_move', '', true);
+    v_ids := v_folders;
+    foreach v_table in array array['events', 'tasks', 'documents'] loop
+      execute format('with d as (delete from %I where folder_id = any ($1) returning id) select array_agg(id) from d',
+                     v_table) into v_gone using v_folders;
+      v_ids := v_ids || coalesce(v_gone, '{}');
+    end loop;
+    delete from folders where id = any (v_folders);
+  else
+    execute format('delete from %I where id = $1', p_type::text || 's') using p_id;
+    get diagnostics n = row_count;
+    if n = 0 then return false; end if;
+    v_ids := array[p_id];
+  end if;
+  delete from revisions where entity_id = any (v_ids);
+  delete from link_log where owner_id = any (v_ids) or target_id = any (v_ids);
+  return true;
+end $$;
 
--- Empty the trash: rows trashed more than p_older_than ago are deleted permanently together with their
--- versions; links go with them (cascade). A folder goes with its whole subtree and every item in it
--- that was hidden with it (also archived ones); the items are deleted first because the item -> folder
--- FK has no action. Inside that subtree, items trashed separately and more recently (own deleted_at
--- not yet due) are moved to the Inbox first (appended), and such subfolders are detached to the
--- Resources root (appended) with their contents (para-model d.3): they stay in the trash with their own timer. These moves may
--- touch archived rows, so they run with app.system_move (honoured only here: the table owner, c.2).
--- Archived rows that are not effectively trashed are never deleted (no expiry, c.1). Deleting a
--- trashed space cascades to everything in it. Personal spaces are never deleted here (they cannot be
--- trashed anyway).
+-- The space of a content row for delete_forever and empty_trash: P0002 not_found unless the caller is
+-- a member of a live space holding it, 42501 unless an owner (D30; the user of a personal space is its
+-- owner).
+create function trash_require_owner(p_space uuid) returns void
+language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if p_space is null or not has_role(p_space, 'viewer')
+     or not exists (select 1 from spaces s where s.id = p_space and s.deleted_at is null) then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if not has_role(p_space, 'owner') then
+    raise exception 'only an owner can delete forever' using errcode = '42501';
+  end if;
+end $$;
+
+-- Delete one trash entry forever (TR-06, para-model d.3; owner only): 22023 for type space (use
+-- delete_space_forever); P0002 not_found for an unknown row, a non-member or a trashed space; 42501
+-- for a non-owner; the row is locked FOR UPDATE and deleted_at re-read: not in the trash (restored
+-- meanwhile, or only hidden by a trashed folder) 55000 not_in_trash (API 409). Not undoable: the
+-- revisions and link log go with it (trash_remove_entry).
+create function delete_forever(p_type entity_type, p_id uuid) returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid;
+  v_deleted timestamptz;
+  n int;
+begin
+  perform set_config('app.system_move', '', true);
+  if p_type is null or p_type = 'space' then
+    raise exception 'delete_forever: % is not a content type', p_type using errcode = '22023';
+  end if;
+  execute format('select space_id from %I where id = $1', p_type::text || 's') into v_space using p_id;
+  perform trash_require_owner(v_space);
+  execute format('select deleted_at from %I where id = $1 for update', p_type::text || 's')
+    into v_deleted using p_id;
+  get diagnostics n = row_count;
+  if n = 0 then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if v_deleted is null then
+    raise exception 'not in the trash' using errcode = '55000', constraint = 'not_in_trash';
+  end if;
+  perform trash_remove_entry(p_type, p_id);
+end $$;
+
+-- Empty the trash of a space (TR-06; owner only; P0002 not_found / 42501 as delete_forever): every
+-- entry (own deleted_at set) is locked FOR UPDATE and re-read, then removed (trash_remove_entry).
+-- Entries restored meanwhile are skipped and returned ({type, id, title}) so the client can say so;
+-- rows gone meanwhile are ignored. Returns the number removed and the skipped entries.
+create function empty_trash(p_space uuid) returns table (deleted int, skipped jsonb)
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_r record;
+  v_deleted timestamptz;
+  v_title text;
+  v_count int := 0;
+  v_skipped jsonb := '[]';
+  n int;
+begin
+  perform set_config('app.system_move', '', true);
+  perform trash_require_owner(p_space);
+  for v_r in
+    select 'project'::entity_type as t, x.id from projects x where x.space_id = p_space and x.deleted_at is not null
+    union all select 'area', x.id from areas x where x.space_id = p_space and x.deleted_at is not null
+    union all select 'folder', x.id from folders x where x.space_id = p_space and x.deleted_at is not null
+    union all select 'document', x.id from documents x where x.space_id = p_space and x.deleted_at is not null
+    union all select 'task', x.id from tasks x where x.space_id = p_space and x.deleted_at is not null
+    union all select 'event', x.id from events x where x.space_id = p_space and x.deleted_at is not null
+    order by 1, 2
+  loop
+    execute format('select deleted_at, title from %I where id = $1 for update', v_r.t::text || 's')
+      into v_deleted, v_title using v_r.id;
+    get diagnostics n = row_count;
+    if n = 0 then
+      continue;
+    end if;
+    if v_deleted is null then
+      v_skipped := v_skipped || jsonb_build_array(jsonb_build_object('type', v_r.t, 'id', v_r.id, 'title', v_title));
+      continue;
+    end if;
+    if trash_remove_entry(v_r.t, v_r.id) then
+      v_count := v_count + 1;
+    end if;
+  end loop;
+  return query select v_count, v_skipped;
+end $$;
+
+-- Delete a trashed space forever (TR-04, para-model d.3; owner only, from Deleted spaces):
+-- 1. not a member: P0002 not_found; not an owner: 42501;
+-- 2. the row is locked FOR UPDATE; not in the trash (restored meanwhile): 55000 not_in_trash (API 409);
+-- 3. a personal space: 23514 personal_space (only account deletion removes it);
+-- 4. p_confirm_name must equal the title exactly (no trimming, no case folding): else 22023
+--    name_mismatch (API 422);
+-- 5. its revisions and link log, then the space (the FKs cascade to its content, links, invites and
+--    memberships; trash_remove_entry);
+-- 6. notifies space.deleted (t9_notify); members' member.deleted follow from the cascade.
+create function delete_space_forever(p_space uuid, p_confirm_name text) returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space spaces;
+begin
+  perform set_config('app.system_move', '', true);
+  if p_space is null or not has_role(p_space, 'viewer') then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if not has_role(p_space, 'owner') then
+    raise exception 'only an owner can delete a space forever' using errcode = '42501';
+  end if;
+  select * into v_space from spaces where id = p_space for update;
+  if v_space.id is null then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if v_space.deleted_at is null then
+    raise exception 'not in the trash' using errcode = '55000', constraint = 'not_in_trash';
+  end if;
+  if v_space.is_personal then
+    raise exception 'personal space cannot be deleted' using errcode = '23514', constraint = 'personal_space';
+  end if;
+  if p_confirm_name is distinct from v_space.title then
+    raise exception 'the name does not match' using errcode = '22023', constraint = 'name_mismatch';
+  end if;
+  perform trash_remove_entry('space', p_space);
+end $$;
+
+-- Maintenance (daily cron, run as the database owner; para-model d.4): every trash entry deleted more
+-- than p_older_than ago is removed with trash_remove_entry (the removal of delete_forever), spaces
+-- first (their content goes with them), then projects, areas, folders and items, each locked FOR
+-- UPDATE and re-read (restored meanwhile: kept). In a purged folder, items and subfolders trashed
+-- separately are moved out and stay in the trash with their own timer. Archived rows that are not
+-- effectively trashed are never deleted (no expiry, c.1). Personal spaces are never deleted here (they
+-- cannot be trashed anyway).
 create function purge_trash(p_older_than interval default interval '30 days') returns void
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_cutoff timestamptz := now() - p_older_than;
-  v_folders uuid[];
   v_table text;
   v_r record;
+  v_deleted timestamptz;
+  n int;
 begin
   perform set_config('app.system_move', '', true);
-  with recursive doomed as (
-    select f.id from folders f where f.deleted_at < v_cutoff
-    union
-    select f.id from folders f join doomed d on f.parent_id = d.id
-     where f.deleted_at is null or f.deleted_at < v_cutoff
-  )
-  select coalesce(array_agg(id), '{}') into v_folders from doomed;
-  perform set_config('app.system_move', 'on', true);
-  -- one row at a time, in id order, each appended after the last sibling of its new place (as the
-  -- API's appendPosition): subfolders at the Resources root (folders and items share that order),
-  -- items at the end of their kind in the Inbox
-  for v_r in select f.id, f.space_id from folders f
-            where f.parent_id = any (v_folders) and f.deleted_at >= v_cutoff order by f.id loop
-    update folders set parent_id = null,
-           position = position_after(greatest(
-             (select max(x.position) filter (where is_valid_position(x.position)) from folders x
-               where x.space_id = v_r.space_id and x.parent_id is null),
-             (select max(x.position) filter (where is_valid_position(x.position)) from documents x
-               where x.space_id = v_r.space_id and x.home = 'resources' and x.folder_id is null),
-             (select max(x.position) filter (where is_valid_position(x.position)) from tasks x
-               where x.space_id = v_r.space_id and x.home = 'resources' and x.folder_id is null),
-             (select max(x.position) filter (where is_valid_position(x.position)) from events x
-               where x.space_id = v_r.space_id and x.home = 'resources' and x.folder_id is null)))
-     where id = v_r.id;
-  end loop;
-  foreach v_table in array array['events', 'tasks', 'documents'] loop
-    for v_r in execute format('select id, space_id from %I where folder_id = any ($1) and deleted_at >= $2 order by id',
-                            v_table) using v_folders, v_cutoff loop
-      execute format(
-        'update %1$I set home = ''inbox'', folder_id = null,
-                position = position_after((select max(x.position) filter (where is_valid_position(x.position))
-                                             from %1$I x where x.space_id = $2 and x.home = ''inbox''))
-          where id = $1', v_table) using v_r.id, v_r.space_id;
+  foreach v_table in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    for v_r in execute format('select id from %I where deleted_at < $1 %s order by id', v_table,
+                              case when v_table = 'spaces' then 'and not is_personal' else '' end)
+                 using v_cutoff loop
+      execute format('select deleted_at from %I where id = $1 for update', v_table) into v_deleted using v_r.id;
+      get diagnostics n = row_count;
+      if n = 0 or v_deleted is null or v_deleted >= v_cutoff then
+        continue;
+      end if;
+      perform trash_remove_entry(rtrim(v_table, 's')::entity_type, v_r.id);
     end loop;
   end loop;
-  perform set_config('app.system_move', '', true);
-  delete from events    where deleted_at < v_cutoff or folder_id = any (v_folders);
-  delete from tasks     where deleted_at < v_cutoff or folder_id = any (v_folders);
-  delete from documents where deleted_at < v_cutoff or folder_id = any (v_folders);
-  delete from folders   where id = any (v_folders);
-  delete from projects  where deleted_at < v_cutoff;
-  delete from areas     where deleted_at < v_cutoff;
-  delete from spaces    where deleted_at < v_cutoff and not is_personal;
-  delete from revisions r where
-       (r.entity_type = 'event'    and not exists (select 1 from events    x where x.id = r.entity_id))
-    or (r.entity_type = 'task'     and not exists (select 1 from tasks     x where x.id = r.entity_id))
-    or (r.entity_type = 'document' and not exists (select 1 from documents x where x.id = r.entity_id))
-    or (r.entity_type = 'folder'   and not exists (select 1 from folders   x where x.id = r.entity_id))
-    or (r.entity_type = 'project'  and not exists (select 1 from projects  x where x.id = r.entity_id))
-    or (r.entity_type = 'area'     and not exists (select 1 from areas     x where x.id = r.entity_id));
 end $$;
 
 -- ================================================================ links (ADR-020, para-model b.4, g, h)
@@ -2136,7 +2413,8 @@ create policy users_auth on users for all to organizer_auth using (true) with ch
 -- spaces
 -- The second branch lets INSERT ... RETURNING see a space created in the current transaction:
 -- the owner membership is added by an AFTER trigger and is not yet visible to the statement.
--- No delete policy: a space is removed only by purge_trash and account deletion (security definer).
+-- No delete policy: a space is removed only by delete_space_forever, purge_trash and account deletion
+-- (security definer).
 create policy spaces_select on spaces for select to organizer_app
   using (has_role(id, 'viewer') or (created_by = app_user_id() and created_at = now()));
 create policy spaces_insert on spaces for insert to organizer_app
@@ -2160,7 +2438,8 @@ create policy invites_all on space_invites for all to organizer_app
   using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
 
 -- Content (projects, areas, folders, documents, tasks, events): select viewer, insert and update
--- editor. No delete policy: hard deletes only through security definer functions (purge_trash).
+-- editor. No delete policy: hard deletes only through security definer functions (delete_forever,
+-- empty_trash, delete_space_forever, purge_trash).
 -- Links (project_areas, item_links): select viewer, insert, update (positions only, column grants)
 -- and delete (unlink) editor.
 do $$
@@ -2252,14 +2531,20 @@ grant select on spaces, space_members to organizer_auth;
 revoke execute on all functions in schema public from public;
 alter default privileges in schema public revoke execute on functions from public;
 grant execute on all functions in schema public to organizer_app, organizer_auth;
+-- delete_forever, empty_trash and delete_space_forever: organizer_app only; trash_remove_entry: only
+-- inside them and purge_trash (security definer, as the table owner).
+revoke execute on function delete_forever(entity_type, uuid), empty_trash(uuid),
+  delete_space_forever(uuid, text), trash_require_owner(uuid) from organizer_auth;
+revoke execute on function trash_remove_entry(entity_type, uuid), document_archive_time(timestamptz, uuid)
+  from organizer_app, organizer_auth;
 revoke execute on function purge_trash(interval), collab_resolve_user(text), collab_check_access(uuid, uuid),
-  collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text),
+  collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text, timestamptz),
   collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int)
   from organizer_app, organizer_auth;
 
 -- organizer_collab: schema usage and the collab_* functions only (no table privileges).
 grant usage on schema public to organizer_collab;
 grant execute on function collab_resolve_user(text), collab_check_access(uuid, uuid),
-  collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text),
+  collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text, timestamptz),
   collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int)
   to organizer_collab;

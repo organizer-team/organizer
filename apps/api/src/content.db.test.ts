@@ -379,10 +379,11 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       await call('PATCH', `/api/tasks/${task.id}`, t.viewer, { baseVersion: 1, title: 'v' }),
       await call('PATCH', `/api/documents/${doc.id}`, t.viewer, { baseVersion: 1, title: 'v' }),
       await call('DELETE', `/api/tasks/${task.id}`, t.viewer),
-      await call('GET', `/api/spaces/${t.space}/trash`, t.viewer),
     ]) {
       expect([res.statusCode, res.json()]).toEqual([403, { error: 'forbidden' }]);
     }
+    // the trash is readable by viewers (read only, ADR-024)
+    expect((await call('GET', `/api/spaces/${t.space}/trash`, t.viewer)).statusCode).toBe(200);
     // restore: the viewer sees the trashed task through RLS but may not restore it
     expect((await call('DELETE', `/api/tasks/${task.id}`, t.editor)).statusCode).toBe(204);
     let r = await call('POST', `/api/tasks/${task.id}/restore`, t.viewer);
@@ -517,6 +518,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
         title: 'Loose',
         deletedAt: expect.any(String),
         deletedBy: t.editorId,
+        purgeAt: expect.any(String),
       },
     ]);
     res = await call('POST', `/api/tasks/${loose.id}/restore`, t.editor);
@@ -547,7 +549,11 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     // a task under the trashed folder cannot be restored
     await q('update tasks set deleted_at = now() where id = $1', [inFolder.id]);
     res = await call('POST', `/api/tasks/${inFolder.id}/restore`, t.editor);
-    expect([res.statusCode, res.json()]).toEqual([409, { error: 'parent_trashed' }]);
+    // the answer names the topmost trashed folder of the chain (TR-03 c2)
+    expect([res.statusCode, res.json()]).toEqual([
+      409,
+      { error: 'parent_trashed', folderId: outer, folderTitle: expect.any(String) },
+    ]);
     await q('update tasks set deleted_at = null where id = $1', [inFolder.id]);
 
     await q(`update folders set deleted_at = null where id = $1`, [outer]);

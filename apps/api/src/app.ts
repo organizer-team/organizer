@@ -17,6 +17,7 @@ import { registerLinkRoutes } from './routes/links.js';
 import { registerParaRoutes } from './routes/para.js';
 import { registerSpaceRoutes } from './routes/spaces.js';
 import { registerStreamRoutes } from './routes/stream.js';
+import { registerTrashRoutes } from './routes/trash.js';
 import { createListener, type Listener } from './live/listener.js';
 import { LiveRegistry } from './live/registry.js';
 import { loadLiveSpaces } from './live/spaces.js';
@@ -154,6 +155,7 @@ export async function buildApp({
   registerParaRoutes(app, db);
   registerLinkRoutes(app, db);
   registerArchiveRoutes(app, db);
+  registerTrashRoutes(app, db);
   registerStreamRoutes(app, registry, {
     heartbeatMs: live.heartbeatMs,
     maxStreamMs: live.maxStreamMs,

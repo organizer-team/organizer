@@ -580,7 +580,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     await q(`update folders set deleted_at = now() where id = $1`, [chain[5]]);
     expect(err(await call('POST', `/api/folders/${chain[5]}/restore`, t.editor))).toEqual([
       409,
-      { error: 'parent_trashed' },
+      { error: 'parent_trashed', folderId: chain[0], folderTitle: expect.any(String) },
     ]);
     expect((await call('POST', `/api/folders/${chain[0]}/restore`, t.editor)).statusCode).toBe(200);
     expect((await call('POST', `/api/folders/${chain[5]}/restore`, t.editor)).statusCode).toBe(200);

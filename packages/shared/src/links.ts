@@ -153,8 +153,6 @@ export const ItemLinksResponse = z.object({
   }),
   projects: z.array(ItemChipProject),
   areas: z.array(ItemChipArea),
-  /** Always 0 here: archived projects and areas are listed with `archived: true` (shape symmetry). */
-  hiddenArchivedCount: HiddenArchivedCount,
 });
 export type ItemLinksResponse = z.infer<typeof ItemLinksResponse>;
 

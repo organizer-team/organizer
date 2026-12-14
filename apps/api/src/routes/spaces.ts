@@ -138,7 +138,7 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     return reply.code(204).send();
   });
 
-  // L1: trashed spaces I own, newest first. Trashed spaces stay visible under RLS (spaces_select),
+  // L1: trashed spaces I own, newest first, with purgeAt (deleted_at + 30 days, TR-04). Trashed spaces stay visible under RLS (spaces_select),
   // so a plain query suffices; static, so `/api/spaces/:id` never captures it.
   app.get('/api/spaces/trash', async (request) => {
     const me = currentUser(request);
@@ -156,6 +156,7 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
           'spaces.title as name',
           'spaces.deleted_at as deletedAt',
           'spaces.deleted_by as deletedBy',
+          sql<Date>`spaces.deleted_at + interval '30 days'`.as('purgeAt'),
         ])
         .where('spaces.deleted_at', 'is not', null)
         .orderBy('spaces.deleted_at', 'desc')
@@ -163,7 +164,7 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
         .execute(),
     );
     return TrashedSpacesResponse.parse({
-      spaces: rows.map((r) => ({ ...r, deletedAt: iso(r.deletedAt!) })),
+      spaces: rows.map((r) => ({ ...r, deletedAt: iso(r.deletedAt!), purgeAt: iso(r.purgeAt) })),
     });
   });
 
