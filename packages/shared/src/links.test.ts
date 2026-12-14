@@ -129,21 +129,38 @@ describe('link lists', () => {
       ProjectLinksResponse.parse({
         areas: [{ ...entry, type: 'area', otherPosition: 'a1' }],
         items: [{ ...entry, type: 'task' }],
+        hiddenArchivedCount: 0,
       }).items,
     ).toHaveLength(1);
     expect(
       AreaLinksResponse.safeParse({
         projects: [{ ...entry, type: 'project' }],
         items: [],
+        hiddenArchivedCount: 0,
       }).success,
     ).toBe(false); // a project needs its status
     expect(
       ItemLinksResponse.parse({
         home: { type: 'resources', folderPath: [{ id, title: 'F' }] },
-        projects: [{ ...entry, type: 'project', status: 'active' }],
+        projects: [{ ...entry, type: 'project', status: 'active', archived: true }],
         areas: [],
+        hiddenArchivedCount: 0,
       }).home.folderPath,
     ).toHaveLength(1);
+    // an item chip says whether the project or area is archived
+    expect(
+      ItemLinksResponse.safeParse({
+        home: { type: 'inbox', folderPath: [] },
+        projects: [{ ...entry, type: 'project', status: 'active' }],
+        areas: [],
+        hiddenArchivedCount: 0,
+      }).success,
+    ).toBe(false);
+    // hiddenArchivedCount is required and a count
+    expect(ProjectLinksResponse.safeParse({ areas: [], items: [] }).success).toBe(false);
+    expect(
+      ProjectLinksResponse.safeParse({ areas: [], items: [], hiddenArchivedCount: -1 }).success,
+    ).toBe(false);
   });
 });
 

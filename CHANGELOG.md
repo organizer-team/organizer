@@ -1,5 +1,65 @@
 # Changelog
 
+## 2026-12-14 · PARA step 4: archive
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`), para-model c, h, ADR-021:
+  - `archived_at` and `archived_by` on projects, areas, folders, documents, tasks and events. Trigger `t2_archive` sets `archived_by`; `organizer_app` cannot write it. New partial indexes cover rows that are neither trashed nor archived.
+  - `folder_state` returns `live`, `archived` or `trashed` (trashed wins). `item_is_active` excludes archived rows. New helpers: `entity_state` (replaces `link_end_space`), `item_state`, `folder_chain_archived`, `is_system_move`, `archive_candidates`.
+  - Read only:
+    - `t1_archived` (invoker rights) refuses any metadata change of an effectively archived row with 55000 `archived`. A changed `archived_at` date is refused too.
+    - `t1_archived_place` refuses an insert into an archived folder, or a move into one.
+    - Exemptions as in c.2. `app.system_move` is honoured only for the table owner; security definer functions clear it on entry.
+    - Trashing an archived row is allowed. Restoring a version of an archived object gives 409 `archived`. An archived task's assignee can still be cleared, so a member can leave.
+  - `t5_link_check` refuses links to or from an archived end (409 `archived`). It locks the owner, then the target, `for key share` before reading their state.
+  - `archive_preview` and `archive_container` (keep, archive, inbox) follow c.3. Folder links do not count as a use. A stale `baseVersion` is 22023 `base_version_stale` (409 `conflict`); one too high is `base_version_ahead` (422).
+  - Notifications: new ops `archived` and `unarchived` for the six kinds.
+  - Collab: `collab_check_access` gives at most viewer for an archived document, and `collab_store_document` refuses one.
+  - `purge_trash`:
+    - Never deletes archived rows that are not trashed.
+    - Moves items in a purged folder that were trashed separately to the Inbox; such subfolders go to the Resources root. Both are appended.
+- API (`routes/archive.ts`, `content/archive.ts`), i.3:
+  - `POST /api/documents|tasks|events|folders/:id/archive` `{ baseVersion }`.
+  - `GET /api/projects|areas/:id/archive-preview` → `{ unique, shared }`.
+  - `POST /api/projects|areas/:id/archive` `{ baseVersion, linkedItems }` → `{ object, affected, shared }`.
+  - `POST /api/<kind>/:id/unarchive`:
+    - An item returns to its home, or to the Inbox with `movedToInbox: true` when its folder chain is archived, trashed or gone.
+    - A folder under a still-archived parent goes to the Resources root with `movedToRoot: true`.
+    - A row that is not archived gives 404.
+  - `GET /api/spaces/:id/archive?section=&q=&limit=&cursor=`, newest first.
+  - Restore `{ toInbox: true }` for items. Every object now has `archivedAt` and `archivedBy`; the active list expression excludes archived rows.
+  - Links:
+    - 409 `archived` on create, on each batch entry and on undo.
+    - Project and area link lists add `hiddenArchivedCount`.
+    - Item link lists show archived projects and areas with `archived: true`. Their `hiddenArchivedCount` is always 0.
+- Collab (`apps/collab/src/collab.ts`): on `document.archived` or `unarchived`, and on `folder.archived` or `unarchived`, open connections are rechecked and set read-only or writable again.
+- `@organizer/shared`: new `archive.ts`; archive live ops; item link entries with `archived`. `packages/db` types regenerated.
+- Docs: `CLAUDE.md`, `docs/database/README.md`.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, 557 checks, ALL TESTS PASSED (3 s).
+- `pnpm test`: exit 0 (25 s); shared 137, editor 6, auth 10, api 216, collab 28 passed; 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm db:codegen`: exit 0, no drift. All runs were on a scratch postgres:16 container through a psql wrapper.
+- strict-reviewer:
+  - Round 1 rejected the change over one blocker: item link lists hid archived projects and areas (PA-09 c4). It was fixed, along with 8 minor findings: archive re-dating, moves into archived folders, the link lock, the stale-version code, a concurrency test, the collab log, the folder unarchive and the purge positions.
+  - Round 2 approved it with one minor race: a link to a project or area that was being archived. It was fixed with the owner lock and tests.
+  - Round 3 approved the fix, with 2 minor findings left open (see Open).
+
+**Open**
+
+- Edits made in collab within `STORE_MAX_DEBOUNCE_MS` before an archive are lost, because the store is refused once the archive has committed. A comment in `recheck` documents this.
+- The 409 `parent_trashed` answer has no `folderId` or `folderTitle` yet (d.2): step 5.
+- Step 5: `delete_forever`, `empty_trash`, trash for viewers, trash preview, removal of `link_log` rows on purge.
+- No live-stream API test for the archive ops; `db/tests.sql` and the shared tests cover them.
+- From review round 3:
+  - `archive_place_check` reads `folder_state` without a lock. A create in a folder whose archive is still uncommitted can land in it; the item is hidden with the folder and comes back on unarchive. Fix: key-share the target folder first.
+  - The comment on `lockLive` in `store.ts` does not mention that `archiveRow` takes `FOR UPDATE`.
+
 ## 2026-12-14 · PARA step 3: links, link log, link history and undo
 
 Not committed yet.

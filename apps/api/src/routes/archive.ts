@@ -1,0 +1,201 @@
+import type { DB } from '@organizer/db';
+import {
+  ArchiveAreaResult,
+  ArchiveBody,
+  ArchiveContainerBody,
+  ArchivePage,
+  ArchivePreview,
+  ArchiveProjectResult,
+  ArchiveQuery,
+  EntityParams,
+  SpaceParams,
+  UnarchivedDocument,
+  UnarchivedEvent,
+  UnarchivedFolder,
+  UnarchivedTask,
+  type ArchiveEntry,
+} from '@organizer/shared';
+import type { FastifyInstance } from 'fastify';
+import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
+import { z } from 'zod';
+import { archiveContainer, archivePreview, archiveRow, unarchiveRow } from '../content/archive.js';
+import { decodeCursor, toPage } from '../content/cursor.js';
+import { toArea, toFolder, toProject } from '../content/para-map.js';
+import {
+  getLive,
+  liveFoldersCte,
+  parse,
+  requireLiveSpace,
+  TABLE,
+  type ItemKind,
+  type Kind,
+  type RowOf,
+} from '../content/store.js';
+import { withUserTx } from '../db/with-user-tx.js';
+import { toDocument, toEvent, toTask } from './content.js';
+import { currentUser } from './me.js';
+
+/**
+ * Archive routes (ADR-021, para-model.md c, i.3): archive and unarchive every content kind, the
+ * project/area archive dialog (preview, keep / archive / inbox) and the Archive list of a space.
+ * Editors and owners archive and unarchive (a viewer 403); anything not visible is 404. The database
+ * keeps archived objects read only (409 archived).
+ */
+
+/** A UTC timestamp with microseconds (fixed width) and the id. */
+const TimeCursor = z.tuple([
+  z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
+  z.uuid(),
+]);
+
+const utcText = (col: RawBuilder<unknown>) =>
+  sql<string>`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
+const iso = (v: Date | string) => new Date(v).toISOString();
+
+export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): void {
+  const tx = <T>(userId: string, fn: (trx: Transaction<DB>) => Promise<T>) =>
+    withUserTx(db, userId, fn);
+
+  // Items and folders: archive `{ baseVersion }` → the object.
+  const simple = [
+    ['document', 'documents', toDocument],
+    ['task', 'tasks', toTask],
+    ['event', 'events', toEvent],
+    ['folder', 'folders', toFolder],
+  ] as const;
+  for (const [kind, path, toApi] of simple) {
+    const map = toApi as (row: RowOf[ItemKind | 'folder']) => unknown;
+    app.post(`/api/${path}/:id/archive`, async (request) => {
+      const me = currentUser(request);
+      const { id } = parse(EntityParams, request.params);
+      const { baseVersion } = parse(ArchiveBody, request.body);
+      return map(await tx(me.id, (trx) => archiveRow(trx, kind, id, baseVersion, map)));
+    });
+  }
+
+  // Projects and areas: the archive dialog.
+  const containers = [
+    ['project', 'projects', toProject, ArchiveProjectResult],
+    ['area', 'areas', toArea, ArchiveAreaResult],
+  ] as const;
+  for (const [kind, path, toApi, Result] of containers) {
+    const map = toApi as (row: RowOf['project' | 'area']) => unknown;
+    app.get(`/api/${path}/:id/archive-preview`, async (request) => {
+      const me = currentUser(request);
+      const { id } = parse(EntityParams, request.params);
+      const counts = await tx(me.id, async (trx) => {
+        await getLive(trx, kind, id);
+        return archivePreview(trx, kind, id);
+      });
+      return ArchivePreview.parse(counts);
+    });
+    app.post(`/api/${path}/:id/archive`, async (request) => {
+      const me = currentUser(request);
+      const { id } = parse(EntityParams, request.params);
+      const body = parse(ArchiveContainerBody, request.body);
+      const result = await tx(me.id, (trx) =>
+        archiveContainer(trx, kind, id, body.baseVersion, body.linkedItems, map),
+      );
+      return Result.parse({
+        object: map(result.row),
+        affected: result.affected,
+        shared: result.shared,
+      });
+    });
+  }
+
+  // Unarchive (c.4), every kind; items may answer `movedToInbox: true`.
+  const all = [
+    ['project', 'projects', toProject, null],
+    ['area', 'areas', toArea, null],
+    ['folder', 'folders', toFolder, UnarchivedFolder],
+    ['document', 'documents', toDocument, UnarchivedDocument],
+    ['task', 'tasks', toTask, UnarchivedTask],
+    ['event', 'events', toEvent, UnarchivedEvent],
+  ] as const;
+  for (const [kind, path, toApi, Unarchived] of all) {
+    const map = toApi as (row: RowOf[Kind]) => unknown;
+    app.post(`/api/${path}/:id/unarchive`, async (request) => {
+      const me = currentUser(request);
+      const { id } = parse(EntityParams, request.params);
+      const { row, movedToInbox, movedToRoot } = await tx(me.id, (trx) =>
+        unarchiveRow(trx, kind, id),
+      );
+      const object = map(row) as object;
+      if (Unarchived === null) return object;
+      return Unarchived.parse({
+        ...object,
+        ...(movedToInbox ? { movedToInbox: true } : {}),
+        ...(movedToRoot ? { movedToRoot: true } : {}),
+      });
+    });
+  }
+
+  // The Archive of a space (PA-12): rows whose own archived_at is set and that are not in the trash
+  // (themselves, under a trashed folder or in a trashed space), newest first (archived_at desc, id).
+  // `section`: inbox (items in the Inbox), projects, areas, resources (folders and items in Resources).
+  app.get('/api/spaces/:id/archive', async (request) => {
+    const me = currentUser(request);
+    const { id } = parse(SpaceParams, request.params);
+    const q = parse(ArchiveQuery, request.query);
+    const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, TimeCursor);
+    const rows = await tx(me.id, async (trx) => {
+      await requireLiveSpace(trx, id);
+      const notTrashedUnder = (col: string) =>
+        sql`(${sql.ref(col)} is null or ${sql.ref(col)} in (select id from folder_flags where not trashed))`;
+      const part = (kind: Kind, extra: RawBuilder<unknown>) => sql`
+        select ${kind}::text as type, t.id, t.title, t.archived_at as at, t.archived_by,
+               ${utcText(sql`t.archived_at`)} as at_text
+          from ${sql.table(TABLE[kind])} t
+         where t.space_id = ${id} and t.archived_at is not null and t.deleted_at is null and ${extra}`;
+      const items = (home: 'inbox' | 'resources') =>
+        (['document', 'task', 'event'] as const).map((k) =>
+          part(k, sql`t.home = ${home}::item_home and ${notTrashedUnder('t.folder_id')}`),
+        );
+      const parts: RawBuilder<unknown>[] = [];
+      const want = (s: string) => q.section === undefined || q.section === s;
+      if (want('inbox')) parts.push(...items('inbox'));
+      if (want('projects')) parts.push(part('project', sql`true`));
+      if (want('areas')) parts.push(part('area', sql`true`));
+      if (want('resources')) {
+        parts.push(part('folder', notTrashedUnder('t.parent_id')), ...items('resources'));
+      }
+      const { rows } = await sql<{
+        type: ArchiveEntry['type'];
+        id: string;
+        title: string;
+        at: Date;
+        archived_by: string | null;
+        at_text: string;
+      }>`
+        ${liveFoldersCte(id)}
+        select x.* from (${sql.join(parts, sql` union all `)}) x
+         where true
+           ${q.q === undefined ? sql`` : sql`and strpos(lower(x.title), lower(${q.q})) > 0`}
+           ${
+             after === undefined
+               ? sql``
+               : sql`and (x.at < ${after[0]}::timestamptz
+                      or (x.at = ${after[0]}::timestamptz and x.id > ${after[1]}::uuid))`
+           }
+         order by x.at desc, x.id
+         limit ${q.limit + 1}`.execute(trx);
+      return rows;
+    });
+    return ArchivePage.parse(
+      toPage(
+        rows,
+        q.limit,
+        (r) => ({
+          type: r.type,
+          id: r.id,
+          title: r.title,
+          archivedAt: iso(r.at),
+          archivedBy: r.archived_by,
+        }),
+        (r) => [r.at_text, r.id],
+      ),
+    );
+  });
+}

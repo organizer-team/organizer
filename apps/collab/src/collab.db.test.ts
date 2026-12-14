@@ -568,6 +568,59 @@ describe.skipIf(!adminUrl)(
       expect(o.closed).toBeNull();
     });
 
+    it('archiving the document makes open connections read-only (not closed); unarchiving makes them writable', async () => {
+      const { url } = await start();
+      const t = await team();
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, t.doc, t.owner.token);
+      write(e.doc, 'before');
+      await stored(t.doc, 'before');
+      await waitFor(() => o.text().includes('before'));
+      await q(`update documents set archived_at = now() where id = $1`, [t.doc]);
+      await sleep(400); // the document.archived recheck
+      write(e.doc, 'during');
+      await sleep(600); // more than the store debounce
+      expect(e.closed).toBeNull();
+      expect(o.closed).toBeNull();
+      expect(o.text()).not.toContain('during');
+      expect(JSON.stringify((await docRow(t.doc)).content)).not.toContain('during');
+      // a new connection to an archived document is read-only, also for the owner
+      expect((await open(url, t.doc, t.owner.token)).result).toEqual({ ok: true, readOnly: true });
+      // not even the owner can checkpoint while archived
+      const from = o.replies.length;
+      o.send({ type: 'checkpoint' });
+      expect(await o.reply(from)).toEqual({ type: 'error', code: 'forbidden' });
+      await q(`update documents set archived_at = null where id = $1`, [t.doc]);
+      await sleep(400); // the document.unarchived recheck
+      write(o.doc, 'after');
+      await stored(t.doc, 'after');
+      expect(o.closed).toBeNull();
+    });
+
+    it('archiving a folder above the document makes its connections read-only; other documents stay writable', async () => {
+      const { url } = await start();
+      const t = await team();
+      const other = await newDoc(t.sp, t.owner.id);
+      const { outer } = await nestedFolder(t.sp, t.doc);
+      const e = await open(url, t.doc, t.editor.token);
+      const x = await open(url, other, t.editor.token);
+      await q(`update folders set archived_at = now() where id = $1`, [outer]);
+      await sleep(400); // the folder.archived recheck
+      write(e.doc, 'hidden');
+      write(x.doc, 'elsewhere');
+      await stored(other, 'elsewhere');
+      await sleep(300);
+      expect(e.closed).toBeNull();
+      expect(JSON.stringify((await docRow(t.doc)).content)).not.toContain('hidden');
+      expect((await open(url, t.doc, t.editor.token)).result).toEqual({ ok: true, readOnly: true });
+      await q(`update folders set archived_at = null where id = $1`, [outer]);
+      await sleep(400); // the folder.unarchived recheck
+      const fresh = await open(url, t.doc, t.editor.token);
+      expect(fresh.result).toEqual({ ok: true, readOnly: false });
+      write(fresh.doc, 'back');
+      await stored(t.doc, 'back');
+    });
+
     it('scenario 4: edit, stop and restart the server, reconnect: the content is there', async () => {
       const first = await start();
       const t = await team();

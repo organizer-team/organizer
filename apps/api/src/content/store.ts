@@ -3,6 +3,7 @@ import { sql, type RawBuilder, type Selectable, type Transaction } from 'kysely'
 import type { z } from 'zod';
 import {
   ApiError,
+  archived,
   crossSpace,
   editConflict,
   forbidden,
@@ -23,8 +24,10 @@ import { isValidPosition, positionAfter } from './position.js';
  * = the Resources root). Trash (E1): an object is visible (`visibleExpr`) when it is not in the trash
  * itself, its folder chain (items: `folder_id`; folders: the folder and its parents) has no trashed
  * folder, and its space is not in the trash. Children of a trashed folder or space are never marked;
- * they are hidden with it, and return when it is restored. "Active" (`activeExpr`, lists) is the same
- * until archive exists (step 4 adds `archived_at`).
+ * they are hidden with it, and return when it is restored. Archive (ADR-021) works the same way:
+ * archiving a folder marks only the folder. "Visible" (GET by id) includes archived rows (they are
+ * read only: the database answers 409 archived to every edit); "active" (`activeExpr`, lists) excludes
+ * them and everything under an archived folder.
  */
 
 export type ItemKind = 'document' | 'task' | 'event';
@@ -65,17 +68,28 @@ const spaceLive = sql<boolean>`exists (select 1 from spaces s where s.id = t.spa
 
 /**
  * SQL: the row `t` of `kind` is visible (GET by id answers 200): not in the trash itself, no trashed
- * folder above it (items, folders) and its space not in the trash. The one per-row expression of
- * every get, update, delete, move and revision route.
+ * folder above it (items, folders) and its space not in the trash. Archived rows are visible. The one
+ * per-row expression of every get, update, delete, move and revision route.
  */
 export function visibleExpr(kind: Kind): RawBuilder<boolean> {
-  if (isItemKind(kind)) return sql<boolean>`item_is_active(${kind}::entity_type, t.id)`;
-  if (kind === 'folder') return sql<boolean>`(folder_state(t.id) = 'live' and ${spaceLive})`;
+  if (isItemKind(kind)) {
+    return sql<boolean>`coalesce(item_state(${kind}::entity_type, t.id) in ('live', 'archived'), false)`;
+  }
+  if (kind === 'folder') {
+    return sql<boolean>`(coalesce(folder_state(t.id) in ('live', 'archived'), false) and ${spaceLive})`;
+  }
   return sql<boolean>`(t.deleted_at is null and ${spaceLive})`;
 }
 
-/** SQL: the row `t` is active (shown in working views). Equal to visible until archive (step 4). */
-export const activeExpr = visibleExpr;
+/**
+ * SQL: the row `t` is active (shown in working views): visible, not archived and no archived folder
+ * above it.
+ */
+export function activeExpr(kind: Kind): RawBuilder<boolean> {
+  if (isItemKind(kind)) return sql<boolean>`item_is_active(${kind}::entity_type, t.id)`;
+  if (kind === 'folder') return sql<boolean>`(folder_state(t.id) = 'live' and ${spaceLive})`;
+  return sql<boolean>`(t.deleted_at is null and t.archived_at is null and ${spaceLive})`;
+}
 
 /**
  * SQL for lists: the row `t` is active. Needs `liveFoldersCte` in the same query (computed once
@@ -84,10 +98,28 @@ export const activeExpr = visibleExpr;
  */
 export function activeInList(kind: Kind): RawBuilder<boolean> {
   if (isItemKind(kind)) {
-    return sql<boolean>`(t.deleted_at is null and (t.folder_id is null or t.folder_id in (select id from live_folders)))`;
+    return sql<boolean>`(t.deleted_at is null and t.archived_at is null and (t.folder_id is null or t.folder_id in (select id from live_folders)))`;
   }
   if (kind === 'folder') return sql<boolean>`(t.id in (select id from live_folders))`;
-  return sql<boolean>`(t.deleted_at is null)`;
+  return sql<boolean>`(t.deleted_at is null and t.archived_at is null)`;
+}
+
+/**
+ * SQL for lists: the row `t` is archived (itself, or for items under an archived folder) and not in
+ * the trash (itself or under a trashed folder). Needs `liveFoldersCte` (`folder_flags`); the space
+ * check is the caller's (`requireLiveSpace`). Used for `hiddenArchivedCount`.
+ */
+export function archivedInList(kind: Kind): RawBuilder<boolean> {
+  if (isItemKind(kind)) {
+    return sql<boolean>`(t.deleted_at is null
+      and (t.folder_id is null or t.folder_id in (select id from folder_flags where not trashed))
+      and (t.archived_at is not null
+           or coalesce(t.folder_id in (select id from folder_flags where archived), false)))`;
+  }
+  if (kind === 'folder') {
+    return sql<boolean>`(t.id in (select id from folder_flags where archived and not trashed))`;
+  }
+  return sql<boolean>`(t.deleted_at is null and t.archived_at is not null)`;
 }
 
 /** The row as visible under RLS (in or out of the trash) with its liveness. */
@@ -107,7 +139,7 @@ async function loadRow<K extends Kind>(
 /** The row without its liveness flag (the mappers read only named columns, so it is harmless). */
 const stripLive = <K extends Kind>(row: Loaded<K>): RowOf[K] => row;
 
-/** A visible row, or 404 (not visible under RLS, or hidden by the trash). */
+/** A visible row, or 404 (not visible under RLS, or hidden by the trash). Archived rows are visible. */
 export async function getLive<K extends Kind>(
   trx: Transaction<DB>,
   kind: K,
@@ -116,6 +148,19 @@ export async function getLive<K extends Kind>(
   const row = await loadRow(trx, kind, id);
   if (!row || !row._live) throw notFound();
   return stripLive(row);
+}
+
+/** An active row (visible and not archived, no archived folder above it), or 404. */
+export async function getActive<K extends Kind>(
+  trx: Transaction<DB>,
+  kind: K,
+  id: string,
+): Promise<RowOf[K]> {
+  const { rows } = await sql<RowOf[K] & { _active: boolean }>`
+    select t.*, ${activeExpr(kind)} as "_active" from ${sql.table(TABLE[kind])} t
+     where t.id = ${id}`.execute(trx);
+  if (!rows[0]?._active) throw notFound();
+  return rows[0];
 }
 
 /**
@@ -153,10 +198,16 @@ export interface Home {
   folderId: string | null;
 }
 
+/** 409 parent_trashed for a trashed folder chain, 409 archived for an archived one (trash wins). */
+function requireLiveState(state: string | null): void {
+  if (state === 'archived') throw archived();
+  if (state !== 'live') throw parentTrashed();
+}
+
 /**
  * `folderId` must be a live folder of `spaceId`: 422 cross_space if it is not a folder of that
- * space (or not visible), 409 parent_trashed if it or a folder above it is trashed. Used by the
- * revision restore (H4), where an invisible folder is reported as cross_space.
+ * space (or not visible), 409 parent_trashed if it or a folder above it is trashed, 409 archived if
+ * archived. Used by the revision restore (H4), where an invisible folder is reported as cross_space.
  */
 export async function requireFolderIn(
   trx: Transaction<DB>,
@@ -167,12 +218,13 @@ export async function requireFolderIn(
     select space_id, folder_state(id) as state from folders where id = ${folderId}`.execute(trx);
   const row = rows[0];
   if (!row || row.space_id !== spaceId) throw crossSpace();
-  if (row.state !== 'live') throw parentTrashed();
+  requireLiveState(row.state);
 }
 
 /**
  * A place (create, move) in a folder: 404 if the folder is not visible, 422 cross_space if it is a
- * folder of another of the user's spaces, 409 parent_trashed if it or a folder above it is trashed.
+ * folder of another of the user's spaces, 409 parent_trashed if it or a folder above it is trashed,
+ * 409 archived if archived (an archived folder is read only).
  */
 export async function requireTargetFolder(
   trx: Transaction<DB>,
@@ -184,7 +236,7 @@ export async function requireTargetFolder(
   const row = rows[0];
   if (!row) throw notFound();
   if (row.space_id !== spaceId) throw crossSpace();
-  if (row.state !== 'live') throw parentTrashed();
+  requireLiveState(row.state);
 }
 
 /** The key after `last`, or the first key if there is none or none can follow (ties: by id). */
@@ -270,16 +322,19 @@ export function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /**
- * Live folders of a space (every folder with no trashed folder above it), computed once per query
- * as `live_folders(id)`; lists use it (through `activeInList`) instead of `folder_state` per row.
+ * The folders of a space with their chain state, computed once per query: `folder_flags(id, trashed,
+ * archived)` (a folder or one above it trashed / archived) and `live_folders(id)` (neither); lists use
+ * them (through `activeInList`, `archivedInList`) instead of `folder_state` per row.
  */
 export function liveFoldersCte(spaceId: string) {
-  return sql`with recursive live_folders (id) as (
-      select f.id from folders f
-       where f.space_id = ${spaceId} and f.parent_id is null and f.deleted_at is null
+  return sql`with recursive folder_flags (id, trashed, archived) as (
+      select f.id, f.deleted_at is not null, f.archived_at is not null from folders f
+       where f.space_id = ${spaceId} and f.parent_id is null
       union all
-      select f.id from folders f join live_folders l on f.parent_id = l.id where f.deleted_at is null
-    )`;
+      select f.id, ff.trashed or f.deleted_at is not null, ff.archived or f.archived_at is not null
+        from folders f join folder_flags ff on f.parent_id = ff.id
+    ),
+    live_folders (id) as (select id from folder_flags where not trashed and not archived)`;
 }
 
 /**
@@ -333,23 +388,33 @@ export async function trashRow(trx: Transaction<DB>, kind: Kind, id: string): Pr
 /**
  * POST …/restore: take a row out of the trash. 404 if not visible or not itself in the trash;
  * 409 parent_trashed while its folder chain (items: its folder; folders: its parent) or its space is
- * still in the trash; 403 if not allowed.
+ * still in the trash; 403 if not allowed. An archived folder chain is no obstacle: the row is restored
+ * and stays hidden in it (para-model d.2). `toInbox` (items only, d.2): restore into the Inbox
+ * (`home = 'inbox'`, no folder, appended) in the same update, whatever the folder chain; an archived
+ * item stays archived (the move is allowed because the update clears `deleted_at`, c.2).
  */
 export async function restoreRow<K extends Kind>(
   trx: Transaction<DB>,
   kind: K,
   id: string,
+  toInbox = false,
 ): Promise<RowOf[K]> {
+  if (toInbox && !isItemKind(kind)) throw invalidRequest();
   const row = await loadRow(trx, kind, id);
   if (!row || row.deleted_at === null) throw notFound();
-  const above = parentFolderOf(kind, row);
+  const above = toInbox ? null : parentFolderOf(kind, row);
   const { rows: live } = await sql<{ live: boolean }>`
-    select (${above}::uuid is null or folder_state(${above}::uuid) = 'live')
+    select (${above}::uuid is null or folder_state(${above}::uuid) in ('live', 'archived'))
        and exists (select 1 from spaces s where s.id = ${row.space_id} and s.deleted_at is null)
        as live`.execute(trx);
   if (!live[0]?.live) throw parentTrashed();
+  const move = toInbox && (row as RowOf[ItemKind]).home !== 'inbox';
+  const set = move
+    ? sql`, home = 'inbox', folder_id = null,
+         position = ${await appendPosition(trx, kind as ItemKind, row.space_id, { home: 'inbox', folderId: null })}`
+    : sql``;
   const { rows } = await sql<RowOf[K]>`
-    update ${sql.table(TABLE[kind])} set deleted_at = null
+    update ${sql.table(TABLE[kind])} set deleted_at = null ${set}
      where id = ${id} and deleted_at is not null returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
   return rows[0];

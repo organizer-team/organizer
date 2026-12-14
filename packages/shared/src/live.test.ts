@@ -4,8 +4,15 @@ import { ChangeMessage, ChangeType, StreamMessage } from './index.js';
 const id = '00000000-0000-4000-8000-000000000001';
 
 describe('StreamMessage', () => {
-  it('has 40 change types, project, folder and link included', () => {
-    expect(ChangeType.options).toHaveLength(40);
+  it('has 52 change types, project, folder and link included, archive ops for content kinds', () => {
+    expect(ChangeType.options).toHaveLength(52);
+    for (const kind of ['project', 'area', 'folder', 'document', 'task', 'event']) {
+      expect(ChangeType.options).toContain(`${kind}.archived`);
+      expect(ChangeType.options).toContain(`${kind}.unarchived`);
+    }
+    for (const kind of ['link', 'space', 'member', 'invite']) {
+      expect(ChangeType.options).not.toContain(`${kind}.archived`);
+    }
     for (const op of ['created', 'updated', 'deleted']) {
       expect(ChangeType.options).toContain(`link.${op}`);
     }
@@ -29,12 +36,15 @@ describe('StreamMessage', () => {
     { type: 'folder.deleted', id, spaceId: id, version: 3 },
     { type: 'area.restored', id, spaceId: id, version: 4 },
     { type: 'link.created', id, spaceId: id, version: null },
+    { type: 'folder.archived', id, spaceId: id, version: 5 },
+    { type: 'document.unarchived', id, spaceId: id, version: 6 },
   ])('accepts %j', (msg) => {
     expect(StreamMessage.parse(msg)).toEqual(msg);
   });
 
   it.each([
     { type: 'task.moved', id, spaceId: id, version: 1 },
+    { type: 'space.archived', id, spaceId: id, version: 1 },
     { type: 'task.created', id, spaceId: id },
     { type: 'access_revoked' },
     { type: 'nope' },

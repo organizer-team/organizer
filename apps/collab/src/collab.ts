@@ -143,8 +143,12 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       await store.storeDocument(docId, state, content, blocksToPlainText(content));
     } catch (err) {
       if (err instanceof NotFoundError) {
-        // Trashed or deleted meanwhile: nothing to keep; the document unloads normally.
-        log.warn({ docId }, 'collab: store skipped, the document is gone or in the trash');
+        // Trashed, deleted or archived (read only, ADR-021) meanwhile: the store is refused; for an
+        // archived document the edits since the last store are dropped (see `recheck`).
+        log.warn(
+          { docId },
+          'collab: store refused, the document is gone, in the trash or archived (read only)',
+        );
         return;
       }
       throw err;
@@ -296,14 +300,38 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     }
   }
 
-  /** Re-checks a connection's access; closes it when access is gone or downgraded to viewer. */
-  async function recheck(connection: Connection): Promise<void> {
+  /**
+   * Re-checks a connection's access; closes it when access is gone or downgraded to viewer. On an
+   * archive change (`archive: true`: `document.archived|unarchived`, `folder.archived|unarchived`) a
+   * connection whose role drops to viewer is made read-only instead of closed (an archived document is
+   * read only for everyone, PA-11 c6), and a read-only connection whose role is editor or owner again
+   * becomes writable (the document was unarchived).
+   */
+  async function recheck(connection: Connection, archive = false): Promise<void> {
     const ctx = connection.context as CollabContext;
     let role: SpaceRole | null;
     try {
       role = await store.checkAccess(ctx.userId, ctx.docId);
     } catch (err) {
       log.warn({ err, docId: ctx.docId }, 'collab: access re-check failed');
+      return;
+    }
+    // Edits made between the archive's commit and this recheck (at most the store debounce,
+    // STORE_MAX_DEBOUNCE_MS) cannot be flushed: the archive is already committed when its notification
+    // arrives, so `collab_store_document` refuses them (P0002) and they are lost. Flushing first is not
+    // possible from here; this window is accepted (archive is an explicit user action on the document).
+    if (archive && role !== null) {
+      const readOnly = role === 'viewer';
+      if (connection.readOnly !== readOnly) {
+        log.info(
+          { userId: ctx.userId, docId: ctx.docId, role },
+          readOnly
+            ? 'collab: document archived; read-only'
+            : 'collab: document unarchived; writable',
+        );
+        connection.readOnly = readOnly;
+      }
+      ctx.role = role;
       return;
     }
     if (role === null || (role === 'viewer' && !connection.readOnly)) {
@@ -358,6 +386,18 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
         for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
           await recheck(c);
         }
+      });
+    } else if (type === 'document.archived' || type === 'document.unarchived') {
+      // archived: read only for everyone; unarchived: writable again for editors and owners
+      enqueue(async () => {
+        for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
+          await recheck(c, true);
+        }
+      });
+    } else if (type === 'folder.archived' || type === 'folder.unarchived') {
+      // every document below the folder is archived or unarchived with it
+      enqueue(async () => {
+        for (const c of connectionsWhere(() => true)) await recheck(c, true);
       });
     } else if (type === 'space.deleted' || type === 'folder.deleted' || type === 'folder.updated') {
       // a folder trashed, or moved under a trashed folder, hides every document below it

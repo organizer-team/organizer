@@ -32,6 +32,7 @@ const COMMON = {
   home: 'home',
   folder_id: 'folderId',
   deleted_at: 'deletedAt',
+  archived_at: 'archivedAt',
 } as const;
 
 /**
@@ -48,18 +49,21 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     completed_at: 'completedAt',
     position: 'position',
     deleted_at: 'deletedAt',
+    archived_at: 'archivedAt',
   },
   area: {
     title: 'title',
     description: 'description',
     position: 'position',
     deleted_at: 'deletedAt',
+    archived_at: 'archivedAt',
   },
   folder: {
     title: 'title',
     parent_id: 'parentId',
     position: 'position',
     deleted_at: 'deletedAt',
+    archived_at: 'archivedAt',
   },
   document: { ...COMMON, content: 'content' },
   task: {

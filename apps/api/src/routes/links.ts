@@ -19,6 +19,7 @@ import { sql, type Kysely, type Transaction } from 'kysely';
 import { addLink, moveLink, removeLink, toLink, undoLinkLog } from '../content/links.js';
 import {
   activeInList,
+  archivedInList,
   getLive,
   ITEM_KINDS,
   liveFoldersCte,
@@ -77,6 +78,29 @@ async function linkedItems(
     )}) x
     order by x.position collate "C", x.link_id`.execute(trx);
   return rows;
+}
+
+/**
+ * How many item links of `owner` (`project_id`, `area_id`) are hidden because the item is archived
+ * (itself or under an archived folder) and not in the trash.
+ */
+async function hiddenArchivedItems(
+  trx: Transaction<DB>,
+  spaceId: string,
+  ownerCol: 'project_id' | 'area_id',
+  ownerId: string,
+): Promise<number> {
+  const part = (kind: ItemKind) => sql`
+    select count(*) as n
+      from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+     where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${archivedInList(kind)}`;
+  const { rows } = await sql<{ n: number }>`
+    ${liveFoldersCte(spaceId)}
+    select coalesce(sum(x.n), 0)::int as n from (${sql.join(
+      ITEM_KINDS.map((k) => part(k)),
+      sql` union all `,
+    )}) x`.execute(trx);
+  return rows[0]?.n ?? 0;
 }
 
 /** Runs one batch entry in its own savepoint: its error becomes `{ error }`, never the whole call. */
@@ -175,11 +199,17 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
          where pa.project_id = ${id} and ${activeInList('area')}
          order by pa.project_position, pa.id`.execute(trx);
       const items = await linkedItems(trx, project.space_id, 'project_id', id);
-      return { areas, items };
+      const { rows: hidden } = await sql<{ n: number }>`
+        select count(*)::int as n from project_areas pa join areas t on t.id = pa.area_id
+         where pa.project_id = ${id} and ${archivedInList('area')}`.execute(trx);
+      const hiddenArchivedCount =
+        (hidden[0]?.n ?? 0) + (await hiddenArchivedItems(trx, project.space_id, 'project_id', id));
+      return { areas, items, hiddenArchivedCount };
     });
     return ProjectLinksResponse.parse({
       areas: result.areas.map(toLinked),
       items: result.items.map(toLinked),
+      hiddenArchivedCount: result.hiddenArchivedCount,
     });
   });
 
@@ -195,11 +225,17 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
          where pa.area_id = ${id} and ${activeInList('project')}
          order by pa.area_position, pa.id`.execute(trx);
       const items = await linkedItems(trx, area.space_id, 'area_id', id);
-      return { projects, items };
+      const { rows: hidden } = await sql<{ n: number }>`
+        select count(*)::int as n from project_areas pa join projects t on t.id = pa.project_id
+         where pa.area_id = ${id} and ${archivedInList('project')}`.execute(trx);
+      const hiddenArchivedCount =
+        (hidden[0]?.n ?? 0) + (await hiddenArchivedItems(trx, area.space_id, 'area_id', id));
+      return { projects, items, hiddenArchivedCount };
     });
     return AreaLinksResponse.parse({
       projects: result.projects.map(toLinked),
       items: result.items.map(toLinked),
+      hiddenArchivedCount: result.hiddenArchivedCount,
     });
   });
 
@@ -221,20 +257,29 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
              where up.depth < 1000
           )
           select id, title from up order by depth desc`.execute(trx);
-        const ends = (owner: 'project' | 'area') => sql<LinkedRow>`
+        // Chips (PA-09 c4): every project and area not in the trash, archived ones included with
+        // `archived: true` (shown greyed); the space is live (the item is visible).
+        const ends = (owner: 'project' | 'area') => sql<LinkedRow & { archived: boolean }>`
           select l.id as link_id, l.position, null::text as other, ${owner}::text as type, t.id,
-                 t.title, ${owner === 'project' ? sql`t.status::text` : sql`null::text`} as status
+                 t.title, ${owner === 'project' ? sql`t.status::text` : sql`null::text`} as status,
+                 t.archived_at is not null as archived
             from item_links l join ${sql.table(TABLE[owner])} t on t.id = ${sql.ref(`l.${owner}_id`)}
-           where ${sql.ref(`l.${kind}_id`)} = ${id} and ${activeInList(owner)}
+           where ${sql.ref(`l.${kind}_id`)} = ${id} and t.deleted_at is null
            order by l.created_at, l.id`;
         const { rows: projects } = await ends('project').execute(trx);
         const { rows: areas } = await ends('area').execute(trx);
         return { home: item.home, path, projects, areas };
       });
+      const chip = (r: LinkedRow & { archived: boolean }) => ({
+        ...toLinked(r),
+        archived: r.archived,
+      });
       return ItemLinksResponse.parse({
         home: { type: result.home, folderPath: result.path },
-        projects: result.projects.map(toLinked),
-        areas: result.areas.map(toLinked),
+        projects: result.projects.map(chip),
+        areas: result.areas.map(chip),
+        // archived ends are listed (with `archived`), so nothing is hidden here: always 0
+        hiddenArchivedCount: 0,
       });
     });
   }

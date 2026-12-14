@@ -31,6 +31,9 @@ describe('mapDbError', () => {
     ['P0002', 'not_found', 404, 'not_found'],
     ['40P01', undefined, 409, 'conflict'],
     ['40001', undefined, 409, 'conflict'],
+    ['55000', 'archived', 409, 'archived'],
+    ['22023', 'base_version_ahead', 422, 'invalid_request'],
+    ['22023', 'base_version_stale', 409, 'conflict'],
   ])('%s / %s -> %i %s', (code, constraint, status, apiCode) => {
     expect(mapped(pgError(code, constraint))).toEqual({ status, code: apiCode });
   });
@@ -39,6 +42,7 @@ describe('mapDbError', () => {
     expect(mapDbError(pgError('23514', 'areas_title_check'))).toBeNull();
     expect(mapDbError(pgError('22023'))).toBeNull();
     expect(mapDbError(pgError('P0002'))).toBeNull();
+    expect(mapDbError(pgError('55000'))).toBeNull();
     expect(mapDbError(pgError('57014'))).toBeNull();
     expect(mapDbError(new Error('boom'))).toBeNull();
     expect(mapDbError(null)).toBeNull();

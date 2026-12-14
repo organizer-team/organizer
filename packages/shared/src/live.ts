@@ -18,14 +18,23 @@ export type ChangeKind = z.infer<typeof ChangeKind>;
 export const ChangeOp = z.enum(['created', 'updated', 'deleted', 'restored']);
 export type ChangeOp = z.infer<typeof ChangeOp>;
 
-const changeTypes = ChangeKind.options.flatMap((k) =>
-  ChangeOp.options.map((o) => `${k}.${o}` as `${ChangeKind}.${ChangeOp}`),
-);
+/** The kinds that can be archived (ADR-021): the six content kinds. */
+export const ArchivableKind = z.enum(['project', 'area', 'folder', 'document', 'task', 'event']);
+export type ArchivableKind = z.infer<typeof ArchivableKind>;
 
-/** `<kind>.<op>`, e.g. `task.updated`. */
-export const ChangeType = z.enum(
-  changeTypes as [`${ChangeKind}.${ChangeOp}`, ...`${ChangeKind}.${ChangeOp}`[]],
-);
+/** Archive ops (para-model h): `archived_at` null → set (`archived`), set → null (`unarchived`). */
+export const ArchiveOp = z.enum(['archived', 'unarchived']);
+export type ArchiveOp = z.infer<typeof ArchiveOp>;
+
+type ChangeTypeName = `${ChangeKind}.${ChangeOp}` | `${ArchivableKind}.${ArchiveOp}`;
+
+const changeTypes: ChangeTypeName[] = [
+  ...ChangeKind.options.flatMap((k) => ChangeOp.options.map((o) => `${k}.${o}` as const)),
+  ...ArchivableKind.options.flatMap((k) => ArchiveOp.options.map((o) => `${k}.${o}` as const)),
+];
+
+/** `<kind>.<op>`, e.g. `task.updated`, `folder.archived`. */
+export const ChangeType = z.enum(changeTypes as [ChangeTypeName, ...ChangeTypeName[]]);
 export type ChangeType = z.infer<typeof ChangeType>;
 
 /**

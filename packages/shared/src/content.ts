@@ -28,7 +28,10 @@ export const TimeZone = z
     }
   });
 
-/** Fields every content object has. */
+/**
+ * Fields every content object has. `archivedAt` and `archivedBy` (ADR-021): set while the object itself
+ * is archived (read only; an object under an archived folder is archived with it but keeps null here).
+ */
 export const EntityBase = {
   id: z.uuid(),
   spaceId: z.uuid(),
@@ -37,6 +40,8 @@ export const EntityBase = {
   updatedAt: Timestamp,
   createdBy: z.uuid().nullable(),
   updatedBy: z.uuid().nullable(),
+  archivedAt: Timestamp.nullable(),
+  archivedBy: z.uuid().nullable(),
 };
 
 /** Where an item lives (ADR-019): the Inbox, or Resources (`folderId` null = the Resources root). */

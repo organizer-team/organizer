@@ -28,6 +28,8 @@ const base = {
   updatedAt: at,
   createdBy: id,
   updatedBy: id,
+  archivedAt: null,
+  archivedBy: null,
 };
 
 describe('Project', () => {
