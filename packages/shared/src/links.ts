@@ -1,0 +1,168 @@
+import { z } from 'zod';
+import { ItemHome, page, Position, RevisionSummary } from './content.js';
+import { ItemType, ProjectStatus } from './para.js';
+
+// Links (ADR-020, para-model.md b.4, g, i.1, i.2): project ↔ area, project/area/folder → item. A link
+// is not an entity (no version); adds and removes are logged in `link_log`.
+
+const Timestamp = z.iso.datetime({ offset: true });
+
+export const LinkFromType = z.enum(['project', 'area', 'folder']);
+export type LinkFromType = z.infer<typeof LinkFromType>;
+export const LinkToType = z.enum(['area', 'document', 'task', 'event']);
+export type LinkToType = z.infer<typeof LinkToType>;
+
+export const LinkFrom = z.strictObject({ type: LinkFromType, id: z.uuid() });
+export type LinkFrom = z.infer<typeof LinkFrom>;
+export const LinkTo = z.strictObject({ type: LinkToType, id: z.uuid() });
+export type LinkTo = z.infer<typeof LinkTo>;
+
+/** Allowed pairs: project → area, and project, area or folder → document, task or event. */
+export const linkPairAllowed = (b: { from: LinkFrom; to: LinkTo }) =>
+  b.to.type === 'area' ? b.from.type === 'project' : true;
+
+/** One link to add (`POST /api/links/batch`). */
+export const LinkPair = z.strictObject({ from: LinkFrom, to: LinkTo }).refine(linkPairAllowed);
+export type LinkPair = z.infer<typeof LinkPair>;
+
+/** `POST /api/links`; `position` is the owner's (`from`) side; absent: appended. */
+export const CreateLinkBody = z
+  .strictObject({ from: LinkFrom, to: LinkTo, position: Position.optional() })
+  .refine(linkPairAllowed);
+export type CreateLinkBody = z.infer<typeof CreateLinkBody>;
+
+/**
+ * A link. `position` is the order in the owner (`from`); `toPosition` only for project ↔ area: the
+ * project's order in the area.
+ */
+export const Link = z.object({
+  id: z.uuid(),
+  spaceId: z.uuid(),
+  from: z.object({ type: LinkFromType, id: z.uuid() }),
+  to: z.object({ type: LinkToType, id: z.uuid() }),
+  position: z.string(),
+  toPosition: z.string().optional(),
+});
+export type Link = z.infer<typeof Link>;
+
+/**
+ * `PATCH /api/links/:id`: `{ position }`, or for project ↔ area `{ side, position }` (`side` required
+ * there and forbidden otherwise: checked by the API).
+ */
+export const UpdateLinkBody = z.strictObject({
+  side: z.enum(['project', 'area']).optional(),
+  position: Position,
+});
+export type UpdateLinkBody = z.infer<typeof UpdateLinkBody>;
+
+/** Most entries (adds plus removes) of one `POST /api/links/batch`. */
+export const MAX_LINK_BATCH = 100;
+
+/** `POST /api/links/batch`: adds, then removes, each on its own (never all-or-nothing). */
+export const LinkBatchBody = z
+  .strictObject({
+    add: z.array(LinkPair).default([]),
+    remove: z.array(z.uuid()).default([]),
+  })
+  .refine((b) => b.add.length + b.remove.length <= MAX_LINK_BATCH);
+export type LinkBatchBody = z.infer<typeof LinkBatchBody>;
+
+/** One batch entry's result: `{ ok: true, link }` (add), `{ ok: true }` (remove) or `{ error }`. */
+export const LinkBatchResult = z.union([
+  z.object({ ok: z.literal(true), link: Link.optional() }),
+  z.object({ error: z.string() }),
+]);
+export type LinkBatchResult = z.infer<typeof LinkBatchResult>;
+export const LinkBatchResponse = z.object({ results: z.array(LinkBatchResult) });
+export type LinkBatchResponse = z.infer<typeof LinkBatchResponse>;
+
+/** Path `:logId` of `POST /api/link-log/:logId/undo`: a positive integer. */
+export const LinkLogParams = z.object({
+  logId: z
+    .string()
+    .regex(/^[1-9][0-9]{0,14}$/)
+    .transform(Number),
+});
+export type LinkLogParams = z.infer<typeof LinkLogParams>;
+
+/** `POST /api/link-log/:logId/undo`: the re-added link, or null when the undo removed one. */
+export const UndoLinkResponse = z.object({ link: Link.nullable() });
+export type UndoLinkResponse = z.infer<typeof UndoLinkResponse>;
+
+// ---------------------------------------------------------------- lists (i.1)
+
+/**
+ * One linked end of a list: the link (`linkId`, `position` in the list's order; `otherPosition` the
+ * other side of a project ↔ area link) and the end's summary.
+ */
+const Linked = {
+  linkId: z.uuid(),
+  position: z.string(),
+  otherPosition: z.string().optional(),
+  id: z.uuid(),
+  title: z.string(),
+};
+export const LinkedProject = z.object({
+  ...Linked,
+  type: z.literal('project'),
+  status: ProjectStatus,
+});
+export type LinkedProject = z.infer<typeof LinkedProject>;
+export const LinkedArea = z.object({ ...Linked, type: z.literal('area') });
+export type LinkedArea = z.infer<typeof LinkedArea>;
+export const LinkedItem = z.object({ ...Linked, type: ItemType });
+export type LinkedItem = z.infer<typeof LinkedItem>;
+
+/** `GET /api/projects/:id/links`: in the project's order; active ends only. */
+export const ProjectLinksResponse = z.object({
+  areas: z.array(LinkedArea),
+  items: z.array(LinkedItem),
+});
+export type ProjectLinksResponse = z.infer<typeof ProjectLinksResponse>;
+
+/** `GET /api/areas/:id/links`: in the area's order; active ends only. */
+export const AreaLinksResponse = z.object({
+  projects: z.array(LinkedProject),
+  items: z.array(LinkedItem),
+});
+export type AreaLinksResponse = z.infer<typeof AreaLinksResponse>;
+
+/**
+ * `GET /api/documents|tasks|events/:id/links`: the item's home (`folderPath` root → leaf, empty in
+ * the Inbox and at the Resources root) and the active projects and areas it is linked to
+ * (`position`: its order in that project or area).
+ */
+export const ItemLinksResponse = z.object({
+  home: z.object({
+    type: ItemHome,
+    folderPath: z.array(z.object({ id: z.uuid(), title: z.string() })),
+  }),
+  projects: z.array(LinkedProject),
+  areas: z.array(LinkedArea),
+});
+export type ItemLinksResponse = z.infer<typeof ItemLinksResponse>;
+
+// ---------------------------------------------------------------- history (g)
+
+/**
+ * A link change in the history of a project, area or folder. `target` is the other end (for an
+ * area's view of a project ↔ area link: the project). Undo with `POST /api/link-log/:logId/undo`.
+ */
+export const LinkHistoryEntry = z.object({
+  kind: z.literal('link'),
+  op: z.enum(['linked', 'unlinked']),
+  target: z.object({
+    type: z.enum(['project', 'area', 'document', 'task', 'event']),
+    id: z.uuid(),
+  }),
+  authorIds: z.array(z.uuid()),
+  createdAt: Timestamp,
+  logId: z.number().int().positive(),
+});
+export type LinkHistoryEntry = z.infer<typeof LinkHistoryEntry>;
+
+/** `GET /api/projects|areas|folders/:id/revisions`: revisions and link changes, newest first. */
+export const HistoryEntry = z.union([RevisionSummary, LinkHistoryEntry]);
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+export const HistoryPage = page(HistoryEntry);
+export type HistoryPage = z.infer<typeof HistoryPage>;

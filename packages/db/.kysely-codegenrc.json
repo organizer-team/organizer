@@ -7,6 +7,9 @@
   "overrides": {
     "columns": {
       "documents.search": "ColumnType<string | null, never, never>",
+      "item_links.created_by": "ColumnType<string | null, never, never>",
+      "link_log.id": "ColumnType<string, never, never>",
+      "project_areas.created_by": "ColumnType<string | null, never, never>",
       "revisions.id": "ColumnType<string, never, never>",
       "spaces.space_id": "ColumnType<string, never, never>"
     }

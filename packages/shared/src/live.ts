@@ -8,6 +8,7 @@ export const ChangeKind = z.enum([
   'document',
   'task',
   'event',
+  'link',
   'space',
   'member',
   'invite',
@@ -29,7 +30,8 @@ export type ChangeType = z.infer<typeof ChangeType>;
 
 /**
  * A change in a space; carries no entity data (the client refetches). `id` is the object id, the
- * member's user id (`member.*`) or the invite id (`invite.*`); `version` is null for members and invites.
+ * link id (`link.*`: created, updated, deleted), the member's user id (`member.*`) or the invite id
+ * (`invite.*`); `version` is null for links, members and invites.
  */
 export const ChangeMessage = z.object({
   type: ChangeType,

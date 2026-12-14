@@ -204,3 +204,79 @@ export async function restoreVersion<K extends Kind>(
     movedToRoot: lost && kind === 'folder',
   };
 }
+
+/**
+ * One row of a container's history (projects, areas, folders): a revision (`src` 0) or a `link_log`
+ * entry (`src` 1) that names the container as owner or target. `at` is `created_at` as fixed-width
+ * UTC text with microseconds (the exact cursor key); `n` is the version or the log id.
+ */
+export interface HistoryRow extends RevisionRow {
+  src: 0 | 1;
+  n: string;
+  at: string;
+  op: 'linked' | 'unlinked' | null;
+  t_type: 'project' | 'area' | 'document' | 'task' | 'event' | null;
+  t_id: string | null;
+  log_by: string | null;
+}
+
+/** The merged sort key of a history row: `[at, src, n]` (newest first). */
+export type HistoryKey = readonly [string, number, number];
+
+/**
+ * History of a project, area or folder (para-model g): its revisions and the `link_log` entries where
+ * it is the owner or the target (a project ↔ area change appears in both), newest first by
+ * `created_at`, then link entries before revisions of the same instant, then the higher version or log
+ * id. `before` is the sort key of the last row of the previous page. RLS: any member.
+ */
+export async function listHistory(
+  trx: Transaction<DB>,
+  kind: 'project' | 'area' | 'folder',
+  id: string,
+  before: HistoryKey | undefined,
+  limit: number,
+): Promise<HistoryRow[]> {
+  const at = (col: string) =>
+    sql`to_char(${sql.ref(col)} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+  const { rows } = await sql<HistoryRow>`
+    select x.* from (
+      select 0 as src, r.version::bigint as n, r.created_at, ${at('r.created_at')} as at,
+             r.version, r.author_ids, r.changed_fields, r.source::text as source, r.restored_from,
+             '{}'::jsonb as snapshot, null::text as op, null::text as t_type, null::uuid as t_id,
+             null::uuid as log_by
+        from revisions r
+       where r.entity_type = ${kind}::entity_type and r.entity_id = ${id}
+      union all
+      select 1, l.id, l.created_at, ${at('l.created_at')}, null, '{}', '{}', null, null, '{}'::jsonb,
+             l.op,
+             case when l.owner_id = ${id} then l.target_type else l.owner_type end::text,
+             case when l.owner_id = ${id} then l.target_id else l.owner_id end,
+             l.created_by
+        from link_log l
+       where l.owner_id = ${id} or l.target_id = ${id}
+    ) x
+    ${
+      before === undefined
+        ? sql``
+        : sql`where (x.created_at, x.src, x.n) < (${before[0]}::timestamptz, ${before[1]}, ${before[2]}::bigint)`
+    }
+    order by x.created_at desc, x.src desc, x.n desc
+    limit ${limit}`.execute(trx);
+  return rows;
+}
+
+/** A history row in API form: a revision summary or a link entry (`HistoryEntry`). */
+export function toHistoryEntry(kind: Kind, r: HistoryRow) {
+  if (Number(r.src) === 0) return toSummary(kind, r);
+  return {
+    kind: 'link' as const,
+    op: r.op!,
+    target: { type: r.t_type!, id: r.t_id! },
+    authorIds: r.log_by === null ? [] : [r.log_by],
+    createdAt: new Date(r.created_at).toISOString(),
+    logId: Number(r.n),
+  };
+}
+
+/** The cursor key of a history row. */
+export const historyKey = (r: HistoryRow): HistoryKey => [r.at, Number(r.src), Number(r.n)];

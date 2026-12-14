@@ -159,23 +159,27 @@ export type EventsQuery = z.infer<typeof EventsQuery>;
 const DocumentTitle = z.string().trim().max(200);
 const ItemTitle = z.string().trim().min(1).max(200);
 
-/** A link target given when creating an item (b.6); links are step 3, so the API answers 501. */
+/** A project or area to link a new item to (b.6). */
 export const LinkTarget = z.strictObject({ type: z.enum(['project', 'area']), id: z.uuid() });
 export type LinkTarget = z.infer<typeof LinkTarget>;
 
 /**
  * Where a new item goes (b.6): no `home`, `folderId` or `linkTo`: the Inbox; `folderId`: that folder of
- * Resources (`home` absent or `resources`); `home: "resources"` without a folder: the Resources root.
- * `home: "inbox"` with a folder is 400. A non-empty `linkTo` is answered 501 `not_implemented` until
- * links exist (step 3).
+ * Resources (`home` absent or `resources`); `home: "resources"` without a folder, or a non-empty
+ * `linkTo` without a place: the Resources root. `home: "inbox"` with a folder or with a non-empty
+ * `linkTo` is 400. The `linkTo` links are added in the same transaction (any invalid target fails the
+ * whole create).
  */
 const Placement = {
   home: ItemHome.optional(),
   folderId: z.uuid().nullable().optional(),
   linkTo: z.array(LinkTarget).max(100).optional(),
 };
-const placementOk = (b: { home?: ItemHome; folderId?: string | null }) =>
-  !(b.home === 'inbox' && typeof b.folderId === 'string');
+const placementOk = (b: {
+  home?: ItemHome;
+  folderId?: string | null;
+  linkTo?: readonly unknown[];
+}) => !(b.home === 'inbox' && (typeof b.folderId === 'string' || (b.linkTo?.length ?? 0) > 0));
 
 export const CreateDocumentBody = z
   .strictObject({
@@ -190,7 +194,6 @@ export type CreateDocumentBody = z.infer<typeof CreateDocumentBody>;
 export const UpdateDocumentBody = z.strictObject({
   baseVersion: BaseVersion,
   title: DocumentTitle.optional(),
-  position: Position.optional(),
 });
 export type UpdateDocumentBody = z.infer<typeof UpdateDocumentBody>;
 
@@ -215,7 +218,6 @@ export const UpdateTaskBody = z.strictObject({
   status: TaskStatus.optional(),
   dueAt: Timestamp.nullable().optional(),
   priority: z.number().int().min(0).max(3).optional(),
-  position: Position.optional(),
 });
 export type UpdateTaskBody = z.infer<typeof UpdateTaskBody>;
 
@@ -246,7 +248,6 @@ export const UpdateEventBody = z.strictObject({
   allDay: z.boolean().optional(),
   location: z.string().max(500).nullable().optional(),
   timezone: TimeZone.optional(),
-  position: Position.optional(),
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
 

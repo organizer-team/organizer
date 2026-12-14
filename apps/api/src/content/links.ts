@@ -1,0 +1,237 @@
+import type { DB, ItemLinks, ProjectAreas } from '@organizer/db';
+import type { Link, LinkFrom, LinkTo } from '@organizer/shared';
+import { sql, type Selectable, type Transaction } from 'kysely';
+import { ApiError, crossSpace, forbidden, invalidRequest, notFound } from '../errors.js';
+import { after, appendInResources, getLive, requireLiveSpace, type ItemKind } from './store.js';
+
+/**
+ * Links (ADR-020, para-model b.4, g, i.2): project ↔ area (`project_areas`, a position on each side)
+ * and project, area or folder → document, task or event (`item_links`). Links are not entities: no
+ * version, no revision; the database logs adds and removes in `link_log` and checks the rules
+ * (t5_link_check: both ends active, folder targets in Resources, no duplicate). Every function runs
+ * inside `withUserTx`, so RLS decides visibility (404) and write permission (403).
+ */
+
+export type ProjectAreaRow = Selectable<ProjectAreas>;
+export type ItemLinkRow = Selectable<ItemLinks>;
+
+/** A link as stored: in `project_areas` or in `item_links`. */
+export type FoundLink =
+  { table: 'project_areas'; row: ProjectAreaRow } | { table: 'item_links'; row: ItemLinkRow };
+
+const OWNER_COLS = ['project_id', 'area_id', 'folder_id'] as const;
+const TARGET_COLS = ['document_id', 'task_id', 'event_id'] as const;
+const colType = (col: string) => col.slice(0, -3) as 'project' | 'area' | 'folder' | ItemKind;
+
+/** The owner and target of an item link. */
+function itemLinkEnds(row: ItemLinkRow) {
+  const ownerCol = OWNER_COLS.find((c) => row[c] !== null)!;
+  const targetCol = TARGET_COLS.find((c) => row[c] !== null)!;
+  return {
+    from: { type: colType(ownerCol) as LinkFrom['type'], id: row[ownerCol]! },
+    to: { type: colType(targetCol) as LinkTo['type'], id: row[targetCol]! },
+  };
+}
+
+/** API shape (`Link`): `position` in the owner; `toPosition` only for project ↔ area. */
+export function toLink(link: FoundLink): Link {
+  if (link.table === 'project_areas') {
+    const r = link.row;
+    return {
+      id: r.id,
+      spaceId: r.space_id,
+      from: { type: 'project', id: r.project_id },
+      to: { type: 'area', id: r.area_id },
+      position: r.project_position,
+      toPosition: r.area_position,
+    };
+  }
+  return {
+    id: link.row.id,
+    spaceId: link.row.space_id,
+    ...itemLinkEnds(link.row),
+    position: link.row.position,
+  };
+}
+
+/** A link visible under RLS, or 404. A link of a trashed space is 404 too. */
+export async function findLink(trx: Transaction<DB>, id: string): Promise<FoundLink> {
+  const pa = await trx
+    .selectFrom('project_areas')
+    .selectAll()
+    .where('id', '=', id)
+    .executeTakeFirst();
+  const found: FoundLink | undefined = pa
+    ? { table: 'project_areas', row: pa }
+    : await trx
+        .selectFrom('item_links')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirst()
+        .then((row) => (row ? { table: 'item_links' as const, row } : undefined));
+  if (!found) throw notFound();
+  await requireLiveSpace(trx, found.row.space_id);
+  return found;
+}
+
+/** SQL: the greatest valid key of `column` over the rows of `table` matching `col = id`. */
+async function lastKey(
+  trx: Transaction<DB>,
+  table: 'project_areas' | 'item_links',
+  column: string,
+  col: string,
+  id: string,
+): Promise<string | null> {
+  const { rows } = await sql<{ p: string | null }>`
+    select max(${sql.ref(column)}) filter (where is_valid_position(${sql.ref(column)})) as p
+      from ${sql.table(table)} where ${sql.ref(col)} = ${id}`.execute(trx);
+  return rows[0]?.p ?? null;
+}
+
+/** The project's side of a new project ↔ area link: after its last area. */
+export const appendProjectSide = async (trx: Transaction<DB>, projectId: string) =>
+  after(await lastKey(trx, 'project_areas', 'project_position', 'project_id', projectId));
+
+/** The area's side of a new project ↔ area link: after its last project. */
+export const appendAreaSide = async (trx: Transaction<DB>, areaId: string) =>
+  after(await lastKey(trx, 'project_areas', 'area_position', 'area_id', areaId));
+
+/**
+ * Position of a new item link at the end of its owner: a project's or area's item links; a folder's
+ * shared order of subfolders, items and links (`appendInResources`).
+ */
+async function appendInOwner(
+  trx: Transaction<DB>,
+  from: LinkFrom,
+  spaceId: string,
+): Promise<string> {
+  if (from.type === 'folder') return appendInResources(trx, spaceId, from.id);
+  return after(await lastKey(trx, 'item_links', 'position', `${from.type}_id`, from.id));
+}
+
+/** 403 unless the user is editor or owner of the space (RLS also refuses the write). */
+async function requireEditor(trx: Transaction<DB>, spaceId: string): Promise<void> {
+  const { rows } = await sql<{ ok: boolean }>`
+    select has_role(${spaceId}::uuid, 'editor') as ok`.execute(trx);
+  if (!rows[0]?.ok) throw forbidden();
+}
+
+/**
+ * Adds a link (`POST /api/links`, batch, undo, `linkTo` on create). A disallowed pair is 400; an end
+ * that is not visible or not active 404; ends of different spaces 422 cross_space. Without `position`
+ * the link is appended at the end of the owner (project ↔ area: on both sides). The database rejects
+ * a duplicate (409 already_linked), a folder link to an item outside Resources or in that folder (422)
+ * and a viewer (403).
+ */
+export async function addLink(
+  trx: Transaction<DB>,
+  from: LinkFrom,
+  to: LinkTo,
+  position?: string,
+): Promise<FoundLink> {
+  if (to.type === 'area' && from.type !== 'project') throw invalidRequest();
+  const owner = await getLive(trx, from.type, from.id);
+  await requireEditor(trx, owner.space_id); // a viewer: 403 before any 404/409/422 of the target
+  const target = await getLive(trx, to.type, to.id);
+  if (owner.space_id !== target.space_id) throw crossSpace();
+  const spaceId = owner.space_id;
+  if (to.type === 'area') {
+    const row = await trx
+      .insertInto('project_areas')
+      .values({
+        space_id: spaceId,
+        project_id: from.id,
+        area_id: to.id,
+        project_position: position ?? (await appendProjectSide(trx, from.id)),
+        area_position: await appendAreaSide(trx, to.id),
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    return { table: 'project_areas', row };
+  }
+  const row = await trx
+    .insertInto('item_links')
+    .values({
+      space_id: spaceId,
+      [`${from.type}_id`]: from.id,
+      [`${to.type}_id`]: to.id,
+      position: position ?? (await appendInOwner(trx, from, spaceId)),
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  return { table: 'item_links', row };
+}
+
+/** Removes a link: 404 if not visible, 403 if not allowed (a viewer). The database logs it. */
+export async function removeLink(trx: Transaction<DB>, id: string): Promise<void> {
+  const found = await findLink(trx, id);
+  const deleted = await trx
+    .deleteFrom(found.table)
+    .where('id', '=', id)
+    .returning('id')
+    .executeTakeFirst();
+  if (!deleted) throw forbidden();
+}
+
+/**
+ * Reorders a link (last write wins, not logged). Project ↔ area needs `side` (which list), an item
+ * link must not have one (400). 404 not visible, 403 a viewer.
+ */
+export async function moveLink(
+  trx: Transaction<DB>,
+  id: string,
+  side: 'project' | 'area' | undefined,
+  position: string,
+): Promise<FoundLink> {
+  const found = await findLink(trx, id);
+  if ((found.table === 'project_areas') !== (side !== undefined)) throw invalidRequest();
+  if (found.table === 'project_areas') {
+    const row = await trx
+      .updateTable('project_areas')
+      .set(side === 'project' ? { project_position: position } : { area_position: position })
+      .where('id', '=', id)
+      .returningAll()
+      .executeTakeFirst();
+    if (!row) throw forbidden();
+    return { table: 'project_areas', row };
+  }
+  const row = await trx
+    .updateTable('item_links')
+    .set({ position })
+    .where('id', '=', id)
+    .returningAll()
+    .executeTakeFirst();
+  if (!row) throw forbidden();
+  return { table: 'item_links', row };
+}
+
+/**
+ * Undo one `link_log` entry (VH-06; editor, owner). `linked`: removes the link it added (by
+ * `link_id`) if it still exists, else 409 already_unlinked (also when the pair was linked again since)
+ * → null. `unlinked`: adds the pair again at the end of the owner
+ * (both sides for project ↔ area) → the new link; an end trashed or gone 404, already linked 409. The
+ * undo is logged by the database like any change; the log is never rewritten. An unknown or
+ * invisible entry, or one of a trashed space, is 404; a viewer 403.
+ */
+export async function undoLinkLog(trx: Transaction<DB>, logId: number): Promise<FoundLink | null> {
+  const log = await trx
+    .selectFrom('link_log')
+    .selectAll()
+    .where('id', '=', String(logId))
+    .executeTakeFirst();
+  if (!log) throw notFound();
+  await requireLiveSpace(trx, log.space_id);
+  // A viewer may read the log but not undo: 403 whatever the link's state (RLS also refuses the write).
+  await requireEditor(trx, log.space_id);
+  const from = { type: log.owner_type, id: log.owner_id } as LinkFrom;
+  const to = { type: log.target_type, id: log.target_id } as LinkTo;
+  if (log.op === 'unlinked') return addLink(trx, from, to);
+  // The link this entry added (by id): gone, even if the pair was linked again since, is 409.
+  const deleted = await trx
+    .deleteFrom(to.type === 'area' ? 'project_areas' : 'item_links')
+    .where('id', '=', log.link_id)
+    .returning('id')
+    .executeTakeFirst();
+  if (!deleted) throw new ApiError(409, 'already_unlinked');
+  return null;
+}

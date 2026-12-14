@@ -12,6 +12,7 @@ import { ApiError, mapDbError } from './errors.js';
 import authPlugin, { type CurrentUser } from './plugins/auth.js';
 import { registerMeRoutes } from './routes/me.js';
 import { registerContentRoutes } from './routes/content.js';
+import { registerLinkRoutes } from './routes/links.js';
 import { registerParaRoutes } from './routes/para.js';
 import { registerSpaceRoutes } from './routes/spaces.js';
 import { registerStreamRoutes } from './routes/stream.js';
@@ -150,6 +151,7 @@ export async function buildApp({
   registerSpaceRoutes(app, db, config);
   registerContentRoutes(app, db);
   registerParaRoutes(app, db);
+  registerLinkRoutes(app, db);
   registerStreamRoutes(app, registry, {
     heartbeatMs: live.heartbeatMs,
     maxStreamMs: live.maxStreamMs,

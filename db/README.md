@@ -78,7 +78,7 @@ installs a per-pool parser that returns `date` as text):
 | ------------------ | ------------------------------------------- | ------------------------------ |
 | `timestamptz`      | `Date` (`Timestamp`; insert `Date\|string`) |                                |
 | `date`             | `string` (`YYYY-MM-DD`)                     | `projects.deadline`            |
-| `bigint` / `int8`  | `string`                                    | `revisions.id`                 |
+| `bigint` / `int8`  | `string`                                    | `revisions.id`, `link_log.id`  |
 | `int`, `smallint`  | `number`                                    |                                |
 | `jsonb`            | `Json` (a JSON value type)                  |                                |
 | `bytea`            | `Buffer`                                    |                                |
@@ -91,7 +91,10 @@ Overrides (`overrides.columns` in `packages/db/.kysely-codegenrc.json`), for col
 itself, which the default types would wrongly allow in inserts and updates:
 
 - `documents.search` (`tsvector generated always`): `ColumnType<string | null, never, never>`, select only.
-- `revisions.id` (`bigint generated always as identity`): `ColumnType<string, never, never>`, select only.
+- `revisions.id` and `link_log.id` (`bigint generated always as identity`): `ColumnType<string, never,
+never>`, select only.
+- `item_links.created_by`, `project_areas.created_by` (set by trigger `t0_link_creator`, no INSERT or UPDATE
+  grant to `organizer_app`): `ColumnType<string | null, never, never>`, select only.
 - `spaces.space_id` (`uuid generated always as (id) stored`): `ColumnType<string, never, never>`, select only.
 
 If a later schema change produces `unknown` or a wrong type, add an entry there and list it here.

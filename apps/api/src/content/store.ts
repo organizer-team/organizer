@@ -188,7 +188,7 @@ export async function requireTargetFolder(
 }
 
 /** The key after `last`, or the first key if there is none or none can follow (ties: by id). */
-function after(last: string | null): string {
+export function after(last: string | null): string {
   try {
     return positionAfter(last !== null && isValidPosition(last) ? last : null);
   } catch {
@@ -223,7 +223,10 @@ export async function appendPosition(
   return appendInResources(trx, spaceId, home.folderId);
 }
 
-/** Position after the last folder or item of a Resources place (`folderId` null: the root). */
+/**
+ * Position after the last folder, item or link of a Resources place (`folderId` null: the root; a
+ * folder's links to items elsewhere share its order, the root has none).
+ */
 export async function appendInResources(
   trx: Transaction<DB>,
   spaceId: string,
@@ -233,9 +236,8 @@ export async function appendInResources(
   const { rows } = await sql<{ p: string | null }>`
     select greatest(
       ${maxPos('folders', sql`space_id = ${spaceId} and parent_id is not distinct from ${folderId}::uuid`)},
-      ${maxPos('documents', item)}, ${maxPos('tasks', item)}, ${maxPos('events', item)}) as p`.execute(
-    trx,
-  );
+      ${maxPos('documents', item)}, ${maxPos('tasks', item)}, ${maxPos('events', item)},
+      ${maxPos('item_links', sql`folder_id = ${folderId}::uuid`)}) as p`.execute(trx);
   return after(rows[0]?.p ?? null);
 }
 

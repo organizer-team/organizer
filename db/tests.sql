@@ -780,7 +780,7 @@ select test.as_user('a');
 
 do $$
 declare sp uuid := test.id('space_team'); pr uuid; ar uuid; f uuid; d uuid; t uuid; e uuid; lv uuid; inv uuid; inv2 uuid;
-        tbl text; x uuid;
+        tbl text; x uuid; lk uuid;
 begin
   delete from test.notices;
 
@@ -807,9 +807,17 @@ begin
   perform set_config('t.notify_area', ar::text, false);
   perform set_config('t.notify_folder', f::text, false);
 
-  -- links are not entities: no notification, no revision
-  insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar);
-  perform test.no_notice('a project_areas insert does not notify');
+  -- links are not entities: no version, no revision; they notify link.* with the link id, version null
+  insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar) returning id into lk;
+  perform test.one_notice(test.n('link.created', lk, sp, null), 'a project_areas insert notifies link.created');
+  update project_areas set area_position = 'a5' where id = lk;
+  perform test.one_notice(test.n('link.updated', lk, sp, null), 'a link position change notifies link.updated');
+  update project_areas set area_position = 'a5' where id = lk;
+  perform test.no_notice('a no-op link update does not notify');
+  perform test.as_admin();
+  update project_areas set created_by = null where id = lk;   -- as the FK action on account deletion
+  perform test.no_notice('clearing a link''s created_by (account deletion) does not notify');
+  perform test.as_user('a');
   perform test.check((select version from projects where id = pr) = 4 and (select version from areas where id = ar) = 4,
                      'linking does not create a version of either end');
 
@@ -857,7 +865,8 @@ begin
   delete from documents where id = d;
   perform test.one_notice(test.n('document.deleted', d, sp, 3), 'document hard delete notifies document.deleted');
   delete from projects where id = pr;
-  perform test.one_notice(test.n('project.deleted', pr, sp, 4), 'project hard delete notifies project.deleted (the link goes silently)');
+  perform test.notices_are(array[test.n('project.deleted', pr, sp, 4), test.n('link.deleted', lk, sp, null)],
+                           'project hard delete notifies project.deleted and link.deleted for its cascaded link');
   perform test.check(not exists (select 1 from project_areas where project_id = pr), 'deleting a project deletes its links');
   delete from areas where id = ar;
   perform test.one_notice(test.n('area.deleted', ar, sp, 4), 'area hard delete notifies area.deleted');
@@ -1048,8 +1057,9 @@ end $$;
 -- Team: Alice owner, Bob viewer, Carol editor.
 
 do $$
-declare sp uuid := test.id('space_team'); pr uuid; ar uuid; f uuid; t uuid; other_t uuid; other_ar uuid; l uuid;
+declare sp uuid := test.id('space_team'); pr uuid; ar uuid; ar2 uuid; f uuid; t uuid; other_t uuid; other_ar uuid; l uuid;
 begin
+  insert into areas (space_id, title) values (sp, 'Linked 2') returning id into ar2;
   insert into projects (space_id, title) values (sp, 'Linked') returning id into pr;
   insert into areas (space_id, title) values (sp, 'Linked') returning id into ar;
   insert into folders (space_id, title) values (sp, 'Linked') returning id into f;
@@ -1060,11 +1070,11 @@ begin
   insert into project_areas (space_id, project_id, area_id, project_position, area_position)
     values (sp, pr, ar, 'a0', 'a1') returning id into l;
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr, ar),
-                       'a project and an area are linked at most once', '23505', 'project_areas_project_id_area_id_key');
+                       'a project and an area are linked at most once (t5_link_check)', '23505', 'already_linked');
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr, other_ar),
-                       'a project cannot be linked to an area of another space', '23503', 'project_areas_space_id_area_id_fkey');
+                       'a project cannot be linked to an area of another space', '23514', 'cross_space');
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id, area_position) values (%L, %L, %L, ''a10'')',
-                              sp, pr, ar),
+                              sp, pr, ar2),
                        'a link position is a fractional-index key', '23514', 'project_areas_area_position_check');
   update project_areas set area_position = 'a2' where id = l;
   perform test.check((select (project_position, area_position) = ('a0', 'a2') from project_areas where id = l),
@@ -1076,7 +1086,7 @@ begin
   insert into item_links (space_id, area_id, task_id) values (sp, ar, t);
   insert into item_links (space_id, folder_id, task_id, position) values (sp, f, t, 'a5');
   perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, t),
-                       'an item is linked to a container at most once', '23505', 'item_links_pair_idx');
+                       'an item is linked to a container at most once (t5_link_check)', '23505', 'already_linked');
   perform test.fails_c(format('insert into item_links (space_id, task_id) values (%L, %L)', sp, t),
                        'an item link needs an owner', '23514', 'item_links_one_owner');
   perform test.fails_c(format('insert into item_links (space_id, project_id, area_id, task_id) values (%L, %L, %L, %L)', sp, pr, ar, t),
@@ -1087,7 +1097,7 @@ begin
                               sp, pr, t, test.id('doc')),
                        'an item link has exactly one target', '23514', 'item_links_one_target');
   perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, other_t),
-                       'an item cannot be linked to a project of another space', '23503', 'item_links_space_id_task_id_fkey');
+                       'an item cannot be linked to a project of another space', '23514', 'cross_space');
   perform test.fails(format('update item_links set task_id = %L where task_id = %L and project_id = %L', other_t, t, pr),
                      'only the position of an item link can be updated', '42501', 'permission denied');
   perform test.fails(format('update projects set space_id = %L where id = %L', test.id('space_a'), pr),
@@ -1118,10 +1128,10 @@ begin
                      'a non-member cannot insert folders', '42501', 'row-level security policy');
   perform test.fails(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)',
                             sp, test.id('link_project'), test.id('link_area')),
-                     'a non-member cannot insert project_areas', '42501', 'row-level security policy');
+                     'a non-member cannot insert project_areas (its ends are invisible: not_found)', 'P0002', 'link end not found');
   perform test.fails(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)',
                             sp, test.id('link_folder'), test.id('task_team')),
-                     'a non-member cannot insert item_links', '42501', 'row-level security policy');
+                     'a non-member cannot insert item_links (its ends are invisible: not_found)', 'P0002', 'link end not found');
 end $$;
 
 select test.as_user('b');
@@ -1163,6 +1173,142 @@ begin
   delete from areas where id = test.id('link_area');
   perform test.check(not exists (select 1 from project_areas where id = test.id('link_pa')),
                      'deleting an area deletes its project links');
+end $$;
+select test.as_user('a');
+
+-- ---------------------------------------------------------------- link rules (t5_link_check) and link_log
+-- Team: Alice owner, Bob viewer, Carol editor; Dave is not a member.
+
+select test.as_user('c');
+do $$
+declare sp uuid := test.id('space_team'); pr uuid; pr2 uuid; ar uuid; ar2 uuid; f uuid; g uuid; sub uuid;
+        t uuid; t_in uuid; t_inbox uuid; t_sub uuid; t_sub2 uuid; d uuid; l uuid; lpa uuid; n int;
+begin
+  insert into projects (space_id, title) values (sp, 'Rules') returning id into pr;
+  insert into projects (space_id, title) values (sp, 'Rules 2') returning id into pr2;
+  insert into areas (space_id, title) values (sp, 'Rules') returning id into ar;
+  insert into areas (space_id, title) values (sp, 'Rules 2') returning id into ar2;
+  insert into folders (space_id, title) values (sp, 'Rules F') returning id into f;
+  insert into folders (space_id, title) values (sp, 'Rules G') returning id into g;
+  insert into folders (space_id, parent_id, title) values (sp, g, 'Rules Sub') returning id into sub;
+  insert into tasks (space_id, home, title) values (sp, 'resources', 'Root') returning id into t;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'In F') returning id into t_in;
+  insert into tasks (space_id, title) values (sp, 'Inbox') returning id into t_inbox;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
+  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub 2') returning id into t_sub2;
+  insert into documents (space_id, home, title) values (sp, 'resources', 'Doc') returning id into d;
+
+  -- only project-area and project/area/folder-item pairs exist: other pairs name a missing end
+  perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr, pr2),
+                       'project-project links do not exist', 'P0002', 'not_found');
+  perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, ar, ar2),
+                       'area-area links do not exist', 'P0002', 'not_found');
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, g),
+                       'folder-folder links do not exist', 'P0002', 'not_found');
+  perform test.fails_c(format('insert into item_links (space_id, area_id, document_id) values (%L, %L, %L)', sp, ar, ar2),
+                       'an area is not an item target', 'P0002', 'not_found');
+
+  -- folder targets: only items in Resources that do not live directly in that folder
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, t_inbox),
+                       'a folder cannot link an Inbox item', '23514', 'link_folder_target');
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, t_in),
+                       'a folder cannot link an item that lives in it', '23514', 'link_folder_target');
+  insert into item_links (space_id, folder_id, task_id) values (sp, f, t) returning id into l;
+  insert into item_links (space_id, folder_id, task_id) values (sp, f, t_sub);
+  insert into item_links (space_id, project_id, task_id) values (sp, pr, t_sub);
+  perform test.check((select count(*) from item_links where folder_id = f) = 2,
+                     'a folder links items of the Resources root and of other folders');
+
+  -- trashed ends (itself, its folder chain) cannot be linked; existing links stay
+  update tasks set deleted_at = now() where id = t_sub;
+  perform test.fails_c(format('insert into item_links (space_id, area_id, task_id) values (%L, %L, %L)', sp, ar, t_sub),
+                       'a trashed item cannot be linked', 'P0002', 'not_found');
+  perform test.check((select count(*) from item_links where task_id = t_sub) = 2,
+                     'links of an item stay when it is trashed');
+  update projects set deleted_at = now() where id = pr2;
+  perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr2, ar),
+                       'a trashed project cannot be linked', 'P0002', 'not_found');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, document_id) values (%L, %L, %L)', sp, pr2, d),
+                       'a trashed project cannot link an item', 'P0002', 'not_found');
+  update folders set deleted_at = now() where id = g;
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, t_sub2),
+                       'an item under a trashed folder cannot be linked', 'P0002', 'not_found');
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, document_id) values (%L, %L, %L)', sp, sub, d),
+                       'a folder under a trashed folder cannot link', 'P0002', 'not_found');
+  update folders set deleted_at = null where id = g;
+  update tasks set home = 'inbox', folder_id = null where id = t;
+  perform test.check(exists (select 1 from item_links where id = l), 'a folder link stays when its item moves to the Inbox');
+
+  -- link_log: written on insert and delete, not on a position change; created_by is the user
+  insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar) returning id into lpa;
+  perform test.check((select count(*) = 1 and bool_and(op = 'linked' and owner_type = 'folder' and owner_id = f
+                              and target_type = 'task' and target_id = t and created_by = test.id('c') and space_id = sp)
+                        from link_log where link_id = l),
+                     'linking writes a linked row to link_log (owner, target, link, author)');
+  perform test.check((select count(*) = 1 and bool_and(owner_type = 'project' and owner_id = pr
+                              and target_type = 'area' and target_id = ar)
+                        from link_log where link_id = lpa),
+                     'a project_areas link is logged with the project as owner and the area as target');
+  select count(*) into n from link_log;
+  update item_links set position = 'a7' where id = l;
+  update project_areas set area_position = 'a7' where id = lpa;
+  perform test.check((select count(*) from link_log) = n, 'a position change is not logged');
+  delete from item_links where id = l;
+  perform test.check((select count(*) = 1 and bool_and(created_by = test.id('c')) from link_log
+                       where link_id = l and op = 'unlinked'),
+                     'unlinking writes an unlinked row to link_log');
+
+  -- version restore never touches links
+  update projects set title = 'Rules renamed' where id = pr;
+  select count(*) into n from link_log;
+  perform restore_revision('project', pr, 1);
+  perform test.check((select title from projects where id = pr) = 'Rules'
+                     and exists (select 1 from project_areas where id = lpa)
+                     and (select count(*) from item_links where project_id = pr) = 1
+                     and (select count(*) from link_log) = n,
+                     'restoring a project version leaves its links and the link log unchanged');
+  update tasks set title = 'Root renamed' where id = t;
+  perform restore_revision('task', t, 1);
+  perform test.check((select count(*) from link_log) = n
+                     and not exists (select 1 from item_links where id = l),
+                     'restoring an item version does not bring back a removed link');
+
+  -- organizer_app never writes link_log
+  perform test.fails(format('insert into link_log (space_id, op, owner_type, owner_id, target_type, target_id, link_id) values (%L, ''linked'', ''project'', %L, ''area'', %L, %L)',
+                            sp, pr, ar, lpa),
+                     'organizer_app cannot insert into link_log', '42501', 'permission denied');
+  perform test.fails(format('update link_log set op = ''unlinked'' where link_id = %L', lpa),
+                     'organizer_app cannot update link_log', '42501', 'permission denied');
+  perform test.fails(format('delete from link_log where link_id = %L', lpa),
+                     'organizer_app cannot delete from link_log', '42501', 'permission denied');
+  perform set_config('t.log_link', lpa::text, false);
+end $$;
+
+-- created_by of a link is forced to app.user_id (also for the table owner)
+select test.as_admin();
+do $$
+declare sp uuid := test.id('space_team'); pr uuid; ar uuid; l uuid;
+begin
+  insert into projects (space_id, title) values (sp, 'Forced') returning id into pr;
+  insert into areas (space_id, title) values (sp, 'Forced') returning id into ar;
+  perform set_config('app.user_id', test.id('c')::text, false);
+  insert into project_areas (space_id, project_id, area_id, created_by) values (sp, pr, ar, test.id('a')) returning id into l;
+  perform test.check((select created_by from project_areas where id = l) = test.id('c'),
+                     'a link''s created_by is app.user_id whatever the insert supplies');
+  perform set_config('app.user_id', '', false);
+end $$;
+
+-- link_log RLS: viewers read it, non-members do not
+select test.as_user('b');
+do $$
+begin
+  perform test.check(exists (select 1 from link_log where link_id = test.id('log_link')), 'a viewer reads the link log');
+end $$;
+select test.as_user('d');
+do $$
+begin
+  perform test.check(not exists (select 1 from link_log where space_id = test.id('space_team')),
+                     'a non-member sees no link log of the space');
 end $$;
 select test.as_user('a');
 
@@ -1404,19 +1550,33 @@ begin
     returning id into young;
   -- folder P trashed long ago: purge removes it with its subfolder and every item in them (task_p
   -- and task_q are not trashed themselves)
-  update folders set deleted_at = now() - interval '40 days' where id = test.id('folder_p');
-  insert into projects (space_id, title, deleted_at) values (test.id('space_team'), 'Old project', now() - interval '40 days')
-    returning id into pr;
-  insert into areas (space_id, title, deleted_at) values (test.id('space_team'), 'Old area', now() - interval '40 days')
-    returning id into ar;
+  -- links between ends that are trashed later: purge must not fail on them or on link_log
+  insert into projects (space_id, title) values (test.id('space_team'), 'Old project') returning id into pr;
+  insert into areas (space_id, title) values (test.id('space_team'), 'Old area') returning id into ar;
   insert into project_areas (space_id, project_id, area_id) values (test.id('space_team'), pr, ar);
-  -- a trashed space with a folder and an item in it
+  insert into item_links (space_id, project_id, task_id) values (test.id('space_team'), pr, test.id('task_p'));
+  update projects set deleted_at = now() - interval '40 days' where id = pr;
+  update areas set deleted_at = now() - interval '40 days' where id = ar;
+  update folders set deleted_at = now() - interval '40 days' where id = test.id('folder_p');
+  -- a trashed space with a folder, an item, a project linked to it, and its link log
   insert into spaces (title, created_by) values ('Old space', test.id('a')) returning id into old_space;
   insert into folders (space_id, title) values (old_space, 'F');
   insert into tasks (space_id, home, folder_id, title)
     values (old_space, 'resources', (select id from folders where space_id = old_space), 'In old space') returning id into old_task;
+  insert into projects (space_id, title) values (old_space, 'Old space project');
+  insert into item_links (space_id, project_id, task_id)
+    values (old_space, (select id from projects where space_id = old_space), old_task);
   update spaces set deleted_at = now() - interval '40 days' where id = old_space;
   perform purge_trash(interval '30 days');
+  perform test.check(not exists (select 1 from project_areas where project_id = pr)
+                     and not exists (select 1 from item_links where project_id = pr or space_id = old_space)
+                     and not exists (select 1 from link_log where space_id = old_space),
+                     'purge_trash removes links with their ends and the link log of a deleted space');
+  -- The purged project's 'linked' row stays (no FK to the ends): orphan log rows are kept until step 5
+  -- (purge of link_log rows), which will change this assertion.
+  perform test.check(exists (select 1 from link_log where owner_id = pr and op = 'linked')
+                     and not exists (select 1 from link_log where owner_id = pr and op = 'unlinked'),
+                     'purge_trash does not log the links it removes with their ends as unlinked');
   perform test.check(exists (select 1 from tasks where id = young), 'purge_trash keeps items trashed more recently than the interval');
   perform test.check(not exists (select 1 from folders where id in (test.id('folder_p'), test.id('folder_q')))
                      and not exists (select 1 from tasks where id in (test.id('task_p'), test.id('task_q')))
@@ -1589,7 +1749,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['users', 'spaces', 'space_members', 'space_invites', 'projects', 'areas', 'folders',
-                           'documents', 'tasks', 'events', 'project_areas', 'item_links', 'revisions'] loop
+                           'documents', 'tasks', 'events', 'project_areas', 'item_links', 'link_log', 'revisions'] loop
     perform test.check(not has_table_privilege('organizer_collab', 'public.' || t, 'select')
                        and not has_table_privilege('organizer_collab', 'public.' || t, 'insert')
                        and not has_table_privilege('organizer_collab', 'public.' || t, 'update')
@@ -1857,11 +2017,14 @@ end $$;
 
 select test.as_user('x');
 do $$
-declare t uuid;
+declare t uuid; pr uuid; l uuid;
 begin
   insert into tasks (space_id, title) values (test.id('space_team'), 'by Xavier')
     returning id into t;
   update tasks set title = 'by Xavier 2' where id = t;
+  insert into projects (space_id, title) values (test.id('space_team'), 'by Xavier') returning id into pr;
+  insert into item_links (space_id, project_id, task_id) values (test.id('space_team'), pr, t) returning id into l;
+  perform set_config('t.link_x', l::text, false);
   update tasks set deleted_at = now() where id = t;
   perform set_config('t.task_x', t::text, false);
   perform test.check((select (created_by, updated_by, deleted_by) = (test.id('x'), test.id('x'), test.id('x'))
@@ -1874,6 +2037,9 @@ do $$
 declare v int := (select version from tasks where id = test.id('task_x'));
 begin
   delete from users where id = test.id('x');
+  perform test.check((select created_by is null from item_links where id = test.id('link_x'))
+                     and (select bool_and(created_by is null) from link_log where link_id = test.id('link_x')),
+                     'deleting a user clears created_by of their links and link log rows');
   perform test.check((select created_by is null and updated_by is null and deleted_by is null
                         from tasks where id = test.id('task_x')),
                      'deleting a user clears created_by, updated_by and deleted_by of their content in other spaces');
@@ -1883,10 +2049,19 @@ end $$;
 
 -- account deletion cascades
 do $$
-declare sp_b uuid := (select id from spaces where is_personal and created_by = test.id('b'));
+declare sp_b uuid := (select id from spaces where is_personal and created_by = test.id('b')); pr uuid; t uuid; l uuid;
 begin
   perform test.check(sp_b is not null, 'Bob has a personal space before deletion');
+  perform set_config('app.user_id', test.id('b')::text, false);
+  insert into projects (space_id, title) values (sp_b, 'Bob P') returning id into pr;
+  insert into tasks (space_id, title) values (sp_b, 'Bob T') returning id into t;
+  insert into item_links (space_id, project_id, task_id) values (sp_b, pr, t) returning id into l;
+  perform set_config('app.user_id', '', false);
+  perform test.check(exists (select 1 from link_log where link_id = l), 'Bob''s link is logged');
   delete from users where id = test.id('b');
+  perform test.check(not exists (select 1 from item_links where id = l)
+                     and not exists (select 1 from link_log where link_id = l or space_id = sp_b),
+                     'account deletion cascades the personal space''s links and link log without logging an unlink');
   perform test.check(not exists (select 1 from space_members where user_id = test.id('b'))
                      and not exists (select 1 from spaces where id = sp_b),
                      'deleting a user removes memberships and their personal space');
