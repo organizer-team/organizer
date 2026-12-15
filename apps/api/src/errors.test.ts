@@ -39,6 +39,14 @@ describe('mapDbError', () => {
     ['22023', 'base_version_stale', 409, 'conflict'],
     ['55000', 'not_in_trash', 409, 'not_in_trash'],
     ['22023', 'name_mismatch', 422, 'name_mismatch'],
+    ['22023', 'unknown_timezone', 400, 'invalid_request'],
+    ['22023', 'event_fields', 400, 'invalid_request'],
+    ['23514', 'events_shape_check', 400, 'invalid_request'],
+    ['23514', 'events_rrule_check', 400, 'invalid_request'],
+    ['23514', 'events_exceptions_check', 400, 'invalid_request'],
+    ['23514', 'events_description_check', 400, 'invalid_request'],
+    ['23514', 'events_rrule_until_check', 400, 'invalid_request'],
+    ['23514', 'tasks_rrule_until_check', 400, 'invalid_request'],
   ])('%s / %s -> %i %s', (code, constraint, status, apiCode) => {
     expect(mapped(pgError(code, constraint))).toEqual({ status, code: apiCode });
   });

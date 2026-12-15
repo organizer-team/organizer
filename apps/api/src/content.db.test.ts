@@ -227,8 +227,8 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     const event = await create(t.editor, 'events', {
       spaceId: t.space,
       title: 'Meet',
-      startsAt: DAY,
-      endsAt: '2027-01-10T01:00:00.000Z',
+      startLocal: '2027-01-10T01:00',
+      endLocal: '2027-01-10T02:00',
       timezone: 'Europe/Berlin',
     });
     expect(event).toMatchObject({
@@ -304,15 +304,23 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     expect(json(res)).toMatchObject({ version: 2, title: 'Notes', home: 'inbox', folderId: null });
     res = await call('PATCH', `/api/events/${event.id}`, t.editor, {
       baseVersion: 1,
-      endsAt: '2027-01-09T00:00:00Z',
+      endLocal: '2027-01-09T00:00',
     });
     expect([res.statusCode, res.json()]).toEqual([400, { error: 'invalid_request' }]);
     res = await call('PATCH', `/api/events/${event.id}`, t.editor, {
       baseVersion: 1,
       location: 'Room 1',
       allDay: true,
+      startDate: DATE,
+      endDate: DATE,
     });
-    expect(json(res)).toMatchObject({ version: 2, location: 'Room 1', allDay: true });
+    expect(json(res)).toMatchObject({
+      version: 2,
+      location: 'Room 1',
+      allDay: true,
+      startLocal: null,
+      startDate: DATE,
+    });
     // baseVersion above the current version
     res = await call('PATCH', `/api/tasks/${task.id}`, t.editor, { baseVersion: 9, title: 'x' });
     expect([res.statusCode, res.json()]).toEqual([422, { error: 'invalid_request' }]);
@@ -328,8 +336,9 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       await call('POST', '/api/events', t.editor, {
         spaceId: t.space,
         title: 'x',
-        startsAt: DAY,
-        endsAt: '2027-01-09T00:00:00Z',
+        timezone: 'UTC',
+        startLocal: '2027-01-10T00:00',
+        endLocal: '2027-01-09T00:00',
       }),
       await call('GET', `/api/spaces/${t.space}/tasks?cursor=@@@`, t.editor),
       await call(
@@ -378,8 +387,9 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       await call('POST', '/api/events', t.viewer, {
         spaceId: t.space,
         title: 'v',
-        startsAt: DAY,
-        endsAt: DAY,
+        timezone: 'UTC',
+        startLocal: '2027-01-10T00:00',
+        endLocal: '2027-01-10T00:00',
       }),
       await call('PATCH', `/api/tasks/${task.id}`, t.viewer, { baseVersion: 1, title: 'v' }),
       await call('PATCH', `/api/documents/${doc.id}`, t.viewer, { baseVersion: 1, title: 'v' }),
@@ -490,8 +500,9 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     const ev = await create(t.editor, 'events', {
       spaceId: t.space,
       title: 'Ev',
-      startsAt: DAY,
-      endsAt: DAY,
+      timezone: 'UTC',
+      startLocal: '2027-01-10T00:00',
+      endLocal: '2027-01-10T00:00',
     });
     await moveInto('tasks', inFolder.id, inner);
     await moveInto('documents', doc.id, outer);
@@ -696,8 +707,15 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
 
   it('events: range filter returns overlapping events, ordered by start, paginated', async () => {
     const t = await team('ev');
+    // UTC wall clock: the instants are the local times
     const mk = (title: string, startsAt: string, endsAt: string) =>
-      create(t.editor, 'events', { spaceId: t.space, title, startsAt, endsAt });
+      create(t.editor, 'events', {
+        spaceId: t.space,
+        title,
+        timezone: 'UTC',
+        startLocal: startsAt.slice(0, 16),
+        endLocal: endsAt.slice(0, 16),
+      });
     await mk('before', '2027-03-01T08:00:00Z', '2027-03-01T09:00:00Z');
     await mk('overlaps start', '2027-03-01T23:00:00Z', '2027-03-02T01:00:00Z');
     await mk('inside', '2027-03-02T10:00:00Z', '2027-03-02T11:00:00Z');

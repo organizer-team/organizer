@@ -1,4 +1,4 @@
-import { isValidRule } from '@organizer/rules/grammar';
+import { isValidDateRule, isValidRule } from '@organizer/rules/grammar';
 import { z } from 'zod';
 
 // Content API (documents, tasks, events): request and response shapes.
@@ -19,7 +19,16 @@ export const Blocks = z.array(z.unknown());
 const DateOnly = z.iso.date();
 
 /**
- * Plain text, at most 10 000 characters (a task's description, para-model b.2). Zod counts UTF-16 units,
+ * A wall-clock time without zone, `YYYY-MM-DDTHH:mm` (minutes; a real date and time): an event's
+ * `startLocal` / `endLocal`, read in the event's `timezone` (para-model f.2).
+ */
+export const LocalDateTime = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/)
+  .refine((v) => DateOnly.safeParse(v.slice(0, 10)).success);
+
+/**
+ * Plain text, at most 10 000 characters (a task's or event's description, para-model b.2). Zod counts UTF-16 units,
  * the database code points: the API limit is the stricter one, so the database never refuses it.
  */
 const PlainDescription = z.string().max(10000);
@@ -80,9 +89,16 @@ export type TaskStatus = z.infer<typeof TaskStatus>;
 /**
  * A repeat rule (para-model f.1, the date-only subset of tasks, e.1): `FREQ=…;INTERVAL=…;BYDAY=…`
  * without the `RRULE:` prefix; the grammar is `@organizer/rules/grammar` (dependency-free), the same as
- * the database's `is_valid_rrule`.
+ * the database's `is_valid_rrule`. A task's `UNTIL` is a date (`YYYYMMDD`).
  */
-export const RepeatRule = z.string().max(200).refine(isValidRule);
+export const RepeatRule = z.string().max(200).refine(isValidDateRule);
+
+/**
+ * An event's rule (para-model f.1): the same grammar; `UNTIL` is a local date-time
+ * (`YYYYMMDDTHHMMSS`) for timed events and a date for all-day ones. Which form the event needs is
+ * checked by the API against the merged event (a PATCH may change `allDay` and the rule separately).
+ */
+export const EventRule = z.string().max(200).refine(isValidRule);
 
 /** How a routine's next due date is found on completion (para-model e.3). */
 export const RepeatMode = z.enum(['by_schedule', 'from_completion', 'ask']);
@@ -114,16 +130,33 @@ export const Task = z.object({
 });
 export type Task = z.infer<typeof Task>;
 
+/**
+ * An event (para-model f.2, ADR-023). A timed event keeps its wall clock (`startLocal`, `endLocal`,
+ * `YYYY-MM-DDTHH:mm`) in `timezone` (changing the zone keeps the wall clock, EV-04 c3); an all-day
+ * event has plain dates (`startDate`, `endDate`, end inclusive), the same for every viewer (D7); the
+ * other pair is null. `rrule`: the repeat rule (null: a single event); `exceptions`: overrides per
+ * occurrence key, as stored (f.3; written from step 8c on). Read only, derived by the server:
+ * `startsAt` / `endsAt` (the first occurrence's instants; all-day: the dates at 00:00 UTC, `endsAt`
+ * the day after `endDate`) and `recurrenceEndsAt` (the end of the last occurrence; null: the series
+ * never ends; a single event: `endsAt`).
+ */
 export const CalendarEvent = z.object({
   ...EntityBase,
   ...HomeFields,
   title: z.string(),
-  description: Blocks,
+  description: z.string(),
+  allDay: z.boolean(),
+  startLocal: LocalDateTime.nullable(),
+  endLocal: LocalDateTime.nullable(),
+  startDate: DateOnly.nullable(),
+  endDate: DateOnly.nullable(),
+  timezone: z.string(),
+  rrule: z.string().nullable(),
+  exceptions: z.record(z.string(), z.unknown()),
   startsAt: Timestamp,
   endsAt: Timestamp,
-  allDay: z.boolean(),
+  recurrenceEndsAt: Timestamp.nullable(),
   location: z.string().nullable(),
-  timezone: z.string(),
   position: z.string(),
 });
 export type CalendarEvent = z.infer<typeof CalendarEvent>;
@@ -330,33 +363,66 @@ export const UpdateTaskBody = z.strictObject({
 });
 export type UpdateTaskBody = z.infer<typeof UpdateTaskBody>;
 
+/**
+ * The time fields of an event body (para-model f.2): timed `startLocal` + `endLocal` in `timezone`, or
+ * all-day (`allDay: true`) `startDate` + `endDate` (end inclusive); `startsAt` / `endsAt` are read
+ * only (a body with them is 400, strict objects).
+ */
+const EventTimeFields = {
+  allDay: z.boolean().optional(),
+  startLocal: LocalDateTime.optional(),
+  endLocal: LocalDateTime.optional(),
+  startDate: DateOnly.optional(),
+  endDate: DateOnly.optional(),
+  rrule: EventRule.nullable().optional(),
+};
+
+/**
+ * `POST /api/events`: `timezone` is required (the creator's device zone); timed events need
+ * `startLocal` and `endLocal` (no dates), all-day ones `startDate` and `endDate` (no local times);
+ * the end is not before the start. The rule's UNTIL form, UNTIL before the start and a rule without
+ * any date are checked by the API (400).
+ */
 export const CreateEventBody = z
   .strictObject({
     spaceId: z.uuid(),
     title: ItemTitle,
-    description: Blocks.optional(),
-    startsAt: Timestamp,
-    endsAt: Timestamp,
-    allDay: z.boolean().optional(),
+    description: PlainDescription.optional(),
+    timezone: TimeZone,
+    ...EventTimeFields,
     location: z.string().max(500).nullable().optional(),
-    timezone: TimeZone.optional(),
     position: Position.optional(),
     ...Placement,
   })
-  .refine((b) => Date.parse(b.endsAt) >= Date.parse(b.startsAt))
+  .refine((b) =>
+    b.allDay === true
+      ? b.startDate !== undefined &&
+        b.endDate !== undefined &&
+        b.startLocal === undefined &&
+        b.endLocal === undefined &&
+        b.endDate >= b.startDate
+      : b.startLocal !== undefined &&
+        b.endLocal !== undefined &&
+        b.startDate === undefined &&
+        b.endDate === undefined &&
+        b.endLocal >= b.startLocal,
+  )
   .refine(placementOk);
 export type CreateEventBody = z.infer<typeof CreateEventBody>;
 
-/** `endsAt >= startsAt` is checked by the API against the merged result. */
+/**
+ * `PATCH /api/events/:id` edits the whole series (occurrence scopes come with step 8c). The fields
+ * must fit the merged event: `startLocal` / `endLocal` only on a timed one, `startDate` / `endDate`
+ * only on an all-day one; switching `allDay` needs both fields of the new kind (the old pair is
+ * cleared). The order of start and end, the rule's UNTIL form and its dates are checked by the API.
+ */
 export const UpdateEventBody = z.strictObject({
   baseVersion: BaseVersion,
   title: ItemTitle.optional(),
-  description: Blocks.optional(),
-  startsAt: Timestamp.optional(),
-  endsAt: Timestamp.optional(),
-  allDay: z.boolean().optional(),
-  location: z.string().max(500).nullable().optional(),
+  description: PlainDescription.optional(),
   timezone: TimeZone.optional(),
+  ...EventTimeFields,
+  location: z.string().max(500).nullable().optional(),
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
 

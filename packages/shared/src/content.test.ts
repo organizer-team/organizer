@@ -9,6 +9,7 @@ import {
   TaskListEntry,
   TasksListQuery,
   TasksListResponse,
+  UpdateEventBody,
   UpdateTaskBody,
 } from './content.js';
 import { FormerMembersResponse, MembersQuery, NotAMemberResponse } from './api.js';
@@ -206,20 +207,46 @@ describe('content request schemas', () => {
     expect(UpdateTaskBody.safeParse({ baseVersion: 1, position: 'a1' }).success).toBe(false);
   });
 
-  it('CreateEventBody: endsAt >= startsAt, valid time zone', () => {
-    const base = { spaceId: space, title: 'e', startsAt: '2027-01-01T10:00:00Z' };
-    expect(CreateEventBody.safeParse({ ...base, endsAt: '2027-01-01T10:00:00Z' }).success).toBe(
-      true,
-    );
-    expect(CreateEventBody.safeParse({ ...base, endsAt: '2027-01-01T09:00:00Z' }).success).toBe(
-      false,
-    );
+  it('CreateEventBody: timed or all-day fields, end not before start, a known zone (required)', () => {
+    const base = { spaceId: space, title: 'e', timezone: 'Europe/Berlin' };
+    const ok = (b: object) => CreateEventBody.safeParse({ ...base, ...b }).success;
+    expect(ok({ startLocal: '2027-01-01T10:00', endLocal: '2027-01-01T10:00' })).toBe(true);
+    expect(ok({ startLocal: '2027-01-01T10:00', endLocal: '2027-01-01T09:59' })).toBe(false);
+    expect(ok({ startLocal: '2027-01-01T10:00' })).toBe(false);
+    expect(ok({ startLocal: '2027-01-01T24:00', endLocal: '2027-01-02T01:00' })).toBe(false);
+    expect(ok({ startLocal: '2027-02-30T10:00', endLocal: '2027-02-30T11:00' })).toBe(false);
+    expect(ok({ startLocal: '2027-01-01T10:00:00', endLocal: '2027-01-01T11:00:00' })).toBe(false);
+    expect(ok({ allDay: true, startDate: '2027-01-01', endDate: '2027-01-03' })).toBe(true);
+    expect(ok({ allDay: true, startDate: '2027-01-03', endDate: '2027-01-01' })).toBe(false);
+    expect(ok({ startDate: '2027-01-01', endDate: '2027-01-03' })).toBe(false);
     expect(
-      CreateEventBody.safeParse({ ...base, endsAt: base.startsAt, timezone: 'Mars/Base' }).success,
+      ok({
+        allDay: true,
+        startDate: '2027-01-01',
+        endDate: '2027-01-01',
+        startLocal: '2027-01-01T10:00',
+      }),
     ).toBe(false);
+    const timed = { startLocal: '2027-01-01T10:00', endLocal: '2027-01-01T11:00' };
+    expect(ok({ ...timed, timezone: 'Mars/Base' })).toBe(false);
+    expect(CreateEventBody.safeParse({ spaceId: space, title: 'e', ...timed }).success).toBe(false);
+    // the instants are read only; the old names are rejected
+    expect(ok({ ...timed, startsAt: '2027-01-01T10:00:00Z' })).toBe(false);
+    expect(ok({ ...timed, endsAt: '2027-01-01T10:00:00Z' })).toBe(false);
+    expect(ok({ ...timed, rrule: 'FREQ=WEEKLY;UNTIL=20270301T100000' })).toBe(true);
+    expect(ok({ ...timed, rrule: 'FREQ=HOURLY' })).toBe(false);
+    expect(ok({ ...timed, description: 'x'.repeat(10000) })).toBe(true);
+    expect(ok({ ...timed, description: 'x'.repeat(10001) })).toBe(false);
+    expect(ok({ ...timed, description: [] })).toBe(false);
+  });
+
+  it('UpdateEventBody: the old instant names are rejected', () => {
     expect(
-      CreateEventBody.safeParse({ ...base, endsAt: base.startsAt, timezone: 'Europe/Berlin' })
-        .success,
+      UpdateEventBody.safeParse({ baseVersion: 1, startLocal: '2027-01-01T10:00' }).success,
     ).toBe(true);
+    expect(
+      UpdateEventBody.safeParse({ baseVersion: 1, startsAt: '2027-01-01T10:00:00Z' }).success,
+    ).toBe(false);
+    expect(UpdateEventBody.safeParse({ baseVersion: 1, rrule: null }).success).toBe(true);
   });
 });

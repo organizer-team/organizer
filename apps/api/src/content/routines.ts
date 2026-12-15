@@ -167,7 +167,8 @@ export const toCompletion = (r: CompletionRow): TaskCompletion => ({
  * date (400). A routine: `baseVersion` below the current version is 409 conflict (PATCH-shaped,
  * `conflictingFields` the fields changed since); `nextDueDate` only for mode `ask` (400 otherwise). A
  * task that does not repeat becomes done exactly like PATCH `status: done` (field-level merge, no log
- * row, `nextDueDate` 400).
+ * row, `nextDueDate` 400), except when its rule was removed since `baseVersion`: 409 conflict (the
+ * client completed a routine).
  */
 export async function completeTask(
   trx: Transaction<DB>,
@@ -180,16 +181,22 @@ export async function completeTask(
   await requireNotArchived(trx, id);
   if (body.baseVersion > row.version) throw new ApiError(422, 'invalid_request');
   if (row.repeat_rule === null) {
-    // like PATCH { status: "done" } (E2): a stale baseVersion conflicts only if the status changed since
-    if (body.nextDueDate !== undefined) throw invalidRequest();
-    if (row.status === 'done') return { row, completion: null };
+    // like PATCH { status: "done" } (E2): a stale baseVersion conflicts only if the status changed
+    // since, or if the rule was removed since: the client completed a routine, so a plain done would
+    // not be what it asked for (409 with the current task)
+    let changed: string[] = [];
     if (body.baseVersion < row.version) {
       const { rows } = await sql<{ f: string[] }>`
         select changed_fields_since(${id}, ${body.baseVersion}) as f`.execute(trx);
-      const changed = rows[0]?.f ?? [];
-      if (STATUS_COLUMNS.some((c) => changed.includes(c))) {
-        throw editConflict(toApi(row), ['status']);
+      changed = rows[0]?.f ?? [];
+      if (changed.includes('repeat_rule')) {
+        throw editConflict(toApi(row), await changedSince(trx, id, body.baseVersion));
       }
+    }
+    if (body.nextDueDate !== undefined) throw invalidRequest();
+    if (row.status === 'done') return { row, completion: null };
+    if (STATUS_COLUMNS.some((c) => changed.includes(c))) {
+      throw editConflict(toApi(row), ['status']);
     }
     const { rows } = await sql<TaskRow>`
       update tasks set status = 'done', completed_at = now() where id = ${id} returning *`.execute(

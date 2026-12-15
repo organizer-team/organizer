@@ -10,8 +10,10 @@
  * - `BYDAY`: WEEKLY: a comma list of `MO`…`SU` without ordinals or duplicates; MONTHLY: exactly one
  *   ordinal weekday `1MO`…`4MO` or `-1MO` (no `+`); not allowed with DAILY or YEARLY.
  * - `BYMONTHDAY`: 1–31, MONTHLY only, one value, not together with `BYDAY`.
- * - At most one of `UNTIL` (a real date `YYYYMMDD`) and `COUNT` (1–1000).
- * Anything else (another key, `BYSETPOS`, `WKST`, times in `UNTIL`, …) is rejected.
+ * - At most one of `UNTIL` and `COUNT` (1–1000). `UNTIL` is a real date `YYYYMMDD` (tasks, all-day
+ *   events) or a local date-time `YYYYMMDDTHHMMSS` without `Z` (timed events, para-model f.1); which form
+ *   a rule needs is checked by its user (`isValidDateRule`, `isValidTimedRule`), not by the grammar.
+ * Anything else (another key, `BYSETPOS`, `WKST`, a `Z` in `UNTIL`, …) is rejected.
  */
 
 export type Freq = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
@@ -31,6 +33,8 @@ export interface Rule {
   byMonthDay?: number;
   /** The last allowed date (inclusive). */
   until?: string;
+  /** Set when `UNTIL` is a local date-time: its time `HH:MM:SS` (on `until`, inclusive). */
+  untilTime?: string;
   /** The number of completions (tasks) after which the routine ends. */
   count?: number;
 }
@@ -51,6 +55,12 @@ function untilDate(v: string): string | null {
   const lastOf = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]!;
   if (d > lastOf) return null;
   return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+/** A real time of day from `HHMMSS`, as `HH:MM:SS`, or null. */
+function untilTime(v: string): string | null {
+  const m = /^([01][0-9]|2[0-3])([0-5][0-9])([0-5][0-9])$/.exec(v);
+  return m ? `${m[1]}:${m[2]}:${m[3]}` : null;
 }
 
 const fail = (error: string): ParseResult => ({ ok: false, error });
@@ -110,9 +120,15 @@ export function parseRule(text: string): ParseResult {
   const count = parts.get('COUNT');
   if (until !== undefined && count !== undefined) return fail('UNTIL and COUNT together');
   if (until !== undefined) {
-    const d = untilDate(until);
-    if (d === null) return fail('UNTIL must be a date YYYYMMDD');
+    const [datePart, timePart, ...rest] = until.split('T');
+    const d = untilDate(datePart!);
+    if (d === null || rest.length > 0) return fail('UNTIL must be YYYYMMDD or YYYYMMDDTHHMMSS');
     rule.until = d;
+    if (timePart !== undefined) {
+      const t = untilTime(timePart);
+      if (t === null) return fail('UNTIL must be YYYYMMDD or YYYYMMDDTHHMMSS');
+      rule.untilTime = t;
+    }
   }
   if (count !== undefined) {
     if (!/^[1-9][0-9]{0,3}$/.test(count) || Number(count) > 1000) {
@@ -126,4 +142,16 @@ export function parseRule(text: string): ParseResult {
 /** True if `text` follows the grammar. */
 export function isValidRule(text: string): boolean {
   return parseRule(text).ok;
+}
+
+/** True if `text` follows the grammar and its `UNTIL`, if any, is a date (tasks, all-day events). */
+export function isValidDateRule(text: string): boolean {
+  const parsed = parseRule(text);
+  return parsed.ok && parsed.rule.untilTime === undefined;
+}
+
+/** True if `text` follows the grammar and its `UNTIL`, if any, is a local date-time (timed events). */
+export function isValidTimedRule(text: string): boolean {
+  const parsed = parseRule(text);
+  return parsed.ok && (parsed.rule.until === undefined || parsed.rule.untilTime !== undefined);
 }

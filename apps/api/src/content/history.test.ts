@@ -23,10 +23,15 @@ describe('history mapping', () => {
     expect(
       apiFields('task', ['completed_at', 'due_date', 'status', 'assignee_id', 'labels']),
     ).toEqual(['completedAt', 'dueDate', 'status', 'assigneeId']);
-    expect(apiFields('event', ['all_day', 'end_at', 'start_at', 'reminders'])).toEqual([
-      'allDay',
-      'endsAt',
-      'startsAt',
+    // the derived instants are never reported
+    expect(
+      apiFields('event', ['all_day', 'end_at', 'start_at', 'recurrence_end_at', 'reminders']),
+    ).toEqual(['allDay']);
+    expect(apiFields('event', ['start_local', 'end_date', 'rrule', 'exceptions'])).toEqual([
+      'startLocal',
+      'endDate',
+      'rrule',
+      'exceptions',
     ]);
     expect(apiFields('task', ['title', 'title'])).toEqual(['title']);
     expect(apiFields('event', [])).toEqual([]);

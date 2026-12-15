@@ -4,15 +4,18 @@ import type { DB } from './types.js';
 
 export type * from './types.js';
 
-/** PostgreSQL `date` (OID 1082). */
+/** PostgreSQL `date` (OID 1082) and `timestamp` without time zone (OID 1114). */
 const DATE_OID = 1082;
+const TIMESTAMP_OID = 1114;
 
 /**
- * pg's type parsers, except `date`: kept as the `YYYY-MM-DD` string (the generated types say `string`,
- * kysely-codegen `dateParser: "string"`), never a `Date` at local midnight. Per pool, not global.
+ * pg's type parsers, except `date` and `timestamp` (without zone): kept as the text PostgreSQL sends
+ * (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`; the generated types say `string`: kysely-codegen
+ * `dateParser: "string"` and overrides for `events.start_local` / `end_local`), never a `Date` read in
+ * the server's local zone (a wall-clock time has no zone, para-model f.2). Per pool, not global.
  */
 const getTypeParser = ((oid: number, format?: 'text' | 'binary') =>
-  oid === DATE_OID && format !== 'binary'
+  (oid === DATE_OID || oid === TIMESTAMP_OID) && format !== 'binary'
     ? (value: string) => value
     : pg.types.getTypeParser(oid, format ?? 'text')) as typeof pg.types.getTypeParser;
 
@@ -28,7 +31,8 @@ const getTypeParser = ((oid: number, format?: 'text' | 'binary') =>
  *   fails with SQLSTATE 57014 (query_canceled).
  * - `max`: the pool size (pg's default 10).
  *
- * `date` columns (e.g. `projects.deadline`) are returned as `YYYY-MM-DD` strings.
+ * `date` columns (e.g. `projects.deadline`) are returned as `YYYY-MM-DD` strings, `timestamp` columns
+ * (without zone: `events.start_local`, `end_local`) as `YYYY-MM-DD HH:MM:SS` strings.
  */
 export function createDb(
   connectionString: string,

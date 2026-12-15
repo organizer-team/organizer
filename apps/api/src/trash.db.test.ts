@@ -242,8 +242,9 @@ describe.skipIf(!adminUrl)(
       const inbox = await create(t.editor, 'events', {
         spaceId: t.space,
         title: 'Inbox event',
-        startsAt: '2027-01-01T10:00:00Z',
-        endsAt: '2027-01-01T11:00:00Z',
+        timezone: 'UTC',
+        startLocal: '2027-01-01T10:00',
+        endLocal: '2027-01-01T11:00',
       });
       for (const [path, o] of [
         ['tasks', sep],

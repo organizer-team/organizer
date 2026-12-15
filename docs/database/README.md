@@ -167,6 +167,33 @@ passwords and has no guest mode.
   editor; links can be deleted (unlinked) by an editor; content rows have no delete policy; `link_log` has
   no write policy or grant.
 
+## Events: local time, zone, rule (para-model f, ADR-023; EV-01 to EV-07)
+
+- A timed event stores its wall clock `start_local`, `end_local` (`timestamp` without zone) and an IANA
+  `timezone` (default `UTC`; the API requires it on create); an all-day event stores plain dates
+  `start_date`, `end_date` (end inclusive, the same dates for every viewer, D7). CHECK
+  `events_shape_check`: exactly one of the two pairs, per `all_day`, with the end not before the start.
+- `rrule` (CHECK `events_rrule_check`: `is_valid_rrule`; CHECK `events_rrule_until_check`: UNTIL is a
+  local date-time on a timed event, a date on an all-day one; `tasks_rrule_until_check`: a task's UNTIL
+  is a date); `exceptions` jsonb (default `{}`, CHECK
+  `events_exceptions_check`: an object with at most 500 keys, `jsonb_key_count`; written from step 8c);
+  `description` plain text ≤ 10 000 code points (`events_description_check`). The old `recurrence` column
+  is gone.
+- Derived, written by the API only (`@organizer/rules`, the expansion's zone code; never `at time zone`):
+  `start_at`, `end_at` (the first occurrence; all-day: the dates at 00:00 UTC, `end_at` the day after
+  `end_date`) and `recurrence_end_at` (the end of the last occurrence; null = the series never ends; a single
+  event: `end_at`). `meta_changed_fields` excludes them, so they never make a version, are never in
+  `changed_fields` and send no notification by themselves; `restore_revision` leaves them: the API writes
+  the snapshot's derived values just before calling it (same transaction), so the restored version's
+  revision has them.
+- Trigger `t0_event_check` (before insert or update): the zone must be one PostgreSQL knows (22023
+  `unknown_timezone`) and `start_at` / `end_at` must be present (22023 `event_fields`); both are API 400.
+- `events_range_idx (space_id, start_at, recurrence_end_at) where deleted_at is null and archived_at is
+  null`: the calendar's candidate series (`start_at < to + 1 day` and `recurrence_end_at` null or
+  `> from - 1 day`).
+- `organizer_app`: INSERT on the local, date, zone, rule and derived columns (not `exceptions`); UPDATE on
+  those and `exceptions`; never `version` on insert, the timestamps or `*_by` (as for every entity table).
+
 ## Routines (para-model e, D21; TK-09 to TK-11)
 
 - A routine is one task with a repeat rule: `tasks.repeat_rule` (CHECK `is_valid_rrule`), `repeat_start`
@@ -176,8 +203,9 @@ passwords and has no guest mode.
   line, no `RRULE:` prefix, `KEY=VALUE` parts joined by `;`, keys unique, any order; `FREQ` DAILY | WEEKLY |
   MONTHLY | YEARLY (required); `INTERVAL` 1–999; `BYDAY` for WEEKLY a list of MO..SU (no duplicates), for
   MONTHLY one of `1MO`..`4MO` or `-1MO`; `BYMONTHDAY` 1–31 (MONTHLY, one value, not with BYDAY); at most one
-  of `UNTIL` (a real date `YYYYMMDD`) and `COUNT` 1–1000; nothing else. A COUNT or UNTIL that makes no
-  sense for the start (no date at all) is the API's 400.
+  of `UNTIL` and `COUNT` 1–1000; `UNTIL` is a real date `YYYYMMDD` (tasks, all-day events) or a local
+  date-time `YYYYMMDDTHHMMSS` without `Z` (timed events; which form an object needs is the API's check);
+  nothing else. A COUNT or UNTIL that makes no sense for the start (no date at all) is the API's 400.
 - CHECK `routine_needs_start` (a rule needs `repeat_start`).
 - `task_completions` (`id`, `space_id`, `task_id`, `completed_at`, `completed_by` (on delete set null),
   `due_date` completed, `next_due_date` (null: no date or the routine ended), `before_state` jsonb
@@ -258,7 +286,8 @@ passwords and has no guest mode.
   documents: only title, `home`, `folder_id`, position (never content, ydoc, `plain_text`); tasks: every
   metadata field with `home` and `folder_id` (the snapshot's assignee if it is the current assignee or a
   current member, else null: a restore never fails on an assignee who left); events: every metadata
-  field with `home` and `folder_id`. Cycle, `folder_too_deep`, the home CHECK and the position CHECK apply
+  field (local times, dates, zone, rule, exceptions) with `home` and `folder_id`, never the derived
+  instants (the API recomputes them). Cycle, `folder_too_deep`, the home CHECK and the position CHECK apply
   through the triggers and constraints; the API checks the target folder is live first
   (`parent_trashed`). A snapshot folder that no longer exists for the caller (deleted forever by
   `purge_trash`, or invisible; `folder_exists`) is replaced: an item goes to the Inbox (`home = 'inbox'`,
@@ -495,6 +524,13 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   `not_found`; an editor completes; `organizer_auth` cannot execute the functions; `delete_forever`
   (which clears a forged `app.completing`), `empty_trash`, `purge_trash` and `delete_space_forever` delete
   the completions; account deletion keeps a shared space's completions with `completed_by` null.
+- Events: the columns and `events_range_idx`; `is_valid_rrule` accepts a local date-time UNTIL and rejects
+  malformed ones; `events_shape_check` (missing end, end before start, dates on a timed event, times on an
+  all-day one, end date before start date); `t0_event_check` (`unknown_timezone` on insert and update,
+  `event_fields`); `events_rrule_check`; `events_rrule_until_check` and `tasks_rrule_until_check`; the description limit; 500 exceptions accepted, 501 and a non-object
+  rejected; a change of only the derived instants makes no version, and `changed_fields` names the local
+  field, not the derived one; `restore_revision` restores the local fields and leaves the derived ones; the
+  column grants of `organizer_app`.
 - Former members: a row on removal and on leaving, dropped on rejoining; readable by members (a viewer
   too), not by the former member; no client insert, update or delete; `shares_space_with` and
   `users_select` keep a former member's name and email readable; account deletion and deleting a space

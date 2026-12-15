@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-12-15 · PARA step 8a: events, time zones, recurrence, calendar
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`), para-model f.1, f.2, g; ADR-023: events get `all_day`, `start_local`/`end_local` (timed, wall clock), `start_date`/`end_date` (all-day, end inclusive), `timezone` (IANA), `rrule` (CHECK `is_valid_rrule`, which now also accepts `UNTIL=YYYYMMDDTHHMMSS`), `exceptions jsonb` (column only, ≤ 500 keys by CHECK), derived `start_at`, `end_at`, `recurrence_end_at` (written by the API), the shape CHECK, `events_range_idx`; `recurrence` dropped; `description` plain text ≤ 10 000 code points. Trigger `t0_event_check` (unknown zone 22023 `unknown_timezone`, missing instants `event_fields`). CHECKs `events_rrule_until_check` (UNTIL form per `all_day`) and `tasks_rrule_until_check` (a task's UNTIL is a date). Derived columns excluded from `changed_fields`; grants for the new columns (`exceptions`: UPDATE only). `timestamp` columns are read as text (`packages/db`, codegen override).
+- `@organizer/rules`: `core.ts` (shared internals, `hasOccurrences`: a never-matching rule is found empty in at most 4800 periods), `events.ts` (`localToInstant` with the "compatible" DST rule: a gap moves forward by the gap, an overlap takes the earlier instant; offsets memoized per 6-hour UTC bucket; `seriesBounds`, `expandSeries`, `expandAll`, 1000 per series / 5000 per request), the UNTIL grammar per kind.
+- API: event create/PATCH write `startLocal`, `endLocal`, `timezone` or `allDay`, `startDate`, `endDate`, plus `rrule`, `description`; `startsAt`/`endsAt` read only (old names 400); a zone change keeps the wall clock; a PATCH of a recurring event edits the whole series. A version restore writes the snapshot's derived instants just before `restore_revision` (`restoreVersion` `beforeRestore` hook), so the new revision carries them. New `GET /api/spaces/:id/calendar?from&to&tz&types` (`routes/calendar.ts`, `content/calendar.ts`): occurrences, tasks by due date (done included), project deadlines; 366 days and the expansion limits → 422 `range_too_large`; a stored event that cannot be expanded is skipped with a log warning. `GET …/events` keeps returning series rows, selected by the candidate condition.
+- Step 7 leftovers: a rule with no date is 400 on save (tasks and events); a new rule without `repeatStart` conflicts with a concurrent `repeatStart` change, and over a null due date with a concurrent due-date clear; completing a task whose rule was removed since `baseVersion` is 409 `conflict`; restoring a "done with a rule" revision over a not-done task is tested (422 `use_complete`).
+- `@organizer/shared`: `CalendarEvent` (create/patch bodies, `LocalDateTime`, `EventRule`), `calendar.ts` (`CalendarQuery`, `CalendarResponse`, `Occurrence`, `ProjectDeadline`).
+- Docs: `CLAUDE.md` (event and calendar routes, errors, Domain rules), `docs/database/README.md`, `db/README.md`, `docs/architecture/para-model.md` g (derived columns written before `restore_revision`).
+
+**Verified**
+
+- `pnpm db:test`: exit 0, ALL TESTS PASSED, 771 checks (2 s; re-run exit 0 after the final comment-only edit).
+- `pnpm test`: exit 0 (31 s): editor 6/6, auth 10/10, rules 163/163, shared 155/155, api 292/292 (24 files), collab 32/32; 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`: exit 0. `pnpm db:codegen`: exit 0, `types.ts` regenerated with the schema (+8 / −2) and no further drift.
+- Calendar candidate query, `EXPLAIN ANALYZE` as `organizer_app` on 3000 events in the space (+2970 in 9 others), March 2026 in Amsterdam: bitmap index scan on `events_range_idx` (993 rows), bitmap heap scan returning 165 rows (828 removed by the `recurrence_end_at`/RLS filter), 8.3 ms execution, 0.5 ms planning; most of the time is the per-row RLS `has_role`.
+- Strict review: round 1 rejected (a version restore stored a revision with stale derived instants; `hasOccurrences` falsely rejected valid rules with a large INTERVAL; 6 minors), all fixed; round 2 approved with 2 documentation minors, both fixed.
+
+**Open**
+
+- 8b: exceptions ("Only this event"), `PATCH/DELETE /api/events/:id/occurrences/:key`, per-key conflicts in `exceptions`, `modified: true`.
+- 8c: "This and following" and "All events" scopes, series split, link copies.
+- The offset memo assumes no zone changes its offset A→B→A within one 6-hour UTC bucket (true for current tzdata).
+- `organizer_app`'s existing UPDATE grants on the seven entity tables include `version`, `created_at`, `updated_at` (overwritten by `bump_version`); unchanged by this step.
+
 ## 2026-12-15 · PARA step 7: routines
 
 Not committed yet.

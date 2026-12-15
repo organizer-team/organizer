@@ -249,8 +249,9 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     const event = await create(t.editor, 'events', {
       spaceId: s,
       title: 'E',
-      startsAt: '2027-01-10T00:00:00Z',
-      endsAt: '2027-01-10T01:00:00Z',
+      timezone: 'UTC',
+      startLocal: '2027-01-10T00:00',
+      endLocal: '2027-01-10T01:00',
       folderId: g.id,
     });
     return { ...t, project, a1, a2, f, g, task, doc, event };
@@ -710,8 +711,9 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     const ev = await create(w.editor, 'events', {
       spaceId: w.space,
       title: 'Ev',
-      startsAt: '2027-01-10T00:00:00Z',
-      endsAt: '2027-01-10T01:00:00Z',
+      timezone: 'UTC',
+      startLocal: '2027-01-10T00:00',
+      endLocal: '2027-01-10T01:00',
       home: 'resources',
       linkTo: [P(w.project.id)],
     });

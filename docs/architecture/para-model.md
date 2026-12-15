@@ -781,8 +781,9 @@ Tasks use the same rule code on dates only (e.3); no zone is involved.
   fields and `home`, `folder_id`, `position` (move rules: 409 `parent_trashed`, 409 `archived`). Never
   `deleted_at`, never `archived_at` (archive is a separate action, like trash), never links (D32), never task
   completions, never document text (ADR-018). For events, `recurrence_end_at`, `start_at` and `end_at` are
-  derived: the API recomputes them after `restore_revision` in the same transaction (they are excluded from
-  `changed_fields`, so this adds no version).
+  derived: the API recomputes them from the snapshot and writes them just before `restore_revision`, in the
+  same transaction, so the new revision carries them (they are excluded from `changed_fields`, so this adds
+  no version; implemented 2026-12-15, step 8a).
 - Restoring an archived object: 409 `archived` (unarchive first).
 
 **Link changes (D32, VH-06).** Decided 2026-12-12: links are not versioned with the project or area; every add or

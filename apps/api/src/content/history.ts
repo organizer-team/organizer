@@ -79,14 +79,19 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     repeat_mode: 'repeatMode',
     repeat_count: 'repeatCount',
   },
+  // start_at, end_at, recurrence_end_at are derived and never in changed_fields (para-model g)
   event: {
     ...COMMON,
     description: 'description',
-    start_at: 'startsAt',
-    end_at: 'endsAt',
     all_day: 'allDay',
-    location: 'location',
+    start_local: 'startLocal',
+    end_local: 'endLocal',
+    start_date: 'startDate',
+    end_date: 'endDate',
     timezone: 'timezone',
+    rrule: 'rrule',
+    exceptions: 'exceptions',
+    location: 'location',
   },
 };
 
@@ -170,7 +175,8 @@ export async function getRevision(
  * must be a valid key (400 invalid_position). `restore_revision` raises 42501 (403) for a viewer. If the
  * snapshot equals the current state nothing is written and the current row is returned. Documents:
  * metadata only (title, home, folder, position); content, Yjs state and `has_unversioned_changes` are
- * never touched (content is restored through the co-editing server, ADR-018).
+ * never touched (content is restored through the co-editing server, ADR-018). `beforeRestore` runs after
+ * every check, right before `restore_revision`, in the same transaction.
  */
 export async function restoreVersion<K extends Kind>(
   trx: Transaction<DB>,
@@ -179,6 +185,7 @@ export async function restoreVersion<K extends Kind>(
   version: number,
   baseVersion: number,
   toApi: (row: RowOf[K]) => unknown,
+  beforeRestore?: (rev: RevisionRow) => Promise<void>,
 ): Promise<{ row: RowOf[K]; movedToInbox: boolean; movedToRoot: boolean }> {
   const row = await lockLive(trx, kind, id);
   const rev = await getRevision(trx, kind, id, version); // unknown version: 404 before any conflict
@@ -201,6 +208,8 @@ export async function restoreVersion<K extends Kind>(
     );
     if (rows.length > 0) await requireFolderIn(trx, row.space_id, folder);
   }
+  // e.g. events: the derived instants of the snapshot, written first so the new revision has them
+  if (beforeRestore) await beforeRestore(rev);
   await sql`select restore_revision(${kind}::entity_type, ${id}, ${version})`.execute(trx);
   const { rows } = await sql<RowOf[K]>`
     select * from ${sql.table(TABLE[kind])} where id = ${id}`.execute(trx);

@@ -54,6 +54,21 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   completion can be undone, and only while the task is at the version it produced (a new version; the
   row is deleted). A routine is never set done by PATCH or create (trigger `t1_routine`, 422
   `use_complete`); `organizer_app` cannot write `repeat_count` or `task_completions`.
+- Events (para-model f, ADR-023, EV-01–EV-07): an event stores local time plus a zone: timed events
+  `start_local`/`end_local` (wall clock) and an IANA `timezone` (required on create; changing it keeps the
+  wall clock and moves the instant, EV-04 c3); all-day events plain dates `start_date`/`end_date` (end
+  inclusive, the same dates for every viewer, D7). `rrule` is the same RRULE subset (`UNTIL` a local
+  date-time `YYYYMMDDTHHMMSS` for timed events, a date for all-day events and tasks); `exceptions` (jsonb,
+  ≤ 500 keys) is a column only until step 8c. `start_at`, `end_at` (the first occurrence; all-day: the
+  dates at 00:00 UTC, `end_at` the day after `end_date`) and `recurrence_end_at` (end of the last
+  occurrence, null = never ends, a single event: `end_at`) are derived by the API with the one zone code
+  (`@organizer/rules` `seriesBounds`, `localToInstant`: a nonexistent local time moves forward by the gap,
+  an ambiguous one takes the earlier instant), never by `at time zone`; they make no version and are not
+  in `changed_fields`; on a version restore the API writes the snapshot's derived values just before
+  `restore_revision`, so the new revision has them. Expansion (`expandSeries`) runs
+  in floating local time, at most 1000 occurrences per series and 5000 per request (422
+  `range_too_large`). In step 8a a PATCH of a recurring event edits the whole series (occurrence scopes
+  come in 8c).
 - Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Deleting forever (owner only: delete forever, empty trash, delete a space forever, or the 30-day purge) removes the object together with its revisions and `link_log` rows (D31); it is not undoable. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
 - Archive (ADR-021): projects, areas, folders and items can be archived (no expiry). Archived objects are read
   only for everyone, owners included, enforced in the database (trigger `t1_archived`, 409 `archived`):
@@ -107,8 +122,9 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `GET …/invites` → pending `{ invites: [{ id, email, role, expiresAt, createdAt }] }`;
   `DELETE …/invites/:inviteId` → 204 (revoke); `POST /api/invites/accept` `{ token }` → 200 SpaceSummary.
 - Content routes (`apps/api/src/routes/content.ts`, helpers in `apps/api/src/content/`, shapes in
-  `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; events overlapping
-  `[from, to)`, by start, id) (the trash list is in the Trash routes below);
+  `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; event rows
+  (series, not occurrences: use the calendar) with `start_at < to` and `recurrence_end_at` null, `> from` or
+  `start_at >= from`, by start, id) (the trash list is in the Trash routes below);
   `POST /api/documents|tasks|events` (`spaceId`; optional `home`, `folderId`, `linkTo` (b.6): none → the
   Inbox, `folderId` → that folder (404 not visible, 422 `cross_space`, 409 `parent_trashed`), `home:
 "resources"` → the Resources root, `home: "inbox"` with a folder or a non-empty `linkTo` 400; `linkTo: [{ type: project|area, id }]` without a
@@ -130,8 +146,28 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `nextDueDate`) at most 10 years before `today` (`checkRoutineDate`; the format caps them at 9999-12-31),
   else 400; a rule with no date at all 400;
   `repeatRule: null` stops repeating (due date kept); rule fields take part in the conflict check, and a
-  completion since `baseVersion` conflicts with `status` and `dueDate`. Events:
-  `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400).
+  completion since `baseVersion` conflicts with `status` and `dueDate`; a PATCH that sets a new rule
+  without `repeatStart` (which rewrites the start) conflicts with a `repeatStart` change since. Events
+  (`content/events.ts`): POST and PATCH write `startLocal`/`endLocal` (`YYYY-MM-DDTHH:mm`) and `timezone`
+  (IANA, required on create; unknown 400), or `allDay: true` with `startDate`/`endDate`; `rrule`,
+  `description` (plain text ≤ 10 000), `location`; end before start, the wrong `UNTIL` form, `UNTIL`
+  before the start, `COUNT` < 1 or a rule without any date 400; `startsAt`/`endsAt` (old write names) 400. PATCH: fields of the other kind 400; switching `allDay` needs both fields of the new kind (the
+  other pair is cleared and counts in the conflict check); rule and time fields take part in the
+  conflict check (API names); it edits the whole series (scopes in 8c). The object also has `startsAt`,
+  `endsAt`, `recurrenceEndsAt` (derived, read only) and `exceptions` (as stored).
+- Calendar (`apps/api/src/routes/calendar.ts`, helpers `content/calendar.ts`, shapes in `@organizer/shared`
+  `calendar.ts`; para-model i.5, f.5, EV-07): `GET /api/spaces/:id/calendar?from=&to=&tz=&types=` (any
+  member; non-member 404) → `{ events: [Occurrence], tasks: [Task], projects: [ProjectDeadline] }`, not
+  paginated, every key always present (a type left out of `types`, comma list of `events,tasks,projects`,
+  default all, is `[]`). `from`/`to` dates, `to <= from` 400, more than 366 days 422 `range_too_large`;
+  `tz` IANA (unknown 400): the range is `[from 00:00, to 00:00)` in `tz`. Occurrence `{ eventId, key,
+title, startsAt, endsAt, allDay, startDate?, endDate?, timezone, recurring, modified }` (`key` the
+  original local start `YYYY-MM-DDTHH:mm` or the date; all-day: dates overlapping `[from, to)`, instants
+  at 00:00 UTC; `modified` false until 8c), by `startsAt`, `eventId`, `key`; candidates by `start_at <
+to + 1 day` and `recurrence_end_at` null or `> from - 1 day` (`events_range_idx`). Tasks: due date in
+  `[from, to)`, done included, by due date, id. ProjectDeadline `{ id, title, deadline, status }`: deadline
+  in `[from, to)`, both statuses, by deadline, id. Active rows only (`activeInList`). A stored event that
+  cannot be expanded is skipped with a warning in the log, not a 500.
 - Tasks view (`content/tasks-list.ts`, para-model i.5, TK-07): `GET /api/spaces/:id/tasks?status=&assignee=
 &dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&repeating=&sort=&order=` (any
   member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
@@ -155,7 +191,7 @@ home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Re
   `nextDueDate` in another mode or on a task that does not repeat 400); ended when the date is null (UNTIL) or COUNT is reached (for `ask`
   with a supplied date: COUNT, or the `by_schedule` date null): done, rule null, logged with
   `nextDueDate` null. A task that does not repeat: like PATCH `status: done` (field merge),
-  `completion: null`. `GET /api/tasks/:id/completions` (any member) → paginated `{ id, completedAt,
+  `completion: null`; but if its rule was removed since `baseVersion`: 409 conflict with `current`. `GET /api/tasks/:id/completions` (any member) → paginated `{ id, completedAt,
 completedBy, dueDate, nextDueDate }` newest first (`completedAt desc, id desc`);
   `POST /api/tasks/:id/completions/:cid/undo` `{ baseVersion }` → Task (not the latest, the version moved
   on or a stale `baseVersion`: 409 conflict with `current`, `conflictingFields: ["version"]`; unknown 404).
@@ -326,7 +362,12 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   snapshot that is done with a rule over a task that is not done; use `…/complete`) /
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
   an item outside Resources or in that folder) / `name_mismatch` (SQLSTATE 22023: delete a space forever
-  with another name), 429 `too_many_streams`.
+  with another name) / `range_too_large` (calendar: more than 366 days, more than 1000 occurrences of
+  a series or 5000 in a request), 429 `too_many_streams`. Events: an unknown zone (SQLSTATE 22023
+  `unknown_timezone`), missing derived instants (`event_fields`) and the CHECKs `events_shape_check`,
+  `events_rrule_check`, `events_rrule_until_check` (UNTIL form per `all_day`), `events_exceptions_check`,
+  `events_description_check`, `tasks_rrule_until_check` (a task's UNTIL is a date) are 400
+  `invalid_request`.
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
