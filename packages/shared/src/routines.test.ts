@@ -51,6 +51,8 @@ describe('routine schemas', () => {
   it('RepeatRule: the grammar of @organizer/rules', () => {
     expect(RepeatRule.safeParse('FREQ=WEEKLY;BYDAY=MO,WE').success).toBe(true);
     expect(RepeatRule.safeParse('FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20271231').success).toBe(true);
+    // a task's UNTIL is a date; the local date-time form is for timed events
+    expect(RepeatRule.safeParse('FREQ=DAILY;UNTIL=20271231T090000').success).toBe(false);
     for (const bad of ['RRULE:FREQ=DAILY', 'FREQ=DAILY;COUNT=0', 'FREQ=DAILY;BYHOUR=9', '']) {
       expect([bad, RepeatRule.safeParse(bad).success]).toEqual([bad, false]);
     }

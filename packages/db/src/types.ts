@@ -98,8 +98,11 @@ export interface Events {
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
-  description: Generated<Json>;
+  description: Generated<string>;
   end_at: Timestamp;
+  end_date: string | null;
+  end_local: string | null;
+  exceptions: Generated<Json>;
   folder_id: string | null;
   home: Generated<ItemHome>;
   home_changed_at: Generated<Timestamp>;
@@ -107,10 +110,13 @@ export interface Events {
   labels: Generated<string[]>;
   location: string | null;
   position: Generated<string>;
-  recurrence: string | null;
+  recurrence_end_at: Timestamp | null;
   reminders: Generated<number[]>;
+  rrule: string | null;
   space_id: string;
   start_at: Timestamp;
+  start_date: string | null;
+  start_local: string | null;
   timezone: Generated<string>;
   title: string;
   updated_at: Generated<Timestamp>;

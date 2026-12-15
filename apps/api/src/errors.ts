@@ -39,6 +39,17 @@ export const notInTrash = () => new ApiError(409, 'not_in_trash');
 export const archived = () => new ApiError(409, 'archived');
 /** PATCH `status: done` (or a create with it) on a repeating task: use the complete route (e.3). */
 export const useComplete = () => new ApiError(422, 'use_complete');
+/** The calendar range or its expansion is too large (366 days; 1000 occurrences per series, 5000 per request). */
+export const rangeTooLarge = () => new ApiError(422, 'range_too_large');
+/** Event CHECKs (para-model f.2): the API validates first; these are a backstop. */
+const EVENT_CHECKS = new Set([
+  'events_shape_check',
+  'events_rrule_check',
+  'events_exceptions_check',
+  'events_description_check',
+  'events_rrule_until_check',
+  'tasks_rrule_until_check',
+]);
 /** The pair is already linked (t5_link_check or the links' unique index / constraint). */
 export const alreadyLinked = () => new ApiError(409, 'already_linked');
 const LINK_UNIQUE = new Set([
@@ -82,6 +93,7 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'use_complete') return useComplete();
       // a folder links only items in Resources that do not live in that folder (t5_link_check)
       if (constraint === 'link_folder_target') return new ApiError(422, 'invalid_request');
+      if (EVENT_CHECKS.has(constraint as string)) return invalidRequest();
       return null;
     // A link end that is not visible or not active (t5_link_check).
     case 'P0002':
@@ -103,6 +115,9 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
       // delete_space_forever: the typed name is not exactly the space's name
       if (constraint === 'name_mismatch') return new ApiError(422, 'name_mismatch');
+      // events (t0_event_check): a time zone PostgreSQL does not know, derived instants missing
+      if (constraint === 'unknown_timezone' || constraint === 'event_fields')
+        return invalidRequest();
       return null;
     // Serialization failure or deadlock (concurrent writes; a backstop, e.g. for moves): retry.
     case '40001':

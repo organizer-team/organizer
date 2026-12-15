@@ -587,6 +587,107 @@ describe.skipIf(!adminUrl)(
       }
     });
 
+    it('a rule change that rewrites repeatStart conflicts with a repeatStart edit since baseVersion', async () => {
+      const r = await create(t.editor, { repeatRule: 'FREQ=DAILY', dueDate: day(3) });
+      expect(r.repeatStart).toBe(day(3));
+      let res = await call('PATCH', `/api/tasks/${r.id}`, t.owner, {
+        baseVersion: 1,
+        repeatStart: day(1),
+      });
+      expect(json(res)).toMatchObject({ version: 2, repeatStart: day(1) });
+      // only repeatRule, from version 1: the new rule would restart at the due date and lose day(1)
+      res = await call('PATCH', `/api/tasks/${r.id}`, t.editor, {
+        baseVersion: 1,
+        repeatRule: 'FREQ=WEEKLY',
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        error: 'conflict',
+        conflictingFields: ['repeatStart'],
+        current: { repeatStart: day(1), repeatRule: 'FREQ=DAILY' },
+      });
+      expect((await getTask(t.editor, r.id)).version).toBe(2);
+      // naming repeatStart is a conflict too; from the current version both apply
+      res = await call('PATCH', `/api/tasks/${r.id}`, t.editor, {
+        baseVersion: 2,
+        repeatRule: 'FREQ=WEEKLY',
+      });
+      expect(json(res)).toMatchObject({
+        version: 3,
+        repeatRule: 'FREQ=WEEKLY',
+        repeatStart: day(3),
+      });
+    });
+
+    it('a new rule that writes the first due date conflicts with a due-date edit since baseVersion', async () => {
+      // the owner clears the due date; a rule set from version 1 would write a first due date over it
+      const r = await create(t.editor, { dueDate: day(5) });
+      let res = await call('PATCH', `/api/tasks/${r.id}`, t.owner, {
+        baseVersion: 1,
+        dueDate: null,
+      });
+      expect(json(res)).toMatchObject({ version: 2, dueDate: null });
+      res = await call('PATCH', `/api/tasks/${r.id}`, t.editor, {
+        baseVersion: 1,
+        repeatRule: 'FREQ=DAILY',
+        repeatStart: T,
+      });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ conflictingFields: ['dueDate'] });
+      expect((await getTask(t.editor, r.id)).repeatRule).toBeNull();
+    });
+
+    it('complete from a version before the rule was removed is 409 conflict, not a plain done', async () => {
+      const r = await create(t.editor, { repeatRule: 'FREQ=DAILY', dueDate: T });
+      let res = await call('PATCH', `/api/tasks/${r.id}`, t.owner, {
+        baseVersion: 1,
+        repeatRule: null,
+      });
+      expect(json(res)).toMatchObject({ version: 2, repeatRule: null });
+      res = await complete(t.editor, r.id, {}, 1);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        error: 'conflict',
+        conflictingFields: expect.arrayContaining(['repeatRule']),
+        current: { version: 2, repeatRule: null, status: 'todo' },
+      });
+      expect((await getTask(t.editor, r.id)).status).toBe('todo');
+      // from the current version it is completed like PATCH status done
+      res = await complete(t.editor, r.id, {}, 2);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ task: { status: 'done' }, completion: null });
+    });
+
+    it('restoring a revision that is done with a rule over a task that is not done is 422 use_complete', async () => {
+      const r = await create(t.editor, { status: 'done' });
+      let res = await call('PATCH', `/api/tasks/${r.id}`, t.editor, {
+        baseVersion: 1,
+        repeatRule: 'FREQ=DAILY',
+        dueDate: T,
+      });
+      // a rule may be set on a task that is already done: version 2 is done with a rule
+      expect(json(res)).toMatchObject({ version: 2, status: 'done', repeatRule: 'FREQ=DAILY' });
+      res = await call('PATCH', `/api/tasks/${r.id}`, t.editor, { baseVersion: 2, status: 'todo' });
+      expect(json(res)).toMatchObject({ version: 3, status: 'todo' });
+      res = await call('POST', `/api/tasks/${r.id}/revisions/2/restore`, t.editor, {
+        baseVersion: 3,
+      });
+      expect([res.statusCode, res.json()]).toEqual([422, { error: 'use_complete' }]);
+      expect((await getTask(t.editor, r.id)).version).toBe(3);
+    });
+
+    it('a rule that never matches is 400 on save', async () => {
+      const res = await call('POST', '/api/tasks', t.editor, {
+        spaceId: t.space,
+        title: 'Never',
+        repeatRule: 'FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=31',
+        repeatStart: '2027-04-10',
+        dueDate: '2027-04-10',
+        today: T,
+      });
+      expect([res.statusCode, res.json()]).toEqual([400, { error: 'invalid_request' }]);
+    });
+
     it('the Tasks view: repeating=true|false and the rule in the entries', async () => {
       const own = await newSpace(t.owner, 'rt list');
       const mk = async (body: object) => {

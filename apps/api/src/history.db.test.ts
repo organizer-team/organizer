@@ -181,8 +181,8 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     return json(res);
   }
 
-  const DAY = '2027-01-10T00:00:00.000Z';
-  const HOUR = '2027-01-10T01:00:00.000Z';
+  const DAY = '2027-01-10T00:00';
+  const HOUR = '2027-01-10T01:00';
 
   interface Rev {
     version: number;
@@ -223,13 +223,19 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     const event = await create(t.editor, 'events', {
       spaceId: t.space,
       title: 'E1',
-      startsAt: DAY,
-      endsAt: HOUR,
+      timezone: 'Europe/Amsterdam',
+      startLocal: DAY,
+      endLocal: HOUR,
     });
     const cases = [
       ['documents', doc, { title: 'D2' }],
       ['tasks', task, { title: 'T2', status: 'done', priority: 3 }],
-      ['events', event, { title: 'E2', allDay: true }],
+      // switching to all-day: v1's restore recomputes the derived instants (no extra version)
+      [
+        'events',
+        event,
+        { title: 'E2', allDay: true, startDate: '2027-01-10', endDate: '2027-01-11' },
+      ],
     ] as const;
     for (const [path, v1, change] of cases) {
       const v2 = await patch(t.owner, path, v1, change);

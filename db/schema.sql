@@ -85,14 +85,16 @@ end $$;
 
 -- ---------------------------------------------------------------- repeat rules
 
--- The repeat-rule grammar (para-model f.1, date-only subset for tasks, e.1), the same rules as
+-- The repeat-rule grammar (para-model f.1; tasks e.1, events f.1), the same rules as
 -- parseRule in @organizer/rules (packages/rules/src/grammar.ts); grammar only (a COUNT or UNTIL that
 -- makes no sense for the start date is the API's 400). One line, no RRULE: prefix, KEY=VALUE parts
 -- joined by ';', keys unique, any order:
 --   FREQ (required) DAILY | WEEKLY | MONTHLY | YEARLY; INTERVAL 1-999 (no sign, no leading zero);
 --   BYDAY: WEEKLY a list of MO..SU without duplicates, MONTHLY exactly one of 1MO..4MO or -1MO,
 --   never for DAILY or YEARLY; BYMONTHDAY 1-31, MONTHLY only, one value, not with BYDAY;
---   at most one of UNTIL (a real date YYYYMMDD) and COUNT (1-1000). Anything else is rejected.
+--   at most one of UNTIL and COUNT (1-1000); UNTIL is a real date YYYYMMDD (tasks, all-day events) or
+--   a local date-time YYYYMMDDTHHMMSS without Z (timed events; which form an object needs is the API's
+--   check). Anything else is rejected.
 create function is_valid_rrule(p text) returns boolean
 language plpgsql immutable set search_path = pg_catalog as $$
 declare
@@ -152,7 +154,7 @@ begin
     if v_count::int > 1000 then return false; end if;
   end if;
   if v_until is not null then
-    if v_until !~ '^[0-9]{8}$' then return false; end if;
+    if v_until !~ '^[0-9]{8}(T([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9])?$' then return false; end if;
     begin
       perform make_date(substr(v_until, 1, 4)::int, substr(v_until, 5, 2)::int, substr(v_until, 7, 2)::int);
     exception when others then
@@ -161,6 +163,12 @@ begin
   end if;
   return true;
 end $$;
+
+-- The number of keys of a JSON object (0 for anything else); for CHECKs (events.exceptions).
+create function jsonb_key_count(p jsonb) returns int
+language sql immutable set search_path = pg_catalog as $$
+  select case when jsonb_typeof(p) = 'object' then (select count(*)::int from jsonb_object_keys(p)) else 0 end
+$$;
 
 -- ---------------------------------------------------------------- spaces
 
@@ -358,6 +366,8 @@ create table tasks (
   -- routines (para-model e.1, D21): a routine is this one task; completing it logs a task_completions
   -- row and moves due_date by the rule (complete_task). repeat_start is the rule's DTSTART.
   repeat_rule     text check (repeat_rule is null or is_valid_rrule(repeat_rule)),
+  -- a task's UNTIL is a date, never the local date-time form of timed events (para-model f.1)
+  constraint tasks_rrule_until_check check (repeat_rule is null or repeat_rule !~ 'UNTIL=[0-9]{8}T'),
   repeat_start    date,
   repeat_mode     repeat_mode not null default 'by_schedule',
   -- completions logged since the rule was set (for COUNT); written only by complete_task,
@@ -416,6 +426,14 @@ create table task_completions (
 );
 create index task_completions_task_idx on task_completions (task_id, completed_at desc, id desc);
 
+-- Events (para-model f.2, ADR-023): a timed event keeps its wall clock (start_local, end_local) in its
+-- IANA timezone; an all-day event has plain dates (start_date, end_date, end inclusive; the same dates
+-- for every viewer, D7). start_at / end_at (the first occurrence's instants; all-day: the dates at
+-- 00:00 UTC, end_at the day after end_date) and recurrence_end_at (the end of the last occurrence;
+-- null = the series never ends; a single event: end_at) are derived: computed by the API with the
+-- expansion's zone code (@organizer/rules), never by `at time zone` here, excluded from
+-- meta_changed_fields (no version of their own). Trigger t0_event_check only checks that the zone is
+-- known and the fields are present. exceptions (f.3, "only this event") is a column only for now.
 create table events (
   id              uuid primary key default gen_random_uuid(),
   space_id        uuid not null references spaces (id) on delete cascade,
@@ -423,13 +441,19 @@ create table events (
   folder_id       uuid,
   home_changed_at timestamptz not null default now(),
   title           text not null check (title = btrim(title) and char_length(title) between 1 and 200),
-  description     jsonb not null default '[]',
-  start_at        timestamptz not null,
-  end_at          timestamptz not null,
+  description     text not null default '' check (char_length(description) <= 10000),  -- plain text
   all_day         boolean not null default false,
-  timezone        text not null default 'UTC',
+  start_local     timestamp,                       -- timed: wall-clock start in timezone
+  end_local       timestamp,
+  start_date      date,                            -- all-day: plain dates, end inclusive (D7)
+  end_date        date,
+  timezone        text not null default 'UTC',     -- IANA name; the API requires it on create
+  rrule           text constraint events_rrule_check check (rrule is null or is_valid_rrule(rrule)),
+  exceptions      jsonb not null default '{}',     -- f.3: keyed by the original local start
+  start_at        timestamptz not null,            -- derived (API)
+  end_at          timestamptz not null,            -- derived (API)
+  recurrence_end_at timestamptz,                   -- derived (API); null = never ends
   location        text,
-  recurrence      text,                                     -- RRULE
   reminders       int[] not null default '{}',              -- minutes before start
   attendee_ids    uuid[] not null default '{}',
   labels          text[] not null default '{}',
@@ -445,6 +469,19 @@ create table events (
   archived_by     uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
   check (end_at >= start_at),
+  constraint events_shape_check check (
+       (all_day and start_date is not null and end_date is not null and end_date >= start_date
+                and start_local is null and end_local is null)
+    or (not all_day and start_local is not null and end_local is not null and end_local >= start_local
+                and start_date is null and end_date is null)),
+  -- f.1: UNTIL is a local date-time for timed events, a date for all-day events
+  -- (relies on is_valid_rrule allowing each key once, so 'UNTIL=' occurs at most once)
+  constraint events_rrule_until_check check (rrule is null or case
+    when all_day then rrule !~ 'UNTIL=[0-9]{8}T'
+    else rrule !~ 'UNTIL=' or rrule ~ 'UNTIL=[0-9]{8}T' end),
+  -- f.3: at most 500 overrides per series (decided 2026-12-12)
+  constraint events_exceptions_check check (jsonb_typeof(exceptions) = 'object'
+                                            and jsonb_key_count(exceptions) <= 500),
   constraint events_home_check check (home = 'resources' or folder_id is null),
   foreign key (space_id, folder_id) references folders (space_id, id)
 );
@@ -452,7 +489,9 @@ create index events_home_idx   on events (space_id, home, folder_id, position)
   where deleted_at is null and archived_at is null;
 create index events_inbox_idx  on events (space_id, home_changed_at desc, id)
   where home = 'inbox' and deleted_at is null and archived_at is null;
-create index events_range_idx  on events (space_id, start_at) where deleted_at is null;
+-- the calendar's candidate series (f.5): start_at < to and (recurrence_end_at is null or > from)
+create index events_range_idx  on events (space_id, start_at, recurrence_end_at)
+  where deleted_at is null and archived_at is null;
 create index events_labels_idx on events using gin (labels);
 
 -- ---------------------------------------------------------------- links (ADR-019, para-model b.4)
@@ -590,18 +629,22 @@ $$;
 -- immutable (guard_immutable) and only cleared by the FK action when the user is deleted, which must not
 -- create a version. space_id is excluded: it is immutable (guard_immutable), and on spaces it is a
 -- generated column that reads NULL in BEFORE triggers. home_changed_at is excluded: it follows home
--- (trigger t2_home), which is counted.
+-- (trigger t2_home), which is counted. The derived instants of events (start_at, end_at,
+-- recurrence_end_at, computed by the API from the local fields) are excluded: they never make a
+-- version by themselves (the API writes them just before restore_revision without a new version).
 create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
 language sql immutable as $$
   with
     o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
-                               'unversioned_contributor_ids'] as j),
+                               'unversioned_contributor_ids','start_at','end_at',
+                               'recurrence_end_at'] as j),
     n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
-                               'unversioned_contributor_ids'] as j)
+                               'unversioned_contributor_ids','start_at','end_at',
+                               'recurrence_end_at'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -923,6 +966,27 @@ begin
   end if;
   return new;
 end $$;
+
+-- Events (para-model f.2): the zone must be one PostgreSQL knows (22023 unknown_timezone, API 400) and
+-- the derived instants present (22023 event_fields, API 400). The instants themselves are the API's
+-- (@organizer/rules, the expansion's zone code); the field shape is CHECK events_shape_check.
+create function event_check() returns trigger
+language plpgsql set search_path = pg_catalog as $$
+begin
+  begin
+    perform now() at time zone new.timezone;
+  exception when invalid_parameter_value then
+    raise exception 'unknown time zone %', new.timezone
+      using errcode = '22023', constraint = 'unknown_timezone';
+  end;
+  if new.start_at is null or new.end_at is null then
+    raise exception 'start_at and end_at are computed by the API'
+      using errcode = '22023', constraint = 'event_fields';
+  end if;
+  return new;
+end $$;
+create trigger t0_event_check before insert or update on events
+  for each row execute function event_check();
 
 -- Attach to the seven entity tables. Triggers fire in alphabetical order of their names.
 do $$
@@ -1601,8 +1665,12 @@ $$;
 --              use_complete); the snapshot's assignee is restored if it is the current assignee
 --              or a current member of the space, else the assignee becomes null (a restore never fails
 --              on an assignee who left, D5);
---   events:    title, description, start_at, end_at, all_day, timezone, location, recurrence,
---              reminders, attendee_ids, labels, home, folder_id, position.
+--   events:    title, description, all_day, start_local, end_local, start_date, end_date, timezone,
+--              rrule, exceptions, location, reminders, attendee_ids, labels, home, folder_id,
+--              position. The derived start_at, end_at, recurrence_end_at are left as they are: the
+--              API writes the snapshot's values just before calling this, in the same transaction
+--              (that write makes no version: meta_changed_fields excludes them), so the new
+--              revision snapshots them.
 -- The usual rules apply through the triggers and constraints (cycle, folder_too_deep, the home CHECK,
 -- position CHECK); that the target folder is live (parent_trashed) is checked by the API before
 -- calling, as for a move. A snapshot folder that no longer exists for the caller (deleted forever by
@@ -1740,9 +1808,11 @@ begin
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
      where t.id = p_entity;
   else
-    update events e set title = r.title, description = r.description, start_at = r.start_at,
-           end_at = r.end_at, all_day = r.all_day, timezone = r.timezone, location = r.location,
-           recurrence = r.recurrence, reminders = r.reminders, attendee_ids = r.attendee_ids,
+    update events e set title = r.title, description = r.description, all_day = r.all_day,
+           start_local = r.start_local, end_local = r.end_local, start_date = r.start_date,
+           end_date = r.end_date, timezone = r.timezone, rrule = r.rrule,
+           exceptions = r.exceptions, location = r.location,
+           reminders = r.reminders, attendee_ids = r.attendee_ids,
            labels = r.labels, home = case when v_gone then 'inbox' else r.home end,
            folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::events, v_rev.snapshot) r
@@ -2878,8 +2948,11 @@ grant insert (id, space_id, home, folder_id, title, labels, position, is_pinned)
 grant insert (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
               due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode)
   on tasks to organizer_app;
-grant insert (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
-              location, recurrence, reminders, attendee_ids, labels, position)
+-- events: the derived start_at, end_at, recurrence_end_at are written by the API (computed with the
+-- expansion's zone code, para-model f.2); exceptions is not written on create.
+grant insert (id, space_id, home, folder_id, title, description, all_day, start_local, end_local,
+              start_date, end_date, timezone, rrule, start_at, end_at, recurrence_end_at,
+              location, reminders, attendee_ids, labels, position)
   on events to organizer_app;
 grant update (id, is_personal, title, version, created_at, updated_at, deleted_at)
   on spaces to organizer_app;
@@ -2902,8 +2975,9 @@ grant update (id, space_id, home, folder_id, title, description, status, priorit
               due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode,
               version, created_at, updated_at, deleted_at, archived_at)
   on tasks to organizer_app;
-grant update (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
-              location, recurrence, reminders, attendee_ids, labels, position, version, created_at,
+grant update (id, space_id, home, folder_id, title, description, all_day, start_local, end_local,
+              start_date, end_date, timezone, rrule, exceptions, start_at, end_at, recurrence_end_at,
+              location, reminders, attendee_ids, labels, position, version, created_at,
               updated_at, deleted_at, archived_at)
   on events to organizer_app;
 -- Links: created_by and created_at are set by trigger t0_link_creator; only positions change after insert.

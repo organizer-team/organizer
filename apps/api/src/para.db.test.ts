@@ -610,8 +610,9 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     const inF = await create(t.editor, 'events', {
       spaceId: t.space,
       title: 'E',
-      startsAt: '2027-01-10T00:00:00Z',
-      endsAt: '2027-01-10T01:00:00Z',
+      timezone: 'UTC',
+      startLocal: '2027-01-10T00:00',
+      endLocal: '2027-01-10T01:00',
       folderId: f.id,
     });
     expect(inF).toMatchObject({ home: 'resources', folderId: f.id, position: 'a0' });
@@ -735,7 +736,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     for (const [path, extra] of [
       ['tasks', {}],
       ['documents', {}],
-      ['events', { startsAt: '2027-01-10T00:00:00Z', endsAt: '2027-01-10T00:00:00Z' }],
+      ['events', { timezone: 'UTC', startLocal: '2027-01-10T00:00', endLocal: '2027-01-10T00:00' }],
       ['tasks', {}],
       ['documents', {}],
     ] as const) {

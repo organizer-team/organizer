@@ -52,6 +52,7 @@ import {
   toHistoryEntry,
   toSummary,
 } from '../content/history.js';
+import { derivedColumns, localOf, writeDerivedOf } from '../content/events.js';
 import { isValidPosition } from '../content/position.js';
 import { checkRoutineDate, ruleSetup, STATUS_COLUMNS, todayOf } from '../content/routines.js';
 import { listTasks } from '../content/tasks-list.js';
@@ -60,7 +61,6 @@ import {
   activeInList,
   appendPosition,
   getLive,
-  jsonb,
   liveFoldersCte,
   lockLive,
   parse,
@@ -126,17 +126,29 @@ export const toTask = (r: RowOf['task']): Task =>
     repeatCount: r.repeat_count,
   });
 
+/**
+ * An event (para-model f.2): the stored local fields (`start_local` / `end_local` as
+ * `YYYY-MM-DDTHH:mm`, the dates as `YYYY-MM-DD`) and the derived instants (read only). Also maps a
+ * revision snapshot (timestamps as JSON strings).
+ */
 export const toEvent = (r: RowOf['event']): CalendarEvent =>
   CalendarEvent.parse({
     ...base(r),
     ...homeOf(r),
     title: r.title,
     description: r.description,
+    allDay: r.all_day,
+    startLocal: localOf(r.start_local),
+    endLocal: localOf(r.end_local),
+    startDate: r.start_date ?? null,
+    endDate: r.end_date ?? null,
+    timezone: r.timezone,
+    rrule: r.rrule ?? null,
+    exceptions: r.exceptions ?? {},
     startsAt: iso(r.start_at),
     endsAt: iso(r.end_at),
-    allDay: r.all_day,
+    recurrenceEndsAt: isoOrNull(r.recurrence_end_at ?? null),
     location: r.location,
-    timezone: r.timezone,
     position: r.position,
   });
 
@@ -157,14 +169,18 @@ export const FIELD_COLUMNS = {
     // the client's date, not a field
     today: [],
   },
+  // the derived start_at, end_at, recurrence_end_at never appear in changed_fields
   event: {
     title: ['title'],
     description: ['description'],
-    startsAt: ['start_at'],
-    endsAt: ['end_at'],
     allDay: ['all_day'],
-    location: ['location'],
+    startLocal: ['start_local'],
+    endLocal: ['end_local'],
+    startDate: ['start_date'],
+    endDate: ['end_date'],
     timezone: ['timezone'],
+    rrule: ['rrule'],
+    location: ['location'],
   },
 } as const satisfies Record<ItemKind, Record<string, readonly string[]>>;
 
@@ -197,6 +213,89 @@ function routinePatch(cur: RowOf['task'], body: UpdateTaskBody): Record<string, 
   set.repeat_start = r.start;
   if (r.due !== due) set.due_date = r.due;
   return set;
+}
+
+/**
+ * Fields a task PATCH rewrites without naming them (for the conflict check): a newly set or changed
+ * rule without `repeatStart` rewrites the start (`ruleSetup`), and without a due date (none stored, none
+ * given) it also writes the first due date; a concurrent edit of those since `baseVersion` conflicts
+ * instead of being lost.
+ */
+function routineImplied(cur: RowOf['task'], body: UpdateTaskBody): string[] {
+  const ruleSet = body.repeatRule != null && body.repeatRule !== cur.repeat_rule;
+  if (!ruleSet) return [];
+  const out: string[] = [];
+  if (body.repeatStart === undefined) out.push('repeatStart');
+  if (cur.due_date === null && body.dueDate === undefined) out.push('dueDate');
+  return out;
+}
+
+/** The time fields of an event PATCH that change the derived instants. */
+const EVENT_TIME_FIELDS = [
+  'allDay',
+  'startLocal',
+  'endLocal',
+  'startDate',
+  'endDate',
+  'timezone',
+  'rrule',
+] as const;
+
+/**
+ * The columns an event PATCH writes for its time fields (para-model f.2), from the merged event: the
+ * fields must fit its kind (`startLocal` / `endLocal` on a timed event, `startDate` / `endDate` on an
+ * all-day one, else 400); switching `allDay` needs both fields of the new kind and clears the other
+ * pair. A new `timezone` keeps the wall clock and moves the instants (EV-04 c3). The derived instants
+ * are recomputed; an invalid result (end before start, the rule's UNTIL form, UNTIL before the start,
+ * a rule without dates) is 400. The whole series is edited (occurrence scopes: step 8c).
+ */
+function eventTimePatch(cur: RowOf['event'], body: UpdateEventBody): Record<string, unknown> {
+  if (!EVENT_TIME_FIELDS.some((f) => body[f] !== undefined)) return {};
+  const allDay = body.allDay ?? cur.all_day;
+  const switching = allDay !== cur.all_day;
+  const set: Record<string, unknown> = {};
+  if (allDay) {
+    if (body.startLocal !== undefined || body.endLocal !== undefined) throw invalidRequest();
+    if (switching && (body.startDate === undefined || body.endDate === undefined)) {
+      throw invalidRequest();
+    }
+  } else {
+    if (body.startDate !== undefined || body.endDate !== undefined) throw invalidRequest();
+    if (switching && (body.startLocal === undefined || body.endLocal === undefined)) {
+      throw invalidRequest();
+    }
+  }
+  const series = {
+    allDay,
+    startLocal: allDay ? null : (body.startLocal ?? localOf(cur.start_local)),
+    endLocal: allDay ? null : (body.endLocal ?? localOf(cur.end_local)),
+    startDate: allDay ? (body.startDate ?? cur.start_date) : null,
+    endDate: allDay ? (body.endDate ?? cur.end_date) : null,
+    timezone: body.timezone ?? cur.timezone,
+    rrule: body.rrule !== undefined ? body.rrule : cur.rrule,
+  };
+  Object.assign(set, derivedColumns(series));
+  if (switching) set.all_day = allDay;
+  if (switching || body.startLocal !== undefined) set.start_local = series.startLocal;
+  if (switching || body.endLocal !== undefined) set.end_local = series.endLocal;
+  if (switching || body.startDate !== undefined) set.start_date = series.startDate;
+  if (switching || body.endDate !== undefined) set.end_date = series.endDate;
+  if (body.timezone !== undefined) set.timezone = body.timezone;
+  if (body.rrule !== undefined) set.rrule = body.rrule;
+  return set;
+}
+
+/**
+ * Fields an event PATCH depends on without naming them (conflict check): switching `allDay` clears the
+ * other pair of time fields; a rule with UNTIL is only valid for the current `allDay` (the UNTIL form),
+ * so a concurrent `allDay` switch is a 409 conflict rather than a 400.
+ */
+function eventImplied(cur: RowOf['event'], body: UpdateEventBody): string[] {
+  if (body.allDay === undefined) {
+    return body.rrule != null && body.rrule.includes('UNTIL=') ? ['allDay'] : [];
+  }
+  if (body.allDay === cur.all_day) return [];
+  return body.allDay ? ['startLocal', 'endLocal'] : ['startDate', 'endDate'];
 }
 
 /** 400 invalid_position unless `position` is absent or a valid fractional-index key. */
@@ -394,8 +493,18 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       const me = currentUser(request);
       const { id, version } = parse(RevisionParams, request.params);
       const { baseVersion } = parse(RestoreRevisionBody, request.body);
+      // events: the derived instants of the snapshot are written just before restore_revision (no
+      // version of their own), so the restored version's revision snapshot has them (para-model g)
       const { row, movedToInbox, movedToRoot } = await tx(me.id, (trx) =>
-        restoreVersion(trx, kind, id, version, baseVersion, map),
+        restoreVersion(
+          trx,
+          kind,
+          id,
+          version,
+          baseVersion,
+          map,
+          kind === 'event' ? (rev) => writeDerivedOf(trx, id, rev.snapshot) : undefined,
+        ),
       );
       return Restored.parse({
         ...(map(row) as object),
@@ -541,21 +650,30 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const { id } = parse(EntityParams, request.params);
     const body = parse(UpdateTaskBody, request.body);
     const row = await tx(me.id, (trx) =>
-      patchRow(trx, 'task', id, body, FIELD_COLUMNS.task, toTask, async (cur) => {
-        const set: Record<string, unknown> = {};
-        if (body.title !== undefined) set.title = body.title;
-        if (body.description !== undefined) set.description = body.description;
-        if (body.status !== undefined && body.status !== cur.status) {
-          set.status = body.status;
-          set.completed_at = body.status === 'done' ? sql`now()` : null;
-        }
-        if (body.dueDate !== undefined) set.due_date = body.dueDate;
-        if (body.assigneeId !== undefined) set.assignee_id = body.assigneeId;
-        if (body.priority !== undefined) set.priority = body.priority;
-        if (body.repeatMode !== undefined) set.repeat_mode = body.repeatMode;
-        Object.assign(set, routinePatch(cur, body));
-        return set;
-      }),
+      patchRow(
+        trx,
+        'task',
+        id,
+        body,
+        FIELD_COLUMNS.task,
+        toTask,
+        async (cur) => {
+          const set: Record<string, unknown> = {};
+          if (body.title !== undefined) set.title = body.title;
+          if (body.description !== undefined) set.description = body.description;
+          if (body.status !== undefined && body.status !== cur.status) {
+            set.status = body.status;
+            set.completed_at = body.status === 'done' ? sql`now()` : null;
+          }
+          if (body.dueDate !== undefined) set.due_date = body.dueDate;
+          if (body.assigneeId !== undefined) set.assignee_id = body.assigneeId;
+          if (body.priority !== undefined) set.priority = body.priority;
+          if (body.repeatMode !== undefined) set.repeat_mode = body.repeatMode;
+          Object.assign(set, routinePatch(cur, body));
+          return set;
+        },
+        (cur) => routineImplied(cur, body),
+      ),
     );
     return toTask(row);
   });
@@ -569,14 +687,16 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, TimeCursor);
     const rows = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, id);
-      // Overlapping [from, to): starts before `to` and ends after `from` (a zero-length event
-      // at `from` counts).
+      // Event rows (series, not occurrences: the calendar route expands them) whose series may
+      // overlap [from, to): the first occurrence starts before `to` and the last one ends after
+      // `from` (a series without an end always; a zero-length event at `from` counts).
       const { rows } = await sql<RowOf['event'] & { _start: string }>`
         ${liveFoldersCte(id)}
         select t.*, to_json(t.start_at) #>> '{}' as "_start" from events t
          where t.space_id = ${id} and ${activeInList('event')}
            and t.start_at < ${q.to}::timestamptz
-           and (t.end_at > ${q.from}::timestamptz or t.start_at >= ${q.from}::timestamptz)
+           and (t.recurrence_end_at is null or t.recurrence_end_at > ${q.from}::timestamptz
+                or t.start_at >= ${q.from}::timestamptz)
            ${cond(after !== undefined, () => sql`(t.start_at, t.id) > (${after![0]}::timestamptz, ${after![1]}::uuid)`)}
          order by t.start_at, t.id
          limit ${q.limit + 1}`.execute(trx);
@@ -589,6 +709,17 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateEventBody, request.body);
     checkPosition(body.position);
+    const allDay = body.allDay === true;
+    const fields = {
+      allDay,
+      startLocal: allDay ? null : body.startLocal!,
+      endLocal: allDay ? null : body.endLocal!,
+      startDate: allDay ? body.startDate! : null,
+      endDate: allDay ? body.endDate! : null,
+      timezone: body.timezone,
+      rrule: body.rrule ?? null,
+    };
+    const derived = derivedColumns(fields);
     const row = await tx(me.id, async (trx) => {
       const { position, ...home } = await placeNew(trx, 'event', body);
       const row = await trx
@@ -598,12 +729,16 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           home: home.home,
           folder_id: home.folderId,
           title: body.title,
-          description: jsonb(body.description ?? []),
-          start_at: body.startsAt,
-          end_at: body.endsAt,
-          all_day: body.allDay ?? false,
+          description: body.description ?? '',
+          all_day: allDay,
+          start_local: fields.startLocal,
+          end_local: fields.endLocal,
+          start_date: fields.startDate,
+          end_date: fields.endDate,
+          timezone: fields.timezone,
+          rrule: fields.rrule,
+          ...derived,
           location: body.location ?? null,
-          timezone: body.timezone ?? 'UTC',
           position,
         })
         .returningAll()
@@ -619,20 +754,22 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const { id } = parse(EntityParams, request.params);
     const body = parse(UpdateEventBody, request.body);
     const row = await tx(me.id, (trx) =>
-      patchRow(trx, 'event', id, body, FIELD_COLUMNS.event, toEvent, async (cur) => {
-        const start = body.startsAt ?? cur.start_at;
-        const end = body.endsAt ?? cur.end_at;
-        if (new Date(end).getTime() < new Date(start).getTime()) throw invalidRequest();
-        const set: Record<string, unknown> = {};
-        if (body.title !== undefined) set.title = body.title;
-        if (body.description !== undefined) set.description = jsonb(body.description);
-        if (body.startsAt !== undefined) set.start_at = body.startsAt;
-        if (body.endsAt !== undefined) set.end_at = body.endsAt;
-        if (body.allDay !== undefined) set.all_day = body.allDay;
-        if (body.location !== undefined) set.location = body.location;
-        if (body.timezone !== undefined) set.timezone = body.timezone;
-        return set;
-      }),
+      patchRow(
+        trx,
+        'event',
+        id,
+        body,
+        FIELD_COLUMNS.event,
+        toEvent,
+        async (cur) => {
+          const set: Record<string, unknown> = eventTimePatch(cur, body);
+          if (body.title !== undefined) set.title = body.title;
+          if (body.description !== undefined) set.description = body.description;
+          if (body.location !== undefined) set.location = body.location;
+          return set;
+        },
+        (cur) => eventImplied(cur, body),
+      ),
     );
     return toEvent(row);
   });

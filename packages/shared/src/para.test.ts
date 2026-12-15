@@ -100,8 +100,14 @@ describe('item placement', () => {
     expect(CreateDocumentBody.safeParse({ spaceId: id, title: '', ...extra }).success).toBe(ok);
     expect(CreateTaskBody.safeParse({ spaceId: id, title: 'T', ...extra }).success).toBe(ok);
     expect(
-      CreateEventBody.safeParse({ spaceId: id, title: 'E', startsAt: at, endsAt: at, ...extra })
-        .success,
+      CreateEventBody.safeParse({
+        spaceId: id,
+        title: 'E',
+        timezone: 'UTC',
+        startLocal: '2027-01-10T09:00',
+        endLocal: '2027-01-10T10:00',
+        ...extra,
+      }).success,
     ).toBe(ok);
   });
 

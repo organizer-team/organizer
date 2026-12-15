@@ -165,8 +165,8 @@ begin
 
   insert into documents (space_id, title) values (sp, 'Notes') returning id into d;
   insert into tasks (space_id, title) values (sp, 'Write schema') returning id into t;
-  insert into events (space_id, title, start_at, end_at)
-    values (sp, 'Review', now(), now() + interval '1 hour') returning id into e;
+  insert into events (space_id, title, start_at, end_at, start_local, end_local)
+    values (sp, 'Review', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
   perform set_config('t.doc', d::text, false);
   perform set_config('t.task', t::text, false);
   perform set_config('t.event', e::text, false);
@@ -569,7 +569,7 @@ end $$;
 
 do $$
 begin
-  perform test.fails(format('insert into events (space_id, title, start_at, end_at) values (%L, ''bad'', now(), now() - interval ''1 hour'')',
+  perform test.fails(format('insert into events (space_id, title, start_at, end_at, start_local, end_local) values (%L, ''bad'', now(), now() - interval ''1 hour'', localtimestamp, localtimestamp)',
                             test.id('space_a')), 'event end cannot be before start', '23514', 'events_check');
   perform test.fails(format('insert into tasks (space_id, title, status) values (%L, ''x'', ''done'')',
                             test.id('space_a')), 'done task requires completed_at', '23514', 'tasks_check');
@@ -998,8 +998,8 @@ begin
   perform test.one_notice(test.n('task.restored', t, sp, 4), 'restoring a task notifies task.restored');
 
   -- event
-  insert into events (space_id, home, folder_id, title, start_at, end_at)
-    values (sp, 'resources', f, 'Event', now(), now() + interval '1 hour') returning id into e;
+  insert into events (space_id, home, folder_id, title, start_at, end_at, start_local, end_local)
+    values (sp, 'resources', f, 'Event', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
   perform test.one_notice(test.n('event.created', e, sp, 1), 'event insert notifies event.created');
   update events set location = 'Room 1' where id = e;
   perform test.one_notice(test.n('event.updated', e, sp, 2), 'event update notifies event.updated');
@@ -1098,8 +1098,8 @@ begin
   insert into folders (space_id, title) values (sp, 'L4') returning id into f;
   insert into documents (space_id, title) values (sp, 'L4') returning id into d;
   insert into tasks (space_id, title) values (sp, 'L4') returning id into t;
-  insert into events (space_id, title, start_at, end_at)
-    values (sp, 'L4', now(), now() + interval '1 hour') returning id into e;
+  insert into events (space_id, title, start_at, end_at, start_local, end_local)
+    values (sp, 'L4', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
   insert into spaces (title, created_by) values ('L4 space', b) returning id into s2;
   perform test.check((select (created_by, updated_by) = (a, a) from projects where id = pr)
                      and (select (created_by, updated_by) = (a, a) from areas where id = ar)
@@ -1152,7 +1152,7 @@ begin
     perform test.fails(format('insert into %I (space_id, title, version, created_at) values (%L, ''x'', 7, now())', tbl, sp),
                        format('organizer_app cannot supply %s.version or created_at on insert', tbl), '42501', 'permission denied');
   end loop;
-  perform test.fails(format('insert into events (space_id, title, start_at, end_at, archived_at) values (%L, ''x'', now(), now(), now())', sp),
+  perform test.fails(format('insert into events (space_id, title, start_at, end_at, start_local, end_local, archived_at) values (%L, ''x'', now(), now(), localtimestamp, localtimestamp, now())', sp),
                      'organizer_app cannot supply events.archived_at on insert', '42501', 'permission denied');
   perform test.fails(format('insert into tasks (space_id, title, home_changed_at) values (%L, ''x'', now())', sp),
                      'organizer_app cannot supply tasks.home_changed_at on insert', '42501', 'permission denied');
@@ -1502,8 +1502,8 @@ begin
   insert into documents (space_id, home, folder_id, title) values (sp, 'resources', q, 'Spec') returning id into d;
   insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', q, 'Build X') returning id into t;
   insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', p, 'Plan') returning id into tp;
-  insert into events (space_id, home, folder_id, title, start_at, end_at)
-    values (sp, 'resources', q, 'Kickoff', now(), now() + interval '1 hour') returning id into e;
+  insert into events (space_id, home, folder_id, title, start_at, end_at, start_local, end_local)
+    values (sp, 'resources', q, 'Kickoff', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
   insert into folders (space_id, title) values (test.id('space_a'), 'Personal folder') returning id into pf;
   perform set_config('t.folder_p', p::text, false);
   perform set_config('t.folder_q', q::text, false);
@@ -1626,7 +1626,7 @@ begin
   insert into areas (space_id, title) values (sp, 'Carol area');
   insert into folders (space_id, title) values (sp, 'Carol folder') returning id into x;
   insert into documents (space_id, home, folder_id, title) values (sp, 'resources', x, 'Carol doc');
-  insert into events (space_id, home, folder_id, title, start_at, end_at) values (sp, 'resources', x, 'Carol event', now(), now());
+  insert into events (space_id, home, folder_id, title, start_at, end_at, start_local, end_local) values (sp, 'resources', x, 'Carol event', now(), now(), localtimestamp, localtimestamp);
   perform test.check((select count(*) from projects where title = 'Carol project') + (select count(*) from areas where title = 'Carol area')
                      + (select count(*) from folders where id = x) + (select count(*) from documents where folder_id = x)
                      + (select count(*) from events where folder_id = x) = 5,
@@ -1670,7 +1670,7 @@ begin
                      'viewer cannot insert folders', '42501', 'row-level security policy');
   perform test.fails(format('insert into documents (space_id, title) values (%L, ''v'')', sp),
                      'viewer cannot insert documents', '42501', 'row-level security policy');
-  perform test.fails(format('insert into events (space_id, title, start_at, end_at) values (%L, ''v'', now(), now())', sp),
+  perform test.fails(format('insert into events (space_id, title, start_at, end_at, start_local, end_local) values (%L, ''v'', now(), now(), localtimestamp, localtimestamp)', sp),
                      'viewer cannot insert events', '42501', 'row-level security policy');
   perform test.zero_rows(format('update folders set title = ''v'' where id = %L', test.id('folder_p')), 'viewer cannot update folders');
   perform test.zero_rows(format('update projects set title = ''v'' where id = %L', test.id('project_launch')), 'viewer cannot update projects');
@@ -1749,7 +1749,7 @@ begin
   insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Arch in F') returning id into t_f;
   insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Arch in Sub') returning id into t_sub;
   insert into documents (space_id, home, title) values (sp, 'resources', 'Arch doc') returning id into d;
-  insert into events (space_id, title, start_at, end_at) values (sp, 'Arch event', now(), now()) returning id into ev;
+  insert into events (space_id, title, start_at, end_at, start_local, end_local) values (sp, 'Arch event', now(), now(), localtimestamp, localtimestamp) returning id into ev;
   insert into projects (space_id, title) values (sp, 'Arch project') returning id into pr;
   insert into areas (space_id, title) values (sp, 'Arch area') returning id into ar;
   perform set_config('t.arch_f', f::text, false);
@@ -3287,6 +3287,126 @@ begin
                      and not exists (select 1 from spaces where id = sp_b),
                      'deleting a user removes memberships and their personal space');
 end $$;
+
+-- ---------------------------------------------------------------- events: local time, zone, rule (para-model f.2)
+select test.as_admin();
+do $$
+declare sp uuid;
+begin
+  perform test.check((select array_agg(column_name::text order by column_name) from information_schema.columns
+                       where table_schema = 'public' and table_name = 'events'
+                         and column_name in ('all_day', 'start_local', 'end_local', 'start_date', 'end_date',
+                                             'timezone', 'rrule', 'exceptions', 'start_at', 'end_at',
+                                             'recurrence_end_at', 'recurrence', 'description'))
+                     = '{all_day,description,end_at,end_date,end_local,exceptions,recurrence_end_at,rrule,start_at,start_date,start_local,timezone}',
+                     'events have the local, date, zone, rule, exceptions and derived columns; no recurrence');
+  perform test.check((select data_type from information_schema.columns
+                       where table_schema = 'public' and table_name = 'events' and column_name = 'start_local')
+                     = 'timestamp without time zone'
+                     and (select data_type from information_schema.columns
+                           where table_schema = 'public' and table_name = 'events' and column_name = 'description')
+                     = 'text',
+                     'start_local is a timestamp without zone; description is plain text');
+  perform test.check((select indexdef from pg_indexes where indexname = 'events_range_idx')
+                     like '%(space_id, start_at, recurrence_end_at) WHERE ((deleted_at IS NULL) AND (archived_at IS NULL))',
+                     'events_range_idx is (space_id, start_at, recurrence_end_at) over active rows');
+  perform test.check((select bool_and(is_valid_rrule(r)) from unnest(array[
+                       'FREQ=DAILY;UNTIL=20271231T235959', 'FREQ=WEEKLY;UNTIL=20270101T000000']) r),
+                     'is_valid_rrule accepts a local date-time UNTIL');
+  perform test.check(not (select bool_or(is_valid_rrule(r)) from unnest(array[
+                       'FREQ=DAILY;UNTIL=20271231T240000', 'FREQ=DAILY;UNTIL=20271231T236000',
+                       'FREQ=DAILY;UNTIL=20271231T235960', 'FREQ=DAILY;UNTIL=20271231T2359',
+                       'FREQ=DAILY;UNTIL=20271231T', 'FREQ=DAILY;UNTIL=20270230T090000']) r),
+                     'is_valid_rrule rejects a malformed local date-time UNTIL');
+  perform test.check(has_column_privilege('organizer_app', 'public.events', 'start_local', 'insert')
+                     and has_column_privilege('organizer_app', 'public.events', 'start_date', 'insert')
+                     and has_column_privilege('organizer_app', 'public.events', 'rrule', 'insert')
+                     and has_column_privilege('organizer_app', 'public.events', 'start_at', 'insert')
+                     and has_column_privilege('organizer_app', 'public.events', 'recurrence_end_at', 'insert')
+                     and has_column_privilege('organizer_app', 'public.events', 'recurrence_end_at', 'update')
+                     and has_column_privilege('organizer_app', 'public.events', 'exceptions', 'update')
+                     and not has_column_privilege('organizer_app', 'public.events', 'exceptions', 'insert')
+                     and not has_column_privilege('organizer_app', 'public.events', 'version', 'insert')
+                     and not has_column_privilege('organizer_app', 'public.events', 'updated_at', 'insert')
+                     and not has_column_privilege('organizer_app', 'public.events', 'created_by', 'insert')
+                     and not has_column_privilege('organizer_app', 'public.events', 'updated_by', 'update')
+                     and not has_column_privilege('organizer_app', 'public.events', 'deleted_by', 'update'),
+                     'organizer_app writes the event columns and the derived instants, not exceptions on insert, versions or *_by');
+  insert into spaces (title, created_by) values ('Events', test.id('a')) returning id into sp;
+  perform set_config('t.space_ev', sp::text, false);
+end $$;
+
+select test.as_user('a');
+do $$
+declare
+  sp uuid := test.id('space_ev');
+  e uuid;
+  v int;
+  ins constant text := 'insert into events (space_id, title, timezone, all_day, start_local, end_local, start_date, end_date, start_at, end_at) values (%L, ''x'', %L, %s, %L, %L, %L, %L, now(), now())';
+begin
+  perform test.fails_c(format(ins, sp, 'UTC', 'false', '2027-01-01 09:00', null, null, null),
+                       'a timed event needs end_local', '23514', 'events_shape_check');
+  perform test.fails_c(format(ins, sp, 'UTC', 'false', '2027-01-01 09:00', '2027-01-01 08:00', null, null),
+                       'a timed event ends at or after its start', '23514', 'events_shape_check');
+  perform test.fails_c(format(ins, sp, 'UTC', 'false', '2027-01-01 09:00', '2027-01-01 10:00', '2027-01-01', null),
+                       'a timed event has no dates', '23514', 'events_shape_check');
+  perform test.fails_c(format(ins, sp, 'UTC', 'true', '2027-01-01 09:00', null, '2027-01-01', '2027-01-01'),
+                       'an all-day event has no local times', '23514', 'events_shape_check');
+  perform test.fails_c(format(ins, sp, 'UTC', 'true', null, null, '2027-01-02', '2027-01-01'),
+                       'an all-day event ends on or after its first date', '23514', 'events_shape_check');
+  perform test.fails_c(format(ins, sp, 'Mars/Base', 'false', '2027-01-01 09:00', '2027-01-01 10:00', null, null),
+                       'an unknown time zone is rejected', '22023', 'unknown_timezone');
+  perform test.fails_c(format('insert into events (space_id, title, timezone, start_local, end_local) values (%L, ''x'', ''UTC'', localtimestamp, localtimestamp)', sp),
+                       'the derived instants must be supplied (computed by the API)', '22023', 'event_fields');
+
+  insert into events (space_id, title, timezone, all_day, start_date, end_date, start_at, end_at, recurrence_end_at)
+    values (sp, 'Holiday', 'Europe/Amsterdam', true, '2027-07-01', '2027-07-03',
+            '2027-07-01 00:00Z', '2027-07-04 00:00Z', '2027-07-04 00:00Z') returning id into e;
+  perform test.check((select exceptions = '{}' and description = '' and rrule is null from events where id = e),
+                     'an all-day event is accepted; exceptions default to {}, description to ''''');
+  perform test.fails_c(format('update events set rrule = ''FREQ=HOURLY'' where id = %L', e),
+                       'events.rrule must follow the grammar', '23514', 'events_rrule_check');
+  perform test.fails_c(format('update events set rrule = ''FREQ=DAILY;UNTIL=20271231T000000'' where id = %L', e),
+                       'an all-day event''s UNTIL is a date', '23514', 'events_rrule_until_check');
+  update events set rrule = 'FREQ=DAILY;UNTIL=20271231' where id = e;
+  perform test.fails_c(format('update events set all_day = false, start_date = null, end_date = null, start_local = ''2027-07-01 09:00'', end_local = ''2027-07-01 10:00'' where id = %L', e),
+                       'a timed event''s UNTIL is a local date-time', '23514', 'events_rrule_until_check');
+  update events set rrule = null where id = e;
+  perform test.fails_c(format('insert into tasks (space_id, title, repeat_rule, repeat_start) values (%L, ''x'', ''FREQ=DAILY;UNTIL=20271231T000000'', current_date)', sp),
+                       'a task''s UNTIL is a date', '23514', 'tasks_rrule_until_check');
+  perform test.fails_c(format('update events set timezone = ''Nowhere/Land'' where id = %L', e),
+                       'changing to an unknown time zone is rejected', '22023', 'unknown_timezone');
+  perform test.fails_c(format('update events set description = repeat(''x'', 10001) where id = %L', e),
+                       'an event description of 10001 characters is rejected', '23514', 'events_description_check');
+  update events set description = repeat('é', 10000) where id = e;
+  perform test.check((select char_length(description) = 10000 from events where id = e),
+                     'an event description of 10000 characters is accepted');
+  update events set exceptions = (select jsonb_object_agg('k' || i, jsonb_build_object('cancelled', true))
+                                    from generate_series(1, 500) i) where id = e;
+  perform test.check((select jsonb_key_count(exceptions) = 500 from events where id = e),
+                     'an event may have 500 exceptions');
+  perform test.fails_c(format('update events set exceptions = exceptions || ''{"k501": {"cancelled": true}}'' where id = %L', e),
+                       'an event may not have 501 exceptions', '23514', 'events_exceptions_check');
+  perform test.fails_c(format('update events set exceptions = ''[]'' where id = %L', e),
+                       'exceptions is a JSON object', '23514', 'events_exceptions_check');
+
+  -- derived instants: no version of their own, never in changed_fields
+  select version into v from events where id = e;
+  update events set start_at = start_at - interval '1 hour', end_at = end_at - interval '1 hour',
+                    recurrence_end_at = null where id = e;
+  perform test.check((select version from events where id = e) = v
+                     and not exists (select 1 from revisions where entity_id = e and version > v),
+                     'changing only the derived instants creates no version');
+  update events set end_date = '2027-07-04', end_at = '2027-07-05 00:00Z' where id = e;
+  perform test.check((select changed_fields from revisions where entity_id = e and version = v + 1) = '{end_date}',
+                     'changed_fields lists end_date, not the derived end_at');
+  -- restore: the local fields come back, the derived ones are left for the API
+  perform restore_revision('event', e, v);
+  perform test.check((select end_date = '2027-07-03' and end_at = '2027-07-05 00:00Z' and version = v + 2
+                        from events where id = e),
+                     'restore_revision restores the local fields and leaves the derived instants to the API');
+end $$;
+select test.as_admin();
 
 -- account deletion by organizer_auth (the API's user-resolution role) runs delete_user_spaces as definer
 grant usage on schema test to organizer_auth;

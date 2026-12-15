@@ -345,6 +345,9 @@ export function liveFoldersCte(spaceId: string) {
  * `baseVersion` above the current version: 422 invalid_request. A requested field whose columns
  * changed since `baseVersion`: 409 conflict with the current object, nothing changed. Otherwise
  * `buildSet(row)` gives the columns to write (empty: no-op, the current row is returned).
+ * `implied(row)`: API fields the request rewrites without naming them (e.g. a task's new rule rewrites
+ * `repeatStart`; an event switching `allDay` clears the other pair of time fields); they take part in
+ * the conflict check like requested ones.
  */
 export async function patchRow<K extends Kind, Api>(
   trx: Transaction<DB>,
@@ -354,6 +357,7 @@ export async function patchRow<K extends Kind, Api>(
   fieldColumns: Readonly<Record<string, readonly string[]>>,
   toApi: (row: RowOf[K]) => Api,
   buildSet: (row: RowOf[K]) => Promise<Record<string, unknown>>,
+  implied: (row: RowOf[K]) => readonly string[] = () => [],
 ): Promise<RowOf[K]> {
   const row = await lockLive(trx, kind, id);
   if (body.baseVersion > row.version) {
@@ -365,6 +369,7 @@ export async function patchRow<K extends Kind, Api>(
     // A field already holding the requested value is no conflict (the edit is a no-op for it).
     const current = toApi(row) as Record<string, unknown>;
     const effective = requestedFields(body).filter((f) => !sameValue(body[f], current[f]));
+    for (const f of implied(row)) if (!effective.includes(f)) effective.push(f);
     const conflicts = conflictingFields(effective, rows[0]?.f ?? [], fieldColumns);
     if (conflicts.length > 0) throw editConflict(toApi(row), conflicts);
   }

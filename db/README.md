@@ -49,7 +49,9 @@ pnpm db:test        # or: sh db/run.sh
 Exit status 0 means every check passed; the run stops at the first failure.
 
 What the checks cover is listed in [`docs/database/README.md`](../docs/database/README.md) ("What `tests.sql` covers"); among
-them the task columns (`due_date`, statuses without `cancelled`, the description limit), assignees and
+them the event columns (local times, dates, zone, rule, exceptions; the shape CHECK, the unknown-zone
+trigger, derived instants outside `changed_fields`), the task columns (`due_date`, statuses without
+`cancelled`, the description limit), assignees and
 former members (`not_a_member`, `space_former_members`, `shares_space_with`, `restore_revision`), routines
 (`is_valid_rrule`, the `repeat_*` columns, `task_completions`, `complete_task`, `undo_task_completion`,
 `use_complete`) and the column-level INSERT grants of `organizer_app`.
@@ -77,13 +79,14 @@ It recreates the scratch database `organizer_codegen`, loads `schema.sql`, runs 
 adds the "generated — do not edit" header, formats the file with Prettier and drops the database (also on
 failure). The output is deterministic: two runs give byte-identical files. Never edit `types.ts` by hand.
 
-Type mappings (the `pg` driver defaults, except `date`: codegen `dateParser: "string"`, and `createDb`
-installs a per-pool parser that returns `date` as text):
+Type mappings (the `pg` driver defaults, except `date`: codegen `dateParser: "string"`, and `timestamp`
+without zone: an override, see below; `createDb` installs a per-pool parser that returns both as text):
 
 | PostgreSQL         | TypeScript (select)                         | Note                           |
 | ------------------ | ------------------------------------------- | ------------------------------ |
 | `timestamptz`      | `Date` (`Timestamp`; insert `Date\|string`) |                                |
 | `date`             | `string` (`YYYY-MM-DD`)                     | `projects.deadline`            |
+| `timestamp`        | `string` (`YYYY-MM-DD HH:MM:SS`)            | `events.start_local`, override |
 | `bigint` / `int8`  | `string`                                    | `revisions.id`, `link_log.id`  |
 | `int`, `smallint`  | `number`                                    |                                |
 | `jsonb`            | `Json` (a JSON value type)                  |                                |
@@ -102,6 +105,9 @@ never>`, select only.
 - `item_links.created_by`, `project_areas.created_by` (set by trigger `t0_link_creator`, no INSERT or UPDATE
   grant to `organizer_app`): `ColumnType<string | null, never, never>`, select only.
 - `spaces.space_id` (`uuid generated always as (id) stored`): `ColumnType<string, never, never>`, select only.
+- `events.start_local`, `events.end_local` (`timestamp` without zone, a wall-clock time): `string | null`;
+  `createDb` returns `timestamp` as the text PostgreSQL sends (`YYYY-MM-DD HH:MM:SS`), never a `Date` read in
+  the server's zone.
 
 If a later schema change produces `unknown` or a wrong type, add an entry there and list it here.
 

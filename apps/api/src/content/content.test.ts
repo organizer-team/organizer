@@ -90,9 +90,10 @@ describe('conflict check', () => {
     ]);
     // status writes completed_at too
     expect(conflictingFields(['status'], ['completed_at'], FIELD_COLUMNS.task)).toEqual(['status']);
-    expect(conflictingFields(['startsAt'], ['start_at'], FIELD_COLUMNS.event)).toEqual([
-      'startsAt',
-    ]);
+    expect(
+      conflictingFields(['startLocal', 'rrule'], ['start_local', 'rrule'], FIELD_COLUMNS.event),
+    ).toEqual(['startLocal', 'rrule']);
+    expect(conflictingFields(['timezone'], ['start_local'], FIELD_COLUMNS.event)).toEqual([]);
     // a delete and restore in between conflicts with nothing
     expect(conflictingFields(['title'], ['deleted_at'], FIELD_COLUMNS.document)).toEqual([]);
   });
