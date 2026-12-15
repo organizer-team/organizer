@@ -307,24 +307,22 @@ describe.skipIf(!adminUrl)('live updates over SSE (real database)', () => {
     const owner = await mint('d-owner');
     const joiner = await mint('d-joiner');
     const space = await newSpace(owner, 'Join');
+    // Opening the stream is the joiner's first sign-in: it creates their personal space, whose
+    // space.created and member.created reach the stream asynchronously (LISTEN), possibly after the
+    // stream loaded its set, which already holds that space. So wait for the messages of THIS space
+    // only, never for "the first member.created".
     const s = await ready(joiner);
     await join(owner, space, joiner, 'd-joiner');
     const joinerId = await meId(joiner);
-    await s.next((m) => m.type === 'member.created');
-    expect(s.messages).toContainEqual({
-      type: 'member.created',
-      id: joinerId,
-      spaceId: space,
-      version: null,
-    });
+    const joined = await s.next(
+      (m) => m.type === 'member.created' && 'spaceId' in m && m.spaceId === space,
+    );
+    expect(joined).toEqual({ type: 'member.created', id: joinerId, spaceId: space, version: null });
     const task = await newTask(owner, space);
-    await s.next((m) => m.type === 'task.created');
-    expect(s.messages.at(-1)).toEqual({
-      type: 'task.created',
-      id: task.id,
-      spaceId: space,
-      version: 1,
-    });
+    const created = await s.next(
+      (m) => m.type === 'task.created' && 'spaceId' in m && m.spaceId === space,
+    );
+    expect(created).toEqual({ type: 'task.created', id: task.id, spaceId: space, version: 1 });
     s.close();
   });
 

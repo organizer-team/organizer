@@ -50,8 +50,9 @@ Exit status 0 means every check passed; the run stops at the first failure.
 
 What the checks cover is listed in [`docs/database/README.md`](../docs/database/README.md) ("What `tests.sql` covers"); among
 them the task columns (`due_date`, statuses without `cancelled`, the description limit), assignees and
-former members (`not_a_member`, `space_former_members`, `shares_space_with`, `restore_revision`) and the
-column-level INSERT grants of `organizer_app`.
+former members (`not_a_member`, `space_former_members`, `shares_space_with`, `restore_revision`), routines
+(`is_valid_rrule`, the `repeat_*` columns, `task_completions`, `complete_task`, `undo_task_completion`,
+`use_complete`) and the column-level INSERT grants of `organizer_app`.
 
 Without `psql` on the host, run it inside a `postgres:16` container:
 

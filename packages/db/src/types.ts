@@ -29,6 +29,8 @@ export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
 export type ProjectStatus = 'active' | 'completed';
 
+export type RepeatMode = 'ask' | 'by_schedule' | 'from_completion';
+
 export type RevisionOp = 'create' | 'delete' | 'restore' | 'update';
 
 export type RevisionSource = 'checkpoint' | 'manual' | 'system' | 'user';
@@ -249,6 +251,18 @@ export interface Spaces {
   version: Generated<number>;
 }
 
+export interface TaskCompletions {
+  before_state: Json;
+  completed_at: Generated<Timestamp>;
+  completed_by: string | null;
+  due_date: string | null;
+  id: Generated<string>;
+  next_due_date: string | null;
+  space_id: string;
+  task_id: string;
+  task_version: number;
+}
+
 export interface Tasks {
   archived_at: Timestamp | null;
   archived_by: string | null;
@@ -267,6 +281,10 @@ export interface Tasks {
   labels: Generated<string[]>;
   position: Generated<string>;
   priority: Generated<number>;
+  repeat_count: Generated<number>;
+  repeat_mode: Generated<RepeatMode>;
+  repeat_rule: string | null;
+  repeat_start: string | null;
   space_id: string;
   status: Generated<TaskStatus>;
   title: string;
@@ -300,6 +318,7 @@ export interface DB {
   space_invites: SpaceInvites;
   space_members: SpaceMembers;
   spaces: Spaces;
+  task_completions: TaskCompletions;
   tasks: Tasks;
   users: Users;
 }

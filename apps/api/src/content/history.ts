@@ -74,6 +74,10 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     due_date: 'dueDate',
     assignee_id: 'assigneeId',
     priority: 'priority',
+    repeat_rule: 'repeatRule',
+    repeat_start: 'repeatStart',
+    repeat_mode: 'repeatMode',
+    repeat_count: 'repeatCount',
   },
   event: {
     ...COMMON,

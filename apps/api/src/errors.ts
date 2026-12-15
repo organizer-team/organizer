@@ -37,6 +37,8 @@ export function parentTrashed(folder?: { id: string; title: string }): ApiError 
 export const notInTrash = () => new ApiError(409, 'not_in_trash');
 /** The object (or a folder above it, or a link end) is archived: read only (ADR-021). */
 export const archived = () => new ApiError(409, 'archived');
+/** PATCH `status: done` (or a create with it) on a repeating task: use the complete route (e.3). */
+export const useComplete = () => new ApiError(422, 'use_complete');
 /** The pair is already linked (t5_link_check or the links' unique index / constraint). */
 export const alreadyLinked = () => new ApiError(409, 'already_linked');
 const LINK_UNIQUE = new Set([
@@ -76,6 +78,8 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'cross_space') return crossSpace();
       // a task's new assignee is not a member of the space (t1_assignee)
       if (constraint === 'not_a_member') return new ApiError(422, 'not_a_member');
+      // a repeating task is completed with POST /api/tasks/:id/complete, never set done (t1_routine)
+      if (constraint === 'use_complete') return useComplete();
       // a folder links only items in Resources that do not live in that folder (t5_link_check)
       if (constraint === 'link_folder_target') return new ApiError(422, 'invalid_request');
       return null;
@@ -93,6 +97,8 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'base_version_ahead') return new ApiError(422, 'invalid_request');
       // archive_container: changed since baseVersion (the API answers the PATCH-shaped 409 first)
       if (constraint === 'base_version_stale') return new ApiError(409, 'conflict');
+      // complete_task on a task without a rule (the API completes those itself)
+      if (constraint === 'not_a_routine') return invalidRequest();
       if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');
       if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
       // delete_space_forever: the typed name is not exactly the space's name

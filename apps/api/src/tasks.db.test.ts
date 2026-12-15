@@ -623,6 +623,56 @@ describe.skipIf(!adminUrl)(
         ).toEqual([tk.t3!.id]);
       });
 
+      it('subfolders: the walk stops at trashed and archived folders, results unchanged', async () => {
+        const before = ids(await list(t.viewer, t.space, `folderId=${fo.A!.id}&subfolders=true`));
+        // under B: an archived folder E with a live folder G below it, and a trashed folder F
+        const e = await create(t.editor, 'folders', {
+          spaceId: t.space,
+          title: 'E',
+          parentId: fo.B!.id,
+        });
+        const g = await create(t.editor, 'folders', {
+          spaceId: t.space,
+          title: 'G',
+          parentId: e.id,
+        });
+        const f = await create(t.editor, 'folders', {
+          spaceId: t.space,
+          title: 'F',
+          parentId: fo.B!.id,
+        });
+        for (const folder of [e, g, f]) {
+          await create(t.editor, 'tasks', {
+            spaceId: t.space,
+            title: 'hidden',
+            folderId: folder.id,
+          });
+        }
+        let res = await call('POST', `/api/folders/${e.id}/archive`, t.editor, { baseVersion: 1 });
+        expect(res.statusCode).toBe(200);
+        res = await call('DELETE', `/api/folders/${f.id}`, t.editor);
+        expect(res.statusCode).toBe(204);
+        expect(ids(await list(t.viewer, t.space, `folderId=${fo.A!.id}&subfolders=true`))).toEqual(
+          before,
+        );
+        expect(ids(await list(t.viewer, t.space, `folderId=${fo.B!.id}&subfolders=true`))).toEqual(
+          dueOrder(['t3', 't4']),
+        );
+        // the archived and trashed folders themselves are not a scope (404)
+        res = await call(
+          'GET',
+          `/api/spaces/${t.space}/tasks?folderId=${e.id}&subfolders=true`,
+          t.viewer,
+        );
+        expect(res.statusCode).toBe(404);
+        res = await call(
+          'GET',
+          `/api/spaces/${t.space}/tasks?folderId=${g.id}&subfolders=true`,
+          t.viewer,
+        );
+        expect(res.statusCode).toBe(404);
+      });
+
       it('scope: not visible, not active or another space is 404; invalid combinations 400', async () => {
         const other = await newSpace(t.owner, 'View other');
         const otherFolder = await create(t.owner, 'folders', { spaceId: other, title: 'O' });
@@ -747,6 +797,8 @@ describe.skipIf(!adminUrl)(
             'home',
             'homePath',
             'id',
+            'repeatMode',
+            'repeatRule',
             'status',
             'title',
             'updatedAt',

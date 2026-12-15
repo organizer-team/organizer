@@ -15,6 +15,7 @@ import { registerMeRoutes } from './routes/me.js';
 import { registerContentRoutes } from './routes/content.js';
 import { registerLinkRoutes } from './routes/links.js';
 import { registerParaRoutes } from './routes/para.js';
+import { registerRoutineRoutes } from './routes/routines.js';
 import { registerSpaceRoutes } from './routes/spaces.js';
 import { registerStreamRoutes } from './routes/stream.js';
 import { registerTrashRoutes } from './routes/trash.js';
@@ -153,6 +154,7 @@ export async function buildApp({
   registerSpaceRoutes(app, db, config);
   registerContentRoutes(app, db);
   registerParaRoutes(app, db);
+  registerRoutineRoutes(app, db);
   registerLinkRoutes(app, db);
   registerArchiveRoutes(app, db);
   registerTrashRoutes(app, db);

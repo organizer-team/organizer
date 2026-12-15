@@ -1,0 +1,30 @@
+{
+  "name": "@organizer/rules",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./grammar": {
+      "types": "./src/grammar.ts",
+      "default": "./src/grammar.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "luxon": "3.7.2",
+    "rrule": "2.8.1"
+  },
+  "devDependencies": {
+    "@types/luxon": "3.7.6",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

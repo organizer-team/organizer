@@ -45,6 +45,15 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `t1_assignee`, 422 `not_a_member`); an assignee who leaves stays (a former member). Leaving or being
   removed records a `space_former_members` row (dropped on rejoin; members read it; their name and email
   stay readable through `shares_space_with`).
+- Routines (para-model e, D21, TK-09–TK-11): a routine is ONE task with `repeat_rule` (RRULE subset, dates
+  only: `is_valid_rrule` in the database, `@organizer/rules` in TypeScript, which fast-forwards the start so
+  the cost does not depend on its age), `repeat_start`, `repeat_mode`
+  (`by_schedule | from_completion | ask`) and `repeat_count`. Completing it (`complete_task`, security
+  definer) logs a `task_completions` row and moves the due date by the rule (the API computes the date);
+  the last completion (UNTIL passed or COUNT reached) sets it done and clears the rule. Only the latest
+  completion can be undone, and only while the task is at the version it produced (a new version; the
+  row is deleted). A routine is never set done by PATCH or create (trigger `t1_routine`, 422
+  `use_complete`); `organizer_app` cannot write `repeat_count` or `task_completions`.
 - Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Deleting forever (owner only: delete forever, empty trash, delete a space forever, or the 30-day purge) removes the object together with its revisions and `link_log` rows (D31); it is not undoable. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
 - Archive (ADR-021): projects, areas, folders and items can be archived (no expiry). Archived objects are read
   only for everyone, owners included, enforced in the database (trigger `t1_archived`, 409 `archived`):
@@ -112,19 +121,46 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
   be empty). Tasks expose `status` (`todo|in_progress|done`) and derived `done`, `dueDate` (`YYYY-MM-DD` or
   null), `description` (plain text, ≤ 10 000), `assigneeId`; POST and PATCH take them (`dueAt` 400; a
-  non-member assignee 422 `not_a_member`); PATCH `status` sets `completedAt`. Events:
+  non-member assignee 422 `not_a_member`); PATCH `status` sets `completedAt`. Tasks also expose
+  `repeatRule` (null: not repeating), `repeatStart`, `repeatMode`, `repeatCount` (read only); POST and
+  PATCH take the first three and `today` (`YYYY-MM-DD`, within one day of the server's UTC date, else 400;
+  default the server's date): with a rule and no due date (TK-09 c3) the due date is the rule's first date
+  on or after `today`; `repeatStart` absent (also when the rule changes): the due date, given or stored, else
+  that first date; `repeatStart: null` with a rule 400; a routine's `repeatStart` and `dueDate` (and `ask`'s
+  `nextDueDate`) at most 10 years before `today` (`checkRoutineDate`; the format caps them at 9999-12-31),
+  else 400; a rule with no date at all 400;
+  `repeatRule: null` stops repeating (due date kept); rule fields take part in the conflict check, and a
+  completion since `baseVersion` conflicts with `status` and `dueDate`. Events:
   `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400).
 - Tasks view (`content/tasks-list.ts`, para-model i.5, TK-07): `GET /api/spaces/:id/tasks?status=&assignee=
-&dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&sort=&order=` (any
+&dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&repeating=&sort=&order=` (any
   member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
 home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Resources root), assignee:
-{ id, name, former } | null, version, createdAt, updatedAt }`. `status` and `assignee` are comma lists
+{ id, name, former } | null, repeatRule, repeatMode, version, createdAt, updatedAt }`. `repeating=true`: routines
+  only, `false`: none (other values 400). `status` and `assignee` are comma lists
   (`assignee`: user ids, `me`, `none`, `former` = not a current member); due dates inclusive; `noDue=true`
   with a due bound 400; at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in it,
   `subfolders=true`: the whole subtree), else 400; `subfolders` without `folderId` 400; a scope not active
   or of another space 404. Done tasks hidden unless `includeDone=true` or `status` names `done`.
   `sort=due|created|title` (default `due`, undated last in both orders; title byte order, `collate "C"`),
   `order=asc|desc`; ties by id in the same direction; a cursor of another sort or order 400.
+- Routine routes (`apps/api/src/routes/routines.ts`, helpers `content/routines.ts`, shapes in
+  `@organizer/shared` `routines.ts`; para-model e.3, e.4, i.5): `POST /api/tasks/:id/complete`
+  `{ baseVersion, completedOn, nextDueDate? }` → `{ task, completion | null }` (editor, owner; viewer 403,
+  not visible 404, archived 409; `completedOn` within one day of the server's UTC date, else 400; too high
+  `baseVersion` 422). A routine: stale `baseVersion` 409 conflict (PATCH-shaped); next date by mode:
+  `by_schedule` the rule's next date (anchored on `repeatStart`) after the due date, or after
+  `completedOn` without one; `from_completion` one rule step from `completedOn` (`nextFromCompletion`);
+  `ask` the body's `nextDueDate` (null: no date, stays a routine; absent: the `by_schedule` date;
+  `nextDueDate` in another mode or on a task that does not repeat 400); ended when the date is null (UNTIL) or COUNT is reached (for `ask`
+  with a supplied date: COUNT, or the `by_schedule` date null): done, rule null, logged with
+  `nextDueDate` null. A task that does not repeat: like PATCH `status: done` (field merge),
+  `completion: null`. `GET /api/tasks/:id/completions` (any member) → paginated `{ id, completedAt,
+completedBy, dueDate, nextDueDate }` newest first (`completedAt desc, id desc`);
+  `POST /api/tasks/:id/completions/:cid/undo` `{ baseVersion }` → Task (not the latest, the version moved
+  on or a stale `baseVersion`: 409 conflict with `current`, `conflictingFields: ["version"]`; unknown 404).
+  Both write the task through the normal triggers: a revision (completion: `dueDate`, `repeatCount`) and
+  `task.updated`.
 - PARA routes (`apps/api/src/routes/para.ts`, mappers `content/para-map.ts`, shapes in `@organizer/shared`
   `para.ts`; GET, DELETE, restore and history of projects, areas and folders are the common routes above):
   `POST /api/projects` `{ spaceId, title, description?, deadline? (YYYY-MM-DD), areaIds? }` → 201 Project
@@ -286,6 +322,8 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   55000: delete forever of an entry not in the trash), 410 `invite_invalid` /
   `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
   `not_a_member` (SQLSTATE 23514: a task's new assignee is not a member) /
+  `use_complete` (SQLSTATE 23514: PATCH or create of a repeating task as done, or a version restore of a
+  snapshot that is done with a rule over a task that is not done; use `…/complete`) /
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
   an item outside Resources or in that folder) / `name_mismatch` (SQLSTATE 22023: delete a space forever
   with another name), 429 `too_many_streams`.
@@ -355,8 +393,8 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 
 - Install: `pnpm install`.
 - Lint: `pnpm lint`. Typecheck: `pnpm typecheck`. Format: `pnpm format` (check only: `pnpm format:check`).
-- Test: `pnpm test` (runs each workspace's `test` script: Vitest in `@organizer/shared`, `@organizer/editor`,
-  `@organizer/api` and `@organizer/collab`). The api and collab database tests need `DB_TEST_ADMIN_URL`
+- Test: `pnpm test` (runs each workspace's `test` script: Vitest in `@organizer/shared`, `@organizer/rules`,
+  `@organizer/editor`, `@organizer/api` and `@organizer/collab`). The api and collab database tests need `DB_TEST_ADMIN_URL`
   (superuser, scratch server only) and are skipped without it. Targeted: `pnpm --filter <pkg> test`.
 - Database checks: `pnpm db:test` (or `sh db/run.sh`; PostgreSQL 16, superuser via `DB_TEST_ADMIN_URL` or the `PG*` variables; `DATABASE_URL` is ignored; exit status 0 means all checks pass; see `db/README.md`).
 - Database types: `pnpm db:codegen` regenerates `packages/db/src/types.ts` from `db/schema.sql`; run it after every
@@ -368,5 +406,8 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 - Co-editing server (`apps/collab`): test (targeted) `pnpm --filter @organizer/collab test`, test (full)
   `pnpm test`, build `pnpm build:collab`, dev `pnpm dev:collab`, start `pnpm start:collab`, end-to-end `TBD`.
 - Editor package (`packages/editor`): test (targeted) `pnpm --filter @organizer/editor test`.
+- Rules package (`packages/rules`, repeat-rule grammar and date arithmetic; `rrule` and `luxon`, pinned, also
+  in `apps/api` `dependencies`; `@organizer/rules/grammar` is dependency-free and used by `@organizer/shared`):
+  test (targeted) `pnpm --filter @organizer/rules test`, test (full) `pnpm test`, no build (source package).
 
 Add the install, test (targeted and full), build and end-to-end commands of each part here when that part is created. The `/team` manager reads them from this section.

@@ -92,6 +92,10 @@ describe('archive answers', () => {
       assigneeId: null,
       priority: 0,
       position: 'a0',
+      repeatRule: null,
+      repeatStart: null,
+      repeatMode: 'by_schedule',
+      repeatCount: 0,
     };
     expect(UnarchivedTask.parse({ ...task, movedToInbox: true }).movedToInbox).toBe(true);
     expect(UnarchivedTask.parse(task).movedToInbox).toBeUndefined();

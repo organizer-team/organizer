@@ -82,6 +82,8 @@ describe('content request schemas', () => {
       folderId: space,
       homePath: [{ id: space, title: 'F' }],
       assignee: { id: space, name: 'Ann', former: true },
+      repeatRule: 'FREQ=DAILY',
+      repeatMode: 'ask',
       version: 1,
       createdAt: '2027-01-01T00:00:00.000Z',
       updatedAt: '2027-01-01T00:00:00.000Z',

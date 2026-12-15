@@ -15,6 +15,8 @@ create type revision_source as enum ('user', 'checkpoint', 'manual', 'system');
 -- order matters: viewer < editor < owner, comparison works with >=
 create type space_role as enum ('viewer', 'editor', 'owner');
 create type task_status as enum ('todo', 'in_progress', 'done');  -- D4: no 'cancelled'
+-- routines (para-model e.3): how the next due date is found when a repeating task is completed
+create type repeat_mode as enum ('by_schedule', 'from_completion', 'ask');
 
 -- ---------------------------------------------------------------- roles
 
@@ -79,6 +81,85 @@ begin
   if length(p) < n then return false; end if;
   if length(p) > n and right(p, 1) = '0' then return false; end if;
   return p <> 'A' || repeat('0', 26);
+end $$;
+
+-- ---------------------------------------------------------------- repeat rules
+
+-- The repeat-rule grammar (para-model f.1, date-only subset for tasks, e.1), the same rules as
+-- parseRule in @organizer/rules (packages/rules/src/grammar.ts); grammar only (a COUNT or UNTIL that
+-- makes no sense for the start date is the API's 400). One line, no RRULE: prefix, KEY=VALUE parts
+-- joined by ';', keys unique, any order:
+--   FREQ (required) DAILY | WEEKLY | MONTHLY | YEARLY; INTERVAL 1-999 (no sign, no leading zero);
+--   BYDAY: WEEKLY a list of MO..SU without duplicates, MONTHLY exactly one of 1MO..4MO or -1MO,
+--   never for DAILY or YEARLY; BYMONTHDAY 1-31, MONTHLY only, one value, not with BYDAY;
+--   at most one of UNTIL (a real date YYYYMMDD) and COUNT (1-1000). Anything else is rejected.
+create function is_valid_rrule(p text) returns boolean
+language plpgsql immutable set search_path = pg_catalog as $$
+declare
+  v_part text;
+  v_key text;
+  v_val text;
+  v_keys text[] := '{}';
+  v_freq text;
+  v_interval text;
+  v_byday text;
+  v_bymonthday text;
+  v_until text;
+  v_count text;
+  v_days text[];
+begin
+  if p is null or length(p) = 0 or length(p) > 200 then return false; end if;
+  foreach v_part in array string_to_array(p, ';') loop
+    if v_part !~ '^[A-Z]+=[0-9A-Z,-]+$' then return false; end if;
+    v_key := split_part(v_part, '=', 1);
+    v_val := substr(v_part, length(v_key) + 2);
+    if v_key = any (v_keys) then return false; end if;
+    v_keys := v_keys || v_key;
+    case v_key
+      when 'FREQ' then v_freq := v_val;
+      when 'INTERVAL' then v_interval := v_val;
+      when 'BYDAY' then v_byday := v_val;
+      when 'BYMONTHDAY' then v_bymonthday := v_val;
+      when 'UNTIL' then v_until := v_val;
+      when 'COUNT' then v_count := v_val;
+      else return false;
+    end case;
+  end loop;
+  if v_freq is null or v_freq not in ('DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY') then return false; end if;
+  if v_interval is not null and v_interval !~ '^[1-9][0-9]{0,2}$' then return false; end if;
+  if v_byday is not null then
+    if v_freq = 'WEEKLY' then
+      v_days := string_to_array(v_byday, ',');
+      if exists (select 1 from unnest(v_days) d where d not in ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'))
+         or (select count(distinct d) from unnest(v_days) d) <> cardinality(v_days) then
+        return false;
+      end if;
+    elsif v_freq = 'MONTHLY' then
+      if v_byday !~ '^(-1|[1-4])(MO|TU|WE|TH|FR|SA|SU)$' then return false; end if;
+    else
+      return false;
+    end if;
+  end if;
+  if v_bymonthday is not null then
+    if v_freq <> 'MONTHLY' or v_byday is not null or v_bymonthday !~ '^[1-9][0-9]?$' then
+      return false;
+    end if;
+    if v_bymonthday::int > 31 then return false; end if;
+  end if;
+  if v_until is not null and v_count is not null then return false; end if;
+  if v_count is not null then
+    if v_count !~ '^[1-9][0-9]{0,3}$' then return false; end if;
+    if v_count::int > 1000 then return false; end if;
+  end if;
+  if v_until is not null then
+    if v_until !~ '^[0-9]{8}$' then return false; end if;
+    begin
+      perform make_date(substr(v_until, 1, 4)::int, substr(v_until, 5, 2)::int, substr(v_until, 7, 2)::int);
+    exception when others then
+      return false;
+    end;
+  end if;
+  return true;
 end $$;
 
 -- ---------------------------------------------------------------- spaces
@@ -274,6 +355,14 @@ create table tasks (
   assignee_id     uuid references users (id) on delete set null,
   due_date        date,                            -- D20: a date only, no time
   completed_at    timestamptz,
+  -- routines (para-model e.1, D21): a routine is this one task; completing it logs a task_completions
+  -- row and moves due_date by the rule (complete_task). repeat_start is the rule's DTSTART.
+  repeat_rule     text check (repeat_rule is null or is_valid_rrule(repeat_rule)),
+  repeat_start    date,
+  repeat_mode     repeat_mode not null default 'by_schedule',
+  -- completions logged since the rule was set (for COUNT); written only by complete_task,
+  -- undo_task_completion and trigger t1_routine (reset to 0 when repeat_rule or repeat_start changes)
+  repeat_count    int not null default 0 check (repeat_count >= 0),
   labels          text[] not null default '{}',
   position        text not null default 'a0' collate "C" check (is_valid_position(position)),
   version         int not null default 1,
@@ -287,6 +376,7 @@ create table tasks (
   archived_by     uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
   check ((status = 'done') = (completed_at is not null)),
+  constraint routine_needs_start check (repeat_rule is null or repeat_start is not null),  -- due_date may be null ("No date", e.3)
   constraint tasks_home_check check (home = 'resources' or folder_id is null),
   foreign key (space_id, folder_id) references folders (space_id, id)
 );
@@ -306,6 +396,25 @@ create index tasks_title_idx    on tasks (space_id, title collate "C", id)
 create index tasks_assignee_idx on tasks (space_id, assignee_id)
   where deleted_at is null and archived_at is null;
 create index tasks_labels_idx   on tasks using gin (labels);
+
+-- The completion log of routines (para-model e.2, TK-10, TK-11): one row per completion of a
+-- repeating task. Written only by the security definer functions complete_task and
+-- undo_task_completion (no client grants); members read it (RLS). Deleted with its task (delete
+-- forever, purge, the space or account deletion cascade); a version restore never touches it.
+create table task_completions (
+  id             uuid primary key default gen_random_uuid(),
+  space_id       uuid not null,
+  task_id        uuid not null,
+  completed_at   timestamptz not null default now(),
+  completed_by   uuid references users (id) on delete set null,
+  due_date       date,                -- the due date that was completed
+  next_due_date  date,                -- the due date it moved to (null: no date, or the routine ended)
+  -- status, due_date, completed_at, repeat_rule, repeat_start, repeat_count before (for undo)
+  before_state   jsonb not null,
+  task_version   int not null,        -- the task version this completion produced
+  foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade
+);
+create index task_completions_task_idx on task_completions (task_id, completed_at desc, id desc);
 
 create table events (
   id              uuid primary key default gen_random_uuid(),
@@ -870,6 +979,170 @@ end $$;
 create trigger t1_assignee before insert or update of assignee_id on tasks
   for each row execute function task_check_assignee();
 
+-- The completion marker (routines, para-model e.3, e.4) is honoured only for the owner of the tables,
+-- i.e. inside the security definer functions complete_task and undo_task_completion: any role can set
+-- app.completing, but organizer_app (or any other caller) setting it has no effect (the
+-- is_system_move pattern). A marker the caller forged before calling another security definer function
+-- would be honoured there, so every other one that writes tasks (delete_forever, empty_trash,
+-- delete_space_forever, purge_trash, trash_remove_entry) clears it on entry, as it clears
+-- app.system_move.
+create function is_completing() returns boolean
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  select coalesce(current_setting('app.completing', true), '') = 'on'
+     and current_user = (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
+                          where oid = 'public.tasks'::regclass)
+$$;
+
+-- t1_routine (para-model e.1, e.3; TK-09, TK-10): outside complete_task and undo_task_completion
+-- (is_completing), which write exact values,
+-- - repeat_count resets to 0 when repeat_rule or repeat_start changes (also when the rule is removed);
+-- - a routine (repeat_rule not null after the change) cannot become done: insert with status done,
+--   or status changed to done, raises 23514 constraint use_complete (API 422 use_complete; complete it
+--   with POST /api/tasks/:id/complete). Setting a rule on a task that is already done is allowed.
+-- Not security definer: current_user is the real caller, so no client can forge the marker.
+create function task_routine_guard() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if public.is_completing() then
+    return new;
+  end if;
+  if tg_op = 'UPDATE'
+     and (new.repeat_rule is distinct from old.repeat_rule
+          or new.repeat_start is distinct from old.repeat_start) then
+    new.repeat_count := 0;
+  end if;
+  if new.repeat_rule is not null and new.status = 'done'
+     and (tg_op = 'INSERT' or old.status <> 'done') then
+    raise exception 'a repeating task is completed with complete_task' using errcode = '23514',
+      constraint = 'use_complete';
+  end if;
+  return new;
+end $$;
+create trigger t1_routine before insert or update on tasks
+  for each row execute function task_routine_guard();
+
+-- The caller may edit the task (para-model e.3, e.4): P0002 not_found unless visible (not trashed,
+-- itself or by its folder chain or space, and a member), 42501 for a viewer, 55000 archived when it
+-- is archived (itself or under an archived folder). Security definer helpers' own check (they bypass
+-- RLS as the table owner).
+create function task_require_editable(p_task uuid) returns uuid
+language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid;
+  v_state text;
+begin
+  select space_id into v_space from tasks where id = p_task;
+  if v_space is null or not has_role(v_space, 'viewer') then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  v_state := item_state('task', p_task);
+  if v_state is null or v_state not in ('live', 'archived')
+     or not exists (select 1 from spaces s where s.id = v_space and s.deleted_at is null) then
+    raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if not has_role(v_space, 'editor') then
+    raise exception 'only an editor or owner can complete a task' using errcode = '42501';
+  end if;
+  if v_state = 'archived' then
+    raise exception 'archived objects are read only' using errcode = '55000', constraint = 'archived';
+  end if;
+  return v_space;
+end $$;
+
+-- Complete a routine (para-model e.3, TK-10): the API locks the task (for no key update), checks
+-- baseVersion and computes the next due date in TypeScript (@organizer/rules) from the locked row,
+-- then calls this in the same transaction. Re-checks access (task_require_editable) and the version
+-- (22023 base_version_ahead / base_version_stale), and that the task is a routine (22023
+-- not_a_routine). Not ended: due_date = p_next_due (null: "No date", it stays a routine), status todo,
+-- completed_at null, repeat_count + 1. Ended (p_ended: UNTIL passed or COUNT reached): status done,
+-- completed_at now(), repeat_rule null, repeat_count + 1, due_date kept. Either way one task revision
+-- and one task_completions row (next_due_date null when ended) with the state before (for undo) and
+-- the version written. Returns the completion id.
+create function complete_task(p_task uuid, p_base_version int, p_next_due date, p_ended boolean)
+returns uuid
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid := task_require_editable(p_task);
+  v_task tasks;
+  v_version int;
+  v_id uuid;
+begin
+  select * into v_task from tasks where id = p_task for no key update;
+  if p_base_version > v_task.version then
+    raise exception 'baseVersion is ahead' using errcode = '22023', constraint = 'base_version_ahead';
+  end if;
+  if p_base_version < v_task.version then
+    raise exception 'changed since baseVersion' using errcode = '22023', constraint = 'base_version_stale';
+  end if;
+  if v_task.repeat_rule is null then
+    raise exception 'not a repeating task' using errcode = '22023', constraint = 'not_a_routine';
+  end if;
+  perform set_config('app.completing', 'on', true);
+  if coalesce(p_ended, false) then
+    update tasks set status = 'done', completed_at = now(), repeat_rule = null,
+                     repeat_count = repeat_count + 1
+     where id = p_task returning version into v_version;
+  else
+    update tasks set due_date = p_next_due, status = 'todo', completed_at = null,
+                     repeat_count = repeat_count + 1
+     where id = p_task returning version into v_version;
+  end if;
+  perform set_config('app.completing', '', true);
+  insert into task_completions (space_id, task_id, completed_by, due_date, next_due_date,
+                                before_state, task_version)
+  values (v_space, p_task, app_user_id(), v_task.due_date,
+          case when coalesce(p_ended, false) then null else p_next_due end,
+          jsonb_build_object('status', v_task.status, 'due_date', v_task.due_date,
+                             'completed_at', v_task.completed_at, 'repeat_rule', v_task.repeat_rule,
+                             'repeat_start', v_task.repeat_start, 'repeat_count', v_task.repeat_count),
+          v_version)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+-- Undo a completion (para-model e.4, TK-10 c6): only the latest completion of the task and only while
+-- the task version is still the one it produced (and p_base_version is that version): else 22023
+-- base_version_stale (API 409 conflict; base_version_ahead 422 for a baseVersion above the current
+-- one). Access as complete_task. Restores before_state as a NEW task version (history is not
+-- rewritten) and deletes the completion row. An unknown completion (or one of another task): P0002
+-- not_found. Returns the new task version.
+create function undo_task_completion(p_task uuid, p_completion uuid, p_base_version int) returns int
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid := task_require_editable(p_task);
+  v_task tasks;
+  v_c task_completions;
+  v_b jsonb;
+  v_version int;
+begin
+  select * into v_task from tasks where id = p_task for no key update;
+  select * into v_c from task_completions where id = p_completion and task_id = p_task for update;
+  if v_c.id is null then
+    raise exception 'completion not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  if p_base_version > v_task.version then
+    raise exception 'baseVersion is ahead' using errcode = '22023', constraint = 'base_version_ahead';
+  end if;
+  if p_base_version < v_task.version or v_task.version <> v_c.task_version
+     or exists (select 1 from task_completions x
+                 where x.task_id = p_task and x.task_version > v_c.task_version) then
+    raise exception 'not the latest completion, or the task changed since' using errcode = '22023',
+      constraint = 'base_version_stale';
+  end if;
+  v_b := v_c.before_state;
+  perform set_config('app.completing', 'on', true);
+  update tasks set status = (v_b ->> 'status')::task_status,
+                   due_date = (v_b ->> 'due_date')::date,
+                   completed_at = (v_b ->> 'completed_at')::timestamptz,
+                   repeat_rule = v_b ->> 'repeat_rule',
+                   repeat_start = (v_b ->> 'repeat_start')::date,
+                   repeat_count = (v_b ->> 'repeat_count')::int
+   where id = p_task returning version into v_version;
+  perform set_config('app.completing', '', true);
+  delete from task_completions where id = p_completion;
+  return v_version;
+end $$;
+
 -- Live updates: one notification per changed row on channel organizer_changes.
 -- The API LISTENs and forwards it over Server-Sent Events; the client refetches.
 -- The payload carries no row data (NOTIFY payloads are limited to 8000 bytes), only exactly
@@ -1321,7 +1594,11 @@ $$;
 --              has_unversioned_changes: the text is co-edited, versioned through
 --              collab_create_checkpoint and restored through the co-editing server, ADR-018);
 --   tasks:     title, description, status, priority, assignee_id, due_date, completed_at, labels, home,
---              folder_id, position; the snapshot's assignee is restored if it is the current assignee
+--              folder_id, position, repeat_rule, repeat_start, repeat_mode (repeat_count is not
+--              written here: organizer_app has no grant on it; trigger t1_routine resets it to 0 when the
+--              rule or its start changes, else it keeps counting the logged completions, which a restore
+--              never touches; a snapshot that is done with a rule, over a task that is not done, is 422
+--              use_complete); the snapshot's assignee is restored if it is the current assignee
 --              or a current member of the space, else the assignee becomes null (a restore never fails
 --              on an assignee who left, D5);
 --   events:    title, description, start_at, end_at, all_day, timezone, location, recurrence,
@@ -1456,6 +1733,8 @@ begin
                                 or member_key_share(t.space_id, r.assignee_id)
                               then r.assignee_id end,
            due_date = r.due_date, completed_at = r.completed_at, labels = r.labels,
+           repeat_rule = r.repeat_rule, repeat_start = r.repeat_start,
+           repeat_mode = coalesce(r.repeat_mode, t.repeat_mode),
            home = case when v_gone then 'inbox' else r.home end,
            folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
@@ -1598,6 +1877,7 @@ begin
   -- a store is never a checkpoint nor a system move, whatever the session set
   perform set_config('app.checkpoint', '', true);
   perform set_config('app.system_move', '', true);
+  perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   if p_ydoc is null or p_content is null or jsonb_typeof(p_content) <> 'array' or p_plain_text is null then
     raise exception 'ydoc, a content array and plain_text are required' using errcode = '22023';
   end if;
@@ -1641,6 +1921,7 @@ declare
   v_contributors uuid[];
 begin
   perform set_config('app.system_move', '', true);
+  perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   select * into v_doc from documents where id = p_doc and deleted_at is null for update;
   if v_doc.id is null then
     raise exception 'document not found' using errcode = 'P0002';
@@ -1973,6 +2254,7 @@ begin
       end loop;
     end loop;
     perform set_config('app.system_move', '', true);
+    perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
     v_ids := v_folders;
     foreach v_table in array array['events', 'tasks', 'documents'] loop
       execute format('with d as (delete from %I where folder_id = any ($1) returning id) select array_agg(id) from d',
@@ -2019,6 +2301,7 @@ declare
   n int;
 begin
   perform set_config('app.system_move', '', true);
+  perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   if p_type is null or p_type = 'space' then
     raise exception 'delete_forever: % is not a content type', p_type using errcode = '22023';
   end if;
@@ -2051,6 +2334,7 @@ declare
   n int;
 begin
   perform set_config('app.system_move', '', true);
+  perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   perform trash_require_owner(p_space);
   for v_r in
     select 'project'::entity_type as t, x.id from projects x where x.space_id = p_space and x.deleted_at is not null
@@ -2093,6 +2377,7 @@ declare
   v_space spaces;
 begin
   perform set_config('app.system_move', '', true);
+  perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   if p_space is null or not has_role(p_space, 'viewer') then
     raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
   end if;
@@ -2132,6 +2417,7 @@ declare
   n int;
 begin
   perform set_config('app.system_move', '', true);
+  perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   foreach v_table in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
     for v_r in execute format('select id from %I where deleted_at < $1 %s order by id', v_table,
                               case when v_table = 'spaces' then 'and not is_personal' else '' end)
@@ -2489,6 +2775,7 @@ alter table item_links    enable row level security;
 alter table revisions     enable row level security;
 alter table link_log      enable row level security;
 alter table space_former_members enable row level security;
+alter table task_completions enable row level security;
 
 -- users: yourself and people you share a space with. The sub lookup and the first-sign-in insert run as organizer_auth.
 create policy users_select on users for select to organizer_app
@@ -2556,6 +2843,11 @@ end $$;
 create policy revisions_select on revisions for select to organizer_app
   using (has_role(space_id, 'viewer'));
 
+-- task_completions: members (viewers too) can read; only complete_task and undo_task_completion
+-- (security definer) write it
+create policy task_completions_select on task_completions for select to organizer_app
+  using (has_role(space_id, 'viewer'));
+
 -- link_log: members can read; only the trigger t9_log (security definer) writes it
 create policy link_log_select on link_log for select to organizer_app
   using (has_role(space_id, 'viewer'));
@@ -2584,7 +2876,7 @@ grant insert (id, space_id, parent_id, title, position) on folders to organizer_
 grant insert (id, space_id, home, folder_id, title, labels, position, is_pinned)
   on documents to organizer_app;
 grant insert (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
-              due_date, completed_at, labels, position)
+              due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode)
   on tasks to organizer_app;
 grant insert (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
               location, recurrence, reminders, attendee_ids, labels, position)
@@ -2605,9 +2897,10 @@ grant update (id, space_id, parent_id, title, position, version, created_at, upd
 grant update (id, space_id, home, folder_id, title, labels, position, is_pinned,
               version, created_at, updated_at, deleted_at, archived_at)
   on documents to organizer_app;
+-- repeat_count: never (complete_task, undo_task_completion and trigger t1_routine write it).
 grant update (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
-              due_date, completed_at, labels, position, version, created_at, updated_at, deleted_at,
-              archived_at)
+              due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode,
+              version, created_at, updated_at, deleted_at, archived_at)
   on tasks to organizer_app;
 grant update (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
               location, recurrence, reminders, attendee_ids, labels, position, version, created_at,
@@ -2624,6 +2917,8 @@ grant update (position) on item_links to organizer_app;
 grant select, insert, update, delete on space_members, space_invites to organizer_app;
 grant select on revisions to organizer_app;
 grant select on link_log to organizer_app;
+-- task_completions: read only; written by complete_task and undo_task_completion (security definer)
+grant select on task_completions to organizer_app;
 grant select on space_former_members to organizer_app;
 
 -- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
@@ -2646,6 +2941,8 @@ grant execute on all functions in schema public to organizer_app, organizer_auth
 revoke execute on function delete_forever(entity_type, uuid), empty_trash(uuid),
   delete_space_forever(uuid, text), trash_require_owner(uuid) from organizer_auth;
 revoke execute on function member_key_share(uuid, uuid) from organizer_auth;
+revoke execute on function complete_task(uuid, int, date, boolean),
+  undo_task_completion(uuid, uuid, int), task_require_editable(uuid) from organizer_auth;
 revoke execute on function trash_remove_entry(entity_type, uuid), document_archive_time(timestamptz, uuid)
   from organizer_app, organizer_auth;
 revoke execute on function purge_trash(interval), collab_resolve_user(text), collab_check_access(uuid, uuid),

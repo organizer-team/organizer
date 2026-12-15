@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-15 · PARA step 7: routines
+
+Not committed yet.
+
+**Changes**
+
+- New package `@organizer/rules` (para-model e.1, f.1, f.5; ADR-022, ADR-023): the date-only RRULE subset (FREQ daily|weekly|monthly|yearly, INTERVAL 1–999, BYDAY, BYMONTHDAY, Nth weekday, UNTIL date or COUNT 1–1000), `parseRule`, `nextAfter`, `firstOnOrAfter`, `nextFromCompletion`, end of rule by UNTIL/COUNT; `rrule` and `luxon` pinned exactly (also in `apps/api` dependencies). The start is fast-forwarded by whole INTERVAL periods, so the cost does not depend on its age (equivalence with a naive walk tested on 480 cases). The dependency-free grammar (`@organizer/rules/grammar`) is what `@organizer/shared` imports. Step 8 reuses the package.
+- Database (`db/schema.sql`): tasks get `repeat_rule` (CHECK `is_valid_rrule`), `repeat_start`, `repeat_mode` (`by_schedule | from_completion | ask`), `repeat_count`, CHECK `routine_needs_start`; `organizer_app` may write the first three only; `t1_routine` resets `repeat_count` when the rule or start changes and refuses `status = done` on a routine (23514 `use_complete` → 422). `task_completions` (RLS select for members, no client writes; cascade on delete forever, empty trash, purge; `completed_by` set null on account deletion). Security definer `complete_task(task, base_version, next_due, ended)` and `undo_task_completion` (task locked, version re-checked, `before_state` restored as a new version, latest completion only); the bypass marker `app.completing` is honoured only for the table owner and cleared at entry of every other security definer function that writes tasks. Revisions, `changed_fields_since`, `restore_revision` (rule fields and `due_date`, not `repeat_count`, never completions) follow.
+- API: `POST /api/tasks/:id/complete { baseVersion, completedOn, nextDueDate? }` → `{ task, completion | null }`; `GET /api/tasks/:id/completions` (cursor, newest first); `POST /api/tasks/:id/completions/:cid/undo { baseVersion }` → Task (`apps/api/src/routes/routines.ts`, `content/routines.ts`). Task create/PATCH take `repeatRule`, `repeatStart`, `repeatMode` and optional `today` (TK-09 c3: no due date → the first date by the rule from `today`; `repeatStart` absent → the due date; ≥ today − 10 years). Tasks list: `repeating=true|false`, entries carry `repeatRule`, `repeatMode`. Error `use_complete`; `not_a_routine` mapped.
+- `@organizer/shared`: rule fields on Task, `CompleteTaskBody`/`Result`, completion entries and list, undo body.
+- Leftovers: flaky `stream.db.test.ts` "d" fixed (cause: the joiner's personal-space `member.created` arrived first and was taken for the shared space's; the test now waits for the shared space's messages, no timeout changed). The `subfolders` CTE of `tasks-list.ts` stops at trashed and archived folders (results unchanged, tested).
+- Docs: `CLAUDE.md`, `docs/database/README.md`, `db/README.md`, dated implementation notes in `docs/architecture/para-model.md` e.2/e.3.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, ALL TESTS PASSED, 744 checks (2 s).
+- `pnpm test`: exit 0 (29 s): rules 112/112, editor 6/6, shared 152/152, auth 10/10, api 263/263 (22 files), collab 32/32, 0 failed, 0 skipped.
+- `pnpm --filter @organizer/api test` 10 runs in a row: all exit 0, 263/263 each.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`: exit 0. `pnpm db:codegen`: exit 0, no drift.
+- Bundle: `apps/api/dist/server.js` 170 136 B (37 979 B gzip; rrule and luxon external); a client importing all of `@organizer/rules` pays 121 074 B minified (36 650 B gzip), the grammar alone 2 156 B (1 073 B gzip).
+- Strict review: round 1 rejected (an ancient `repeatStart` could block the event loop, plus 7 minors, all fixed), round 2 approved with 4 minors (below).
+
+**Open**
+
+- Restoring a "done with a rule" revision over a not-done task gives 422 `use_complete` (documented) but is not tested.
+- A rule with no occurrence at all (e.g. `FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=31` from April) is only found empty after rrule walks to year 9999 (bounded, once per request); add a search limit.
+- A PATCH changing only `repeatRule` rewrites `repeat_start` without counting it in the conflict check, so a concurrent `repeatStart` edit can be lost.
+- Completing a routine whose rule another editor removed since `baseVersion` becomes a plain done (`completion: null`) without a conflict.
+- Event `description` is still blocks (b.2 says plain text); step 8.
+
 ## 2026-12-14 · PARA step 6: tasks
 
 Not committed yet.

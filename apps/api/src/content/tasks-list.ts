@@ -34,6 +34,8 @@ interface ListRow {
   assignee_id: string | null;
   assignee_name: string | null;
   assignee_former: boolean;
+  repeat_rule: string | null;
+  repeat_mode: 'by_schedule' | 'from_completion' | 'ask';
   home_path: { id: string; title: string }[];
 }
 
@@ -145,6 +147,9 @@ export async function listTasks(
   if (q.dueAfter !== undefined) where.push(sql`t.due_date >= ${q.dueAfter}::date`);
   if (q.dueBefore !== undefined) where.push(sql`t.due_date <= ${q.dueBefore}::date`);
   if (q.noDue === true) where.push(sql`t.due_date is null`);
+  // Resources › Routines (e.1): repeating tasks only; false: only tasks that do not repeat
+  if (q.repeating === true) where.push(sql`t.repeat_rule is not null`);
+  if (q.repeating === false) where.push(sql`t.repeat_rule is null`);
   if (q.projectId !== undefined) {
     where.push(sql`exists (select 1 from item_links l
                             where l.task_id = t.id and l.project_id = ${q.projectId}::uuid)`);
@@ -163,13 +168,16 @@ export async function listTasks(
   }
   if (after !== undefined) where.push(after);
 
-  // `with recursive` (from liveFoldersCte) covers the recursive CTEs added here
+  // `with recursive` (from liveFoldersCte) covers the recursive CTEs added here. The walk stops at
+  // trashed and archived folders: nothing below them is active (`activeInList` drops those tasks
+  // anyway), so the result is the same with less work.
   const subtree =
     q.folderId !== undefined && q.subfolders === true
       ? sql`, subtree (id) as (
           select ${q.folderId}::uuid
           union all
           select f.id from folders f join subtree s on f.parent_id = s.id
+           where f.deleted_at is null and f.archived_at is null
         )`
       : sql``;
 
@@ -178,7 +186,8 @@ export async function listTasks(
     page as (
       select t.id, t.title, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
              t.updated_at, to_json(t.created_at) #>> '{}' as created_key, t.assignee_id,
-             u.display_name as assignee_name, ${formerExpr} as assignee_former
+             u.display_name as assignee_name, ${formerExpr} as assignee_former, t.repeat_rule,
+             t.repeat_mode
         from tasks t left join users u on u.id = t.assignee_id
        where ${and(where)}
        order by ${orderBy(q, 't')}
@@ -225,6 +234,8 @@ function toEntry(r: ListRow): TaskListEntry {
       r.assignee_id === null
         ? null
         : { id: r.assignee_id, name: assigneeName(r), former: r.assignee_former },
+    repeatRule: r.repeat_rule,
+    repeatMode: r.repeat_mode,
     version: r.version,
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
