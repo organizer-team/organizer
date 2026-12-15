@@ -5,13 +5,16 @@ import {
   firstOnOrAfter,
   instantToLocal,
   InvalidSeriesError,
+  isOccurrenceKey,
   isKnownZone,
   isValidDateRule,
   isValidRule,
   isValidTimedRule,
   localToInstant,
   nextAfter,
+  originalEnd,
   parseRule,
+  pruneExceptions,
   RangeTooLargeError,
   seriesBounds,
   type ExpandRange,
@@ -404,5 +407,103 @@ describe('limits: 1000 per series, 5000 per request', () => {
     expect(() => expandAll(six, r)).toThrow(RangeTooLargeError);
     const five = expandAll(six.slice(0, 5), r);
     expect(five.reduce((n, x) => n + x.occurrences.length, 0)).toBe(5 * 851);
+  });
+});
+
+describe('exceptions: cancelled and overridden occurrences (f.3, f.5 step 2)', () => {
+  const weekly = (exceptions: Series['exceptions']): Series => ({
+    ...timed('2027-03-01T09:00', '2027-03-01T10:00', 'UTC', 'FREQ=WEEKLY'),
+    exceptions,
+  });
+  const keys = (occ: ReturnType<typeof expandSeries>) =>
+    occ.map((o) => [o.key, iso(o.startsAt), iso(o.endsAt), o.modified ?? false, o.title ?? null]);
+
+  it('a cancelled key is dropped; a title override keeps the time and is modified', () => {
+    const s = weekly({
+      '2027-03-08T09:00': { cancelled: true },
+      '2027-03-15T09:00': { fields: { title: 'Special' } },
+    });
+    expect(keys(expandSeries(s, range('2027-03-01', '2027-03-22')))).toEqual([
+      ['2027-03-01T09:00', '2027-03-01T09:00:00.000Z', '2027-03-01T10:00:00.000Z', false, null],
+      ['2027-03-15T09:00', '2027-03-15T09:00:00.000Z', '2027-03-15T10:00:00.000Z', true, 'Special'],
+    ]);
+  });
+
+  it('a moved start keeps the duration; a moved end is used as given; order follows the moved start', () => {
+    const s = weekly({
+      '2027-03-01T09:00': { fields: { startLocal: '2027-03-09T08:00' } },
+      '2027-03-08T09:00': { fields: { endLocal: '2027-03-08T12:00' } },
+    });
+    expect(keys(expandSeries(s, range('2027-03-01', '2027-03-15')))).toEqual([
+      ['2027-03-08T09:00', '2027-03-08T09:00:00.000Z', '2027-03-08T12:00:00.000Z', true, null],
+      ['2027-03-01T09:00', '2027-03-09T08:00:00.000Z', '2027-03-09T09:00:00.000Z', true, null],
+    ]);
+  });
+
+  it('an occurrence moved into the range shows; one moved out of it is hidden', () => {
+    const s = weekly({
+      // original far outside the range, moved into it
+      '2027-06-07T09:00': {
+        fields: { startLocal: '2027-03-03T09:00', endLocal: '2027-03-03T09:30' },
+      },
+      // original inside the range, moved out of it
+      '2027-03-08T09:00': { fields: { startLocal: '2027-04-20T09:00' } },
+    });
+    expect(keys(expandSeries(s, range('2027-03-01', '2027-03-15')))).toEqual([
+      ['2027-03-01T09:00', '2027-03-01T09:00:00.000Z', '2027-03-01T10:00:00.000Z', false, null],
+      ['2027-06-07T09:00', '2027-03-03T09:00:00.000Z', '2027-03-03T09:30:00.000Z', true, null],
+    ]);
+    expect(keys(expandSeries(s, range('2027-04-20', '2027-04-21')))).toEqual([
+      ['2027-03-08T09:00', '2027-04-20T09:00:00.000Z', '2027-04-20T10:00:00.000Z', true, null],
+    ]);
+  });
+
+  it('an override whose key is not an occurrence of the rule is ignored', () => {
+    const s = weekly({ '2027-03-02T09:00': { fields: { startLocal: '2027-03-03T09:00' } } });
+    expect(keys(expandSeries(s, range('2027-03-03', '2027-03-04')))).toEqual([]);
+  });
+
+  it('exceptions of a series without a rule are ignored', () => {
+    const s = { ...weekly({ '2027-03-01T09:00': { cancelled: true } }), rrule: null } as Series;
+    expect(expandSeries(s, range('2027-03-01', '2027-03-02'))).toHaveLength(1);
+  });
+
+  it('all-day: cancelled and moved dates, the span kept when only the start moves', () => {
+    const s: Series = {
+      ...allDay('2027-03-01', '2027-03-02', 'FREQ=WEEKLY'),
+      exceptions: {
+        '2027-03-08': { cancelled: true },
+        '2027-03-15': { fields: { startDate: '2027-03-17', title: 'Later' } },
+      },
+    };
+    const occ = expandSeries(s, range('2027-03-01', '2027-03-22'));
+    expect(occ.map((o) => [o.key, o.startDate, o.endDate, o.modified ?? false, o.title])).toEqual([
+      ['2027-03-01', '2027-03-01', '2027-03-02', false, undefined],
+      ['2027-03-15', '2027-03-17', '2027-03-18', true, 'Later'],
+    ]);
+  });
+
+  it('isOccurrenceKey, originalEnd and pruneExceptions', () => {
+    const s = weekly({});
+    expect(isOccurrenceKey(s, '2027-03-08T09:00')).toBe(true);
+    expect(isOccurrenceKey(s, '2027-03-08T10:00')).toBe(false);
+    expect(isOccurrenceKey(s, '2027-03-09T09:00')).toBe(false);
+    expect(isOccurrenceKey(s, '2027-02-22T09:00')).toBe(false);
+    expect(isOccurrenceKey(s, '2027-03-08')).toBe(false);
+    expect(isOccurrenceKey({ ...s, rrule: null }, '2027-03-01T09:00')).toBe(false);
+    expect(isOccurrenceKey(allDay('2027-03-01', '2027-03-01', 'FREQ=DAILY'), '2027-03-05')).toBe(
+      true,
+    );
+    expect(originalEnd(s, '2027-03-08T09:00')).toBe('2027-03-08T10:00');
+    expect(originalEnd(allDay('2027-03-01', '2027-03-03', 'FREQ=WEEKLY'), '2027-03-08')).toBe(
+      '2027-03-10',
+    );
+    const ex = {
+      '2027-03-08T09:00': { cancelled: true as const },
+      '2027-03-09T09:00': { cancelled: true as const },
+    };
+    expect(pruneExceptions(s, ex)).toEqual({ '2027-03-08T09:00': { cancelled: true } });
+    expect(pruneExceptions({ ...s, rrule: 'FREQ=DAILY' }, ex)).toEqual(ex);
+    expect(pruneExceptions({ ...s, rrule: null }, ex)).toEqual({});
   });
 });

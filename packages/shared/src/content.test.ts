@@ -5,6 +5,11 @@ import {
   CreateTaskBody,
   DocumentMeta,
   EventsQuery,
+  Exceptions,
+  OccurrenceDeleteQuery,
+  OccurrenceKey,
+  OccurrenceParams,
+  OccurrencePatchBody,
   ListQuery,
   TaskListEntry,
   TasksListQuery,
@@ -248,5 +253,69 @@ describe('content request schemas', () => {
       UpdateEventBody.safeParse({ baseVersion: 1, startsAt: '2027-01-01T10:00:00Z' }).success,
     ).toBe(false);
     expect(UpdateEventBody.safeParse({ baseVersion: 1, rrule: null }).success).toBe(true);
+  });
+});
+
+describe('occurrence exceptions (f.3)', () => {
+  it('OccurrenceKey: a local start or a date', () => {
+    for (const k of ['2027-03-02T09:00', '2027-03-02']) {
+      expect(OccurrenceKey.safeParse(k).success).toBe(true);
+    }
+    for (const k of ['2027-03-02T09:00:00', '2027-02-30', '2027-03-02T24:00', 'x']) {
+      expect(OccurrenceKey.safeParse(k).success).toBe(false);
+    }
+  });
+
+  it('Exceptions: cancelled or fields only, at most 500 keys, valid keys', () => {
+    const ok = {
+      '2027-03-02T09:00': { cancelled: true },
+      '2027-03-09T09:00': { fields: { startLocal: '2027-03-09T10:00', title: 'Moved' } },
+    };
+    expect(Exceptions.parse(ok)).toEqual(ok);
+    for (const bad of [
+      { '2027-03-02T09:00': { cancelled: false } },
+      { '2027-03-02T09:00': { cancelled: true, fields: { title: 'x' } } },
+      { '2027-03-02T09:00': { fields: {} } },
+      { '2027-03-02T09:00': { fields: { location: 'x' } } },
+      { '2027-03-02T09:00': { fields: { title: '' } } },
+      { k: { cancelled: true } },
+    ]) {
+      expect(Exceptions.safeParse(bad).success).toBe(false);
+    }
+    const many = (n: number) =>
+      Object.fromEntries(
+        Array.from({ length: n }, (_, i) => [
+          new Date(Date.UTC(2027, 0, 1) + i * 86_400_000).toISOString().slice(0, 10),
+          { cancelled: true },
+        ]),
+      );
+    expect(Exceptions.safeParse(many(500)).success).toBe(true);
+    expect(Exceptions.safeParse(many(501)).success).toBe(false);
+  });
+
+  it('OccurrencePatchBody, OccurrenceDeleteQuery, OccurrenceParams', () => {
+    expect(OccurrencePatchBody.parse({ baseVersion: 2, scope: 'this', title: ' Moved ' })).toEqual({
+      baseVersion: 2,
+      scope: 'this',
+      title: 'Moved',
+    });
+    expect(OccurrencePatchBody.safeParse({ baseVersion: 2, title: 'x' }).success).toBe(false);
+    expect(OccurrencePatchBody.safeParse({ baseVersion: 2, scope: 'some' }).success).toBe(false);
+    expect(
+      OccurrencePatchBody.safeParse({ baseVersion: 2, scope: 'this', location: 'x' }).success,
+    ).toBe(false);
+    expect(OccurrenceDeleteQuery.parse({ scope: 'this', baseVersion: '3' })).toEqual({
+      scope: 'this',
+      baseVersion: 3,
+    });
+    for (const q of [
+      { scope: 'this' },
+      { scope: 'this', baseVersion: '0' },
+      { baseVersion: '1' },
+    ]) {
+      expect(OccurrenceDeleteQuery.safeParse(q).success).toBe(false);
+    }
+    expect(OccurrenceParams.safeParse({ id: space, key: '2027-03-02T09:00' }).success).toBe(true);
+    expect(OccurrenceParams.safeParse({ id: space, key: 'x' }).success).toBe(false);
   });
 });

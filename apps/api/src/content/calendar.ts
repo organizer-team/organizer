@@ -18,6 +18,7 @@ import {
 import { sql, type Transaction } from 'kysely';
 import { rangeTooLarge } from '../errors.js';
 import { seriesOf } from './events.js';
+import { exceptionsOrEmpty } from './occurrences.js';
 import { activeInList, liveFoldersCte, requireLiveSpace, type RowOf } from './store.js';
 
 /**
@@ -29,6 +30,10 @@ import { activeInList, liveFoldersCte, requireLiveSpace, type RowOf } from './st
  */
 
 const DAY_MS = 86_400_000;
+
+/** `YYYY-MM-DD` plus `n` days. */
+const addDays = (d: string, n: number): string =>
+  new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 const ALL: readonly CalendarType[] = ['events', 'tasks', 'projects'];
 
 /** 422 range_too_large unless `to - from` is at most 366 days (the query schema has `to > from`). */
@@ -55,7 +60,9 @@ export function expandRows(
   for (const row of rows) {
     let occurrences: Expanded[];
     try {
-      occurrences = expandSeries(seriesOf(row), range);
+      const { ex, ok } = exceptionsOrEmpty(row);
+      if (!ok) warn({ eventId: row.id }, 'calendar: stored exceptions are invalid, ignored');
+      occurrences = expandSeries({ ...seriesOf(row), exceptions: ex }, range);
     } catch (err) {
       if (!(err instanceof InvalidSeriesError)) throw err;
       warn({ eventId: row.id, err: err.message }, 'calendar: event skipped, cannot be expanded');
@@ -88,27 +95,54 @@ export async function loadCalendar(
   if (types.has('events')) {
     // Candidate series (f.5): the first occurrence starts before `to` and the last ends after `from`
     // (or never ends); widened by one day for all-day events, whose instants are their dates at
-    // 00:00 UTC. The expansion keeps only what overlaps.
-    const { rows } = await sql<RowOf['event']>`
+    // 00:00 UTC (`events_range_idx`). The expansion keeps only what overlaps.
+    const { rows: ranged } = await sql<RowOf['event']>`
       ${liveFoldersCte(spaceId)}
       select t.* from events t
        where t.space_id = ${spaceId} and ${activeInList('event')}
          and t.start_at < ${range.to}::timestamptz + interval '1 day'
          and (t.recurrence_end_at is null
               or t.recurrence_end_at > ${range.from}::timestamptz - interval '1 day')`.execute(trx);
+    // f.3: the derived instants do not cover moved occurrences, so a second query (only series with
+    // exceptions, `events_exceptions_idx`) finds those with an override that moves an occurrence near
+    // the range: its local start and end (floating; end = the override's, else start + the series'
+    // duration) against the range's dates widened by two days (zone offsets are within a day).
+    // Merged by id with the first.
+    const fromLocal = `${addDays(q.from, -2)}T00:00`;
+    const toLocal = `${addDays(q.to, 2)}T00:00`;
+    const { rows: moved } = await sql<RowOf['event']>`
+      ${liveFoldersCte(spaceId)}
+      select t.* from events t
+       where t.space_id = ${spaceId} and ${activeInList('event')}
+         and t.rrule is not null and t.exceptions <> '{}'::jsonb
+         and exists (
+           select 1 from jsonb_each(t.exceptions) x,
+                lateral (select x.value -> 'fields' as f) o,
+                lateral (select case when t.all_day
+                           then coalesce(o.f ->> 'startDate', x.key)::timestamp
+                           else coalesce(o.f ->> 'startLocal', x.key)::timestamp end as s) st,
+                lateral (select case when t.all_day
+                           then coalesce((o.f ->> 'endDate')::timestamp,
+                                         st.s + (t.end_date - t.start_date) * interval '1 day')
+                           else coalesce((o.f ->> 'endLocal')::timestamp,
+                                         st.s + (t.end_local - t.start_local)) end as e) en
+            where o.f ?| array['startLocal', 'endLocal', 'startDate', 'endDate']
+              and st.s < ${toLocal}::timestamp and en.e >= ${fromLocal}::timestamp)`.execute(trx);
+    const seen = new Set(ranged.map((r) => r.id));
+    const rows = [...ranged, ...moved.filter((r) => !seen.has(r.id))];
     try {
       events = expandRows(rows, range, warn).flatMap(({ row, occurrences }) =>
         occurrences.map((o) => ({
           eventId: row.id,
           key: o.key,
-          title: row.title,
+          title: o.title ?? row.title,
           startsAt: o.startsAt.toISOString(),
           endsAt: o.endsAt.toISOString(),
           allDay: row.all_day,
           ...(o.startDate === undefined ? {} : { startDate: o.startDate, endDate: o.endDate }),
           timezone: row.timezone,
           recurring: row.rrule !== null,
-          modified: false,
+          modified: o.modified === true,
         })),
       );
     } catch (err) {

@@ -234,7 +234,7 @@ begin
   -- the checkpoint marker cannot be forged by organizer_app
   perform set_config('app.checkpoint', 'on', false);
   perform set_config('app.author_ids', test.id('b')::text, false);
-  update documents set updated_at = updated_at where id = d;
+  update documents set title = title where id = d;
   perform test.check((select version from documents where id = d) = 1
                      and (select has_unversioned_changes from documents where id = d),
                      'organizer_app with app.checkpoint = on: an update creates no version and keeps the flag');
@@ -3341,6 +3341,8 @@ do $$
 declare
   sp uuid := test.id('space_ev');
   e uuid;
+  e2 uuid;
+  bad text;
   v int;
   ins constant text := 'insert into events (space_id, title, timezone, all_day, start_local, end_local, start_date, end_date, start_at, end_at) values (%L, ''x'', %L, %s, %L, %L, %L, %L, now(), now())';
 begin
@@ -3381,14 +3383,67 @@ begin
   update events set description = repeat('é', 10000) where id = e;
   perform test.check((select char_length(description) = 10000 from events where id = e),
                      'an event description of 10000 characters is accepted');
-  update events set exceptions = (select jsonb_object_agg('k' || i, jsonb_build_object('cancelled', true))
+  update events set exceptions = (select jsonb_object_agg(to_char(date '2027-01-01' + i, 'YYYY-MM-DD'),
+                                                          jsonb_build_object('cancelled', true))
                                     from generate_series(1, 500) i) where id = e;
   perform test.check((select jsonb_key_count(exceptions) = 500 from events where id = e),
                      'an event may have 500 exceptions');
-  perform test.fails_c(format('update events set exceptions = exceptions || ''{"k501": {"cancelled": true}}'' where id = %L', e),
+  perform test.fails_c(format('update events set exceptions = exceptions || ''{"2029-01-01": {"cancelled": true}}'' where id = %L', e),
                        'an event may not have 501 exceptions', '23514', 'events_exceptions_check');
   perform test.fails_c(format('update events set exceptions = ''[]'' where id = %L', e),
                        'exceptions is a JSON object', '23514', 'events_exceptions_check');
+  -- f.3: keys per all_day, value shape (e is all-day here)
+  update events set exceptions = '{"2027-07-08": {"cancelled": true},
+                                   "2027-07-15": {"fields": {"title": "Moved", "description": "d",
+                                                             "startDate": "2027-07-16", "endDate": "2027-07-17"}}}'
+   where id = e;
+  perform test.check((select jsonb_key_count(exceptions) = 2 from events where id = e),
+                     'an all-day event accepts date keys, cancelled and date overrides');
+  foreach bad in array array[
+    '{"2027-07-08T09:00": {"cancelled": true}}',              -- timed key on an all-day event
+    '{"2027-02-30": {"cancelled": true}}',                    -- not a real date
+    '{"2027-07-08": {"cancelled": false}}',
+    '{"2027-07-08": {"cancelled": true, "fields": {"title": "x"}}}',
+    '{"2027-07-08": {"fields": {}}}',
+    '{"2027-07-08": {"fields": {"location": "x"}}}',
+    '{"2027-07-08": {"fields": {"startLocal": "2027-07-08T10:00"}}}',  -- timed field, all-day event
+    '{"2027-07-08": {"fields": {"startDate": "2027-07-08T10:00"}}}',
+    '{"2027-07-08": {"fields": {"title": " x"}}}',
+    '{"2027-07-08": {"fields": {"title": ""}}}',
+    '{"2027-07-08": {"fields": {"title": 1}}}',
+    '{"2027-07-08": "cancelled"}'] loop
+    perform test.fails_c(format('update events set exceptions = %L::jsonb where id = %L', bad, e),
+                         'an invalid all-day exception is rejected: ' || bad, '23514', 'events_exceptions_check');
+  end loop;
+  perform test.fails_c(format('update events set exceptions = jsonb_build_object(''2027-07-08'', jsonb_build_object(''fields'', jsonb_build_object(''description'', repeat(''x'', 10001)))) where id = %L', e),
+                       'an override description of 10001 characters is rejected', '23514', 'events_exceptions_check');
+  insert into events (space_id, title, timezone, start_local, end_local, start_at, end_at, rrule)
+    values (sp, 'Weekly', 'UTC', '2027-07-05 09:00', '2027-07-05 10:00', '2027-07-05 09:00Z',
+            '2027-07-05 10:00Z', 'FREQ=WEEKLY')
+    returning id into e2;
+  perform test.check(is_valid_exception_time('2028-02-29', true) and is_valid_exception_time('2027-12-31T23:59', false)
+                     and not is_valid_exception_time('2027-04-31', true),
+                     'is_valid_exception_time: leap day and month ends');
+  update events set exceptions = '{"2027-07-12T09:00": {"cancelled": true},
+     "2027-07-19T09:00": {"fields": {"startLocal": "2027-07-20T09:00", "endLocal": "2027-07-20T11:00"}}}'
+   where id = e2;
+  perform test.check((select jsonb_key_count(exceptions) = 2 from events where id = e2),
+                     'a timed event accepts local keys and local overrides');
+  foreach bad in array array[
+    '{"2027-07-12": {"cancelled": true}}',                    -- date key on a timed event
+    '{"2027-07-12T09:00:00": {"cancelled": true}}',
+    '{"2027-07-12T24:00": {"cancelled": true}}',
+    '{"2027-07-12T25:00": {"cancelled": true}}',
+    '{"2027-02-29T09:00": {"cancelled": true}}',              -- not a leap year
+    '{"0000-07-12T09:00": {"cancelled": true}}',
+    '{"2027-13-12T09:00": {"cancelled": true}}',
+    '{"2027-07-12T09:00": {"fields": {"startDate": "2027-07-12"}}}',
+    '{"2027-07-12T09:00": {"fields": {"endLocal": "2027-07-12"}}}'] loop
+    perform test.fails_c(format('update events set exceptions = %L::jsonb where id = %L', bad, e2),
+                         'an invalid timed exception is rejected: ' || bad, '23514', 'events_exceptions_check');
+  end loop;
+  perform test.fails_c(format('update events set all_day = true, start_local = null, end_local = null, start_date = ''2027-07-05'', end_date = ''2027-07-05'' where id = %L', e2),
+                       'switching to all-day with timed exception keys is rejected', '23514', 'events_exceptions_check');
 
   -- derived instants: no version of their own, never in changed_fields
   select version into v from events where id = e;
@@ -3407,6 +3462,31 @@ begin
                      'restore_revision restores the local fields and leaves the derived instants to the API');
 end $$;
 select test.as_admin();
+
+-- UPDATE grants: version, created_at and updated_at are trigger-owned (bump_version); an UPDATE as
+-- organizer_app naming them is 42501 on all seven entity tables (and *_by, home_changed_at too).
+select test.as_user('a');
+do $$
+declare tbl text; c text;
+begin
+  foreach tbl in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    foreach c in array array['version', 'created_at', 'updated_at', 'created_by', 'updated_by', 'deleted_by'] loop
+      perform test.fails(format('update %I set %I = %I where false', tbl, c, c),
+                         format('organizer_app cannot update %s.%s', tbl, c), '42501', 'permission denied');
+    end loop;
+  end loop;
+  foreach tbl in array array['documents', 'tasks', 'events'] loop
+    perform test.fails(format('update %I set home_changed_at = now() where false', tbl),
+                       format('organizer_app cannot update %s.home_changed_at', tbl), '42501', 'permission denied');
+  end loop;
+  perform test.fails('update tasks set repeat_count = 0 where false',
+                     'organizer_app cannot update tasks.repeat_count', '42501', 'permission denied');
+end $$;
+select test.as_admin();
+select test.check(not has_column_privilege('organizer_app', 'public.events', 'version', 'update')
+                  and has_column_privilege('organizer_app', 'public.events', 'start_at', 'update')
+                  and has_column_privilege('organizer_app', 'public.events', 'exceptions', 'update'),
+                  'organizer_app updates the derived instants and exceptions, not version');
 
 -- account deletion by organizer_auth (the API's user-resolution role) runs delete_user_spaces as definer
 grant usage on schema test to organizer_auth;
