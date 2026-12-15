@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-15 · PARA step 8c: "This and following" and "All events"
+
+Not committed yet.
+
+**Changes**
+
+- API (`content/series.ts` new, `content/occurrences.ts`, `content/events.ts`, `routes/content.ts`): occurrence routes take `scope=all` and `scope=following`, and their 501s are gone (`not_implemented` removed from `errors.ts`).
+  - `all`: PATCH edits the series like a series PATCH and returns `{ event }`. DELETE trashes the series (an archived one too, ADR-021) and returns `{ event: null }`.
+  - `following` (f.4), one transaction with the row locked and `baseVersion` checked:
+    - The old series ends at the occurrence's original start minus 1 s (all-day: the day before). COUNT becomes the equivalent UNTIL. Overrides from the cut onward leave it.
+    - The new series has the changed fields, the remaining COUNT, the same home and folder, and the moved, re-keyed overrides. Project, area and folder `item_links` are copied through `addLink`, so `link_log` records each copy.
+    - PATCH returns `{ event, newSeries }`. DELETE is the cut only and returns `{ event }`. On the first occurrence, `following` is `all`.
+- `@organizer/rules` (`events.ts`; tests in `series-edit.test.ts`): `sameRulePattern`, `rekeyShift`, `shiftExceptions`, `editExceptions`, `splitSeries`, `partitionExceptions` and related helpers.
+  - When the series start moves and the rule pattern is unchanged, exception keys and override times shift with it.
+  - Rules with BYDAY, an Nth weekday or BYMONTHDAY shift only the time of day; their keys keep their dates (all-day: no shift).
+  - A pattern change drops keys that are no longer occurrences. A zone change keeps keys.
+  - Values equal to the series are dropped after every series edit.
+- Conflicts: the 8b per-key merge applies to both scopes. Re-keyed keys and keys removed by a cut count as changed.
+- Database (`db/schema.sql`, edited in place before production data): `organizer_app` may INSERT `events.exceptions`, so a new series is created in one version. `db/tests.sql` checks the grant.
+- `@organizer/shared`:
+  - `OccurrencePatchBody` is a union of `OccurrenceThisBody` and `OccurrenceSeriesBody`; the series body is `UpdateEventBody.extend({ scope })`.
+  - `OccurrenceResult` is `{ event, newSeries? }`; new `OccurrenceDeleteResult` is `{ event | null }`.
+- Docs: `CLAUDE.md` (Events, event PATCH, Occurrences, Errors), `docs/architecture/para-model.md` (f.3 re-keying note and f.4 implementation note, dated 2026-12-15), `docs/database/README.md` (grant).
+
+**Verified**
+
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (3 s).
+- `pnpm test`: exit 0 (30 s): editor 6/6, auth 10/10, rules 200/200, shared 158/158, api 318/318 (24 files), collab 32/32; 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`: exit 0. `pnpm db:codegen`: exit 0, no drift.
+- Strict review, round 1 rejected:
+  - Blocker, fixed: re-keying moved keys by the full date shift on BYDAY and BYMONTHDAY rules.
+  - Major, fixed: link copies swallowed retryable conflicts.
+  - 5 minors, fixed: two-version series creation, archived delete with `all`, duplicated body schema, test gaps, an f.4 note.
+- Strict review, round 2 approved, with 2 cosmetic minors left open (below).
+
+**Open**
+
+- Choice for Sergey to confirm: on a re-key, override time fields shift with the series instead of being stripped (EV-06 c4 still strips changed title and description).
+- A link copy skipped because its project or area is in the trash is not recreated when that project or area is restored.
+- Review minors: `rekeyShift` parses the rule twice; `void scope` lint workaround in `series.ts`.
+- The first `pnpm test` on a fresh database server can fail with a role-creation race between parallel test files (`pg_authid_rolname_index`); a rerun passes. The cause is test setup, not this change.
+
 ## 2026-12-15 · PARA step 8b: event exceptions ("Only this event")
 
 Not committed yet.

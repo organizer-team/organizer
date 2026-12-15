@@ -470,7 +470,7 @@ export const UpdateEventBody = z.strictObject({
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
 
-/** Which occurrences an occurrence edit applies to (EV-06); only `this` until step 8c (501). */
+/** Which occurrences an occurrence edit applies to (EV-06): only this, this and following, all. */
 export const OccurrenceScope = z.enum(['this', 'following', 'all']);
 export type OccurrenceScope = z.infer<typeof OccurrenceScope>;
 
@@ -479,12 +479,12 @@ export const OccurrenceParams = z.object({ id: z.uuid(), key: OccurrenceKey });
 export type OccurrenceParams = z.infer<typeof OccurrenceParams>;
 
 /**
- * `PATCH /api/events/:id/occurrences/:key` (f.3, EV-06 c2): with `scope: "this"` the fields are merged
+ * `PATCH /api/events/:id/occurrences/:key` with `scope: "this"` (f.3, EV-06 c2): the fields are merged
  * into that occurrence's override (time fields of the event's kind only; the end not before the start).
  */
-export const OccurrencePatchBody = z.strictObject({
+export const OccurrenceThisBody = z.strictObject({
   baseVersion: BaseVersion,
-  scope: OccurrenceScope,
+  scope: z.literal('this'),
   title: ItemTitle.optional(),
   description: PlainDescription.optional(),
   startLocal: LocalDateTime.optional(),
@@ -492,6 +492,24 @@ export const OccurrencePatchBody = z.strictObject({
   startDate: DateOnly.optional(),
   endDate: DateOnly.optional(),
 });
+export type OccurrenceThisBody = z.infer<typeof OccurrenceThisBody>;
+
+/**
+ * `scope: "all"` (the series fields, exactly like `PATCH /api/events/:id`) or `scope: "following"`
+ * (f.4, EV-06 c3: the series ends before the occurrence and a new series starts from it with these
+ * fields; the time fields are the new series' first occurrence, absent: the occurrence's original
+ * times). The same fields as `UpdateEventBody`.
+ */
+export const OccurrenceSeriesBody = UpdateEventBody.extend({
+  scope: z.enum(['following', 'all']),
+});
+export type OccurrenceSeriesBody = z.infer<typeof OccurrenceSeriesBody>;
+
+/** The body of `PATCH /api/events/:id/occurrences/:key`, by `scope`. */
+export const OccurrencePatchBody = z.discriminatedUnion('scope', [
+  OccurrenceThisBody,
+  OccurrenceSeriesBody,
+]);
 export type OccurrencePatchBody = z.infer<typeof OccurrencePatchBody>;
 
 /** `DELETE /api/events/:id/occurrences/:key?scope=&baseVersion=` (EV-06 c6). */
@@ -505,9 +523,24 @@ export const OccurrenceDeleteQuery = z.object({
 });
 export type OccurrenceDeleteQuery = z.infer<typeof OccurrenceDeleteQuery>;
 
-/** The answer of the occurrence routes: the event with its new `exceptions`. */
-export const OccurrenceResult = z.object({ event: CalendarEvent });
+/**
+ * The answer of `PATCH …/occurrences/:key`: the event (scope `this`: its new `exceptions`; `all`: the
+ * edited series; `following`: the old series, ended before the occurrence) and, for a split, the new
+ * series (`newSeries`, absent when nothing was split: scope `this` or `all`, or the first occurrence).
+ */
+export const OccurrenceResult = z.object({
+  event: CalendarEvent,
+  newSeries: CalendarEvent.optional(),
+});
 export type OccurrenceResult = z.infer<typeof OccurrenceResult>;
+
+/**
+ * The answer of `DELETE …/occurrences/:key`: the event (scope `this`: cancelled key; `following`: the
+ * series ended before it), or null when the series went to the trash (`all`, or `following` on the
+ * first occurrence).
+ */
+export const OccurrenceDeleteResult = z.object({ event: CalendarEvent.nullable() });
+export type OccurrenceDeleteResult = z.infer<typeof OccurrenceDeleteResult>;
 
 /**
  * `POST /api/documents|tasks|events/:id/move` (b.5): `folderId` (a folder of Resources; `home` absent or

@@ -489,6 +489,52 @@ describe.skipIf(!adminUrl)('live updates over SSE (real database)', () => {
     sm.close();
   });
 
+  it('an event split ("this and following") sends event.updated, event.created and link.created', async () => {
+    const owner = await mint('sp-owner');
+    const member = await mint('sp-member');
+    const space = await newSpace(owner, 'Split');
+    await join(owner, space, member, 'sp-member');
+    let res = await call('POST', '/api/events', owner, {
+      spaceId: space,
+      title: 'Weekly',
+      timezone: 'UTC',
+      startLocal: '2027-03-01T09:00',
+      endLocal: '2027-03-01T10:00',
+      rrule: 'FREQ=WEEKLY',
+    });
+    const ev = res.json() as { id: string };
+    res = await call('POST', '/api/projects', owner, { spaceId: space, title: 'P' });
+    const project = res.json() as { id: string };
+    res = await call('POST', '/api/links', owner, {
+      from: { type: 'project', id: project.id },
+      to: { type: 'event', id: ev.id },
+    });
+    expect(res.statusCode).toBe(201);
+    const sm = await ready(member);
+    res = await call('PATCH', `/api/events/${ev.id}/occurrences/2027-03-15T09:00`, owner, {
+      baseVersion: 1,
+      scope: 'following',
+      title: 'New',
+    });
+    expect(res.statusCode).toBe(200);
+    const { event, newSeries } = res.json() as {
+      event: { version: number };
+      newSeries: { id: string };
+    };
+    await sm.next((m) => m.type === 'event.updated' && 'id' in m && m.id === ev.id);
+    expect(
+      sm.messages.find((m) => m.type === 'event.updated' && 'id' in m && m.id === ev.id),
+    ).toEqual({
+      type: 'event.updated',
+      id: ev.id,
+      spaceId: space,
+      version: event.version,
+    });
+    await sm.next((m) => m.type === 'event.created' && 'id' in m && m.id === newSeries.id);
+    await sm.next((m) => m.type === 'link.created');
+    sm.close();
+  });
+
   it('i: app.close() resolves with open streams and ends them', async () => {
     const other = await buildApp({
       config,

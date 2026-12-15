@@ -14,6 +14,7 @@ import {
   EventsPage,
   EventsQuery,
   OccurrenceDeleteQuery,
+  OccurrenceDeleteResult,
   OccurrenceParams,
   OccurrencePatchBody,
   OccurrenceResult,
@@ -56,15 +57,9 @@ import {
   toHistoryEntry,
   toSummary,
 } from '../content/history.js';
-import { derivedColumns, localOf, seriesOf, writeDerivedOf } from '../content/events.js';
-import {
-  cancelOccurrence,
-  changedKeys,
-  exceptionConflicts,
-  exceptionsOf,
-  patchOccurrence,
-  seriesExceptions,
-} from '../content/occurrences.js';
+import { derivedColumns, EVENT_FIELD_COLUMNS, localOf, writeDerivedOf } from '../content/events.js';
+import { deleteSeriesScope, patchSeries, patchSeriesScope } from '../content/series.js';
+import { cancelOccurrence, patchOccurrence } from '../content/occurrences.js';
 import { isValidPosition } from '../content/position.js';
 import { checkRoutineDate, ruleSetup, STATUS_COLUMNS, todayOf } from '../content/routines.js';
 import { listTasks } from '../content/tasks-list.js';
@@ -88,13 +83,7 @@ import {
   type RowOf,
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import {
-  editConflict,
-  forbidden,
-  invalidPosition,
-  invalidRequest,
-  notImplemented,
-} from '../errors.js';
+import { forbidden, invalidPosition, invalidRequest } from '../errors.js';
 import { currentUser } from './me.js';
 
 const iso = (v: Date | string) => new Date(v).toISOString();
@@ -188,18 +177,7 @@ export const FIELD_COLUMNS = {
     today: [],
   },
   // the derived start_at, end_at, recurrence_end_at never appear in changed_fields
-  event: {
-    title: ['title'],
-    description: ['description'],
-    allDay: ['all_day'],
-    startLocal: ['start_local'],
-    endLocal: ['end_local'],
-    startDate: ['start_date'],
-    endDate: ['end_date'],
-    timezone: ['timezone'],
-    rrule: ['rrule'],
-    location: ['location'],
-  },
+  event: EVENT_FIELD_COLUMNS,
 } as const satisfies Record<ItemKind, Record<string, readonly string[]>>;
 
 /**
@@ -246,75 +224,6 @@ function routineImplied(cur: RowOf['task'], body: UpdateTaskBody): string[] {
   if (body.repeatStart === undefined) out.push('repeatStart');
   if (cur.due_date === null && body.dueDate === undefined) out.push('dueDate');
   return out;
-}
-
-/** The time fields of an event PATCH that change the derived instants. */
-const EVENT_TIME_FIELDS = [
-  'allDay',
-  'startLocal',
-  'endLocal',
-  'startDate',
-  'endDate',
-  'timezone',
-  'rrule',
-] as const;
-
-/**
- * The columns an event PATCH writes for its time fields (para-model f.2), from the merged event: the
- * fields must fit its kind (`startLocal` / `endLocal` on a timed event, `startDate` / `endDate` on an
- * all-day one, else 400); switching `allDay` needs both fields of the new kind and clears the other
- * pair. A new `timezone` keeps the wall clock and moves the instants (EV-04 c3). The derived instants
- * are recomputed; an invalid result (end before start, the rule's UNTIL form, UNTIL before the start,
- * a rule without dates) is 400. The whole series is edited ("only this event": the occurrence routes;
- * exceptions are stripped and pruned by `seriesExceptions`).
- */
-function eventTimePatch(cur: RowOf['event'], body: UpdateEventBody): Record<string, unknown> {
-  if (!EVENT_TIME_FIELDS.some((f) => body[f] !== undefined)) return {};
-  const allDay = body.allDay ?? cur.all_day;
-  const switching = allDay !== cur.all_day;
-  const set: Record<string, unknown> = {};
-  if (allDay) {
-    if (body.startLocal !== undefined || body.endLocal !== undefined) throw invalidRequest();
-    if (switching && (body.startDate === undefined || body.endDate === undefined)) {
-      throw invalidRequest();
-    }
-  } else {
-    if (body.startDate !== undefined || body.endDate !== undefined) throw invalidRequest();
-    if (switching && (body.startLocal === undefined || body.endLocal === undefined)) {
-      throw invalidRequest();
-    }
-  }
-  const series = {
-    allDay,
-    startLocal: allDay ? null : (body.startLocal ?? localOf(cur.start_local)),
-    endLocal: allDay ? null : (body.endLocal ?? localOf(cur.end_local)),
-    startDate: allDay ? (body.startDate ?? cur.start_date) : null,
-    endDate: allDay ? (body.endDate ?? cur.end_date) : null,
-    timezone: body.timezone ?? cur.timezone,
-    rrule: body.rrule !== undefined ? body.rrule : cur.rrule,
-  };
-  Object.assign(set, derivedColumns(series));
-  if (switching) set.all_day = allDay;
-  if (switching || body.startLocal !== undefined) set.start_local = series.startLocal;
-  if (switching || body.endLocal !== undefined) set.end_local = series.endLocal;
-  if (switching || body.startDate !== undefined) set.start_date = series.startDate;
-  if (switching || body.endDate !== undefined) set.end_date = series.endDate;
-  if (body.timezone !== undefined) set.timezone = body.timezone;
-  if (body.rrule !== undefined) set.rrule = body.rrule;
-  return set;
-}
-
-/**
- * Fields an event PATCH depends on without naming them (conflict check): switching `allDay` clears the
- * other pair of time fields; a rule with UNTIL is only valid for the current `allDay` (the UNTIL form),
- * so a concurrent `allDay` switch is a 409 conflict rather than a 400.
- */
-function eventImplied(cur: RowOf['event'], body: UpdateEventBody): string[] {
-  if (body.allDay === undefined) {
-    return body.rrule != null && body.rrule.includes('UNTIL=') ? ['allDay'] : [];
-  }
-  if (body.allDay === cur.all_day) return [];
-  return body.allDay ? ['startLocal', 'endLocal'] : ['startDate', 'endDate'];
 }
 
 /** 400 invalid_position unless `position` is absent or a valid fractional-index key. */
@@ -772,63 +681,36 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const { id } = parse(EntityParams, request.params);
     const body = parse(UpdateEventBody, request.body);
-    const row = await tx(me.id, (trx) =>
-      patchRow(
-        trx,
-        'event',
-        id,
-        body,
-        FIELD_COLUMNS.event,
-        toEvent,
-        async (cur) => {
-          const set: Record<string, unknown> = eventTimePatch(cur, body);
-          if (body.title !== undefined) set.title = body.title;
-          if (body.description !== undefined) set.description = body.description;
-          if (body.location !== undefined) set.location = body.location;
-          // f.3: strip the changed fields from every override, clear keys no longer occurrences;
-          // keys someone else changed since baseVersion that this rewrites conflict (per key)
-          const before = exceptionsOf(cur);
-          const after = seriesExceptions(cur, body, seriesOf({ ...cur, ...set } as RowOf['event']));
-          const mine = changedKeys(before, after);
-          if (mine.length > 0) {
-            const conflicts = await exceptionConflicts(trx, cur, body.baseVersion, mine);
-            if (conflicts.length > 0) throw editConflict(toEvent(cur), conflicts);
-            set.exceptions = JSON.stringify(after);
-          }
-          return set;
-        },
-        (cur) => eventImplied(cur, body),
-      ),
-    );
-    return toEvent(row);
+    return toEvent(await tx(me.id, (trx) => patchSeries(trx, id, body, toEvent)));
   });
 
-  // "Only this event" (para-model f.3, i.5; EV-06 c2, c6); scopes following / all: step 8c (501)
+  // Occurrence scopes (para-model f.3, f.4, i.5; EV-06 c2–c4, c6, c8): `this` an override of one
+  // occurrence; `all` the series PATCH; `following` splits the series at the occurrence.
   app.patch('/api/events/:id/occurrences/:key', async (request) => {
     const me = currentUser(request);
     const { id, key } = parse(OccurrenceParams, request.params);
     const body = parse(OccurrencePatchBody, request.body);
-    const row = await tx(me.id, async (trx) => {
-      if (body.scope !== 'this') {
-        await lockLive(trx, 'event', id); // 404 not visible, 403 a viewer, then 501
-        throw notImplemented();
+    const out = await tx(me.id, async (trx) => {
+      if (body.scope === 'this') {
+        return { event: await patchOccurrence(trx, id, key, body, toEvent), newSeries: null };
       }
-      return patchOccurrence(trx, id, key, body, toEvent);
+      return patchSeriesScope(trx, id, key, body, toEvent);
     });
-    return OccurrenceResult.parse({ event: toEvent(row) });
+    return OccurrenceResult.parse({
+      event: toEvent(out.event),
+      ...(out.newSeries ? { newSeries: toEvent(out.newSeries) } : {}),
+    });
   });
 
   app.delete('/api/events/:id/occurrences/:key', async (request) => {
     const me = currentUser(request);
     const { id, key } = parse(OccurrenceParams, request.params);
     const q = parse(OccurrenceDeleteQuery, request.query);
-    const row = await tx(me.id, async (trx) => {
-      if (q.scope !== 'this') {
-        await lockLive(trx, 'event', id); // 404 not visible, 403 a viewer, then 501
-        throw notImplemented();
-      }
-      return cancelOccurrence(trx, id, key, q.baseVersion, toEvent);
-    });
-    return OccurrenceResult.parse({ event: toEvent(row) });
+    const row = await tx(me.id, (trx) =>
+      q.scope === 'this'
+        ? cancelOccurrence(trx, id, key, q.baseVersion, toEvent)
+        : deleteSeriesScope(trx, id, key, q.scope, q.baseVersion, toEvent),
+    );
+    return OccurrenceDeleteResult.parse({ event: row === null ? null : toEvent(row) });
   });
 }

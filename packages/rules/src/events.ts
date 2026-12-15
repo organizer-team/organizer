@@ -569,3 +569,218 @@ export function expandAll<T extends Series>(
     return { series, occurrences };
   });
 }
+
+// ------------------------------------------------------------------ series edits (step 8c)
+
+/** The series' title and description (the 8b rule drops override values equal to them). */
+export interface SeriesText {
+  title: string;
+  description: string;
+}
+
+/** The override fields, in the order they are checked. */
+export const OVERRIDE_FIELDS = [
+  'title',
+  'description',
+  'startLocal',
+  'endLocal',
+  'startDate',
+  'endDate',
+] as const;
+export type OverrideField = (typeof OVERRIDE_FIELDS)[number];
+
+const TIME_FIELDS: readonly OverrideField[] = ['startLocal', 'endLocal', 'startDate', 'endDate'];
+
+/** The key form of floating ms for a series kind. */
+const keyOf = (allDay: boolean, ms: number): string => (allDay ? dateKey(ms) : localKey(ms));
+
+/**
+ * True if two rules have the same pattern (decided 2026-12-15): the same FREQ, INTERVAL, BYDAY (as a
+ * set), BYMONTHDAY, the Nth weekday and end form (none, UNTIL or COUNT; the UNTIL date or COUNT value
+ * may differ). Invalid rules are never the same.
+ */
+export function sameRulePattern(a: string, b: string): boolean {
+  const pa = parseRule(a);
+  const pb = parseRule(b);
+  if (!pa.ok || !pb.ok) return false;
+  const x = pa.rule;
+  const y = pb.rule;
+  const days = (r: Rule) => (r.byDay ? [...new Set(r.byDay)].sort().join(',') : '');
+  const end = (r: Rule) => (r.count !== undefined ? 'count' : r.until !== undefined ? 'until' : '');
+  return (
+    x.freq === y.freq &&
+    x.interval === y.interval &&
+    days(x) === days(y) &&
+    x.byMonthDay === y.byMonthDay &&
+    (x.byNthDay?.n ?? 0) === (y.byNthDay?.n ?? 0) &&
+    (x.byNthDay?.day ?? '') === (y.byNthDay?.day ?? '') &&
+    end(x) === end(y)
+  );
+}
+
+/**
+ * The shift of a series' exception keys (floating ms) when they follow a time change (f.3, decided
+ * 2026-12-15): both series have a rule of the same pattern (`sameRulePattern`), the same kind (timed /
+ * all-day) and a different start. A rule whose dates come from the start (no BYDAY, BYMONTHDAY or Nth
+ * weekday) shifts by the whole difference (wall clock; all-day in days). A rule with BYDAY, BYMONTHDAY
+ * or an Nth weekday fixes the dates itself, so a start-date move does not move its occurrences: only
+ * the time-of-day difference shifts (each key keeps its date; all-day: no shift). Otherwise null (a
+ * zone change keeps the keys; a rule pattern change or a kind switch does not re-key).
+ */
+export function rekeyShift(before: Series, after: Series): number | null {
+  if (before.allDay !== after.allDay || before.rrule === null || after.rrule === null) return null;
+  if (!sameRulePattern(before.rrule, after.rrule)) return null;
+  const a = before.allDay ? before.startDate : before.startLocal;
+  const b = after.allDay ? after.startDate : after.startLocal;
+  if (a === null || b === null) return null;
+  const parsed = parseRule(after.rrule);
+  const r = parsed.ok ? parsed.rule : null;
+  const fixedDates =
+    r !== null && (r.byDay !== undefined || r.byNthDay !== undefined || r.byMonthDay !== undefined);
+  let d: number;
+  if (fixedDates) {
+    if (before.allDay) return null;
+    const tod = (v: string) => floating(v) - floating(v.slice(0, 10));
+    d = tod(b) - tod(a);
+  } else {
+    d = floating(b) - floating(a);
+  }
+  return d === 0 ? null : d;
+}
+
+/** Every key and every override time field moved by `delta` floating ms (keys of the `allDay` form). */
+export function shiftExceptions(ex: Exceptions, delta: number, allDay: boolean): Exceptions {
+  const out: Exceptions = {};
+  for (const [k, v] of Object.entries(ex)) {
+    const key = keyOf(allDay, floating(k) + delta);
+    if (!('fields' in v)) {
+      out[key] = v;
+      continue;
+    }
+    const fields: OverrideFields = { ...v.fields };
+    for (const f of TIME_FIELDS) {
+      const t = fields[f];
+      if (t !== undefined) fields[f] = keyOf(allDay, floating(t) + delta);
+    }
+    out[key] = { fields };
+  }
+  return out;
+}
+
+/**
+ * The 8b rule on every override: a title or description equal to the series', a start equal to the
+ * key and an end equal to the original end while the start is not moved are dropped; an override
+ * left empty is removed. Cancellations stay.
+ */
+export function dropSeriesValues(s: Series & SeriesText, ex: Exceptions): Exceptions {
+  const out: Exceptions = {};
+  const startF = s.allDay ? 'startDate' : 'startLocal';
+  const endF = s.allDay ? 'endDate' : 'endLocal';
+  for (const [k, v] of Object.entries(ex)) {
+    if (!('fields' in v)) {
+      out[k] = v;
+      continue;
+    }
+    const fields: OverrideFields = { ...v.fields };
+    if (fields.title === s.title) delete fields.title;
+    if (fields.description === s.description) delete fields.description;
+    if (fields[startF] === k) delete fields[startF];
+    if (fields[startF] === undefined && fields[endF] === originalEnd(s, k)) delete fields[endF];
+    if (Object.keys(fields).length > 0) out[k] = { fields };
+  }
+  return out;
+}
+
+/**
+ * The exceptions after a whole-series edit from `before` to `after` (f.3, EV-06 c4):
+ * 1. the fields in `strip` (those the edit changes) are removed from every override, except the time
+ *    fields when the keys are re-keyed (they shift with them);
+ * 2. re-keying (`rekeyShift`): every key and override time field moves by the start's shift;
+ * 3. keys that are not occurrences of `after` are dropped (no rule: all);
+ * 4. values equal to the series are dropped (`dropSeriesValues`).
+ */
+export function editExceptions(
+  before: Series,
+  after: Series & SeriesText,
+  ex: Exceptions,
+  strip: readonly OverrideField[],
+): Exceptions {
+  if (Object.keys(ex).length === 0) return {};
+  const delta = rekeyShift(before, after);
+  const remove = delta === null ? strip : strip.filter((f) => !TIME_FIELDS.includes(f));
+  let out: Exceptions = {};
+  for (const [k, v] of Object.entries(ex)) {
+    if (!('fields' in v)) {
+      out[k] = v;
+      continue;
+    }
+    const fields: OverrideFields = { ...v.fields };
+    for (const f of remove) delete fields[f];
+    if (Object.keys(fields).length > 0) out[k] = { fields };
+  }
+  if (delta !== null) out = shiftExceptions(out, delta, after.allDay);
+  out = pruneExceptions(after, out);
+  return dropSeriesValues(after, out);
+}
+
+/** The key of the series' first occurrence (null: none, or no rule). */
+export function firstOccurrenceKey(s: Series): string | null {
+  const n = normalize(s);
+  if (n.rule === null || !hasOccurrences(n.rule, dateKey(n.start))) return null;
+  const d = rruleFor(n, null).after(new Date(n.start), true);
+  return d === null ? null : keyOf(n.allDay, d.getTime());
+}
+
+/** `YYYYMMDD` or `YYYYMMDDTHHMMSS` of floating ms. */
+function untilText(allDay: boolean, ms: number): string {
+  const iso = new Date(ms).toISOString();
+  const date = iso.slice(0, 10).replaceAll('-', '');
+  return allDay ? date : `${date}T${iso.slice(11, 19).replaceAll(':', '')}`;
+}
+
+/**
+ * "This and following" (f.4) at occurrence `key` (an occurrence of the rule, not the first): the old
+ * series' rule ends just before it (`UNTIL` = the key minus one second, all-day the day before; a
+ * COUNT becomes that UNTIL), and the tail series (the same rule from the key, the remaining COUNT if
+ * the old one had one, else the old UNTIL or none) with its start and end at the occurrence's
+ * original times. Other rule parts are kept verbatim.
+ */
+export function splitSeries(s: Series, key: string): { oldRule: string; tail: Series } {
+  const n = normalize(s);
+  if (n.rule === null) throw new InvalidSeriesError('the event has no rule');
+  const at = floating(key);
+  const parts = s.rrule!.split(';').filter((p) => !/^(UNTIL|COUNT)=/.test(p));
+  const cut = n.allDay ? at - DAY : at - 1000;
+  const oldRule = [...parts, `UNTIL=${untilText(n.allDay, cut)}`].join(';');
+  let tailRule = s.rrule!;
+  if (n.rule.count !== undefined) {
+    const before = rruleFor(n, null)
+      .all()
+      .filter((d) => d.getTime() < at).length;
+    tailRule = [...parts, `COUNT=${Math.max(1, n.rule.count - before)}`].join(';');
+  }
+  const end = originalEnd(s, key);
+  return {
+    oldRule,
+    tail: {
+      allDay: n.allDay,
+      startLocal: n.allDay ? null : key,
+      endLocal: n.allDay ? null : end,
+      startDate: n.allDay ? key : null,
+      endDate: n.allDay ? end : null,
+      timezone: s.timezone,
+      rrule: tailRule,
+    },
+  };
+}
+
+/** The exceptions split at `key`: those before it (stay) and from it onward (move). */
+export function partitionExceptions(
+  ex: Exceptions,
+  key: string,
+): { before: Exceptions; from: Exceptions } {
+  const before: Exceptions = {};
+  const from: Exceptions = {};
+  for (const [k, v] of Object.entries(ex)) (k < key ? before : from)[k] = v;
+  return { before, from };
+}

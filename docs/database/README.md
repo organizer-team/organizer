@@ -200,8 +200,8 @@ passwords and has no guest mode.
   `> from - 1 day`).
 - `events_exceptions_idx (space_id) where rrule is not null and exceptions <> '{}' and deleted_at is null
   and archived_at is null`: the calendar's second candidate query (series with moved occurrences, f.3).
-- `organizer_app`: INSERT on the local, date, zone, rule and derived columns (not `exceptions`); UPDATE on
-  those and `exceptions`; never `version`, `created_at`, `updated_at` or `*_by`, on insert or update (as
+- `organizer_app`: INSERT and UPDATE on the local, date, zone, rule, `exceptions` (inserted by the
+  "this and following" split, f.4) and derived columns; never `version`, `created_at`, `updated_at` or `*_by`, on insert or update (as
   for every entity table: they are trigger-owned, 42501).
 
 ## Routines (para-model e, D21; TK-09 to TK-11)

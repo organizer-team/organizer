@@ -7,9 +7,11 @@ import {
   EventsQuery,
   Exceptions,
   OccurrenceDeleteQuery,
+  OccurrenceDeleteResult,
   OccurrenceKey,
   OccurrenceParams,
   OccurrencePatchBody,
+  OccurrenceResult,
   ListQuery,
   TaskListEntry,
   TasksListQuery,
@@ -304,6 +306,25 @@ describe('occurrence exceptions (f.3)', () => {
     expect(
       OccurrencePatchBody.safeParse({ baseVersion: 2, scope: 'this', location: 'x' }).success,
     ).toBe(false);
+    // following / all take the series fields (UpdateEventBody's), `this` only the override fields
+    for (const scope of ['following', 'all']) {
+      expect(
+        OccurrencePatchBody.parse({
+          baseVersion: 2,
+          scope,
+          rrule: 'FREQ=DAILY',
+          timezone: 'UTC',
+          location: 'Room',
+          allDay: false,
+        }),
+      ).toMatchObject({ scope, rrule: 'FREQ=DAILY', location: 'Room' });
+      expect(OccurrencePatchBody.safeParse({ baseVersion: 2, scope, startsAt: 'x' }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      OccurrencePatchBody.safeParse({ baseVersion: 2, scope: 'this', rrule: 'FREQ=DAILY' }).success,
+    ).toBe(false);
     expect(OccurrenceDeleteQuery.parse({ scope: 'this', baseVersion: '3' })).toEqual({
       scope: 'this',
       baseVersion: 3,
@@ -315,6 +336,11 @@ describe('occurrence exceptions (f.3)', () => {
     ]) {
       expect(OccurrenceDeleteQuery.safeParse(q).success).toBe(false);
     }
+    expect(OccurrenceDeleteQuery.parse({ scope: 'following', baseVersion: '3' }).scope).toBe(
+      'following',
+    );
+    expect(OccurrenceDeleteResult.parse({ event: null })).toEqual({ event: null });
+    expect(OccurrenceResult.safeParse({ event: null }).success).toBe(false);
     expect(OccurrenceParams.safeParse({ id: space, key: '2027-03-02T09:00' }).success).toBe(true);
     expect(OccurrenceParams.safeParse({ id: space, key: 'x' }).success).toBe(false);
   });

@@ -3023,9 +3023,10 @@ grant insert (id, space_id, home, folder_id, title, description, status, priorit
               due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode)
   on tasks to organizer_app;
 -- events: the derived start_at, end_at, recurrence_end_at are written by the API (computed with the
--- expansion's zone code, para-model f.2); exceptions is not written on create.
+-- expansion's zone code, para-model f.2); exceptions may be written on create (the new series of a
+-- "this and following" split, f.4; CHECK events_exceptions_check guards it).
 grant insert (id, space_id, home, folder_id, title, description, all_day, start_local, end_local,
-              start_date, end_date, timezone, rrule, start_at, end_at, recurrence_end_at,
+              start_date, end_date, timezone, rrule, exceptions, start_at, end_at, recurrence_end_at,
               location, reminders, attendee_ids, labels, position)
   on events to organizer_app;
 -- UPDATE: version, created_at and updated_at are trigger-owned (bump_version) and not granted (an
