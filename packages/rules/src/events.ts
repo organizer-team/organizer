@@ -47,7 +47,28 @@ export interface Series {
   timezone: string;
   /** The RRULE subset (para-model f.1), or null: a single event. */
   rrule: string | null;
+  /** Per-occurrence exceptions (f.3), keyed by the original local start; ignored without a rule. */
+  exceptions?: Exceptions | null;
 }
+
+/**
+ * The fields an "only this event" override may change (f.3): `title`, `description`, and the time
+ * fields of the event's kind (`startLocal` / `endLocal` timed, `startDate` / `endDate` all-day).
+ */
+export interface OverrideFields {
+  title?: string;
+  description?: string;
+  startLocal?: string;
+  endLocal?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+/** One exception: the occurrence is skipped, or some of its fields are overridden. */
+export type ExceptionValue = { cancelled: true } | { fields: OverrideFields };
+
+/** `events.exceptions`: original local start (`YYYY-MM-DDTHH:mm` or `YYYY-MM-DD`) → exception. */
+export type Exceptions = Record<string, ExceptionValue>;
 
 /** One occurrence of a series. */
 export interface Occurrence {
@@ -58,6 +79,10 @@ export interface Occurrence {
   /** All-day only: its dates (inclusive). */
   startDate?: string;
   endDate?: string;
+  /** True if an override applies to it (f.3); its `title` / `description` if overridden. */
+  modified?: boolean;
+  title?: string;
+  description?: string;
 }
 
 /** The derived columns of an event (f.2). `recurrenceEndAt` null: the series never ends. */
@@ -381,13 +406,96 @@ export function seriesBounds(s: Series): SeriesBounds {
   };
 }
 
+/** The time fields of an override, if it moves the occurrence (start or end). */
+function movesTime(v: ExceptionValue | undefined): boolean {
+  if (v === undefined || !('fields' in v)) return false;
+  const f = v.fields;
+  return (
+    f.startLocal !== undefined ||
+    f.endLocal !== undefined ||
+    f.startDate !== undefined ||
+    f.endDate !== undefined
+  );
+}
+
+/**
+ * The occurrence with original floating start `st` and the override's fields applied (f.3): the start
+ * is the override's start or the original one; the end is the override's end, else the (possibly
+ * moved) start plus the series' duration; an end before the start is clamped to the start.
+ */
+function overridden(n: Normal, st: number, f: OverrideFields): Occurrence {
+  const key = n.allDay ? dateKey(st) : localKey(st);
+  const startS = n.allDay ? f.startDate : f.startLocal;
+  const endS = n.allDay ? f.endDate : f.endLocal;
+  const s0 = startS !== undefined ? floating(startS) : st;
+  const e0 = Math.max(s0, endS !== undefined ? floating(endS) : s0 + n.span);
+  const o = occurrenceAt({ ...n, span: e0 - s0 }, s0);
+  o.key = key;
+  o.modified = true;
+  if (f.title !== undefined) o.title = f.title;
+  if (f.description !== undefined) o.description = f.description;
+  return o;
+}
+
+/** True if floating start `st` is an occurrence of the series' rule (exceptions ignored). */
+function isOccurrenceStart(n: Normal, st: number): boolean {
+  if (n.rule === null) return false;
+  return startsBetween(n, st, st).includes(st);
+}
+
+/**
+ * True if `key` is the original local start of an occurrence of the series' rule (exceptions
+ * ignored): `YYYY-MM-DDTHH:mm` for timed events, `YYYY-MM-DD` for all-day ones. A series without a
+ * rule has no occurrence keys. Throws `InvalidSeriesError` for an invalid series.
+ */
+export function isOccurrenceKey(s: Series, key: string): boolean {
+  const n = normalize(s);
+  const shape = n.allDay ? DATE_ONLY : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+  if (!shape.test(key)) return false;
+  let st: number;
+  try {
+    st = floating(key);
+  } catch {
+    return false;
+  }
+  if ((n.allDay ? dateKey(st) : localKey(st)) !== key) return false;
+  return isOccurrenceStart(n, st);
+}
+
+/**
+ * The original end of the occurrence `key` (`YYYY-MM-DDTHH:mm` timed, `YYYY-MM-DD` all-day): the
+ * key plus the series' duration.
+ */
+export function originalEnd(s: Series, key: string): string {
+  const n = normalize(s);
+  const end = floating(key) + n.span;
+  return n.allDay ? dateKey(end) : localKey(end);
+}
+
+/**
+ * The exceptions whose key is still an occurrence of the series' rule (f.3: a rule or start change
+ * clears the others). Without a rule: none.
+ */
+export function pruneExceptions(s: Series, exceptions: Exceptions): Exceptions {
+  const out: Exceptions = {};
+  if (s.rrule === null) return out;
+  for (const [k, v] of Object.entries(exceptions)) if (isOccurrenceKey(s, k)) out[k] = v;
+  return out;
+}
+
 /**
  * The occurrences of a series overlapping the range (f.5): timed ones whose instants overlap
  * `[from, to)` (a zero-length one at `from` counts), all-day ones whose dates overlap
- * `[fromDate, toDate)`. In start order. More than `max` (1000): `RangeTooLargeError`.
+ * `[fromDate, toDate)`. Exceptions (f.3, step 2): a cancelled key is dropped; an override applies its
+ * fields (`modified: true`, the key stays the original start). An override that moves the start or
+ * end is checked on its own (its original start may lie anywhere): it is kept if the moved
+ * occurrence overlaps the range and its key is an occurrence of the rule, so a move into the range
+ * shows and a move out of it hides. In start order (then key). More than `max` (1000):
+ * `RangeTooLargeError`.
  */
 export function expandSeries(s: Series, range: ExpandRange, max = MAX_PER_SERIES): Occurrence[] {
   const n = normalize(s);
+  const ex: Exceptions = n.rule === null ? {} : (s.exceptions ?? {});
   let lo: number;
   let hi: number;
   if (n.allDay) {
@@ -398,16 +506,46 @@ export function expandSeries(s: Series, range: ExpandRange, max = MAX_PER_SERIES
     lo = range.from.getTime() - DAY - n.span;
     hi = range.to.getTime() + DAY;
   }
-  const out: Occurrence[] = [];
-  for (const st of startsBetween(n, lo, hi)) {
-    const o = occurrenceAt(n, st);
-    const keep = n.allDay
+  const keep = (o: Occurrence): boolean =>
+    n.allDay
       ? o.startDate! < range.toDate && o.endDate! >= range.fromDate
       : o.startsAt < range.to && (o.endsAt > range.from || o.startsAt >= range.from);
-    if (!keep) continue;
+  const out: Occurrence[] = [];
+  const push = (o: Occurrence) => {
     out.push(o);
     if (out.length > max) throw new RangeTooLargeError(`more than ${max} occurrences in a series`);
+  };
+  const walked = new Set<number>();
+  for (const st of startsBetween(n, lo, hi)) {
+    walked.add(st);
+    const key = n.allDay ? dateKey(st) : localKey(st);
+    const v = ex[key];
+    if (v !== undefined && 'cancelled' in v) continue;
+    if (movesTime(v)) continue; // below
+    const o = occurrenceAt(n, st);
+    if (!keep(o)) continue;
+    if (v !== undefined && 'fields' in v) {
+      o.modified = true;
+      if (v.fields.title !== undefined) o.title = v.fields.title;
+      if (v.fields.description !== undefined) o.description = v.fields.description;
+    }
+    push(o);
   }
+  for (const [key, v] of Object.entries(ex)) {
+    if (!movesTime(v)) continue;
+    let st: number;
+    let o: Occurrence;
+    try {
+      st = floating(key);
+      o = overridden(n, st, (v as { fields: OverrideFields }).fields);
+    } catch {
+      continue; // a malformed stored key or field (the database CHECK prevents it)
+    }
+    if (!keep(o)) continue;
+    if (!walked.has(st) && !isOccurrenceStart(n, st)) continue;
+    push(o);
+  }
+  out.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || (a.key < b.key ? -1 : 1));
   return out;
 }
 

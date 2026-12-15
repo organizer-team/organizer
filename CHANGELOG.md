@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-15 · PARA step 8b: event exceptions ("Only this event")
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`), para-model f.3: `events_exceptions_check` now validates the exceptions themselves (`is_valid_exceptions`, `is_valid_exception_time`: key `YYYY-MM-DDTHH:mm` for timed and `YYYY-MM-DD` for all-day events, a real date and time, no subtransaction; the value `{ "cancelled": true }` or `{ "fields": … }` with the overridable fields of that kind; at most 500 keys). New partial index `events_exceptions_idx` (recurring events that have exceptions). Leftover from 8a: `version`, `created_at` and `updated_at` are no longer in `organizer_app`'s UPDATE grants on the seven entity tables (42501; the other trigger-owned columns were already not granted).
+- `@organizer/rules` (`events.ts`): `expandSeries` drops cancelled keys and applies overrides. A moved occurrence is checked on its own, so it can move into or out of the range. Its end is the override's end, else the moved start plus the series duration. `modified` is true for overridden occurrences, and `key` stays the original start. New `isOccurrenceKey`, `originalEnd`, `pruneExceptions`.
+- API (`content/occurrences.ts`, `routes/content.ts`): `PATCH /api/events/:id/occurrences/:key { baseVersion, scope: "this", …fields }` writes or merges the override, and `DELETE …?scope=this&baseVersion=` cancels the occurrence; both answer `{ event }`. `scope=following|all` answers 501 `not_implemented` after the access check. A viewer gets 403 and someone who cannot see the event 404; an archived event 409 `archived`; an event without a rule 422; a key that is not an occurrence 404. Per-key conflicts: when `exceptions` changed since `baseVersion`, the column is diffed per key against the revision snapshot, and only keys changed on both sides conflict (`exceptions.<key>`). A series PATCH removes a changed field from every override. A change to the rule, the start or `allDay` drops keys that are no longer occurrences; a zone change keeps them. Values equal to the series are dropped, and an empty override is removed. Stored exceptions that cannot be read give a 500 on write and are ignored with a warning by the calendar. The calendar adds a second candidate query for moved overrides.
+- `@organizer/shared`: `OccurrenceKey`, `OverrideFields`, `ExceptionValue`, `Exceptions`, `OccurrencePatchBody`, `OccurrenceDeleteQuery`, `OccurrenceResult`, `OccurrenceScope`; `CalendarEvent.exceptions` is typed.
+- Docs: `CLAUDE.md` (occurrence routes, 501 `not_implemented`, exceptions in the event row), `docs/database/README.md`, `db/README.md`.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, ALL TESTS PASSED, 844 checks (3 s).
+- `pnpm test`: exit 0 (30 s): editor 6/6, auth 10/10, rules 170/170, shared 158/158, api 304/304 (24 files), collab 32/32; 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`: exit 0. `pnpm db:codegen`: exit 0, no drift.
+- Strict review: round 1 approved with 8 minors. Six were fixed: a write path could wipe exceptions it could not read; the calendar query had lost its range index; 501 came before the access check; six tests were missing; the CHECK opened a subtransaction for every key; there were two copies of a 422 helper. One (unknown key: 404, as the routes in the task say) was kept by the manager, and one is open below. Round 2 approved with 1 minor (below).
+
+**Open**
+
+- Question for Sergey: a series time change (for example 09:00 → 10:00) drops every override and cancellation, because their keys are no longer occurrences. This follows para-model f.3, but it conflicts with EV-06 c4. The alternative is to re-key the overrides by the start shift.
+- Review minor: a revision snapshot with exceptions that pass the database CHECK but not Zod (only a superuser or migration could write one) makes a stale occurrence edit across it answer 500.
+- 8c: `scope=following|all`, series split, link copies, `{ event, newSeries? }` and `{ event | null }` results.
+
 ## 2026-12-15 · PARA step 8a: events, time zones, recurrence, calendar
 
 Not committed yet.

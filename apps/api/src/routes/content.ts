@@ -13,6 +13,10 @@ import {
   EventRevision,
   EventsPage,
   EventsQuery,
+  OccurrenceDeleteQuery,
+  OccurrenceParams,
+  OccurrencePatchBody,
+  OccurrenceResult,
   FolderRevision,
   HistoryPage,
   ListQuery,
@@ -52,7 +56,15 @@ import {
   toHistoryEntry,
   toSummary,
 } from '../content/history.js';
-import { derivedColumns, localOf, writeDerivedOf } from '../content/events.js';
+import { derivedColumns, localOf, seriesOf, writeDerivedOf } from '../content/events.js';
+import {
+  cancelOccurrence,
+  changedKeys,
+  exceptionConflicts,
+  exceptionsOf,
+  patchOccurrence,
+  seriesExceptions,
+} from '../content/occurrences.js';
 import { isValidPosition } from '../content/position.js';
 import { checkRoutineDate, ruleSetup, STATUS_COLUMNS, todayOf } from '../content/routines.js';
 import { listTasks } from '../content/tasks-list.js';
@@ -76,7 +88,13 @@ import {
   type RowOf,
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { forbidden, invalidPosition, invalidRequest } from '../errors.js';
+import {
+  editConflict,
+  forbidden,
+  invalidPosition,
+  invalidRequest,
+  notImplemented,
+} from '../errors.js';
 import { currentUser } from './me.js';
 
 const iso = (v: Date | string) => new Date(v).toISOString();
@@ -247,7 +265,8 @@ const EVENT_TIME_FIELDS = [
  * all-day one, else 400); switching `allDay` needs both fields of the new kind and clears the other
  * pair. A new `timezone` keeps the wall clock and moves the instants (EV-04 c3). The derived instants
  * are recomputed; an invalid result (end before start, the rule's UNTIL form, UNTIL before the start,
- * a rule without dates) is 400. The whole series is edited (occurrence scopes: step 8c).
+ * a rule without dates) is 400. The whole series is edited ("only this event": the occurrence routes;
+ * exceptions are stripped and pruned by `seriesExceptions`).
  */
 function eventTimePatch(cur: RowOf['event'], body: UpdateEventBody): Record<string, unknown> {
   if (!EVENT_TIME_FIELDS.some((f) => body[f] !== undefined)) return {};
@@ -766,11 +785,50 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           if (body.title !== undefined) set.title = body.title;
           if (body.description !== undefined) set.description = body.description;
           if (body.location !== undefined) set.location = body.location;
+          // f.3: strip the changed fields from every override, clear keys no longer occurrences;
+          // keys someone else changed since baseVersion that this rewrites conflict (per key)
+          const before = exceptionsOf(cur);
+          const after = seriesExceptions(cur, body, seriesOf({ ...cur, ...set } as RowOf['event']));
+          const mine = changedKeys(before, after);
+          if (mine.length > 0) {
+            const conflicts = await exceptionConflicts(trx, cur, body.baseVersion, mine);
+            if (conflicts.length > 0) throw editConflict(toEvent(cur), conflicts);
+            set.exceptions = JSON.stringify(after);
+          }
           return set;
         },
         (cur) => eventImplied(cur, body),
       ),
     );
     return toEvent(row);
+  });
+
+  // "Only this event" (para-model f.3, i.5; EV-06 c2, c6); scopes following / all: step 8c (501)
+  app.patch('/api/events/:id/occurrences/:key', async (request) => {
+    const me = currentUser(request);
+    const { id, key } = parse(OccurrenceParams, request.params);
+    const body = parse(OccurrencePatchBody, request.body);
+    const row = await tx(me.id, async (trx) => {
+      if (body.scope !== 'this') {
+        await lockLive(trx, 'event', id); // 404 not visible, 403 a viewer, then 501
+        throw notImplemented();
+      }
+      return patchOccurrence(trx, id, key, body, toEvent);
+    });
+    return OccurrenceResult.parse({ event: toEvent(row) });
+  });
+
+  app.delete('/api/events/:id/occurrences/:key', async (request) => {
+    const me = currentUser(request);
+    const { id, key } = parse(OccurrenceParams, request.params);
+    const q = parse(OccurrenceDeleteQuery, request.query);
+    const row = await tx(me.id, async (trx) => {
+      if (q.scope !== 'this') {
+        await lockLive(trx, 'event', id); // 404 not visible, 403 a viewer, then 501
+        throw notImplemented();
+      }
+      return cancelOccurrence(trx, id, key, q.baseVersion, toEvent);
+    });
+    return OccurrenceResult.parse({ event: toEvent(row) });
   });
 }

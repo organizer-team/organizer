@@ -170,6 +170,74 @@ language sql immutable set search_path = pg_catalog as $$
   select case when jsonb_typeof(p) = 'object' then (select count(*)::int from jsonb_object_keys(p)) else 0 end
 $$;
 
+-- True if p is a valid key or time field of events.exceptions (para-model f.3) for an event of kind
+-- p_all_day: 'YYYY-MM-DD' (all-day) or 'YYYY-MM-DDTHH:MI' (timed), a real date and time.
+create function is_valid_exception_time(p text, p_all_day boolean) returns boolean
+language plpgsql immutable set search_path = pg_catalog as $$
+declare
+  y int;
+  m int;
+  d int;
+begin
+  -- the form first (month 01-12, hours 00-23, minutes 00-59), so the casts below cannot fail; then the
+  -- day within the month's length (the first of the next month minus one day). No exception block.
+  if p is null then return false; end if;
+  if p_all_day then
+    if p !~ '^\d{4}-(0[1-9]|1[0-2])-\d{2}$' then return false; end if;
+  elsif p !~ '^\d{4}-(0[1-9]|1[0-2])-\d{2}T([01]\d|2[0-3]):[0-5]\d$' then
+    return false;
+  end if;
+  y := substr(p, 1, 4)::int;
+  m := substr(p, 6, 2)::int;
+  d := substr(p, 9, 2)::int;
+  if y < 1 or d < 1 then return false; end if;
+  return d <= extract(day from make_date(y, m, 1) + interval '1 month' - interval '1 day')::int;
+end $$;
+
+-- True if p is a valid events.exceptions value (para-model f.3) for an event of kind p_all_day: an
+-- object (at most 500 keys: events_exceptions_check) whose keys are the original local starts of
+-- occurrences (is_valid_exception_time) and whose values are exactly {"cancelled": true} or
+-- {"fields": {...}} with at least one field: title (trimmed, 1-200 characters), description (at most
+-- 10 000), startLocal / endLocal (timed) or startDate / endDate (all-day), the time fields in the key's
+-- format. That a key is an occurrence of the rule, and the order of an override's start and end, are
+-- checked by the API (@organizer/rules).
+create function is_valid_exceptions(p jsonb, p_all_day boolean) returns boolean
+language plpgsql immutable set search_path = pg_catalog, public as $$
+declare
+  k text;
+  v jsonb;
+  f jsonb;
+  fk text;
+  fv jsonb;
+begin
+  if jsonb_typeof(p) is distinct from 'object' then return false; end if;
+  for k, v in select * from jsonb_each(p) loop
+    if not is_valid_exception_time(k, p_all_day) or jsonb_typeof(v) <> 'object' then
+      return false;
+    end if;
+    if v = '{"cancelled": true}'::jsonb then continue; end if;
+    if jsonb_key_count(v) <> 1 or not v ? 'fields' then return false; end if;
+    f := v -> 'fields';
+    if jsonb_typeof(f) <> 'object' or jsonb_key_count(f) = 0 then return false; end if;
+    for fk, fv in select * from jsonb_each(f) loop
+      if jsonb_typeof(fv) <> 'string' then return false; end if;
+      if fk = 'title' then
+        if fv #>> '{}' <> btrim(fv #>> '{}') or char_length(fv #>> '{}') not between 1 and 200 then
+          return false;
+        end if;
+      elsif fk = 'description' then
+        if char_length(fv #>> '{}') > 10000 then return false; end if;
+      elsif (not p_all_day and fk in ('startLocal', 'endLocal'))
+         or (p_all_day and fk in ('startDate', 'endDate')) then
+        if not is_valid_exception_time(fv #>> '{}', p_all_day) then return false; end if;
+      else
+        return false;
+      end if;
+    end loop;
+  end loop;
+  return true;
+end $$;
+
 -- ---------------------------------------------------------------- spaces
 
 -- A space is the top level: membership, roles, invites, the personal flag and the space trash
@@ -433,7 +501,9 @@ create index task_completions_task_idx on task_completions (task_id, completed_a
 -- null = the series never ends; a single event: end_at) are derived: computed by the API with the
 -- expansion's zone code (@organizer/rules), never by `at time zone` here, excluded from
 -- meta_changed_fields (no version of their own). Trigger t0_event_check only checks that the zone is
--- known and the fields are present. exceptions (f.3, "only this event") is a column only for now.
+-- known and the fields are present. exceptions (f.3, "only this event") lives in the row: keyed by the
+-- occurrence's original local start, shape checked by is_valid_exceptions (events_exceptions_check);
+-- it shares the event's version, revisions and restore.
 create table events (
   id              uuid primary key default gen_random_uuid(),
   space_id        uuid not null references spaces (id) on delete cascade,
@@ -479,9 +549,10 @@ create table events (
   constraint events_rrule_until_check check (rrule is null or case
     when all_day then rrule !~ 'UNTIL=[0-9]{8}T'
     else rrule !~ 'UNTIL=' or rrule ~ 'UNTIL=[0-9]{8}T' end),
-  -- f.3: at most 500 overrides per series (decided 2026-12-12)
+  -- f.3: at most 500 overrides per series (decided 2026-12-12); keys per all_day, value shape
   constraint events_exceptions_check check (jsonb_typeof(exceptions) = 'object'
-                                            and jsonb_key_count(exceptions) <= 500),
+                                            and jsonb_key_count(exceptions) <= 500
+                                            and is_valid_exceptions(exceptions, all_day)),
   constraint events_home_check check (home = 'resources' or folder_id is null),
   foreign key (space_id, folder_id) references folders (space_id, id)
 );
@@ -492,6 +563,9 @@ create index events_inbox_idx  on events (space_id, home_changed_at desc, id)
 -- the calendar's candidate series (f.5): start_at < to and (recurrence_end_at is null or > from)
 create index events_range_idx  on events (space_id, start_at, recurrence_end_at)
   where deleted_at is null and archived_at is null;
+-- the calendar's second candidate query (f.3): series with exceptions (moved occurrences)
+create index events_exceptions_idx on events (space_id)
+  where rrule is not null and exceptions <> '{}'::jsonb and deleted_at is null and archived_at is null;
 create index events_labels_idx on events using gin (labels);
 
 -- ---------------------------------------------------------------- links (ADR-019, para-model b.4)
@@ -2954,31 +3028,31 @@ grant insert (id, space_id, home, folder_id, title, description, all_day, start_
               start_date, end_date, timezone, rrule, start_at, end_at, recurrence_end_at,
               location, reminders, attendee_ids, labels, position)
   on events to organizer_app;
-grant update (id, is_personal, title, version, created_at, updated_at, deleted_at)
+-- UPDATE: version, created_at and updated_at are trigger-owned (bump_version) and not granted (an
+-- UPDATE naming them is 42501); neither are *_by, home_changed_at, repeat_count or the co-editing
+-- columns. The derived event instants (start_at, end_at, recurrence_end_at) are written by the API.
+grant update (id, is_personal, title, deleted_at)
   on spaces to organizer_app;
-grant update (id, space_id, title, description, deadline, status, completed_at, position, version,
-              created_at, updated_at, deleted_at, archived_at)
+grant update (id, space_id, title, description, deadline, status, completed_at, position,
+              deleted_at, archived_at)
   on projects to organizer_app;
-grant update (id, space_id, title, description, position, version, created_at, updated_at, deleted_at,
-              archived_at)
+grant update (id, space_id, title, description, position, deleted_at, archived_at)
   on areas to organizer_app;
-grant update (id, space_id, parent_id, title, position, version, created_at, updated_at, deleted_at,
-              archived_at)
+grant update (id, space_id, parent_id, title, position, deleted_at, archived_at)
   on folders to organizer_app;
 -- content, ydoc, plain_text and has_unversioned_changes are written only by the co-editing server
 -- (collab_store_document, collab_create_checkpoint; ADR-018). home_changed_at only by trigger t2_home.
 grant update (id, space_id, home, folder_id, title, labels, position, is_pinned,
-              version, created_at, updated_at, deleted_at, archived_at)
+              deleted_at, archived_at)
   on documents to organizer_app;
 -- repeat_count: never (complete_task, undo_task_completion and trigger t1_routine write it).
 grant update (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
               due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode,
-              version, created_at, updated_at, deleted_at, archived_at)
+              deleted_at, archived_at)
   on tasks to organizer_app;
 grant update (id, space_id, home, folder_id, title, description, all_day, start_local, end_local,
               start_date, end_date, timezone, rrule, exceptions, start_at, end_at, recurrence_end_at,
-              location, reminders, attendee_ids, labels, position, version, created_at,
-              updated_at, deleted_at, archived_at)
+              location, reminders, attendee_ids, labels, position, deleted_at, archived_at)
   on events to organizer_app;
 -- Links: created_by and created_at are set by trigger t0_link_creator; only positions change after insert.
 grant select, delete on project_areas, item_links to organizer_app;

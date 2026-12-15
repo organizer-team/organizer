@@ -131,11 +131,55 @@ export const Task = z.object({
 export type Task = z.infer<typeof Task>;
 
 /**
+ * The key of an occurrence (f.3): its original local start, `YYYY-MM-DDTHH:mm` for a timed event,
+ * `YYYY-MM-DD` for an all-day one. A moved occurrence keeps its key.
+ */
+export const OccurrenceKey = z.union([LocalDateTime, DateOnly]);
+export type OccurrenceKey = z.infer<typeof OccurrenceKey>;
+
+/** At most this many exceptions per series (f.3; a CHECK in the database too). */
+export const MAX_EXCEPTIONS = 500;
+
+/**
+ * The fields an "only this event" override changes (f.3): `title`, `description`, and the time fields
+ * of the event's kind (`startLocal` / `endLocal` timed, `startDate` / `endDate` all-day; the API
+ * rejects the other kind's). At least one.
+ */
+export const OverrideFields = z
+  .strictObject({
+    title: z.string().trim().min(1).max(200).optional(),
+    description: PlainDescription.optional(),
+    startLocal: LocalDateTime.optional(),
+    endLocal: LocalDateTime.optional(),
+    startDate: DateOnly.optional(),
+    endDate: DateOnly.optional(),
+  })
+  .refine((f) => Object.values(f).some((v) => v !== undefined));
+export type OverrideFields = z.infer<typeof OverrideFields>;
+
+/** One exception: `{ cancelled: true }` (the occurrence is skipped) or `{ fields }` (overridden). */
+export const ExceptionValue = z.union([
+  z.strictObject({ cancelled: z.literal(true) }),
+  z.strictObject({ fields: OverrideFields }),
+]);
+export type ExceptionValue = z.infer<typeof ExceptionValue>;
+
+/** `exceptions` of an event: occurrence key → exception, at most 500 keys. */
+export const Exceptions = z
+  .record(z.string(), ExceptionValue)
+  .refine(
+    (r) =>
+      Object.keys(r).length <= MAX_EXCEPTIONS &&
+      Object.keys(r).every((k) => OccurrenceKey.safeParse(k).success),
+  );
+export type Exceptions = z.infer<typeof Exceptions>;
+
+/**
  * An event (para-model f.2, ADR-023). A timed event keeps its wall clock (`startLocal`, `endLocal`,
  * `YYYY-MM-DDTHH:mm`) in `timezone` (changing the zone keeps the wall clock, EV-04 c3); an all-day
  * event has plain dates (`startDate`, `endDate`, end inclusive), the same for every viewer (D7); the
  * other pair is null. `rrule`: the repeat rule (null: a single event); `exceptions`: overrides per
- * occurrence key, as stored (f.3; written from step 8c on). Read only, derived by the server:
+ * occurrence key (f.3; written with `PATCH|DELETE /api/events/:id/occurrences/:key`). Read only, derived by the server:
  * `startsAt` / `endsAt` (the first occurrence's instants; all-day: the dates at 00:00 UTC, `endsAt`
  * the day after `endDate`) and `recurrenceEndsAt` (the end of the last occurrence; null: the series
  * never ends; a single event: `endsAt`).
@@ -152,7 +196,7 @@ export const CalendarEvent = z.object({
   endDate: DateOnly.nullable(),
   timezone: z.string(),
   rrule: z.string().nullable(),
-  exceptions: z.record(z.string(), z.unknown()),
+  exceptions: Exceptions,
   startsAt: Timestamp,
   endsAt: Timestamp,
   recurrenceEndsAt: Timestamp.nullable(),
@@ -411,7 +455,7 @@ export const CreateEventBody = z
 export type CreateEventBody = z.infer<typeof CreateEventBody>;
 
 /**
- * `PATCH /api/events/:id` edits the whole series (occurrence scopes come with step 8c). The fields
+ * `PATCH /api/events/:id` edits the whole series ("only this event": `OccurrencePatchBody`). The fields
  * must fit the merged event: `startLocal` / `endLocal` only on a timed one, `startDate` / `endDate`
  * only on an all-day one; switching `allDay` needs both fields of the new kind (the old pair is
  * cleared). The order of start and end, the rule's UNTIL form and its dates are checked by the API.
@@ -425,6 +469,45 @@ export const UpdateEventBody = z.strictObject({
   location: z.string().max(500).nullable().optional(),
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
+
+/** Which occurrences an occurrence edit applies to (EV-06); only `this` until step 8c (501). */
+export const OccurrenceScope = z.enum(['this', 'following', 'all']);
+export type OccurrenceScope = z.infer<typeof OccurrenceScope>;
+
+/** Path of the occurrence routes: the event id and the occurrence key. */
+export const OccurrenceParams = z.object({ id: z.uuid(), key: OccurrenceKey });
+export type OccurrenceParams = z.infer<typeof OccurrenceParams>;
+
+/**
+ * `PATCH /api/events/:id/occurrences/:key` (f.3, EV-06 c2): with `scope: "this"` the fields are merged
+ * into that occurrence's override (time fields of the event's kind only; the end not before the start).
+ */
+export const OccurrencePatchBody = z.strictObject({
+  baseVersion: BaseVersion,
+  scope: OccurrenceScope,
+  title: ItemTitle.optional(),
+  description: PlainDescription.optional(),
+  startLocal: LocalDateTime.optional(),
+  endLocal: LocalDateTime.optional(),
+  startDate: DateOnly.optional(),
+  endDate: DateOnly.optional(),
+});
+export type OccurrencePatchBody = z.infer<typeof OccurrencePatchBody>;
+
+/** `DELETE /api/events/:id/occurrences/:key?scope=&baseVersion=` (EV-06 c6). */
+export const OccurrenceDeleteQuery = z.object({
+  scope: OccurrenceScope,
+  baseVersion: z
+    .string()
+    .regex(/^[1-9]\d{0,9}$/)
+    .transform(Number)
+    .pipe(BaseVersion.max(2147483647)),
+});
+export type OccurrenceDeleteQuery = z.infer<typeof OccurrenceDeleteQuery>;
+
+/** The answer of the occurrence routes: the event with its new `exceptions`. */
+export const OccurrenceResult = z.object({ event: CalendarEvent });
+export type OccurrenceResult = z.infer<typeof OccurrenceResult>;
 
 /**
  * `POST /api/documents|tasks|events/:id/move` (b.5): `folderId` (a folder of Resources; `home` absent or

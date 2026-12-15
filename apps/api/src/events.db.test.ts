@@ -441,6 +441,529 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
     expect(json(await call('GET', `/api/events/${e.id}`, t.viewer))).toEqual(cur);
   });
 
+  describe('occurrences: "only this event" (f.3, EV-06 c2, c6)', () => {
+    const K1 = '2027-03-01T09:00';
+    const K2 = '2027-03-08T09:00';
+    const weekly = (extra: object = {}) =>
+      timed({
+        startLocal: '2027-03-01T09:00',
+        endLocal: '2027-03-01T10:00',
+        timezone: 'UTC',
+        rrule: 'FREQ=WEEKLY',
+        ...extra,
+      });
+    const occ = (tok: string, id: string, key: string, body: object) =>
+      call('PATCH', `/api/events/${id}/occurrences/${key}`, tok, body);
+    const cancel = (tok: string, id: string, key: string, qs: string) =>
+      call('DELETE', `/api/events/${id}/occurrences/${key}?${qs}`, tok);
+    const ev = (res: { json: () => unknown }) => (res.json() as { event: Obj }).event;
+    const calendar = async (tok: string, from: string, to: string) =>
+      (
+        (
+          await call(
+            'GET',
+            `/api/spaces/${t.space}/calendar?from=${from}&to=${to}&tz=UTC&types=events`,
+            tok,
+          )
+        ).json() as {
+          events: {
+            eventId: string;
+            key: string;
+            title: string;
+            startsAt: string;
+            endsAt: string;
+            modified: boolean;
+          }[];
+        }
+      ).events;
+
+    it('PATCH writes and merges an override; DELETE cancels; new versions and revisions', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      let res = await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'this', title: 'Special' });
+      expect(res.statusCode).toBe(200);
+      expect(ev(res)).toMatchObject({
+        version: 2,
+        exceptions: { [K2]: { fields: { title: 'Special' } } },
+      });
+      res = await occ(t.owner, e.id, K2, {
+        baseVersion: 2,
+        scope: 'this',
+        startLocal: '2027-03-09T08:00',
+      });
+      expect(ev(res)).toMatchObject({
+        version: 3,
+        exceptions: { [K2]: { fields: { title: 'Special', startLocal: '2027-03-09T08:00' } } },
+      });
+      // a value equal to the original is dropped; an override left empty is removed
+      res = await occ(t.editor, e.id, K2, {
+        baseVersion: 3,
+        scope: 'this',
+        title: 'Meet',
+        startLocal: K2,
+      });
+      expect(ev(res)).toMatchObject({ version: 4, exceptions: {} });
+      res = await cancel(t.editor, e.id, K1, 'scope=this&baseVersion=4');
+      expect(res.statusCode).toBe(200);
+      expect(ev(res)).toMatchObject({ version: 5, exceptions: { [K1]: { cancelled: true } } });
+      // cancelling again changes nothing; a cancelled occurrence cannot be edited
+      res = await cancel(t.editor, e.id, K1, 'scope=this&baseVersion=5');
+      expect(ev(res).version).toBe(5);
+      res = await occ(t.editor, e.id, K1, { baseVersion: 5, scope: 'this', title: 'x' });
+      expect(res.statusCode).toBe(404);
+      const revs = (await call('GET', `/api/events/${e.id}/revisions`, t.viewer)).json() as {
+        items: { version: number; changedFields: string[] }[];
+      };
+      expect(revs.items[0]).toMatchObject({ version: 5, changedFields: ['exceptions'] });
+    });
+
+    it('400 wrong kind, end before start, bad key or body; 501 other scopes; 422; 404; 403; 409 archived', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      const single = await create(t.editor, 'events', timed());
+      const day = await create(t.editor, 'events', {
+        spaceId: t.space,
+        title: 'Day',
+        timezone: 'UTC',
+        allDay: true,
+        startDate: '2027-03-01',
+        endDate: '2027-03-01',
+        rrule: 'FREQ=DAILY',
+      });
+      const cases: [Awaited<ReturnType<typeof call>>, number, string][] = [
+        [
+          await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'this', startDate: '2027-03-08' }),
+          400,
+          'invalid_request',
+        ],
+        [
+          await occ(t.editor, day.id, '2027-03-02', {
+            baseVersion: 1,
+            scope: 'this',
+            startLocal: '2027-03-02T09:00',
+          }),
+          400,
+          'invalid_request',
+        ],
+        [
+          await occ(t.editor, e.id, K2, {
+            baseVersion: 1,
+            scope: 'this',
+            endLocal: '2027-03-08T08:00',
+          }),
+          400,
+          'invalid_request',
+        ],
+        [
+          await occ(t.editor, e.id, K2, {
+            baseVersion: 1,
+            scope: 'this',
+            startLocal: '2027-03-08T11:00',
+            endLocal: '2027-03-08T10:00',
+          }),
+          400,
+          'invalid_request',
+        ],
+        [
+          await occ(t.editor, e.id, 'nope', { baseVersion: 1, scope: 'this', title: 'x' }),
+          400,
+          'invalid_request',
+        ],
+        [await occ(t.editor, e.id, K2, { baseVersion: 1, title: 'x' }), 400, 'invalid_request'],
+        [
+          await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'this', location: 'x' }),
+          400,
+          'invalid_request',
+        ],
+        [await cancel(t.editor, e.id, K2, 'scope=this'), 400, 'invalid_request'],
+        [
+          await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'following', title: 'x' }),
+          501,
+          'not_implemented',
+        ],
+        [
+          await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'all', title: 'x' }),
+          501,
+          'not_implemented',
+        ],
+        [await cancel(t.editor, e.id, K2, 'scope=following&baseVersion=1'), 501, 'not_implemented'],
+        [await cancel(t.editor, e.id, K2, 'scope=all&baseVersion=1'), 501, 'not_implemented'],
+        [
+          await occ(t.editor, single.id, '2027-01-15T09:00', {
+            baseVersion: 1,
+            scope: 'this',
+            title: 'x',
+          }),
+          422,
+          'invalid_request',
+        ],
+        [
+          await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'this', title: 'x' }),
+          422,
+          'invalid_request',
+        ],
+        // not an occurrence of the rule: another day, another time, before the start, the other key form
+        [
+          await occ(t.editor, e.id, '2027-03-09T09:00', {
+            baseVersion: 1,
+            scope: 'this',
+            title: 'x',
+          }),
+          404,
+          'not_found',
+        ],
+        [
+          await occ(t.editor, e.id, '2027-03-08T10:00', {
+            baseVersion: 1,
+            scope: 'this',
+            title: 'x',
+          }),
+          404,
+          'not_found',
+        ],
+        [
+          await cancel(t.editor, e.id, '2027-02-22T09:00', 'scope=this&baseVersion=1'),
+          404,
+          'not_found',
+        ],
+        [await cancel(t.editor, e.id, '2027-03-08', 'scope=this&baseVersion=1'), 404, 'not_found'],
+        [
+          await occ(t.viewer, e.id, K2, { baseVersion: 1, scope: 'this', title: 'x' }),
+          403,
+          'forbidden',
+        ],
+        [await cancel(t.viewer, e.id, K2, 'scope=this&baseVersion=1'), 403, 'forbidden'],
+        [
+          await occ(await mint('ev-stranger'), e.id, K2, {
+            baseVersion: 1,
+            scope: 'this',
+            title: 'x',
+          }),
+          404,
+          'not_found',
+        ],
+      ];
+      for (const [res, status, error] of cases) {
+        expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([status, error]);
+      }
+      expect(json(await call('GET', `/api/events/${e.id}`, t.viewer)).version).toBe(1);
+      expect(
+        (await call('POST', `/api/events/${e.id}/archive`, t.editor, { baseVersion: 1 }))
+          .statusCode,
+      ).toBe(200);
+      for (const res of [
+        await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'this', title: 'x' }),
+        await cancel(t.editor, e.id, K2, 'scope=this&baseVersion=2'),
+      ]) {
+        expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([
+          409,
+          'archived',
+        ]);
+      }
+    });
+
+    it('per-key conflicts: different occurrences merge, the same one conflicts with exceptions.<key>', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      const K3 = '2027-03-15T09:00';
+      // concurrent edits of different occurrences, both from version 1
+      const [a, b] = await Promise.all([
+        occ(t.editor, e.id, K1, { baseVersion: 1, scope: 'this', title: 'First' }),
+        cancel(t.owner, e.id, K2, 'scope=this&baseVersion=1'),
+      ]);
+      expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+      let res = await occ(t.editor, e.id, K3, { baseVersion: 1, scope: 'this', title: 'Third' });
+      expect(ev(res)).toMatchObject({
+        version: 4,
+        exceptions: {
+          [K1]: { fields: { title: 'First' } },
+          [K2]: { cancelled: true },
+          [K3]: { fields: { title: 'Third' } },
+        },
+      });
+      // the same key changed since baseVersion 1: conflict, nothing written
+      res = await occ(t.owner, e.id, K1, { baseVersion: 1, scope: 'this', title: 'Mine' });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        error: 'conflict',
+        conflictingFields: [`exceptions.${K1}`],
+        current: { version: 4 },
+      });
+      res = await cancel(t.owner, e.id, K3, 'scope=this&baseVersion=2');
+      expect(res.json()).toMatchObject({ conflictingFields: [`exceptions.${K3}`] });
+      expect(json(await call('GET', `/api/events/${e.id}`, t.viewer)).version).toBe(4);
+      // a series change since baseVersion does not conflict with an occurrence edit
+      expect((await patch(t.owner, e.id, { baseVersion: 4, title: 'Renamed' })).statusCode).toBe(
+        200,
+      );
+      res = await occ(t.editor, e.id, '2027-03-22T09:00', {
+        baseVersion: 4,
+        scope: 'this',
+        title: 'Fourth',
+      });
+      expect(ev(res)).toMatchObject({ version: 6, title: 'Renamed' });
+    });
+
+    it('series PATCH: changed fields are stripped from overrides; a rule or start change prunes keys', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      await occ(t.editor, e.id, K1, {
+        baseVersion: 1,
+        scope: 'this',
+        title: 'A',
+        description: 'a',
+      });
+      await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'this', title: 'B' });
+      await cancel(t.editor, e.id, '2027-03-15T09:00', 'scope=this&baseVersion=3');
+      // the series title: removed from every override; K2 is left empty and removed
+      let res = await patch(t.editor, e.id, { baseVersion: 4, title: 'All' });
+      expect(json(res)).toMatchObject({
+        version: 5,
+        title: 'All',
+        exceptions: {
+          [K1]: { fields: { description: 'a' } },
+          '2027-03-15T09:00': { cancelled: true },
+        },
+      });
+      // the same value again strips nothing
+      await occ(t.editor, e.id, K2, { baseVersion: 5, scope: 'this', title: 'B' });
+      res = await patch(t.editor, e.id, { baseVersion: 6, title: 'All', location: 'Room' });
+      expect(Object.keys(json(res).exceptions as object).sort()).toEqual([
+        K1,
+        K2,
+        '2027-03-15T09:00',
+      ]);
+      // a new zone keeps the keys
+      res = await patch(t.editor, e.id, { baseVersion: 7, timezone: 'Europe/Amsterdam' });
+      expect(Object.keys(json(res).exceptions as object)).toHaveLength(3);
+      // every two weeks: 2027-03-08 is no longer an occurrence
+      res = await patch(t.editor, e.id, { baseVersion: 8, rrule: 'FREQ=WEEKLY;INTERVAL=2' });
+      expect(Object.keys(json(res).exceptions as object).sort()).toEqual([K1, '2027-03-15T09:00']);
+      // a new start time: no key is an occurrence any more
+      res = await patch(t.editor, e.id, {
+        baseVersion: 9,
+        startLocal: '2027-03-01T10:00',
+        endLocal: '2027-03-01T11:00',
+      });
+      expect(json(res)).toMatchObject({ version: 10, exceptions: {} });
+      // the rule removed: no exceptions
+      await occ(t.editor, e.id, '2027-03-15T10:00', { baseVersion: 10, scope: 'this', title: 'x' });
+      res = await patch(t.editor, e.id, { baseVersion: 11, rrule: null });
+      expect(json(res)).toMatchObject({ version: 12, exceptions: {} });
+    });
+
+    it('a series PATCH that rewrites a key changed by someone else since conflicts on that key', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      await occ(t.owner, e.id, K2, { baseVersion: 1, scope: 'this', title: 'Theirs' });
+      const res = await patch(t.editor, e.id, { baseVersion: 1, title: 'Series' });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ conflictingFields: [`exceptions.${K2}`] });
+      // a change that does not touch that key merges
+      expect((await patch(t.editor, e.id, { baseVersion: 1, location: 'Room' })).statusCode).toBe(
+        200,
+      );
+    });
+
+    it('restore brings exceptions back with the rule, and the derived instants', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      await occ(t.editor, e.id, K2, {
+        baseVersion: 1,
+        scope: 'this',
+        startLocal: '2027-03-10T09:00',
+      });
+      let res = await patch(t.editor, e.id, { baseVersion: 2, rrule: 'FREQ=DAILY;COUNT=1' });
+      expect(json(res)).toMatchObject({ version: 3, exceptions: {} });
+      res = await call('POST', `/api/events/${e.id}/revisions/2/restore`, t.editor, {
+        baseVersion: 3,
+      });
+      expect(json(res)).toMatchObject({
+        version: 4,
+        rrule: 'FREQ=WEEKLY',
+        recurrenceEndsAt: null,
+        exceptions: { [K2]: { fields: { startLocal: '2027-03-10T09:00' } } },
+      });
+      const one = await call('GET', `/api/events/${e.id}/revisions/2`, t.viewer);
+      expect(one.json()).toMatchObject({
+        snapshot: { exceptions: { [K2]: { fields: { startLocal: '2027-03-10T09:00' } } } },
+      });
+    });
+
+    it('scope following / all: access is checked before 501', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      for (const res of [
+        await occ(t.viewer, e.id, K2, { baseVersion: 1, scope: 'all', title: 'x' }),
+        await cancel(t.viewer, e.id, K2, 'scope=all&baseVersion=1'),
+      ]) {
+        expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([
+          403,
+          'forbidden',
+        ]);
+      }
+      const stranger = await mint('ev-stranger2');
+      const res = await cancel(stranger, e.id, K2, 'scope=following&baseVersion=1');
+      expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([404, 'not_found']);
+    });
+
+    it('all-day: a moved date keeps the span; the calendar shows the moved dates', async () => {
+      const e = await create(t.editor, 'events', {
+        spaceId: t.space,
+        title: 'Trip',
+        timezone: 'UTC',
+        allDay: true,
+        startDate: '2027-03-01',
+        endDate: '2027-03-02',
+        rrule: 'FREQ=WEEKLY',
+      });
+      const res = await occ(t.editor, e.id, '2027-03-08', {
+        baseVersion: 1,
+        scope: 'this',
+        startDate: '2027-03-10',
+      });
+      expect(ev(res)).toMatchObject({
+        version: 2,
+        exceptions: { '2027-03-08': { fields: { startDate: '2027-03-10' } } },
+      });
+      const list = (
+        (
+          await call(
+            'GET',
+            `/api/spaces/${t.space}/calendar?from=2027-03-08&to=2027-03-15&tz=UTC&types=events`,
+            t.viewer,
+          )
+        ).json() as { events: { eventId: string; [k: string]: unknown }[] }
+      ).events.filter((o) => o.eventId === e.id);
+      expect(list).toEqual([
+        expect.objectContaining({
+          key: '2027-03-08',
+          startDate: '2027-03-10',
+          endDate: '2027-03-11',
+          modified: true,
+        }),
+      ]);
+    });
+
+    it('DELETE replaces an override with cancelled; an earlier override end before a new start is 400', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'this', title: 'x' });
+      let res = await cancel(t.editor, e.id, K2, 'scope=this&baseVersion=2');
+      expect(ev(res)).toMatchObject({ version: 3, exceptions: { [K2]: { cancelled: true } } });
+      res = await occ(t.editor, e.id, K1, {
+        baseVersion: 3,
+        scope: 'this',
+        endLocal: '2027-03-01T09:30',
+      });
+      expect(ev(res).version).toBe(4);
+      res = await occ(t.editor, e.id, K1, {
+        baseVersion: 4,
+        scope: 'this',
+        startLocal: '2027-03-01T10:00',
+      });
+      expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([
+        400,
+        'invalid_request',
+      ]);
+    });
+
+    it('series PATCH: a new endLocal strips the override end and keeps its moved start; an allDay switch clears all', async () => {
+      const e = await create(t.editor, 'events', weekly());
+      await occ(t.editor, e.id, K2, {
+        baseVersion: 1,
+        scope: 'this',
+        startLocal: '2027-03-09T08:00',
+        endLocal: '2027-03-09T12:00',
+      });
+      let res = await patch(t.editor, e.id, { baseVersion: 2, endLocal: '2027-03-01T11:00' });
+      expect(json(res)).toMatchObject({
+        version: 3,
+        exceptions: { [K2]: { fields: { startLocal: '2027-03-09T08:00' } } },
+      });
+      expect(
+        (json(res).exceptions as Record<string, { fields: object }>)[K2]!.fields,
+      ).not.toHaveProperty('endLocal');
+      res = await patch(t.editor, e.id, {
+        baseVersion: 3,
+        allDay: true,
+        startDate: '2027-03-01',
+        endDate: '2027-03-01',
+      });
+      expect(json(res)).toMatchObject({ version: 4, allDay: true, exceptions: {} });
+    });
+
+    it('the 501st exception is 400', async () => {
+      const e = await create(
+        t.editor,
+        'events',
+        weekly({
+          rrule: 'FREQ=DAILY',
+          startLocal: '2027-01-01T09:00',
+          endLocal: '2027-01-01T10:00',
+        }),
+      );
+      await admin(urlFor(adminUrl!, DB_NAME), (c) =>
+        c.query(
+          `update events set exceptions = (select jsonb_object_agg(
+             to_char(timestamp '2027-01-01 09:00' + i * interval '1 day', 'YYYY-MM-DD"T"HH24:MI'),
+             '{"cancelled": true}'::jsonb) from generate_series(0, 499) i) where id = $1`,
+          [e.id],
+        ),
+      );
+      const res = await cancel(t.editor, e.id, '2028-06-01T09:00', 'scope=this&baseVersion=2');
+      expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([
+        400,
+        'invalid_request',
+      ]);
+      const cur = json(await call('GET', `/api/events/${e.id}`, t.viewer));
+      expect([cur.version, Object.keys(cur.exceptions as object).length]).toEqual([2, 500]);
+    });
+
+    it('the calendar applies exceptions: modified, cancelled, moved into and out of the range', async () => {
+      const e = await create(
+        t.editor,
+        'events',
+        weekly({
+          title: 'Cal',
+          startLocal: '2027-05-03T09:00',
+          endLocal: '2027-05-03T10:00',
+          rrule: 'FREQ=WEEKLY;COUNT=4',
+        }),
+      );
+      await occ(t.editor, e.id, '2027-05-03T09:00', {
+        baseVersion: 1,
+        scope: 'this',
+        title: 'Changed',
+      });
+      await cancel(t.editor, e.id, '2027-05-10T09:00', 'scope=this&baseVersion=2');
+      // the last occurrence moved far after the series' end (outside start_at / recurrence_end_at)
+      await occ(t.editor, e.id, '2027-05-24T09:00', {
+        baseVersion: 3,
+        scope: 'this',
+        startLocal: '2027-08-02T09:00',
+      });
+      // one moved from inside May to before the series' start
+      await occ(t.editor, e.id, '2027-05-17T09:00', {
+        baseVersion: 4,
+        scope: 'this',
+        startLocal: '2027-04-01T09:00',
+        endLocal: '2027-04-01T09:30',
+      });
+      const mine = (list: Awaited<ReturnType<typeof calendar>>) =>
+        list
+          .filter((o) => o.eventId === e.id)
+          .map((o) => [o.key, o.title, o.startsAt, o.endsAt, o.modified]);
+      expect(mine(await calendar(t.viewer, '2027-05-01', '2027-06-01'))).toEqual([
+        [
+          '2027-05-03T09:00',
+          'Changed',
+          '2027-05-03T09:00:00.000Z',
+          '2027-05-03T10:00:00.000Z',
+          true,
+        ],
+      ]);
+      expect(mine(await calendar(t.viewer, '2027-08-01', '2027-08-03'))).toEqual([
+        ['2027-05-24T09:00', 'Cal', '2027-08-02T09:00:00.000Z', '2027-08-02T10:00:00.000Z', true],
+      ]);
+      expect(mine(await calendar(t.viewer, '2027-04-01', '2027-04-02'))).toEqual([
+        ['2027-05-17T09:00', 'Cal', '2027-04-01T09:00:00.000Z', '2027-04-01T09:30:00.000Z', true],
+      ]);
+    });
+  });
+
   it('the events list returns series whose range may overlap', async () => {
     const t2 = await team('evl');
     const mk = (title: string, extra: object) =>

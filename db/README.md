@@ -49,12 +49,14 @@ pnpm db:test        # or: sh db/run.sh
 Exit status 0 means every check passed; the run stops at the first failure.
 
 What the checks cover is listed in [`docs/database/README.md`](../docs/database/README.md) ("What `tests.sql` covers"); among
-them the event columns (local times, dates, zone, rule, exceptions; the shape CHECK, the unknown-zone
+them the event columns (local times, dates, zone, rule, exceptions and their shape check
+`is_valid_exceptions`; the shape CHECK, the unknown-zone
 trigger, derived instants outside `changed_fields`), the task columns (`due_date`, statuses without
 `cancelled`, the description limit), assignees and
 former members (`not_a_member`, `space_former_members`, `shares_space_with`, `restore_revision`), routines
 (`is_valid_rrule`, the `repeat_*` columns, `task_completions`, `complete_task`, `undo_task_completion`,
-`use_complete`) and the column-level INSERT grants of `organizer_app`.
+`use_complete`) and the column-level INSERT and UPDATE grants of `organizer_app` (no `version`,
+`created_at`, `updated_at` on update).
 
 Without `psql` on the host, run it inside a `postgres:16` container:
 

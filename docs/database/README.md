@@ -175,8 +175,15 @@ passwords and has no guest mode.
   `events_shape_check`: exactly one of the two pairs, per `all_day`, with the end not before the start.
 - `rrule` (CHECK `events_rrule_check`: `is_valid_rrule`; CHECK `events_rrule_until_check`: UNTIL is a
   local date-time on a timed event, a date on an all-day one; `tasks_rrule_until_check`: a task's UNTIL
-  is a date); `exceptions` jsonb (default `{}`, CHECK
-  `events_exceptions_check`: an object with at most 500 keys, `jsonb_key_count`; written from step 8c);
+  is a date); `exceptions` jsonb (f.3, default `{}`, CHECK
+  `events_exceptions_check`: an object with at most 500 keys, `jsonb_key_count`, and
+  `is_valid_exceptions(exceptions, all_day)`: keys `YYYY-MM-DDTHH:MI` (timed) or `YYYY-MM-DD` (all-day),
+  real dates, the occurrence's original local start; values exactly `{"cancelled": true}` or
+  `{"fields": {…}}` with at least one of `title` (trimmed, 1–200), `description` (≤ 10 000),
+  `startLocal`/`endLocal` (timed) or `startDate`/`endDate` (all-day). That a key is an occurrence of the
+  rule and an override's end is not before its start are the API's checks. Exceptions share the event's
+  version, revisions and `restore_revision`; `changed_fields` names `exceptions`, and the API diffs it
+  per key against the snapshot at `baseVersion`);
   `description` plain text ≤ 10 000 code points (`events_description_check`). The old `recurrence` column
   is gone.
 - Derived, written by the API only (`@organizer/rules`, the expansion's zone code; never `at time zone`):
@@ -191,8 +198,11 @@ passwords and has no guest mode.
 - `events_range_idx (space_id, start_at, recurrence_end_at) where deleted_at is null and archived_at is
   null`: the calendar's candidate series (`start_at < to + 1 day` and `recurrence_end_at` null or
   `> from - 1 day`).
+- `events_exceptions_idx (space_id) where rrule is not null and exceptions <> '{}' and deleted_at is null
+  and archived_at is null`: the calendar's second candidate query (series with moved occurrences, f.3).
 - `organizer_app`: INSERT on the local, date, zone, rule and derived columns (not `exceptions`); UPDATE on
-  those and `exceptions`; never `version` on insert, the timestamps or `*_by` (as for every entity table).
+  those and `exceptions`; never `version`, `created_at`, `updated_at` or `*_by`, on insert or update (as
+  for every entity table: they are trigger-owned, 42501).
 
 ## Routines (para-model e, D21; TK-09 to TK-11)
 
@@ -528,7 +538,11 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   malformed ones; `events_shape_check` (missing end, end before start, dates on a timed event, times on an
   all-day one, end date before start date); `t0_event_check` (`unknown_timezone` on insert and update,
   `event_fields`); `events_rrule_check`; `events_rrule_until_check` and `tasks_rrule_until_check`; the description limit; 500 exceptions accepted, 501 and a non-object
-  rejected; a change of only the derived instants makes no version, and `changed_fields` names the local
+  rejected; `is_valid_exceptions`: date keys and overrides on an all-day event, local ones on a timed
+  event; the other key form, unreal dates, `cancelled: false`, mixed or empty values, unknown or
+  other-kind fields, untrimmed or empty titles, a long description, and switching `all_day` with keys of
+  the old form rejected; `organizer_app` cannot UPDATE `version`, `created_at`, `updated_at`, `*_by`,
+  `home_changed_at` or `tasks.repeat_count` (42501); a change of only the derived instants makes no version, and `changed_fields` names the local
   field, not the derived one; `restore_revision` restores the local fields and leaves the derived ones; the
   column grants of `organizer_app`.
 - Former members: a row on removal and on leaving, dropped on rejoining; readable by members (a viewer

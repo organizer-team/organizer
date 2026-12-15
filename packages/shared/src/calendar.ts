@@ -39,7 +39,8 @@ export type CalendarQuery = z.infer<typeof CalendarQuery>;
  * are the instants (the event's wall clock in its `timezone`); all-day: `startDate` / `endDate` (end
  * inclusive, the same for every viewer) and the instants are those dates at 00:00 UTC (`endsAt` the day
  * after `endDate`). `recurring`: the event has a rule; `modified`: the occurrence has its own changes
- * (always false until step 8c).
+ * (an override, f.3; `title` is then the overridden one and the instants the moved ones; `key` stays
+ * the original start).
  */
 export const Occurrence = z.object({
   eventId: z.uuid(),
