@@ -606,6 +606,11 @@ create table task_completions (
 create index task_completions_task_idx on task_completions (task_id, completed_at desc, id);
 ```
 
+Implemented 2026-12-15: `before_state` also holds `completed_at` and `repeat_start` (status, due_date,
+completed_at, repeat_rule, repeat_start, repeat_count), and the index is
+`task_completions_task_idx (task_id, completed_at desc, id desc)` (the list order). The rule CHECK on tasks
+is named `routine_needs_start`.
+
 ### e.3 Complete (atomic)
 
 `POST /api/tasks/:id/complete { baseVersion, completedOn, nextDueDate? }` (editor, owner) runs
@@ -633,6 +638,12 @@ create index task_completions_task_idx on task_completions (task_id, completed_a
   accident.
 
 Returns `{ task, completion }`. Live: `task.updated` (the client refetches the history, TK-11 c3).
+
+Implemented 2026-12-15: the signature is `complete_task(p_task, p_base_version, p_next_due date, p_ended
+boolean)`, with no `p_completed_on`. The API locks the task, checks `baseVersion` and `completedOn`, computes the
+next date and whether the routine ends (`@organizer/rules`), and passes `next_due` and `ended`. The function
+re-checks access and the version and writes the task and the completion row. A task that does not repeat is
+completed by the API itself, like PATCH.
 
 ### e.4 Undo a completion (TK-10 c6)
 

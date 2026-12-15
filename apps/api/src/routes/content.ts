@@ -53,6 +53,7 @@ import {
   toSummary,
 } from '../content/history.js';
 import { isValidPosition } from '../content/position.js';
+import { checkRoutineDate, ruleSetup, STATUS_COLUMNS, todayOf } from '../content/routines.js';
 import { listTasks } from '../content/tasks-list.js';
 import { toArea, toFolder, toProject } from '../content/para-map.js';
 import {
@@ -119,6 +120,10 @@ export const toTask = (r: RowOf['task']): Task =>
     assigneeId: r.assignee_id,
     priority: r.priority,
     position: r.position,
+    repeatRule: r.repeat_rule,
+    repeatStart: r.repeat_start,
+    repeatMode: r.repeat_mode,
+    repeatCount: r.repeat_count,
   });
 
 export const toEvent = (r: RowOf['event']): CalendarEvent =>
@@ -141,10 +146,16 @@ export const FIELD_COLUMNS = {
   task: {
     title: ['title'],
     description: ['description'],
-    status: ['status', 'completed_at'],
+    // a routine's completion changes repeat_count (and due_date): a PATCH of status then conflicts (e.5)
+    status: STATUS_COLUMNS,
     dueDate: ['due_date'],
     assigneeId: ['assignee_id'],
     priority: ['priority'],
+    repeatRule: ['repeat_rule'],
+    repeatStart: ['repeat_start'],
+    repeatMode: ['repeat_mode'],
+    // the client's date, not a field
+    today: [],
   },
   event: {
     title: ['title'],
@@ -156,6 +167,37 @@ export const FIELD_COLUMNS = {
     timezone: ['timezone'],
   },
 } as const satisfies Record<ItemKind, Record<string, readonly string[]>>;
+
+/**
+ * The rule columns a task PATCH writes (TK-09, para-model e.1): `repeatRule: null` stops repeating (due
+ * date and start kept). A rule newly set or changed goes through `ruleSetup`: `repeatStart` from the body,
+ * else the due date (given or stored; with none, the rule's first date from `today`, which also becomes
+ * the due date). A new `repeatStart` alone under the current rule is checked the same way. With a rule,
+ * `repeatStart: null` is 400, and a new `dueDate` must lie in the routine window (`checkRoutineDate`).
+ * `repeatStart` without any rule is stored as given.
+ */
+function routinePatch(cur: RowOf['task'], body: UpdateTaskBody): Record<string, unknown> {
+  const set: Record<string, unknown> = {};
+  const today = todayOf(body);
+  const rule = body.repeatRule !== undefined ? body.repeatRule : cur.repeat_rule;
+  const ruleSet = body.repeatRule != null && body.repeatRule !== cur.repeat_rule;
+  if (rule === null) {
+    if (body.repeatRule === null) set.repeat_rule = null;
+    if (body.repeatStart !== undefined) set.repeat_start = body.repeatStart;
+    return set;
+  }
+  if (body.repeatStart === null) throw invalidRequest();
+  const due = body.dueDate !== undefined ? body.dueDate : cur.due_date;
+  if (!ruleSet && body.repeatStart === undefined) {
+    if (body.dueDate !== undefined) checkRoutineDate(body.dueDate, today);
+    return set;
+  }
+  const r = ruleSetup({ rule, start: body.repeatStart ?? null, due, ruleSet, today });
+  if (ruleSet) set.repeat_rule = rule;
+  set.repeat_start = r.start;
+  if (r.due !== due) set.due_date = r.due;
+  return set;
+}
 
 /** 400 invalid_position unless `position` is absent or a valid fractional-index key. */
 export function checkPosition(position: string | undefined): void {
@@ -452,6 +494,19 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const me = currentUser(request);
     const body = parse(CreateTaskBody, request.body);
     checkPosition(body.position);
+    // routine (TK-09 c3): with a rule and no due date, the first date of the rule from `today`
+    const today = todayOf(body);
+    if (body.repeatRule != null && body.repeatStart === null) throw invalidRequest();
+    const rule =
+      body.repeatRule == null
+        ? { start: body.repeatStart ?? null, due: body.dueDate ?? null }
+        : ruleSetup({
+            rule: body.repeatRule,
+            start: body.repeatStart ?? null,
+            due: body.dueDate ?? null,
+            ruleSet: true,
+            today,
+          });
     const row = await tx(me.id, async (trx) => {
       const { position, ...home } = await placeNew(trx, 'task', body);
       const status = body.status ?? 'todo';
@@ -465,10 +520,13 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           description: body.description ?? '',
           status,
           completed_at: status === 'done' ? sql<Date>`now()` : null,
-          due_date: body.dueDate ?? null,
+          due_date: rule.due,
           assignee_id: body.assigneeId ?? null,
           priority: body.priority ?? 0,
           position,
+          repeat_rule: body.repeatRule ?? null,
+          repeat_start: rule.start,
+          repeat_mode: body.repeatMode ?? 'by_schedule',
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -494,6 +552,8 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         if (body.dueDate !== undefined) set.due_date = body.dueDate;
         if (body.assigneeId !== undefined) set.assignee_id = body.assigneeId;
         if (body.priority !== undefined) set.priority = body.priority;
+        if (body.repeatMode !== undefined) set.repeat_mode = body.repeatMode;
+        Object.assign(set, routinePatch(cur, body));
         return set;
       }),
     );

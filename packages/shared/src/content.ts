@@ -1,3 +1,4 @@
+import { isValidRule } from '@organizer/rules/grammar';
 import { z } from 'zod';
 
 // Content API (documents, tasks, events): request and response shapes.
@@ -77,6 +78,17 @@ export const TaskStatus = z.enum(['todo', 'in_progress', 'done']);
 export type TaskStatus = z.infer<typeof TaskStatus>;
 
 /**
+ * A repeat rule (para-model f.1, the date-only subset of tasks, e.1): `FREQ=…;INTERVAL=…;BYDAY=…`
+ * without the `RRULE:` prefix; the grammar is `@organizer/rules/grammar` (dependency-free), the same as
+ * the database's `is_valid_rrule`.
+ */
+export const RepeatRule = z.string().max(200).refine(isValidRule);
+
+/** How a routine's next due date is found on completion (para-model e.3). */
+export const RepeatMode = z.enum(['by_schedule', 'from_completion', 'ask']);
+export type RepeatMode = z.infer<typeof RepeatMode>;
+
+/**
  * A task; `done` is derived (`status === 'done'`), `completedAt` is set by the server. `dueDate` is a
  * date only (D20); `description` plain text; `assigneeId` a user who is or was a member of the space
  * (a former member stays assigned, D5).
@@ -93,6 +105,12 @@ export const Task = z.object({
   assigneeId: z.uuid().nullable(),
   priority: z.number().int().min(0).max(3),
   position: z.string(),
+  /** Routines (para-model e.1): the rule (null: not repeating), its start (DTSTART), the mode, and the
+   * completions counted since the rule or its start last changed (for COUNT). */
+  repeatRule: z.string().nullable(),
+  repeatStart: DateOnly.nullable(),
+  repeatMode: RepeatMode,
+  repeatCount: z.number().int().min(0),
 });
 export type Task = z.infer<typeof Task>;
 
@@ -136,6 +154,9 @@ export const TaskListEntry = z.object({
   folderId: z.uuid().nullable(),
   homePath: z.array(HomePathEntry),
   assignee: z.object({ id: z.uuid(), name: z.string(), former: z.boolean() }).nullable(),
+  /** Routines: the rule (null: not repeating) and the mode. */
+  repeatRule: z.string().nullable(),
+  repeatMode: RepeatMode,
   version: z.number().int().min(1),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -191,7 +212,7 @@ export type TaskSort = z.infer<typeof TaskSort>;
  * `assignee` (comma lists, any of), `dueBefore` / `dueAfter` (dates, inclusive), `noDue` (no due date;
  * not with a due range), at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in
  * it; `subfolders=true`: anywhere below it). Done tasks are left out unless `includeDone=true` or
- * `status` names `done`. `sort` (default `due`, tasks without a date last in both orders), `order`
+ * `status` names `done`. `repeating` (`true` routines only, `false` none). `sort` (default `due`, tasks without a date last in both orders), `order`
  * (default `asc`); ties by id in the same direction.
  */
 export const TasksListQuery = ListQuery.extend({
@@ -205,6 +226,8 @@ export const TasksListQuery = ListQuery.extend({
   folderId: z.uuid().optional(),
   subfolders: Flag.optional(),
   includeDone: Flag.optional(),
+  /** `true`: only routines (Resources › Routines, e.1); `false`: only tasks that do not repeat. */
+  repeating: Flag.optional(),
   sort: TaskSort.default('due'),
   order: z.enum(['asc', 'desc']).default('asc'),
 })
@@ -266,6 +289,19 @@ export const UpdateDocumentBody = z.strictObject({
 });
 export type UpdateDocumentBody = z.infer<typeof UpdateDocumentBody>;
 
+/**
+ * Routine fields of a task create or PATCH (TK-09): `repeatRule` (null: stop repeating, the due date is
+ * kept), `repeatStart` (the rule's start; absent: the due date), `repeatMode`, and `today` (the client's
+ * local date, within one day of the server's UTC date; default the server's UTC date): with a rule and
+ * no due date the first due date is the rule's first date on or after `today` (TK-09 c3).
+ */
+const RoutineFields = {
+  repeatRule: RepeatRule.nullable().optional(),
+  repeatStart: DateOnly.nullable().optional(),
+  repeatMode: RepeatMode.optional(),
+  today: DateOnly.optional(),
+};
+
 export const CreateTaskBody = z
   .strictObject({
     spaceId: z.uuid(),
@@ -276,6 +312,7 @@ export const CreateTaskBody = z
     assigneeId: z.uuid().nullable().optional(),
     priority: z.number().int().min(0).max(3).optional(),
     position: Position.optional(),
+    ...RoutineFields,
     ...Placement,
   })
   .refine(placementOk);
@@ -289,6 +326,7 @@ export const UpdateTaskBody = z.strictObject({
   dueDate: DateOnly.nullable().optional(),
   assigneeId: z.uuid().nullable().optional(),
   priority: z.number().int().min(0).max(3).optional(),
+  ...RoutineFields,
 });
 export type UpdateTaskBody = z.infer<typeof UpdateTaskBody>;
 

@@ -38,8 +38,8 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_former_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (692 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_former_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `task_completions`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (744 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -166,6 +166,48 @@ passwords and has no guest mode.
 - RLS: content and link tables and `link_log` are readable by any member (viewer); insert and update need
   editor; links can be deleted (unlinked) by an editor; content rows have no delete policy; `link_log` has
   no write policy or grant.
+
+## Routines (para-model e, D21; TK-09 to TK-11)
+
+- A routine is one task with a repeat rule: `tasks.repeat_rule` (CHECK `is_valid_rrule`), `repeat_start`
+  (the rule's DTSTART; CHECK: required with a rule), `repeat_mode` (`by_schedule` default |
+  `from_completion` | `ask`), `repeat_count` (completions counted for COUNT, default 0).
+- `is_valid_rrule(text)` (immutable, grammar only, the same rules as `@organizer/rules` `parseRule`): one
+  line, no `RRULE:` prefix, `KEY=VALUE` parts joined by `;`, keys unique, any order; `FREQ` DAILY | WEEKLY |
+  MONTHLY | YEARLY (required); `INTERVAL` 1–999; `BYDAY` for WEEKLY a list of MO..SU (no duplicates), for
+  MONTHLY one of `1MO`..`4MO` or `-1MO`; `BYMONTHDAY` 1–31 (MONTHLY, one value, not with BYDAY); at most one
+  of `UNTIL` (a real date `YYYYMMDD`) and `COUNT` 1–1000; nothing else. A COUNT or UNTIL that makes no
+  sense for the start (no date at all) is the API's 400.
+- CHECK `routine_needs_start` (a rule needs `repeat_start`).
+- `task_completions` (`id`, `space_id`, `task_id`, `completed_at`, `completed_by` (on delete set null),
+  `due_date` completed, `next_due_date` (null: no date or the routine ended), `before_state` jsonb
+  (status, due_date, completed_at, repeat_rule, repeat_start, repeat_count), `task_version` = the version
+  the completion produced; FK `(space_id, task_id)` → tasks on delete cascade, so deleting a task forever,
+  purging, deleting the space or the account removes it). RLS: select for any member (viewer); no
+  insert, update or delete grant for `organizer_app`.
+- `complete_task(task, base_version, next_due, ended)` (security definer; editor or owner): the API locks
+  the task, checks `baseVersion`, computes the next date in TypeScript (`@organizer/rules`) and calls it in
+  the same transaction. It re-checks access (`task_require_editable`: P0002 `not_found`, 42501 viewer,
+  55000 `archived`), the version (22023 `base_version_ahead` / `base_version_stale`) and that the task
+  repeats (22023 `not_a_routine`). Not ended: `due_date` = next (null allowed), `status` todo,
+  `completed_at` null, `repeat_count + 1`; ended: `status` done, `completed_at` now(), `repeat_rule` null,
+  `repeat_count + 1`. One revision and one `task_completions` row either way.
+- `undo_task_completion(task, completion, base_version)` (security definer): only the latest completion
+  (highest `task_version`) and only while the task is at that version and `base_version` equals it (else
+  22023 `base_version_stale`; above it `base_version_ahead`); unknown completion P0002 `not_found`.
+  Restores `before_state` as a new version and deletes the row. Both functions write with
+  `app.completing` set, honoured only for the table owner (`is_completing`, the `is_system_move` pattern);
+  the other security definer functions that write tasks (`delete_forever`, `empty_trash`,
+  `delete_space_forever`, `purge_trash`, `trash_remove_entry`) clear it on entry, so a forged marker
+  never reaches them.
+- Trigger `t1_routine` (`task_routine_guard`, invoker): outside those functions, `repeat_count` resets to
+  0 when `repeat_rule` or `repeat_start` changes, and a routine cannot become done (insert done with a
+  rule, or status changed to done while a rule is set after the update): 23514 `use_complete` (API 422).
+  Setting a rule on a task that is already done is allowed.
+- `restore_revision` restores `repeat_rule`, `repeat_start`, `repeat_mode` and `due_date`, never
+  completion rows; `repeat_count` is not written (no grant): `t1_routine` resets it when the rule or start
+  changes, else it keeps counting the logged completions. `organizer_app` may insert and update
+  `repeat_rule`, `repeat_start`, `repeat_mode`, never `repeat_count`.
 
 ## Trash
 
@@ -366,7 +408,7 @@ new version). The generated `search` column (GIN index) follows `plain_text`, so
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 692 `ok:` lines (on 2026-12-14): one per call of `test.check(...)`,
+A run of `tests.sql` prints 744 `ok:` lines (on 2026-12-15): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (some sections
 run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
@@ -439,6 +481,20 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   assignee who leaves keeps the task, which stays editable (also setting the same assignee again), and
   cannot be set on another task; `restore_revision` keeps a departed snapshot assignee only while current,
   else null, and keeps a current member.
+- Routines: `repeat_mode` values and the four columns; `is_valid_rrule` accepts the grammar and rejects
+  every case outside it (prefix, case, empty part, unknown and forbidden keys, INTERVAL 0/1000, COUNT
+  0/1001, UNTIL with COUNT, impossible UNTIL dates, BYDAY misuse, BYMONTHDAY with BYDAY); a rule without
+  `repeat_start`; `organizer_app` cannot write `repeat_count` or `task_completions`; a routine cannot be
+  updated or inserted done (`use_complete`, also with a forged `app.completing`), a rule may be set on a
+  done task; `complete_task` (stale and ahead versions, not a routine, the completion row and its
+  `before_state`, one revision with `due_date` and `repeat_count`, "No date", the ending completion);
+  `undo_task_completion` (not the latest, stale, unknown, another task's, after another edit; restores
+  as a new version and deletes the row; undoing the final completion); `repeat_count` reset on rule or
+  start change, kept on a mode change; `restore_revision` restores the rule fields and keeps completions;
+  archived 55000; a viewer reads completions but cannot complete, a non-member reads none and gets
+  `not_found`; an editor completes; `organizer_auth` cannot execute the functions; `delete_forever`
+  (which clears a forged `app.completing`), `empty_trash`, `purge_trash` and `delete_space_forever` delete
+  the completions; account deletion keeps a shared space's completions with `completed_by` null.
 - Former members: a row on removal and on leaving, dropped on rejoining; readable by members (a viewer
   too), not by the former member; no client insert, update or delete; `shares_space_with` and
   `users_select` keep a former member's name and email readable; account deletion and deleting a space

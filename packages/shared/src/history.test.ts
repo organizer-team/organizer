@@ -44,6 +44,10 @@ const task = {
   assigneeId: null,
   priority: 1,
   position: 'a0',
+  repeatRule: null,
+  repeatStart: null,
+  repeatMode: 'by_schedule',
+  repeatCount: 0,
 };
 
 describe('history schemas', () => {

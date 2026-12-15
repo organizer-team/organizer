@@ -2480,6 +2480,274 @@ begin
 end $$;
 select test.as_admin();
 
+-- ---------------------------------------------------------------- routines (para-model e, TK-09 to TK-11)
+-- A fresh space "Routines": Alice owner, Carol editor, Bob viewer; Dave is not a member.
+
+select test.as_admin();
+do $$
+declare sp uuid;
+begin
+  insert into spaces (title, created_by) values ('Routines', test.id('a')) returning id into sp;
+  insert into space_members (space_id, user_id, role) values (sp, test.id('c'), 'editor'), (sp, test.id('b'), 'viewer');
+  perform set_config('t.space_rt', sp::text, false);
+
+  perform test.check(enum_range(null::repeat_mode)::text = '{by_schedule,from_completion,ask}',
+                     'repeat_mode is by_schedule, from_completion, ask');
+  perform test.check((select array_agg(column_name::text order by column_name) from information_schema.columns
+                       where table_schema = 'public' and table_name = 'tasks' and column_name like 'repeat%')
+                     = '{repeat_count,repeat_mode,repeat_rule,repeat_start}',
+                     'tasks have repeat_rule, repeat_start, repeat_mode, repeat_count');
+  perform test.check((select bool_and(is_valid_rrule(r)) from unnest(array[
+                       'FREQ=DAILY', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR', 'BYDAY=-1FR;FREQ=MONTHLY',
+                       'FREQ=MONTHLY;BYDAY=4SU', 'FREQ=MONTHLY;BYMONTHDAY=31', 'FREQ=YEARLY;UNTIL=20280229',
+                       'FREQ=DAILY;COUNT=1000', 'FREQ=DAILY;INTERVAL=999', 'FREQ=DAILY;COUNT=1']) r),
+                     'is_valid_rrule accepts the grammar (weekly days, Nth weekday, month day, UNTIL, COUNT, bounds)');
+  perform test.check(not (select bool_or(coalesce(is_valid_rrule(r), true)) from unnest(array[
+                       '', 'RRULE:FREQ=DAILY', 'freq=daily', 'FREQ=DAILY;', 'INTERVAL=2', 'FREQ=HOURLY',
+                       'FREQ=DAILY;FREQ=DAILY', 'FREQ=DAILY;INTERVAL=0', 'FREQ=DAILY;INTERVAL=1000',
+                       'FREQ=DAILY;INTERVAL=01', 'FREQ=DAILY;COUNT=0', 'FREQ=DAILY;COUNT=1001',
+                       'FREQ=DAILY;COUNT=2;UNTIL=20271231', 'FREQ=DAILY;UNTIL=20270230',
+                       'FREQ=DAILY;UNTIL=20270229', 'FREQ=DAILY;UNTIL=20271231T000000Z', 'FREQ=DAILY;BYDAY=MO',
+                       'FREQ=YEARLY;BYDAY=MO', 'FREQ=WEEKLY;BYDAY=1MO', 'FREQ=WEEKLY;BYDAY=MO,MO',
+                       'FREQ=WEEKLY;BYDAY=MO,,TU', 'FREQ=MONTHLY;BYDAY=MO', 'FREQ=MONTHLY;BYDAY=5MO',
+                       'FREQ=MONTHLY;BYDAY=+1MO', 'FREQ=MONTHLY;BYDAY=1MO,2MO', 'FREQ=MONTHLY;BYMONTHDAY=0',
+                       'FREQ=MONTHLY;BYMONTHDAY=32', 'FREQ=MONTHLY;BYMONTHDAY=1,2', 'FREQ=WEEKLY;BYMONTHDAY=1',
+                       'FREQ=MONTHLY;BYMONTHDAY=1;BYDAY=1MO', 'FREQ=MONTHLY;BYSETPOS=1', 'FREQ=WEEKLY;WKST=SU',
+                       'FREQ=DAILY;BYHOUR=9']) r),
+                     'is_valid_rrule rejects everything outside the grammar');
+  perform test.check(not is_valid_rrule(null), 'is_valid_rrule(null) is false');
+end $$;
+
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('space_rt'); t uuid; d uuid; c1 uuid; c2 uuid; v int; n int;
+begin
+  perform test.fails_c(format('insert into tasks (space_id, title, repeat_rule) values (%L, ''x'', ''FREQ=DAILY'')', sp),
+                       'a rule needs repeat_start', '23514', 'routine_needs_start');
+  perform test.fails_c(format('insert into tasks (space_id, title, repeat_rule, repeat_start) values (%L, ''x'', ''FREQ=HOURLY'', ''2027-01-01'')', sp),
+                       'an invalid rule is rejected by the CHECK', '23514', 'tasks_repeat_rule_check');
+  -- grants: repeat_count and task_completions are not the app's to write
+  perform test.fails(format('insert into tasks (space_id, title, repeat_count) values (%L, ''x'', 3)', sp),
+                     'organizer_app cannot insert repeat_count', '42501', 'permission denied');
+
+  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
+    values (sp, 'Water plants', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t;
+  perform set_config('t.rt_task', t::text, false);
+  perform test.check((select repeat_count = 0 and repeat_mode = 'by_schedule' and version = 1 from tasks where id = t),
+                     'a new routine has repeat_count 0 and mode by_schedule');
+  perform test.fails(format('update tasks set repeat_count = 5 where id = %L', t),
+                     'organizer_app cannot update repeat_count', '42501', 'permission denied');
+  perform test.fails(format('insert into task_completions (space_id, task_id, before_state, task_version) values (%L, %L, ''{}'', 1)', sp, t),
+                     'organizer_app cannot insert task_completions', '42501', 'permission denied');
+
+  -- PATCH done on a routine: use_complete, also with the forged completion marker
+  perform test.fails_c(format('update tasks set status = ''done'', completed_at = now() where id = %L', t),
+                       'a routine cannot be set done by an update', '23514', 'use_complete');
+  perform set_config('app.completing', 'on', false);
+  perform test.fails_c(format('update tasks set status = ''done'', completed_at = now() where id = %L', t),
+                       'app.completing set by organizer_app has no effect', '23514', 'use_complete');
+  perform set_config('app.completing', '', false);
+  perform test.fails_c(format('insert into tasks (space_id, title, status, completed_at, repeat_rule, repeat_start) values (%L, ''x'', ''done'', now(), ''FREQ=DAILY'', ''2027-01-01'')', sp),
+                       'a routine cannot be inserted done', '23514', 'use_complete');
+  update tasks set status = 'done', completed_at = now(), repeat_rule = null where id = t;
+  perform test.check((select status = 'done' and repeat_rule is null from tasks where id = t),
+                     'done together with stopping the rule is allowed');
+  update tasks set repeat_rule = 'FREQ=DAILY' where id = t;
+  perform test.check((select status = 'done' and repeat_rule = 'FREQ=DAILY' from tasks where id = t),
+                     'setting a rule on a task that is already done is allowed (status unchanged)');
+  update tasks set status = 'todo', completed_at = null where id = t;
+  select version into v from tasks where id = t;
+  perform set_config('t.rt_v0', v::text, false);
+
+  -- complete_task: version checks, not a routine
+  perform test.fails_c(format('select complete_task(%L, %s, ''2027-01-02'', false)', t, v - 1),
+                       'complete_task with a stale baseVersion', '22023', 'base_version_stale');
+  perform test.fails_c(format('select complete_task(%L, %s, ''2027-01-02'', false)', t, v + 1),
+                       'complete_task with a baseVersion ahead', '22023', 'base_version_ahead');
+  insert into tasks (space_id, title) values (sp, 'Plain') returning id into d;
+  perform test.fails_c(format('select complete_task(%L, 1, null, false)', d),
+                       'complete_task on a task without a rule', '22023', 'not_a_routine');
+
+  c1 := complete_task(t, v, '2027-01-02', false);
+  perform test.check((select due_date = '2027-01-02' and status = 'todo' and completed_at is null
+                             and repeat_count = 1 and version = v + 1 from tasks where id = t),
+                     'complete_task moves the due date, keeps todo and counts the completion');
+  perform test.check((select due_date = '2027-01-01' and next_due_date = '2027-01-02' and task_version = v + 1
+                             and completed_by = test.id('a') and completed_at = now()
+                             and before_state = jsonb_build_object('status', 'todo', 'due_date', '2027-01-01',
+                                  'completed_at', null, 'repeat_rule', 'FREQ=DAILY', 'repeat_start', '2027-01-01',
+                                  'repeat_count', 0)
+                        from task_completions where id = c1),
+                     'the completion row holds the dates, the author, the version and the state before');
+  perform test.check((select count(*) = 1 and bool_and(changed_fields = '{due_date,repeat_count}')
+                        from revisions where entity_id = t and version = v + 1),
+                     'one revision per completion (changed due_date, repeat_count)');
+
+  c2 := complete_task(t, v + 1, null, false);
+  perform test.check((select due_date is null and status = 'todo' and repeat_rule is not null and repeat_count = 2
+                        from tasks where id = t),
+                     'a completion to "No date" keeps the routine without a due date');
+
+  -- undo: only the latest and only at its version
+  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, c1, v + 2),
+                       'undo of a completion that is not the latest', '22023', 'base_version_stale');
+  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, c2, v + 1),
+                       'undo with a stale baseVersion', '22023', 'base_version_stale');
+  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, gen_random_uuid(), v + 2),
+                       'undo of an unknown completion', 'P0002', 'not_found');
+  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', d, c2, 1),
+                       'undo of a completion of another task', 'P0002', 'not_found');
+  n := undo_task_completion(t, c2, v + 2);
+  perform test.check(n = v + 3 and (select due_date = '2027-01-02' and repeat_count = 1 and version = v + 3
+                                     from tasks where id = t)
+                     and not exists (select 1 from task_completions where id = c2)
+                     and exists (select 1 from revisions where entity_id = t and version = v + 3),
+                     'undo restores the state before as a new version and deletes the completion row');
+  update tasks set title = 'Water the plants' where id = t;
+  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, c1, v + 4),
+                       'undo after another edit of the task (version moved on)', '22023', 'base_version_stale');
+
+  -- the final completion (the API found the rule ended): done, rule cleared, logged, undoable
+  c2 := complete_task(t, v + 4, null, true);
+  perform test.check((select status = 'done' and completed_at is not null and repeat_rule is null
+                             and repeat_count = 2 and due_date = '2027-01-02' from tasks where id = t)
+                     and (select next_due_date is null from task_completions where id = c2),
+                     'an ending completion sets done, clears the rule and logs next_due_date null');
+  perform undo_task_completion(t, c2, v + 5);
+  perform test.check((select status = 'todo' and completed_at is null and repeat_rule = 'FREQ=DAILY'
+                             and repeat_count = 1 from tasks where id = t),
+                     'undoing the final completion brings the routine back');
+
+  -- changing the rule or its start resets repeat_count
+  update tasks set repeat_mode = 'ask' where id = t;
+  perform test.check((select repeat_count = 1 from tasks where id = t), 'changing the mode keeps repeat_count');
+  update tasks set repeat_start = '2027-01-02' where id = t;
+  perform test.check((select repeat_count = 0 from tasks where id = t), 'changing repeat_start resets repeat_count');
+  select version into v from tasks where id = t;
+  perform complete_task(t, v, '2027-01-03', false);
+  update tasks set repeat_rule = 'FREQ=WEEKLY' where id = t;
+  perform test.check((select repeat_count = 0 from tasks where id = t), 'changing repeat_rule resets repeat_count');
+
+  -- restore_revision restores the rule fields and the due date, never completion rows
+  select count(*) into n from task_completions where task_id = t;
+  perform restore_revision('task', t, 1);
+  perform test.check((select repeat_rule = 'FREQ=DAILY' and repeat_start = '2027-01-01' and repeat_mode = 'by_schedule'
+                             and due_date = '2027-01-01' and repeat_count = 0 from tasks where id = t)
+                     and (select count(*) from task_completions where task_id = t) = n,
+                     'restore_revision restores repeat_rule, repeat_start, repeat_mode, due_date; completions stay');
+  perform test.check((select bool_and(f = any (changed_fields)) from revisions, unnest(array['repeat_rule', 'repeat_start', 'repeat_mode', 'due_date']) f
+                       where entity_id = t and version = (select version from tasks where id = t)),
+                     'the restore revision lists the rule fields it changed (changed_fields_since sees them)');
+
+  -- archived: read only
+  update tasks set archived_at = now() where id = t;
+  select version into v from tasks where id = t;
+  perform test.fails_c(format('select complete_task(%L, %s, ''2027-01-05'', false)', t, v),
+                       'complete_task on an archived task', '55000', 'archived');
+  update tasks set archived_at = null where id = t;
+end $$;
+
+-- viewer reads the log but cannot complete; a non-member sees nothing; organizer_auth cannot call
+select test.as_user('b');
+do $$
+declare t uuid := test.id('rt_task'); v int;
+begin
+  perform test.check((select count(*) from task_completions where task_id = t) >= 1,
+                     'a viewer reads the completions of the space');
+  select version into v from tasks where id = t;
+  perform test.fails(format('select complete_task(%L, %s, ''2027-01-05'', false)', t, v),
+                     'a viewer cannot complete a routine', '42501');
+  perform test.fails(format('delete from task_completions where task_id = %L', t),
+                     'organizer_app cannot delete completions', '42501', 'permission denied');
+  perform test.fails(format('update task_completions set due_date = null where task_id = %L', t),
+                     'organizer_app cannot update completions', '42501', 'permission denied');
+end $$;
+select test.as_user('d');
+do $$
+declare t uuid := test.id('rt_task');
+begin
+  perform test.check((select count(*) from task_completions) = 0, 'a non-member reads no completions');
+  perform test.fails_c(format('select complete_task(%L, 1, ''2027-01-05'', false)', t),
+                       'a non-member completing a task gets not_found', 'P0002', 'not_found');
+end $$;
+select test.as_user('c');
+do $$
+declare t uuid := test.id('rt_task'); v int;
+begin
+  select version into v from tasks where id = t;
+  perform complete_task(t, v, '2027-01-02', false);
+  perform test.check((select completed_by = test.id('c') from task_completions where task_id = t
+                       order by task_version desc limit 1),
+                     'an editor completes a routine');
+end $$;
+select test.as_admin();
+select test.check(not has_function_privilege('organizer_auth', 'complete_task(uuid, int, date, boolean)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'undo_task_completion(uuid, uuid, int)', 'execute')
+                  and has_function_privilege('organizer_app', 'complete_task(uuid, int, date, boolean)', 'execute'),
+                  'organizer_app, not organizer_auth, executes complete_task and undo_task_completion');
+select test.check((select confdeltype = 'n' from pg_constraint
+                    where conrelid = 'task_completions'::regclass and contype = 'f'
+                      and confrelid = 'users'::regclass),
+                  'a completion keeps its row when its author''s account is deleted (completed_by set null)');
+
+-- delete forever (and the space) take the completions with the task
+select test.as_user('a');
+do $$
+declare t uuid := test.id('rt_task'); sp uuid := test.id('space_rt'); t2 uuid; v int;
+begin
+  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
+    values (sp, 'Second', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t2;
+  perform complete_task(t2, 1, '2027-01-02', false);
+  update tasks set deleted_at = now() where id = t;
+  -- a marker forged before calling another security definer function is cleared there
+  perform set_config('app.completing', 'on', false);
+  perform delete_forever('task', t);
+  perform test.check(current_setting('app.completing') = '',
+                     'delete_forever clears a forged app.completing on entry');
+  perform set_config('app.completing', '', false);
+  perform test.check(not exists (select 1 from task_completions where task_id = t)
+                     and exists (select 1 from task_completions where task_id = t2),
+                     'delete_forever of a task deletes its completions');
+  update tasks set deleted_at = now() where id = t2;
+  perform empty_trash(sp);
+  perform test.check(not exists (select 1 from task_completions where task_id = t2),
+                     'empty_trash deletes the completions of the tasks it removes');
+  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
+    values (sp, 'Third', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t2;
+  perform complete_task(t2, 1, '2027-01-02', false);
+  perform set_config('t.rt_old', t2::text, false);
+end $$;
+select test.as_admin();
+do $$
+declare sp uuid := test.id('space_rt'); t uuid := test.id('rt_old'); u uuid; t3 uuid;
+begin
+  update tasks set deleted_at = now() - interval '40 days' where id = t;
+  perform purge_trash(interval '35 days');
+  perform test.check(not exists (select 1 from task_completions where task_id = t),
+                     'purge_trash deletes the completions of the tasks it removes');
+  -- account deletion: the completions of a shared space's task stay, completed_by null
+  insert into users (keycloak_sub, email, display_name) values ('sub-rt', 'rt@x.io', 'Rita') returning id into u;
+  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  perform set_config('app.user_id', u::text, true);
+  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
+    values (sp, 'Rita''s', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t3;
+  perform complete_task(t3, 1, '2027-01-02', false);
+  perform set_config('app.user_id', '', true);
+  delete from users where id = u;
+  perform test.check((select count(*) = 1 and bool_and(completed_by is null) from task_completions where task_id = t3),
+                     'account deletion keeps the completions in a shared space with completed_by null');
+end $$;
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('space_rt');
+begin
+  update spaces set deleted_at = now() where id = sp;
+  perform delete_space_forever(sp, 'Routines');
+end $$;
+select test.as_admin();
+select test.check(not exists (select 1 from task_completions where space_id = test.id('space_rt')),
+                  'delete_space_forever deletes the completions of the space');
+
 -- ---------------------------------------------------------------- feed, maintenance
 
 do $$
