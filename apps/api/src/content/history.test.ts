@@ -20,11 +20,9 @@ describe('history mapping', () => {
     ]);
     expect(apiFields('document', ['labels', 'is_pinned', 'deleted_at'])).toEqual(['deletedAt']);
     expect(apiFields('document', ['home_changed_at', 'content', 'is_pinned'])).toEqual(['content']);
-    expect(apiFields('task', ['completed_at', 'due_at', 'status', 'assignee_id'])).toEqual([
-      'completedAt',
-      'dueAt',
-      'status',
-    ]);
+    expect(
+      apiFields('task', ['completed_at', 'due_date', 'status', 'assignee_id', 'labels']),
+    ).toEqual(['completedAt', 'dueDate', 'status', 'assigneeId']);
     expect(apiFields('event', ['all_day', 'end_at', 'start_at', 'reminders'])).toEqual([
       'allDay',
       'endsAt',

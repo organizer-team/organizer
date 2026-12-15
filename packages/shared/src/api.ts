@@ -60,6 +60,32 @@ export type Member = z.infer<typeof Member>;
 export const MembersResponse = z.object({ members: z.array(Member) });
 export type MembersResponse = z.infer<typeof MembersResponse>;
 
+/** `GET /api/spaces/:id/members` query: `former=true` lists the former members instead. */
+export const MembersQuery = z.object({
+  former: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+});
+export type MembersQuery = z.infer<typeof MembersQuery>;
+
+/** A former member of a space (left or was removed; para-model i.9). */
+export const FormerMember = z.object({
+  userId: z.uuid(),
+  name: z.string(),
+  email: z.string(),
+  leftAt: z.iso.datetime({ offset: true }),
+});
+export type FormerMember = z.infer<typeof FormerMember>;
+
+/** `GET /api/spaces/:id/members?former=true`: most recently left first. */
+export const FormerMembersResponse = z.object({ members: z.array(FormerMember) });
+export type FormerMembersResponse = z.infer<typeof FormerMembersResponse>;
+
+/** 422: a task's new assignee is not a member of the space (TK-04 c6). */
+export const NotAMemberResponse = z.object({ error: z.literal('not_a_member') });
+export type NotAMemberResponse = z.infer<typeof NotAMemberResponse>;
+
 /** `PATCH /api/spaces/:id/members/:userId` body. */
 export const MemberRoleBody = z.object({ role: SpaceRole });
 export type MemberRoleBody = z.infer<typeof MemberRoleBody>;

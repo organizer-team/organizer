@@ -14,7 +14,7 @@ create type revision_op as enum ('create', 'update', 'delete', 'restore');
 create type revision_source as enum ('user', 'checkpoint', 'manual', 'system');
 -- order matters: viewer < editor < owner, comparison works with >=
 create type space_role as enum ('viewer', 'editor', 'owner');
-create type task_status as enum ('todo', 'in_progress', 'done', 'cancelled');
+create type task_status as enum ('todo', 'in_progress', 'done');  -- D4: no 'cancelled'
 
 -- ---------------------------------------------------------------- roles
 
@@ -113,6 +113,19 @@ create table space_members (
   primary key (space_id, user_id)
 );
 create index space_members_user_idx on space_members (user_id);
+
+-- Former members (D5, para-model i.9): a row is added when a member leaves or is removed and dropped
+-- when the user joins again (triggers t9_former on space_members, security definer). Not written when
+-- the membership goes with its space or its user (delete_space_forever, purge_trash, account
+-- deletion). Lets members keep reading a former member's name and email (shares_space_with), e.g. for
+-- a task still assigned to them. RLS: select by any member; no client writes.
+create table space_former_members (
+  space_id uuid not null references spaces (id) on delete cascade,
+  user_id  uuid not null references users (id) on delete cascade,
+  left_at  timestamptz not null default now(),
+  primary key (space_id, user_id)
+);
+create index space_former_members_user_idx on space_former_members (user_id);
 
 create table space_invites (
   id          uuid primary key default gen_random_uuid(),
@@ -253,11 +266,13 @@ create table tasks (
   folder_id       uuid,
   home_changed_at timestamptz not null default now(),
   title           text not null check (title = btrim(title) and char_length(title) between 1 and 200),
-  description     jsonb not null default '[]',           -- blocks, no real-time co-editing
+  description     text not null default '' check (char_length(description) <= 10000),  -- plain text
   status          task_status not null default 'todo',
   priority        smallint not null default 0 check (priority between 0 and 3),
-  assignee_id     uuid,
-  due_at          timestamptz,
+  -- D5, para-model i.9: references users, so leaving the space keeps it (shown as a former member);
+  -- a newly set assignee must be a current member (trigger t1_assignee, 422 not_a_member)
+  assignee_id     uuid references users (id) on delete set null,
+  due_date        date,                            -- D20: a date only, no time
   completed_at    timestamptz,
   labels          text[] not null default '{}',
   position        text not null default 'a0' collate "C" check (is_valid_position(position)),
@@ -273,16 +288,23 @@ create table tasks (
   unique (space_id, id),
   check ((status = 'done') = (completed_at is not null)),
   constraint tasks_home_check check (home = 'resources' or folder_id is null),
-  foreign key (space_id, folder_id) references folders (space_id, id),
-  -- the assignee must be a member of the space; the field is nulled when the member leaves
-  foreign key (space_id, assignee_id) references space_members (space_id, user_id)
-    on delete set null (assignee_id)
+  foreign key (space_id, folder_id) references folders (space_id, id)
 );
 create index tasks_home_idx     on tasks (space_id, home, folder_id, position)
   where deleted_at is null and archived_at is null;
 create index tasks_inbox_idx    on tasks (space_id, home_changed_at desc, id)
   where home = 'inbox' and deleted_at is null and archived_at is null;
-create index tasks_assignee_idx on tasks (assignee_id, status, due_at) where deleted_at is null;
+-- the Tasks view (GET /api/spaces/:id/tasks): sorts by due date, created, title; assignee filter
+-- order=desc on due (due_date desc nulls last, id desc) cannot scan this index backwards (nulls would
+-- come first), so it sorts the filtered rows (EXPLAIN on 5 000 tasks: a sort, fine at that size).
+create index tasks_due_idx      on tasks (space_id, due_date, id)
+  where deleted_at is null and archived_at is null;
+create index tasks_created_idx  on tasks (space_id, created_at, id)
+  where deleted_at is null and archived_at is null;
+create index tasks_title_idx    on tasks (space_id, title collate "C", id)
+  where deleted_at is null and archived_at is null;
+create index tasks_assignee_idx on tasks (space_id, assignee_id)
+  where deleted_at is null and archived_at is null;
 create index tasks_labels_idx   on tasks using gin (labels);
 
 create table events (
@@ -437,12 +459,17 @@ language sql stable security definer set search_path = pg_catalog, public, pg_te
   select coalesce(space_role_of(p_space) >= p_min, false)
 $$;
 
+-- True if p_user is a member, or a former member (space_former_members), of a space I am a member of.
 create function shares_space_with(p_user uuid) returns boolean
 language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
   select exists (
     select 1
     from space_members a join space_members b using (space_id)
     where a.user_id = app_user_id() and b.user_id = p_user
+  ) or exists (
+    select 1
+    from space_members a join space_former_members f using (space_id)
+    where a.user_id = app_user_id() and f.user_id = p_user
   )
 $$;
 
@@ -582,9 +609,9 @@ $$;
 -- than archived_at and deleted_at raises 55000 constraint archived (API 409 archived). Exemptions:
 -- - home, folder_id, position and parent_id may change in the update that clears archived_at
 --   (unarchive to the Inbox, c.4) or clears deleted_at (restore { toInbox: true }, d.2), and while
---   app.system_move is honoured (is_system_move: only the table owner, i.e. trash_remove_entry);
--- - a task's assignee_id set to NULL by the table owner: the FK action when the assignee leaves the
---   space (on delete set null).
+--   app.system_move is honoured (is_system_move: only the table owner, i.e. trash_remove_entry).
+-- - a task's assignee_id set to NULL by the table owner: only the FK action on account deletion
+--   (tasks.assignee_id references users on delete set null; leaving a space no longer clears it, D5).
 -- Not security definer on purpose: current_user is the real caller, so no client can forge the
 -- system move.
 create function archive_guard() returns trigger
@@ -818,6 +845,30 @@ begin
 end $$;
 
 create trigger t2_content before update on documents for each row execute function document_content_guard();
+
+-- t1_assignee (D5, para-model i.9): an assignee that is set (insert) or changed (update) to a non-null
+-- user must be a current member of the task's space: else 23514 constraint not_a_member (API 422). The
+-- membership row is locked FOR KEY SHARE, so a concurrent removal waits (and the removal of a member
+-- who was just assigned keeps the task assigned to a former member, D5). An unchanged assignee who left
+-- stays valid, so other fields can still be edited. Security definer: reads space_members of the row's
+-- space whatever the caller (the caller's own access is RLS's job).
+create function task_check_assignee() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if new.assignee_id is null
+     or (tg_op = 'UPDATE' and new.assignee_id is not distinct from old.assignee_id) then
+    return new;
+  end if;
+  perform 1 from space_members
+   where space_id = new.space_id and user_id = new.assignee_id for key share;
+  if not found then
+    raise exception 'the assignee is not a member of the space' using errcode = '23514',
+      constraint = 'not_a_member';
+  end if;
+  return new;
+end $$;
+create trigger t1_assignee before insert or update of assignee_id on tasks
+  for each row execute function task_check_assignee();
 
 -- Live updates: one notification per changed row on channel organizer_changes.
 -- The API LISTENs and forwards it over Server-Sent Events; the client refetches.
@@ -1100,6 +1151,26 @@ end $$;
 create trigger t1_personal before insert or update or delete on space_members
   for each row execute function member_protect_personal();
 
+-- Former members (para-model i.9): leaving or being removed records (or refreshes) a row; joining again
+-- drops it. A membership deleted together with its space or its user (cascade: delete_space_forever,
+-- purge_trash, account deletion) records nothing: the parent row is already gone when this runs.
+create function member_track_former() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if tg_op = 'INSERT' then
+    delete from space_former_members where space_id = new.space_id and user_id = new.user_id;
+    return null;
+  end if;
+  if exists (select 1 from spaces where id = old.space_id)
+     and exists (select 1 from users where id = old.user_id) then
+    insert into space_former_members (space_id, user_id) values (old.space_id, old.user_id)
+      on conflict (space_id, user_id) do update set left_at = excluded.left_at;
+  end if;
+  return null;
+end $$;
+create trigger t9_former after insert or delete on space_members
+  for each row execute function member_track_former();
+
 -- A personal space cannot be shared, so it has no invites (covers create_invite and direct inserts).
 create function invite_protect_personal() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
@@ -1249,8 +1320,10 @@ $$;
 --   documents: title, home, folder_id, position only (never content, ydoc, plain_text or
 --              has_unversioned_changes: the text is co-edited, versioned through
 --              collab_create_checkpoint and restored through the co-editing server, ADR-018);
---   tasks:     title, description, status, priority, assignee_id (kept only while the assignee is still
---              a member, else null), due_at, completed_at, labels, home, folder_id, position;
+--   tasks:     title, description, status, priority, assignee_id, due_date, completed_at, labels, home,
+--              folder_id, position; the snapshot's assignee is restored if it is the current assignee
+--              or a current member of the space, else the assignee becomes null (a restore never fails
+--              on an assignee who left, D5);
 --   events:    title, description, start_at, end_at, all_day, timezone, location, recurrence,
 --              reminders, attendee_ids, labels, home, folder_id, position.
 -- The usual rules apply through the triggers and constraints (cycle, folder_too_deep, the home CHECK,
@@ -1305,6 +1378,19 @@ create function folder_exists(p_folder uuid) returns boolean
 language sql stable set search_path = pg_catalog, public, pg_temp as $$
   select exists (select 1 from public.folders where id = p_folder)
 $$;
+
+-- True if p_user is a current member of p_space; the membership row is locked FOR KEY SHARE, so a
+-- concurrent removal waits (restore_revision keeps an assignee it saw as a member, t1_assignee then
+-- agrees). Security definer: the lock needs no owner rights of the caller (RLS on space_members would
+-- apply the update policy to a locking read).
+create function member_key_share(p_space uuid, p_user uuid) returns boolean
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  -- only for an editor or owner of the space (restore_revision's own rule): no probing, no foreign locks
+  if p_user is null or not has_role(p_space, 'editor') then return false; end if;
+  perform 1 from space_members where space_id = p_space and user_id = p_user for key share;
+  return found;
+end $$;
 
 create function restore_revision(p_type entity_type, p_entity uuid, p_version int) returns int
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
@@ -1366,10 +1452,10 @@ begin
   elsif p_type = 'task' then
     update tasks t set title = r.title, description = r.description, status = r.status,
            priority = r.priority,
-           assignee_id = case when exists (select 1 from space_members m
-                                            where m.space_id = t.space_id and m.user_id = r.assignee_id)
+           assignee_id = case when r.assignee_id is not distinct from t.assignee_id
+                                or member_key_share(t.space_id, r.assignee_id)
                               then r.assignee_id end,
-           due_at = r.due_at, completed_at = r.completed_at, labels = r.labels,
+           due_date = r.due_date, completed_at = r.completed_at, labels = r.labels,
            home = case when v_gone then 'inbox' else r.home end,
            folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
@@ -2402,6 +2488,7 @@ alter table project_areas enable row level security;
 alter table item_links    enable row level security;
 alter table revisions     enable row level security;
 alter table link_log      enable row level security;
+alter table space_former_members enable row level security;
 
 -- users: yourself and people you share a space with. The sub lookup and the first-sign-in insert run as organizer_auth.
 create policy users_select on users for select to organizer_app
@@ -2433,6 +2520,10 @@ create policy members_update on space_members for update to organizer_app
   using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
 create policy members_delete on space_members for delete to organizer_app
   using (has_role(space_id, 'owner') or user_id = app_user_id());
+
+-- space_former_members: visible to all members; written only by the trigger t9_former
+create policy former_members_select on space_former_members for select to organizer_app
+  using (has_role(space_id, 'viewer'));
 
 create policy invites_all on space_invites for all to organizer_app
   using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
@@ -2476,10 +2567,28 @@ grant usage on schema public to organizer_app, organizer_auth;
 -- L2 (UPDATE only): on update, created_by, updated_by, deleted_by and archived_by are set only by
 -- triggers (bump_version, trash_set_deleted_by, archive_set_archived_by) and cleared only by the FK
 -- actions on account deletion (run as the table owner), so the app role may update every other column
--- but never these four. INSERT keeps its
--- table-wide grant, but a created_by it supplies is overwritten with app.user_id (bump_version, L4).
+-- but never these four.
+-- INSERT is column-level too: only the columns the API supplies on create. Never version, created_at,
+-- updated_at (bump_version), updated_by, deleted_*, archived_* (a new row is neither trashed nor
+-- archived), home_changed_at (t2_home), nor the co-editing columns of documents (content, ydoc,
+-- plain_text, has_unversioned_changes, unversioned_contributor_ids, content_updated_at: only
+-- collab_* functions, ADR-018). created_by only on spaces (the spaces_insert policy checks it; L4:
+-- bump_version sets it to app.user_id anyway). A column outside the list is 42501.
 -- No DELETE: hard deletes only through security definer functions.
-grant select, insert on spaces, projects, areas, folders, documents, tasks, events to organizer_app;
+grant select on spaces, projects, areas, folders, documents, tasks, events to organizer_app;
+grant insert (id, title, is_personal, created_by) on spaces to organizer_app;
+grant insert (id, space_id, title, description, deadline, status, completed_at, position)
+  on projects to organizer_app;
+grant insert (id, space_id, title, description, position) on areas to organizer_app;
+grant insert (id, space_id, parent_id, title, position) on folders to organizer_app;
+grant insert (id, space_id, home, folder_id, title, labels, position, is_pinned)
+  on documents to organizer_app;
+grant insert (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
+              due_date, completed_at, labels, position)
+  on tasks to organizer_app;
+grant insert (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
+              location, recurrence, reminders, attendee_ids, labels, position)
+  on events to organizer_app;
 grant update (id, is_personal, title, version, created_at, updated_at, deleted_at)
   on spaces to organizer_app;
 grant update (id, space_id, title, description, deadline, status, completed_at, position, version,
@@ -2497,7 +2606,7 @@ grant update (id, space_id, home, folder_id, title, labels, position, is_pinned,
               version, created_at, updated_at, deleted_at, archived_at)
   on documents to organizer_app;
 grant update (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
-              due_at, completed_at, labels, position, version, created_at, updated_at, deleted_at,
+              due_date, completed_at, labels, position, version, created_at, updated_at, deleted_at,
               archived_at)
   on tasks to organizer_app;
 grant update (id, space_id, home, folder_id, title, description, start_at, end_at, all_day, timezone,
@@ -2515,6 +2624,7 @@ grant update (position) on item_links to organizer_app;
 grant select, insert, update, delete on space_members, space_invites to organizer_app;
 grant select on revisions to organizer_app;
 grant select on link_log to organizer_app;
+grant select on space_former_members to organizer_app;
 
 -- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
 grant select (id, email, email_verified, display_name, avatar_url, settings, created_at)
@@ -2535,6 +2645,7 @@ grant execute on all functions in schema public to organizer_app, organizer_auth
 -- inside them and purge_trash (security definer, as the table owner).
 revoke execute on function delete_forever(entity_type, uuid), empty_trash(uuid),
   delete_space_forever(uuid, text), trash_require_owner(uuid) from organizer_auth;
+revoke execute on function member_key_share(uuid, uuid) from organizer_auth;
 revoke execute on function trash_remove_entry(entity_type, uuid), document_archive_time(timestamptz, uuid)
   from organizer_app, organizer_auth;
 revoke execute on function purge_trash(interval), collab_resolve_user(text), collab_check_access(uuid, uuid),

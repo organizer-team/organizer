@@ -188,6 +188,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
   const range = (from: string, to: string) =>
     `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
   const DAY = '2027-01-10T00:00:00.000Z';
+  const DATE = '2027-01-10';
   const EVENTS_Q = range('2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z');
 
   it('CRUD for documents, tasks and events with the common fields; new items go to the Inbox', async () => {
@@ -209,7 +210,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     const task = await create(t.editor, 'tasks', {
       spaceId: t.space,
       title: 'Do it',
-      dueAt: DAY,
+      dueDate: DATE,
       priority: 2,
     });
     expect(task).toMatchObject({
@@ -218,9 +219,10 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       status: 'todo',
       done: false,
       completedAt: null,
-      dueAt: DAY,
+      dueDate: DATE,
+      assigneeId: null,
       priority: 2,
-      description: [],
+      description: '',
     });
     const event = await create(t.editor, 'events', {
       spaceId: t.space,
@@ -271,26 +273,29 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     let res = await call('PATCH', `/api/tasks/${task.id}`, t.editor, {
       baseVersion: 1,
       status: 'done',
-      description: [{ type: 'paragraph' }],
+      description: 'Line 1\nLine 2',
     });
     expect(res.statusCode).toBe(200);
-    expect(json(res)).toMatchObject({ version: 2, status: 'done', done: true });
+    expect(json(res)).toMatchObject({
+      version: 2,
+      status: 'done',
+      done: true,
+      description: 'Line 1\nLine 2',
+    });
     expect(json(res).completedAt).not.toBeNull();
     res = await call('PATCH', `/api/tasks/${task.id}`, t.editor, {
       baseVersion: 2,
       status: 'todo',
     });
     expect(json(res)).toMatchObject({ version: 3, done: false, completedAt: null });
-    expect(
-      (await items(t.viewer, `/api/spaces/${t.space}/tasks?done=false`)).map((x) => x.id),
-    ).toEqual([task.id]);
-    expect(await items(t.viewer, `/api/spaces/${t.space}/tasks?done=true`)).toEqual([]);
-    expect(
-      await items(t.viewer, `/api/spaces/${t.space}/tasks?dueBefore=2027-01-01T00:00:00Z`),
-    ).toEqual([]);
-    expect(
-      (await items(t.viewer, `/api/spaces/${t.space}/tasks?dueAfter=2027-01-01T00:00:00Z`)).length,
-    ).toBe(1);
+    expect((await items(t.viewer, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
+      task.id,
+    ]);
+    expect(await items(t.viewer, `/api/spaces/${t.space}/tasks?status=done`)).toEqual([]);
+    expect(await items(t.viewer, `/api/spaces/${t.space}/tasks?dueBefore=2027-01-09`)).toEqual([]);
+    expect((await items(t.viewer, `/api/spaces/${t.space}/tasks?dueAfter=2027-01-10`)).length).toBe(
+      1,
+    );
 
     res = await call('PATCH', `/api/documents/${doc.id}`, t.editor, {
       baseVersion: 1,
@@ -423,7 +428,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     res = await call('PATCH', `/api/tasks/${task.id}`, t.owner, {
       baseVersion: 1,
       title: 'Title B',
-      dueAt: DAY,
+      dueDate: DATE,
     });
     expect(res.statusCode).toBe(409);
     const body = res.json() as { error: string; current: Obj; conflictingFields: string[] };
@@ -431,17 +436,17 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     expect(body.conflictingFields).toEqual(['title']);
     expect(body.current).toMatchObject({ id: task.id, version: 3, title: 'Title A' });
     const now = json(await call('GET', `/api/tasks/${task.id}`, t.viewer));
-    expect(now).toMatchObject({ version: 3, title: 'Title A', dueAt: null });
+    expect(now).toMatchObject({ version: 3, title: 'Title A', dueDate: null });
 
     // a stale field that already holds the requested value is no conflict
     res = await call('PATCH', `/api/tasks/${task.id}`, t.owner, {
       baseVersion: 1,
       title: 'Title A',
-      dueAt: DAY,
+      dueDate: DATE,
     });
     expect(res.statusCode).toBe(200);
-    expect(json(res)).toMatchObject({ version: 4, title: 'Title A', dueAt: DAY });
-    await q('update tasks set due_at = null where id = $1', [task.id]);
+    expect(json(res)).toMatchObject({ version: 4, title: 'Title A', dueDate: DATE });
+    await q('update tasks set due_date = null where id = $1', [task.id]);
     expect(json(await call('GET', `/api/tasks/${task.id}`, t.viewer)).version).toBe(5);
     await q(`update tasks set title = 'Title A' where id = $1`, [task.id]);
 
@@ -628,12 +633,15 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     });
     const last = await create(t.editor, 'tasks', { spaceId: t.space, title: '3' });
     expect(last.position).toBe('a2');
-    expect((await items(t.viewer, `/api/spaces/${t.space}/tasks`)).map((x) => x.title)).toEqual([
-      '1',
-      '1.5',
-      '2',
-      '3',
-    ]);
+    // the Tasks view sorts by due date; the Inbox order is by position (collate "C"), ties by id
+    const byPosition = async () =>
+      (
+        await q(
+          `select id, title from tasks where space_id = $1 order by position collate "C", id`,
+          [t.space],
+        )
+      ).rows as { id: string; title: string }[];
+    expect((await byPosition()).map((x) => x.title)).toEqual(['1', '1.5', '2', '3']);
     // move the last one to the front
     const front = generateKeyBetween(null, first.position);
     // PATCH no longer takes a position (reorder is …/move)
@@ -651,12 +659,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     }
     const res = await call('POST', `/api/tasks/${last.id}/move`, t.editor, { position: front });
     expect(json(res).position).toBe(front);
-    expect((await items(t.viewer, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
-      last.id,
-      first.id,
-      mid.id,
-      second.id,
-    ]);
+    expect((await byPosition()).map((x) => x.id)).toEqual([last.id, first.id, mid.id, second.id]);
   });
 
   it('pagination returns every item exactly once (250 tasks, limit 100)', async () => {

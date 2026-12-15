@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-14 · PARA step 6: tasks
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`), para-model e.1 (task columns), i.5, i.9, D4, D5, D20:
+  - Tasks: `due_at` becomes `due_date date`; `task_status` is `todo | in_progress | done` (`cancelled` dropped); `description` is plain text, at most 10 000 code points, default `''`. Revisions, `changed_fields_since`, `restore_revision` and notifications follow the new columns.
+  - Assignees: `assignee_id` references `users` (on delete set null). Trigger `t1_assignee` checks that a newly set assignee is a current member (23514 `not_a_member` → 422, membership row locked `for key share`); an unchanged assignee who left stays. `archive_guard` lets only the FK action (table owner) clear an archived task's assignee, so account deletion works. `restore_revision` keeps the snapshot's assignee only if they are the current one or a member (`member_key_share`, editor-only, revoked from `organizer_auth`), else null.
+  - `space_former_members (space_id, user_id, left_at)`: written by the security definer trigger `t9_former` when a member leaves or is removed (not when the space or user is deleted), dropped on rejoin; RLS select for members, no client writes. `shares_space_with` includes former members of my spaces.
+  - Indexes `tasks_due_idx (space_id, due_date, id)`, `tasks_assignee_idx (space_id, assignee_id)`, a title index, all on active tasks.
+  - Step 5 leftover: column-level INSERT grants on the seven entity tables; `organizer_app` can no longer supply `content`, `ydoc`, `has_unversioned_changes`, `unversioned_contributor_ids`, `archived_*`, `deleted_*`, `created_by` (except `spaces`, for its policy) and the other trigger-owned columns (42501).
+- API: `GET /api/spaces/:id/tasks` rewritten (`status`, `assignee` ids|`me`|`none`|`former`, `dueBefore`/`dueAfter` inclusive dates, `noDue`, `projectId`|`areaId`|`folderId`+`subfolders`, `includeDone`, `sort=due|created|title`, `order`; keyset cursor; entries with `homePath` and `assignee { id, name, former }`), in `content/tasks-list.ts`. Task create/PATCH take `dueDate`, `status`, `description`, `assigneeId`; `dueAt` is 400. `GET /api/spaces/:id/members?former=true`. Error `not_a_member`.
+- `@organizer/shared`: Task with `dueDate`, `assigneeId`; `TasksListQuery`, `TaskListEntry`, `TasksListResponse`, `FormerMembersResponse`; `TasksQuery`/`TasksPage` removed. `packages/db` types regenerated.
+- Docs: `CLAUDE.md`, `docs/database/README.md`, `db/README.md`.
+
+**Verified**
+
+- `pnpm db:test`: exit 0, ALL TESTS PASSED, 692 checks (3 s).
+- `pnpm test`: exit 0 (28 s): shared 146/146, editor 6/6, auth 10/10, api 241/241, collab 32/32, 0 skipped. One earlier full run exited 1 (api `stream.db.test.ts` "d: a user accepting an invite gets member.created", 240/241); it passed on the re-run and three api runs, judged a timing flake.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. `pnpm db:codegen`: exit 0, no drift.
+- EXPLAIN ANALYZE on 5 000 tasks: due sort uses `tasks_due_idx` (~45 ms), assignee filter a bitmap scan on `tasks_assignee_idx` (~99 ms), title sort `tasks_title_idx` (~28 ms), folder subtree a bitmap scan on `tasks_home_idx` (~49 ms); `order=desc` on due sorts in memory.
+- Strict review: round 1 rejected (account deletion blocked by the archive guard, plus 5 minors), round 2 rejected (`member_key_share` callable by anyone), round 3 approved.
+
+**Open**
+
+- An owner can insert any `user_id` into `space_members` and remove it, leaving a permanent former-member row (name and email readable); restrict member inserts to the invite path in step 10.
+- Intermittent failure of `stream.db.test.ts` "d" (above).
+- Unknown list parameters are ignored (`repeating`, old `done`); `repeating=true` comes with step 7.
+- The `subfolders` CTE also walks trashed and archived folders (correct, extra work).
+- Event `description` is still blocks (b.2 says plain text); not in this step.
+
 ## 2026-12-14 · PARA step 5: trash
 
 Not committed yet.

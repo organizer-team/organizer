@@ -31,8 +31,8 @@ import {
   SpaceParams,
   Task,
   TaskRevision,
-  TasksPage,
-  TasksQuery,
+  TasksListQuery,
+  TasksListResponse,
   UpdateDocumentBody,
   UpdateEventBody,
   UpdateTaskBody,
@@ -53,6 +53,7 @@ import {
   toSummary,
 } from '../content/history.js';
 import { isValidPosition } from '../content/position.js';
+import { listTasks } from '../content/tasks-list.js';
 import { toArea, toFolder, toProject } from '../content/para-map.js';
 import {
   activeInList,
@@ -113,7 +114,9 @@ export const toTask = (r: RowOf['task']): Task =>
     status: r.status,
     done: r.status === 'done',
     completedAt: isoOrNull(r.completed_at),
-    dueAt: isoOrNull(r.due_at),
+    // a `date`: pg returns it as `YYYY-MM-DD` (createDb), as does a revision snapshot
+    dueDate: r.due_date,
+    assigneeId: r.assignee_id,
     priority: r.priority,
     position: r.position,
   });
@@ -139,7 +142,8 @@ export const FIELD_COLUMNS = {
     title: ['title'],
     description: ['description'],
     status: ['status', 'completed_at'],
-    dueAt: ['due_at'],
+    dueDate: ['due_date'],
+    assigneeId: ['assignee_id'],
     priority: ['priority'],
   },
   event: {
@@ -436,27 +440,12 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
 
   // ------------------------------------------------------------ tasks
 
+  // The space-wide Tasks view (para-model i.5, TK-07): filters, sorts, keyset paging.
   app.get('/api/spaces/:id/tasks', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
-    const q = parse(TasksQuery, request.query);
-    const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, PosCursor);
-    const rows = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, id);
-      const { rows } = await sql<RowOf['task']>`
-        ${liveFoldersCte(id)}
-        select t.* from tasks t
-         where t.space_id = ${id} and ${activeInList('task')}
-           ${cond(q.done === 'true', () => sql`t.status = 'done'`)}
-           ${cond(q.done === 'false', () => sql`t.status <> 'done'`)}
-           ${cond(q.dueBefore !== undefined, () => sql`t.due_at < ${q.dueBefore}::timestamptz`)}
-           ${cond(q.dueAfter !== undefined, () => sql`t.due_at >= ${q.dueAfter}::timestamptz`)}
-           ${cond(after !== undefined, () => sql`(t.position, t.id) > (${after![0]}::text collate "C", ${after![1]}::uuid)`)}
-         order by t.position, t.id
-         limit ${q.limit + 1}`.execute(trx);
-      return rows;
-    });
-    return TasksPage.parse(toPage(rows, q.limit, toTask, (r) => [r.position, r.id]));
+    const q = parse(TasksListQuery, request.query);
+    return TasksListResponse.parse(await tx(me.id, (trx) => listTasks(trx, id, me.id, q)));
   });
 
   app.post('/api/tasks', async (request, reply) => {
@@ -473,10 +462,11 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           home: home.home,
           folder_id: home.folderId,
           title: body.title,
-          description: jsonb(body.description ?? []),
+          description: body.description ?? '',
           status,
           completed_at: status === 'done' ? sql<Date>`now()` : null,
-          due_at: body.dueAt ?? null,
+          due_date: body.dueDate ?? null,
+          assignee_id: body.assigneeId ?? null,
           priority: body.priority ?? 0,
           position,
         })
@@ -496,12 +486,13 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       patchRow(trx, 'task', id, body, FIELD_COLUMNS.task, toTask, async (cur) => {
         const set: Record<string, unknown> = {};
         if (body.title !== undefined) set.title = body.title;
-        if (body.description !== undefined) set.description = jsonb(body.description);
+        if (body.description !== undefined) set.description = body.description;
         if (body.status !== undefined && body.status !== cur.status) {
           set.status = body.status;
           set.completed_at = body.status === 'done' ? sql`now()` : null;
         }
-        if (body.dueAt !== undefined) set.due_at = body.dueAt;
+        if (body.dueDate !== undefined) set.due_date = body.dueDate;
+        if (body.assigneeId !== undefined) set.assignee_id = body.assigneeId;
         if (body.priority !== undefined) set.priority = body.priority;
         return set;
       }),

@@ -40,6 +40,11 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
   delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
+- Tasks (para-model e.1, i.9): status `todo | in_progress | done`, `due_date` a date, description plain
+  text (≤ 10 000). `assignee_id` references `users`: a newly set assignee must be a current member (trigger
+  `t1_assignee`, 422 `not_a_member`); an assignee who leaves stays (a former member). Leaving or being
+  removed records a `space_former_members` row (dropped on rejoin; members read it; their name and email
+  stay readable through `shares_space_with`).
 - Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Deleting forever (owner only: delete forever, empty trash, delete a space forever, or the 30-day purge) removes the object together with its revisions and `link_log` rows (D31); it is not undoable. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
 - Archive (ADR-021): projects, areas, folders and items can be archived (no expiry). Archived objects are read
   only for everyone, owners included, enforced in the database (trigger `t1_archived`, 409 `archived`):
@@ -56,7 +61,9 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Schema and migrations are hand-written plain SQL (additivity: see Domain rules).
 - Every request runs in a transaction as `organizer_app` with `app.user_id` set, so RLS applies; only user resolution (lookup by `keycloak_sub`, first-sign-in insert, claim refresh) runs as `organizer_auth` (ADR-009).
 - `organizer_app` cannot update `created_by`, `updated_by`, `deleted_by` (column-level UPDATE grants on
-  the seven entity tables, L2); triggers set them. It has no DELETE on them: hard deletes only through
+  the seven entity tables, L2); triggers set them. INSERT is column-level too: only the columns the API
+  creates with (no `version`, timestamps, `*_by` except `spaces.created_by`, `deleted_at`, `archived_at`,
+  `home_changed_at`, or the collab-only document columns). It has no DELETE on them: hard deletes only through
   security definer functions (`delete_forever`, `empty_trash`, `delete_space_forever`, `purge_trash`, account deletion). L4: on INSERT, `created_by` (and `updated_by`) is always
   `app.user_id` when it is set, whatever the insert supplies (`bump_version`); only the sign-up trigger and
   the superuser (no `app.user_id`) keep a supplied `created_by`.
@@ -84,14 +91,14 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
   SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204 (soft: to the trash);
   `POST /api/spaces/:id/restore` → 200 SpaceSummary (owner; the only space route that reaches a trashed space);
-  `GET …/:id/members` → `{ members: [{ userId, name, email, role }] }`; `PATCH …/members/:userId` `{ role }` → 200 Member;
+  `GET …/:id/members` → `{ members: [{ userId, name, email, role }] }` (`?former=true`: the former members
+  `{ members: [{ userId, name, email, leftAt }] }`, newest first; `former` not `true`/`false` 400); `PATCH …/members/:userId` `{ role }` → 200 Member;
   `DELETE …/members/:userId` → 204; `POST …/invites` `{ email, role: editor|viewer }` → 201 `{ id, email, role, expiresAt, url }`
   (`url` = `${WEB_BASE_URL}/invite/<token>`, shown once; only the sha256 is stored, 7 days, single use);
   `GET …/invites` → pending `{ invites: [{ id, email, role, expiresAt, createdAt }] }`;
   `DELETE …/invites/:inviteId` → 204 (revoke); `POST /api/invites/accept` `{ token }` → 200 SpaceSummary.
 - Content routes (`apps/api/src/routes/content.ts`, helpers in `apps/api/src/content/`, shapes in
-  `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/tasks?done=true|false&dueBefore=&dueAfter=`
-  (by position, id), `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; events overlapping
+  `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; events overlapping
   `[from, to)`, by start, id) (the trash list is in the Trash routes below);
   `POST /api/documents|tasks|events` (`spaceId`; optional `home`, `folderId`, `linkTo` (b.6): none → the
   Inbox, `folderId` → that folder (404 not visible, 422 `cross_space`, 409 `parent_trashed`), `home:
@@ -103,8 +110,21 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `position`, `home` or `folderId`: 400; use `…/move`). Every object has
   `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy, archivedAt, archivedBy`; items also have `home` (`inbox` |
   `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
-  be empty). Tasks expose `status` and derived `done`; PATCH `status` sets `completedAt`. Events:
+  be empty). Tasks expose `status` (`todo|in_progress|done`) and derived `done`, `dueDate` (`YYYY-MM-DD` or
+  null), `description` (plain text, ≤ 10 000), `assigneeId`; POST and PATCH take them (`dueAt` 400; a
+  non-member assignee 422 `not_a_member`); PATCH `status` sets `completedAt`. Events:
   `startsAt`/`endsAt` (= `start_at`/`end_at`), `endsAt >= startsAt` (400).
+- Tasks view (`content/tasks-list.ts`, para-model i.5, TK-07): `GET /api/spaces/:id/tasks?status=&assignee=
+&dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&sort=&order=` (any
+  member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
+home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Resources root), assignee:
+{ id, name, former } | null, version, createdAt, updatedAt }`. `status` and `assignee` are comma lists
+  (`assignee`: user ids, `me`, `none`, `former` = not a current member); due dates inclusive; `noDue=true`
+  with a due bound 400; at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in it,
+  `subfolders=true`: the whole subtree), else 400; `subfolders` without `folderId` 400; a scope not active
+  or of another space 404. Done tasks hidden unless `includeDone=true` or `status` names `done`.
+  `sort=due|created|title` (default `due`, undated last in both orders; title byte order, `collate "C"`),
+  `order=asc|desc`; ties by id in the same direction; a cursor of another sort or order 400.
 - PARA routes (`apps/api/src/routes/para.ts`, mappers `content/para-map.ts`, shapes in `@organizer/shared`
   `para.ts`; GET, DELETE, restore and history of projects, areas and folders are the common routes above):
   `POST /api/projects` `{ spaceId, title, description?, deadline? (YYYY-MM-DD), areaIds? }` → 201 Project
@@ -265,6 +285,7 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `archived` (SQLSTATE 55000, an archived object or link end is read only) / `not_in_trash` (SQLSTATE
   55000: delete forever of an entry not in the trash), 410 `invite_invalid` /
   `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
+  `not_a_member` (SQLSTATE 23514: a task's new assignee is not a member) /
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
   an item outside Resources or in that folder) / `name_mismatch` (SQLSTATE 22023: delete a space forever
   with another name), 429 `too_many_streams`.

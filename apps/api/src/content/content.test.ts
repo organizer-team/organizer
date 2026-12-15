@@ -82,9 +82,11 @@ describe('cursor', () => {
 describe('conflict check', () => {
   it('lists requested fields whose columns changed since the base version', () => {
     expect(conflictingFields(['title'], ['priority'], FIELD_COLUMNS.task)).toEqual([]);
-    expect(conflictingFields(['title', 'dueAt'], ['title', 'due_at'], FIELD_COLUMNS.task)).toEqual([
-      'title',
-      'dueAt',
+    expect(
+      conflictingFields(['title', 'dueDate'], ['title', 'due_date'], FIELD_COLUMNS.task),
+    ).toEqual(['title', 'dueDate']);
+    expect(conflictingFields(['assigneeId'], ['assignee_id'], FIELD_COLUMNS.task)).toEqual([
+      'assigneeId',
     ]);
     // status writes completed_at too
     expect(conflictingFields(['status'], ['completed_at'], FIELD_COLUMNS.task)).toEqual(['status']);
@@ -97,8 +99,8 @@ describe('conflict check', () => {
 
   it('requestedFields ignores baseVersion and undefined values', () => {
     expect(
-      requestedFields({ baseVersion: 1, title: 'x', dueAt: null, position: undefined }),
-    ).toEqual(['title', 'dueAt']);
+      requestedFields({ baseVersion: 1, title: 'x', dueDate: null, position: undefined }),
+    ).toEqual(['title', 'dueDate']);
   });
 
   it('sameValue: JSON-equal values and equal instants', () => {

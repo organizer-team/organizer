@@ -6,9 +6,12 @@ import {
   DocumentMeta,
   EventsQuery,
   ListQuery,
-  TasksQuery,
+  TaskListEntry,
+  TasksListQuery,
+  TasksListResponse,
   UpdateTaskBody,
 } from './content.js';
+import { FormerMembersResponse, MembersQuery, NotAMemberResponse } from './api.js';
 
 const space = '3f1e7d0c-2b8a-4c1e-9f3a-1d2c3b4a5e6f';
 
@@ -21,12 +24,88 @@ describe('content request schemas', () => {
     }
   });
 
-  it('TasksQuery: done is true|false, due filters are timestamps', () => {
-    expect(TasksQuery.safeParse({ done: 'true', dueBefore: '2027-01-01T00:00:00Z' }).success).toBe(
+  it('TasksListQuery: defaults, comma lists, dates, flags', () => {
+    expect(TasksListQuery.parse({})).toEqual({ limit: 100, sort: 'due', order: 'asc' });
+    expect(
+      TasksListQuery.parse({
+        status: 'todo,done',
+        assignee: `me,none,former,${space}`,
+        dueBefore: '2027-01-31',
+        dueAfter: '2027-01-01',
+        includeDone: 'true',
+        sort: 'title',
+        order: 'desc',
+      }),
+    ).toMatchObject({
+      status: ['todo', 'done'],
+      assignee: ['me', 'none', 'former', space],
+      includeDone: true,
+      sort: 'title',
+      order: 'desc',
+    });
+    expect(TasksListQuery.parse({ folderId: space, subfolders: 'true' }).subfolders).toBe(true);
+    expect(TasksListQuery.parse({ noDue: 'true' }).noDue).toBe(true);
+    for (const bad of [
+      { status: 'cancelled' },
+      { status: 'todo,' },
+      { status: '' },
+      { assignee: 'someone' },
+      { dueBefore: '2027-01-01T00:00:00Z' },
+      { dueAfter: '2027-02-30' },
+      { noDue: 'yes' },
+      { includeDone: '1' },
+      { sort: 'position' },
+      { order: 'up' },
+      { projectId: space, areaId: space },
+      { projectId: space, folderId: space },
+      { areaId: space, folderId: space },
+      { subfolders: 'true' },
+      { noDue: 'true', dueBefore: '2027-01-01' },
+      { noDue: 'true', dueAfter: '2027-01-01' },
+      { projectId: 'x' },
+    ]) {
+      expect([bad, TasksListQuery.safeParse(bad).success]).toEqual([bad, false]);
+    }
+    expect(TasksListQuery.safeParse({ noDue: 'false', dueBefore: '2027-01-01' }).success).toBe(
       true,
     );
-    expect(TasksQuery.safeParse({ done: 'yes' }).success).toBe(false);
-    expect(TasksQuery.safeParse({ dueAfter: 'tomorrow' }).success).toBe(false);
+  });
+
+  it('TaskListEntry and TasksListResponse', () => {
+    const entry = {
+      id: space,
+      title: 'T',
+      status: 'in_progress',
+      done: false,
+      dueDate: '2027-01-31',
+      home: 'resources',
+      folderId: space,
+      homePath: [{ id: space, title: 'F' }],
+      assignee: { id: space, name: 'Ann', former: true },
+      version: 1,
+      createdAt: '2027-01-01T00:00:00.000Z',
+      updatedAt: '2027-01-01T00:00:00.000Z',
+    };
+    expect(TaskListEntry.parse(entry)).toEqual(entry);
+    expect(TaskListEntry.safeParse({ ...entry, assignee: null, dueDate: null }).success).toBe(true);
+    expect(TaskListEntry.safeParse({ ...entry, dueDate: '2027-01-31T00:00:00Z' }).success).toBe(
+      false,
+    );
+    expect(TaskListEntry.safeParse({ ...entry, status: 'cancelled' }).success).toBe(false);
+    expect(TasksListResponse.parse({ items: [entry], nextCursor: null }).items).toHaveLength(1);
+  });
+
+  it('members: former members query and response; not_a_member', () => {
+    expect(MembersQuery.parse({})).toEqual({});
+    expect(MembersQuery.parse({ former: 'true' })).toEqual({ former: true });
+    expect(MembersQuery.parse({ former: 'false' })).toEqual({ former: false });
+    expect(MembersQuery.safeParse({ former: 'yes' }).success).toBe(false);
+    const m = { userId: space, name: 'Ann', email: 'a@x', leftAt: '2027-01-01T00:00:00.000Z' };
+    expect(FormerMembersResponse.parse({ members: [m] }).members[0]).toEqual(m);
+    expect(FormerMembersResponse.safeParse({ members: [{ ...m, leftAt: null }] }).success).toBe(
+      false,
+    );
+    expect(NotAMemberResponse.parse({ error: 'not_a_member' })).toEqual({ error: 'not_a_member' });
   });
 
   it('EventsQuery: from and to required, to > from, at most a year', () => {
@@ -38,6 +117,36 @@ describe('content request schemas', () => {
     expect(EventsQuery.safeParse({ from: ok.from, to: '2028-01-03T00:00:00Z' }).success).toBe(
       false,
     );
+  });
+
+  it('task bodies: dueDate (date or null), status, plain description, assigneeId', () => {
+    const ok = {
+      spaceId: space,
+      title: 'x',
+      dueDate: '2027-01-31',
+      status: 'in_progress',
+      description: 'd'.repeat(10000),
+      assigneeId: space,
+    };
+    expect(CreateTaskBody.safeParse(ok).success).toBe(true);
+    expect(CreateTaskBody.safeParse({ ...ok, dueDate: null, assigneeId: null }).success).toBe(true);
+    for (const bad of [
+      { dueAt: '2027-01-31T00:00:00Z' },
+      { dueDate: '2027-01-31T00:00:00Z' },
+      { status: 'cancelled' },
+      { description: 'd'.repeat(10001) },
+      { description: [] },
+      { assigneeId: 'me' },
+    ]) {
+      expect([bad, CreateTaskBody.safeParse({ ...ok, ...bad }).success]).toEqual([bad, false]);
+      expect([bad, UpdateTaskBody.safeParse({ baseVersion: 1, ...bad }).success]).toEqual([
+        bad,
+        false,
+      ]);
+    }
+    expect(
+      UpdateTaskBody.safeParse({ baseVersion: 1, dueDate: null, assigneeId: null }).success,
+    ).toBe(true);
   });
 
   it('CreateTaskBody: trimmed non-empty title, no unknown keys', () => {

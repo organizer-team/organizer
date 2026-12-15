@@ -74,6 +74,8 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'cycle') return new ApiError(422, 'cycle');
       if (constraint === 'folder_too_deep') return new ApiError(422, 'folder_too_deep');
       if (constraint === 'cross_space') return crossSpace();
+      // a task's new assignee is not a member of the space (t1_assignee)
+      if (constraint === 'not_a_member') return new ApiError(422, 'not_a_member');
       // a folder links only items in Resources that do not live in that folder (t5_link_check)
       if (constraint === 'link_folder_target') return new ApiError(422, 'invalid_request');
       return null;
