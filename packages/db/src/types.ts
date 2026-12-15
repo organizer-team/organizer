@@ -35,7 +35,7 @@ export type RevisionSource = 'checkpoint' | 'manual' | 'system' | 'user';
 
 export type SpaceRole = 'editor' | 'owner' | 'viewer';
 
-export type TaskStatus = 'cancelled' | 'done' | 'in_progress' | 'todo';
+export type TaskStatus = 'done' | 'in_progress' | 'todo';
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
@@ -209,6 +209,12 @@ export interface Revisions {
   version: number;
 }
 
+export interface SpaceFormerMembers {
+  left_at: Generated<Timestamp>;
+  space_id: string;
+  user_id: string;
+}
+
 export interface SpaceInvites {
   accepted_at: Timestamp | null;
   created_at: Generated<Timestamp>;
@@ -252,8 +258,8 @@ export interface Tasks {
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
-  description: Generated<Json>;
-  due_at: Timestamp | null;
+  description: Generated<string>;
+  due_date: string | null;
   folder_id: string | null;
   home: Generated<ItemHome>;
   home_changed_at: Generated<Timestamp>;
@@ -290,6 +296,7 @@ export interface DB {
   project_areas: ProjectAreas;
   projects: Projects;
   revisions: Revisions;
+  space_former_members: SpaceFormerMembers;
   space_invites: SpaceInvites;
   space_members: SpaceMembers;
   spaces: Spaces;

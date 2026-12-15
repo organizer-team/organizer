@@ -11,8 +11,17 @@ export const Position = z.string().min(1).max(128);
 /** The version the client edited from; PATCH bodies carry it (field-level conflict check). */
 export const BaseVersion = z.number().int().min(1);
 
-/** A block list (task or event description): any JSON array. */
+/** A block list (event description): any JSON array. */
 export const Blocks = z.array(z.unknown());
+
+/** A calendar date `YYYY-MM-DD` (a real date: `2027-02-30` is rejected); a task's due date (D20). */
+const DateOnly = z.iso.date();
+
+/**
+ * Plain text, at most 10 000 characters (a task's description, para-model b.2). Zod counts UTF-16 units,
+ * the database code points: the API limit is the stricter one, so the database never refuses it.
+ */
+const PlainDescription = z.string().max(10000);
 
 /** An IANA time zone name accepted by the runtime (e.g. `UTC`, `Europe/Berlin`). */
 export const TimeZone = z
@@ -63,19 +72,25 @@ export const DocumentMeta = z.object({
 });
 export type DocumentMeta = z.infer<typeof DocumentMeta>;
 
-export const TaskStatus = z.enum(['todo', 'in_progress', 'done', 'cancelled']);
+/** Task statuses (D4: no `cancelled`). */
+export const TaskStatus = z.enum(['todo', 'in_progress', 'done']);
 export type TaskStatus = z.infer<typeof TaskStatus>;
 
-/** A task; `done` is derived (`status === 'done'`), `completedAt` is set by the server. */
+/**
+ * A task; `done` is derived (`status === 'done'`), `completedAt` is set by the server. `dueDate` is a
+ * date only (D20); `description` plain text; `assigneeId` a user who is or was a member of the space
+ * (a former member stays assigned, D5).
+ */
 export const Task = z.object({
   ...EntityBase,
   ...HomeFields,
   title: z.string(),
-  description: Blocks,
+  description: z.string(),
   status: TaskStatus,
   done: z.boolean(),
   completedAt: Timestamp.nullable(),
-  dueAt: Timestamp.nullable(),
+  dueDate: DateOnly.nullable(),
+  assigneeId: z.uuid().nullable(),
   priority: z.number().int().min(0).max(3),
   position: z.string(),
 });
@@ -101,8 +116,34 @@ export const page = <T extends z.ZodType>(item: T) =>
 
 export const DocumentsPage = page(DocumentMeta);
 export type DocumentsPage = z.infer<typeof DocumentsPage>;
-export const TasksPage = page(Task);
-export type TasksPage = z.infer<typeof TasksPage>;
+
+/** One folder of a task's path in the Tasks view (root first). */
+export const HomePathEntry = z.object({ id: z.uuid(), title: z.string() });
+export type HomePathEntry = z.infer<typeof HomePathEntry>;
+
+/**
+ * An entry of the space-wide Tasks view (TK-07 c1). `homePath`: the folders from the Resources root
+ * down to the task's folder ([] in the Inbox or at the Resources root; `home` tells which).
+ * `assignee.former`: the assignee is no longer a member of the space.
+ */
+export const TaskListEntry = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  status: TaskStatus,
+  done: z.boolean(),
+  dueDate: DateOnly.nullable(),
+  home: ItemHome,
+  folderId: z.uuid().nullable(),
+  homePath: z.array(HomePathEntry),
+  assignee: z.object({ id: z.uuid(), name: z.string(), former: z.boolean() }).nullable(),
+  version: z.number().int().min(1),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+});
+export type TaskListEntry = z.infer<typeof TaskListEntry>;
+
+export const TasksListResponse = page(TaskListEntry);
+export type TasksListResponse = z.infer<typeof TasksListResponse>;
 export const EventsPage = page(CalendarEvent);
 export type EventsPage = z.infer<typeof EventsPage>;
 
@@ -130,12 +171,47 @@ export type ListQuery = z.infer<typeof ListQuery>;
 export const DocumentsQuery = ListQuery;
 export type DocumentsQuery = z.infer<typeof DocumentsQuery>;
 
-export const TasksQuery = ListQuery.extend({
-  done: z.enum(['true', 'false']).optional(),
-  dueBefore: Timestamp.optional(),
-  dueAfter: Timestamp.optional(),
-});
-export type TasksQuery = z.infer<typeof TasksQuery>;
+const Flag = z.enum(['true', 'false']).transform((v) => v === 'true');
+
+/** A comma list of query values (each checked by the pipe that follows; an empty entry is invalid). */
+const commaSplit = z
+  .string()
+  .max(4000)
+  .transform((v) => v.split(','));
+
+/** An assignee filter value: a user id, `me`, `none` (unassigned) or `former` (not a current member). */
+export const AssigneeFilter = z.union([z.uuid(), z.enum(['me', 'none', 'former'])]);
+export type AssigneeFilter = z.infer<typeof AssigneeFilter>;
+
+export const TaskSort = z.enum(['due', 'created', 'title']);
+export type TaskSort = z.infer<typeof TaskSort>;
+
+/**
+ * `GET /api/spaces/:id/tasks` (para-model i.5, TK-07). Filters combine with AND: `status` and
+ * `assignee` (comma lists, any of), `dueBefore` / `dueAfter` (dates, inclusive), `noDue` (no due date;
+ * not with a due range), at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in
+ * it; `subfolders=true`: anywhere below it). Done tasks are left out unless `includeDone=true` or
+ * `status` names `done`. `sort` (default `due`, tasks without a date last in both orders), `order`
+ * (default `asc`); ties by id in the same direction.
+ */
+export const TasksListQuery = ListQuery.extend({
+  status: commaSplit.pipe(z.array(TaskStatus).min(1).max(100)).optional(),
+  assignee: commaSplit.pipe(z.array(AssigneeFilter).min(1).max(100)).optional(),
+  dueBefore: DateOnly.optional(),
+  dueAfter: DateOnly.optional(),
+  noDue: Flag.optional(),
+  projectId: z.uuid().optional(),
+  areaId: z.uuid().optional(),
+  folderId: z.uuid().optional(),
+  subfolders: Flag.optional(),
+  includeDone: Flag.optional(),
+  sort: TaskSort.default('due'),
+  order: z.enum(['asc', 'desc']).default('asc'),
+})
+  .refine((q) => [q.projectId, q.areaId, q.folderId].filter((v) => v !== undefined).length <= 1)
+  .refine((q) => q.subfolders === undefined || q.folderId !== undefined)
+  .refine((q) => !(q.noDue === true && (q.dueBefore !== undefined || q.dueAfter !== undefined)));
+export type TasksListQuery = z.infer<typeof TasksListQuery>;
 
 /** Longest range `GET …/events` accepts (366 days, so any calendar year fits). */
 export const MAX_EVENT_RANGE_MS = 366 * 24 * 60 * 60 * 1000;
@@ -194,9 +270,10 @@ export const CreateTaskBody = z
   .strictObject({
     spaceId: z.uuid(),
     title: ItemTitle,
-    description: Blocks.optional(),
+    description: PlainDescription.optional(),
     status: TaskStatus.optional(),
-    dueAt: Timestamp.nullable().optional(),
+    dueDate: DateOnly.nullable().optional(),
+    assigneeId: z.uuid().nullable().optional(),
     priority: z.number().int().min(0).max(3).optional(),
     position: Position.optional(),
     ...Placement,
@@ -207,9 +284,10 @@ export type CreateTaskBody = z.infer<typeof CreateTaskBody>;
 export const UpdateTaskBody = z.strictObject({
   baseVersion: BaseVersion,
   title: ItemTitle.optional(),
-  description: Blocks.optional(),
+  description: PlainDescription.optional(),
   status: TaskStatus.optional(),
-  dueAt: Timestamp.nullable().optional(),
+  dueDate: DateOnly.nullable().optional(),
+  assigneeId: z.uuid().nullable().optional(),
   priority: z.number().int().min(0).max(3).optional(),
 });
 export type UpdateTaskBody = z.infer<typeof UpdateTaskBody>;

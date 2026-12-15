@@ -549,9 +549,9 @@ begin
                      'an Inbox item cannot have a folder', '23514', 'tasks_home_check');
   perform test.fails(format('update tasks set space_id = %L where id = %L', other_space, test.id('task')),
                      'space_id is immutable', '23514', 'space_id is immutable');
-  perform test.fails(format('insert into tasks (space_id, title, assignee_id) values (%L, %L, %L)',
-                            test.id('space_a'), 'bad assignee', test.id('d')),
-                     'assignee must be a member of the space', '23503', 'tasks_space_id_assignee_id_fkey');
+  perform test.fails_c(format('insert into tasks (space_id, title, assignee_id) values (%L, %L, %L)',
+                              test.id('space_a'), 'bad assignee', test.id('d')),
+                       'assignee must be a member of the space', '23514', 'not_a_member');
 
   insert into areas (space_id, title) values (other_space, 'Backend') returning id into x;
   perform set_config('t.area_backend', x::text, false);
@@ -585,16 +585,164 @@ begin
                      'an invite cannot be moved into a personal space', '23514', 'personal space cannot have invites');
 end $$;
 
--- assignee is nulled when the member leaves the space
+-- ---------------------------------------------------------------- tasks: columns (para-model e.1, D4, D20)
+
 do $$
-declare t uuid;
+declare sp uuid := test.id('space_team'); t uuid;
 begin
-  insert into space_members (space_id, user_id, role) values (test.id('space_team'), test.id('d'), 'editor');
-  insert into tasks (space_id, title, assignee_id)
-    values (test.id('space_team'), 'assigned', test.id('d')) returning id into t;
-  delete from space_members where space_id = test.id('space_team') and user_id = test.id('d');
-  perform test.check((select assignee_id from tasks where id = t) is null, 'assignee is cleared when the member is removed');
+  perform test.check(enum_range(null::task_status)::text = '{todo,in_progress,done}',
+                     'task_status is todo, in_progress, done (no cancelled)');
+  perform test.fails(format('insert into tasks (space_id, title, status) values (%L, ''x'', ''cancelled'')', sp),
+                     'cancelled is not a task status', '22P02');
+  perform test.check((select data_type from information_schema.columns
+                       where table_schema = 'public' and table_name = 'tasks' and column_name = 'due_date') = 'date'
+                     and not exists (select 1 from information_schema.columns
+                                      where table_schema = 'public' and table_name = 'tasks' and column_name = 'due_at'),
+                     'tasks have due_date (a date), no due_at');
+  insert into tasks (space_id, title, due_date) values (sp, 'Dated', '2027-01-31') returning id into t;
+  perform test.check((select due_date = date '2027-01-31' and description = '' from tasks where id = t),
+                     'a task stores its due date as a date; the description defaults to empty text');
+  update tasks set description = repeat('é', 10000) where id = t;
+  perform test.check((select char_length(description) = 10000 from tasks where id = t),
+                     'a task description of 10000 characters is accepted');
+  perform test.fails_c(format('update tasks set description = repeat(''x'', 10001) where id = %L', t),
+                       'a task description of 10001 characters is rejected', '23514', 'tasks_description_check');
 end $$;
+
+-- ---------------------------------------------------------------- tasks: assignees, former members (i.9, D5)
+-- As Alice (owner of Team; Bob viewer, Carol editor; Dave not a member).
+
+do $$
+declare sp uuid := test.id('space_team'); t uuid; t2 uuid; t3 uuid; v int;
+begin
+  perform test.fails_c(format('insert into tasks (space_id, title, assignee_id) values (%L, ''x'', %L)', sp, test.id('d')),
+                       'a task cannot be assigned to a non-member on insert', '23514', 'not_a_member');
+  insert into tasks (space_id, title, assignee_id) values (sp, 'Assigned to Carol', test.id('c')) returning id into t;
+  perform test.fails_c(format('update tasks set assignee_id = %L where id = %L', test.id('d'), t),
+                       'a task cannot be reassigned to a non-member', '23514', 'not_a_member');
+  insert into tasks (space_id, title, assignee_id) values (test.id('space_a'), 'Mine', test.id('a'));
+  perform test.check(true, 'a task in my personal space can be assigned to me');
+  perform test.fails_c(format('insert into tasks (space_id, title, assignee_id) values (%L, ''x'', %L)',
+                              test.id('space_a'), test.id('c')),
+                       'a task in a personal space cannot be assigned to anyone else', '23514', 'not_a_member');
+
+  -- Dave joins, is assigned, leaves
+  insert into space_members (space_id, user_id, role) values (sp, test.id('d'), 'editor');
+  insert into tasks (space_id, title, assignee_id) values (sp, 'Dave 1', test.id('d')) returning id into t2;
+  insert into tasks (space_id, title, assignee_id) values (sp, 'Dave 2', test.id('d')) returning id into t3;
+  perform set_config('t.task_dave', t2::text, false);
+  delete from space_members where space_id = sp and user_id = test.id('d');
+  perform test.check((select assignee_id = test.id('d') from tasks where id = t2),
+                     'a task keeps its assignee when the assignee leaves the space');
+  perform test.check((select count(*) from space_former_members
+                       where space_id = sp and user_id = test.id('d') and left_at = now()) = 1,
+                     'removing a member records a former member row');
+  update tasks set title = 'Dave 2 edited' where id = t3;
+  perform test.check((select title = 'Dave 2 edited' and assignee_id = test.id('d') from tasks where id = t3),
+                     'a task assigned to a former member can still be edited');
+  update tasks set assignee_id = test.id('d'), priority = 1 where id = t3;
+  perform test.check((select priority = 1 from tasks where id = t3),
+                     'setting the same former assignee again is no change and is allowed');
+  perform test.fails_c(format('update tasks set assignee_id = %L where id = %L', test.id('d'), t),
+                       'another task cannot be assigned to the former member', '23514', 'not_a_member');
+
+  -- restore_revision: a snapshot assignee who left is kept only while it is the current assignee
+  v := restore_revision('task', t3, 1);
+  perform test.check((select title = 'Dave 2' and assignee_id = test.id('d') from tasks where id = t3),
+                     'restore keeps a departed snapshot assignee who is still the current assignee');
+  update tasks set assignee_id = test.id('c') where id = t2;
+  v := restore_revision('task', t2, 1);
+  perform test.check((select assignee_id is null and version = v from tasks where id = t2),
+                     'restore of a version assigned to a departed member sets the assignee to null');
+  v := restore_revision('task', t2, 2);
+  perform test.check((select assignee_id = test.id('c') from tasks where id = t2),
+                     'restore keeps a snapshot assignee who is a current member');
+
+  -- joining again drops the former member row
+  insert into space_members (space_id, user_id, role) values (sp, test.id('d'), 'viewer');
+  perform test.check(not exists (select 1 from space_former_members where space_id = sp and user_id = test.id('d')),
+                     'joining again removes the former member row');
+  update tasks set assignee_id = test.id('d') where id = t;
+  perform test.check((select assignee_id = test.id('d') from tasks where id = t), 'a member who rejoined can be assigned');
+end $$;
+
+-- member_key_share: only for an editor or owner of the space; organizer_auth cannot call it
+select test.as_user('d');
+select test.check(not member_key_share(current_setting('t.space_a')::uuid, current_setting('t.a')::uuid),
+                  'member_key_share is false for a non-member caller');
+select test.as_user('b');
+select test.check(not member_key_share(current_setting('t.space_team')::uuid, current_setting('t.a')::uuid),
+                  'member_key_share is false for a viewer');
+select test.as_user('a');
+select test.check(member_key_share(current_setting('t.space_team')::uuid, current_setting('t.c')::uuid),
+                  'member_key_share is true for an owner asking about a member');
+select test.as_admin();
+select test.check(not has_function_privilege('organizer_auth', 'member_key_share(uuid, uuid)', 'execute')
+                  and not has_function_privilege('public', 'member_key_share(uuid, uuid)', 'execute'),
+                  'organizer_auth and PUBLIC cannot execute member_key_share');
+do $$
+begin
+  set local role organizer_auth;
+  perform test.fails('select member_key_share(gen_random_uuid(), gen_random_uuid())',
+                     'organizer_auth calling member_key_share gets 42501', '42501');
+end $$;
+reset role;
+select test.as_user('a');
+
+-- leaving on one's own records a former member too; RLS: any member reads, others and writes do not
+select test.as_user('d');
+delete from space_members where space_id = current_setting('t.space_team')::uuid and user_id = app_user_id();
+do $$
+begin
+  perform test.check((select count(*) from space_former_members) = 0,
+                     'a former member does not see the former member rows of the space they left');
+  perform test.check(not exists (select 1 from tasks where id = test.id('task_dave')),
+                     'a former member no longer sees the tasks of the space');
+end $$;
+select test.as_user('b');
+do $$
+begin
+  perform test.check((select count(*) from space_former_members
+                       where space_id = test.id('space_team') and user_id = test.id('d')) = 1,
+                     'leaving on one''s own records a former member row, readable by a viewer');
+  perform test.check((select display_name from users where id = test.id('d')) is not null
+                     and (select email from users where id = test.id('d')) is not null,
+                     'members still read a former member''s name and email (shares_space_with)');
+  perform test.check(shares_space_with(test.id('d')), 'shares_space_with is true for a former member of my space');
+end $$;
+select test.as_user('a');
+do $$
+begin
+  perform test.fails(format('insert into space_former_members (space_id, user_id) values (%L, %L)',
+                            test.id('space_team'), test.id('c')),
+                     'an owner cannot insert former member rows', '42501', 'permission denied');
+  perform test.fails(format('update space_former_members set left_at = now() where space_id = %L', test.id('space_team')),
+                     'an owner cannot update former member rows', '42501', 'permission denied');
+  perform test.fails(format('delete from space_former_members where space_id = %L', test.id('space_team')),
+                     'an owner cannot delete former member rows', '42501', 'permission denied');
+  perform test.check(shares_space_with(test.id('d')),
+                     'shares_space_with stays true for the owner of the space a member left');
+end $$;
+
+-- memberships removed with their space or their user record nothing (and do not fail)
+select test.as_admin();
+do $$
+declare u uuid; sp uuid;
+begin
+  insert into users (keycloak_sub, email, display_name) values ('former-x', 'x@example.com', 'X') returning id into u;
+  insert into spaces (title, created_by) values ('Former X space', test.id('a')) returning id into sp;
+  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  delete from users where id = u;
+  perform test.check(not exists (select 1 from space_former_members where user_id = u),
+                     'deleting an account records no former member row');
+  insert into users (keycloak_sub, email, display_name) values ('former-y', 'y@example.com', 'Y') returning id into u;
+  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  delete from spaces where id = sp;
+  perform test.check(not exists (select 1 from space_former_members where space_id = sp),
+                     'deleting a space records no former member rows');
+  delete from users where id = u;
+end $$;
+select test.as_user('a');
 
 -- the last owner cannot leave
 do $$
@@ -945,13 +1093,13 @@ do $$
 declare sp uuid := test.id('space_team'); b uuid := test.id('b'); a uuid := test.id('a');
         pr uuid; ar uuid; f uuid; d uuid; t uuid; e uuid; s2 uuid;
 begin
-  insert into projects (space_id, title, created_by) values (sp, 'L4', b) returning id into pr;
-  insert into areas (space_id, title, created_by) values (sp, 'L4', b) returning id into ar;
-  insert into folders (space_id, title, created_by) values (sp, 'L4', b) returning id into f;
-  insert into documents (space_id, title, created_by) values (sp, 'L4', b) returning id into d;
-  insert into tasks (space_id, title, created_by) values (sp, 'L4', b) returning id into t;
-  insert into events (space_id, title, start_at, end_at, created_by)
-    values (sp, 'L4', now(), now() + interval '1 hour', b) returning id into e;
+  insert into projects (space_id, title) values (sp, 'L4') returning id into pr;
+  insert into areas (space_id, title) values (sp, 'L4') returning id into ar;
+  insert into folders (space_id, title) values (sp, 'L4') returning id into f;
+  insert into documents (space_id, title) values (sp, 'L4') returning id into d;
+  insert into tasks (space_id, title) values (sp, 'L4') returning id into t;
+  insert into events (space_id, title, start_at, end_at)
+    values (sp, 'L4', now(), now() + interval '1 hour') returning id into e;
   insert into spaces (title, created_by) values ('L4 space', b) returning id into s2;
   perform test.check((select (created_by, updated_by) = (a, a) from projects where id = pr)
                      and (select (created_by, updated_by) = (a, a) from areas where id = ar)
@@ -959,7 +1107,7 @@ begin
                      and (select (created_by, updated_by) = (a, a) from documents where id = d)
                      and (select (created_by, updated_by) = (a, a) from tasks where id = t)
                      and (select (created_by, updated_by) = (a, a) from events where id = e),
-                     'L4: an insert supplying another created_by records the current user as creator and updater');
+                     'L4: a new content row records the current user as creator and updater');
   perform test.check((select created_by from spaces where id = s2) = a
                      and exists (select 1 from space_members where space_id = s2 and user_id = a and role = 'owner')
                      and not exists (select 1 from space_members where space_id = s2 and user_id = b),
@@ -979,6 +1127,37 @@ begin
   delete from areas where id = ar;
   delete from spaces where id = s2;
   perform test.as_user('a');
+end $$;
+
+-- Column-level INSERT grants (step 5 leftover): organizer_app supplies only the columns the API
+-- creates with; trigger-owned, archive, trash and co-editing columns are 42501.
+do $$
+declare sp uuid := test.id('space_team'); b uuid := test.id('b'); c text; tbl text;
+begin
+  foreach c in array array['content', 'ydoc', 'has_unversioned_changes', 'unversioned_contributor_ids',
+                           'plain_text', 'content_updated_at'] loop
+    perform test.fails(format('insert into documents (space_id, title, %I) select %L, ''x'', %I from documents limit 1',
+                              c, sp, c),
+                       format('organizer_app cannot supply documents.%s on insert', c), '42501', 'permission denied');
+  end loop;
+  foreach tbl in array array['projects', 'areas', 'folders', 'documents', 'tasks'] loop
+    perform test.fails(format('insert into %I (space_id, title, archived_at) values (%L, ''x'', now())', tbl, sp),
+                       format('organizer_app cannot supply %s.archived_at on insert', tbl), '42501', 'permission denied');
+    perform test.fails(format('insert into %I (space_id, title, deleted_at) values (%L, ''x'', now())', tbl, sp),
+                       format('organizer_app cannot supply %s.deleted_at on insert', tbl), '42501', 'permission denied');
+    foreach c in array array['created_by', 'updated_by', 'deleted_by', 'archived_by'] loop
+      perform test.fails(format('insert into %I (space_id, title, %I) values (%L, ''x'', %L)', tbl, c, sp, b),
+                         format('organizer_app cannot supply %s.%s on insert', tbl, c), '42501', 'permission denied');
+    end loop;
+    perform test.fails(format('insert into %I (space_id, title, version, created_at) values (%L, ''x'', 7, now())', tbl, sp),
+                       format('organizer_app cannot supply %s.version or created_at on insert', tbl), '42501', 'permission denied');
+  end loop;
+  perform test.fails(format('insert into events (space_id, title, start_at, end_at, archived_at) values (%L, ''x'', now(), now(), now())', sp),
+                     'organizer_app cannot supply events.archived_at on insert', '42501', 'permission denied');
+  perform test.fails(format('insert into tasks (space_id, title, home_changed_at) values (%L, ''x'', now())', sp),
+                     'organizer_app cannot supply tasks.home_changed_at on insert', '42501', 'permission denied');
+  perform test.fails('insert into spaces (title, deleted_at) values (''x'', now())',
+                     'organizer_app cannot supply spaces.deleted_at on insert', '42501', 'permission denied');
 end $$;
 
 -- ---------------------------------------------------------------- projects, areas, folders: basics
@@ -1946,7 +2125,7 @@ begin
                      'the API roles cannot call document_archive_time');
 end $$;
 
--- a member who leaves is cleared from archived tasks (FK action as the table owner)
+-- a member who leaves stays the assignee of an archived task (D5: nothing changes it)
 do $$
 declare t uuid := test.id('arch_t_sub');
 begin
@@ -1954,10 +2133,45 @@ begin
   update tasks set assignee_id = test.id('d') where id = t;
   update tasks set archived_at = now() where id = t;
   delete from space_members where space_id = test.id('space_team') and user_id = test.id('d');
-  perform test.check((select assignee_id is null and archived_at is not null from tasks where id = t),
-                     'an assignee who leaves is cleared from an archived task');
+  perform test.check((select assignee_id = test.id('d') and archived_at is not null from tasks where id = t),
+                     'an assignee who leaves stays on an archived task');
   update tasks set archived_at = null where id = t;
 end $$;
+
+-- account deletion of an assignee of an archived task, and of a task in an archived folder: the FK
+-- action (on delete set null, as the table owner) passes archive_guard; archived_at stays
+select test.as_admin();
+do $$
+declare u uuid; sp uuid := test.id('space_team'); t_arch uuid; t_in uuid; f uuid; at1 timestamptz; at2 timestamptz;
+begin
+  insert into users (keycloak_sub, email, display_name) values ('assignee-gone', 'gone@example.com', 'Gone')
+    returning id into u;
+  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  insert into folders (space_id, title) values (sp, 'Arch assignee F') returning id into f;
+  insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned', u) returning id into t_arch;
+  insert into tasks (space_id, home, folder_id, title, assignee_id)
+    values (sp, 'resources', f, 'In arch folder assigned', u) returning id into t_in;
+  update tasks set archived_at = now() - interval '1 hour' where id = t_arch;
+  update folders set archived_at = now() - interval '1 hour' where id = f;
+  select archived_at into at1 from tasks where id = t_arch;
+  select archived_at into at2 from folders where id = f;
+  delete from users where id = u;
+  perform test.check((select assignee_id is null and archived_at = at1 from tasks where id = t_arch),
+                     'deleting the account of the assignee of an archived task clears the assignee, the task stays archived');
+  perform test.check((select assignee_id is null and archived_at is null from tasks where id = t_in)
+                     and (select archived_at = at2 from folders where id = f),
+                     'deleting the account of the assignee of a task in an archived folder clears the assignee, the folder stays archived');
+  insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned to Carol', test.id('c'));
+  update tasks set archived_at = now() where title = 'Arch assigned to Carol';
+end $$;
+select test.as_user('c');
+do $$
+begin
+  perform test.fails_c(format('update tasks set assignee_id = null where title = %L', 'Arch assigned to Carol'),
+                       'organizer_app clearing the assignee of an archived task is refused (exemption is the table owner''s only)',
+                       '55000', 'archived');
+end $$;
+select test.as_admin();
 
 -- purge_trash and archive: archived rows that are not effectively trashed are never purged; in a
 -- purged folder, separately trashed (more recent) archived items go to the Inbox and such subfolders

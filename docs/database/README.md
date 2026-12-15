@@ -38,8 +38,8 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (557 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_former_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (692 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -94,6 +94,22 @@ passwords and has no guest mode.
   client insert with `is_personal`), its only member is its creator as owner (`member_protect_personal`
   rejects other members and changes to that row; the creator's row is removed only with the space), it has no invites
   (`invite_protect_personal`), and it cannot be trashed or deleted by the app role.
+- Former members (D5, para-model i.9): `space_former_members (space_id, user_id, left_at)` gets a row (or
+  a new `left_at`) when a member leaves or is removed, and loses it when that user joins again (trigger
+  `t9_former`, `member_track_former`, security definer, after insert or delete on `space_members`). A
+  membership removed together with its space or its user (`delete_space_forever`, `purge_trash`, account
+  deletion) records nothing. RLS: any member reads; `organizer_app` has SELECT only. `shares_space_with`
+  is also true for a former member of a space I am a member of, so `users_select` keeps their name and
+  email readable.
+- Tasks (para-model e.1, D4, D5, D20): `status` is `todo | in_progress | done` (no `cancelled`; `done`
+  exactly when `completed_at` is set), `due_date` is a `date`, `description` plain text (at most 10 000
+  code points). `assignee_id` references `users` (`on delete set null`), not `space_members`: leaving the
+  space keeps the assignee. Trigger `t1_assignee` (`task_check_assignee`, security definer) requires an
+  assignee that is set on insert or changed on update to be a current member (the membership row locked
+  `FOR KEY SHARE`), else SQLSTATE 23514 constraint `not_a_member` (API 422); an unchanged former assignee
+  stays valid. Indexes for the Tasks view, partial on `deleted_at is null and archived_at is null`:
+  `(space_id, due_date, id)`, `(space_id, created_at, id)`, `(space_id, title collate "C", id)`,
+  `(space_id, assignee_id)`.
 - The API resolves `sub` to `users.id` and inserts the user on first sign-in as `organizer_auth`, which has
   full access to `users` (ADR-009 in [`../architecture/decisions.md`](../architecture/decisions.md)).
   The insert trigger creates the personal space.
@@ -198,7 +214,8 @@ passwords and has no guest mode.
   changes `deleted_at` and is not a checkpoint. Projects: title, description, deadline, status,
   `completed_at`, position; areas: title, description, position; folders: title, `parent_id`, position;
   documents: only title, `home`, `folder_id`, position (never content, ydoc, `plain_text`); tasks: every
-  metadata field with `home` and `folder_id` (the assignee only if still a member); events: every metadata
+  metadata field with `home` and `folder_id` (the snapshot's assignee if it is the current assignee or a
+  current member, else null: a restore never fails on an assignee who left); events: every metadata
   field with `home` and `folder_id`. Cycle, `folder_too_deep`, the home CHECK and the position CHECK apply
   through the triggers and constraints; the API checks the target folder is live first
   (`parent_trashed`). A snapshot folder that no longer exists for the caller (deleted forever by
@@ -212,9 +229,13 @@ passwords and has no guest mode.
   `home_changed_at`), and on `documents` also not `content`, `ydoc`, `plain_text`, `has_unversioned_changes`
   (written only by the co-editing functions, ADR-018). It has no `DELETE` on them. No function is executable
   by PUBLIC; the API roles get them back explicitly; only triggers and the FK actions on account deletion
-  (run as the table owner) change them. INSERT keeps its table-wide grant, but (L4) `bump_version`
-  overwrites `created_by` (and so `updated_by`) with `app.user_id` whenever it is set; only without it (the
-  sign-up trigger, the superuser) is a supplied `created_by` kept.
+  (run as the table owner) change them. INSERT is column-level too: only the columns the API creates
+  with (never `version`, `created_at`, `updated_at`, `updated_by`, `deleted_*`, `archived_*`,
+  `home_changed_at`, nor the co-editing columns `content`, `ydoc`, `plain_text`,
+  `has_unversioned_changes`, `unversioned_contributor_ids`, `content_updated_at` of documents; 42501).
+  `created_by` is insertable only on `spaces` (the `spaces_insert` policy checks it), and (L4)
+  `bump_version` overwrites it (and so `updated_by`) with `app.user_id` whenever it is set; only without it
+  (the sign-up trigger, the superuser) is a supplied `created_by` kept.
 - Errors carry constraint names for the API: `cycle` (a folder tree loop), `folder_too_deep` (more than 20
   folder levels) and `cross_space` (a `space_id` change), all SQLSTATE 23514. A reference to a folder,
   project or area of another space fails its composite FK (23503).
@@ -240,8 +261,9 @@ passwords and has no guest mode.
   the Inbox) or `deleted_at` (restore `{ toInbox: true }`), and while `app.system_move` is honoured
   (`is_system_move`: only for the table owner, so only inside `delete_forever`, `empty_trash` and
   `purge_trash`; a client setting it gains
-  nothing). A task's `assignee_id` cleared by the FK action (the assignee left the space, run as the table
-  owner) passes. `archived_at` may be cleared but not moved to another time while archived. Trashing and
+  nothing). A task's `assignee_id` set to NULL by the table owner passes: the FK action on account
+  deletion (`on delete set null`); leaving a space no longer touches it (D5).
+  `archived_at` may be cleared but not moved to another time while archived. Trashing and
   restoring an archived row is allowed; it stays archived. `t1_archived_place` (`archive_place_check`, on
   insert and on a `folder_id` / `parent_id` change of items and folders) refuses a target folder whose
   chain is archived (55000 `archived`; only `app.system_move` is exempt); it locks the target folder
@@ -344,7 +366,7 @@ new version). The generated `search` column (GIN index) follows `plain_text`, so
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 557 `ok:` lines (on 2026-12-14): one per call of `test.check(...)`,
+A run of `tests.sql` prints 692 `ok:` lines (on 2026-12-14): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (some sections
 run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
@@ -370,8 +392,8 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
 - Isolation: another user sees none of the data or history, and the app role cannot read `keycloak_sub`; a viewer can read but not
   write; an editor can write but not hard-delete (no DELETE grant) or manage members; invites work once, only
   for the right email, and store only a hash.
-- Integrity: references to a folder of another space, an Inbox item with a folder, assignees outside the
-  space, `space_id` changes (also the generated `spaces.space_id`), invalid events and done tasks without
+- Integrity: references to a folder of another space, an Inbox item with a folder, a newly set assignee
+  who is not a member (`not_a_member`), `space_id` changes (also the generated `spaces.space_id`), invalid events and done tasks without
   `completed_at` are rejected; items have no `area_id`, `parent_*_id` or `links`; removing the last owner is
   rejected; a personal space cannot be trashed or deleted (also by a non-owner role with a DELETE grant, or
   with a forged temp `pg_class`), created by a client, given other members or invites, and its owner row
@@ -406,9 +428,21 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   `test.notices` (no `search_path` shadowing), and restore the real one afterwards (a check confirms the restored body calls
   `pg_catalog.pg_notify`); they do not test delivery
   over `LISTEN` (the API test `apps/api/src/stream.db.test.ts` does).
-- L4: an insert as a user that supplies another user's `created_by` (project, area, folder, document, task,
-  event and a new space) records the current user as `created_by` and `updated_by`, and the new space's
-  owner is the current user.
+- L4: a new project, area, folder, document, task and event records the current user as `created_by` and
+  `updated_by`; a new space that supplies another user's `created_by` is still owned by the current user.
+- INSERT grants: `organizer_app` cannot supply the co-editing columns of a document (`content`, `ydoc`,
+  `has_unversioned_changes`, `unversioned_contributor_ids`, `plain_text`, `content_updated_at`), nor
+  `archived_at`, `deleted_at`, `created_by`, `updated_by`, `deleted_by`, `archived_by`, `version`,
+  `created_at` of a content row, nor `home_changed_at`, nor `deleted_at` of a space (42501).
+- Tasks: the status enum has no `cancelled`; `due_date` is a date; a description of 10 001 characters is
+  rejected; a non-member assignee (insert, update; another user in a personal space) is `not_a_member`; an
+  assignee who leaves keeps the task, which stays editable (also setting the same assignee again), and
+  cannot be set on another task; `restore_revision` keeps a departed snapshot assignee only while current,
+  else null, and keeps a current member.
+- Former members: a row on removal and on leaving, dropped on rejoining; readable by members (a viewer
+  too), not by the former member; no client insert, update or delete; `shares_space_with` and
+  `users_select` keep a former member's name and email readable; account deletion and deleting a space
+  record no row.
 - Trash and homes: trashing sets `deleted_by` and writes a `delete` revision whose `changed_fields` is only
   `deleted_at`; a trashed folder hides its subfolders and their items (`folder_state`, `item_is_active`)
   without marking them, and restoring brings them back; the Inbox is not affected; `list_trash` lists
@@ -460,7 +494,7 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   `base_version_stale`, unknown action, already archived, a viewer 42501; notifications `task.archived`,
   `task.unarchived`, `folder.archived`, `folder.unarchived`; `collab_check_access` at most viewer for an
   archived document (owners too) or one under an archived folder, `collab_store_document` refuses them and
-  clears `app.system_move`; an assignee who leaves is cleared from an archived task; `purge_trash` of a
+  clears `app.system_move`; an assignee who leaves stays on an archived task; `purge_trash` of a
   folder holding an archived, separately trashed item (to the Inbox) and an archived, separately trashed
   subfolder (to the root, with its contents), and never of archived rows that are not trashed.
 - Trash: viewers list the trash; sections, `purge_at`, `trash_items_inside` and the literal title search;

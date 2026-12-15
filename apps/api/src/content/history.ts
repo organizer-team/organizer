@@ -71,7 +71,8 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     description: 'description',
     status: 'status',
     completed_at: 'completedAt',
-    due_at: 'dueAt',
+    due_date: 'dueDate',
+    assignee_id: 'assigneeId',
     priority: 'priority',
   },
   event: {

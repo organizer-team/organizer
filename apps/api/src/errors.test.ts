@@ -27,6 +27,7 @@ describe('mapDbError', () => {
     ['23505', 'item_links_pair_idx', 409, 'already_linked'],
     ['23505', 'project_areas_project_id_area_id_key', 409, 'already_linked'],
     ['23514', 'cross_space', 422, 'cross_space'],
+    ['23514', 'not_a_member', 422, 'not_a_member'],
     ['23514', 'link_folder_target', 422, 'invalid_request'],
     ['P0002', 'not_found', 404, 'not_found'],
     ['40P01', undefined, 409, 'conflict'],

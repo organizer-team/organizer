@@ -4,11 +4,13 @@ import {
   AcceptInviteBody,
   CreateInviteBody,
   CreateInviteResponse,
+  FormerMembersResponse,
   InviteParams,
   InvitesResponse,
   Member,
   MemberParams,
   MemberRoleBody,
+  MembersQuery,
   MembersResponse,
   SpaceNameBody,
   SpaceParams,
@@ -196,6 +198,29 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
   app.get('/api/spaces/:id/members', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
+    const { former } = parse(MembersQuery, request.query);
+    if (former === true) {
+      // Former members (para-model i.9): readable by any member (RLS), most recently left first.
+      const rows = await withUserTx(db, me.id, async (trx) => {
+        await requireSpace(trx, id);
+        return trx
+          .selectFrom('space_former_members')
+          .innerJoin('users', 'users.id', 'space_former_members.user_id')
+          .select([
+            'space_former_members.user_id as userId',
+            'users.display_name as name',
+            'users.email as email',
+            'space_former_members.left_at as leftAt',
+          ])
+          .where('space_former_members.space_id', '=', id)
+          .orderBy('space_former_members.left_at', 'desc')
+          .orderBy('space_former_members.user_id')
+          .execute();
+      });
+      return FormerMembersResponse.parse({
+        members: rows.map((r) => ({ ...r, leftAt: new Date(r.leftAt).toISOString() })),
+      });
+    }
     const rows = await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
       return trx
