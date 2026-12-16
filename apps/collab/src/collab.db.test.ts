@@ -985,23 +985,13 @@ describe.skipIf(!adminUrl)(
       expect(yDocToBlocks(other.doc)).toEqual((await revisions(t.doc))[3]!.content);
     });
 
-    it('search: a co-edited word is found after store', async () => {
+    it('store: a co-edited text is written to plain_text (searched by the API)', async () => {
       const { url } = await start();
       const t = await team();
       const e = await open(url, t.doc, t.editor.token);
       const word = `вомбат${Math.random().toString(36).slice(2, 8).replace(/\d/g, 'x')}`;
-      const found = async () =>
-        (
-          await q(
-            `select id from documents
-              where id = $1 and search @@ websearch_to_tsquery('russian', $2)`,
-            [t.doc, word],
-          )
-        ).rows.length === 1;
-      expect(await found()).toBe(false);
       write(e.doc, `текст про ${word}`);
       await stored(t.doc, word);
-      expect(await found()).toBe(true);
       const { rows } = await q<{ plain_text: string }>(
         'select plain_text from documents where id = $1',
         [t.doc],

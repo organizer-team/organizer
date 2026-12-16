@@ -259,9 +259,9 @@ begin
                      'checkpoint records all contributors (deduplicated)');
   perform test.check(r.created_by is null, 'an automatic checkpoint has created_by NULL');
   perform test.check(r.content = '[{"type":"paragraph","text":"hello world"}]'::jsonb, 'checkpoint stores the content');
-  perform test.check(not (r.snapshot ? 'ydoc') and not (r.snapshot ? 'search') and not (r.snapshot ? 'content')
+  perform test.check(not (r.snapshot ? 'ydoc') and not (r.snapshot ? 'content')
                      and not (r.snapshot ? 'plain_text'),
-                     'snapshot excludes ydoc, search, content and plain_text');
+                     'snapshot excludes ydoc, content and plain_text');
   perform test.check(not (select has_unversioned_changes from documents where id = d), 'checkpoint clears the dirty flag');
 
   v := collab_create_checkpoint(d, test.id('a'), array[test.id('a')]);
@@ -274,7 +274,7 @@ begin
   select * into r from revisions where entity_id = d and version = 3;
   perform test.check(r.content is null and r.created_by = test.id('a') and r.contributor_ids = array[test.id('a')],
                      'a metadata revision stores content NULL, created_by and contributor_ids = {created_by}');
-  perform test.check((select search @@ to_tsquery('russian', 'renamed') from documents where id = d), 'full-text search works');
+  perform test.check((select title ilike '%nam%' from documents where id = d), 'title substring search (ILIKE) works');
 end $$;
 
 -- ---------------------------------------------------------------- soft delete and restore
@@ -3068,9 +3068,8 @@ begin
                      and r.content = '[{"type":"paragraph","content":"one"}]'::jsonb,
                      'a store sets content, has_unversioned_changes and content_updated_at, not version');
   perform test.check(r.plain_text = 'one кенгуру', 'collab_store_document sets plain_text');
-  perform test.check(exists (select 1 from documents
-                              where id = d and search @@ websearch_to_tsquery('russian', 'кенгуру')),
-                     'after collab_store_document the search column matches a word of the stored text');
+  perform test.check(exists (select 1 from documents where id = d and plain_text ilike '%КЕНГ%'),
+                     'after collab_store_document plain_text matches a substring of the stored text (ILIKE)');
   perform test.check((select count(*) from revisions where entity_id = d) = 1, 'a store creates no revision');
 end $$;
 
@@ -3487,6 +3486,421 @@ select test.check(not has_column_privilege('organizer_app', 'public.events', 've
                   and has_column_privilege('organizer_app', 'public.events', 'start_at', 'update')
                   and has_column_privilege('organizer_app', 'public.events', 'exceptions', 'update'),
                   'organizer_app updates the derived instants and exceptions, not version');
+
+-- Search (para-model i.6): pg_trgm, trigram GIN indexes, the old tsvector column is gone.
+select test.as_admin();
+do $$
+declare t text;
+begin
+  perform test.check(exists (select 1 from pg_extension where extname = 'pg_trgm'), 'pg_trgm is installed');
+  perform test.check(not exists (select 1 from information_schema.columns
+                                  where table_schema = 'public' and table_name = 'documents' and column_name = 'search'),
+                     'documents.search (tsvector) is gone');
+  perform test.check(not exists (select 1 from pg_attribute a join pg_class c on c.oid = a.attrelid
+                                  join pg_namespace n on n.oid = c.relnamespace
+                                  where n.nspname = 'public' and a.atttypid = 'tsvector'::regtype and not a.attisdropped),
+                     'no tsvector column is left');
+  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    perform test.check(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = t
+                                 and indexname = t || '_title_trgm_idx'
+                                 and indexdef like '%USING gin (title gin_trgm_ops)%'),
+                       format('%s has a trigram GIN index on title', t));
+  end loop;
+  perform test.check(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = 'documents'
+                               and indexname = 'documents_plain_text_trgm_idx'
+                               and indexdef like '%USING gin (plain_text gin_trgm_ops)%'),
+                     'documents has a trigram GIN index on plain_text');
+end $$;
+
+-- Batch resolve (para-model i.7): resolve_items is security definer, organizer_app only; for ids the
+-- caller cannot see it tells only whether a row exists.
+select test.check(has_function_privilege('organizer_app', 'public.resolve_items(uuid[])', 'execute')
+                  and not has_function_privilege('organizer_auth', 'public.resolve_items(uuid[])', 'execute')
+                  and not has_function_privilege('organizer_collab', 'public.resolve_items(uuid[])', 'execute')
+                  and not has_function_privilege('public', 'public.resolve_items(uuid[])', 'execute'),
+                  'resolve_items: execute for organizer_app only');
+select test.check((select prosecdef from pg_proc where oid = 'public.resolve_items(uuid[])'::regprocedure),
+                  'resolve_items is security definer');
+do $$
+declare v_space uuid := (select id from spaces where is_personal and created_by = test.id('a')); v uuid;
+begin
+  insert into documents (space_id, title) values (v_space, 'Resolve me') returning id into v;
+  perform set_config('t.resolve_doc', v::text, false);
+  insert into tasks (space_id, title) values (v_space, 'Resolve task') returning id into v;
+  perform set_config('t.resolve_task', v::text, false);
+end $$;
+select test.as_user('a');
+do $$
+declare
+  d uuid := current_setting('t.resolve_doc')::uuid;
+  k uuid := current_setting('t.resolve_task')::uuid;
+  g uuid := gen_random_uuid();
+  r jsonb;
+begin
+  select jsonb_object_agg(id, state) into r from resolve_items(array[d, g, d, k, null]);
+  perform test.check(r = jsonb_build_object(d, 'visible', g, 'purged', k, 'visible'),
+                     'resolve_items for a member: visible, an unknown id purged, duplicates once, null ignored');
+end $$;
+select test.as_user('b');
+do $$
+declare
+  d uuid := current_setting('t.resolve_doc')::uuid;
+  g uuid := gen_random_uuid();
+  r jsonb;
+begin
+  select jsonb_agg(to_jsonb(x) order by x.state) into r from resolve_items(array[d, g]) x;
+  perform test.check(r = jsonb_build_array(jsonb_build_object('id', d, 'state', 'no_access'),
+                                           jsonb_build_object('id', g, 'state', 'purged')),
+                     'resolve_items for a non-member: only no_access / purged, no data');
+  perform test.check(not exists (select 1 from documents where id = d), 'the non-member does not see the row under RLS');
+end $$;
+select test.as_admin();
+
+-- Search candidates (ADR-026): security definer, organizer_app only; the caller's live spaces only
+-- (from app.user_id), ids only, the route's visibility; two passes, boost, keyset, early stop.
+select test.as_admin();
+select test.check(has_function_privilege('organizer_app', 'public.search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'public.search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)', 'execute')
+                  and not has_function_privilege('organizer_collab', 'public.search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)', 'execute')
+                  and not has_function_privilege('public', 'public.search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)', 'execute'),
+                  'search_candidates: execute for organizer_app only');
+select test.check((select p.prosecdef and p.proconfig = array['search_path=pg_catalog, public, pg_temp']
+                          and p.proowner = (select relowner from pg_class where oid = 'public.documents'::regclass)
+                     from pg_proc p where p.oid = 'public.search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)'::regprocedure),
+                  'search_candidates is security definer, owned by the table owner, search_path pinned (pg_temp last)');
+do $$
+declare
+  t text[] := array['project', 'area', 'folder', 'document', 'task', 'event'];
+  k text;
+begin
+  foreach k in array t loop
+    perform test.check(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = k || 's'
+                                 and indexname = k || 's_search_idx'
+                                 and indexdef like '%(space_id, updated_at DESC, id)%'),
+                       format('%ss has the search_candidates btree (space_id, updated_at desc, id)', k));
+  end loop;
+end $$;
+
+do $$
+declare s1 uuid; s2 uuid; s3 uuid; s4 uuid;
+begin
+  insert into users (keycloak_sub, email, display_name) values ('sub-sc1', 'sc1@x.io', 'Sc1') returning id into s1;
+  insert into users (keycloak_sub, email, display_name) values ('sub-sc2', 'sc2@x.io', 'Sc2') returning id into s2;
+  insert into users (keycloak_sub, email, display_name) values ('sub-sc3', 'sc3@x.io', 'Sc3') returning id into s3;
+  insert into users (keycloak_sub, email, display_name) values ('sub-sc4', 'sc4@x.io', 'Sc4') returning id into s4;
+  perform set_config('t.sc1', s1::text, false);
+  perform set_config('t.sc2', s2::text, false);
+  perform set_config('t.sc3', s3::text, false);
+  perform set_config('t.sc4', s4::text, false);
+  perform set_config('t.sc_mine', (select id from spaces where is_personal and created_by = s1)::text, false);
+end $$;
+
+-- sc1 owns "Search team" (sc3 a member, removed below); sc4 owns "Search gone" (trashed below)
+select test.as_user('sc1');
+do $$
+declare team uuid; ft uuid; ft2 uuid; fo uuid; v uuid;
+begin
+  insert into spaces (title) values ('Search team') returning id into team;
+  perform set_config('t.sc_team', team::text, false);
+  insert into space_members (space_id, user_id, role) values (team, test.id('sc3'), 'editor');
+  insert into projects (space_id, title, position) values (team, 'Needle plan', 'a0') returning id into v;
+  perform set_config('t.sc_p', v::text, false);
+  insert into areas (space_id, title, position) values (team, 'needle area', 'a0') returning id into v;
+  perform set_config('t.sc_a', v::text, false);
+  insert into folders (space_id, title, position) values (team, 'NEEDLE folder', 'a0') returning id into fo;
+  perform set_config('t.sc_fo', fo::text, false);
+  insert into folders (space_id, title, position) values (team, 'Hidden', 'a1') returning id into ft;
+  insert into folders (space_id, parent_id, title, position) values (team, ft, 'needle sub', 'a0') returning id into ft2;
+  perform set_config('t.sc_ft2', ft2::text, false);
+  insert into documents (space_id, title, position) values (team, 'Needle doc', 'a0') returning id into v;
+  perform set_config('t.sc_d1', v::text, false);
+  insert into documents (space_id, title, position) values (team, 'Text only', 'a1') returning id into v;
+  perform set_config('t.sc_d2', v::text, false);
+  insert into documents (space_id, title, position) values (team, 'needle trashed', 'a2') returning id into v;
+  perform set_config('t.sc_d3', v::text, false);
+  update documents set deleted_at = now() where id = v;
+  insert into documents (space_id, home, folder_id, title, position) values (team, 'resources', ft2, 'needle in a trashed folder', 'a0') returning id into v;
+  perform set_config('t.sc_d4', v::text, false);
+  insert into documents (space_id, home, folder_id, title, position) values (team, 'resources', fo, 'needle archived', 'a0') returning id into v;
+  perform set_config('t.sc_d5', v::text, false);
+  update documents set archived_at = now() where id = v;
+  update folders set deleted_at = now() where id = ft;
+  insert into tasks (space_id, title, position) values (team, 'a needle task', 'a0') returning id into v;
+  perform set_config('t.sc_t1', v::text, false);
+  insert into events (space_id, title, timezone, start_local, end_local, start_at, end_at, recurrence_end_at, position)
+    values (team, 'needle event', 'UTC', '2027-01-01T10:00', '2027-01-01T11:00', '2027-01-01 10:00Z',
+            '2027-01-01 11:00Z', '2027-01-01 11:00Z', 'a0') returning id into v;
+  perform set_config('t.sc_e1', v::text, false);
+  insert into documents (space_id, title, position) values (test.id('sc_mine'), 'needle mine', 'a0') returning id into v;
+  perform set_config('t.sc_mine_doc', v::text, false);
+end $$;
+select test.as_user('sc4');
+do $$
+declare gone uuid; v uuid;
+begin
+  insert into spaces (title) values ('Search gone') returning id into gone;
+  insert into documents (space_id, title, position) values (gone, 'needle gone', 'a0') returning id into v;
+  perform set_config('t.sc_gone_doc', v::text, false);
+  update spaces set deleted_at = now() where id = gone;
+end $$;
+select test.as_admin();
+-- the text pass reads the stored text (written by collab); sc3 leaves the team
+update documents set plain_text = 'it has a NEEDLE inside' where id in (test.id('sc_d2'), test.id('sc_d1'));
+update documents set plain_text = 'needle' where id in (test.id('sc_d3'), test.id('sc_gone_doc'));
+-- a marker in the text of every document of sc1's spaces (team, personal, the trashed one), never in a
+-- title: the text-pass checks below search for it; sc_d2 also holds a literal '%nxy'
+update documents set plain_text = plain_text || ' textmark'
+ where space_id in (test.id('sc_team'), test.id('sc_mine'),
+                    (select space_id from documents where id = test.id('sc_gone_doc')));
+update documents set plain_text = plain_text || ' 50%nxy' where id = test.id('sc_d2');
+-- documents whose text holds the accepted text-pass samples (titles match none of them)
+do $$
+declare t text; i int := 0; v uuid;
+begin
+  foreach t in array array['x abc y', 'n 123 n', 'über ünï', 'भाषा हिंदी', 'zaxbcdz'] loop
+    i := i + 1;
+    insert into documents (space_id, title, position, plain_text, created_by)
+      values (test.id('sc_team'), 'run sample', 'b' || i || 'V', t, test.id('sc1')) returning id into v;
+    perform set_config('t.sc_run' || i, v::text, false);
+  end loop;
+end $$;
+delete from space_members where space_id = test.id('sc_team') and user_id = test.id('sc3');
+
+select test.as_user('sc1');
+do $$
+declare
+  want uuid[] := array[test.id('sc_p'), test.id('sc_a'), test.id('sc_fo'), test.id('sc_d1'), test.id('sc_d5'),
+                       test.id('sc_t1'), test.id('sc_e1'), test.id('sc_mine_doc')];
+  got uuid[];
+  r record;
+  seen uuid[] := '{}';
+  n int;
+  ar int; aat timestamptz; aid uuid; aty entity_type;
+  f text;
+  pass text;
+begin
+  select array_agg(id order by id) into got from search_candidates('%needle%', 'title', 101);
+  perform test.check(got = (select array_agg(x order by x) from unnest(want) x),
+                     'title pass: six kinds, archived included; trashed, under a trashed folder, in a trashed space excluded');
+  select array_agg(id) into got from search_candidates('%needle%', 'text', 101);
+  perform test.check(got = array[test.id('sc_d2')],
+                     'text pass: documents whose text matches and title does not; trash excluded');
+  perform test.check((select bool_and(type = case when id = test.id('sc_p') then 'project'::entity_type
+                                                   when id = test.id('sc_a') then 'area'
+                                                   when id = test.id('sc_fo') then 'folder'
+                                                   when id = test.id('sc_t1') then 'task'
+                                                   when id = test.id('sc_e1') then 'event'
+                                                   else 'document' end)
+                        from search_candidates('%needle%', 'title', 101)),
+                     'search_candidates reports each kind');
+  -- order: rank, updated_at desc, id, type; the boost space first
+  perform test.check((select array_agg(c.id order by c.o) = array_agg(c.id order by c.updated_at desc, c.id)
+                        from search_candidates('%needle%', 'title', 101) with ordinality c(type, id, updated_at, rank, o)),
+                     'candidates newest first');
+  perform test.check((select array_agg(c.rank order by c.o) = array[0, 0, 0, 0, 0, 0, 0, 1]
+                             and (array_agg(c.id order by c.o))[8] = test.id('sc_mine_doc')
+                        from search_candidates('%needle%', 'title', 101, test.id('sc_team')) with ordinality c(type, id, updated_at, rank, o)),
+                     'the boost space comes first in the pass, then the rest');
+  perform test.check((select count(*) from search_candidates('%needle%', 'title', 3)) = 3, 'at most p_limit rows');
+  -- both plan forms (forced with app.search_form) give the same rows in the same order, both passes,
+  -- with keyset paging 2 at a time and the boost
+  foreach f in array array['per_space', 'all'] loop
+    perform set_config('app.search_form', f, true);
+    foreach pass in array array['title', 'text'] loop
+      r := null; seen := '{}'; ar := null; aat := null; aid := null; aty := null;
+      for i in 1..20 loop
+        n := 0;
+        for r in select * from search_candidates('%needle%', pass, 2, test.id('sc_team'), ar, aat, aid, aty) loop
+          n := n + 1;
+          seen := seen || r.id;
+          ar := r.rank; aat := r.updated_at; aid := r.id;
+          aty := case when pass = 'title' then r.type end;
+        end loop;
+        exit when n < 2;
+      end loop;
+      perform set_config('app.search_form', '', true);
+      perform test.check(seen = (select array_agg(c.id order by c.o)
+                                   from search_candidates('%needle%', pass, 101, test.id('sc_team'))
+                                        with ordinality c(type, id, updated_at, rank, o))
+                         and cardinality(seen) > 0,
+                         format('form %s, pass %s: same rows and order as the cost-chosen form, keyset paging', f, pass));
+      perform set_config('app.search_form', f, true);
+    end loop;
+  end loop;
+  perform set_config('app.search_form', '', true);
+  seen := '{}'; ar := null; aat := null; aid := null; aty := null;
+  -- keyset paging, 2 at a time, with the boost: every candidate once, in order
+  for i in 1..20 loop
+    n := 0;
+    for r in select * from search_candidates('%needle%', 'title', 2, test.id('sc_team'), ar, aat, aid, aty) loop
+      n := n + 1;
+      seen := seen || r.id;
+      ar := r.rank; aat := r.updated_at; aid := r.id; aty := r.type;
+    end loop;
+    exit when n < 2;
+  end loop;
+  perform test.check(seen = (select array_agg(c.id order by c.o)
+                               from search_candidates('%needle%', 'title', 101, test.id('sc_team'))
+                                    with ordinality c(type, id, updated_at, rank, o)),
+                     'keyset paging (rank, updated_at, id, type) returns every candidate once, in order');
+  -- the text pass has its own keyset (no type)
+  select c.* into r from search_candidates('%needle%', 'text', 1) c;
+  perform test.check(not exists (select 1 from search_candidates('%needle%', 'text', 1, null, r.rank, r.updated_at, r.id)),
+                     'the text pass pages on (rank, updated_at, id)');
+  -- input checks
+  perform test.fails($q$select * from search_candidates('%needle%', 'body', 10)$q$, 'an unknown pass is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', null, 10)$q$, 'a null pass is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', 'title', 0)$q$, 'limit 0 is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', 'title', 102)$q$, 'limit 102 is refused', '22023');
+  perform test.fails($q$select * from search_candidates('', 'title', 10)$q$, 'an empty pattern is refused', '22023');
+  perform test.fails($q$select * from search_candidates(null, 'title', 10)$q$, 'a null pattern is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', 'title', 10, null, 1, now(), null, 'task')$q$,
+                     'a partial cursor is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', 'title', 10, null, 2, now(), gen_random_uuid(), 'task')$q$,
+                     'a cursor rank other than 0 or 1 is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', 'title', 10, null, 1, now(), gen_random_uuid())$q$,
+                     'a title cursor without the type is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', 'text', 10, null, 1, now(), gen_random_uuid(), 'document')$q$,
+                     'a text cursor with a type is refused', '22023');
+  perform test.fails($q$select * from search_candidates('%needle%', 'title', 10, null, 1, now(), gen_random_uuid(), 'space')$q$,
+                     'a cursor type that is not searched is refused', '22023');
+  -- the text pass needs a run of 3 letters or digits (unescaped; %, _ and other characters break it)
+  foreach f in array array['%ne%', '% ab%', '%a b%', '%!!!%', '%a-b-c%', '%\%n%', '%n_e%', '%ne\_e%',
+                           '%😀😀😀%', '%a\%b\_c%'] loop
+    perform test.fails_c(format('select * from search_candidates(%L, %L, 10)', f, 'text'),
+                         format('the text pass refuses %s (no run of 3 letters or digits)', f),
+                         '22023', 'search_text_too_short');
+  end loop;
+  for f, n in select * from (values ('%abc%', 1), ('%123%', 2), ('%x abc y%', 1), ('%ünï%', 3),
+                                    ('%हिंदी%', 4), ('%\a\b\c%', 1), ('%a_bcd%', 5)) x loop
+    perform test.check((select array_agg(id) from search_candidates(f, 'text', 101)) = array[test.id('sc_run' || n)],
+                       format('the text pass takes %s (a run of 3 letters or digits) and finds its document', f));
+  end loop;
+  perform test.check((select count(*) from search_candidates('%ne%', 'title', 101)) > 0,
+                     'the title pass takes a 2-character pattern');
+  perform test.check((select array_agg(id) from search_candidates('%\%nxy%', 'text', 101)) = array[test.id('sc_d2')],
+                     'the text pass finds a literal %nxy (the escape unescaped, the run nxy)');
+  perform test.check((select count(*) from search_candidates('%textmark%', 'text', 101)) > 1,
+                     'the text marker finds documents for a member');
+  perform test.check((select array_agg(id) from search_candidates('%edl%', 'text', 101)) = array[test.id('sc_d2')],
+                     'the text pass takes a 3-character pattern');
+end $$;
+
+-- The text-pass rule assumes [[:alnum:]] under the database's ctype is what pg_trgm treats as word
+-- characters (both iswalnum of a UTF-8 libc ctype) and that non-ASCII letters are letters there: a
+-- server with another ctype (e.g. C) fails here (ADR-026, 2026-12-16).
+do $$
+declare c text;
+begin
+  perform test.check(show_trgm('ünï') <> '{}' and 'ünï' ~ '[[:alnum:]]{3}',
+                     'non-ASCII letters are word characters for pg_trgm and [[:alnum:]] (ctype)');
+  -- the API's class [\p{Alphabetic}\p{Nd}] agrees on all of these (alnum: letters, ⅻ, ª, digits of
+  -- any script, Indic/Thai/Arabic vowel signs; not: ², ①, ½, U+0301, U+0308, nukta, virama, _)
+  foreach c in array array['a', 'Z', '7', 'ü', 'ß', 'ж', '中', '٣', '๓', '०', 'ⅻ', 'ʰ', 'ª', '々', 'ー',
+                           U&'\093F', U&'\0940', U&'\0902', U&'\0E31', U&'\064E', U&'\0652',
+                           '_', '-', '%', ' ', '!', '😀', '²', '①', '½', U&'\0301', U&'\0308',
+                           U&'\093C', U&'\094D', U&'\3099', '‿'] loop
+    perform test.check((c || c || c ~ '[[:alnum:]]{3}') = (show_trgm(c || c || c) <> '{}'),
+                       format('[[:alnum:]] agrees with pg_trgm on %s', c));
+  end loop;
+end $$;
+
+-- Nobody else gets candidates of these spaces: not a non-member (any pattern, cursor or boost), not a
+-- removed member, not a member of a trashed space, not a session without (or with an unknown) app.user_id.
+do $$
+declare
+  u text;
+  who text;
+  pass text;
+begin
+  foreach u in array array['sc2', 'sc3', 'sc4', '', gen_random_uuid()::text] loop
+    perform test.as_admin();
+    perform set_config('app.user_id', case when u like 'sc_' then test.id(u)::text else u end, false);
+    set role organizer_app;
+    who := case when u = '' then 'no app.user_id' when u like 'sc_' then u else 'an unknown user id' end;
+    -- the text pass needs 3 literal characters: 'textmark' is in every text of sc1's spaces
+    foreach pass in array array['title', 'text'] loop
+      perform test.check(not exists (select 1 from search_candidates(case when pass = 'title' then '%' else '%textmark%' end, pass, 101)),
+                         format('%s: no candidates for %%, pass %s', who, pass));
+      perform test.check(not exists (select 1 from search_candidates(case when pass = 'title' then '%' else '%textmark%' end, pass, 101, test.id('sc_team'))),
+                         format('%s: no candidates with another space as the boost, pass %s', who, pass));
+      perform test.check(not exists (select 1 from search_candidates(case when pass = 'title' then '%' else '%textmark%' end, pass, 101, test.id('sc_team'), 0, 'infinity',
+                                                                     '00000000-0000-0000-0000-000000000000',
+                                                                     case when pass = 'title' then 'project'::entity_type end)),
+                         format('%s: no candidates with a crafted cursor, pass %s', who, pass));
+      perform test.check(not exists (select 1 from search_candidates('%needle%'' or true --', pass, 101)
+                                     union all select 1 from search_candidates(case when pass = 'title' then '%\%%' else '%\%nxy%' end, pass, 101)
+                                     union all select 1 from search_candidates('%needle%', pass, 101)),
+                         format('%s: no candidates for crafted patterns, pass %s', who, pass));
+    end loop;
+  end loop;
+  perform test.as_user('sc1');
+  perform test.check(not exists (select 1 from search_candidates('%', 'title', 101) c where c.id = test.id('sc_gone_doc'))
+                     and not exists (select 1 from search_candidates('%textmark%', 'text', 101) c where c.id = test.id('sc_gone_doc')),
+                     'rows of a trashed space are never candidates');
+  foreach pass in array array['title', 'text'] loop
+    perform test.check(not exists (select 1 from search_candidates(case when pass = 'title' then '%' else '%textmark%' end, pass, 101) c
+                                    where not exists (select 1 from documents x where x.id = c.id
+                                                      union all select 1 from projects x where x.id = c.id
+                                                      union all select 1 from areas x where x.id = c.id
+                                                      union all select 1 from folders x where x.id = c.id
+                                                      union all select 1 from tasks x where x.id = c.id
+                                                      union all select 1 from events x where x.id = c.id)),
+                       format('every candidate of a member is a row RLS shows them, pass %s', pass));
+  end loop;
+end $$;
+
+-- a foreign space with matching rows as the boost space: none of its ids, nothing ranked 0
+select test.as_user('sc2');
+do $$
+declare sp uuid := (select id from spaces where is_personal and created_by = test.id('sc2')); v uuid;
+begin
+  perform set_config('t.sc2_space', sp::text, false);
+  insert into documents (space_id, title, position) values (sp, 'needle foreign', 'a0') returning id into v;
+  perform set_config('t.sc2_title', v::text, false);
+  insert into documents (space_id, title, position) values (sp, 'foreign body', 'a1') returning id into v;
+  perform set_config('t.sc2_text', v::text, false);
+end $$;
+select test.as_admin();
+update documents set plain_text = 'a needle here' where id = test.id('sc2_text');
+select test.as_user('sc1');
+do $$
+declare pass text;
+begin
+  foreach pass in array array['title', 'text'] loop
+    perform test.check(not exists (select 1 from search_candidates('%needle%', pass, 101, test.id('sc2_space')) c
+                                    where c.id in (test.id('sc2_title'), test.id('sc2_text')) or c.rank = 0)
+                       and exists (select 1 from search_candidates('%needle%', pass, 101, test.id('sc2_space'))),
+                       format('a foreign boost space with matching rows yields none of its ids, pass %s', pass));
+  end loop;
+end $$;
+
+-- search_path attacks: temp tables and a temp app_user_id() of the caller are never used, and the
+-- caller's search_path does not reach into the function (pinned, names qualified).
+select test.as_user('sc2');
+do $$
+begin
+  create temp table space_members (space_id uuid, user_id uuid, role space_role);
+  insert into pg_temp.space_members values (test.id('sc_team'), test.id('sc2'), 'owner');
+  create temp table spaces (id uuid, deleted_at timestamptz);
+  insert into pg_temp.spaces values (test.id('sc_team'), null);
+  create temp table documents (id uuid, space_id uuid, title text, plain_text text, updated_at timestamptz,
+                               deleted_at timestamptz, folder_id uuid);
+  create function pg_temp.app_user_id() returns uuid language sql as 'select current_setting(''t.sc1'')::uuid';
+  perform set_config('search_path', 'pg_temp, public, pg_catalog', true);
+  -- sc2's own two documents only, nothing of the team
+  perform test.check(not exists (select 1 from public.search_candidates('%', 'title', 101) c
+                                  where c.id not in (test.id('sc2_title'), test.id('sc2_text')))
+                     and not exists (select 1 from public.search_candidates('%textmark%', 'text', 101) c
+                                      where c.id not in (test.id('sc2_title'), test.id('sc2_text'))),
+                     'search_candidates ignores the caller''s temp tables, temp functions and search_path');
+  perform set_config('search_path', 'public', true);
+  drop table pg_temp.space_members, pg_temp.spaces, pg_temp.documents;
+  drop function pg_temp.app_user_id();
+  perform test.fails('create function public.app_user_id_x() returns uuid language sql as ''select null::uuid''',
+                     'organizer_app cannot create functions in public', '42501');
+end $$;
+select test.as_admin();
 
 -- account deletion by organizer_auth (the API's user-resolution role) runs delete_user_spaces as definer
 grant usage on schema test to organizer_auth;

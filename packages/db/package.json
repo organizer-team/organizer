@@ -8,6 +8,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./test-roles": {
+      "types": "./src/test-roles.ts",
+      "default": "./src/test-roles.ts"
     }
   },
   "scripts": {

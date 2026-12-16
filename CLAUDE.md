@@ -80,6 +80,19 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   under the same rule pattern shifts every key and override time by the same wall-clock difference
   (a rule with BYDAY, BYMONTHDAY or an Nth weekday: only the time-of-day difference, keys keep their
   dates; all-day there: no shift).
+- Search (para-model i.6, NV-05): a literal, case-insensitive substring (`ILIKE '%q%'`, `\`, `%`, `_`
+  escaped; `pg_trgm` trigram indexes on the six titles and `documents.plain_text`; no `tsvector`) of the
+  titles of projects, areas, folders, documents, tasks, events and of document text, across every space
+  the user is a member of (any role). Trash is excluded (own, under a trashed folder, a trashed space);
+  archived rows are included with `archived: true` (own or under an archived folder). Under RLS the
+  planner cannot use the trigram indexes (`ILIKE` is not leakproof), so the ids of a page come from
+  `search_candidates` (ADR-026; security definer, `organizer_app` only, `search_path` pinned): the
+  caller's live spaces only from `app.user_id` and `space_members` (never an argument), ids only
+  (`type, id, updated_at, rank`), the route's visibility, one pass at a time (`title`: six kinds,
+  `text`: documents whose title does not match), `rank, updated_at desc, id, type`, stopping after the
+  limit (at most 101; the text pass refuses a pattern without a run of 3 letters or digits, 22023
+  `search_text_too_short`). The route then reads those rows by id under RLS; never search content
+  tables directly.
 - Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Deleting forever (owner only: delete forever, empty trash, delete a space forever, or the 30-day purge) removes the object together with its revisions and `link_log` rows (D31); it is not undoable. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
 - Archive (ADR-021): projects, areas, folders and items can be archived (no expiry). Archived objects are read
   only for everyone, owners included, enforced in the database (trigger `t1_archived`, 409 `archived`):
@@ -333,6 +346,26 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   (GET by id) includes archived rows; lists, Inbox, counts, Resources (an archived folder: 404), the
   folder tree, projects and areas exclude them (`activeInList`). Creating or moving into an archived
   folder: 409 `archived`.
+- Search routes (`apps/api/src/routes/search.ts`, helpers `content/search.ts`, shapes in `@organizer/shared`
+  `search.ts`; para-model i.6, i.7): `GET /api/search?q=&spaceId=&limit=&cursor=` (`q` 2–200 characters,
+  code points, not trimmed, else 400; `spaceId` a uuid: that space's matches come first, no filter) →
+  paginated `SearchItem` `{ type, id, spaceId, spaceName, title, homePath, archived, snippet? }`
+  (`homePath`: the folders above it, root first, `[]` for the Inbox, the Resources root, projects and
+  areas); the page also has `textSearched` (2026-12-16: document text is searched only when `q` has a
+  run of 3 letters or digits, `hasTextRun` in `@organizer/shared`; else titles only and `false`, so the
+  client can ask for more; a text-pass cursor with such a `q` 400); ordered by title matches before
+  text-only matches, inside each the boosted space first, then
+  `updated_at desc, id` (cursor `[pass, rank, updatedAt, id, type | null, spaceId | null]`, another `spaceId` 400; a candidate RLS hides when
+  the page is read is dropped, so a page can be short while `nextCursor` is set); `snippet` `{ text,
+match }` (documents whose text matches) is up to 160 characters of `plain_text` around the first match
+  (a partial word at a cut edge dropped), `match` the `[start, end]` of the match in UTF-16 units; it is
+  absent when the match's position cannot be mapped (`lower()` changed the text's length before it).
+  `[[` suggestions (DC-11) use it with `limit=10`.
+  `POST /api/items/resolve { ids }` (1–100 uuids, duplicates allowed, else 400) → `{ items }` in the input
+  order, one `{ id, status, type?, title?, spaceId? }` per id (`status` one of `ok`, `archived`,
+  `trashed`, `no_access`, `purged`); `type`, `title`, `spaceId` only for `ok`, `archived`, `trashed`
+  (effective state, `entity_state`); ids the user cannot see go through `resolve_items` (security
+  definer, `organizer_app` only): a row exists → `no_access`, none → `purged`.
 - Lists: `?limit` (1–100, default 100) and `?cursor` (opaque base64url JSON of the last sort key) →
   `{ items, nextCursor | null }`; a bad cursor is 400 `invalid_request`.
 - Trash (E1): DELETE sets `deleted_at` (`deleted_by` is set by the database), restore clears it. Trashed
@@ -471,7 +504,7 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   the space) collab stores the pending edits first; then on `document.archived` / `document.unarchived`
   (that document) and `folder.archived` / `folder.unarchived` (every connection) open connections become
   read-only (not closed) or writable again.
-- Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; keeps `search` current),
+- Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; the searched text),
   `has_unversioned_changes`, `content_updated_at` only and
   notifies `document.content` (forwarded by `GET /api/stream`); revisions come only from checkpoints (last
   client leaves, interval, stateless `{type:"checkpoint"}`, shutdown) and restores (stateless

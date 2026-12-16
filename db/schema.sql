@@ -4,6 +4,8 @@
 -- Verified by tests.sql on PostgreSQL 16.
 
 create extension if not exists citext;
+-- trigram indexes for global search (para-model i.6): `ILIKE '%q%'`, substring, any language
+create extension if not exists pg_trgm;
 
 -- ---------------------------------------------------------------- types
 
@@ -324,6 +326,10 @@ create index projects_list_idx on projects (space_id, status, position)
   where deleted_at is null and archived_at is null;
 create index projects_deadline_idx on projects (space_id, deadline)
   where deadline is not null and deleted_at is null and archived_at is null;
+-- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
+create index projects_title_trgm_idx on projects using gin (title gin_trgm_ops);
+-- search_candidates: newest first per space, stops early (ADR-026)
+create index projects_search_idx on projects (space_id, updated_at desc, id);
 
 -- A PARA area: flat (no parent), holds only links.
 create table areas (
@@ -344,6 +350,10 @@ create table areas (
   unique (space_id, id)
 );
 create index areas_list_idx on areas (space_id, position) where deleted_at is null and archived_at is null;
+-- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
+create index areas_title_trgm_idx on areas using gin (title gin_trgm_ops);
+-- search_candidates: newest first per space, stops early (ADR-026)
+create index areas_search_idx on areas (space_id, updated_at desc, id);
 
 -- A folder of Resources; nested by parent_id (null: the Resources root), at most 20 levels, no
 -- cycles (triggers t4_cycles, t4_depth).
@@ -366,6 +376,10 @@ create table folders (
   foreign key (space_id, parent_id) references folders (space_id, id) on delete cascade
 );
 create index folders_tree_idx on folders (space_id, parent_id, position) where deleted_at is null;
+-- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
+create index folders_title_trgm_idx on folders using gin (title gin_trgm_ops);
+-- search_candidates: newest first per space, stops early (ADR-026)
+create index folders_search_idx on folders (space_id, updated_at desc, id);
 
 -- ---------------------------------------------------------------- items: documents, tasks, events
 -- Every item has exactly one home: Inbox (home = 'inbox', folder_id null) or Resources
@@ -391,9 +405,6 @@ create table documents (
   -- checkpoint ran (collab_create_checkpoint); merged into the next checkpoint's authors, then cleared
   unversioned_contributor_ids uuid[] not null default '{}',
   content_updated_at      timestamptz,                   -- last content store (collab_store_document)
-  search                  tsvector generated always as (
-                            to_tsvector('russian', coalesce(title, '') || ' ' || plain_text)
-                          ) stored,
   version                 int not null default 1,
   created_by              uuid references users (id) on delete set null,
   updated_by              uuid references users (id) on delete set null,
@@ -413,8 +424,12 @@ create index documents_home_idx   on documents (space_id, home, folder_id, posit
   where deleted_at is null and archived_at is null;
 create index documents_inbox_idx  on documents (space_id, home_changed_at desc, id)
   where home = 'inbox' and deleted_at is null and archived_at is null;
-create index documents_search_idx on documents using gin (search);
 create index documents_labels_idx on documents using gin (labels);
+-- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
+create index documents_title_trgm_idx on documents using gin (title gin_trgm_ops);
+-- search_candidates: newest first per space, stops early (ADR-026)
+create index documents_search_idx on documents (space_id, updated_at desc, id);
+create index documents_plain_text_trgm_idx on documents using gin (plain_text gin_trgm_ops);
 
 create table tasks (
   id              uuid primary key default gen_random_uuid(),
@@ -474,6 +489,10 @@ create index tasks_title_idx    on tasks (space_id, title collate "C", id)
 create index tasks_assignee_idx on tasks (space_id, assignee_id)
   where deleted_at is null and archived_at is null;
 create index tasks_labels_idx   on tasks using gin (labels);
+-- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
+create index tasks_title_trgm_idx on tasks using gin (title gin_trgm_ops);
+-- search_candidates: newest first per space, stops early (ADR-026)
+create index tasks_search_idx on tasks (space_id, updated_at desc, id);
 
 -- The completion log of routines (para-model e.2, TK-10, TK-11): one row per completion of a
 -- repeating task. Written only by the security definer functions complete_task and
@@ -567,6 +586,10 @@ create index events_range_idx  on events (space_id, start_at, recurrence_end_at)
 create index events_exceptions_idx on events (space_id)
   where rrule is not null and exceptions <> '{}'::jsonb and deleted_at is null and archived_at is null;
 create index events_labels_idx on events using gin (labels);
+-- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
+create index events_title_trgm_idx on events using gin (title gin_trgm_ops);
+-- search_candidates: newest first per space, stops early (ADR-026)
+create index events_search_idx on events (space_id, updated_at desc, id);
 
 -- ---------------------------------------------------------------- links (ADR-019, para-model b.4)
 -- Links are not entities: no version, no revision; adds and removes are logged in link_log (ADR-020).
@@ -648,7 +671,7 @@ create table revisions (
   entity_id      uuid not null,
   version        int not null,
   op             revision_op not null,
-  -- all entity fields after the change, without search, ydoc and has_unversioned_changes; for documents
+  -- all entity fields after the change, without ydoc and has_unversioned_changes; for documents
   -- also without content, plain_text and content_updated_at (the text is in `content`)
   snapshot       jsonb not null,
   -- documents only: the block tree of a content checkpoint or content restore; NULL for every other
@@ -709,12 +732,12 @@ $$;
 create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
 language sql immutable as $$
   with
-    o as (select p_old - array['version','updated_at','updated_by','search','ydoc','content',
+    o as (select p_old - array['version','updated_at','updated_by','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
                                'unversioned_contributor_ids','start_at','end_at',
                                'recurrence_end_at'] as j),
-    n as (select p_new - array['version','updated_at','updated_by','search','ydoc','content',
+    n as (select p_new - array['version','updated_at','updated_by','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
                                'unversioned_contributor_ids','start_at','end_at',
@@ -1021,7 +1044,7 @@ begin
   insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, content,
                          changed_fields, author_ids, contributor_ids, created_by, source, restored_from)
   values (new.space_id, v_type, new.id, new.version, v_op,
-          v_new - 'search' - 'ydoc' - 'has_unversioned_changes' - 'unversioned_contributor_ids'
+          v_new - 'ydoc' - 'has_unversioned_changes' - 'unversioned_contributor_ids'
                 - 'content' - 'plain_text' - 'content_updated_at',
           case when v_type = 'document' and v_cp then v_new -> 'content' end,
           v_changed, v_authors, v_contributors, v_created_by, v_source, v_restored);
@@ -1996,8 +2019,8 @@ begin
   return v_at;
 end $$;
 
--- Autosave: writes ydoc, content, plain_text (search text; the generated `search` column and its GIN
--- index follow), has_unversioned_changes = true and content_updated_at only (no
+-- Autosave: writes ydoc, content, plain_text (search text, trigram index documents_plain_text_trgm_idx),
+-- has_unversioned_changes = true and content_updated_at only (no
 -- revision, no new version: the triggers treat it as a content-only edit), then notifies
 -- {"type":"document.content","id","spaceId","contentUpdatedAt"} on organizer_changes. P0002 for a
 -- missing or trashed document. An effectively archived document (it or a folder above it archived) is
@@ -2276,6 +2299,181 @@ language sql stable set search_path = pg_catalog, public, pg_temp as $$
         + (select count(*) from public.tasks x     where x.folder_id in (select id from sub) and x.deleted_at is null)
         + (select count(*) from public.events x    where x.folder_id in (select id from sub) and x.deleted_at is null))::int
 $$;
+
+-- Batch resolve (para-model i.7, DC-11): for each distinct id, 'visible' if a project, area, folder,
+-- document, task or event with that id is in a space the caller is a member of (the API then reads it
+-- under RLS), else only whether such a row exists anywhere: 'no_access' (it exists) or 'purged' (it
+-- does not). No data of a row the caller cannot see is returned. Security definer (it must see rows
+-- RLS hides); this leaks the existence of a uuid, accepted (2026-12-12). organizer_app only.
+create function resolve_items(p_ids uuid[]) returns table (id uuid, state text)
+language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+  with ids as (select distinct x as id from unnest(p_ids) as x where x is not null),
+  found as (
+    select r.id, r.space_id from public.projects r where r.id in (select id from ids)
+    union all select r.id, r.space_id from public.areas r where r.id in (select id from ids)
+    union all select r.id, r.space_id from public.folders r where r.id in (select id from ids)
+    union all select r.id, r.space_id from public.documents r where r.id in (select id from ids)
+    union all select r.id, r.space_id from public.tasks r where r.id in (select id from ids)
+    union all select r.id, r.space_id from public.events r where r.id in (select id from ids)
+  )
+  select ids.id,
+         case when exists (select 1 from found r join public.space_members m on m.space_id = r.space_id
+                            where r.id = ids.id and m.user_id = public.app_user_id()) then 'visible'
+              when exists (select 1 from found r where r.id = ids.id) then 'no_access'
+              else 'purged' end
+    from ids
+$$;
+
+-- Global search candidates (para-model i.6, ADR-026). Under RLS the planner never uses the trigram
+-- indexes (ILIKE is not leakproof, so it is evaluated after the policy), so the API asks this security
+-- definer function for the ids of a page and then reads those rows under RLS. Safety: the spaces come
+-- only from app.user_id and space_members (no app.user_id: no rows; trashed spaces excluded), never
+-- from an argument; the result is only (type, id, updated_at, rank), no title or text; organizer_app
+-- only. Visibility as the route: not trashed, not under a trashed folder; archived included.
+-- p_pattern: an ILIKE pattern (`\` escapes, the API's likePattern). p_pass 'title': title matches of
+-- the six kinds; 'text': documents whose text matches and title does not. rank 0 = p_boost_space,
+-- 1 = the rest. Order: rank, updated_at desc, id, type; the cursor (p_after_*) is the last row
+-- returned (all null, or all set; p_after_type only for 'title'). At most p_limit (1–101) rows.
+-- 'text' refuses (22023 search_text_too_short) a pattern without a run of 3 letters or digits.
+-- Plan, per kind, the form the planner estimates cheaper for this pattern (both planned per call with
+-- the pattern, EXECUTE ... USING): per space a LIMIT over the (space_id, updated_at desc, id) index
+-- filtered by the pattern (stops early when hits are common), or one query over all the caller's
+-- spaces (one trigram bitmap scan and a top-N sort when hits are rare).
+create function search_candidates(p_pattern text, p_pass text, p_limit int,
+                                  p_boost_space uuid default null, p_after_rank int default null,
+                                  p_after_at timestamptz default null, p_after_id uuid default null,
+                                  p_after_type entity_type default null)
+returns table (type entity_type, id uuid, updated_at timestamptz, rank int)
+-- volatile only because it runs EXPLAIN (not allowed in a stable function); it writes nothing
+language plpgsql volatile security definer set search_path = pg_catalog, public, pg_temp as $$
+#variable_conflict use_column
+declare
+  v_user uuid := public.app_user_id();
+  v_spaces uuid[];
+  v_hidden uuid[];
+  v_cursor boolean := p_after_rank is not null;
+  v_branch text;
+  v_kind text;
+  v_where text;
+  v_per_space text;
+  v_all text;
+  v_plan json;
+  v_cost float8;
+  -- tests only: app.search_form = 'per_space' | 'all' forces one form (both give the same rows; it
+  -- changes only the plan, never which spaces or rows qualify)
+  v_form text := current_setting('app.search_form', true);
+  v_sql text := '';
+begin
+  if p_pass is null or p_pass not in ('title', 'text') then
+    raise exception 'search_candidates: unknown pass %', p_pass using errcode = '22023';
+  end if;
+  if p_limit is null or p_limit < 1 or p_limit > 101 then
+    raise exception 'search_candidates: limit must be 1–101' using errcode = '22023';
+  end if;
+  if p_pattern is null or p_pattern = '' or char_length(p_pattern) > 1000 then
+    raise exception 'search_candidates: bad pattern' using errcode = '22023';
+  end if;
+  -- the text pass needs a run of 3 letters or digits (2026-12-16): without one the pattern has no
+  -- trigram and would read every document. Unescaped (`\x` is x); `%`, `_` (wildcards or literal)
+  -- are not alnum, so they break a run. [[:alnum:]] under the database's ctype is what pg_trgm
+  -- treats as word characters (iswalnum); the API's hasTextRun agrees. The API never asks.
+  if p_pass = 'text' and regexp_replace(p_pattern, '\\(.)', '\1', 'g') !~ '[[:alnum:]]{3}' then
+    raise exception 'search_candidates: the text pass needs 3 letters or digits in a row'
+      using errcode = '22023', constraint = 'search_text_too_short';
+  end if;
+  if (p_after_at is not null) <> v_cursor or (p_after_id is not null) <> v_cursor
+     or (p_after_type is not null) <> (v_cursor and p_pass = 'title')
+     or (v_cursor and p_after_rank not in (0, 1))
+     or p_after_type not in ('project', 'area', 'folder', 'document', 'task', 'event') then
+    raise exception 'search_candidates: bad cursor' using errcode = '22023';
+  end if;
+  if v_user is null then return; end if;
+
+  select array_agg(s.id) into v_spaces
+    from public.space_members m join public.spaces s on s.id = m.space_id
+   where m.user_id = v_user and s.deleted_at is null;
+  if v_spaces is null then return; end if;
+
+  -- folders in the trash themselves or under a trashed folder (their items are hidden with them)
+  with recursive ff (id, trashed) as (
+    select f.id, f.deleted_at is not null from public.folders f
+     where f.space_id = any(v_spaces) and f.parent_id is null
+    union all
+    select f.id, ff.trashed or f.deleted_at is not null
+      from public.folders f join ff on f.parent_id = ff.id
+     where f.space_id = any(v_spaces)
+  )
+  select coalesce(array_agg(ff.id) filter (where ff.trashed), '{}') into v_hidden from ff;
+
+  -- one branch per kind: $1 pattern, $2 spaces, $3 hidden folders, $4 limit, $5 boost space,
+  -- $6..$9 cursor. Each kind takes the cheaper of two forms by the planner's estimate for this
+  -- pattern: per space a LIMIT over <table>_search_idx (early stop for common patterns), or one
+  -- query over all the caller's spaces (one trigram bitmap scan and a top-N sort for rare ones).
+  foreach v_branch in array case when p_pass = 'title'
+      then array['project:projects', 'area:areas', 'folder:folders', 'document:documents',
+                 'task:tasks', 'event:events']
+      else array['document:documents'] end loop
+    v_kind := split_part(v_branch, ':', 1);
+    v_where := format('%s and %s',
+      case v_kind
+        when 'folder' then 'not (t.id = any($3))'
+        when 'project' then 't.deleted_at is null'
+        when 'area' then 't.deleted_at is null'
+        else 't.deleted_at is null and (t.folder_id is null or not (t.folder_id = any($3)))' end,
+      case when p_pass = 'title' then 't.title ilike $1'
+           else 't.plain_text ilike $1 and not (t.title ilike $1)' end);
+    v_per_space := format(
+      'select c.type, c.id, c.updated_at, sp.rank
+         from (select x as space_id, case when x = $5 then 0 else 1 end as rank
+                 from unnest($2) as x) sp
+         cross join lateral (
+           select %1$L::public.entity_type as type, t.id, t.updated_at from public.%2$I t
+            where t.space_id = sp.space_id and %3$s
+              and t.updated_at <= case when sp.rank = $6 then $7 else ''infinity''::timestamptz end
+              and (sp.rank is distinct from $6 or t.updated_at < $7
+                   or (t.updated_at = $7
+                       and (t.id > $8 or (t.id = $8 and %1$L::public.entity_type > $9))))
+            order by t.updated_at desc, t.id limit $4) c
+        where $6 is null or sp.rank >= $6
+        order by sp.rank, c.updated_at desc, c.id limit $4',
+      v_kind, split_part(v_branch, ':', 2), v_where);
+    v_all := format(
+      'select x.type, x.id, x.updated_at, x.rank
+         from (select %1$L::public.entity_type as type, t.id, t.updated_at,
+                      case when t.space_id = $5 then 0 else 1 end as rank
+                 from public.%2$I t where t.space_id = any($2) and %3$s) x
+        where $6 is null or x.rank > $6
+           or (x.rank = $6 and (x.updated_at < $7
+               or (x.updated_at = $7 and (x.id > $8 or (x.id = $8 and x.type > $9)))))
+        order by x.rank, x.updated_at desc, x.id limit $4',
+      v_kind, split_part(v_branch, ':', 2), v_where);
+    if v_form = 'all' then
+      v_sql := v_sql || case when v_sql = '' then '' else ' union all ' end || '(' || v_all || ')';
+      continue;
+    elsif v_form = 'per_space' then
+      v_sql := v_sql || case when v_sql = '' then '' else ' union all ' end
+        || '(' || v_per_space || ')';
+      continue;
+    end if;
+    execute 'explain (format json) ' || v_per_space into v_plan
+      using p_pattern, v_spaces, v_hidden, p_limit, p_boost_space, p_after_rank, p_after_at,
+            p_after_id, p_after_type;
+    v_cost := (v_plan -> 0 -> 'Plan' ->> 'Total Cost')::float8;
+    execute 'explain (format json) ' || v_all into v_plan
+      using p_pattern, v_spaces, v_hidden, p_limit, p_boost_space, p_after_rank, p_after_at,
+            p_after_id, p_after_type;
+    v_sql := v_sql || case when v_sql = '' then '' else ' union all ' end || '('
+      || case when (v_plan -> 0 -> 'Plan' ->> 'Total Cost')::float8 < v_cost then v_all
+              else v_per_space end || ')';
+  end loop;
+
+  return query execute format(
+    'select c.type, c.id, c.updated_at, c.rank from (%s) c
+      order by c.rank, c.updated_at desc, c.id, c.type
+      limit $4', v_sql)
+    using p_pattern, v_spaces, v_hidden, p_limit, p_boost_space, p_after_rank, p_after_at,
+          p_after_id, p_after_type;
+end $$;
 
 -- The trash of a space (TR-01, para-model d.2): every project, area, folder, document, task and event
 -- of it whose own deleted_at is set (rows hidden by a trashed folder are not listed; they count in the
@@ -3090,6 +3288,9 @@ grant execute on all functions in schema public to organizer_app, organizer_auth
 revoke execute on function delete_forever(entity_type, uuid), empty_trash(uuid),
   delete_space_forever(uuid, text), trash_require_owner(uuid) from organizer_auth;
 revoke execute on function member_key_share(uuid, uuid) from organizer_auth;
+revoke execute on function resolve_items(uuid[]) from organizer_auth;
+revoke execute on function search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)
+  from organizer_auth;
 revoke execute on function complete_task(uuid, int, date, boolean),
   undo_task_completion(uuid, uuid, int), task_require_editable(uuid) from organizer_auth;
 revoke execute on function trash_remove_entry(entity_type, uuid), document_archive_time(timestamptz, uuid)

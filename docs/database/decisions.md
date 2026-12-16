@@ -323,7 +323,10 @@ Decision:
   A store writes `ydoc`, `content`, `plain_text` (`blocksToPlainText` of `@organizer/editor` on the same
   blocks, the only plain-text implementation), `has_unversioned_changes = true` and `content_updated_at`
   only: no revision, no new version. `documents.search` is a generated `tsvector` column
-  (`to_tsvector('russian', title || ' ' || plain_text)`, GIN index), so a store keeps search current. A state identical to the last loaded or stored one is not stored again. A
+  (`to_tsvector('russian', title || ' ' || plain_text)`, GIN index), so a store keeps search current
+  (note 2026-12-16: replaced by ADR-026 in `docs/architecture/decisions.md`: `documents.search` is gone,
+  search is a trigram `ILIKE` on `title` and `plain_text`; a store still keeps it current through
+  `plain_text`). A state identical to the last loaded or stored one is not stored again. A
   stored state over 5 MB is logged as a warning; WebSocket `maxPayload` is 2 MB.
 - Attribution: `revisions.contributor_ids` and `revisions.created_by`. A checkpoint lists the users whose
   updates were applied since the last checkpoint (tracked in memory per document in `onChange`; viewers

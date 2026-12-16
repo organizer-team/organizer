@@ -582,3 +582,129 @@ Follow-up work (additive migrations needed):
 - `users.keycloak_sub` unique, and a nullable `password_hash` (ADR-009). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place; `keycloak_sub` is `not null unique` and `password_hash` was dropped entirely.
 - A trigger that sends `pg_notify('space_changes', ...)` (ADR-011). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place; the channel is `organizer_changes` with payload `{space_id, entity, id, op, version}`. Note (2026-12-11): payload now `{type, id, spaceId, version}`, see ADR-017 in `docs/database/decisions.md`.
 - Removal of guest mode: `is_guest`, guest expiry and `delete_expired_guests` and every guest check that depends on them, such as `user_is_guest()`, the guest checks in the invite functions, the guest check constraint and `users_guest_expiry_idx` (ADR-015). Note (2026-12-10): done by editing the initial schema `docs/database/schema.sql` in place (no production data yet), not by an additive migration.
+
+## ADR-026: Search: trigram substring search under RLS
+
+- Status: Accepted (2026-12-16)
+- Date: 2026-12-16
+
+Context: global search (para-model i.6, NV-05) is a literal, case-insensitive substring of the titles of
+the six kinds and of document text, in any language, from 2 characters, across every space of the user;
+trash excluded, archive included. ADR-018 had a generated `documents.search` column
+(`to_tsvector('russian', …)`): one language, words only, no substrings. Step 9 replaced it with `pg_trgm`
+GIN indexes and `ILIKE '%q%' ESCAPE '\'`, but the route ran as `organizer_app` under RLS, and the planner
+must apply a policy before any qual that is not leakproof. `texticlike` (`ILIKE`) is not leakproof, so the
+trigram indexes were never used: every search read every row of the user's spaces and sorted all hits,
+about 1.1 s for 6 000 documents (82 MB of text) where about 200 ms is the target.
+
+Decision:
+
+- Replaces the `documents.search` (`tsvector 'russian'`) part of ADR-018. Search is `pg_trgm` with GIN
+  trigram indexes on `title` (projects, areas, folders, documents, tasks, events) and `documents.plain_text`,
+  queried with `ILIKE` (the API escapes `\`, `%`, `_`).
+- Candidates: `search_candidates(p_pattern, p_pass, p_limit, p_boost_space, p_after_rank, p_after_at,
+  p_after_id, p_after_type)` → `(type, id, updated_at, rank)`, security definer (owned by the table owner,
+  so RLS does not apply inside it), `EXECUTE` for `organizer_app` only.
+- Safety argument: the function bypasses RLS, so it must only answer what RLS would allow and nothing more.
+  - The spaces come only from `app.user_id` (set by `withUserTx`) joined to `space_members` and live
+    `spaces`; no argument names a space or a user (`p_boost_space` only orders spaces the caller is
+    already a member of). No or an unknown `app.user_id`: no rows. Trashed spaces are excluded.
+  - Visibility as the route: rows not trashed, not under a trashed folder (the chain computed once per
+    call); archived rows included.
+  - It returns ids, the kind, `updated_at` and the rank, never a title or text. The page itself is read
+    by id under RLS, so titles, `homePath`, snippet and `archived` always pass the policies; an id RLS
+    hides then is dropped.
+  - `search_path = pg_catalog, public, pg_temp`, every table and function name qualified, so temp tables,
+    temp functions or the caller's `search_path` change nothing; `organizer_app` cannot create objects in
+    `public`. The pattern is a bound parameter (`EXECUTE … USING`), never spliced into SQL.
+  - Input is validated (pass `title` | `text`, limit 1–101, a non-empty pattern, a cursor that is all set
+    or all null): 22023.
+  - What it reveals beyond a plain RLS query: nothing (a member could read the same rows).
+  - The function is volatile, so each statement in it takes a new snapshot: candidates can include ids
+    of a space the caller left or a folder trashed during the call. The route's re-read of the page
+    by id under RLS is what makes this safe and must not be removed.
+  - `app.search_form` (`per_space` | `all`, for the tests) forces one of the two plan forms; it never
+    changes which spaces or rows qualify.
+- Two passes keep the order: `title` (the six kinds) then `text` (documents whose text matches and title
+  does not); in each the `spaceId` space first (rank 0), then `updated_at desc, id` (`type` breaks a tie of
+  ids across tables). The cursor records the pass, the last candidate and the boost space (`[pass, rank,
+  updatedAt, id, type | null, spaceId | null]`); a cursor used with another `spaceId` is 400.
+- Early stop: for each kind the function plans two forms with the actual pattern (`EXPLAIN` through
+  `EXECUTE … USING`) and runs the one with the lower estimated cost:
+  - per space, a `LIMIT` over the btree `(space_id, updated_at desc, id)` (`<table>_search_idx`)
+    filtered by the pattern, so a common pattern stops after `limit + 1` rows without a full count or
+    sort;
+  - one query over `space_id = any(<the caller's spaces>)`: one trigram bitmap scan and a top-N sort,
+    for a rare pattern (the per-space form would repeat the GIN scan once per space).
+
+  The kinds' results (at most kinds × limit rows) are merged with one small sort. Running `EXPLAIN`
+  makes the function `volatile`; it writes nothing.
+- Measured (step 9 data: 6 000 documents, 11 100 other titles, the user sees 4 000 documents; as
+  `organizer_app`, whole route, limits 10 / 100), in ms:
+
+  | Query | 2 spaces | 20 spaces |
+  |---|---|---|
+  | `ab` | 19 / 81 | 38 / 136 |
+  | `dat` | 15 / 67 | 28 / 119 |
+  | `Kangaroo-1` | 33 / 89 | 50 / 106 |
+  | `xyzzy` (no hits) | 9 / 8 | 9 / 9 |
+  | `ab`, page 2 | 17 / 80 | 42 / 132 |
+  | `qz` (no hits, 2 characters) | 544 / 523 | 789 / 782 |
+
+Consequences:
+
+- The cost grows with the number of the caller's spaces: the per-space form runs one index scan per
+  space and kind, and the folder chain is computed over all of them (2 → 20 spaces: `ab` limit 100 from
+  81 to 136 ms). Rare patterns do not depend on it (one bitmap scan per kind).
+- A 2-character pattern has no trigram, so the GIN index cannot help it: a rare or absent 2-character
+  string reads the text of every document of the user (0.5–0.8 s on the step 9 data, growing with the
+  account).
+- Each call runs `EXPLAIN` twice per kind plus the final plan: 12 + 1 in the title pass, 2 + 1 in the
+  text pass (not measured on its own).
+- Six more btree indexes to maintain on writes.
+- A search makes two to three round trips (title candidates, text candidates if the page is not full,
+  the page read).
+- The function is security-critical code: changes to it need a strict review and the `tests.sql` checks.
+
+Rejected alternatives: a `tsvector` column alone (`@@` is not leakproof either, so it has the same RLS
+problem; and it matches words, not substrings, and one language); marking `texticlike` LEAKPROOF (a
+global change of a catalog function that PostgreSQL has not audited as leakproof (LEAKPROOF promises no
+information about the arguments, also through errors), needing a superuser on every server); accepting 1.1 s (it grows with the account and misses the
+200 ms target for every query).
+
+Note 2026-12-16 (decided by Sergey): document text is searched only when the query has a run of 3 or
+more consecutive letters or digits (Unicode Alphabetic and decimal digits); otherwise titles
+only. Without such a run the pattern has no trigram, so the text pass read every document (0.5–0.8 s for
+`qz`), while short queries are typed in `[[` suggestions and Cmd/Ctrl+K, where titles are what users look
+for. `q` stays 2–200 code points. The route checks `hasTextRun(q)` (`@organizer/shared`,
+`/[\p{Alphabetic}\p{Nd}]{3}/u`) and answers `textSearched` (`false`: titles only; a text-pass cursor with
+such a `q` is 400). `search_candidates` refuses the text pass (22023, constraint `search_text_too_short`,
+400 `invalid_request` in `mapDbError`) for a pattern that, unescaped (`\x` to x; `%` and `_` break a
+run), has no run `[[:alnum:]]{3}`, as defence in depth. When `app.search_form` forces a form, the
+`EXPLAIN` comparison is skipped.
+
+Assumption: the database has a UTF-8 libc ctype (`en_US.utf8` on the test server). There both
+`[[:alnum:]]` and pg_trgm's word characters are `iswalnum`: Unicode Alphabetic (letters, letter numbers
+such as `ⅻ`, `ª`, and the vowel signs of Indic, Thai and Arabic scripts such as U+093F, U+0E31,
+U+064E) plus decimal digits of every script. Measured on postgres:16 (46 sample characters) this is
+exactly the JavaScript class `[\p{Alphabetic}\p{Nd}]`; other numbers (`²`, `①`, `½`), non-alphabetic
+marks (U+0301, U+0308, nukta, virama), connector punctuation and emoji are word characters for
+neither. So an NFD `ünï` (u + U+0308 …) has no run of 3 and searches titles only. Under a C ctype
+non-ASCII letters would make no trigram; `db/tests.sql` pins this (`show_trgm('ünï')` non-empty,
+`[[:alnum:]]` equal to pg_trgm on 36 sample characters), so such a server fails loudly. An ICU database
+or another glibc could differ on rare characters: the API could then ask for a text pass the function
+refuses (a 400) or search titles only where text could be searched, never run a pass without a
+trigram.
+
+Measured before and after on the same data (one seed per space count, copied to two databases that
+differ only in `search_candidates`; the API code of each state; as `organizer_app` with RLS, whole
+route, median of 5), limits 10 / 100, in ms:
+
+| Query | 2 spaces before | 2 spaces after | 20 spaces before | 20 spaces after |
+|---|---|---|---|---|
+| `ab` | 28 / 146 | 30 / 148 | 43 / 191 | 45 / 195 |
+| `ab`, page 2 | 22 / 172 | 22 / 171 | 38 / 194 | 38 / 195 |
+| `qz` (no hits) | 565 / 554 | 18 / 18 | 828 / 831 | 21 / 21 |
+
+`ab` is unchanged (its title pass fills the page, so the text pass never ran); the data is regenerated
+by the seed scripts with random words, so absolute numbers differ from the table above.
