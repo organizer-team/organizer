@@ -276,6 +276,17 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     expect(titles(await find(t.owner, 'привет'))).toEqual(['ПРИВЕТ мир']);
     expect(titles(await find(t.owner, 'DONE')).sort()).toEqual(['100% done', '1000 done']);
     expect(await find(t.owner, '%%')).toEqual([]);
+    // q is normalised to NFC: a decomposed ünï searches text and finds the composed one
+    const body = await create(t.editor, 'documents', { spaceId: t.space, title: 'Umlaut body' });
+    await adminQ('update documents set plain_text = $2 where id = $1', [
+      body.id,
+      'über ünï'.normalize('NFC'),
+    ]);
+    const nfd = await call('GET', `/api/search?q=${enc('ünï'.normalize('NFD'))}`, t.owner);
+    expect(nfd.statusCode).toBe(200);
+    const found = nfd.json() as { items: Hit[]; textSearched: boolean };
+    expect(found.textSearched).toBe(true);
+    expect(ids(found.items)).toEqual([body.id]);
   });
 
   it('six kinds, title matches before text matches, newest first, cursor pages', async () => {
@@ -394,10 +405,11 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     expect(
       (await call('GET', `/api/search?q=${enc(` ${q}`)}&cursor=${crafted}`, t.viewer)).statusCode,
     ).toBe(400);
-    for (const short of [' ab', 'a b', '!!!', 'a-b-c', '😀😀', 'ünï'.normalize('NFD')]) {
+    for (const short of [' ab', 'a b', '!!!', 'a-b-c', '😀😀']) {
       expect([short, (await page(short)).textSearched]).toEqual([short, false]);
     }
-    for (const long of ['abc', '123', 'x abc y', 'ünï', 'हिंदी']) {
+    // a decomposed ünï is normalised to NFC first: a run of 3 letters, text searched
+    for (const long of ['abc', '123', 'x abc y', 'ünï', 'ünï'.normalize('NFD'), 'हिंदी']) {
       expect([long, (await page(long)).textSearched]).toEqual([long, true]);
     }
   });

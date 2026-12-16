@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { createDb } from '@organizer/db';
+import { createDb, type DB } from '@organizer/db';
 import type { FastifyInstance } from 'fastify';
 import {
   createLocalJWKSet,
@@ -12,8 +12,10 @@ import {
 } from 'jose';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Kysely } from 'kysely';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { withUserTx } from './db/with-user-tx.js';
 
 // Superuser admin connection (scratch server only); never DATABASE_URL.
 const adminUrl = process.env.DB_TEST_ADMIN_URL;
@@ -62,6 +64,8 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
   });
   let privateKey: CryptoKey;
   let app: FastifyInstance;
+  let appUrl: string;
+  const extraDbs: Kysely<DB>[] = [];
 
   const q = (text: string, params: unknown[] = []) =>
     admin(urlFor(adminUrl!, DB_NAME), (c) => c.query(text, params));
@@ -151,7 +155,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
         end if; end $$`);
       await c.query(`grant organizer_app, organizer_auth to ${LOGIN} with inherit false`);
     });
-    const appUrl = urlFor(adminUrl!, DB_NAME, { name: LOGIN, password: PASSWORD });
+    appUrl = urlFor(adminUrl!, DB_NAME, { name: LOGIN, password: PASSWORD });
     app = await buildApp({
       config,
       keySet: createLocalJWKSet({ keys: [jwk] }),
@@ -161,6 +165,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
 
   afterAll(async () => {
     await app?.close();
+    for (const d of extraDbs) await d.destroy();
     await admin(adminUrl!, async (c) => {
       await c.query(`drop database if exists ${DB_NAME}`);
       await c.query(`drop role if exists ${LOGIN}`);
@@ -233,7 +238,8 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
       await call('POST', '/api/spaces', t, {}),
       await call('PATCH', '/api/spaces/not-a-uuid', t, { name: 'x' }),
       await call('GET', '/api/spaces/123/members', t),
-      await call('POST', '/api/invites/accept', t, { token: 'short' }),
+      await call('POST', '/api/invites/accept', t, { token: 42 }),
+      await call('GET', '/api/spaces/x/invites?status=pending', t),
     ]) {
       expect(res.statusCode).toBe(400);
       expect(res.json()).toEqual({ error: 'invalid_request' });
@@ -308,26 +314,72 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     );
     expect(list.body).not.toContain(hashRow.rows[0].hex);
     expect(list.body).not.toContain(hashRow.rows[0].b64);
-    expect((list.json() as { invites: unknown[] }).invites).toEqual([
-      expect.objectContaining({ id: body.id, email: 'inv-b@example.com', role: 'editor' }),
-    ]);
+    const ownerId = (await me(owner)).id;
+    expect(list.json()).toEqual({
+      items: [
+        {
+          id: body.id,
+          email: 'inv-b@example.com',
+          role: 'editor',
+          status: 'pending',
+          createdAt: expect.any(String),
+          createdBy: ownerId,
+          expiresAt: body.expiresAt,
+        },
+      ],
+      nextCursor: null,
+    });
 
-    // unverified B
+    // the invite is checked before the user: unverified B with the right email
     const bUnverified = await mint('inv-b', false);
-    let res = await call('POST', '/api/invites/accept', bUnverified, { token });
-    expect([res.statusCode, res.json()]).toEqual([422, { error: 'email_not_verified' }]);
-    // wrong email
-    res = await call('POST', '/api/invites/accept', await mint('inv-w'), { token });
-    expect([res.statusCode, res.json()]).toEqual([410, { error: 'invite_invalid' }]);
-    // B verified accepts
-    const b = await mint('inv-b', true);
+    for (const res of [
+      await call('POST', '/api/invites/accept', bUnverified, { token }),
+      await call('GET', `/api/invites/${token}`, bUnverified),
+    ]) {
+      expect([res.statusCode, res.json()]).toEqual([403, { error: 'email_not_verified' }]);
+    }
+    // wrong email: only the masked invite email, no space name
+    const w = await mint('inv-w');
+    for (const res of [
+      await call('POST', '/api/invites/accept', w, { token }),
+      await call('GET', `/api/invites/${token}`, w),
+    ]) {
+      expect([res.statusCode, res.json()]).toEqual([
+        403,
+        { error: 'invite_email_mismatch', maskedEmail: 'i***@example.com' },
+      ]);
+    }
+    // B verified sees the invite screen, then accepts (the email compare ignores case)
+    const b = await mint('inv-b', true, 'INV-B@Example.com');
+    let res = await call('GET', `/api/invites/${token}`, b);
+    expect([res.statusCode, res.json()]).toEqual([
+      200,
+      {
+        spaceId: space,
+        spaceName: 'Shared',
+        inviterName: 'inv-owner',
+        role: 'editor',
+        expiresAt: body.expiresAt,
+      },
+    ]);
+    expect((await spaces(b)).map((s) => s.id)).not.toContain(space);
     res = await call('POST', '/api/invites/accept', b, { token });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ id: space, name: 'Shared', role: 'editor', isPersonal: false });
     expect((await spaces(b)).map((s) => s.id)).toContain(space);
+    const bId = (await me(b)).id;
     // reused
-    res = await call('POST', '/api/invites/accept', b, { token });
-    expect([res.statusCode, res.json()]).toEqual([410, { error: 'invite_invalid' }]);
+    for (const r of [
+      await call('POST', '/api/invites/accept', b, { token }),
+      await call('GET', `/api/invites/${token}`, b),
+    ]) {
+      expect([r.statusCode, r.json()]).toEqual([410, { error: 'invite_used' }]);
+    }
+    const used = (await call('GET', `/api/spaces/${space}/invites`, owner)).json() as {
+      items: { id: string; status: string; acceptedBy?: string; acceptedAt?: string }[];
+    };
+    expect(used.items[0]).toMatchObject({ id: body.id, status: 'used', acceptedBy: bId });
+    expect(used.items[0]!.acceptedAt).toEqual(expect.any(String));
 
     // expired
     const exp = await invite(owner, space, 'inv-c@example.com');
@@ -337,21 +389,315 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     const c = await mint('inv-c');
     res = await call('POST', '/api/invites/accept', c, { token: exp.token });
     expect([res.statusCode, res.json()]).toEqual([410, { error: 'invite_expired' }]);
+    // expired is reported before a wrong email
+    res = await call('GET', `/api/invites/${exp.token}`, w);
+    expect([res.statusCode, res.json()]).toEqual([410, { error: 'invite_expired' }]);
 
-    // revoked
+    // revoked: 200 with the revoked invite; again 409 invite_revoked; a used one 409 invite_used
     const rev = await invite(owner, space, 'inv-c@example.com');
-    expect((await call('DELETE', `/api/spaces/${space}/invites/${rev.id}`, owner)).statusCode).toBe(
-      204,
-    );
-    res = await call('POST', '/api/invites/accept', c, { token: rev.token });
-    expect([res.statusCode, res.json()]).toEqual([410, { error: 'invite_invalid' }]);
     res = await call('DELETE', `/api/spaces/${space}/invites/${rev.id}`, owner);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      id: rev.id,
+      email: 'inv-c@example.com',
+      status: 'revoked',
+      revokedAt: expect.any(String),
+    });
+    for (const r of [
+      await call('POST', '/api/invites/accept', c, { token: rev.token }),
+      await call('GET', `/api/invites/${rev.token}`, w),
+    ]) {
+      expect([r.statusCode, r.json()]).toEqual([410, { error: 'invite_revoked' }]);
+    }
+    res = await call('DELETE', `/api/spaces/${space}/invites/${rev.id}`, owner);
+    expect([res.statusCode, res.json()]).toEqual([409, { error: 'invite_revoked' }]);
+    res = await call('DELETE', `/api/spaces/${space}/invites/${body.id}`, owner);
+    expect([res.statusCode, res.json()]).toEqual([409, { error: 'invite_used' }]);
+    res = await call(
+      'DELETE',
+      `/api/spaces/${space}/invites/00000000-0000-4000-8000-000000000000`,
+      owner,
+    );
     expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
 
-    // already member
+    // already member: only after every invite and email check, with the space to open
     const again = await invite(owner, space, 'inv-b@example.com');
-    res = await call('POST', '/api/invites/accept', b, { token: again.token });
-    expect([res.statusCode, res.json()]).toEqual([409, { error: 'already_member' }]);
+    for (const r of [
+      await call('POST', '/api/invites/accept', b, { token: again.token }),
+      await call('GET', `/api/invites/${again.token}`, b),
+    ]) {
+      expect([r.statusCode, r.json()]).toEqual([
+        409,
+        { error: 'already_member', spaceId: space, spaceName: 'Shared' },
+      ]);
+    }
+    // a member opening another email's invite gets the mismatch, not already_member (no oracle)
+    const forC = await invite(owner, space, 'inv-c@example.com');
+    res = await call('GET', `/api/invites/${forC.token}`, b);
+    expect([res.statusCode, res.json()]).toEqual([
+      403,
+      { error: 'invite_email_mismatch', maskedEmail: 'i***@example.com' },
+    ]);
+
+    // unknown or malformed token: 404 invite_not_found; no token in the body: 400
+    // a POST body of any length; GET up to maxParamLength (1000)
+    res = await call('POST', '/api/invites/accept', c, { token: 'x'.repeat(5000) });
+    expect([res.statusCode, res.json()]).toEqual([404, { error: 'invite_not_found' }]);
+    for (const bad of ['A'.repeat(43), 'short', 'A'.repeat(42) + '=', 'A'.repeat(1000)]) {
+      for (const r of [
+        await call('POST', '/api/invites/accept', c, { token: bad }),
+        await call('GET', `/api/invites/${encodeURIComponent(bad)}`, c),
+      ]) {
+        expect([r.statusCode, r.json()]).toEqual([404, { error: 'invite_not_found' }]);
+      }
+    }
+    res = await call('POST', '/api/invites/accept', c, {});
+    expect([res.statusCode, res.json()]).toEqual([400, { error: 'invalid_request' }]);
+  });
+
+  it('space deleted: 410 space_deleted, no space name; purged: invite_not_found', async () => {
+    const owner = await mint('sd-owner');
+    const space = await newSpace(owner, 'Doomed');
+    const inv = await invite(owner, space, 'sd-x@example.com');
+    const x = await mint('sd-x');
+    expect((await call('DELETE', `/api/spaces/${space}`, owner)).statusCode).toBe(204);
+    for (const r of [
+      await call('GET', `/api/invites/${inv.token}`, x),
+      await call('POST', '/api/invites/accept', x, { token: inv.token }),
+    ]) {
+      expect([r.statusCode, r.json()]).toEqual([410, { error: 'space_deleted' }]);
+    }
+    const del = await call('POST', `/api/spaces/${space}/delete-forever`, owner, {
+      confirmName: 'Doomed',
+    });
+    expect(del.statusCode).toBe(204);
+    const r = await call('GET', `/api/invites/${inv.token}`, x);
+    expect([r.statusCode, r.json()]).toEqual([404, { error: 'invite_not_found' }]);
+  });
+
+  it('GET invites: every status, newest first, status filter, pages; owner only', async () => {
+    const owner = await mint('il-owner');
+    const space = await newSpace(owner, 'Listed');
+    const made: string[] = [];
+    for (let i = 0; i < 4; i++) made.push((await invite(owner, space, `il-${i}@example.com`)).id);
+    // distinct creation times, oldest first
+    for (const [i, id] of made.entries()) {
+      await q(
+        `update space_invites set created_at = now() - make_interval(mins => $2) where id = $1`,
+        [id, 10 - i],
+      );
+    }
+    await q(`update space_invites set expires_at = now() - interval '1 minute' where id = $1`, [
+      made[1],
+    ]);
+    expect(
+      (await call('DELETE', `/api/spaces/${space}/invites/${made[2]}`, owner)).statusCode,
+    ).toBe(200);
+    type Page = { items: { id: string; status: string }[]; nextCursor: string | null };
+    const get = async (query: string) => {
+      const r = await call('GET', `/api/spaces/${space}/invites${query}`, owner);
+      expect(r.statusCode).toBe(200);
+      return r.json() as Page;
+    };
+    const all = await get('');
+    expect(all.items.map((i) => [i.id, i.status])).toEqual([
+      [made[3], 'pending'],
+      [made[2], 'revoked'],
+      [made[1], 'expired'],
+      [made[0], 'pending'],
+    ]);
+    expect((await get('?status=pending')).items.map((i) => i.id)).toEqual([made[3], made[0]]);
+    expect((await get('?status=expired,revoked')).items.map((i) => i.id)).toEqual([
+      made[2],
+      made[1],
+    ]);
+    expect((await get('?status=used')).items).toEqual([]);
+    // pages of 1
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const p: Page = await get(`?limit=1${cursor ? `&cursor=${cursor}` : ''}`);
+      seen.push(...p.items.map((i) => i.id));
+      cursor = p.nextCursor;
+    } while (cursor !== null);
+    expect(seen).toEqual([made[3], made[2], made[1], made[0]]);
+    for (const bad of ['?status=nope', '?status=', '?cursor=x', '?limit=0']) {
+      const r = await call('GET', `/api/spaces/${space}/invites${bad}`, owner);
+      expect([bad, r.statusCode, r.json()]).toEqual([bad, 400, { error: 'invalid_request' }]);
+    }
+  });
+
+  it('members only through invites: a direct insert is refused for owners (42501)', async () => {
+    const owner = await mint('mi-owner');
+    const other = await mint('mi-other');
+    const space = await newSpace(owner, 'Closed');
+    const ownerId = (await me(owner)).id;
+    const otherId = (await me(other)).id;
+    // the creator is the owner of a new shared space (trigger t8_owner)
+    expect((await spaces(owner)).find((s) => s.id === space)?.role).toBe('owner');
+    const db = createDb(appUrl);
+    extraDbs.push(db);
+    const err = await withUserTx(db, ownerId, (trx) =>
+      trx
+        .insertInto('space_members')
+        .values({ space_id: space, user_id: otherId, role: 'editor' })
+        .execute(),
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: '42501' });
+    expect((await spaces(other)).map((s) => s.id)).not.toContain(space);
+  });
+
+  it('leave and rejoin through an invite: the former member row comes and goes', async () => {
+    const t = await team('rejoin');
+    const res = await call('DELETE', `/api/spaces/${t.space}/members/${t.editorId}`, t.owner);
+    expect(res.statusCode).toBe(204);
+    const former = async () =>
+      (
+        await q(
+          `select count(*)::int as n from space_former_members where space_id = $1 and user_id = $2`,
+          [t.space, t.editorId],
+        )
+      ).rows[0].n as number;
+    expect(await former()).toBe(1);
+    const { token } = await invite(t.owner, t.space, 'rejoin-editor@example.com', 'viewer');
+    const acc = await call('POST', '/api/invites/accept', t.editor, { token });
+    expect([acc.statusCode, (acc.json() as Space).role]).toEqual([200, 'viewer']);
+    expect(await former()).toBe(0);
+  });
+
+  /** Waits (up to 2 s) until n sessions wait on a lock inside accept_invite; returns how many do. */
+  async function waitLocked(client: pg.Client, n: number): Promise<number> {
+    let found = 0;
+    for (let i = 0; i < 100; i++) {
+      // pg_stat_activity is a snapshot per transaction: clear it, the client holds a transaction open
+      await client.query('select pg_stat_clear_snapshot()');
+      const { rows } = await client.query(
+        `select count(*)::int as n from pg_stat_activity
+          where datname = $1 and wait_event_type = 'Lock' and query like '%accept_invite%'`,
+        [DB_NAME],
+      );
+      found = rows[0].n as number;
+      if (found >= n) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    return found;
+  }
+
+  it('two invites of one user to one space accepted concurrently: one 200, one 409 already_member', async () => {
+    const owner = await mint('uv-owner');
+    const space = await newSpace(owner, 'Twice');
+    const u = await mint('uv-u');
+    const uId = (await me(u)).id;
+    const a = await invite(owner, space, 'uv-u@example.com', 'viewer');
+    const b = await invite(owner, space, 'uv-u@example.com', 'editor');
+    // an uncommitted membership row: both accepts pass the member check, then wait on its key;
+    // after the rollback one inserts and the other hits the unique violation (the 23505 branch)
+    const lock = new pg.Client({ connectionString: urlFor(adminUrl!, DB_NAME) });
+    await lock.connect();
+    try {
+      await lock.query('begin');
+      await lock.query(
+        `insert into space_members (space_id, user_id, role) values ($1, $2, 'viewer')`,
+        [space, uId],
+      );
+      const both = Promise.all([
+        call('POST', '/api/invites/accept', u, { token: a.token }),
+        call('POST', '/api/invites/accept', u, { token: b.token }),
+      ]);
+      expect(await waitLocked(lock, 2)).toBe(2);
+      await lock.query('rollback');
+      const results = (await both).map((r) => [
+        r.statusCode,
+        r.statusCode === 200 ? null : r.json(),
+      ]);
+      expect(results.sort((x, y) => Number(x[0]) - Number(y[0]))).toEqual([
+        [200, null],
+        [409, { error: 'already_member', spaceId: space, spaceName: 'Twice' }],
+      ]);
+    } finally {
+      await lock.end();
+    }
+    const { rows } = await q(
+      `select count(*)::int as n from space_invites where space_id = $1 and accepted_at is not null`,
+      [space],
+    );
+    expect(rows[0].n).toBe(1);
+  });
+
+  it('a space trashed while an accept waits: the accept sees it (410 space_deleted)', async () => {
+    const owner = await mint('st-owner');
+    const space = await newSpace(owner, 'Racing trash');
+    const x = await mint('st-x');
+    const inv = await invite(owner, space, 'st-x@example.com');
+    const lock = new pg.Client({ connectionString: urlFor(adminUrl!, DB_NAME) });
+    await lock.connect();
+    try {
+      await lock.query('begin');
+      await lock.query(`update spaces set deleted_at = now() where id = $1`, [space]);
+      const pending = call('POST', '/api/invites/accept', x, { token: inv.token });
+      // accept_invite waits on the space row (for share) instead of reading the old version
+      expect(await waitLocked(lock, 1)).toBe(1);
+      await lock.query('commit');
+      const res = await pending;
+      expect([res.statusCode, res.json()]).toEqual([410, { error: 'space_deleted' }]);
+    } finally {
+      await lock.end();
+    }
+    const { rows } = await q(
+      `select count(*)::int as n from space_members m join users u on u.id = m.user_id
+        where m.space_id = $1 and u.keycloak_sub = 'sub-st-x'`,
+      [space],
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
+  it('concurrent accepts of one token (same user, two users): one wins, the other 410 invite_used', async () => {
+    const owner = await mint('cc-owner');
+    const space = await newSpace(owner, 'Race');
+    // two Keycloak accounts may share one email: both pass the email check
+    const u1 = await mint('cc-u1', true, 'cc-shared@example.com');
+    const u2 = await mint('cc-u2', true, 'cc-shared@example.com');
+    for (const [first, second] of [
+      [u1, u1],
+      [u1, u2],
+    ] as const) {
+      const inv = await invite(owner, space, 'cc-shared@example.com');
+      // hold the invite row so both accepts are inside accept_invite, waiting on its lock
+      const lock = new pg.Client({ connectionString: urlFor(adminUrl!, DB_NAME) });
+      await lock.connect();
+      try {
+        await lock.query('begin');
+        await lock.query('select 1 from space_invites where id = $1 for update', [inv.id]);
+        const both = Promise.all([
+          call('POST', '/api/invites/accept', first, { token: inv.token }),
+          call('POST', '/api/invites/accept', second, { token: inv.token }),
+        ]);
+        expect(await waitLocked(lock, 2)).toBe(2);
+        await lock.query('commit');
+        const results = (await both).map((r) => [
+          r.statusCode,
+          r.statusCode === 200 ? null : r.json(),
+        ]);
+        expect(results.sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([
+          [200, null],
+          [410, { error: 'invite_used' }],
+        ]);
+      } finally {
+        await lock.end();
+      }
+      // one membership; for the second round remove it again so u1 can join anew
+      const { rows } = await q(
+        `select count(*)::int as n from space_members m join users u on u.id = m.user_id
+          where m.space_id = $1 and u.keycloak_sub in ('sub-cc-u1', 'sub-cc-u2')`,
+        [space],
+      );
+      expect(rows[0].n).toBe(1);
+      await q(
+        `delete from space_members where space_id = $1
+            and user_id in (select id from users where keycloak_sub in ('sub-cc-u1', 'sub-cc-u2'))`,
+        [space],
+      );
+    }
   });
 
   it('editor and viewer get 403 on member and invite management and rename', async () => {

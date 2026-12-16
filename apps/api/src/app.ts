@@ -58,6 +58,34 @@ export interface LiveOptions {
   maxStreamMs?: number;
 }
 
+/**
+ * An invite token in a logged URL is a credential: `/api/invites/<token>` (anything but `accept`) is
+ * logged as `/api/invites/[redacted]` (query string included).
+ */
+export function redactUrl(url: string): string {
+  return url.replace(/^\/api\/invites\/(?!accept(?:[?#]|$)).*$/s, '/api/invites/[redacted]');
+}
+
+/** Fastify's default request fields, with the URL redacted (redactUrl). */
+function requestSerializer(req: {
+  method: string;
+  url: string;
+  host?: string;
+  ip?: string;
+  socket?: { remotePort?: number };
+}) {
+  return {
+    method: req.method,
+    url: redactUrl(req.url),
+    host: req.host,
+    remoteAddress: req.ip,
+    remotePort: req.socket?.remotePort,
+  };
+}
+
+/** Longest path parameter Fastify matches (`GET /api/invites/:token`); longer: a generic 404. */
+export const MAX_PARAM_LENGTH = 1000;
+
 export async function buildApp({
   config,
   keySet,
@@ -67,7 +95,20 @@ export async function buildApp({
   resolveUser: resolve = (authUser) => resolveUser(db, authUser),
   live = {},
 }: BuildAppOptions): Promise<FastifyInstance> {
-  const app = Fastify({ logger });
+  const loggerOptions: FastifyServerOptions['logger'] =
+    logger === false || logger === undefined
+      ? false
+      : {
+          ...(logger === true ? {} : logger),
+          serializers: {
+            ...(typeof logger === 'object' ? logger.serializers : {}),
+            req: requestSerializer,
+          },
+        };
+  const app = Fastify({
+    logger: loggerOptions,
+    routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
+  });
   // ApiError and mapped database errors: their status and `{"error": code}`.
   // 5xx: log the error, answer a fixed body (no database or internal message leaks).
   // Other 4xx (payload errors, ...) keep Fastify's default reply.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ListQuery, page } from './content.js';
 
 /** A member's role in a space, weakest to strongest: viewer, editor, owner. */
 export const SpaceRole = z.enum(['owner', 'editor', 'viewer']);
@@ -108,19 +109,89 @@ export const CreateInviteResponse = z.object({
 });
 export type CreateInviteResponse = z.infer<typeof CreateInviteResponse>;
 
-/** One pending invite; strict, so a token or hash can never slip into the list. */
+/**
+ * Invite status (para-model i.10), derived in the database (`invite_status`): `revoked` (revokedAt set)
+ * > `used` (acceptedAt set) > `expired` (expiresAt passed) > `pending`.
+ */
+export const InviteStatus = z.enum(['pending', 'used', 'expired', 'revoked']);
+export type InviteStatus = z.infer<typeof InviteStatus>;
+
+const Instant = z.iso.datetime({ offset: true });
+
+/**
+ * One invite of a space (SP-10); strict, so a token or hash can never slip into the list.
+ * `acceptedAt` only when used, `acceptedBy` only when used and that account still exists,
+ * `revokedAt` only when revoked; `createdBy` null if the inviter's account is gone.
+ */
 export const Invite = z.strictObject({
   id: z.uuid(),
   email: z.string(),
   role: InviteRole,
-  expiresAt: z.iso.datetime({ offset: true }),
-  createdAt: z.iso.datetime({ offset: true }),
+  status: InviteStatus,
+  createdAt: Instant,
+  createdBy: z.uuid().nullable(),
+  expiresAt: Instant,
+  acceptedAt: Instant.optional(),
+  acceptedBy: z.uuid().optional(),
+  revokedAt: Instant.optional(),
 });
 export type Invite = z.infer<typeof Invite>;
 
-/** `GET /api/spaces/:id/invites`: pending invites only. */
-export const InvitesResponse = z.object({ invites: z.array(Invite) });
-export type InvitesResponse = z.infer<typeof InvitesResponse>;
+/**
+ * `GET /api/spaces/:id/invites` (owner): `status` a comma list of `InviteStatus` (absent: every status;
+ * an unknown or empty value 400), paginated like every list.
+ */
+export const InvitesQuery = ListQuery.extend({
+  status: z
+    .string()
+    .transform((v) => v.split(','))
+    .pipe(z.array(InviteStatus).min(1))
+    .optional(),
+});
+export type InvitesQuery = z.infer<typeof InvitesQuery>;
+
+/** `GET /api/spaces/:id/invites`: all invites, newest first (`createdAt` desc, id desc). */
+export const InvitesPage = page(Invite);
+export type InvitesPage = z.infer<typeof InvitesPage>;
+
+/**
+ * Path `:token` of `GET /api/invites/:token` and the raw `POST /api/invites/accept` body: any string;
+ * one that is not an `InviteToken` (any length) answers 404 `invite_not_found` like an unknown one
+ * (para-model i.10). A path segment longer than the API's `maxParamLength` (1000) matches no route.
+ */
+export const InviteTokenParams = z.object({ token: z.string() });
+export type InviteTokenParams = z.infer<typeof InviteTokenParams>;
+
+/**
+ * `GET /api/invites/:token` (SP-11 c2): only after every invite and user check passed.
+ * `inviterName` is null if the inviter's account is gone.
+ */
+export const InviteInfo = z.strictObject({
+  spaceId: z.uuid(),
+  spaceName: z.string(),
+  inviterName: z.string().nullable(),
+  role: InviteRole,
+  expiresAt: Instant,
+});
+export type InviteInfo = z.infer<typeof InviteInfo>;
+
+/**
+ * 403 of the invite routes when the invite is for another email (SP-12 c5): only the masked invite
+ * email (first character of the local part, `***`, `@` and the domain, e.g. `s***@gmail.com`).
+ */
+export const InviteEmailMismatchResponse = z.strictObject({
+  error: z.literal('invite_email_mismatch'),
+  maskedEmail: z.string(),
+});
+export type InviteEmailMismatchResponse = z.infer<typeof InviteEmailMismatchResponse>;
+
+/** 409 of the invite routes when I am already a member (SP-12 c7): the space to open. */
+export const AlreadyMemberResponse = z.strictObject({
+  error: z.literal('already_member'),
+  spaceId: z.uuid(),
+  spaceName: z.string(),
+});
+export type AlreadyMemberResponse = z.infer<typeof AlreadyMemberResponse>;
 
 /** An invite token: 32 random bytes, base64url without padding (43 characters). */
 export const InviteToken = z.string().regex(/^[A-Za-z0-9_-]{43}$/);

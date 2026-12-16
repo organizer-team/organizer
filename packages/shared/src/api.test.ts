@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   AcceptInviteBody,
+  AlreadyMemberResponse,
   CreateInviteBody,
   Invite,
+  InviteEmailMismatchResponse,
+  InviteInfo,
+  InvitesQuery,
+  InviteTokenParams,
   MemberParams,
   MemberRoleBody,
   MeResponse,
@@ -94,16 +99,59 @@ describe('request schemas', () => {
       expect(AcceptInviteBody.safeParse({ token: bad }).success).toBe(false);
   });
 
-  it('Invite is strict: a token or hash field is rejected', () => {
+  it('Invite is strict: a token or hash field is rejected; status and the optional fields', () => {
     const invite = {
       id: ID,
       email: 'b@example.com',
       role: 'viewer',
-      expiresAt: '2026-12-18T10:00:00.000Z',
+      status: 'pending',
       createdAt: '2026-12-11T10:00:00.000Z',
+      createdBy: ID,
+      expiresAt: '2026-12-18T10:00:00.000Z',
     };
     expect(Invite.parse(invite)).toEqual(invite);
     expect(Invite.safeParse({ ...invite, tokenHash: 'ab' }).success).toBe(false);
     expect(Invite.safeParse({ ...invite, role: 'owner' }).success).toBe(false);
+    expect(Invite.safeParse({ ...invite, status: 'invalid' }).success).toBe(false);
+    const used = { ...invite, status: 'used', acceptedAt: invite.createdAt, acceptedBy: ID };
+    expect(Invite.parse(used)).toEqual(used);
+    const revoked = { ...invite, status: 'revoked', revokedAt: invite.createdAt, createdBy: null };
+    expect(Invite.parse(revoked)).toEqual(revoked);
+  });
+
+  it('InvitesQuery: status is a comma list of statuses', () => {
+    expect(InvitesQuery.parse({})).toEqual({ limit: 100 });
+    expect(InvitesQuery.parse({ status: 'pending' }).status).toEqual(['pending']);
+    expect(InvitesQuery.parse({ status: 'used,revoked', limit: '5' })).toEqual({
+      status: ['used', 'revoked'],
+      limit: 5,
+    });
+    for (const bad of ['', 'nope', 'pending,', 'Pending'])
+      expect(InvitesQuery.safeParse({ status: bad }).success).toBe(false);
+  });
+
+  it('InviteInfo and the invite error bodies are strict', () => {
+    const info = {
+      spaceId: ID,
+      spaceName: 'Team',
+      inviterName: null,
+      role: 'editor',
+      expiresAt: '2026-12-18T10:00:00.000Z',
+    };
+    expect(InviteInfo.parse(info)).toEqual(info);
+    expect(InviteInfo.safeParse({ ...info, email: 'b@example.com' }).success).toBe(false);
+    const mismatch = { error: 'invite_email_mismatch', maskedEmail: 's***@gmail.com' };
+    expect(InviteEmailMismatchResponse.parse(mismatch)).toEqual(mismatch);
+    expect(InviteEmailMismatchResponse.safeParse({ ...mismatch, spaceName: 'x' }).success).toBe(
+      false,
+    );
+    const member = { error: 'already_member', spaceId: ID, spaceName: 'Team' };
+    expect(AlreadyMemberResponse.parse(member)).toEqual(member);
+  });
+
+  it('InviteTokenParams takes any string (a malformed token is 404 in the route)', () => {
+    expect(InviteTokenParams.safeParse({ token: 'x' }).success).toBe(true);
+    expect(InviteTokenParams.safeParse({ token: 'x'.repeat(5000) }).success).toBe(true);
+    expect(InviteTokenParams.safeParse({}).success).toBe(false);
   });
 });

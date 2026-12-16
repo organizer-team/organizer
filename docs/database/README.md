@@ -47,7 +47,8 @@ non-zero exit status.
 Main functions in `schema.sql`:
 
 - Access helpers: `app_user_id`, `space_role_of`, `has_role`, `shares_space_with`.
-- Invites: `create_invite`, `accept_invite`, `list_invites`, `revoke_invite`.
+- Invites: `create_invite`, `inspect_invite`, `accept_invite`, `list_invites`, `revoke_invite`,
+  `invite_status` (derived status), `invite_require_usable` and `mask_email` (internal).
 - Versions: `restore_revision`, `changed_fields_since`, `document_content_at`, `folder_exists` (whether the
   caller sees a folder; RLS applies), `position_after` (the fractional-index key after a key, as npm
   `fractional-indexing`).
@@ -78,16 +79,39 @@ passwords and has no guest mode.
   `keycloak_sub`.
 - `users.email_verified` (`boolean not null default false`) is stored from the token's `email_verified`
   claim on every sign-in (missing = false). Every invite is bound to an email (`space_invites.email` is
-  `not null`; there are no anonymous link invites), so `accept_invite` refuses an unverified user
-  (`email_not_verified`, SQLSTATE 42501) before comparing the invite email.
+  `not null`; there are no anonymous link invites), so `inspect_invite` and `accept_invite` refuse an
+  unverified user (`email_not_verified`, SQLSTATE 42501), after the invite and email checks.
 - Invites: the API generates the token (32 random bytes, base64url) and passes only its sha256
   (`token_hash`, 32 bytes) to `create_invite(space, role, email, token_hash)`; the token never reaches the
-  database. Expiry is fixed at 7 days, an invite is single use, it grants editor or viewer only, and revoking
-  deletes the row (`revoke_invite`). `accept_invite(token_hash)` raises `invite_invalid` (unknown, used,
-  revoked or another email; the email is checked before the expiry), `invite_expired` and `already_member`
-  (the invite stays unused). Errors raised by our functions and triggers that the API maps carry a
-  constraint name (`last_owner`, `personal_space`, `email_not_verified`, `invite_invalid`,
-  `invite_expired`, `already_member`), so the API never parses message text.
+  database. Expiry is fixed at 7 days, an invite is single use and it grants editor or viewer only.
+  `revoke_invite` sets `revoked_at` (the row stays; 55000 `invite_used` / `invite_revoked`); `accepted_by`
+  records who accepted (on delete set null); a CHECK keeps used and revoked apart. The status is derived
+  (`invite_status`: revoked > used > expired > pending); `list_invites` returns every invite with it (owner
+  only, 42501 otherwise).
+- `inspect_invite(token_hash)` (the invite screen) and `accept_invite(token_hash)` are security definer
+  (pinned `search_path`, qualified names, EXECUTE for `organizer_app` only) and share
+  `invite_require_usable` (para-model i.10, D15): the invite first, then the user, in this order: no row
+  or a malformed hash (P0002 `invite_not_found`), revoked, used, expired, space trashed (22023
+  `invite_revoked` / `invite_used` / `invite_expired` / `space_deleted`), another email (citext compare;
+  42501 `invite_email_mismatch`, DETAIL the masked email from `mask_email`: first character, `***`,
+  `@domain`), unverified (42501 `email_not_verified`), already a member (23505 `already_member`, DETAIL
+  `{"spaceId", "spaceName"}`). Nothing about the space is returned or raised before every check passed.
+  `accept_invite` locks the invite row (`for update`) and the space (`for share`, so a concurrent trash
+  waits or is seen as `space_deleted`), re-checks, inserts the member (t9_former drops a
+  former member row) and sets `accepted_at`, `accepted_by`; a concurrent second accept waits on the lock
+  and fails with `invite_used`.
+- `space_invites` has no policy and no privilege for `organizer_app` (RLS stays enabled): it is read and
+  written only by `create_invite` (sets `created_by` from `app.user_id`), `list_invites` (all invites of a
+  space, owner only; the API filters and pages), `revoke_invite`, `inspect_invite` and `accept_invite`, all
+  security definer with a pinned `search_path` and EXECUTE for `organizer_app` only. A direct SELECT,
+  INSERT, UPDATE or DELETE is 42501, for owners too.
+- Members are added only through invites (2026-12-15): `organizer_app` has no INSERT on `space_members`
+  (no grant, no policy) and may UPDATE only `role`; members come from `accept_invite` and `t8_owner` (the
+  creator of a space, also the personal space at sign-up), both security definer.
+- Errors raised by our functions and triggers that the API maps carry a constraint name (`last_owner`,
+  `personal_space`, `email_not_verified`, `invite_not_found`, `invite_revoked`, `invite_used`,
+  `invite_expired`, `space_deleted`, `invite_email_mismatch`, `already_member`), so the API never parses
+  message text.
 - Only an owner may update a space row (rename, trash; `spaces_update`). The app role cannot hard-delete
   any space or content row (no DELETE grant, no delete policy): rows are removed only by security definer
   functions (`delete_forever`, `empty_trash`, `delete_space_forever`, `purge_trash`, account deletion).
@@ -283,7 +307,7 @@ passwords and has no guest mode.
   trash); any other row by itself; then the `revisions` and `link_log` rows (as owner or target) of every
   removed row. Hard deletes notify `<kind>.deleted`.
 - A space is trashed by its owner (`spaces_update`); a personal space cannot be trashed
-  (`personal_space`). `accept_invite` refuses an invite to a trashed space (`invite_invalid`).
+  (`personal_space`). `accept_invite` refuses an invite to a trashed space (`space_deleted`).
 - `purge_trash(older_than interval default '30 days')` (cron, as the database owner; not executable by
   `PUBLIC`) removes every entry trashed longer ago than the interval with `trash_remove_entry` (spaces
   first, then projects, areas, folders and items; each locked and re-read), so with its revisions and link
@@ -519,14 +543,18 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
 - Stale writes (`WHERE version = $base`) touch zero rows; `changed_fields_since` returns the union of later
   changes.
 - Isolation: another user sees none of the data or history, and the app role cannot read `keycloak_sub`; a viewer can read but not
-  write; an editor can write but not hard-delete (no DELETE grant) or manage members; invites work once, only
-  for the right email, and store only a hash.
+  write; an editor can write but not hard-delete (no DELETE grant) or manage members; nobody (owners
+  included) inserts members directly or moves a membership (UPDATE of `role` only); invites work once, only
+  for the right email, and store only a hash; `inspect_invite` and `accept_invite` check in the documented
+  order (not found, revoked, used, expired, space trashed, email mismatch with only the masked email,
+  unverified, already a member with the space), revoking keeps the row, statuses are derived, and the
+  invite functions are security definer with a pinned `search_path`, executable by `organizer_app` only.
 - Integrity: references to a folder of another space, an Inbox item with a folder, a newly set assignee
   who is not a member (`not_a_member`), `space_id` changes (also the generated `spaces.space_id`), invalid events and done tasks without
   `completed_at` are rejected; items have no `area_id`, `parent_*_id` or `links`; removing the last owner is
   rejected; a personal space cannot be trashed or deleted (also by a non-owner role with a DELETE grant, or
   with a forged temp `pg_class`), created by a client, given other members or invites, and its owner row
-  cannot be changed or removed; `accept_invite` refuses an unverified email.
+  cannot be changed or removed; `accept_invite` refuses an unverified email (`email_not_verified`).
 - Projects, areas, folders: a project is completed exactly when `completed_at` is set; titles are trimmed,
   1–200 code points (documents may be empty), descriptions at most 10 000; areas have no parent; folders nest
   20 levels, a 21st level and a move that would push a subtree past 20 are `folder_too_deep`, a loop is

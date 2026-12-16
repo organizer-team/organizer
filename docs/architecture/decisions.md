@@ -672,16 +672,16 @@ global change of a catalog function that PostgreSQL has not audited as leakproof
 information about the arguments, also through errors), needing a superuser on every server); accepting 1.1 s (it grows with the account and misses the
 200 ms target for every query).
 
-Note 2026-12-16 (decided by Sergey): document text is searched only when the query has a run of 3 or
-more consecutive letters or digits (Unicode Alphabetic and decimal digits); otherwise titles
-only. Without such a run the pattern has no trigram, so the text pass read every document (0.5–0.8 s for
-`qz`), while short queries are typed in `[[` suggestions and Cmd/Ctrl+K, where titles are what users look
-for. `q` stays 2–200 code points. The route checks `hasTextRun(q)` (`@organizer/shared`,
-`/[\p{Alphabetic}\p{Nd}]{3}/u`) and answers `textSearched` (`false`: titles only; a text-pass cursor with
-such a `q` is 400). `search_candidates` refuses the text pass (22023, constraint `search_text_too_short`,
-400 `invalid_request` in `mapDbError`) for a pattern that, unescaped (`\x` to x; `%` and `_` break a
-run), has no run `[[:alnum:]]{3}`, as defence in depth. When `app.search_form` forces a form, the
-`EXPLAIN` comparison is skipped.
+Note 2026-12-16 (decided by Sergey): document text is searched only when the query has a run of 3 or more
+consecutive letters or digits (Unicode Alphabetic and decimal digits); otherwise titles only. Without such
+a run the pattern has no trigram, so the text pass read every document (0.5–0.8 s for `qz`), while short
+queries are typed in `[[` suggestions and Cmd/Ctrl+K, where titles are what users look for. `q` is
+normalised to NFC first (2026-12-16), then stays 2–200 code points. The route checks `hasTextRun(q)`
+(`@organizer/shared`, `/[\p{Alphabetic}\p{Nd}]{3}/u`) and answers `textSearched` (`false`: titles only; a
+text-pass cursor with such a `q` is 400). `search_candidates` refuses the text pass (22023, constraint
+`search_text_too_short`, 400 `invalid_request` in `mapDbError`) for a pattern that, unescaped (`\x` to x;
+`%` and `_` break a run), has no run `[[:alnum:]]{3}`, as defence in depth. When `app.search_form` forces
+a form, the `EXPLAIN` comparison is skipped.
 
 Assumption: the database has a UTF-8 libc ctype (`en_US.utf8` on the test server). There both
 `[[:alnum:]]` and pg_trgm's word characters are `iswalnum`: Unicode Alphabetic (letters, letter numbers
@@ -689,7 +689,8 @@ such as `ⅻ`, `ª`, and the vowel signs of Indic, Thai and Arabic scripts such 
 U+064E) plus decimal digits of every script. Measured on postgres:16 (46 sample characters) this is
 exactly the JavaScript class `[\p{Alphabetic}\p{Nd}]`; other numbers (`²`, `①`, `½`), non-alphabetic
 marks (U+0301, U+0308, nukta, virama), connector punctuation and emoji are word characters for
-neither. So an NFD `ünï` (u + U+0308 …) has no run of 3 and searches titles only. Under a C ctype
+neither. So an NFD `ünï` (u + U+0308 …) has no run of 3; the API normalises `q` to NFC before the
+check, so it searches text like the composed `ünï`. Under a C ctype
 non-ASCII letters would make no trigram; `db/tests.sql` pins this (`show_trgm('ünï')` non-empty,
 `[[:alnum:]]` equal to pg_trgm on 36 sample characters), so such a server fails loudly. An ICU database
 or another glibc could differ on rare characters: the API could then ask for a text pass the function

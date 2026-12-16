@@ -12,7 +12,7 @@ import {
   type CryptoKey,
 } from 'jose';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { buildApp } from './app.js';
+import { buildApp, redactUrl } from './app.js';
 import { loadConfig } from './config.js';
 import type { AuthUser } from '@organizer/auth';
 import { UserForbiddenError } from './plugins/auth.js';
@@ -293,6 +293,40 @@ describe('user resolution in the auth hook', () => {
     expect(res.json()).toEqual({ error: 'forbidden' });
     const entries = lines.map((l) => JSON.parse(l) as { level: number; reason?: string });
     expect(entries.some((e) => e.level === 40 && e.reason === 'missing_email_claim')).toBe(true);
+  });
+
+  it('an invite token in the URL never reaches the log (req serializer)', async () => {
+    const lines: string[] = [];
+    other = await buildApp({
+      config,
+      keySet: createLocalJWKSet({ keys: [key.jwk] }),
+      db: fakeDb(),
+      resolveUser: async () => ({ id: '0b7e7f3e-8c1a-4a57-9d6e-2f0c6a1b2c3d', sub: 'sub-log' }),
+      logger: { level: 'debug', stream: { write: (line: string) => void lines.push(line) } },
+    });
+    const inviteToken = 'SECRETinviteTOKEN0123456789abcdefghijklmnop';
+    const auth = { authorization: `Bearer ${await mint()}` };
+    await other.inject({ method: 'GET', url: `/api/invites/${inviteToken}`, headers: auth });
+    await other.inject({ method: 'GET', url: `/api/invites/${inviteToken}?x=1`, headers: auth });
+    await other.inject({ method: 'GET', url: `/api/invites/${inviteToken}` });
+    await other.inject({ method: 'POST', url: '/api/invites/accept', headers: auth, payload: {} });
+    const all = lines.join('');
+    expect(all).not.toContain(inviteToken);
+    const urls = lines
+      .map((l) => (JSON.parse(l) as { req?: { url?: string } }).req?.url)
+      .filter((u) => u !== undefined);
+    expect(urls).toContain('/api/invites/[redacted]');
+    expect(urls).toContain('/api/invites/accept');
+  });
+
+  it('redactUrl: /api/invites/<anything but accept> is redacted', () => {
+    expect(redactUrl('/api/invites/abc')).toBe('/api/invites/[redacted]');
+    expect(redactUrl('/api/invites/abc?q=1')).toBe('/api/invites/[redacted]');
+    expect(redactUrl('/api/invites/acceptX')).toBe('/api/invites/[redacted]');
+    expect(redactUrl('/api/invites/accept/x')).toBe('/api/invites/[redacted]');
+    expect(redactUrl('/api/invites/accept')).toBe('/api/invites/accept');
+    expect(redactUrl('/api/invites/accept?x=1')).toBe('/api/invites/accept?x=1');
+    expect(redactUrl('/api/spaces/x/invites/y')).toBe('/api/spaces/x/invites/y');
   });
 
   it('the default resolver answers 403 for a token without email, without a query', async () => {

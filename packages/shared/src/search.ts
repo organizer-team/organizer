@@ -6,14 +6,18 @@ import { HomePathEntry, ListQuery, page } from './content.js';
 const codePoints = (s: string) => Array.from(s).length;
 
 /**
- * `GET /api/search?q=&spaceId=&limit=&cursor=`: `q` 2–200 characters (Unicode code points, not
+ * `GET /api/search?q=&spaceId=&limit=&cursor=`: `q` normalised to NFC first (so a decomposed `ü`
+ * matches the composed one and counts as a letter), then 2–200 characters (Unicode code points, not
  * trimmed, no NUL: PostgreSQL text cannot hold it), matched literally as a case-insensitive
  * substring; `spaceId` lists that space's matches first within title matches and within text
  * matches (it does not filter). Paginated like every list. Document text is searched only when `q` has
  * a run of 3 letters or digits (`hasTextRun`), else titles only (`textSearched: false`).
  */
 export const SearchQuery = ListQuery.extend({
-  q: z.string().refine((s) => codePoints(s) >= 2 && codePoints(s) <= 200 && !s.includes('\0')),
+  q: z
+    .string()
+    .transform((s) => s.normalize('NFC'))
+    .refine((s) => codePoints(s) >= 2 && codePoints(s) <= 200 && !s.includes('\0')),
   spaceId: z.uuid().optional(),
 });
 export type SearchQuery = z.infer<typeof SearchQuery>;
@@ -55,8 +59,8 @@ export type SearchItem = z.infer<typeof SearchItem>;
 /**
  * Whether `q` searches document text (2026-12-16, ADR-026): it holds a run of at least 3 consecutive
  * letters or digits (Unicode Alphabetic, which includes letter numbers and the vowel signs of Indic,
- * Thai and Arabic scripts, and decimal digits: the characters pg_trgm makes
- * trigrams of under a UTF-8 libc ctype; `search_candidates` checks the same). Otherwise titles only.
+ * Thai and Arabic scripts, and decimal digits: the characters pg_trgm makes trigrams of under a
+ * UTF-8 libc ctype; `search_candidates` checks the same). Otherwise titles only.
  */
 export const hasTextRun = (q: string): boolean => /[\p{Alphabetic}\p{Nd}]{3}/u.test(q);
 
