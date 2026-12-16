@@ -73,7 +73,13 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `restore_revision`, so the new revision has them. Expansion (`expandSeries`) runs
   in floating local time, at most 1000 occurrences per series and 5000 per request (422
   `range_too_large`); it drops cancelled keys and applies overrides (`modified`). A series PATCH edits the
-  whole series; "only this event" is `…/occurrences/:key` (scope `this`; `following`/`all` come in 8c).
+  whole series; `…/occurrences/:key` scope `this` is "only this event", `all` the series PATCH and
+  `following` splits the series: the old one ends before the occurrence (UNTIL, a COUNT converted), a
+  new event (own history, no parent link) starts at it with the change, the overrides from it onward
+  and copies of the old one's links. Overrides follow a series time change (2026-12-15): a new start
+  under the same rule pattern shifts every key and override time by the same wall-clock difference
+  (a rule with BYDAY, BYMONTHDAY or an Nth weekday: only the time-of-day difference, keys keep their
+  dates; all-day there: no shift).
 - Every change to every entity (space, project, area, folder, document, task, event) leaves a full snapshot in `revisions`. Restoring an old version adds a new revision; history is never rewritten. Deleting forever (owner only: delete forever, empty trash, delete a space forever, or the 30-day purge) removes the object together with its revisions and `link_log` rows (D31); it is not undoable. Exception (2026-12-12): links between entities are not entity revisions; every add and remove is a row in `link_log` (ADR-020, written by a trigger, never updated), undone one entry at a time with `POST /api/link-log/:logId/undo` (the undo is logged too); version restore never touches links.
 - Archive (ADR-021): projects, areas, folders and items can be archived (no expiry). Archived objects are read
   only for everyone, owners included, enforced in the database (trigger `t1_archived`, 409 `archived`):
@@ -159,20 +165,41 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   before the start, `COUNT` < 1 or a rule without any date 400; `startsAt`/`endsAt` (old write names) 400. PATCH: fields of the other kind 400; switching `allDay` needs both fields of the new kind (the
   other pair is cleared and counts in the conflict check); rule and time fields take part in the
   conflict check (API names); it edits the whole series: a field it changes (a new value) is removed from
-  every override (EV-06 c4; an override left empty is removed), and a rule or start change (not
-  `timezone`) clears keys that are no longer occurrences; keys it rewrites that someone else changed since
+  every override (EV-06 c4; an override left empty is removed); a start change under the same rule
+  pattern (FREQ, INTERVAL, BYDAY, BYMONTHDAY, the Nth weekday, end form) re-keys every exception by the
+  start's shift (wall clock; all-day in days; with BYDAY, BYMONTHDAY or an Nth weekday only the
+  time-of-day shift, all-day none) and shifts the overrides' own times instead of stripping
+  them (`editExceptions` in `@organizer/rules`); then keys that are no longer occurrences are cleared
+  (a new `timezone` keeps them; an `allDay` switch clears all) and override values equal to the series
+  are dropped; keys it rewrites (old and new key of a re-keyed one) that someone else changed since
   `baseVersion` conflict (`exceptions.<key>`). The object also has `startsAt`, `endsAt`,
   `recurrenceEndsAt` (derived, read only) and `exceptions` (Zod `Exceptions`).
-- Occurrences (`content/occurrences.ts`, shapes `OccurrencePatchBody`, `OccurrenceDeleteQuery`,
-  `OccurrenceResult` in `@organizer/shared`; para-model f.3, i.5, EV-06 c2, c6):
-  `PATCH /api/events/:id/occurrences/:key` `{ baseVersion, scope, title?, description?, startLocal?,
-endLocal? | startDate?, endDate? }` → `{ event }`: scope `this` merges the fields into that key's
+- Occurrences (`content/occurrences.ts`, `content/series.ts`, shapes `OccurrencePatchBody`
+  (`OccurrenceThisBody` | `OccurrenceSeriesBody`), `OccurrenceDeleteQuery`, `OccurrenceResult`,
+  `OccurrenceDeleteResult` in `@organizer/shared`; para-model f.3, f.4, i.5, EV-06 c2–c4, c6, c8):
+  `PATCH /api/events/:id/occurrences/:key` `{ baseVersion, scope: "this", title?, description?,
+startLocal?, endLocal? | startDate?, endDate? }` → `{ event }`: scope `this` merges the fields into that key's
   override (fields of the other kind 400; effective end before start 400; a value equal to the series'
   title/description or the original start, or the original end while the start is not moved, is
   dropped; an empty override is removed; only a start: the end is start + the series' duration);
   `DELETE /api/events/:id/occurrences/:key?scope=&baseVersion=` → `{ event }` sets `{ cancelled: true }`
-  (already cancelled: unchanged; PATCH of a cancelled key 404). `scope=following|all` 501
-  `not_implemented` (8c; after the access check: 404 / 403 first). Editors and owners (viewer 403, not visible 404, archived 409 `archived`); an
+  (already cancelled: unchanged; PATCH of a cancelled key 404, any scope). Scopes `all` and `following`
+  take the series PATCH fields (`{ baseVersion, scope, title?, description?, timezone?, allDay?,
+startLocal?, …, rrule?, location? }`): `all` is `PATCH /api/events/:id` → `{ event }`; DELETE `all`
+  trashes the series → `{ event: null }` (no stale check, like DELETE; also an archived one, ADR-021). `following` (f.4, one
+  transaction): the old series gets `UNTIL` = the key minus one second (all-day: the day before; a
+  COUNT becomes that UNTIL) and loses the overrides from the key on; a new event (POST-like: same home
+  and folder, appended) gets the body's fields over the old ones, its start/end the body's or the
+  occurrence's original times, the rule from the key (remaining COUNT, else the old UNTIL or none; a
+  body `rrule` replaces it), the moved overrides (stripped and re-keyed like a series edit; inserted with
+  the row, one version) and copies of the old series' `item_links`
+  (appended through `addLink`, so `link_log` rows and `link.created`; only these refusals are skipped:
+  owner not found or trashed, archived, already linked, cross space, a folder that no longer accepts the
+  event (`link_folder_target`); a copy skipped for a trashed owner is not recreated on its restore) → `{ event,
+newSeries }`; DELETE `following` only ends the old series → `{ event }`. On the first occurrence
+  `following` is `all` (PATCH without `newSeries`; DELETE trashes, `{ event: null }`). Conflicts of a
+  split: the body's fields plus `rrule` and the start field against `changed_fields_since`, and the
+  removed keys per key (`exceptions.<key>`). Editors and owners (viewer 403, not visible 404, archived 409 `archived`); an
   event without a rule 422 `invalid_request`; a key that is not an occurrence of the rule 404; too high
   `baseVersion` 422; stale: per key (the snapshot at `baseVersion` vs now): only keys changed on both
   sides 409 `conflict` with `conflictingFields: ["exceptions.<key>"]`, others merge. A new version,
@@ -391,8 +418,7 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
   an item outside Resources or in that folder) / `name_mismatch` (SQLSTATE 22023: delete a space forever
   with another name) / `range_too_large` (calendar: more than 366 days, more than 1000 occurrences of
-  a series or 5000 in a request), 429 `too_many_streams`, 501 `not_implemented` (occurrence scopes
-  `following` / `all` until step 8c). Events: an unknown zone (SQLSTATE 22023
+  a series or 5000 in a request), 429 `too_many_streams`. Events: an unknown zone (SQLSTATE 22023
   `unknown_timezone`), missing derived instants (`event_fields`) and the CHECKs `events_shape_check`,
   `events_rrule_check`, `events_rrule_until_check` (UNTIL form per `all_day`), `events_exceptions_check`,
   `events_description_check`, `tasks_rrule_until_check` (a task's UNTIL is a date) are 400

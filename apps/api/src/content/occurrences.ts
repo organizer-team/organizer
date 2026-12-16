@@ -1,15 +1,18 @@
 import type { DB } from '@organizer/db';
 import {
+  editExceptions,
   InvalidSeriesError,
   isOccurrenceKey,
+  OVERRIDE_FIELDS,
   originalEnd,
-  pruneExceptions,
+  type OverrideField,
   type Series,
+  type SeriesText,
 } from '@organizer/rules';
 import {
   Exceptions,
   type ExceptionValue,
-  type OccurrencePatchBody,
+  type OccurrenceThisBody,
   type OverrideFields,
   type UpdateEventBody,
 } from '@organizer/shared';
@@ -28,16 +31,6 @@ import { lockLive, type RowOf } from './store.js';
  */
 
 type EventRow = RowOf['event'];
-
-/** The override fields, in the order they are checked and stripped. */
-const OVERRIDE_FIELDS = [
-  'title',
-  'description',
-  'startLocal',
-  'endLocal',
-  'startDate',
-  'endDate',
-] as const;
 
 /**
  * The stored exceptions of a row (or snapshot); `{}` if absent. Strict, for write paths: a stored
@@ -101,59 +94,78 @@ export async function exceptionConflicts(
   return mine.filter((k) => !sameJson(base[k], cur[k])).map((k) => `exceptions.${k}`);
 }
 
-/**
- * The exceptions after a series PATCH (f.3, EV-06 c4): a field the PATCH changes (a new value) is
- * removed from every override, so other overridden fields stay; an override left without fields is
- * removed; then keys that are no longer occurrences of the new rule or start are cleared (a new
- * `timezone` keeps the keys; switching `allDay` clears them all, the key form changes). `next` is the
- * series after the PATCH.
- */
-export function seriesExceptions(cur: EventRow, body: UpdateEventBody, next: Series): Exceptions {
-  const current = exceptionsOf(cur);
-  if (Object.keys(current).length === 0) return current;
-  const before = seriesOf(cur);
-  const now: Record<string, unknown> = {
-    title: cur.title,
-    description: cur.description,
-    startLocal: before.startLocal,
-    endLocal: before.endLocal,
-    startDate: before.startDate,
-    endDate: before.endDate,
+/** The override fields a series edit changes (a new value): they are stripped from every override. */
+export function changedOverrideFields(
+  now: Record<string, unknown>,
+  body: Partial<Record<OverrideField, unknown>>,
+): OverrideField[] {
+  return OVERRIDE_FIELDS.filter((f) => body[f] !== undefined && body[f] !== now[f]);
+}
+
+/** The series fields an override compares with (title, description and the time fields). */
+export function overrideBase(r: EventRow): Record<string, unknown> {
+  const s = seriesOf(r);
+  return {
+    title: r.title,
+    description: r.description,
+    startLocal: s.startLocal,
+    endLocal: s.endLocal,
+    startDate: s.startDate,
+    endDate: s.endDate,
   };
-  const strip = OVERRIDE_FIELDS.filter((f) => body[f] !== undefined && body[f] !== now[f]);
-  let out: Exceptions = {};
-  for (const [k, v] of Object.entries(current)) {
-    if (!('fields' in v)) {
-      out[k] = v;
-      continue;
-    }
-    const fields: OverrideFields = { ...v.fields };
-    for (const f of strip) delete fields[f];
-    if (Object.keys(fields).length > 0) out[k] = { fields };
-  }
+}
+
+/** `editExceptions` (`@organizer/rules`); an invalid series is 400. */
+export function editedExceptions(
+  before: Series,
+  after: Series & SeriesText,
+  ex: Exceptions,
+  strip: readonly OverrideField[],
+): Exceptions {
   try {
-    out = pruneExceptions(next, out);
+    return editExceptions(before, after, ex, strip);
   } catch (err) {
     if (err instanceof InvalidSeriesError) throw invalidRequest();
     throw err;
   }
-  return out;
+}
+
+/**
+ * The exceptions after a series PATCH (f.3, EV-06 c4; `editExceptions`): a field the PATCH changes (a
+ * new value) is removed from every override, so other overridden fields stay; a start change under
+ * the same rule pattern re-keys every exception by the start's shift (decided 2026-12-15: the time
+ * fields of overrides shift too instead of being stripped); keys that are no longer occurrences are
+ * cleared (a new `timezone` keeps the keys; switching `allDay` clears them all); values equal to the
+ * series are dropped. `next` is the series after the PATCH with its title and description.
+ */
+export function seriesExceptions(
+  cur: EventRow,
+  body: UpdateEventBody,
+  next: Series & SeriesText,
+): Exceptions {
+  const current = exceptionsOf(cur);
+  if (Object.keys(current).length === 0) return current;
+  const strip = changedOverrideFields(overrideBase(cur), body);
+  return editedExceptions(seriesOf(cur), next, current, strip);
 }
 
 /** 422 invalid_request: `baseVersion` too high, or an occurrence route on an event without a rule. */
 const invalidRequest422 = () => new ApiError(422, 'invalid_request');
 
 /** The locked event for an occurrence edit, its series and exceptions; the common checks. */
-async function loadForOccurrence(
+export async function loadForOccurrence(
   trx: Transaction<DB>,
   id: string,
   key: string,
   baseVersion: number,
-): Promise<{ row: EventRow; series: Series; current: Exceptions }> {
+  allowArchived = false,
+): Promise<{ row: EventRow; series: Series; current: Exceptions; isArchived: boolean }> {
   const row = await lockLive(trx, 'event', id); // 404 not visible, 403 a viewer
   const { rows } = await sql<{ s: string | null }>`
     select entity_state('event'::entity_type, ${id}) as s`.execute(trx);
-  if (rows[0]?.s === 'archived') throw archived();
+  const isArchived = rows[0]?.s === 'archived';
+  // an archived event is read only; trashing it is allowed (ADR-021): `allowArchived`
+  if (isArchived && !allowArchived) throw archived();
   if (baseVersion > row.version) throw invalidRequest422();
   if (row.rrule === null) throw invalidRequest422();
   const series = seriesOf(row);
@@ -165,11 +177,11 @@ async function loadForOccurrence(
     throw err;
   }
   if (!ok) throw notFound();
-  return { row, series, current: exceptionsOf(row) };
+  return { row, series, current: exceptionsOf(row), isArchived };
 }
 
 /** Writes `next` unless it equals the current exceptions; 409 for keys changed on both sides. */
-async function writeExceptions(
+export async function writeExceptions(
   trx: Transaction<DB>,
   row: EventRow,
   baseVersion: number,
@@ -200,7 +212,7 @@ export async function patchOccurrence(
   trx: Transaction<DB>,
   id: string,
   key: string,
-  body: OccurrencePatchBody,
+  body: OccurrenceThisBody,
   toApi: (r: EventRow) => unknown,
 ): Promise<EventRow> {
   const { row, series, current } = await loadForOccurrence(trx, id, key, body.baseVersion);

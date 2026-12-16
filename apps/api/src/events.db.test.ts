@@ -516,7 +516,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
       expect(revs.items[0]).toMatchObject({ version: 5, changedFields: ['exceptions'] });
     });
 
-    it('400 wrong kind, end before start, bad key or body; 501 other scopes; 422; 404; 403; 409 archived', async () => {
+    it('400 wrong kind, end before start, bad key or body; 422; 404; 403; 409 archived', async () => {
       const e = await create(t.editor, 'events', weekly());
       const single = await create(t.editor, 'events', timed());
       const day = await create(t.editor, 'events', {
@@ -574,18 +574,37 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
           'invalid_request',
         ],
         [await cancel(t.editor, e.id, K2, 'scope=this'), 400, 'invalid_request'],
+        // following / all: baseVersion too high, fields of the other kind (nothing changes)
         [
-          await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'following', title: 'x' }),
-          501,
-          'not_implemented',
+          await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'following', title: 'x' }),
+          422,
+          'invalid_request',
         ],
         [
-          await occ(t.editor, e.id, K2, { baseVersion: 1, scope: 'all', title: 'x' }),
-          501,
-          'not_implemented',
+          await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'all', title: 'x' }),
+          422,
+          'invalid_request',
         ],
-        [await cancel(t.editor, e.id, K2, 'scope=following&baseVersion=1'), 501, 'not_implemented'],
-        [await cancel(t.editor, e.id, K2, 'scope=all&baseVersion=1'), 501, 'not_implemented'],
+        [await cancel(t.editor, e.id, K2, 'scope=following&baseVersion=2'), 422, 'invalid_request'],
+        [await cancel(t.editor, e.id, K2, 'scope=all&baseVersion=2'), 422, 'invalid_request'],
+        [
+          await occ(t.editor, e.id, K2, {
+            baseVersion: 1,
+            scope: 'following',
+            startDate: '2027-03-08',
+          }),
+          400,
+          'invalid_request',
+        ],
+        [
+          await occ(t.editor, e.id, '2027-03-09T09:00', {
+            baseVersion: 1,
+            scope: 'following',
+            title: 'x',
+          }),
+          404,
+          'not_found',
+        ],
         [
           await occ(t.editor, single.id, '2027-01-15T09:00', {
             baseVersion: 1,
@@ -652,12 +671,22 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
       for (const res of [
         await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'this', title: 'x' }),
         await cancel(t.editor, e.id, K2, 'scope=this&baseVersion=2'),
+        await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'following', title: 'x' }),
+        await occ(t.editor, e.id, K2, { baseVersion: 2, scope: 'all', title: 'x' }),
+        await cancel(t.editor, e.id, K2, 'scope=following&baseVersion=2'),
       ]) {
         expect([res.statusCode, (res.json() as { error: string }).error]).toEqual([
           409,
           'archived',
         ]);
       }
+      // trashing is allowed on an archived event (ADR-021): DELETE all, and following on the first
+      let res = await cancel(t.editor, e.id, K2, 'scope=all&baseVersion=2');
+      expect([res.statusCode, res.json()]).toEqual([200, { event: null }]);
+      const f = await create(t.editor, 'events', weekly());
+      await call('POST', `/api/events/${f.id}/archive`, t.editor, { baseVersion: 1 });
+      res = await cancel(t.editor, f.id, K1, 'scope=following&baseVersion=2');
+      expect([res.statusCode, res.json()]).toEqual([200, { event: null }]);
     });
 
     it('per-key conflicts: different occurrences merge, the same one conflicts with exceptions.<key>', async () => {
@@ -735,17 +764,38 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
       // every two weeks: 2027-03-08 is no longer an occurrence
       res = await patch(t.editor, e.id, { baseVersion: 8, rrule: 'FREQ=WEEKLY;INTERVAL=2' });
       expect(Object.keys(json(res).exceptions as object).sort()).toEqual([K1, '2027-03-15T09:00']);
-      // a new start time: no key is an occurrence any more
+      // a new start time under the same rule: the keys follow it (re-keyed, 2026-12-15)
       res = await patch(t.editor, e.id, {
         baseVersion: 9,
         startLocal: '2027-03-01T10:00',
         endLocal: '2027-03-01T11:00',
       });
-      expect(json(res)).toMatchObject({ version: 10, exceptions: {} });
+      expect(json(res)).toMatchObject({
+        version: 10,
+        exceptions: {
+          '2027-03-01T10:00': { fields: { description: 'a' } },
+          '2027-03-15T10:00': { cancelled: true },
+        },
+      });
+      // a start and rule change together: no re-keying, keys not occurrences dropped
+      res = await patch(t.editor, e.id, {
+        baseVersion: 10,
+        startLocal: '2027-03-02T10:00',
+        endLocal: '2027-03-02T11:00',
+        rrule: 'FREQ=DAILY',
+      });
+      expect(json(res)).toMatchObject({ version: 11 });
+      // 03-01 is before the new start; 03-15 10:00 is still a daily occurrence
+      expect(json(res).exceptions).toEqual({ '2027-03-15T10:00': { cancelled: true } });
       // the rule removed: no exceptions
-      await occ(t.editor, e.id, '2027-03-15T10:00', { baseVersion: 10, scope: 'this', title: 'x' });
-      res = await patch(t.editor, e.id, { baseVersion: 11, rrule: null });
-      expect(json(res)).toMatchObject({ version: 12, exceptions: {} });
+      res = await occ(t.editor, e.id, '2027-03-16T10:00', {
+        baseVersion: 11,
+        scope: 'this',
+        title: 'x',
+      });
+      expect([res.statusCode, res.json()]).toEqual([200, expect.anything()]);
+      res = await patch(t.editor, e.id, { baseVersion: 12, rrule: null });
+      expect(json(res)).toMatchObject({ version: 13, exceptions: {} });
     });
 
     it('a series PATCH that rewrites a key changed by someone else since conflicts on that key', async () => {
@@ -784,7 +834,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
       });
     });
 
-    it('scope following / all: access is checked before 501', async () => {
+    it('scope following / all: a viewer 403, a stranger 404', async () => {
       const e = await create(t.editor, 'events', weekly());
       for (const res of [
         await occ(t.viewer, e.id, K2, { baseVersion: 1, scope: 'all', title: 'x' }),
@@ -961,6 +1011,415 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
       expect(mine(await calendar(t.viewer, '2027-04-01', '2027-04-02'))).toEqual([
         ['2027-05-17T09:00', 'Cal', '2027-04-01T09:00:00.000Z', '2027-04-01T09:30:00.000Z', true],
       ]);
+    });
+
+    describe('scopes "all" and "this and following" (f.3, f.4; EV-06 c3, c4, c6, c8)', () => {
+      const K3 = '2027-03-15T09:00';
+      const K4 = '2027-03-22T09:00';
+      const db = <R = Record<string, unknown>>(text: string, params: unknown[] = []) =>
+        admin(urlFor(adminUrl!, DB_NAME), async (c) => (await c.query(text, params)).rows as R[]);
+      const following = (tok: string, id: string, key: string, body: object) =>
+        occ(tok, id, key, { scope: 'following', ...body });
+      const split = (res: { json: () => unknown }) => res.json() as { event: Obj; newSeries?: Obj };
+
+      it('scope all PATCH edits the series like PATCH (overrides stripped); DELETE all trashes it', async () => {
+        const e = await create(t.editor, 'events', weekly());
+        await occ(t.editor, e.id, K2, {
+          baseVersion: 1,
+          scope: 'this',
+          title: 'B',
+          description: 'b',
+        });
+        let res = await occ(t.editor, e.id, K3, { baseVersion: 2, scope: 'all', title: 'All' });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).not.toHaveProperty('newSeries');
+        expect(ev(res)).toMatchObject({
+          version: 3,
+          title: 'All',
+          exceptions: { [K2]: { fields: { description: 'b' } } },
+        });
+        // all with a new start time re-keys the override
+        res = await occ(t.editor, e.id, K3, {
+          baseVersion: 3,
+          scope: 'all',
+          startLocal: '2027-03-01T10:00',
+          endLocal: '2027-03-01T11:00',
+          location: 'Room',
+        });
+        expect(ev(res)).toMatchObject({
+          version: 4,
+          location: 'Room',
+          exceptions: { '2027-03-08T10:00': { fields: { description: 'b' } } },
+        });
+        // a cancelled key cannot be the target of a PATCH, any scope
+        await cancel(t.editor, e.id, '2027-03-15T10:00', 'scope=this&baseVersion=4');
+        res = await occ(t.editor, e.id, '2027-03-15T10:00', {
+          baseVersion: 5,
+          scope: 'all',
+          title: 'x',
+        });
+        expect(res.statusCode).toBe(404);
+        res = await cancel(t.editor, e.id, '2027-03-22T10:00', 'scope=all&baseVersion=5');
+        expect([res.statusCode, res.json()]).toEqual([200, { event: null }]);
+        expect((await call('GET', `/api/events/${e.id}`, t.viewer)).statusCode).toBe(404);
+        expect((await call('POST', `/api/events/${e.id}/restore`, t.editor)).statusCode).toBe(200);
+      });
+
+      it('following PATCH, timed with COUNT: old ends before, new series with the rest and the change', async () => {
+        const e = await create(t.editor, 'events', weekly({ rrule: 'FREQ=WEEKLY;COUNT=5' }));
+        await occ(t.editor, e.id, K1, { baseVersion: 1, scope: 'this', title: 'Early' });
+        await cancel(t.editor, e.id, K4, 'scope=this&baseVersion=2');
+        await occ(t.editor, e.id, '2027-03-29T09:00', {
+          baseVersion: 3,
+          scope: 'this',
+          title: 'Late',
+        });
+        const res = await following(t.editor, e.id, K3, {
+          baseVersion: 4,
+          description: 'from the 15th',
+          startLocal: '2027-03-15T10:00',
+          endLocal: '2027-03-15T11:30',
+        });
+        expect(res.statusCode).toBe(200);
+        const { event, newSeries } = split(res);
+        expect(event).toMatchObject({
+          version: 5,
+          title: 'Meet',
+          rrule: 'FREQ=WEEKLY;UNTIL=20270315T085959',
+          recurrenceEndsAt: '2027-03-08T10:00:00.000Z',
+          exceptions: { [K1]: { fields: { title: 'Early' } } },
+        });
+        expect(newSeries).toMatchObject({
+          title: 'Meet',
+          description: 'from the 15th',
+          startLocal: '2027-03-15T10:00',
+          endLocal: '2027-03-15T11:30',
+          rrule: 'FREQ=WEEKLY;COUNT=3',
+          timezone: 'UTC',
+          home: 'inbox',
+          startsAt: '2027-03-15T10:00:00.000Z',
+          recurrenceEndsAt: '2027-03-29T11:30:00.000Z',
+          // the moved overrides follow the new start (re-keyed by one hour)
+          exceptions: {
+            '2027-03-22T10:00': { cancelled: true },
+            '2027-03-29T10:00': { fields: { title: 'Late' } },
+          },
+        });
+        expect(newSeries!.id).not.toBe(e.id);
+        // the calendar: occurrences before from the old series, from the cut from the new one
+        const list = (await calendar(t.viewer, '2027-03-01', '2027-04-05'))
+          .filter((o) => o.eventId === e.id || o.eventId === newSeries!.id)
+          .map((o) => [o.eventId === e.id ? 'old' : 'new', o.key, o.title]);
+        expect(list).toEqual([
+          ['old', K1, 'Early'],
+          ['old', K2, 'Meet'],
+          ['new', '2027-03-15T10:00', 'Meet'],
+          ['new', '2027-03-29T10:00', 'Late'],
+        ]);
+      });
+
+      it('following PATCH with UNTIL keeps it on the new series; no time change keeps the keys', async () => {
+        const e = await create(
+          t.editor,
+          'events',
+          weekly({ rrule: 'FREQ=WEEKLY;UNTIL=20270329T090000' }),
+        );
+        await occ(t.editor, e.id, K4, { baseVersion: 1, scope: 'this', description: 'd' });
+        const res = await following(t.editor, e.id, K3, { baseVersion: 2, location: 'Hall' });
+        const { event, newSeries } = split(res);
+        expect(event).toMatchObject({ rrule: 'FREQ=WEEKLY;UNTIL=20270315T085959', exceptions: {} });
+        expect(newSeries).toMatchObject({
+          rrule: 'FREQ=WEEKLY;UNTIL=20270329T090000',
+          startLocal: K3,
+          endLocal: '2027-03-15T10:00',
+          location: 'Hall',
+          exceptions: { [K4]: { fields: { description: 'd' } } },
+        });
+      });
+
+      it('following PATCH, all-day: UNTIL the day before, the moved override re-keyed by days', async () => {
+        const e = await create(t.editor, 'events', {
+          spaceId: t.space,
+          title: 'Trip',
+          timezone: 'UTC',
+          allDay: true,
+          startDate: '2027-03-01',
+          endDate: '2027-03-02',
+          rrule: 'FREQ=WEEKLY;COUNT=4',
+        });
+        await occ(t.editor, e.id, '2027-03-15', { baseVersion: 1, scope: 'this', title: 'Third' });
+        const res = await following(t.editor, e.id, '2027-03-08', {
+          baseVersion: 2,
+          startDate: '2027-03-09',
+          endDate: '2027-03-10',
+        });
+        const { event, newSeries } = split(res);
+        expect(event).toMatchObject({ rrule: 'FREQ=WEEKLY;UNTIL=20270307', exceptions: {} });
+        expect(newSeries).toMatchObject({
+          allDay: true,
+          startDate: '2027-03-09',
+          endDate: '2027-03-10',
+          rrule: 'FREQ=WEEKLY;COUNT=3',
+          exceptions: { '2027-03-16': { fields: { title: 'Third' } } },
+        });
+      });
+
+      it('following on the first occurrence is "all events"; DELETE following there trashes the series', async () => {
+        const e = await create(t.editor, 'events', weekly());
+        let res = await following(t.editor, e.id, K1, { baseVersion: 1, title: 'Whole' });
+        expect(res.json()).not.toHaveProperty('newSeries');
+        expect(ev(res)).toMatchObject({
+          id: e.id,
+          version: 2,
+          title: 'Whole',
+          rrule: 'FREQ=WEEKLY',
+        });
+        res = await cancel(t.editor, e.id, K1, 'scope=following&baseVersion=2');
+        expect([res.statusCode, res.json()]).toEqual([200, { event: null }]);
+        expect((await call('GET', `/api/events/${e.id}`, t.viewer)).statusCode).toBe(404);
+      });
+
+      it('DELETE following ends the series before the occurrence, no new series', async () => {
+        const e = await create(t.editor, 'events', weekly({ rrule: 'FREQ=WEEKLY;COUNT=10' }));
+        await occ(t.editor, e.id, K4, { baseVersion: 1, scope: 'this', title: 'gone' });
+        const before = (await db<{ n: string }>('select count(*) as n from events')).at(0)!.n;
+        const res = await cancel(t.editor, e.id, K3, 'scope=following&baseVersion=2');
+        expect(res.statusCode).toBe(200);
+        expect(ev(res)).toMatchObject({
+          version: 3,
+          rrule: 'FREQ=WEEKLY;UNTIL=20270315T085959',
+          recurrenceEndsAt: '2027-03-08T10:00:00.000Z',
+          exceptions: {},
+        });
+        expect((await db<{ n: string }>('select count(*) as n from events')).at(0)!.n).toBe(before);
+      });
+
+      it('link copies: projects, areas, an accepting folder; a folder that does not accept is skipped; link_log rows', async () => {
+        const project = await create(t.editor, 'projects', { spaceId: t.space, title: 'P' });
+        const area = await create(t.editor, 'areas', { spaceId: t.space, title: 'A' });
+        const f1 = await create(t.editor, 'folders', { spaceId: t.space, title: 'F1' });
+        const f2 = await create(t.editor, 'folders', { spaceId: t.space, title: 'F2' });
+        const link = async (from: object, to: string) => {
+          const r = await call('POST', '/api/links', t.editor, {
+            from,
+            to: { type: 'event', id: to },
+          });
+          expect(r.statusCode).toBe(201);
+        };
+        // in folder F1, linked from P, A and F2: every link is copied
+        const e = await create(t.editor, 'events', weekly({ folderId: f1.id }));
+        await link({ type: 'project', id: project.id }, e.id);
+        await link({ type: 'area', id: area.id }, e.id);
+        await link({ type: 'folder', id: f2.id }, e.id);
+        let res = await following(t.editor, e.id, K3, { baseVersion: 1, title: 'N' });
+        const n = split(res).newSeries!;
+        expect(n).toMatchObject({ home: 'resources', folderId: f1.id });
+        const owners = async (id: string) =>
+          (
+            await db<{ o: string }>(
+              `select coalesce(project_id, area_id, folder_id)::text as o from item_links
+                where event_id = $1 order by 1`,
+              [id],
+            )
+          ).map((r) => r.o);
+        expect(await owners(n.id)).toEqual([project.id, area.id, f2.id].sort());
+        expect(await owners(e.id)).toEqual([project.id, area.id, f2.id].sort());
+        const log = await db<{ op: string; owner_id: string }>(
+          `select op, owner_id::text from link_log where target_id = $1 order by id`,
+          [n.id],
+        );
+        expect(log.map((r) => r.op)).toEqual(['linked', 'linked', 'linked']);
+        expect(log.map((r) => r.owner_id).sort()).toEqual([project.id, area.id, f2.id].sort());
+        // the project's links list shows both series
+        const pl = (await call('GET', `/api/projects/${project.id}/links`, t.viewer)).json() as {
+          items: { id: string }[];
+        };
+        expect(pl.items.map((i) => i.id)).toEqual([e.id, n.id]);
+
+        // moved to the Inbox after F2 linked it: the folder link stays (hidden) but is not copied
+        const g = await create(t.editor, 'events', weekly({ folderId: f1.id }));
+        await link({ type: 'folder', id: f2.id }, g.id);
+        await link({ type: 'project', id: project.id }, g.id);
+        expect(
+          (await call('POST', `/api/events/${g.id}/move`, t.editor, { home: 'inbox' })).statusCode,
+        ).toBe(200);
+        res = await following(t.editor, g.id, K3, { baseVersion: 2, title: 'N' });
+        expect(res.statusCode).toBe(200);
+        const m = split(res).newSeries!;
+        expect(m.home).toBe('inbox');
+        expect(await owners(m.id)).toEqual([project.id]);
+      });
+
+      it('conflicts: a stale baseVersion merges other keys, conflicts on moved or re-keyed keys and the rule', async () => {
+        const e = await create(t.editor, 'events', weekly());
+        // someone else edits K1 (before the cut): a following split from version 1 merges
+        await occ(t.owner, e.id, K1, { baseVersion: 1, scope: 'this', title: 'Theirs' });
+        let res = await following(t.editor, e.id, K3, { baseVersion: 1, title: 'Mine' });
+        expect(res.statusCode).toBe(200);
+        expect(split(res).event).toMatchObject({
+          version: 3,
+          exceptions: { [K1]: { fields: { title: 'Theirs' } } },
+        });
+        // someone else edits K4 of the new series, then a stale all-scope start change re-keys it
+        const n = split(res).newSeries!;
+        await occ(t.owner, n.id, K4, { baseVersion: n.version, scope: 'this', title: 'X' });
+        res = await occ(t.editor, n.id, K3, {
+          baseVersion: n.version,
+          scope: 'all',
+          startLocal: '2027-03-15T10:00',
+          endLocal: '2027-03-15T11:00',
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({
+          error: 'conflict',
+          conflictingFields: [`exceptions.${K4}`],
+        });
+        // a key at or after the cut changed since baseVersion: conflict, nothing written
+        const f = await create(t.editor, 'events', weekly());
+        await occ(t.owner, f.id, K4, { baseVersion: 1, scope: 'this', title: 'Theirs' });
+        res = await following(t.editor, f.id, K3, { baseVersion: 1, title: 'Mine' });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({ conflictingFields: [`exceptions.${K4}`] });
+        res = await cancel(t.editor, f.id, K3, 'scope=following&baseVersion=1');
+        expect(res.statusCode).toBe(409);
+        // the rule changed since baseVersion: a split conflicts on rrule
+        await patch(t.owner, f.id, { baseVersion: 2, rrule: 'FREQ=WEEKLY;COUNT=20' });
+        res = await following(t.editor, f.id, K3, { baseVersion: 2, title: 'Mine' });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({ conflictingFields: ['rrule'] });
+        expect(json(await call('GET', `/api/events/${f.id}`, t.viewer)).version).toBe(3);
+      });
+
+      it('history: each side has its own revisions; restoring the old series leaves the new one', async () => {
+        const e = await create(t.editor, 'events', weekly());
+        await occ(t.editor, e.id, K4, { baseVersion: 1, scope: 'this', description: 'Moved' });
+        // a changed title strips titles from the moved overrides; the description stays
+        const res = await following(t.editor, e.id, K3, { baseVersion: 2, title: 'New' });
+        const { newSeries } = split(res);
+        const revs = async (id: string) =>
+          (
+            (await call('GET', `/api/events/${id}/revisions`, t.viewer)).json() as {
+              items: { version: number; changedFields: string[] }[];
+            }
+          ).items;
+        expect((await revs(e.id)).map((r) => r.version)).toEqual([3, 2, 1]);
+        expect((await revs(e.id))[0]!.changedFields.sort()).toEqual(['exceptions', 'rrule']);
+        // the new series: created with its exceptions in one version
+        expect((await revs(newSeries!.id)).map((r) => r.version)).toEqual([1]);
+        const restored = await call('POST', `/api/events/${e.id}/revisions/2/restore`, t.editor, {
+          baseVersion: 3,
+        });
+        expect(json(restored)).toMatchObject({
+          version: 4,
+          rrule: 'FREQ=WEEKLY',
+          exceptions: { [K4]: { fields: { description: 'Moved' } } },
+          recurrenceEndsAt: null,
+        });
+        const after = json(await call('GET', `/api/events/${newSeries!.id}`, t.viewer));
+        expect(after).toMatchObject({
+          version: 1,
+          title: 'New',
+          rrule: 'FREQ=WEEKLY',
+          exceptions: { [K4]: { fields: { description: 'Moved' } } },
+        });
+      });
+
+      it('link copies skip a trashed project and an archived area', async () => {
+        const p1 = await create(t.editor, 'projects', { spaceId: t.space, title: 'Gone' });
+        const p2 = await create(t.editor, 'projects', { spaceId: t.space, title: 'Live' });
+        const a1 = await create(t.editor, 'areas', { spaceId: t.space, title: 'Old' });
+        const e = await create(t.editor, 'events', weekly());
+        for (const from of [
+          { type: 'project', id: p1.id },
+          { type: 'project', id: p2.id },
+          { type: 'area', id: a1.id },
+        ]) {
+          const r = await call('POST', '/api/links', t.editor, {
+            from,
+            to: { type: 'event', id: e.id },
+          });
+          expect(r.statusCode).toBe(201);
+        }
+        expect((await call('DELETE', `/api/projects/${p1.id}`, t.editor)).statusCode).toBe(204);
+        expect(
+          (await call('POST', `/api/areas/${a1.id}/archive`, t.editor, { baseVersion: 1 }))
+            .statusCode,
+        ).toBe(200);
+        const res = await following(t.editor, e.id, K3, { baseVersion: 1, title: 'N' });
+        expect(res.statusCode).toBe(200);
+        const n = split(res).newSeries!;
+        const owners = await db<{ o: string }>(
+          `select coalesce(project_id, area_id, folder_id)::text as o from item_links
+            where event_id = $1`,
+          [n.id],
+        );
+        expect(owners.map((r) => r.o)).toEqual([p2.id]);
+        // restoring the project does not recreate the skipped copy
+        expect((await call('POST', `/api/projects/${p1.id}/restore`, t.editor)).statusCode).toBe(
+          200,
+        );
+        expect(
+          (
+            await db('select 1 from item_links where event_id = $1 and project_id = $2', [
+              n.id,
+              p1.id,
+            ])
+          ).length,
+        ).toBe(0);
+      });
+
+      it('following with a body rrule replaces the tail rule; overrides not occurrences dropped', async () => {
+        const e = await create(t.editor, 'events', weekly({ rrule: 'FREQ=WEEKLY;COUNT=6' }));
+        await occ(t.editor, e.id, K4, { baseVersion: 1, scope: 'this', description: 'd' });
+        const res = await following(t.editor, e.id, K3, {
+          baseVersion: 2,
+          rrule: 'FREQ=WEEKLY;INTERVAL=2;COUNT=2',
+        });
+        const { event, newSeries } = split(res);
+        expect(event.rrule).toBe('FREQ=WEEKLY;UNTIL=20270315T085959');
+        expect(newSeries).toMatchObject({
+          rrule: 'FREQ=WEEKLY;INTERVAL=2;COUNT=2',
+          startLocal: K3,
+          recurrenceEndsAt: '2027-03-29T10:00:00.000Z',
+          exceptions: {},
+        });
+      });
+
+      it('following with an allDay switch: the moved overrides are cleared', async () => {
+        const e = await create(t.editor, 'events', weekly());
+        await occ(t.editor, e.id, K4, { baseVersion: 1, scope: 'this', description: 'd' });
+        const res = await following(t.editor, e.id, K3, {
+          baseVersion: 2,
+          allDay: true,
+          startDate: '2027-03-15',
+          endDate: '2027-03-15',
+        });
+        expect(res.statusCode).toBe(200);
+        expect(split(res).newSeries).toMatchObject({
+          allDay: true,
+          startLocal: null,
+          startDate: '2027-03-15',
+          rrule: 'FREQ=WEEKLY',
+          exceptions: {},
+        });
+        expect(split(res).event.exceptions).toEqual({});
+      });
+
+      it('a viewer 403 and a stranger 404 on following / all; nothing changes', async () => {
+        const e = await create(t.editor, 'events', weekly());
+        for (const res of [
+          await following(t.viewer, e.id, K3, { baseVersion: 1, title: 'x' }),
+          await cancel(t.viewer, e.id, K3, 'scope=following&baseVersion=1'),
+        ]) {
+          expect(res.statusCode).toBe(403);
+        }
+        const res = await following(await mint('ev-stranger3'), e.id, K3, {
+          baseVersion: 1,
+          title: 'x',
+        });
+        expect(res.statusCode).toBe(404);
+        expect(json(await call('GET', `/api/events/${e.id}`, t.viewer)).version).toBe(1);
+      });
     });
   });
 

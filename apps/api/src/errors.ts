@@ -41,8 +41,6 @@ export const archived = () => new ApiError(409, 'archived');
 export const useComplete = () => new ApiError(422, 'use_complete');
 /** The calendar range or its expansion is too large (366 days; 1000 occurrences per series, 5000 per request). */
 export const rangeTooLarge = () => new ApiError(422, 'range_too_large');
-/** An occurrence scope not built yet (`following`, `all`: para-model f.4, step 8c). */
-export const notImplemented = () => new ApiError(501, 'not_implemented');
 /** Event CHECKs (para-model f.2): the API validates first; these are a backstop. */
 const EVENT_CHECKS = new Set([
   'events_shape_check',

@@ -3325,13 +3325,13 @@ begin
                      and has_column_privilege('organizer_app', 'public.events', 'recurrence_end_at', 'insert')
                      and has_column_privilege('organizer_app', 'public.events', 'recurrence_end_at', 'update')
                      and has_column_privilege('organizer_app', 'public.events', 'exceptions', 'update')
-                     and not has_column_privilege('organizer_app', 'public.events', 'exceptions', 'insert')
+                     and has_column_privilege('organizer_app', 'public.events', 'exceptions', 'insert')
                      and not has_column_privilege('organizer_app', 'public.events', 'version', 'insert')
                      and not has_column_privilege('organizer_app', 'public.events', 'updated_at', 'insert')
                      and not has_column_privilege('organizer_app', 'public.events', 'created_by', 'insert')
                      and not has_column_privilege('organizer_app', 'public.events', 'updated_by', 'update')
                      and not has_column_privilege('organizer_app', 'public.events', 'deleted_by', 'update'),
-                     'organizer_app writes the event columns and the derived instants, not exceptions on insert, versions or *_by');
+                     'organizer_app writes the event columns, exceptions and the derived instants, not versions or *_by');
   insert into spaces (title, created_by) values ('Events', test.id('a')) returning id into sp;
   perform set_config('t.space_ev', sp::text, false);
 end $$;

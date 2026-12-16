@@ -730,6 +730,18 @@ At most 500 keys per series (CHECK on `jsonb` key count, decided 2026-12-12).
 "All events" edits the series fields and removes those same fields from every override, so other overridden
 fields stay (EV-06 c4). Changing the rule clears overrides whose key is no longer an occurrence.
 
+Re-keying (decided 2026-12-15, step 8c; replaces "changing the start clears the overrides" when the rule
+pattern is unchanged): when a series edit ("All events", or the new series of "This and following") moves
+the start (`startLocal` / `startDate`) and the rule pattern is otherwise the same (FREQ, INTERVAL, BYDAY,
+BYMONTHDAY, the Nth weekday, the end form none / UNTIL / COUNT), every exception key shifts by the same
+difference (local wall-clock difference; all-day in days; for a rule with BYDAY, BYMONTHDAY or an Nth
+weekday, whose dates do not come from the start, only the time-of-day difference: each key keeps its
+date, and an all-day series is not re-keyed), and an override's own `startLocal`/`endLocal`
+(`startDate`/`endDate`) shifts with it instead of being stripped. Then keys that are not occurrences of the
+new series are dropped and override values equal to the series are dropped (the f.3 rule). A rule pattern
+change does not re-key (non-occurrences dropped, as before); a time zone change keeps the keys. A re-keying
+counts as a change of every affected key (old and new) for the per-key conflict check.
+
 ### f.4 "This and following" (EV-06 c3, c6, c8)
 
 One API transaction (`withUserTx`), series row locked with `baseVersion`:
@@ -744,6 +756,13 @@ One API transaction (`withUserTx`), series row locked with `baseVersion`:
    delete "All events" trashes the series.
 
 The new series is a separate event with its own history (decided 2026-12-12: no `series_parent_id`).
+Implemented 2026-12-15 (step 8c): the moved overrides are stripped and re-keyed like an "All events" edit
+(f.3) when the new series' start differs from the occurrence's original start; the link copies are normal
+inserts (logged in `link_log`), and folder links are copied only when the folder still accepts the event
+(b.4), else skipped, as are links whose owner is trashed or archived; a copy skipped for a trashed owner
+is not recreated when that owner is restored. The new series is inserted with its exceptions in one
+version (`organizer_app` may insert `exceptions`). Delete "All events" (and "This and following" on the
+first occurrence) trashes an archived series too (c: trash is allowed while archived).
 
 ### f.5 Expansion
 
