@@ -6,7 +6,6 @@
   "dateParser": "string",
   "overrides": {
     "columns": {
-      "documents.search": "ColumnType<string | null, never, never>",
       "events.end_local": "string | null",
       "events.start_local": "string | null",
       "item_links.created_by": "ColumnType<string | null, never, never>",

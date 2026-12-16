@@ -118,6 +118,8 @@ export function mapDbError(err: unknown): ApiError | null {
       // events (t0_event_check): a time zone PostgreSQL does not know, derived instants missing
       if (constraint === 'unknown_timezone' || constraint === 'event_fields')
         return invalidRequest();
+      // search_candidates: the text pass without a run of 3 letters or digits (the API never asks)
+      if (constraint === 'search_text_too_short') return invalidRequest();
       return null;
     // Serialization failure or deadlock (concurrent writes; a backstop, e.g. for moves): retry.
     case '40001':

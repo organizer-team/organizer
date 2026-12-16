@@ -35,6 +35,7 @@ describe('trash list', () => {
     });
     expect(TrashQuery.safeParse({ section: 'archive' }).success).toBe(false);
     expect(TrashQuery.safeParse({ q: '' }).success).toBe(false);
+    expect(TrashQuery.safeParse({ q: 'a\0b' }).success).toBe(false);
   });
 
   it('TrashPage: purgeAt required, itemsInside optional', () => {

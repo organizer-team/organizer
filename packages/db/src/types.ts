@@ -76,7 +76,6 @@ export interface Documents {
   labels: Generated<string[]>;
   plain_text: Generated<string>;
   position: Generated<string>;
-  search: ColumnType<string | null, never, never>;
   space_id: string;
   title: string;
   unversioned_contributor_ids: Generated<string[]>;

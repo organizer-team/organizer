@@ -19,7 +19,13 @@ export type TrashSection = z.infer<typeof TrashSection>;
  */
 export const TrashQuery = ListQuery.extend({
   section: TrashSection.optional(),
-  q: z.string().trim().min(1).max(200).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((s) => !s.includes('\0')) // PostgreSQL text cannot hold NUL
+    .optional(),
 });
 export type TrashQuery = z.infer<typeof TrashQuery>;
 

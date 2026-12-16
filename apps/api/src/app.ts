@@ -17,6 +17,7 @@ import { registerContentRoutes } from './routes/content.js';
 import { registerLinkRoutes } from './routes/links.js';
 import { registerParaRoutes } from './routes/para.js';
 import { registerRoutineRoutes } from './routes/routines.js';
+import { registerSearchRoutes } from './routes/search.js';
 import { registerSpaceRoutes } from './routes/spaces.js';
 import { registerStreamRoutes } from './routes/stream.js';
 import { registerTrashRoutes } from './routes/trash.js';
@@ -160,6 +161,7 @@ export async function buildApp({
   registerArchiveRoutes(app, db);
   registerTrashRoutes(app, db);
   registerCalendarRoutes(app, db);
+  registerSearchRoutes(app, db);
   registerStreamRoutes(app, registry, {
     heartbeatMs: live.heartbeatMs,
     maxStreamMs: live.maxStreamMs,

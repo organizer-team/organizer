@@ -55,8 +55,15 @@ trigger, derived instants outside `changed_fields`), the task columns (`due_date
 `cancelled`, the description limit), assignees and
 former members (`not_a_member`, `space_former_members`, `shares_space_with`, `restore_revision`), routines
 (`is_valid_rrule`, the `repeat_*` columns, `task_completions`, `complete_task`, `undo_task_completion`,
-`use_complete`) and the column-level INSERT and UPDATE grants of `organizer_app` (no `version`,
-`created_at`, `updated_at` on update).
+`use_complete`), the column-level INSERT and UPDATE grants of `organizer_app` (no `version`,
+`created_at`, `updated_at` on update) and search: the trigram and `<table>_search_idx` indexes and the
+security definer `search_candidates` (ADR-026: grants, owner, pinned `search_path`, both passes,
+visibility, boost, keyset, input checks, and no candidates for a non-member, a removed member, a member
+of a trashed space, a session without `app.user_id`, crafted patterns, cursors and boost spaces, or
+`search_path` tricks).
+
+The api and collab database tests create the cluster-wide roles once through the vitest global setup
+`@organizer/db/test-roles` (`packages/db/src/test-roles.ts`, `pg` from `@organizer/db`).
 
 Without `psql` on the host, run it inside a `postgres:16` container:
 
@@ -95,13 +102,11 @@ without zone: an override, see below; `createDb` installs a per-pool parser that
 | `bytea`            | `Buffer`                                    |                                |
 | `citext`           | `string`                                    |                                |
 | `text[]`, `uuid[]` | `string[]`                                  |                                |
-| `tsvector`         | `string`                                    | `documents.search`, generated  |
 | enums              | string-literal unions                       | e.g. `SpaceRole`, `TaskStatus` |
 
 Overrides (`overrides.columns` in `packages/db/.kysely-codegenrc.json`), for columns PostgreSQL generates
 itself, which the default types would wrongly allow in inserts and updates:
 
-- `documents.search` (`tsvector generated always`): `ColumnType<string | null, never, never>`, select only.
 - `revisions.id` and `link_log.id` (`bigint generated always as identity`): `ColumnType<string, never,
 never>`, select only.
 - `item_links.created_by`, `project_areas.created_by` (set by trigger `t0_link_creator`, no INSERT or UPDATE

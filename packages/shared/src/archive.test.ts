@@ -120,6 +120,7 @@ describe('Archive list', () => {
     });
     expect(ArchiveQuery.safeParse({ section: 'trash' }).success).toBe(false);
     expect(ArchiveQuery.safeParse({ q: '' }).success).toBe(false);
+    expect(ArchiveQuery.safeParse({ q: 'a\0b' }).success).toBe(false);
   });
 
   it('entries', () => {

@@ -58,7 +58,8 @@ Main functions in `schema.sql`:
   `list_trash`, `trash_items_inside`. Delete forever (security definer, `organizer_app` only):
   `delete_forever`, `empty_trash`, `delete_space_forever` (with `trash_require_owner`; the shared removal
   `trash_remove_entry` is executable by no API role). Order keys: `is_valid_position` (CHECK on every
-  `position`). Maintenance: `purge_trash`.
+  `position`). Maintenance: `purge_trash`. Batch resolve (security definer, `organizer_app` only):
+  `resolve_items`.
 - Live updates: `organizer_send_notify` (wraps `pg_catalog.pg_notify`).
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
   `trash_set_deleted_by`, `archive_set_archived_by`, `archive_guard`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `folder_lock_tree`, `forbid_cycles`, `folder_check_depth`,
@@ -306,7 +307,7 @@ passwords and has no guest mode.
   restored over a completed project gets a new position after the last active project
   (`position_after`). Restoring the current state creates no version.
 - Grants (L2, UPDATE only): `organizer_app` has `UPDATE` on every column of the seven entity tables except
-  `created_by`, `updated_by`, `deleted_by`, `archived_by` (and the generated `spaces.space_id`, `documents.search`, and
+  `created_by`, `updated_by`, `deleted_by`, `archived_by` (and the generated `spaces.space_id`, and
   `home_changed_at`), and on `documents` also not `content`, `ydoc`, `plain_text`, `has_unversioned_changes`
   (written only by the co-editing functions, ADR-018). It has no `DELETE` on them. No function is executable
   by PUBLIC; the API roles get them back explicitly; only triggers and the FK actions on account deletion
@@ -376,6 +377,52 @@ passwords and has no guest mode.
   items trashed separately and more recently are moved to the Inbox first and such subfolders are detached
   to the Resources root, each appended after the last sibling (under `app.system_move`); they stay in the trash with their own timer.
 
+## Search and batch resolve (para-model i.6, i.7)
+
+- Search is a literal, case-insensitive substring (`ILIKE '%q%' ESCAPE '\'`, the API escapes `\`, `%` and
+  `_`), any language, from 2 characters in titles; document text only when the query has a run of 3
+  letters or digits (2026-12-16). Extension `pg_trgm`; GIN trigram indexes `<table>_title_trgm_idx`
+  on `title` of projects, areas, folders, documents, tasks and events, and `documents_plain_text_trgm_idx`
+  on `documents.plain_text` (written by `collab_store_document`). The old `documents.search` column
+  (`tsvector`, fixed to `'russian'`) is gone.
+- `ILIKE` is not leakproof, so under RLS the planner never uses the trigram indexes (the policy must run
+  first) and a search read every row of the user's spaces (about 1.1 s, `CHANGELOG.md` 2026-12-16).
+  Since the follow-up (ADR-026) the ids come from `search_candidates(p_pattern, p_pass, p_limit,
+  p_boost_space, p_after_rank, p_after_at, p_after_id, p_after_type)` → `(type, id, updated_at, rank)`:
+  - security definer, owned by the table owner, `search_path = pg_catalog, public, pg_temp`, every name
+    qualified; `EXECUTE` for `organizer_app` only (revoked from PUBLIC, `organizer_auth`,
+    `organizer_collab`);
+  - the spaces come only from `app.user_id` and `space_members` (no or an unknown `app.user_id`: no rows;
+    trashed spaces excluded), never from an argument; it returns no title or text;
+  - visibility as the route: not trashed, not under a trashed folder (chain computed once per call);
+    archived included;
+  - `p_pass = 'title'` (the six kinds) or `'text'` (documents whose `plain_text` matches and title does
+    not); `rank` 0 for `p_boost_space` (if the caller is a member), 1 for the rest; order `rank,
+    updated_at desc, id, type`; the cursor is the last row returned (all four or none; `p_after_type`
+    only in the title pass); `p_limit` 1–101; bad input is 22023; the text pass with a pattern (after
+    unescaping `\x` to x; `%` and `_` break a run) without a run of 3 `[[:alnum:]]` characters is 22023
+    with constraint `search_text_too_short` (400 `invalid_request` in `mapDbError`; 2026-12-16). It
+    assumes a UTF-8 libc ctype, where `[[:alnum:]]` and pg_trgm's word characters are both `iswalnum`
+    (Unicode Alphabetic plus decimal digits, the API's `[\p{Alphabetic}\p{Nd}]`; pinned in
+    `db/tests.sql`, a C ctype fails there);
+  - plan: for each kind, of two forms planned with the pattern (`EXPLAIN` through `EXECUTE … USING`) the
+    one with the lower estimated cost: per space a `LIMIT` over the btree `<table>_search_idx (space_id,
+    updated_at desc, id)` filtered by the pattern (stops after the limit when hits are common), or one
+    query over `space_id = any(...)` (one trigram bitmap scan and a top-N sort when hits are rare); the
+    function is `volatile` only because of `EXPLAIN`;
+  - `app.search_form` (`per_space` | `all`) forces a form for the tests (no `EXPLAIN` then); it changes
+    only the plan. Each statement takes a new snapshot, so the route's RLS re-read of the page must stay;
+  - a 2-character pattern has no trigram, so in document text a rare or absent one would read the text of
+    every document of the user (0.5–0.8 s on the step 9 data): the text pass needs a run of 3.
+- The route (`apps/api/src/content/search.ts`) asks for `limit + 1` title candidates, then (if short and
+  `hasTextRun(q)`; else `textSearched: false`) text candidates, and reads the page rows by id under RLS
+  as `organizer_app` (title, `homePath`, snippet, `entity_state` for `archived`); a row RLS hides then
+  is dropped.
+- `resolve_items(uuid[])` (security definer, `organizer_app` only): for each distinct id, `visible` if a
+  project, area, folder, document, task or event with that id is in a space the caller is a member of
+  (the API then reads it under RLS), else only `no_access` (a row exists) or `purged` (none); no data of a
+  row the caller cannot see. Leaking the existence of a uuid is accepted (2026-12-12).
+
 ## Live updates: channel `organizer_changes`
 
 Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent Events (`GET /api/stream`, see
@@ -404,7 +451,7 @@ Changes are pushed to clients as: `pg_notify` → API `LISTEN` → Server-Sent E
   - Creating a space sends `member.created` (the owner row, trigger `t8_owner`) and `space.created`; accepting
     an invite sends `member.created` and `invite.updated`; revoking one `invite.deleted`.
 - An `UPDATE` of the seven entity tables notifies only when a metadata field changed (the same rule as
-  `meta_changed_fields`, which ignores `version`, `updated_at`, `updated_by`, `search`, `ydoc`, `content`,
+  `meta_changed_fields`, which ignores `version`, `updated_at`, `updated_by`, `ydoc`, `content`,
   `plain_text`, `has_unversioned_changes`, `content_updated_at`, `space_id` and `home_changed_at`) or a new version was created. So a no-op
   update and a document content edit (`ydoc`, `content`, `plain_text`) send nothing through the trigger, and
   a document checkpoint or content restore sends `document.updated` with the new version.
@@ -430,7 +477,8 @@ name is confirmed by `prototypes/editor-webview/shared/src/fragment.ts` (constan
 `content` is derived from it at each save by the co-editing server (`apps/collab`, `@blocknote/server-util`,
 ADR-018), which stores through `collab_store_document`: `ydoc`, `content`, `plain_text` (from the same
 blocks, `blocksToPlainText`), `has_unversioned_changes = true` and `content_updated_at` only (no revision, no
-new version). The generated `search` column (GIN index) follows `plain_text`, so a store keeps search current.
+new version). `plain_text` is the searched text (trigram index `documents_plain_text_trgm_idx`, para-model i.6), so a
+store keeps search current.
 
 - `has_unversioned_changes` belongs to the content: a content store sets it, a checkpoint
   (`collab_create_checkpoint`) clears it, and any other update (API metadata changes, `restore_revision`)
@@ -581,7 +629,7 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   fails for a trashed document (P0002); a store, then a rename through the metadata path (which keeps the
   flag; the API cannot clear it), then a checkpoint gives a content revision; `collab_create_checkpoint`
   creates nothing without unversioned changes, records a manual initiator and a content restore (`op =
-  restore`, `restored_from`); `collab_store_document` sets `plain_text` and `search` matches it;
+  restore`, `restored_from`); `collab_store_document` sets `plain_text` and an `ILIKE` substring matches it;
   `document_content_at` and `collab_load_content_at` return the content valid at a metadata-only version;
   `collab_load_content_at` fails (P0002) for version 0, a version above the current one and a version
   before any content.
@@ -612,6 +660,17 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   nothing; `delete_space_forever` (not in the trash, personal, non-member, editor, name compared exactly)
   removes the space with its content, revisions, link log and memberships; `collab_store_document`
   accepts edits made before `archived_at` (no revision, no version) and refuses later ones.
+- Search: `pg_trgm` installed, no `tsvector` column left, the seven trigram indexes and the six
+  `<table>_search_idx`; `search_candidates` is security definer, owned by the table owner, `search_path`
+  pinned, executable only by `organizer_app`; for a member: both passes, the visibility rules, the
+  order, the boost inside the pass, keyset paging and input checks (22023); a non-member, a removed
+  member, a member of a trashed space only, no `app.user_id` and an unknown one get no candidates with
+  any pattern, boost space or crafted cursor; a temp `space_members`, `spaces`, `documents` and
+  `pg_temp.app_user_id()` with `search_path` `pg_temp` first change nothing; `organizer_app` cannot
+  create functions in `public`; `resolve_items` is
+  security definer and executable only by `organizer_app` (not `organizer_auth`, `organizer_collab`,
+  PUBLIC); a member gets `visible` (duplicates once, null ignored), an unknown id `purged`; a non-member
+  gets only `no_access` / `purged`.
 - Maintenance: `purge_trash` removes records trashed longer ago than the interval (an old trashed folder with
   its subfolders and the items in them, old trashed projects and areas, an old trashed space with its
   folders and items) together with their versions and keeps newer trash; deleting a user removes

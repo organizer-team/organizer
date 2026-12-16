@@ -69,7 +69,13 @@ export type ArchiveSection = z.infer<typeof ArchiveSection>;
  */
 export const ArchiveQuery = ListQuery.extend({
   section: ArchiveSection.optional(),
-  q: z.string().trim().min(1).max(200).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((s) => !s.includes('\0')) // PostgreSQL text cannot hold NUL
+    .optional(),
 });
 export type ArchiveQuery = z.infer<typeof ArchiveQuery>;
 

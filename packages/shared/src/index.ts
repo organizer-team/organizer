@@ -16,4 +16,5 @@ export * from './links.js';
 export * from './live.js';
 export * from './para.js';
 export * from './routines.js';
+export * from './search.js';
 export * from './trash.js';

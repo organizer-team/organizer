@@ -983,6 +983,19 @@ Decided 2026-12-12: `pg_trgm` GIN indexes on `title` (all six tables) and on `do
 `'russian'`) is dropped; collab keeps writing `plain_text`. Suggestions for `[[` (DC-11 c1) use the same
 route with `limit=10` and the current space first (`spaceId` boosts, not filters).
 
+Note 2026-12-16 (ADR-026): under RLS the planner never used the trigram indexes (`ILIKE` is not
+leakproof), so a search took about 1.1 s. The ids of a page now come from the security definer
+`search_candidates` (the caller's spaces from `app.user_id` only, ids only, early stop after the page);
+the page rows are still read under RLS. Order: title matches, then text matches; inside each pass the
+`spaceId` space first, then `updated_at desc, id`. `snippet` can be absent for a text match when the
+match's position cannot be mapped.
+
+Note 2026-12-16 (ADR-026, decided by Sergey): document text is searched only when `q` has a run of 3
+or more consecutive letters or digits (Unicode; the characters pg_trgm makes trigrams of); otherwise
+titles only (no trigram, so the text pass read every document: 0.5–0.8 s). The page says
+`textSearched` so the client can show "Type one more character to search in document text". `[[`
+suggestions and Cmd/Ctrl+K, where short queries are typed, look for titles.
+
 ### i.7 Batch resolve (DC-11, open question 3)
 
 `POST /api/items/resolve { ids: uuid[] }` (1–100 ids) →
@@ -1222,6 +1235,9 @@ Risks:
   30-minute shift), pinned library versions.
 - **Search speed.** Trigram `ILIKE` on `plain_text` of large documents may be slow; measure with a few
   thousand documents before release; fall back to `tsvector` with the `'simple'` configuration if needed.
+  Note 2026-12-16: measured (6 000 documents, 82 MB): about 1.1 s under RLS; `tsvector` would not help
+  (`@@` is not leakproof either). Resolved by `search_candidates` with early stop (ADR-026): 8–136 ms
+  with 2 or 20 spaces; a 2-character query with few or no hits still reads every text (0.5–0.8 s).
 - **Hidden-by-chain rules** (folder archived or trashed) must be applied in every query; a missed one shows
   hidden items. Mitigation: one `active` / `visible` expression in `apps/api/src/content/store.ts`, tests per
   list route.

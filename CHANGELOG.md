@@ -1,5 +1,145 @@
 # Changelog
 
+## 2026-12-16 · PARA step 9 follow-up: fast search under RLS
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`):
+  - New security definer `search_candidates(p_pattern, p_pass, p_limit, p_boost_space, p_after_rank, p_after_at, p_after_id, p_after_type)`. Only `organizer_app` may execute it; `search_path` is `pg_catalog, public, pg_temp` and every name is schema-qualified.
+  - It derives the caller's live spaces from `app.user_id` and `space_members` and returns only `(type, id, updated_at, rank)`. Trash is excluded (own, folder chain, space) and archived rows are included.
+  - For each kind it plans two forms with the real pattern (dynamic `EXECUTE … USING`) and runs the cheaper one:
+    - a `LIMIT` per space over the new btree `<table>_search_idx (space_id, updated_at desc, id)` (×6), which stops early for common patterns;
+    - one trigram bitmap scan over all of the caller's spaces with a top-N sort, for rare patterns.
+  - It is `volatile` because it runs `EXPLAIN`; it writes nothing. A tests-only setting `app.search_form` (`per_space` | `all`) forces one form; it changes only the plan, never which rows qualify.
+  - `db/tests.sql`, new security checks:
+    - a non-member, a removed member, a member of a trashed space and a session with no `app.user_id` get nothing;
+    - another user's space as boost space returns no foreign ids, in both passes;
+    - `organizer_auth`, `organizer_collab` and PUBLIC cannot execute it;
+    - a temp-object `search_path` attack fails;
+    - both plan forms page both passes to the same rows in the same order.
+- API (`content/search.ts`): two passes, titles of the six kinds then text of documents whose title did not match, with the boost space first inside each pass.
+  - The page is read by id under RLS; an id RLS hides is dropped, so a page can be short while `nextCursor` is set.
+  - The cursor is `[pass, rank, updatedAt, id, type | null, spaceId | null]`. A cursor of the old format, or for another `spaceId`, answers 400.
+- Round-2 minors fixed:
+  - the snippet can be absent for a text match; this is documented and tested (`und-x-icu` collation in the test);
+  - the role setup moved to `packages/db/src/test-roles.ts` (`@organizer/db/test-roles`, which declares `pg`);
+  - long lines wrapped.
+- `liveFoldersCte` reverted to one space.
+- Text search needs a run of letters or digits (decided by Sergey 2026-12-16):
+  - Document text is searched only when `q` has a run of 3 or more consecutive letters or digits (`hasTextRun` in `@organizer/shared`: `[\p{Alphabetic}\p{Nd}]{3}`, which matched `[[:alnum:]]` and `pg_trgm` on all 46 sample characters on the test server, including Indic, Thai and Arabic combining vowel signs). Otherwise only titles are searched.
+  - `SearchPage` has a required `textSearched` boolean. A text-pass cursor with a titles-only `q` answers 400.
+  - `search_candidates` unescapes the pattern and refuses the text pass without `[[:alnum:]]{3}` (an unescaped `%` or `_` breaks a run): SQLSTATE 22023 with constraint `search_text_too_short`, mapped in `errors.ts` to 400 `invalid_request`.
+  - `db/tests.sql` pins the ctype assumption: `show_trgm('ünï')` is non-empty and `[[:alnum:]]` agrees with `pg_trgm` on 46 sample characters, so a server with a C ctype fails loudly.
+  - Text-pass security checks now search a marker word placed in documents the user cannot see, a literal `%nxy` escape test returns exactly one id, and seeded documents (`x abc y`, `ünï`, `हिंदी`, …) are found by their accepted patterns.
+  - When `app.search_form` forces a form, the `EXPLAIN` comparison is skipped.
+  - Notes dated 2026-12-16 in ADR-026 and para-model i.6; `CLAUDE.md` and `docs/database/README.md` updated.
+- Docs:
+  - ADR-026 "Search: trigram substring search under RLS" in `docs/architecture/decisions.md`, with a dated note in ADR-018 (`docs/database/decisions.md`);
+  - `CLAUDE.md`, `docs/database/README.md`, `db/README.md`, `docs/architecture/para-model.md` (i.6 and l).
+
+**Verified**
+
+- `pnpm test` on a new empty `postgres:16`, after the run-rule change and its round-2 fixes: exit 0 (30 s): editor 6/6, auth 10/10, rules 200/200, shared 163/163 (13 files), api 331/331 (26 files), collab 32/32; 0 failed, 0 skipped.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (4 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`: exit 0. `pnpm db:codegen`: exit 0, no drift.
+- Timings: the whole route as `organizer_app` with RLS on, median of 5 runs, in ms (limit 10 / limit 100).
+  - Data: 6 000 documents (about 80 MB of text) and 11 100 other titles; the user sees 4 000 documents; `updated_at` spread over a year.
+
+    | Query | 2 spaces | 20 spaces |
+    |---|---|---|
+    | `ab` | 19 / 81 | 38 / 136 |
+    | `dat` | 15 / 67 | 28 / 119 |
+    | `Kangaroo-1` | 33 / 89 | 50 / 106 |
+    | `xyzzy` (no hits) | 9 / 8 | 9 / 9 |
+    | `ab` page 2 | 17 / 80 | 42 / 132 |
+    | `qz` (no hits, 2 characters) | 544 / 523 | 789 / 782 |
+
+  - Before and after the run rule, on identical rebuilt data (the old function and API code from a scratch worktree, since removed), ms, limit 10 / limit 100:
+
+    | Query | 2 spaces before | 2 spaces after | 20 spaces before | 20 spaces after |
+    |---|---|---|---|---|
+    | `ab` | 28 / 146 | 30 / 148 | 43 / 191 | 45 / 195 |
+    | `ab` page 2 | 22 / 172 | 22 / 171 | 38 / 194 | 38 / 195 |
+    | `qz` (no hits) | 565 / 554 | 18 / 18 | 828 / 831 | 21 / 21 |
+
+- Strict review:
+  - Round 1 rejected; the only blocker was this missing entry. No security defect found in `search_candidates`.
+  - 5 minors, all fixed:
+    - the cost per space × kind on the bitmap path (`Kangaroo-1` took 192 / 244 ms with 20 spaces before the two-form plan);
+    - the boost space was not in the cursor;
+    - the unused multi-space `liveFoldersCte`;
+    - negative tests lacked the text pass and a foreign boost space;
+    - long lines.
+  - Round 2 approved with 6 minors. 5 fixed: the per-space form was never tested; a stale cursor format in `CLAUDE.md` and ADR-026; a wrong `EXPLAIN` count in ADR-026; the snapshot note in ADR-026's safety argument; a broken wrap. 1 kept as accepted: the snippet test changes and restores a column's collation.
+  - Round 3 approved: `app.search_form` is safe (it is compared only with constants and selects between two prebuilt queries). 2 cosmetic minors, both fixed in the run-rule change.
+  - Run-rule change, round 1 rejected:
+    - Blocker, fixed: the database refusal had no constraint name, so it would have answered 500.
+    - Minors, fixed: vacuous text-pass security checks; a check that could never fail; "same data" in the ADR when it was not; the `CLAUDE.md` route wording and long lines.
+  - Run-rule change, round 2 rejected:
+    - Blocker, fixed: the API class `[\p{L}\p{Nd}\p{Nl}]` missed combining vowel signs that the database counts as letters, so a word like `हिंदी` would never search text. Now `[\p{Alphabetic}\p{Nd}]`, verified on the server.
+    - Minors, fixed: two stale comments; a check that only proved the call does not raise; a long line in para-model.
+  - Run-rule change, round 3 approved, with 3 minors left open (below).
+
+**Open**
+
+- Question for Sergey: the run rule relies on the database's libc ctype (`en_US.utf8` in tests). On an ICU-provider database or another glibc version, rare characters may classify differently from `hasTextRun`; then the API would ask for a text pass that the database refuses (400), never a silent slow scan. Accept, or pin a collation such as `C.UTF-8` in the database regex?
+- Text typed in decomposed form (NFD, for example `u` + U+0308) breaks runs on both sides, so such a query searches titles only. The API does not normalise `q`.
+- Review minors (run-rule round 3):
+  - a comment in `db/tests.sql` still says "3 literal characters";
+  - the five seeded run-sample documents carry no `textmark`, so the non-member text-leak checks do not cover them;
+  - uneven line breaks in the `hasTextRun` JSDoc and in the ADR-026 note.
+
+## 2026-12-16 · PARA step 9: search and batch resolve
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`, edited in place before production data):
+  - Search index: `pg_trgm` with GIN trigram indexes on `title` of projects, areas, folders, documents, tasks and events, and on `documents.plain_text`.
+  - Old search column removed: `documents.search` (`tsvector 'russian'`), its index and its handling in `meta_changed_fields` and `write_revision` are gone.
+  - New security definer `resolve_items(uuid[])`, executable by `organizer_app` only. For an id the caller cannot see it returns only whether the row exists.
+  - `db/tests.sql` checks the extension, the indexes, that no `tsvector` column is left, and the grants and behaviour of `resolve_items`.
+- API (`content/search.ts`, `routes/search.ts`): `GET /api/search?q=&spaceId=&limit=&cursor=` searches all of the user's spaces.
+  - Query: `q` is 2–200 code points and matched literally (`ILIKE … ESCAPE '\'`); a NUL is 400. `spaceId` boosts that space and does not filter.
+  - Scope: titles of the six kinds and document text. The trash is excluded, including rows under a trashed folder and everything in a trashed space. Archived rows are included with `archived: true`.
+  - Order: title matches first, then `updated_at desc, id`, with a keyset cursor (superseded by the follow-up entry above: pass, boost, time).
+  - Snippet: `{ text, match }`, about 160 characters around the first match, with UTF-16 offsets.
+- API: `POST /api/items/resolve { ids }` (1–100) answers each id in input order with `ok | trashed | archived | no_access | purged`, for all six kinds.
+- `@organizer/shared`: `search.ts` (`SearchQuery`, `SearchItem`, `SearchSnippet`, `SearchPage`, `ResolveBody`, `ResolvedItem`, `ResolveResult`). The `q` of trash and archive also rejects NUL.
+- Tests:
+  - The search half of the collab text-search test moved to the API (`search.db.test.ts`). Collab keeps a test that a co-edit is written to `plain_text`.
+  - Leftover fixed: the database roles are created once by a vitest `globalSetup` under an advisory lock (now `packages/db/src/test-roles.ts`, see the follow-up entry above; used by api and collab), so parallel test files no longer race.
+- Docs: `CLAUDE.md` (search rule, search and resolve routes, collab store), `docs/database/README.md`, `db/README.md`.
+
+**Verified**
+
+- `pnpm test` on a new empty `postgres:16`: exit 0 (31 s): editor 6/6, auth 10/10, rules 200/200, shared 162/162 (13 files), api 328/328 (26 files), collab 32/32; 0 failed, 0 skipped.
+- Role-race proof: the developer ran 3 more `pnpm test` runs, each on a new empty server; all exited 0. The manager's last 2 runs were also first runs on new servers.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (3 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`: exit 0. `pnpm db:codegen`: exit 0, no drift.
+- Search timings: `EXPLAIN (ANALYZE, BUFFERS)` of the route query as `organizer_app` with `app.user_id` set (RLS on).
+  - Data: 6 000 documents (82 MB of text, 306 of them 60–110 KB) and 11 100 other titles; the user sees 4 000 documents.
+
+    | Query | limit 100 | limit 10 |
+    |---|---|---|
+    | `ab` (2 characters) | 1127 ms | 1098 ms |
+    | `dat` (3 characters) | 1165 ms | 1095 ms |
+    | `Kangaroo-1` (10 characters, 35 hits) | 1110 ms | 1087 ms |
+
+  - Under RLS the trigram indexes are not used, because `ILIKE` is not leakproof.
+  - Without RLS: 7–10 ms for the 10-character query, and 650–830 ms for the 2- and 3-character queries, which match nearly every document.
+- Strict review, round 1 rejected:
+  - 2 blockers, both resolved: this entry was missing (the manager writes it last); collab lost its `plain_text` test (restored).
+  - 8 minors, all fixed: duplicated `liveFoldersCte`; two weak test assertions; snippet offsets when `lower()` changes the length; whole edge words dropped from snippets; NUL in `q` gave 500; the role setup file was duplicated; no check that the match starts before it ends.
+- Strict review, round 2 approved, with 4 minors left open (below).
+
+**Open**
+
+- All questions and minors listed here at first were decided or fixed in the follow-up entry above (option (a) with early stop, ADR-026, round-2 minors).
+
 ## 2026-12-15 · PARA step 8c: "This and following" and "All events"
 
 Not committed yet.
@@ -33,7 +173,7 @@ Not committed yet.
   - Blocker, fixed: re-keying moved keys by the full date shift on BYDAY and BYMONTHDAY rules.
   - Major, fixed: link copies swallowed retryable conflicts.
   - 5 minors, fixed: two-version series creation, archived delete with `all`, duplicated body schema, test gaps, an f.4 note.
-- Strict review, round 2 approved, with 2 cosmetic minors left open (below).
+- Strict review, round 2 approved, with 2 cosmetic minors, both fixed in the run-rule change.
 
 **Open**
 

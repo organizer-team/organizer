@@ -41,6 +41,7 @@ describe('mapDbError', () => {
     ['22023', 'name_mismatch', 422, 'name_mismatch'],
     ['22023', 'unknown_timezone', 400, 'invalid_request'],
     ['22023', 'event_fields', 400, 'invalid_request'],
+    ['22023', 'search_text_too_short', 400, 'invalid_request'],
     ['23514', 'events_shape_check', 400, 'invalid_request'],
     ['23514', 'events_rrule_check', 400, 'invalid_request'],
     ['23514', 'events_exceptions_check', 400, 'invalid_request'],
