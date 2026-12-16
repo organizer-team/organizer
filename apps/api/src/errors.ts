@@ -1,4 +1,10 @@
-import { ConflictResponse, ParentTrashedResponse } from '@organizer/shared';
+import {
+  AlreadyMemberResponse,
+  ConflictResponse,
+  InviteEmailMismatchResponse,
+  ParentTrashedResponse,
+} from '@organizer/shared';
+import { z } from 'zod';
 
 /** An error the API answers with `status` and body `{"error": code, ...extra}`. */
 export class ApiError extends Error {
@@ -66,6 +72,34 @@ export function editConflict(current: unknown, conflictingFields: string[]): Api
   });
 }
 
+/** The invite states that end an invite link (inspect_invite, accept_invite; para-model i.10): 410. */
+const INVITE_GONE = new Set(['invite_revoked', 'invite_used', 'invite_expired', 'space_deleted']);
+
+/** invite_email_mismatch: the DETAIL is the masked invite email (mask_email), never the full one. */
+function inviteEmailMismatch(detail: unknown): ApiError {
+  const body = InviteEmailMismatchResponse.parse({
+    error: 'invite_email_mismatch',
+    maskedEmail: typeof detail === 'string' ? detail : '***',
+  });
+  return new ApiError(403, body.error, { maskedEmail: body.maskedEmail });
+}
+
+const AlreadyMemberDetail = z.object({ spaceId: z.uuid(), spaceName: z.string() });
+
+/** already_member: the DETAIL is `{"spaceId", "spaceName"}` (only after every invite check passed). */
+function alreadyMember(detail: unknown): ApiError {
+  let parsed: unknown;
+  try {
+    parsed = typeof detail === 'string' ? JSON.parse(detail) : undefined;
+  } catch {
+    parsed = undefined;
+  }
+  const d = AlreadyMemberDetail.safeParse(parsed);
+  if (!d.success) return new ApiError(409, 'already_member');
+  const body = AlreadyMemberResponse.parse({ error: 'already_member', ...d.data });
+  return new ApiError(409, body.error, { spaceId: body.spaceId, spaceName: body.spaceName });
+}
+
 /**
  * Maps a PostgreSQL error to an `ApiError` by its SQLSTATE and constraint name (set by the
  * schema's RAISE ... CONSTRAINT), never by message text. Returns null for anything else
@@ -74,13 +108,18 @@ export function editConflict(current: unknown, conflictingFields: string[]): Api
  */
 export function mapDbError(err: unknown): ApiError | null {
   if (typeof err !== 'object' || err === null) return null;
-  const { code, constraint } = err as { code?: unknown; constraint?: unknown };
+  const { code, constraint, detail } = err as {
+    code?: unknown;
+    constraint?: unknown;
+    detail?: unknown;
+  };
   if (typeof code !== 'string') return null;
   switch (code) {
     case '42501':
-      return constraint === 'email_not_verified'
-        ? new ApiError(422, 'email_not_verified')
-        : forbidden();
+      // the invite routes (inspect_invite, accept_invite): 403 with their own codes (i.12)
+      if (constraint === 'email_not_verified') return new ApiError(403, 'email_not_verified');
+      if (constraint === 'invite_email_mismatch') return inviteEmailMismatch(detail);
+      return forbidden();
     case '23514':
       if (constraint === 'last_owner') return new ApiError(422, 'last_owner');
       if (constraint === 'personal_space') return new ApiError(422, 'personal_space');
@@ -97,12 +136,18 @@ export function mapDbError(err: unknown): ApiError | null {
       return null;
     // A link end that is not visible or not active (t5_link_check).
     case 'P0002':
-      return constraint === 'not_found' ? notFound() : null;
+      if (constraint === 'not_found') return notFound();
+      // an unknown invite token (also one of a purged space)
+      if (constraint === 'invite_not_found') return new ApiError(404, 'invite_not_found');
+      return null;
     // An archived object is read only (t1_archived, t5_link_check, restore_revision, archive_container).
     // delete_forever, empty_trash, delete_space_forever: the entry is not in the trash (any more).
     case '55000':
       if (constraint === 'archived') return archived();
       if (constraint === 'not_in_trash') return notInTrash();
+      // revoke_invite: the invite was used, or is already revoked
+      if (constraint === 'invite_used' || constraint === 'invite_revoked')
+        return new ApiError(409, constraint);
       return null;
     case '22023':
       // archive_container: baseVersion above the current version
@@ -111,8 +156,7 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'base_version_stale') return new ApiError(409, 'conflict');
       // complete_task on a task without a rule (the API completes those itself)
       if (constraint === 'not_a_routine') return invalidRequest();
-      if (constraint === 'invite_invalid') return new ApiError(410, 'invite_invalid');
-      if (constraint === 'invite_expired') return new ApiError(410, 'invite_expired');
+      if (INVITE_GONE.has(constraint as string)) return new ApiError(410, constraint as string);
       // delete_space_forever: the typed name is not exactly the space's name
       if (constraint === 'name_mismatch') return new ApiError(422, 'name_mismatch');
       // events (t0_event_check): a time zone PostgreSQL does not know, derived instants missing
@@ -126,7 +170,7 @@ export function mapDbError(err: unknown): ApiError | null {
     case '40P01':
       return new ApiError(409, 'conflict');
     case '23505':
-      if (constraint === 'already_member') return new ApiError(409, 'already_member');
+      if (constraint === 'already_member') return alreadyMember(detail);
       // t5_link_check, or the unique index / constraint under concurrent adds
       if (LINK_UNIQUE.has(constraint as string)) return alreadyLinked();
       return new ApiError(409, 'conflict');

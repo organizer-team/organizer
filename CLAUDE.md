@@ -40,6 +40,14 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
   delete it (only account deletion removes it).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
+- Members are added only through invites (decided 2026-12-15): `organizer_app` has no INSERT on
+  `space_members` (no grant, no policy; 42501 for owners too) and may UPDATE only `role`; members come only
+  from `accept_invite` and the security definer space triggers (`t8_owner`: the creator of a new space, also
+  the personal space at sign-up). Leaving and removing (DELETE) and role changes stay.
+- Invites are read and written only through security definer functions (`create_invite`, `list_invites`,
+  `revoke_invite`, `inspect_invite`, `accept_invite`; owner checks inside, `organizer_app` only):
+  `organizer_app` has no privilege and no policy on `space_invites` (42501 for owners too), so no client
+  can revive, extend, forge (`created_by` is always `app.user_id`) or delete an invite.
 - Tasks (para-model e.1, i.9): status `todo | in_progress | done`, `due_date` a date, description plain
   text (≤ 10 000). `assignee_id` references `users`: a newly set assignee must be a current member (trigger
   `t1_assignee`, 422 `not_a_member`); an assignee who leaves stays (a former member). Leaving or being
@@ -134,7 +142,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   Unknown routes get 401 without a token and 404 with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
 - Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. A token without `email` gets 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
-  (`accept_invite` raises `email_not_verified`, SQLSTATE 42501). Any unexpected 5xx answers `{"error":"internal"}` (details only in the log).
+  (`inspect_invite` / `accept_invite` raise `email_not_verified`, SQLSTATE 42501: 403). Any unexpected 5xx answers `{"error":"internal"}` (details only in the log).
 - Routes: `GET /api/me` → `{ id, name, email, emailVerified, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
   SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204 (soft: to the trash);
@@ -143,8 +151,28 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `{ members: [{ userId, name, email, leftAt }] }`, newest first; `former` not `true`/`false` 400); `PATCH …/members/:userId` `{ role }` → 200 Member;
   `DELETE …/members/:userId` → 204; `POST …/invites` `{ email, role: editor|viewer }` → 201 `{ id, email, role, expiresAt, url }`
   (`url` = `${WEB_BASE_URL}/invite/<token>`, shown once; only the sha256 is stored, 7 days, single use);
-  `GET …/invites` → pending `{ invites: [{ id, email, role, expiresAt, createdAt }] }`;
-  `DELETE …/invites/:inviteId` → 204 (revoke); `POST /api/invites/accept` `{ token }` → 200 SpaceSummary.
+  `GET …/invites?status=&limit=&cursor=` (owner) → paginated
+  `{ items: [{ id, email, role, status, createdAt, createdBy, expiresAt, acceptedAt?, acceptedBy?, revokedAt? }], nextCursor }`
+  (para-model i.10), every invite, newest first (`createdAt desc, id desc`); `status` a comma list of
+  `pending|used|expired|revoked` (derived: revoked > used > expired > pending; absent: all);
+  `DELETE …/invites/:inviteId` (owner) → 200 the now revoked Invite (`revoke_invite` sets `revoked_at`, the
+  row stays; 409 `invite_used` / `invite_revoked`, unknown 404); `GET /api/invites/:token` →
+  `{ spaceId, spaceName, inviterName, role, expiresAt }` (`inviterName` null if that account is gone);
+  `POST /api/invites/accept` `{ token }` → 200 SpaceSummary. Any token string that is not an `InviteToken`
+  is 404 `invite_not_found` on both routes (the router's `maxParamLength` is 1000, `MAX_PARAM_LENGTH` in
+  `app.ts`: a longer `:token` segment matches no route, the generic 404). The request log redacts
+  `/api/invites/<token>` to `/api/invites/[redacted]` (`redactUrl`, req serializer set in `buildApp`). Both through `inspect_invite` / `accept_invite` (security definer, organizer_app only),
+  invite first, then the user (D15), in this order: a token that is not an `InviteToken` (checked by the
+  API) or no row (also a purged space's) 404 `invite_not_found`; revoked 410 `invite_revoked`; used 410
+  `invite_used`; expired 410 `invite_expired`; space trashed 410 `space_deleted`; the invite's email is
+  not mine (citext, case-insensitive) 403 `invite_email_mismatch` with `maskedEmail` (first character of
+  the local part, `***`, `@domain`; nothing without a local part: `***`); my email not verified 403
+  `email_not_verified`; already a member 409 `already_member` with `spaceId`, `spaceName`. No space data
+  before every check passed. Accept locks the invite row (`for update`) and its space (`for share`, so a
+  concurrent trash is seen: 410 `space_deleted`), re-checks, adds the member
+  (a former member row is dropped) and sets `accepted_at`, `accepted_by` in one transaction; a concurrent
+  second accept of the token gets 410 `invite_used`; two invites of one user accepted at once: one 200, the
+  other 409 `already_member`.
 - Content routes (`apps/api/src/routes/content.ts`, helpers in `apps/api/src/content/`, shapes in
   `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; event rows
   (series, not occurrences: use the calendar) with `start_at < to` and `recurrence_end_at` null, `> from` or
@@ -377,7 +405,7 @@ match }` (documents whose text matches) is up to 160 characters of `plain_text` 
   an archived item stays archived); an archived folder chain is no obstacle (restored, hidden in it).
   Restoring an object not in the trash: 404. Editors trash and
   restore content; only an owner trashes or restores a space; trashed spaces are hidden from `GET /api/spaces`
-  and their invites cannot be accepted (`invite_invalid`). A trashed space answers 404 on every space route
+  and their invites cannot be accepted (410 `space_deleted`). A trashed space answers 404 on every space route
   except restore (so members cannot leave it while it is in the trash); `GET /api/spaces/trash` →
   `{ spaces: [{ id, name, deletedAt, deletedBy, purgeAt }] }` lists the trashed spaces I own, newest first
   (`purgeAt` = `deletedAt` + 30 days). Restoring a project, area or folder brings its links back (links are
@@ -424,7 +452,7 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   and for the six content kinds archived, unarchived (`archived_at` set / cleared);
   `link.*` only created, updated (a position), deleted, `id` = the link id; no entity data,
   `version` null for link/member/invite) for the live spaces the user is a member of (`invite.*` only to
-  owners); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
+  owners: `invite.created`, and `invite.updated` on revoke and on accept, which also sends `member.created`); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
   (every member; refetch at most every ~5 s, only if visible); `{type:"resync"}` after the
   server's LISTEN connection reconnected; `{type:"access_revoked", spaceId}` when the user is removed or the
   space is trashed; `{type:"token_expired"}` at the token's `exp` (no `exp`: after 1 h, `maxStreamMs`), then the stream ends. Heartbeat comment
@@ -438,13 +466,16 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `/api/spaces`; while the stream is down, poll the visible screens every 30 s; on `token_expired` (or a 401)
   reconnect with a fresh token. Polling is client side only; there is no polling endpoint.
 - Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
-  (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member` /
-  `already_linked` / `already_unlinked` /
+  (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member`
+  (invites: plus `spaceId`, `spaceName`) /
+  `already_linked` / `already_unlinked` / `invite_used` / `invite_revoked` (revoke, SQLSTATE 55000) /
   `conflict` (PATCH: plus `current`, `conflictingFields`; also SQLSTATE 40001/40P01, a serialization
   failure or deadlock, as a retry backstop) / `parent_trashed` (restore: plus `folderId`, `folderTitle`) /
   `archived` (SQLSTATE 55000, an archived object or link end is read only) / `not_in_trash` (SQLSTATE
-  55000: delete forever of an entry not in the trash), 410 `invite_invalid` /
-  `invite_expired`, 422 `personal_space` / `last_owner` / `email_not_verified` / `cycle` / `folder_too_deep` /
+  55000: delete forever of an entry not in the trash), 410 `invite_revoked` / `invite_used` /
+  `invite_expired` / `space_deleted` (SQLSTATE 22023), invite routes also 403 `invite_email_mismatch` /
+  `email_not_verified` (42501) and 404 `invite_not_found` (P0002), 422 `personal_space` / `last_owner` /
+  `cycle` / `folder_too_deep` /
   `not_a_member` (SQLSTATE 23514: a task's new assignee is not a member) /
   `use_complete` (SQLSTATE 23514: PATCH or create of a repeating task as done, or a version restore of a
   snapshot that is done with a rule over a task that is not done; use `…/complete`) /

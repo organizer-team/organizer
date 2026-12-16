@@ -70,6 +70,26 @@ begin
   raise exception 'FAILED (expected % %, got % %: %): %', p_state, p_constraint, v_state, v_con, v_errm, p_msg;
 end $$;
 
+-- the DETAIL of the error the statement raises (null if it raises none)
+create function test.error_detail(p_sql text) returns text language plpgsql as $$
+declare v_detail text;
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    get stacked diagnostics v_detail = pg_exception_detail;
+  end;
+  return v_detail;
+end $$;
+
+-- id of the invite with this test token, read as the superuser (organizer_app cannot read space_invites)
+create function test.invite_id(p_token text) returns uuid language sql security definer as $$
+  select id from public.space_invites where token_hash = sha256(convert_to(p_token, 'UTF8')) $$;
+
+-- number of invites of a space, read as the superuser
+create function test.invite_count(p_space uuid) returns bigint language sql security definer as $$
+  select count(*) from public.space_invites where space_id = p_space $$;
+
 -- sha256 of a test token name: the 32-byte hash the API would pass
 create function test.h(p_token text) returns bytea language sql immutable as $$
   select sha256(convert_to(p_token, 'UTF8')) $$;
@@ -89,6 +109,12 @@ end $$;
 
 create function test.id(p_name text) returns uuid language sql stable as $$
   select current_setting('t.' || p_name)::uuid $$;
+
+-- Seeds a membership as the superuser (security definer): organizer_app has no INSERT on
+-- space_members (members are added only by accept_invite and the space triggers, 2026-12-15).
+create function test.add_member(p_space uuid, p_user uuid, p_role space_role) returns void
+language sql security definer as $$
+  insert into public.space_members (space_id, user_id, role) values (p_space, p_user, p_role) $$;
 
 grant usage on schema test to organizer_app;
 grant execute on all functions in schema test to organizer_app;
@@ -362,13 +388,13 @@ begin
   perform test.fails(format('update spaces set is_personal = false where id = %L', sp),
                      'is_personal cannot be changed', '23514', 'is_personal is immutable');
   perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''viewer'')', sp, test.id('b')),
-                     'the owner cannot add a member to a personal space', '23514', 'personal space cannot have other members');
+                     'the owner cannot add a member to a personal space (no INSERT grant)', '42501', 'permission denied for table space_members');
   perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''owner'')', sp, test.id('b')),
-                     'the owner cannot add a second owner to a personal space', '23514', 'personal space cannot have other members');
+                     'the owner cannot add a second owner to a personal space (no INSERT grant)', '42501', 'permission denied for table space_members');
   perform test.fails_c(format('select create_invite(%L, ''viewer'', ''b@x.io'', test.h(''p1''))', sp),
                      'create_invite on a personal space is rejected', '23514', 'personal_space');
   perform test.fails(format('insert into space_invites (space_id, email, role, token_hash, expires_at) values (%L, ''b@x.io'', ''viewer'', test.h(''p2''), now() + interval ''1 day'')', sp),
-                     'a direct invite insert on a personal space is rejected', '23514', 'personal space cannot have invites');
+                     'a direct invite insert on a personal space is rejected (no privilege on space_invites)', '42501', 'permission denied for table space_invites');
   perform test.fails_c(format('delete from space_members where space_id = %L and user_id = %L', sp, test.id('a')),
                      'personal-space member errors carry constraint personal_space', '23514', 'personal_space');
   perform test.fails(format('delete from spaces where id = %L', sp),
@@ -441,8 +467,9 @@ begin
 
   perform test.check((select count(*) from public.spaces where id = test.id('space_b')) = 0,
                      'a temp space_members with a forged membership does not reveal a foreign space');
-  perform test.fails(format('insert into public.space_members (space_id, user_id, role) values (%L, %L, ''viewer'')', sp, test.id('b')),
-                     'a temp spaces row marking the space as not personal does not allow adding a member', '23514', 'personal space cannot have other members');
+  -- (organizer_app cannot insert members at all, so the trigger is checked on a role change)
+  perform test.fails(format('update public.space_members set role = ''editor'' where space_id = %L and user_id = %L', sp, test.id('a')),
+                     'a temp spaces row marking the space as not personal does not allow changing its membership', '23514', 'personal space membership cannot be changed');
   drop table pg_temp.space_members, pg_temp.spaces;
 end $$;
 
@@ -466,7 +493,7 @@ begin
 
   select * into r from create_invite(team, 'viewer', 'b@x.io', test.h('tok_b'));
   perform create_invite(team, 'editor', 'c@x.io', test.h('tok_c'));
-  perform test.check((select token_hash from space_invites where id = r.id) = test.h('tok_b'),
+  perform test.check(test.invite_id('tok_b') = r.id,
                      'create_invite stores exactly the given 32-byte hash');
   perform test.check(not exists (select 1 from information_schema.columns
                                   where table_name = 'space_invites' and column_name ~ 'token' and column_name <> 'token_hash'),
@@ -495,11 +522,24 @@ select test.as_user('b');
 
 do $$
 begin
-  perform test.fails_c('select accept_invite(test.h(''tok_c''))', 'invite for another email is invalid', '22023', 'invite_invalid');
-  perform test.fails_c('select accept_invite(test.h(''nope''))', 'an unknown token is invalid', '22023', 'invite_invalid');
+  perform test.fails_c('select accept_invite(test.h(''tok_c''))', 'accept: invite for another email', '42501', 'invite_email_mismatch');
+  perform test.fails_c('select inspect_invite(test.h(''tok_c''))', 'inspect: invite for another email', '42501', 'invite_email_mismatch');
+  perform test.check(test.error_detail('select inspect_invite(test.h(''tok_c''))') = 'c***@x.io',
+                     'invite_email_mismatch carries only the masked invite email');
+  perform test.fails_c('select accept_invite(test.h(''nope''))', 'accept: an unknown token is invite_not_found', 'P0002', 'invite_not_found');
+  perform test.fails_c('select inspect_invite(test.h(''nope''))', 'inspect: an unknown token is invite_not_found', 'P0002', 'invite_not_found');
+  perform test.fails_c('select inspect_invite(''\x00''::bytea)', 'inspect: a malformed hash is invite_not_found', 'P0002', 'invite_not_found');
+  perform test.fails_c('select inspect_invite(null)', 'inspect: a null hash is invite_not_found', 'P0002', 'invite_not_found');
+  perform test.check((select (space_id, space_name, inviter_name, role) = (test.id('space_team'), 'Team', 'Alice', 'viewer'::space_role)
+                             and expires_at > now()
+                        from inspect_invite(test.h('tok_b'))),
+                     'inspect_invite returns space, space name, inviter name, role and expiry');
+  perform test.check((select count(*) from space_members where space_id = test.id('space_team') and user_id = test.id('b')) = 0,
+                     'inspect_invite adds no member');
   perform accept_invite(test.h('tok_b'));
   perform test.check((select role from space_members where user_id = test.id('b') and space_id = test.id('space_team')) = 'viewer',
                      'a verified Bob joined as viewer');
+  perform test.fails_c('select inspect_invite(test.h(''tok_b''))', 'inspect: a used invite', '22023', 'invite_used');
   perform test.check((select count(*) from tasks) = 1, 'viewer can read tasks');
   perform test.fails(format('insert into tasks (space_id, title) values (%L, %L)',
                             test.id('space_team'), 'viewer write'),
@@ -512,7 +552,7 @@ begin
   update tasks set title = 'hacked' where id = test.id('task_team');
   get diagnostics n = row_count;
   perform test.check(n = 0, 'viewer cannot update (0 rows)');
-  perform test.fails_c('select accept_invite(test.h(''tok_b''))', 'invite cannot be used twice', '22023', 'invite_invalid');
+  perform test.fails_c('select accept_invite(test.h(''tok_b''))', 'invite cannot be used twice', '22023', 'invite_used');
   perform test.fails(format('select create_invite(%L, ''viewer'', ''z@x.io'', test.h(''v1''))', test.id('space_team')),
                      'viewer cannot create invites', '42501', 'only owner can invite');
 end $$;
@@ -529,7 +569,7 @@ begin
   perform test.fails(format('delete from tasks where id = %L', t2), 'editor cannot hard-delete (no DELETE grant)',
                      '42501', 'permission denied');
   perform test.fails(format('insert into space_members (space_id, user_id, role) values (%L, %L, ''viewer'')',
-                            test.id('space_team'), test.id('d')), 'editor cannot manage members', '42501', 'row-level security policy');
+                            test.id('space_team'), test.id('d')), 'editor cannot add members (no INSERT grant)', '42501', 'permission denied for table space_members');
 end $$;
 
 -- ---------------------------------------------------------------- integrity constraints
@@ -580,9 +620,30 @@ do $$
 begin
   perform test.fails(format('update space_members set space_id = %L where space_id = %L and user_id = %L',
                             test.id('space_a'), test.id('space_team'), test.id('b')),
-                     'a team membership cannot be moved into a personal space', '23514', 'personal space cannot have other members');
+                     'a team membership cannot be moved into a personal space (UPDATE of role only)', '42501', 'permission denied for table space_members');
+  perform test.fails(format('update space_members set user_id = %L where space_id = %L and user_id = %L',
+                            test.id('d'), test.id('space_team'), test.id('b')),
+                     'a membership cannot be handed to another user (UPDATE of role only)', '42501', 'permission denied for table space_members');
   perform test.fails(format('update space_invites set space_id = %L where space_id = %L', test.id('space_a'), test.id('space_team')),
-                     'an invite cannot be moved into a personal space', '23514', 'personal space cannot have invites');
+                     'an invite cannot be moved into a personal space (no privilege on space_invites)', '42501', 'permission denied for table space_invites');
+end $$;
+
+-- invites are written only by the security definer functions: the owner cannot write them directly
+do $$
+declare sp uuid := test.id('space_team'); stmt text;
+begin
+  perform test.fails(format('insert into space_invites (space_id, email, role, token_hash, expires_at, created_by) values (%L, ''f@x.io'', ''viewer'', test.h(''forge''), now() + interval ''1 year'', %L)',
+                            sp, test.id('b')),
+                     'owner: a direct invite INSERT is refused', '42501', 'permission denied for table space_invites');
+  foreach stmt in array array['accepted_at = null', 'accepted_by = null', 'revoked_at = null', 'revoked_at = now()',
+                              format('expires_at = now() + interval ''1 year'''), format('created_by = %L', test.id('b'))] loop
+    perform test.fails(format('update space_invites set %s where space_id = %L', stmt, sp),
+                       'owner: a direct invite UPDATE (' || stmt || ') is refused', '42501', 'permission denied for table space_invites');
+  end loop;
+  perform test.fails(format('delete from space_invites where space_id = %L', sp),
+                     'owner: a direct invite DELETE is refused', '42501', 'permission denied for table space_invites');
+  perform test.fails('select count(*) from space_invites',
+                     'owner: a direct invite SELECT is refused (list_invites only)', '42501', 'permission denied for table space_invites');
 end $$;
 
 -- ---------------------------------------------------------------- tasks: columns (para-model e.1, D4, D20)
@@ -627,7 +688,7 @@ begin
                        'a task in a personal space cannot be assigned to anyone else', '23514', 'not_a_member');
 
   -- Dave joins, is assigned, leaves
-  insert into space_members (space_id, user_id, role) values (sp, test.id('d'), 'editor');
+  perform test.add_member(sp, test.id('d'), 'editor');
   insert into tasks (space_id, title, assignee_id) values (sp, 'Dave 1', test.id('d')) returning id into t2;
   insert into tasks (space_id, title, assignee_id) values (sp, 'Dave 2', test.id('d')) returning id into t3;
   perform set_config('t.task_dave', t2::text, false);
@@ -659,7 +720,7 @@ begin
                      'restore keeps a snapshot assignee who is a current member');
 
   -- joining again drops the former member row
-  insert into space_members (space_id, user_id, role) values (sp, test.id('d'), 'viewer');
+  perform test.add_member(sp, test.id('d'), 'viewer');
   perform test.check(not exists (select 1 from space_former_members where space_id = sp and user_id = test.id('d')),
                      'joining again removes the former member row');
   update tasks set assignee_id = test.id('d') where id = t;
@@ -731,12 +792,12 @@ declare u uuid; sp uuid;
 begin
   insert into users (keycloak_sub, email, display_name) values ('former-x', 'x@example.com', 'X') returning id into u;
   insert into spaces (title, created_by) values ('Former X space', test.id('a')) returning id into sp;
-  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  perform test.add_member(sp, u, 'editor');
   delete from users where id = u;
   perform test.check(not exists (select 1 from space_former_members where user_id = u),
                      'deleting an account records no former member row');
   insert into users (keycloak_sub, email, display_name) values ('former-y', 'y@example.com', 'Y') returning id into u;
-  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  perform test.add_member(sp, u, 'editor');
   delete from spaces where id = sp;
   perform test.check(not exists (select 1 from space_former_members where space_id = sp),
                      'deleting a space records no former member rows');
@@ -782,7 +843,7 @@ select test.as_user('a');
 do $$
 declare sp uuid := test.id('space_team');
 begin
-  insert into space_members (space_id, user_id, role) values (sp, test.id('c'), 'editor');
+  perform test.add_member(sp, test.id('c'), 'editor');
   perform test.fails_c(format('delete from space_members where space_id = %L and user_id = %L', sp, test.id('a')),
                        'the sole owner cannot leave', '23514', 'last_owner');
 end $$;
@@ -791,41 +852,148 @@ end $$;
 
 select test.as_admin();
 update users set email_verified = true where id = test.id('d');
+do $$
+declare e uuid;
+begin
+  -- Eve: unverified at first; her stored email differs in case from the invites (citext compare)
+  insert into users (keycloak_sub, email, display_name) values ('sub-e', 'Eve.Long@X.io', 'Eve') returning id into e;
+  perform set_config('t.e', e::text, false);
+end $$;
 select test.as_user('a');
 do $$
-declare sp uuid := test.id('space_team');
+declare sp uuid := test.id('space_team'); r record;
 begin
   perform create_invite(sp, 'viewer', 'd@x.io', test.h('tok_exp'));
   perform create_invite(sp, 'viewer', 'c@x.io', test.h('tok_exp_c'));
   perform create_invite(sp, 'viewer', 'd@x.io', test.h('tok_rev'));
   perform create_invite(sp, 'viewer', 'c@x.io', test.h('tok_mem'));
   perform create_invite(sp, 'viewer', 'z@x.io', test.h('tok_pending'));
-  perform test.check(revoke_invite(sp, (select id from space_invites where token_hash = test.h('tok_rev'))),
+  perform create_invite(sp, 'editor', 'eve.long@x.io', test.h('tok_e'));
+  perform create_invite(sp, 'viewer', 'eve.long@x.io', test.h('tok_e2'));
+  perform test.check(revoke_invite(sp, test.invite_id('tok_rev')),
                      'the owner revokes an invite');
+  perform test.check((select revoked_at = now() from list_invites(sp) where id = test.invite_id('tok_rev')),
+                     'revoke keeps the row and sets revoked_at');
   perform test.check(not revoke_invite(sp, gen_random_uuid()), 'revoking an unknown invite returns false');
-  perform test.check((select count(*) from list_invites(sp)) = 4
-                     and (select count(*) from list_invites(sp) where email = 'z@x.io') = 1,
-                     'list_invites returns the pending invites of the space');
+  perform test.fails_c(format('select revoke_invite(%L, %L)', sp, test.invite_id('tok_rev')),
+                       'revoking a revoked invite: invite_revoked', '55000', 'invite_revoked');
+  perform test.fails_c(format('select revoke_invite(%L, %L)', sp, test.invite_id('tok_b')),
+                       'revoking a used invite: invite_used', '55000', 'invite_used');
+  select * into r from list_invites(sp) where id = test.invite_id('tok_b');
+  perform test.check(r.status = 'used' and r.accepted_by = test.id('b') and r.accepted_at is not null
+                     and r.revoked_at is null and r.created_by = test.id('a'),
+                     'list_invites: a used invite with accepted_at and accepted_by');
+  perform test.check((select status from list_invites(sp) where id = test.invite_id('tok_rev')) = 'revoked',
+                     'list_invites: a revoked invite');
+  perform test.check((select count(*) from list_invites(sp) where status = 'pending') = 6
+                     and (select count(*) from list_invites(sp)) = test.invite_count(sp),
+                     'list_invites returns every invite of the space with its status');
 end $$;
 
 select test.as_admin();
 update space_invites set expires_at = now() - interval '1 minute' where token_hash in (test.h('tok_exp'), test.h('tok_exp_c'));
+select test.check(invite_status(now(), now(), now() - interval '1 day') = 'revoked'
+                  and invite_status(null, now(), now() - interval '1 day') = 'used'
+                  and invite_status(null, null, now()) = 'expired'
+                  and invite_status(null, null, now() + interval '1 second') = 'pending',
+                  'invite status precedence: revoked > used > expired > pending');
+select test.check(mask_email('sam@gmail.com') = 's***@gmail.com' and mask_email('x@y.io') = 'x***@y.io'
+                  and mask_email('a@b@c.io') = 'a***@c.io' and mask_email('@c.io') = '***' and mask_email('none') = '***',
+                  'mask_email: first character, ***, @domain; nothing without a local part');
+select test.check((select count(*) from pg_proc p
+                    where p.proname in ('inspect_invite', 'accept_invite', 'create_invite', 'list_invites', 'revoke_invite')
+                     and p.pronamespace = 'public'::regnamespace and p.prosecdef
+                     and p.proconfig = array['search_path=pg_catalog, public, pg_temp']) = 5,
+                  'the five invite functions are security definer with a pinned search_path');
+select test.check(not has_table_privilege('organizer_app', 'space_invites', 'select')
+                  and not has_table_privilege('organizer_app', 'space_invites', 'insert')
+                  and not has_table_privilege('organizer_app', 'space_invites', 'update')
+                  and not has_table_privilege('organizer_app', 'space_invites', 'delete')
+                  and not exists (select 1 from pg_policies where tablename = 'space_invites'),
+                  'space_invites: no privilege and no policy for organizer_app');
+select test.check((select bool_and(has_function_privilege('organizer_app', f, 'execute')
+                                   and not has_function_privilege('organizer_auth', f, 'execute')
+                                   and not has_function_privilege('organizer_collab', f, 'execute')
+                                   and not has_function_privilege('public', f, 'execute'))
+                     from unnest(array['create_invite(uuid, space_role, citext, bytea)', 'list_invites(uuid)',
+                                       'revoke_invite(uuid, uuid)']) f),
+                  'create_invite, list_invites, revoke_invite: EXECUTE for organizer_app only');
+select test.check(has_function_privilege('organizer_app', 'inspect_invite(bytea)', 'execute')
+                  and has_function_privilege('organizer_app', 'accept_invite(bytea)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'inspect_invite(bytea)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'accept_invite(bytea)', 'execute')
+                  and not has_function_privilege('organizer_collab', 'inspect_invite(bytea)', 'execute')
+                  and not has_function_privilege('organizer_collab', 'accept_invite(bytea)', 'execute')
+                  and not has_function_privilege('public', 'inspect_invite(bytea)', 'execute')
+                  and not has_function_privilege('public', 'accept_invite(bytea)', 'execute')
+                  and not has_function_privilege('organizer_app', 'invite_require_usable(bytea, boolean)', 'execute')
+                  and not has_function_privilege('organizer_app', 'mask_email(text)', 'execute'),
+                  'invite functions: EXECUTE for organizer_app only; the shared checks not at all');
+select test.check(not has_table_privilege('organizer_app', 'space_members', 'insert')
+                  and not has_column_privilege('organizer_app', 'space_members', 'user_id', 'update')
+                  and not has_column_privilege('organizer_app', 'space_members', 'space_id', 'update')
+                  and has_column_privilege('organizer_app', 'space_members', 'role', 'update')
+                  and has_table_privilege('organizer_app', 'space_members', 'delete')
+                  and not exists (select 1 from pg_policies where tablename = 'space_members' and cmd = 'INSERT'),
+                  'space_members: no INSERT grant or policy for organizer_app; UPDATE of role only; DELETE kept');
 select test.as_user('a');
-select test.check((select count(*) from list_invites(test.id('space_team'))) = 2, 'expired invites are not listed');
+select test.check((select count(*) from list_invites(test.id('space_team')) where status = 'expired') = 2,
+                  'expired invites are listed as expired');
 
 select test.as_user('d');
 do $$
 begin
   perform test.fails_c('select accept_invite(test.h(''tok_exp''))', 'an expired invite is rejected', '22023', 'invite_expired');
+  perform test.fails_c('select inspect_invite(test.h(''tok_exp''))', 'inspect: an expired invite', '22023', 'invite_expired');
   perform test.fails_c('select accept_invite(test.h(''tok_exp_c''))',
-                       'an expired invite for another email is invalid (email is checked first)', '22023', 'invite_invalid');
-  perform test.fails_c('select accept_invite(test.h(''tok_rev''))', 'a revoked invite is invalid', '22023', 'invite_invalid');
+                       'an expired invite for another email is expired (the invite is checked first)', '22023', 'invite_expired');
+  perform test.fails_c('select accept_invite(test.h(''tok_rev''))', 'accept: a revoked invite', '22023', 'invite_revoked');
+  perform test.fails_c('select inspect_invite(test.h(''tok_rev''))', 'inspect: a revoked invite', '22023', 'invite_revoked');
+end $$;
+
+select test.as_user('e');
+do $$
+begin
+  perform test.fails_c('select inspect_invite(test.h(''tok_mem''))',
+                       'an unverified user with another email''s invite: mismatch (before verification)', '42501', 'invite_email_mismatch');
+  perform test.fails_c('select inspect_invite(test.h(''tok_e''))', 'inspect: email not verified', '42501', 'email_not_verified');
+  perform test.fails_c('select accept_invite(test.h(''tok_e''))', 'accept: email not verified', '42501', 'email_not_verified');
+end $$;
+
+select test.as_admin();
+update users set email_verified = true where id = test.id('e');
+select test.as_user('e');
+do $$
+begin
+  perform accept_invite(test.h('tok_e'));
+  perform test.check((select role from space_members where space_id = test.id('space_team') and user_id = test.id('e')) = 'editor',
+                     'an invite email differing only in case is accepted (citext)');
+end $$;
+select test.as_admin();
+select test.check((select accepted_by = test.id('e') and accepted_at is not null from space_invites where token_hash = test.h('tok_e')),
+                  'accept sets accepted_at and accepted_by');
+select test.as_user('a');
+delete from space_members where space_id = test.id('space_team') and user_id = test.id('e');
+select test.as_user('e');
+do $$
+begin
+  perform test.fails('select 1 from space_invites', 'a member who left cannot read invites', '42501', 'permission denied for table space_invites');
+  perform accept_invite(test.h('tok_e2'));
+  perform test.check(not exists (select 1 from space_former_members where space_id = test.id('space_team') and user_id = test.id('e')),
+                     'accepting an invite as a former member drops the former member row');
 end $$;
 
 select test.as_user('c');
 do $$
+declare v_detail jsonb := test.error_detail('select inspect_invite(test.h(''tok_mem''))')::jsonb;
 begin
   perform test.fails_c('select accept_invite(test.h(''tok_mem''))', 'an existing member cannot accept', '23505', 'already_member');
+  perform test.fails_c('select inspect_invite(test.h(''tok_mem''))', 'inspect: already a member', '23505', 'already_member');
+  perform test.check(v_detail = jsonb_build_object('spaceId', test.id('space_team'),
+                                                   'spaceName', (select title from spaces where id = test.id('space_team'))),
+                     'already_member carries spaceId and spaceName');
+  perform test.fails_c('select inspect_invite(test.h(''tok_pending''))',
+                       'a member with another email''s invite gets the mismatch, not already_member (no oracle)', '42501', 'invite_email_mismatch');
 end $$;
 
 select test.as_admin();
@@ -845,10 +1013,11 @@ begin
                                   test.id('space_team'), test.id('a')), who || ': cannot remove another member');
     perform test.fails(format('select create_invite(%L, ''viewer'', ''y@x.io'', test.h(''y''))', test.id('space_team')),
                        who || ': cannot create invites', '42501', 'only owner can invite');
-    perform test.check((select count(*) from space_invites) = 0, who || ': sees no invites');
+    perform test.fails('select count(*) from space_invites', who || ': cannot read invites', '42501', 'permission denied for table space_invites');
     perform test.fails(format('insert into space_invites (space_id, email, role, token_hash, expires_at) values (%L, ''y@x.io'', ''viewer'', test.h(''y2''), now() + interval ''1 day'')',
-                              test.id('space_team')), who || ': cannot insert invites', '42501', 'row-level security policy');
-    perform test.zero_rows(format('delete from space_invites where space_id = %L', test.id('space_team')), who || ': cannot delete invites');
+                              test.id('space_team')), who || ': cannot insert invites', '42501', 'permission denied for table space_invites');
+    perform test.fails(format('delete from space_invites where space_id = %L', test.id('space_team')), who || ': cannot delete invites',
+                       '42501', 'permission denied for table space_invites');
     perform test.fails(format('select list_invites(%L)', test.id('space_team')), who || ': list_invites is forbidden', '42501', 'only owner');
     perform test.fails(format('select revoke_invite(%L, gen_random_uuid())', test.id('space_team')),
                        who || ': revoke_invite is forbidden', '42501', 'only owner');
@@ -1030,7 +1199,7 @@ begin
   perform test.one_notice(test.n('space.updated', lv, lv, 2), 'renaming a space notifies space.updated');
 
   -- members (owner adds, changes the role, removes)
-  insert into space_members (space_id, user_id, role) values (lv, test.id('d'), 'viewer');
+  perform test.add_member(lv, test.id('d'), 'viewer');
   perform test.one_notice(test.n('member.created', test.id('d'), lv, null), 'adding a member notifies member.created');
   update space_members set role = 'editor' where space_id = lv and user_id = test.id('d');
   perform test.one_notice(test.n('member.updated', test.id('d'), lv, null), 'changing a role notifies member.updated');
@@ -1044,7 +1213,7 @@ begin
   select id into inv2 from create_invite(lv, 'viewer', 'd@x.io', test.h('live-d'));
   delete from test.notices;
   perform revoke_invite(lv, inv2);
-  perform test.one_notice(test.n('invite.deleted', inv2, lv, null), 'revoking an invite notifies invite.deleted');
+  perform test.one_notice(test.n('invite.updated', inv2, lv, null), 'revoking an invite notifies invite.updated (the row stays)');
 end $$;
 
 select test.as_user('c');
@@ -1699,7 +1868,10 @@ begin
 end $$;
 
 select test.as_user('d');
-select test.fails_c('select accept_invite(test.h(''tok_trashed''))', 'an invite to a trashed space is invalid', '22023', 'invite_invalid');
+select test.fails_c('select accept_invite(test.h(''tok_trashed''))', 'accept: an invite to a trashed space', '22023', 'space_deleted');
+select test.fails_c('select inspect_invite(test.h(''tok_trashed''))', 'inspect: an invite to a trashed space', '22023', 'space_deleted');
+select test.check(coalesce(test.error_detail('select inspect_invite(test.h(''tok_trashed''))'), '') = '',
+                  'space_deleted carries no detail (no space name)');
 
 select test.as_user('a');
 do $$
@@ -1708,7 +1880,7 @@ begin
   update spaces set deleted_at = null where id = sp;
   perform test.check(item_is_active('task', test.id('task_q')) and item_is_active('task', test.id('task_team')),
                      'restoring the space brings its content back');
-  delete from space_invites where token_hash = test.h('tok_trashed');
+  perform revoke_invite(sp, test.invite_id('tok_trashed'));
 end $$;
 
 -- ---------------------------------------------------------------- archive (ADR-021, para-model c)
@@ -2129,7 +2301,7 @@ end $$;
 do $$
 declare t uuid := test.id('arch_t_sub');
 begin
-  insert into space_members (space_id, user_id, role) values (test.id('space_team'), test.id('d'), 'editor');
+  perform test.add_member(test.id('space_team'), test.id('d'), 'editor');
   update tasks set assignee_id = test.id('d') where id = t;
   update tasks set archived_at = now() where id = t;
   delete from space_members where space_id = test.id('space_team') and user_id = test.id('d');
@@ -2146,7 +2318,7 @@ declare u uuid; sp uuid := test.id('space_team'); t_arch uuid; t_in uuid; f uuid
 begin
   insert into users (keycloak_sub, email, display_name) values ('assignee-gone', 'gone@example.com', 'Gone')
     returning id into u;
-  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  perform test.add_member(sp, u, 'editor');
   insert into folders (space_id, title) values (sp, 'Arch assignee F') returning id into f;
   insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned', u) returning id into t_arch;
   insert into tasks (space_id, home, folder_id, title, assignee_id)
@@ -2223,7 +2395,7 @@ do $$
 declare sp uuid;
 begin
   insert into spaces (title, created_by) values ('Trash space', test.id('a')) returning id into sp;
-  insert into space_members (space_id, user_id, role) values (sp, test.id('b'), 'viewer'), (sp, test.id('c'), 'editor');
+  perform test.add_member(sp, test.id('b'), 'viewer'); perform test.add_member(sp, test.id('c'), 'editor');
   perform set_config('t.space_tr', sp::text, false);
 end $$;
 
@@ -2488,7 +2660,7 @@ do $$
 declare sp uuid;
 begin
   insert into spaces (title, created_by) values ('Routines', test.id('a')) returning id into sp;
-  insert into space_members (space_id, user_id, role) values (sp, test.id('c'), 'editor'), (sp, test.id('b'), 'viewer');
+  perform test.add_member(sp, test.id('c'), 'editor'); perform test.add_member(sp, test.id('b'), 'viewer');
   perform set_config('t.space_rt', sp::text, false);
 
   perform test.check(enum_range(null::repeat_mode)::text = '{by_schedule,from_completion,ask}',
@@ -2727,7 +2899,7 @@ begin
                      'purge_trash deletes the completions of the tasks it removes');
   -- account deletion: the completions of a shared space's task stay, completed_by null
   insert into users (keycloak_sub, email, display_name) values ('sub-rt', 'rt@x.io', 'Rita') returning id into u;
-  insert into space_members (space_id, user_id, role) values (sp, u, 'editor');
+  perform test.add_member(sp, u, 'editor');
   perform set_config('app.user_id', u::text, true);
   insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
     values (sp, 'Rita''s', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t3;
@@ -3006,7 +3178,7 @@ declare sp uuid; d uuid; d2 uuid;
 begin
   perform set_config('app.user_id', test.id('c')::text, false);
   insert into spaces (title, created_by) values ('Collab space', test.id('c')) returning id into sp;
-  insert into space_members (space_id, user_id, role) values (sp, test.id('a'), 'editor');
+  perform test.add_member(sp, test.id('a'), 'editor');
   insert into documents (space_id, title) values (sp, 'Co-edited') returning id into d;
   insert into documents (space_id, title) values (sp, 'Trashed later') returning id into d2;
   perform set_config('app.user_id', '', false);
@@ -3232,7 +3404,7 @@ declare x uuid; t uuid;
 begin
   insert into users (keycloak_sub, email, display_name) values ('sub-x', 'x@x.io', 'Xavier') returning id into x;
   perform set_config('t.x', x::text, false);
-  insert into space_members (space_id, user_id, role) values (test.id('space_team'), x, 'editor');
+  perform test.add_member(test.id('space_team'), x, 'editor');
 end $$;
 
 select test.as_user('x');
@@ -3602,7 +3774,7 @@ declare team uuid; ft uuid; ft2 uuid; fo uuid; v uuid;
 begin
   insert into spaces (title) values ('Search team') returning id into team;
   perform set_config('t.sc_team', team::text, false);
-  insert into space_members (space_id, user_id, role) values (team, test.id('sc3'), 'editor');
+  perform test.add_member(team, test.id('sc3'), 'editor');
   insert into projects (space_id, title, position) values (team, 'Needle plan', 'a0') returning id into v;
   perform set_config('t.sc_p', v::text, false);
   insert into areas (space_id, title, position) values (team, 'needle area', 'a0') returning id into v;
@@ -3653,14 +3825,15 @@ update documents set plain_text = plain_text || ' textmark'
  where space_id in (test.id('sc_team'), test.id('sc_mine'),
                     (select space_id from documents where id = test.id('sc_gone_doc')));
 update documents set plain_text = plain_text || ' 50%nxy' where id = test.id('sc_d2');
--- documents whose text holds the accepted text-pass samples (titles match none of them)
+-- documents whose text holds the accepted text-pass samples (titles match none of them), with the
+-- marker word, so the non-member text-leak checks below cover them too
 do $$
 declare t text; i int := 0; v uuid;
 begin
   foreach t in array array['x abc y', 'n 123 n', 'über ünï', 'भाषा हिंदी', 'zaxbcdz'] loop
     i := i + 1;
     insert into documents (space_id, title, position, plain_text, created_by)
-      values (test.id('sc_team'), 'run sample', 'b' || i || 'V', t, test.id('sc1')) returning id into v;
+      values (test.id('sc_team'), 'run sample', 'b' || i || 'V', t || ' textmark', test.id('sc1')) returning id into v;
     perform set_config('t.sc_run' || i, v::text, false);
   end loop;
 end $$;
@@ -3818,7 +3991,7 @@ begin
     perform set_config('app.user_id', case when u like 'sc_' then test.id(u)::text else u end, false);
     set role organizer_app;
     who := case when u = '' then 'no app.user_id' when u like 'sc_' then u else 'an unknown user id' end;
-    -- the text pass needs 3 literal characters: 'textmark' is in every text of sc1's spaces
+    -- the text pass needs a run of 3 letters or digits: 'textmark' is in every text of sc1's spaces
     foreach pass in array array['title', 'text'] loop
       perform test.check(not exists (select 1 from search_candidates(case when pass = 'title' then '%' else '%textmark%' end, pass, 101)),
                          format('%s: no candidates for %%, pass %s', who, pass));

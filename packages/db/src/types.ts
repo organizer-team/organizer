@@ -224,11 +224,13 @@ export interface SpaceFormerMembers {
 
 export interface SpaceInvites {
   accepted_at: Timestamp | null;
+  accepted_by: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   email: string;
   expires_at: Timestamp;
   id: Generated<string>;
+  revoked_at: Timestamp | null;
   role: SpaceRole;
   space_id: string;
   token_hash: Buffer;

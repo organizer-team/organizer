@@ -1,5 +1,76 @@
 # Changelog
 
+## 2026-12-16 · PARA step 10: invites
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`, edited in place before production data):
+  - `space_invites` gains `revoked_at` and `accepted_by` (users, on delete set null); CHECK `space_invites_used_or_revoked`. Status is derived (`invite_status`): revoked > used > expired > pending.
+  - Members only through invites (decided 2026-12-15): `organizer_app` has no INSERT on `space_members` (grant and policy removed) and may UPDATE only `role`. Members come from `accept_invite` and the security definer trigger `t8_owner` (the creator of a new space, also the personal space at sign-up).
+  - Invites only through functions: `organizer_app` has no privilege and no policy on `space_invites`. `create_invite`, `list_invites`, `revoke_invite`, `inspect_invite` and `accept_invite` are security definer (owner checks inside, `search_path` pinned, names qualified, EXECUTE for `organizer_app` only). `create_invite` sets `created_by` from `app.user_id`.
+  - `inspect_invite` and `accept_invite` share `invite_require_usable`, which checks the invite first, then the user (D15):
+    1. not found (also a purged space's invite): P0002, 404 `invite_not_found`;
+    2. revoked, used, expired, space trashed: 22023, 410 `invite_revoked` / `invite_used` / `invite_expired` / `space_deleted`;
+    3. another email (citext): 42501, 403 `invite_email_mismatch` with `maskedEmail` (first character, `***`, `@domain`);
+    4. email not verified: 42501, 403 `email_not_verified` (was 422);
+    5. already a member: 23505, 409 `already_member` with `spaceId`, `spaceName`.
+
+    No space data comes out before every check has passed. `invite_invalid` is removed.
+  - Accept locks the invite row (`for update`) and the space row (`for share`), re-checks, inserts the member, drops a former-member row and sets `accepted_at`, `accepted_by`, in one transaction.
+  - `revoke_invite` sets `revoked_at`; a used or revoked invite gives 55000, 409 `invite_used` / `invite_revoked`.
+- API (`routes/spaces.ts`, `errors.ts`, `app.ts`):
+  - `GET /api/spaces/:id/invites?status=&limit=&cursor=` (owner) returns paginated invites with status, newest first. `status` is a comma list.
+  - `DELETE …/invites/:inviteId` answers 200 with the revoked invite.
+  - `GET /api/invites/:token` returns `{ spaceId, spaceName, inviterName, role, expiresAt }`.
+  - `POST /api/invites/accept` returns a SpaceSummary.
+  - Any token that is not a valid `InviteToken` answers 404 `invite_not_found`. The router's `maxParamLength` is 1000.
+  - The request log redacts `/api/invites/<token>` (`redactUrl`).
+- Live: no new ops. Revoke and accept send `invite.updated` to owners; accept also sends `member.created`.
+- `@organizer/shared` (`api.ts`): invite list entries, statuses, the inspect result, `InviteTokenParams` and the error bodies.
+- Step 9 leftovers:
+  - search normalises `q` to NFC (a decomposed `ünï` searches text);
+  - the run-sample documents carry `textmark`;
+  - the stale comment and the line breaks in the `hasTextRun` JSDoc and the ADR-026 note are fixed.
+- Tests:
+  - `db/tests.sql`:
+    - an owner's direct insert, update (`accepted_at`, `accepted_by`, `revoked_at`, `expires_at`, `created_by`), delete and select on `space_invites` and insert into `space_members` give 42501;
+    - catalog checks for the security definer functions and grants;
+    - superuser helpers (`test.add_member`, `test.invite_id`, `test.invite_count`).
+  - API:
+    - concurrent accepts of one token (one 200, one 410 `invite_used`);
+    - two invites of one user accepted together (one 200, one 409 `already_member`);
+    - accept while the space is being trashed (410 `space_deleted`);
+    - log redaction.
+
+    The old concurrency poll never saw the waiting requests and only timed out (fixed with `pg_stat_clear_snapshot`).
+- Docs: `CLAUDE.md` (Domain rules, routes, errors, live), `docs/database/README.md`, `db/README.md`, ADR-026 note.
+
+**Verified**
+
+- `pnpm test` on a new empty `postgres:16`: exit 0 (30 s): editor 6/6, auth 10/10, rules 200/200, shared 166/166 (13 files), api 349/349 (26 files), collab 32/32; 0 failed, 0 skipped.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (3 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`: exit 0. `pnpm db:codegen`: exit 0, no drift (`types.ts` gains `revoked_at`, `accepted_by`).
+- Strict review, round 1 rejected:
+  - Blocker, fixed: owners could still write `space_invites` directly. They could revive used invites, undo revokes, extend the expiry, forge the inviter and delete rows.
+  - Minors, fixed:
+    - the token was in the request log;
+    - the concurrency test proved nothing;
+    - the `already_member` race was untested;
+    - long tokens got 400 or a generic 404;
+    - accept did not lock the space;
+    - the `list_invites` paging comment.
+- Strict review, round 2 approved, with 2 minors left open (below).
+
+**Open**
+
+- `list_invites` returns every invite of a space and the API pages over it; fine for invite volumes.
+- Review minors (round 2):
+  - accept locks the invite, then the space, while `delete_space_forever` and account deletion lock the space first. A rare interleaving ends in 40P01, answered as 409 `conflict`; a retry succeeds. A lock-order comment is still to add.
+  - `maxParamLength` 1000 applies to every route (harmless: other parameters are Zod-validated).
+- From step 9: should the search run check pin a collation such as `C.UTF-8` instead of the database ctype (question for Sergey)?
+
 ## 2026-12-16 · PARA step 9 follow-up: fast search under RLS
 
 Not committed yet.

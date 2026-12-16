@@ -294,9 +294,21 @@ create table space_invites (
   token_hash  bytea not null unique check (octet_length(token_hash) = 32),  -- sha256 of the token, computed by the API
   expires_at  timestamptz not null,
   accepted_at timestamptz,
+  accepted_by uuid references users (id) on delete set null,  -- who accepted (accept_invite)
+  revoked_at  timestamptz,                  -- set by revoke_invite; the row is kept (para-model i.10)
   created_by  uuid references users (id) on delete set null,
-  created_at  timestamptz not null default now()
+  created_at  timestamptz not null default now(),
+  -- used and revoked exclude each other (revoke_invite refuses a used invite, accept a revoked one)
+  constraint space_invites_used_or_revoked check (accepted_at is null or revoked_at is null)
 );
+-- Invite status (para-model i.10), derived: revoked > used > expired > pending.
+create function invite_status(p_revoked_at timestamptz, p_accepted_at timestamptz, p_expires_at timestamptz)
+returns text language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  select case when p_revoked_at is not null then 'revoked'
+              when p_accepted_at is not null then 'used'
+              when p_expires_at <= pg_catalog.now() then 'expired'
+              else 'pending' end
+$$;
 
 -- ---------------------------------------------------------------- projects, areas, folders (PARA)
 
@@ -1651,86 +1663,179 @@ create function create_invite(p_space uuid, p_role space_role, p_email citext, p
 returns table (id uuid, expires_at timestamptz)
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  if not has_role(p_space, 'owner') then
+  if not public.has_role(p_space, 'owner') then
     raise exception 'only owner can invite' using errcode = '42501';
   end if;
-  if p_token_hash is null or octet_length(p_token_hash) <> 32 then
+  if p_token_hash is null or pg_catalog.octet_length(p_token_hash) <> 32 then
     raise exception 'token hash must be 32 bytes (sha256)' using errcode = '22023';
   end if;
+  -- created_by is always the caller (app.user_id), never supplied
   return query
     with ins as (
-      insert into space_invites as i (space_id, email, role, token_hash, expires_at, created_by)
-      values (p_space, p_email, p_role, p_token_hash, now() + interval '7 days', app_user_id())
+      insert into public.space_invites as i (space_id, email, role, token_hash, expires_at, created_by)
+      values (p_space, p_email, p_role, p_token_hash, pg_catalog.now() + interval '7 days', public.app_user_id())
       returning i.id, i.expires_at)
     select ins.id, ins.expires_at from ins;
 end $$;
 
--- Pending invites of a space (no token hash). Raises 42501 for anyone but an owner, so a member
--- without the right gets an error instead of an empty list.
+-- All invites of a space with their derived status (no token hash), newest first. Raises 42501 for
+-- anyone but an owner, so a member without the right gets an error instead of an empty list. It
+-- returns every invite of the space; the API filters by status and pages over the result (acceptable
+-- for invite volumes: a space has few). Security definer: organizer_app has no privilege on
+-- space_invites at all (every read and write goes through these functions).
 create function list_invites(p_space uuid)
-returns table (id uuid, email citext, role space_role, expires_at timestamptz, created_at timestamptz)
-language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
+returns table (id uuid, email citext, role space_role, status text, created_at timestamptz,
+               created_by uuid, expires_at timestamptz, accepted_at timestamptz, accepted_by uuid,
+               revoked_at timestamptz)
+language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  if not has_role(p_space, 'owner') then
+  if not public.has_role(p_space, 'owner') then
     raise exception 'only owner can list invites' using errcode = '42501';
   end if;
   return query
-    select i.id, i.email, i.role, i.expires_at, i.created_at from space_invites i
-     where i.space_id = p_space and i.accepted_at is null and i.expires_at > now()
-     order by i.created_at, i.id;
+    select i.id, i.email, i.role, public.invite_status(i.revoked_at, i.accepted_at, i.expires_at),
+           i.created_at, i.created_by, i.expires_at, i.accepted_at, i.accepted_by, i.revoked_at
+      from public.space_invites i
+     where i.space_id = p_space
+     order by i.created_at desc, i.id desc;
 end $$;
 
--- Revoke = delete the invite row. Raises 42501 for anyone but an owner; returns false if no such
--- invite in the space.
+-- Revoke = set revoked_at; the row stays and is listed as revoked (para-model i.10). Raises 42501 for
+-- anyone but an owner; returns false if no such invite in the space. A used invite: 55000
+-- invite_used; already revoked: 55000 invite_revoked (409 in the API). An expired invite can be revoked.
 create function revoke_invite(p_space uuid, p_invite uuid) returns boolean
-language plpgsql set search_path = pg_catalog, public, pg_temp as $$
-declare n int;
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare v_inv public.space_invites;
 begin
-  if not has_role(p_space, 'owner') then
+  if not public.has_role(p_space, 'owner') then
     raise exception 'only owner can revoke invites' using errcode = '42501';
   end if;
-  delete from space_invites where id = p_invite and space_id = p_space;
-  get diagnostics n = row_count;
-  return n > 0;
+  select * into v_inv from public.space_invites where id = p_invite and space_id = p_space for update;
+  if v_inv.id is null then
+    return false;
+  end if;
+  if v_inv.accepted_at is not null then
+    raise exception 'invite_used' using errcode = '55000', constraint = 'invite_used';
+  end if;
+  if v_inv.revoked_at is not null then
+    raise exception 'invite_revoked' using errcode = '55000', constraint = 'invite_revoked';
+  end if;
+  update public.space_invites set revoked_at = pg_catalog.now() where id = v_inv.id;
+  return true;
 end $$;
 
--- Unknown, used, revoked or another email's invite: invite_invalid (the email check comes before the
--- expiry check, so a wrong user learns nothing). Already a member: already_member, the invite stays unused.
-create function accept_invite(p_token_hash bytea) returns uuid
-language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+-- An email with its local part masked for invite_email_mismatch (SP-12 c5): the first character of
+-- the local part, then '***', then '@' and the domain as stored ('sam@gmail.com' -> 's***@gmail.com';
+-- a one-character local part too: 'x@y.io' -> 'x***@y.io'). The split is at the last '@'; without a
+-- local part the whole result is '***'.
+create function mask_email(p_email text) returns text
+language sql immutable set search_path = pg_catalog, public, pg_temp as $$
+  select case when p_email ~ '^[^@].*@[^@]*$'
+              then pg_catalog.regexp_replace(p_email, '^(.).*(@[^@]*)$', '\1***\2')
+              else '***' end  -- no local part (never stored: the API checks the email): nothing of it
+$$;
+
+-- The checks shared by inspect_invite and accept_invite (para-model i.10, D15): the invite first, then
+-- the user, in this order (each a distinct SQLSTATE + constraint the API maps):
+--   1 no row (also a NULL or malformed hash; invites of a purged space go with it): P0002 invite_not_found
+--   2 revoked: 22023 invite_revoked   3 used: 22023 invite_used   4 expired: 22023 invite_expired
+--   5 space in the trash: 22023 space_deleted
+--   6 the invite's email is not the user's (citext: case-insensitive): 42501 invite_email_mismatch,
+--     DETAIL the masked invite email (mask_email), nothing about the space
+--   7 the user's email is not verified: 42501 email_not_verified
+--   8 already a member: 23505 already_member, DETAIL {"spaceId", "spaceName"} (only now: the invite is
+--     for this user's own email, so it is no membership oracle)
+-- p_lock: lock the invite row (for update; accept), so a concurrent accept re-reads it after the
+-- winner commits and fails with invite_used. Called only from the two security definer functions.
+create function invite_require_usable(p_token_hash bytea, p_lock boolean)
+returns public.space_invites
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
-  v_inv space_invites;
-  v_me users;
+  v_inv public.space_invites;
+  v_me public.users;
+  v_space public.spaces;
 begin
-  select * into v_me from users where id = app_user_id();
+  select * into v_me from public.users where id = public.app_user_id();
   if v_me.id is null then
     raise exception 'no current user' using errcode = '42501';
+  end if;
+  if p_token_hash is not null and pg_catalog.octet_length(p_token_hash) = 32 then
+    if p_lock then
+      select * into v_inv from public.space_invites where token_hash = p_token_hash for update;
+    else
+      select * into v_inv from public.space_invites where token_hash = p_token_hash;
+    end if;
+  end if;
+  if v_inv.id is null then
+    raise exception 'invite_not_found' using errcode = 'P0002', constraint = 'invite_not_found';
+  end if;
+  if v_inv.revoked_at is not null then
+    raise exception 'invite_revoked' using errcode = '22023', constraint = 'invite_revoked';
+  end if;
+  if v_inv.accepted_at is not null then
+    raise exception 'invite_used' using errcode = '22023', constraint = 'invite_used';
+  end if;
+  if v_inv.expires_at <= pg_catalog.now() then
+    raise exception 'invite_expired' using errcode = '22023', constraint = 'invite_expired';
+  end if;
+  if p_lock then
+    -- accept: hold the space (for share) so a concurrent trash waits for this transaction, or this
+    -- one sees it trashed (locked after the invite row; nothing locks them the other way round)
+    select * into v_space from public.spaces where id = v_inv.space_id for share;
+  else
+    select * into v_space from public.spaces where id = v_inv.space_id;
+  end if;
+  if v_space.deleted_at is not null then
+    raise exception 'space_deleted' using errcode = '22023', constraint = 'space_deleted';
+  end if;
+  if v_inv.email <> v_me.email then
+    raise exception 'invite_email_mismatch' using errcode = '42501', constraint = 'invite_email_mismatch',
+      detail = public.mask_email(v_inv.email::text);
   end if;
   if not v_me.email_verified then
     raise exception 'email_not_verified' using errcode = '42501', constraint = 'email_not_verified',
       hint = 'verify your email in Keycloak before accepting an invite';
   end if;
-  select * into v_inv from space_invites where token_hash = p_token_hash for update;
-  if v_inv.id is null or v_inv.accepted_at is not null or v_inv.email <> v_me.email then
-    raise exception 'invite_invalid' using errcode = '22023', constraint = 'invite_invalid';
+  if exists (select 1 from public.space_members where space_id = v_inv.space_id and user_id = v_me.id) then
+    raise exception 'already_member' using errcode = '23505', constraint = 'already_member',
+      detail = pg_catalog.json_build_object('spaceId', v_space.id, 'spaceName', v_space.title)::text;
   end if;
-  if v_inv.expires_at <= now() then
-    raise exception 'invite_expired' using errcode = '22023', constraint = 'invite_expired';
-  end if;
-  if exists (select 1 from spaces where id = v_inv.space_id and deleted_at is not null) then
-    raise exception 'invite_invalid' using errcode = '22023', constraint = 'invite_invalid',
-      detail = 'the space is in the trash';
-  end if;
-  if exists (select 1 from space_members where space_id = v_inv.space_id and user_id = v_me.id) then
-    raise exception 'already_member' using errcode = '23505', constraint = 'already_member';
-  end if;
+  return v_inv;
+end $$;
+
+-- GET /api/invites/:token (SP-11 c2): the invite screen. Every check of invite_require_usable passes
+-- first; only then the space name, the inviter's name (null if that account is gone), role and expiry.
+create function inspect_invite(p_token_hash bytea)
+returns table (space_id uuid, space_name text, inviter_name text, role space_role, expires_at timestamptz)
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare v_inv public.space_invites;
+begin
+  v_inv := public.invite_require_usable(p_token_hash, false);
+  return query
+    select s.id, s.title, u.display_name, v_inv.role, v_inv.expires_at
+      from public.spaces s left join public.users u on u.id = v_inv.created_by
+     where s.id = v_inv.space_id;
+end $$;
+
+-- Accept (members are added only here and at sign-up, decided 2026-12-15): the invite row is locked,
+-- checked like inspect_invite, the member inserted (t9_former drops a former member row on rejoin) and
+-- the invite marked used (accepted_at, accepted_by), all in the caller's transaction.
+create function accept_invite(p_token_hash bytea) returns uuid
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_inv public.space_invites;
+begin
+  v_inv := public.invite_require_usable(p_token_hash, true);
   begin
-    insert into space_members (space_id, user_id, role, invited_by)
-    values (v_inv.space_id, v_me.id, v_inv.role, v_inv.created_by);
+    insert into public.space_members (space_id, user_id, role, invited_by)
+    values (v_inv.space_id, public.app_user_id(), v_inv.role, v_inv.created_by);
   exception when unique_violation then  -- a concurrent accept of another invite to the same space
-    raise exception 'already_member' using errcode = '23505', constraint = 'already_member';
+    raise exception 'already_member' using errcode = '23505', constraint = 'already_member',
+      detail = (select pg_catalog.json_build_object('spaceId', s.id, 'spaceName', s.title)::text
+                  from public.spaces s where s.id = v_inv.space_id);
   end;
-  update space_invites set accepted_at = now() where id = v_inv.id;
+  update public.space_invites set accepted_at = pg_catalog.now(), accepted_by = public.app_user_id()
+   where id = v_inv.id;
   return v_inv.space_id;
 end $$;
 
@@ -3140,11 +3245,11 @@ create policy spaces_insert on spaces for insert to organizer_app
 create policy spaces_update on spaces for update to organizer_app
   using (has_role(id, 'owner')) with check (has_role(id, 'owner'));
 
--- space_members: visible to all members; owner can change; anyone can leave on their own
+-- space_members: visible to all members; owner can change roles; anyone can leave on their own
 create policy members_select on space_members for select to organizer_app
   using (has_role(space_id, 'viewer'));
-create policy members_insert on space_members for insert to organizer_app
-  with check (has_role(space_id, 'owner'));
+-- No insert policy or grant: members are added only by accept_invite and the space triggers
+-- (t8_owner: the creator of a space; personal spaces at sign-up), all security definer (2026-12-15).
 create policy members_update on space_members for update to organizer_app
   using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
 create policy members_delete on space_members for delete to organizer_app
@@ -3154,8 +3259,9 @@ create policy members_delete on space_members for delete to organizer_app
 create policy former_members_select on space_former_members for select to organizer_app
   using (has_role(space_id, 'viewer'));
 
-create policy invites_all on space_invites for all to organizer_app
-  using (has_role(space_id, 'owner')) with check (has_role(space_id, 'owner'));
+-- space_invites: no policy and no privilege for organizer_app (RLS stays on): invites are read and
+-- written only by the security definer functions create_invite, list_invites, revoke_invite,
+-- inspect_invite and accept_invite, so no client can revive, extend, forge or delete one.
 
 -- Content (projects, areas, folders, documents, tasks, events): select viewer, insert and update
 -- editor. No delete policy: hard deletes only through security definer functions (delete_forever,
@@ -3261,7 +3367,10 @@ grant update (project_position, area_position) on project_areas to organizer_app
 grant insert (id, space_id, project_id, area_id, folder_id, document_id, task_id, event_id, position)
   on item_links to organizer_app;
 grant update (position) on item_links to organizer_app;
-grant select, insert, update, delete on space_members, space_invites to organizer_app;
+-- space_members: no INSERT (members only through invites); UPDATE of role only, so a membership
+-- cannot be moved to another user or space.
+grant select, delete on space_members to organizer_app;
+grant update (role) on space_members to organizer_app;
 grant select on revisions to organizer_app;
 grant select on link_log to organizer_app;
 -- task_completions: read only; written by complete_task and undo_task_completion (security definer)
@@ -3288,6 +3397,12 @@ grant execute on all functions in schema public to organizer_app, organizer_auth
 revoke execute on function delete_forever(entity_type, uuid), empty_trash(uuid),
   delete_space_forever(uuid, text), trash_require_owner(uuid) from organizer_auth;
 revoke execute on function member_key_share(uuid, uuid) from organizer_auth;
+-- Invites: inspect_invite and accept_invite (security definer, trust app.user_id) for organizer_app
+-- only; the shared checks and the mask only inside them.
+revoke execute on function inspect_invite(bytea), accept_invite(bytea), create_invite(uuid, space_role, citext, bytea),
+  list_invites(uuid), revoke_invite(uuid, uuid) from organizer_auth;
+revoke execute on function invite_require_usable(bytea, boolean), mask_email(text)
+  from organizer_app, organizer_auth;
 revoke execute on function resolve_items(uuid[]) from organizer_auth;
 revoke execute on function search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)
   from organizer_auth;

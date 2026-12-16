@@ -56,11 +56,18 @@ trigger, derived instants outside `changed_fields`), the task columns (`due_date
 former members (`not_a_member`, `space_former_members`, `shares_space_with`, `restore_revision`), routines
 (`is_valid_rrule`, the `repeat_*` columns, `task_completions`, `complete_task`, `undo_task_completion`,
 `use_complete`), the column-level INSERT and UPDATE grants of `organizer_app` (no `version`,
-`created_at`, `updated_at` on update) and search: the trigram and `<table>_search_idx` indexes and the
+`created_at`, `updated_at` on update; no INSERT on `space_members`, UPDATE of its `role` only), invites
+(`inspect_invite`, `accept_invite`: the check order and codes, the masked email, `already_member` only
+after the email check, statuses, `revoke_invite` keeping the row, grants and `search_path`, and an
+owner's direct SELECT, INSERT, UPDATE or DELETE on `space_invites` refused) and search: the trigram and `<table>_search_idx` indexes and the
 security definer `search_candidates` (ADR-026: grants, owner, pinned `search_path`, both passes,
 visibility, boost, keyset, input checks, and no candidates for a non-member, a removed member, a member
 of a trashed space, a session without `app.user_id`, crafted patterns, cursors and boost spaces, or
 `search_path` tricks).
+
+`tests.sql` seeds memberships with `test.add_member` and reads invites with `test.invite_id` and
+`test.invite_count` (security definer, as the superuser), since `organizer_app` cannot insert members or
+touch `space_invites` at all.
 
 The api and collab database tests create the cluster-wide roles once through the vitest global setup
 `@organizer/db/test-roles` (`packages/db/src/test-roles.ts`, `pg` from `@organizer/db`).

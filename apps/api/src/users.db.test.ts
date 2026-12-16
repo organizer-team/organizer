@@ -193,7 +193,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
     expect(spaces.map((s) => s.id)).not.toContain(meB.personalSpaceId);
   });
 
-  it("adding a member to someone else's personal space fails (23514); /api/me and /api/spaces unchanged", async () => {
+  it("adding a member to someone else's personal space fails (42501: no INSERT, members only through invites); /api/me and /api/spaces unchanged", async () => {
     const a = await mint({ sub: 'sub-share-a', email: 'sa@example.com', name: 'Zed' });
     const b = await mint({ sub: 'sub-share-b', email: 'sb@example.com', name: 'Bea' });
     const meA = (await get(app, '/api/me', a)).json() as { id: string; personalSpaceId: string };
@@ -211,7 +211,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
         })
         .execute(),
     ).catch((e: unknown) => e);
-    expect(err).toMatchObject({ code: '23514' });
+    expect(err).toMatchObject({ code: '42501' });
     for (const [token, me] of [
       [a, meA],
       [b, meB],

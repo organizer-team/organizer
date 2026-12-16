@@ -14,12 +14,18 @@ const mapped = (err: unknown) => {
 describe('mapDbError', () => {
   it.each([
     ['42501', undefined, 403, 'forbidden'],
-    ['42501', 'email_not_verified', 422, 'email_not_verified'],
+    ['42501', 'email_not_verified', 403, 'email_not_verified'],
+    ['42501', 'invite_email_mismatch', 403, 'invite_email_mismatch'],
+    ['P0002', 'invite_not_found', 404, 'invite_not_found'],
+    ['22023', 'invite_revoked', 410, 'invite_revoked'],
+    ['22023', 'invite_used', 410, 'invite_used'],
+    ['22023', 'space_deleted', 410, 'space_deleted'],
+    ['55000', 'invite_used', 409, 'invite_used'],
+    ['55000', 'invite_revoked', 409, 'invite_revoked'],
     ['23514', 'last_owner', 422, 'last_owner'],
     ['23514', 'personal_space', 422, 'personal_space'],
     ['23514', 'cycle', 422, 'cycle'],
     ['23514', 'folder_too_deep', 422, 'folder_too_deep'],
-    ['22023', 'invite_invalid', 410, 'invite_invalid'],
     ['22023', 'invite_expired', 410, 'invite_expired'],
     ['23505', 'already_member', 409, 'already_member'],
     ['23505', 'space_members_pkey', 409, 'conflict'],
@@ -50,6 +56,37 @@ describe('mapDbError', () => {
     ['23514', 'tasks_rrule_until_check', 400, 'invalid_request'],
   ])('%s / %s -> %i %s', (code, constraint, status, apiCode) => {
     expect(mapped(pgError(code, constraint))).toEqual({ status, code: apiCode });
+  });
+
+  it('invite_invalid is gone (not mapped)', () => {
+    expect(mapDbError(pgError('22023', 'invite_invalid'))).toBeNull();
+  });
+
+  it('invite_email_mismatch carries only the masked email from the DETAIL', () => {
+    const e = mapDbError(
+      Object.assign(pgError('42501', 'invite_email_mismatch'), { detail: 's***@gmail.com' }),
+    );
+    expect([e?.status, e?.code, e?.extra]).toEqual([
+      403,
+      'invite_email_mismatch',
+      { maskedEmail: 's***@gmail.com' },
+    ]);
+  });
+
+  it('already_member carries spaceId and spaceName from the DETAIL (none if it does not parse)', () => {
+    const id = '0b7e7f3e-8c1a-4a57-9d6e-2f0c6a1b2c3d';
+    const e = mapDbError(
+      Object.assign(pgError('23505', 'already_member'), {
+        detail: JSON.stringify({ spaceId: id, spaceName: 'Team' }),
+      }),
+    );
+    expect([e?.status, e?.code, e?.extra]).toEqual([
+      409,
+      'already_member',
+      { spaceId: id, spaceName: 'Team' },
+    ]);
+    const bare = mapDbError(Object.assign(pgError('23505', 'already_member'), { detail: '{x' }));
+    expect([bare?.status, bare?.code, bare?.extra]).toEqual([409, 'already_member', {}]);
   });
 
   it('parent_trashed names the topmost trashed folder when there is one', () => {

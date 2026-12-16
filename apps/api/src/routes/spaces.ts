@@ -1,12 +1,16 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DB } from '@organizer/db';
 import {
-  AcceptInviteBody,
   CreateInviteBody,
   CreateInviteResponse,
   FormerMembersResponse,
+  Invite,
+  InviteInfo,
   InviteParams,
-  InvitesResponse,
+  InvitesPage,
+  InvitesQuery,
+  InviteToken,
+  InviteTokenParams,
   Member,
   MemberParams,
   MemberRoleBody,
@@ -19,10 +23,11 @@ import {
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type Transaction } from 'kysely';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { Config } from '../config.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { invalidRequest, notFound, forbidden } from '../errors.js';
+import { decodeCursor, toPage } from '../content/cursor.js';
+import { ApiError, invalidRequest, notFound, forbidden } from '../errors.js';
 import { currentUser } from './me.js';
 
 /** Validates a request part; any failure is 400 invalid_request. */
@@ -38,6 +43,76 @@ export function hashToken(token: string): Buffer {
 }
 
 const iso = (v: Date | string) => new Date(v).toISOString();
+
+/** A token that is not an `InviteToken` is answered like an unknown one (para-model i.10, step 1). */
+function inviteHash(token: string): Buffer {
+  if (!InviteToken.safeParse(token).success) throw new ApiError(404, 'invite_not_found');
+  return hashToken(token);
+}
+
+/** A row of `list_invites` (no token hash), with the created_at text for the cursor. */
+interface InviteRow {
+  id: string;
+  email: string;
+  role: 'editor' | 'viewer';
+  status: Invite['status'];
+  created_at: Date;
+  created_by: string | null;
+  expires_at: Date;
+  accepted_at: Date | null;
+  accepted_by: string | null;
+  revoked_at: Date | null;
+  at_text: string;
+}
+
+/** Invites cursor: created_at (UTC, microseconds, fixed width) and id of the last entry. */
+const InviteCursor = z.tuple([
+  z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
+  z.uuid(),
+]);
+
+function toInvite(r: InviteRow): Invite {
+  return {
+    id: r.id,
+    email: r.email,
+    role: r.role,
+    status: r.status,
+    createdAt: iso(r.created_at),
+    createdBy: r.created_by,
+    expiresAt: iso(r.expires_at),
+    ...(r.accepted_at === null ? {} : { acceptedAt: iso(r.accepted_at) }),
+    ...(r.accepted_by === null ? {} : { acceptedBy: r.accepted_by }),
+    ...(r.revoked_at === null ? {} : { revokedAt: iso(r.revoked_at) }),
+  };
+}
+
+/**
+ * Invites of a space from `list_invites` (owner only: 42501 -> 403 otherwise), filtered by status and
+ * an optional id, newest first (created_at desc, id desc), at most `limit` rows after the cursor.
+ */
+async function selectInvites(
+  trx: Transaction<DB>,
+  spaceId: string,
+  opts: { statuses?: string[]; id?: string; after?: [string, string]; limit: number },
+): Promise<InviteRow[]> {
+  const { rows } = await sql<InviteRow>`
+    select x.id, x.email, x.role, x.status, x.created_at, x.created_by, x.expires_at, x.accepted_at,
+           x.accepted_by, x.revoked_at,
+           to_char(x.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at_text
+      from list_invites(${spaceId}) x
+     where true
+       ${opts.statuses ? sql`and x.status = any(${opts.statuses}::text[])` : sql``}
+       ${opts.id ? sql`and x.id = ${opts.id}::uuid` : sql``}
+       ${
+         opts.after
+           ? sql`and (x.created_at < ${opts.after[0]}::timestamptz
+                  or (x.created_at = ${opts.after[0]}::timestamptz and x.id < ${opts.after[1]}::uuid))`
+           : sql``
+       }
+     order by x.created_at desc, x.id desc
+     limit ${opts.limit}`.execute(trx);
+  return rows;
+}
 
 /** The space as I see it under RLS (my role, isPersonal), or undefined if not visible. */
 function selectSpace(trx: Transaction<DB>, spaceId: string, userId: string) {
@@ -310,49 +385,77 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     );
   });
 
+  // SP-10: every invite with its status (owner only), newest first, paginated; `status` filters.
   app.get('/api/spaces/:id/invites', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
+    const q = parse(InvitesQuery, request.query);
+    const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, InviteCursor);
     const rows = await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
-      const res = await sql<{
-        id: string;
-        email: string;
-        role: 'editor' | 'viewer';
-        expires_at: Date;
-        created_at: Date;
-      }>`select id, email, role, expires_at, created_at from list_invites(${id})`.execute(trx);
-      return res.rows;
+      return selectInvites(trx, id, {
+        ...(q.status ? { statuses: q.status } : {}),
+        ...(after ? { after } : {}),
+        limit: q.limit + 1,
+      });
     });
-    return InvitesResponse.parse({
-      invites: rows.map((r) => ({
-        id: r.id,
-        email: r.email,
-        role: r.role,
-        expiresAt: iso(r.expires_at),
-        createdAt: iso(r.created_at),
-      })),
-    });
+    return InvitesPage.parse(toPage(rows, q.limit, toInvite, (r) => [r.at_text, r.id]));
   });
 
-  app.delete('/api/spaces/:id/invites/:inviteId', async (request, reply) => {
+  // Revoke (owner): the row stays with revoked_at; 200 with the now revoked invite (para-model i.10).
+  // A used invite 409 invite_used, an already revoked one 409 invite_revoked (revoke_invite).
+  app.delete('/api/spaces/:id/invites/:inviteId', async (request) => {
     const me = currentUser(request);
     const { id, inviteId } = parse(InviteParams, request.params);
-    await withUserTx(db, me.id, async (trx) => {
+    const row = await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
-      const { rows } = await sql<{ deleted: boolean }>`
-        select revoke_invite(${id}, ${inviteId}) as deleted`.execute(trx);
-      if (!rows[0]?.deleted) throw notFound();
+      const { rows } = await sql<{ revoked: boolean }>`
+        select revoke_invite(${id}, ${inviteId}) as revoked`.execute(trx);
+      if (!rows[0]?.revoked) throw notFound();
+      const [invite] = await selectInvites(trx, id, { id: inviteId, limit: 1 });
+      return invite;
     });
-    return reply.code(204).send();
+    if (!row) throw new Error('revoked invite not visible');
+    return Invite.parse(toInvite(row));
   });
 
+  // The invite screen (SP-11, SP-12): inspect_invite checks the invite, then the user, and only then
+  // returns the space name, inviter, role and expiry; every refusal is its own code (errors.ts).
+  app.get('/api/invites/:token', async (request) => {
+    const me = currentUser(request);
+    const { token } = parse(InviteTokenParams, request.params);
+    const hash = inviteHash(token);
+    const row = await withUserTx(db, me.id, async (trx) => {
+      const { rows } = await sql<{
+        space_id: string;
+        space_name: string;
+        inviter_name: string | null;
+        role: 'editor' | 'viewer';
+        expires_at: Date;
+      }>`select space_id, space_name, inviter_name, role, expires_at from inspect_invite(${hash})`.execute(
+        trx,
+      );
+      return rows[0];
+    });
+    if (!row) throw new Error('inspected invite returned no row');
+    return InviteInfo.parse({
+      spaceId: row.space_id,
+      spaceName: row.space_name,
+      inviterName: row.inviter_name,
+      role: row.role,
+      expiresAt: iso(row.expires_at),
+    });
+  });
+
+  // Accept: the same checks and codes as GET /api/invites/:token, atomically (accept_invite locks the
+  // invite row; a concurrent second accept gets 410 invite_used).
   app.post('/api/invites/accept', async (request) => {
     const me = currentUser(request);
-    const { token } = parse(AcceptInviteBody, request.body);
+    const { token } = parse(InviteTokenParams, request.body);
+    const hash = inviteHash(token);
     const row = await withUserTx(db, me.id, async (trx) => {
       const { rows } = await sql<{ space: string }>`
-        select accept_invite(${hashToken(token)}) as space`.execute(trx);
+        select accept_invite(${hash}) as space`.execute(trx);
       return selectSpace(trx, rows[0]!.space, me.id);
     });
     if (!row) throw new Error('joined space not visible');

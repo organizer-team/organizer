@@ -25,6 +25,11 @@ describe('search', () => {
       expect(SearchQuery.safeParse({ q }).success).toBe(false);
     }
     expect(SearchQuery.safeParse({ q: 'ab', spaceId: 'nope' }).success).toBe(false);
+    // normalised to NFC before the length check (a decomposed ü is one code point after it)
+    expect(SearchQuery.parse({ q: 'ünï'.normalize('NFD') }).q).toBe('ünï'.normalize('NFC'));
+    // u + U+0308 is one code point after NFC: too short
+    expect(SearchQuery.safeParse({ q: 'u\u0308' }).success).toBe(false);
+    expect(SearchQuery.parse({ q: 'u\u0308x' }).q).toBe('\u00fcx');
     expect(SearchQuery.safeParse({ q: 'ab', limit: '101' }).success).toBe(false);
   });
 
