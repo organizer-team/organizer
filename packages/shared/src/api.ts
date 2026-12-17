@@ -5,16 +5,110 @@ import { ListQuery, page } from './content.js';
 export const SpaceRole = z.enum(['owner', 'editor', 'viewer']);
 export type SpaceRole = z.infer<typeof SpaceRole>;
 
-/** `GET /api/me`: the signed-in user and their personal space. */
+/** The theme preference (ST-03): `system` follows the OS. */
+export const Theme = z.enum(['system', 'light', 'dark']);
+export type Theme = z.infer<typeof Theme>;
+
+/** The first day of the week (ST-04). */
+export const WeekStart = z.enum(['monday', 'sunday', 'saturday']);
+export type WeekStart = z.infer<typeof WeekStart>;
+
+/** The preferences of `GET /api/me` (stored per account in `users.settings`), defaults filled in. */
+export const Preferences = z.object({ theme: Theme, weekStart: WeekStart });
+export type Preferences = z.infer<typeof Preferences>;
+
+/**
+ * The stored `users.settings`, read leniently: a missing or unknown value gives the default
+ * (`system`, `monday`), so an old or partial object never breaks `GET /api/me`.
+ */
+export const StoredPreferences = z.object({
+  theme: Theme.catch('system').default('system'),
+  weekStart: WeekStart.catch('monday').default('monday'),
+});
+
+/** A display name set in Organizer (ST-02): trimmed, 1–100 code points. */
+export const DisplayName = z
+  .string()
+  .trim()
+  .refine((v) => {
+    const n = [...v].length;
+    return n >= 1 && n <= 100;
+  }, 'display name must be 1-100 characters');
+
+/** `GET /api/me` and `PATCH /api/me`: the signed-in user and their personal space. */
 export const MeResponse = z.object({
   id: z.uuid(),
-  name: z.string().min(1).max(80),
+  /** The shown name (same as `displayName`; kept for older clients). */
+  name: z.string().min(1).max(100),
+  /** The shown name: the name set in Organizer, else the name from the sign-in provider. */
+  displayName: z.string().min(1).max(100),
+  /** The name set in Organizer, or null when none is set (then the provider's name is shown). */
+  customName: z.string().min(1).max(100).nullable(),
   email: z.string().min(1),
   /** The token's `email_verified` claim at the last sign-in (missing = false); invites need it. */
   emailVerified: z.boolean(),
+  avatarUrl: z.string().nullable(),
+  preferences: Preferences,
   personalSpaceId: z.uuid(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;
+
+/**
+ * `PATCH /api/me` body (last write wins, no `baseVersion`): `displayName` null clears the name set in
+ * Organizer; `preferences` is merged into the stored ones (only the given keys change).
+ */
+export const PatchMeBody = z.strictObject({
+  displayName: DisplayName.nullable().optional(),
+  preferences: z
+    .strictObject({ theme: Theme.optional(), weekStart: WeekStart.optional() })
+    .optional(),
+});
+export type PatchMeBody = z.infer<typeof PatchMeBody>;
+
+/** A space that blocks account deletion: a live shared space where I am the only owner. */
+export const BlockingSpace = z.object({ id: z.uuid(), name: z.string() });
+export type BlockingSpace = z.infer<typeof BlockingSpace>;
+
+/** `GET /api/me/deletion-check`: empty `blockedBy` means the account can be deleted. */
+export const DeletionCheckResponse = z.object({ blockedBy: z.array(BlockingSpace) });
+export type DeletionCheckResponse = z.infer<typeof DeletionCheckResponse>;
+
+/** `DELETE /api/me` body: my email, compared case-insensitively (400 `email_mismatch` if it differs). */
+export const DeleteMeBody = z.strictObject({ confirmEmail: z.string().min(1).max(320) });
+export type DeleteMeBody = z.infer<typeof DeleteMeBody>;
+
+/** 409 of `DELETE /api/me`: still the only owner of these live shared spaces (ST-06 c2). */
+export const SoleOwnerResponse = z.strictObject({
+  error: z.literal('sole_owner'),
+  spaces: z.array(BlockingSpace).min(1),
+});
+export type SoleOwnerResponse = z.infer<typeof SoleOwnerResponse>;
+
+/** 400 of `DELETE /api/me`: `confirmEmail` is not my email (case-insensitive, not trimmed). */
+export const EmailMismatchResponse = z.strictObject({ error: z.literal('email_mismatch') });
+export type EmailMismatchResponse = z.infer<typeof EmailMismatchResponse>;
+
+/** 403: the token has no email claim (ON-02 c2). */
+export const MissingEmailResponse = z.strictObject({ error: z.literal('missing_email') });
+export type MissingEmailResponse = z.infer<typeof MissingEmailResponse>;
+
+/** 403: the token's `sub` belongs to a deleted account (ON-02 c6). */
+export const AccountDeletedResponse = z.strictObject({ error: z.literal('account_deleted') });
+export type AccountDeletedResponse = z.infer<typeof AccountDeletedResponse>;
+
+/** A client version `x.y.z` (digits, no leading zeros). */
+export const ClientVersion = z
+  .string()
+  .regex(/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/, {
+    error: 'must be a version x.y.z',
+  });
+
+/** `GET /api/client-config` (public; CE-07): the minimum supported and latest mobile versions. */
+export const ClientConfigResponse = z.object({
+  minVersion: z.object({ ios: ClientVersion, android: ClientVersion }),
+  latestVersion: z.object({ ios: ClientVersion, android: ClientVersion }),
+});
+export type ClientConfigResponse = z.infer<typeof ClientConfigResponse>;
 
 /** One space (top-level area) the user is a member of. */
 export const SpaceSummary = z.object({
@@ -53,6 +147,8 @@ export const Member = z.object({
   userId: z.uuid(),
   name: z.string(),
   email: z.string(),
+  /** The token's picture (an https URL), null if none. */
+  avatarUrl: z.string().nullable(),
   role: SpaceRole,
 });
 export type Member = z.infer<typeof Member>;
@@ -73,8 +169,12 @@ export type MembersQuery = z.infer<typeof MembersQuery>;
 /** A former member of a space (left or was removed; para-model i.9). */
 export const FormerMember = z.object({
   userId: z.uuid(),
+  /** The shown name; "Deleted user" for a deleted account. */
   name: z.string(),
-  email: z.string(),
+  /** Null for a deleted account (a tombstone keeps no email). */
+  email: z.string().nullable(),
+  /** The token's picture; null if none or for a deleted account. */
+  avatarUrl: z.string().nullable(),
   leftAt: z.iso.datetime({ offset: true }),
 });
 export type FormerMember = z.infer<typeof FormerMember>;
@@ -121,11 +221,12 @@ const Instant = z.iso.datetime({ offset: true });
 /**
  * One invite of a space (SP-10); strict, so a token or hash can never slip into the list.
  * `acceptedAt` only when used, `acceptedBy` only when used and that account still exists,
- * `revokedAt` only when revoked; `createdBy` null if the inviter's account is gone.
+ * `revokedAt` only when revoked; `createdBy` null if the inviter's account is gone; `email` null only
+ * for a used invite whose acceptor deleted the account (no address of a deleted person is kept).
  */
 export const Invite = z.strictObject({
   id: z.uuid(),
-  email: z.string(),
+  email: z.string().nullable(),
   role: InviteRole,
   status: InviteStatus,
   createdAt: Instant,
@@ -164,12 +265,13 @@ export type InviteTokenParams = z.infer<typeof InviteTokenParams>;
 
 /**
  * `GET /api/invites/:token` (SP-11 c2): only after every invite and user check passed.
- * `inviterName` is null if the inviter's account is gone.
+ * `inviterName` and `inviterAvatarUrl` are null if the inviter's account is gone.
  */
 export const InviteInfo = z.strictObject({
   spaceId: z.uuid(),
   spaceName: z.string(),
   inviterName: z.string().nullable(),
+  inviterAvatarUrl: z.string().nullable(),
   role: InviteRole,
   expiresAt: Instant,
 });

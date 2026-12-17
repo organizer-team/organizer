@@ -412,7 +412,12 @@ describe.skipIf(!adminUrl)(
       const [entry] = (await list(t.viewer, t.space, 'assignee=former')).filter(
         (e) => e.id === task.id,
       );
-      expect(entry?.assignee).toEqual({ id: leaverId, name: 'former-leaver', former: true });
+      expect(entry?.assignee).toEqual({
+        id: leaverId,
+        name: 'former-leaver',
+        avatarUrl: null,
+        former: true,
+      });
 
       // restore a version: the departed assignee is kept while current, else null
       res = await call('PATCH', `/api/tasks/${task.id}`, t.owner, {
@@ -771,13 +776,13 @@ describe.skipIf(!adminUrl)(
             { id: fo.B!.id, title: 'B' },
             { id: fo.C!.id, title: 'C' },
           ],
-          assignee: { id: formerId, name: 'view-former', former: true },
+          assignee: { id: formerId, name: 'view-former', avatarUrl: null, former: true },
           version: 1,
         });
         expect(get('t2')).toMatchObject({
           status: 'in_progress',
           homePath: [{ id: fo.A!.id, title: 'A' }],
-          assignee: { id: t.editorId, name: 'view-editor', former: false },
+          assignee: { id: t.editorId, name: 'view-editor', avatarUrl: null, former: false },
         });
         expect(get('t1')).toMatchObject({ home: 'inbox', folderId: null, homePath: [] });
         expect(get('t6')).toMatchObject({

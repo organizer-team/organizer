@@ -1,8 +1,10 @@
 import {
   AlreadyMemberResponse,
+  BlockingSpace,
   ConflictResponse,
   InviteEmailMismatchResponse,
   ParentTrashedResponse,
+  SoleOwnerResponse,
 } from '@organizer/shared';
 import { z } from 'zod';
 
@@ -100,6 +102,21 @@ function alreadyMember(detail: unknown): ApiError {
   return new ApiError(409, body.error, { spaceId: body.spaceId, spaceName: body.spaceName });
 }
 
+/** sole_owner (delete_account): the DETAIL is the JSON array of the blocking spaces `[{ id, name }]`. */
+function soleOwner(detail: unknown): ApiError | null {
+  let parsed: unknown;
+  try {
+    parsed = typeof detail === 'string' ? JSON.parse(detail) : undefined;
+  } catch {
+    parsed = undefined;
+  }
+  const d = z.array(BlockingSpace).min(1).safeParse(parsed);
+  // a DETAIL that does not parse is a server fault (500 internal), never a 409 without spaces
+  if (!d.success) return null;
+  const body = SoleOwnerResponse.parse({ error: 'sole_owner', spaces: d.data });
+  return new ApiError(409, body.error, { spaces: body.spaces });
+}
+
 /**
  * Maps a PostgreSQL error to an `ApiError` by its SQLSTATE and constraint name (set by the
  * schema's RAISE ... CONSTRAINT), never by message text. Returns null for anything else
@@ -119,6 +136,9 @@ export function mapDbError(err: unknown): ApiError | null {
       // the invite routes (inspect_invite, accept_invite): 403 with their own codes (i.12)
       if (constraint === 'email_not_verified') return new ApiError(403, 'email_not_verified');
       if (constraint === 'invite_email_mismatch') return inviteEmailMismatch(detail);
+      // t8_owner (a space created while its creator's account is deleted) and delete_account (no
+      // current user, also a second concurrent deletion): the account is gone (ADR-025)
+      if (constraint === 'account_deleted') return new ApiError(403, 'account_deleted');
       return forbidden();
     case '23514':
       if (constraint === 'last_owner') return new ApiError(422, 'last_owner');
@@ -145,6 +165,8 @@ export function mapDbError(err: unknown): ApiError | null {
     case '55000':
       if (constraint === 'archived') return archived();
       if (constraint === 'not_in_trash') return notInTrash();
+      // delete_account: still the only owner of a live shared space (ADR-025)
+      if (constraint === 'sole_owner') return soleOwner(detail);
       // revoke_invite: the invite was used, or is already revoked
       if (constraint === 'invite_used' || constraint === 'invite_revoked')
         return new ApiError(409, constraint);

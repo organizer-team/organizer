@@ -63,7 +63,16 @@ owner's direct SELECT, INSERT, UPDATE or DELETE on `space_invites` refused) and 
 security definer `search_candidates` (ADR-026: grants, owner, pinned `search_path`, both passes,
 visibility, boost, keyset, input checks, and no candidates for a non-member, a removed member, a member
 of a trashed space, a session without `app.user_id`, crafted patterns, cursors and boost spaces, or
-`search_path` tricks).
+`search_path` tricks), and account deletion (ADR-025: `delete_account`, `sole_owner`, the anonymised
+tombstone, accepted invites without their email (pending ones untouched), `t8_owner` refusing a deleted
+creator, the avatar URL check, `deleted_accounts`, `account_deleted`, the users trigger `t0_deleted`, the personal-space
+guard with `app.account_deletion`, `shown_name` and the own-row updates of `display_name` and
+`settings`).
+
+`tests.sql` deletes accounts with `test.delete_account(user)` (as `organizer_app` with that
+`app.user_id`, like the API). The two-connection checks (a sign-in racing a deletion; `accept_invite`
+against `delete_space_forever` and `delete_account`; a space insert and a second `delete_account`
+racing a deletion) are in the api test `apps/api/src/users.db.test.ts`.
 
 `tests.sql` seeds memberships with `test.add_member` and reads invites with `test.invite_id` and
 `test.invite_count` (security definer, as the superuser), since `organizer_app` cannot insert members or

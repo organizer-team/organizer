@@ -9,15 +9,19 @@ export interface CurrentUser {
 }
 
 /**
- * The token is valid but the caller may not use the API (e.g. no email claim).
- * The auth hook answers 403 `{"error":"forbidden"}` and logs `reason` at warn.
+ * The token is valid but the caller may not use the API. The auth hook answers 403 with
+ * `{"error": code}` (`missing_email`: no email claim; `account_deleted`: the sub of a deleted
+ * account; otherwise `forbidden`) and logs `reason` at warn.
  */
 export class UserForbiddenError extends Error {
   readonly reason: string;
-  constructor(reason: string) {
+  /** The `error` code of the 403 body. */
+  readonly code: 'forbidden' | 'missing_email' | 'account_deleted';
+  constructor(reason: string, code: UserForbiddenError['code'] = 'forbidden') {
     super(`user forbidden: ${reason}`);
     this.name = 'UserForbiddenError';
     this.reason = reason;
+    this.code = code;
   }
 }
 
@@ -94,7 +98,7 @@ const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
         } catch (err) {
           if (!(err instanceof UserForbiddenError)) throw err; // 500
           request.log.warn({ reason: err.reason }, 'signed-in user forbidden');
-          return reply.code(403).send({ error: 'forbidden' });
+          return reply.code(403).send({ error: err.code });
         }
       }
     }

@@ -358,6 +358,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
         spaceId: space,
         spaceName: 'Shared',
         inviterName: 'inv-owner',
+        inviterAvatarUrl: null,
         role: 'editor',
         expiresAt: body.expiresAt,
       },

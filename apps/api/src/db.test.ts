@@ -65,7 +65,7 @@ describe.skipIf(!adminUrl)('generated types against the schema (RLS as organizer
       await sql`set local role organizer_auth`.execute(trx);
       return trx
         .insertInto('users')
-        .values({ keycloak_sub: 'sub-1', email: 'Ann@Example.com', display_name: 'Ann' })
+        .values({ keycloak_sub: 'sub-1', email: 'Ann@Example.com', idp_name: 'Ann' })
         .returning(['id', 'email', 'settings', 'created_at'])
         .executeTakeFirstOrThrow();
     });

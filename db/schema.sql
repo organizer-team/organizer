@@ -40,19 +40,45 @@ end $$;
 -- ---------------------------------------------------------------- users
 
 -- Identity comes from Keycloak (realm "myapps"); the app stores no passwords.
--- email and display_name are refreshed from the token claims. email is owned by Keycloak and is not
--- unique here (two Keycloak accounts may share one); the identity key is keycloak_sub.
+-- email, email_verified and idp_name are refreshed from the token claims at sign-in; display_name is
+-- the name set in Organizer (PATCH /api/me, para-model i.8); the shown name is shown_name =
+-- coalesce(display_name, idp_name), 'Deleted user' for a tombstone. email is owned by Keycloak and is
+-- not unique here (two Keycloak accounts may share one); the identity key is keycloak_sub.
+-- Account deletion (delete_account, ADR-025) keeps the row as an anonymised tombstone forever
+-- (deleted_at set; no sub, email, names, avatar or settings) so every created_by, updated_by,
+-- assignee_id and revision author stays valid. There is no hard delete of a user.
 create table users (
   id           uuid primary key default gen_random_uuid(),
-  keycloak_sub text not null unique,       -- the token's `sub` claim
-  email        citext not null,
+  keycloak_sub text unique,                -- the token's `sub` claim; null only for a tombstone
+  email        citext,                     -- null only for a tombstone
   email_verified boolean not null default false,  -- the token's email_verified claim; missing = false
-  display_name text not null check (char_length(display_name) between 1 and 80),
-  avatar_url   text,
-  settings     jsonb not null default '{}',
-  created_at   timestamptz not null default now()
+  idp_name     text check (char_length(idp_name) between 1 and 80),  -- the token's name
+  display_name text check (display_name = btrim(display_name)
+                           and char_length(display_name) between 1 and 100),  -- set in Organizer
+  shown_name   text not null generated always as (coalesce(display_name, idp_name, 'Deleted user')) stored,
+  -- the token's picture: printable ASCII only (locale-independent, the same rule as @organizer/auth)
+  avatar_url   text check (char_length(avatar_url) <= 2048 and avatar_url ~ '^https://[!-~]+$'),
+  settings     jsonb not null default '{}' check (jsonb_typeof(settings) = 'object'),
+  created_at   timestamptz not null default now(),
+  deleted_at   timestamptz,                -- set by delete_account: the row is a tombstone
+  constraint users_live_identity check (deleted_at is not null
+                                         or (keycloak_sub is not null and email is not null and idp_name is not null)),
+  constraint users_tombstone_anonymous check (deleted_at is null
+                                               or (keycloak_sub is null and email is null and idp_name is null
+                                                   and display_name is null and avatar_url is null
+                                                   and settings = '{}'::jsonb and not email_verified))
 );
 create index users_email_idx on users (email);  -- looking users up by email; not unique
+
+-- The subs of deleted accounts (ADR-025, para-model i.8): sub and date only (no email or name; only the
+-- date, so a row cannot be matched to users.deleted_at). Kept forever: Keycloak never reuses a sub, so
+-- a still-valid token of a deleted account stays refused and no user is ever created again for it.
+-- RLS on, no policies, no grants: written only by delete_account, read only through account_deleted
+-- (organizer_auth) and the trigger t0_deleted on users (all security definer).
+create table deleted_accounts (
+  keycloak_sub text primary key,
+  deleted_on   date not null default current_date
+);
 
 -- ---------------------------------------------------------------- current-user helpers
 
@@ -289,7 +315,8 @@ create index space_former_members_user_idx on space_former_members (user_id);
 create table space_invites (
   id          uuid primary key default gen_random_uuid(),
   space_id    uuid not null references spaces (id) on delete cascade,
-  email       citext not null,              -- only this (verified) email can accept
+  email       citext,                       -- only this (verified) email can accept; null only when
+                                            -- the accepting account was deleted (delete_account)
   role        space_role not null check (role <> 'owner'),
   token_hash  bytea not null unique check (octet_length(token_hash) = 32),  -- sha256 of the token, computed by the API
   expires_at  timestamptz not null,
@@ -299,8 +326,12 @@ create table space_invites (
   created_by  uuid references users (id) on delete set null,
   created_at  timestamptz not null default now(),
   -- used and revoked exclude each other (revoke_invite refuses a used invite, accept a revoked one)
-  constraint space_invites_used_or_revoked check (accepted_at is null or revoked_at is null)
+  constraint space_invites_used_or_revoked check (accepted_at is null or revoked_at is null),
+  -- the email is cleared only on an accepted invite (its acceptor deleted the account, 2026-12-17)
+  constraint space_invites_email_present check (email is not null or accepted_at is not null)
 );
+-- delete_account finds the invites a user accepted
+create index space_invites_accepted_by_idx on space_invites (accepted_by) where accepted_by is not null;
 -- Invite status (para-model i.10), derived: revoked > used > expired > pending.
 create function invite_status(p_revoked_at timestamptz, p_accepted_at timestamptz, p_expires_at timestamptz)
 returns text language sql stable set search_path = pg_catalog, public, pg_temp as $$
@@ -735,8 +766,9 @@ $$;
 -- Keys counted as metadata: changing any of them creates a new version. deleted_by is excluded: it
 -- changes only together with deleted_at (trigger t2_trash), which is counted, so a delete or restore
 -- still creates its revision and changed_fields lists only deleted_at. created_by is excluded too: it is
--- immutable (guard_immutable) and only cleared by the FK action when the user is deleted, which must not
--- create a version. space_id is excluded: it is immutable (guard_immutable), and on spaces it is a
+-- immutable (guard_immutable); only the FK action (on delete set null, a superuser deleting a user row:
+-- the API never deletes users, account deletion keeps a tombstone) clears it, which must not create a
+-- version. space_id is excluded: it is immutable (guard_immutable), and on spaces it is a
 -- generated column that reads NULL in BEFORE triggers. home_changed_at is excluded: it follows home
 -- (trigger t2_home), which is counted. The derived instants of events (start_at, end_at,
 -- recurrence_end_at, computed by the API from the local fields) are excluded: they never make a
@@ -786,7 +818,7 @@ begin
       using errcode = '23514', constraint = 'cross_space';
   end if;
   new.created_at := old.created_at;
-  -- NULL passes: the FK action on delete set null (account deletion) must be able to clear it
+  -- NULL passes: the FK action on delete set null (a superuser deleting a user row) must be able to clear it
   new.created_by := case when new.created_by is null then null else old.created_by end;
   return new;
 end $$;
@@ -818,7 +850,7 @@ begin
   elsif tg_op = 'INSERT' or old.deleted_at is null then
     new.deleted_by := app_user_id();
   else
-    -- NULL passes so the FK action on delete set null (account deletion) can clear it
+    -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
     new.deleted_by := case when new.deleted_by is null then null else old.deleted_by end;
   end if;
   return new;
@@ -834,7 +866,7 @@ begin
   elsif tg_op = 'INSERT' or old.archived_at is null then
     new.archived_by := app_user_id();
   else
-    -- NULL passes so the FK action on delete set null (account deletion) can clear it
+    -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
     new.archived_by := case when new.archived_by is null then null else old.archived_by end;
   end if;
   return new;
@@ -871,8 +903,6 @@ $$;
 -- - home, folder_id, position and parent_id may change in the update that clears archived_at
 --   (unarchive to the Inbox, c.4) or clears deleted_at (restore { toInbox: true }, d.2), and while
 --   app.system_move is honoured (is_system_move: only the table owner, i.e. trash_remove_entry).
--- - a task's assignee_id set to NULL by the table owner: only the FK action on account deletion
---   (tasks.assignee_id references users on delete set null; leaving a space no longer clears it, D5).
 -- Not security definer on purpose: current_user is the real caller, so no client can forge the
 -- system move.
 create function archive_guard() returns trigger
@@ -896,11 +926,6 @@ begin
   if old.archived_at is not null and new.archived_at is not null
      and new.archived_at is distinct from old.archived_at then
     v_changed := array_append(v_changed, 'archived_at');
-  end if;
-  if 'assignee_id' = any (v_changed) and v_new ->> 'assignee_id' is null
-     and current_user = (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
-                          where oid = tg_relid) then
-    v_changed := array_remove(v_changed, 'assignee_id');
   end if;
   if (old.archived_at is not null and new.archived_at is null)
      or (old.deleted_at is not null and new.deleted_at is null)
@@ -977,7 +1002,7 @@ begin
     -- a content-only edit is tracked by content_updated_at (set by collab_store_document)
     new.version := old.version;
     new.updated_at := old.updated_at;
-    -- NULL passes so the FK action on delete set null (account deletion) can clear it
+    -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
     new.updated_by := case when new.updated_by is null then null else old.updated_by end;
   end if;
   return new;
@@ -1418,22 +1443,33 @@ begin
 end $$;
 create trigger t0_space before insert on spaces for each row execute function space_check_owner();
 
--- The creator of a space becomes its owner.
+-- The creator of a space becomes its owner. The creator's users row is re-read in a fresh statement
+-- with a lock (for key share): a delete_account of that user holds the row for update, so a space
+-- insert that races it waits and then sees the tombstone (42501 account_deleted, 403), or commits
+-- first and is then handled by the deletion (2026-12-17). At sign-up the row is the new one: live.
 create function space_add_owner() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare v_deleted_at timestamptz;
 begin
-  insert into space_members (space_id, user_id, role)
+  select u.deleted_at into v_deleted_at from public.users u where u.id = new.created_by for key share;
+  if v_deleted_at is not null then
+    raise exception 'account_deleted' using errcode = '42501', constraint = 'account_deleted';
+  end if;
+  insert into public.space_members (space_id, user_id, role)
   values (new.id, new.created_by, 'owner');
   return null;
 end $$;
 create trigger t8_owner after insert on spaces
   for each row execute function space_add_owner();
 
--- A personal space cannot be trashed or erased. Only the owner of the spaces table may delete it:
--- that is delete_user_spaces (security definer) on account deletion, so delete_user_spaces must be
--- owned by the owner of spaces (tests.sql checks it). Not security definer on purpose, so
--- current_user is the real caller and no setting can forge the permission. pg_temp comes last in
--- search_path and the catalog is qualified, so a temp table cannot shadow it.
+-- A personal space cannot be trashed or erased, with two exceptions, both for the owner of the spaces
+-- table only (the security definer functions below, owned by it): delete_account trashes the personal
+-- space (deleted_at, with the setting app.account_deletion = 'on', which it sets and clears itself),
+-- and purge_trash erases it 30 days later (DELETE). Any role can set app.account_deletion, but the
+-- setting counts only when current_user is that owner (the is_checkpoint pattern): organizer_app
+-- setting it has no effect, so a client cannot trash a personal space. Not security definer on
+-- purpose, so current_user is the real caller. pg_temp comes last in search_path and the catalog is
+-- qualified, so a temp table cannot shadow it.
 create function space_protect_personal() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 begin
@@ -1448,7 +1484,11 @@ begin
   if new.is_personal <> old.is_personal then
     raise exception 'is_personal is immutable' using errcode = '23514';
   end if;
-  if old.is_personal and new.deleted_at is not null then
+  if old.is_personal and new.deleted_at is distinct from old.deleted_at
+     and not (old.deleted_at is null
+              and coalesce(current_setting('app.account_deletion', true), '') = 'on'
+              and current_user = (select pg_catalog.pg_get_userbyid(relowner) from pg_catalog.pg_class
+                                   where oid = 'public.spaces'::regclass)) then
     raise exception 'personal space cannot be trashed or deleted' using errcode = '23514', constraint = 'personal_space';
   end if;
   return new;
@@ -1567,7 +1607,8 @@ create constraint trigger t_owner_left after delete or update on space_members
   deferrable initially deferred for each row execute function check_space_has_owner();
 
 -- A personal space has exactly one member: its creator, as owner (the row added by t8_owner).
--- That row cannot be changed, and is removed only with the space itself (cascade, e.g. on account deletion).
+-- That row cannot be changed, and is removed only with the space itself (cascade: purge_trash removes
+-- the personal space a deleted account left in the trash).
 create function member_protect_personal() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
@@ -1597,9 +1638,29 @@ end $$;
 create trigger t1_personal before insert or update or delete on space_members
   for each row execute function member_protect_personal();
 
+-- Lock order for a membership change (remove, leave, role change), the order of delete_account: the
+-- member's users row (for key share), then the space (for no key update), and only then the membership
+-- row. The API calls this in the same transaction before its UPDATE or DELETE of space_members (a row
+-- trigger cannot do it: the executor locks the membership row before BEFORE ROW triggers run). Without
+-- it a remove of B racing B's delete_account deadlocks (the remove holds the membership row and
+-- t9_former's foreign-key check waits on B's row; the deletion holds B's row and waits on the
+-- membership), and so does a role change (its deferred owner check waits on the space the deletion
+-- holds). Returns nothing and is a no-op unless the caller (app.user_id) is a member of p_space, so it
+-- tells a non-member nothing. EXECUTE: organizer_app only.
+create function lock_membership(p_space uuid, p_user uuid) returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if not exists (select 1 from public.space_members m
+                  where m.space_id = p_space and m.user_id = public.app_user_id()) then
+    return;
+  end if;
+  perform 1 from public.users u where u.id = p_user for key share;
+  perform 1 from public.spaces s where s.id = p_space for no key update;
+end $$;
+
 -- Former members (para-model i.9): leaving or being removed records (or refreshes) a row; joining again
--- drops it. A membership deleted together with its space or its user (cascade: delete_space_forever,
--- purge_trash, account deletion) records nothing: the parent row is already gone when this runs.
+-- drops it. A membership deleted together with its space (cascade: delete_space_forever, purge_trash,
+-- delete_account for a solely owned trashed space) records nothing: the parent row is already gone when this runs.
 create function member_track_former() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
@@ -1629,20 +1690,24 @@ end $$;
 create trigger t1_personal before insert or update of space_id on space_invites
   for each row execute function invite_protect_personal();
 
--- Account deletion: every space the user solely owns is deleted with all its content and revisions.
--- Spaces that have another owner stay; the membership is removed by the cascade.
-create function delete_user_spaces() returns trigger
+-- No user is ever created for the sub of a deleted account (ADR-025): after insert, a sub in
+-- deleted_accounts raises 42501 account_deleted (API 403). resolveUser asks account_deleted() first;
+-- this closes the race with a concurrent delete_account: the insert waits on the unique index while
+-- delete_account holds the old row with that sub, and delete_account nulls the sub in the same
+-- transaction that inserts the deleted_accounts row, so this statement (a fresh snapshot, after the
+-- wait) always sees it. Security definer (organizer_auth has no access to deleted_accounts); it reads
+-- only new.keycloak_sub.
+create function users_refuse_deleted() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  delete from spaces
-   where id in (select m.space_id from space_members m
-                 where m.user_id = old.id and m.role = 'owner'
-                   and not exists (select 1 from space_members o
-                                    where o.space_id = m.space_id and o.role = 'owner' and o.user_id <> old.id));
-  return old;
+  if new.keycloak_sub is not null
+     and exists (select 1 from public.deleted_accounts d where d.keycloak_sub = new.keycloak_sub) then
+    raise exception 'account_deleted' using errcode = '42501', constraint = 'account_deleted';
+  end if;
+  return null;
 end $$;
-create trigger t1_spaces before delete on users
-  for each row execute function delete_user_spaces();
+create trigger t0_deleted after insert on users
+  for each row execute function users_refuse_deleted();
 
 -- Personal space on sign-up.
 create function user_create_personal_space() returns trigger
@@ -1745,6 +1810,7 @@ $$;
 --   7 the user's email is not verified: 42501 email_not_verified
 --   8 already a member: 23505 already_member, DETAIL {"spaceId", "spaceName"} (only now: the invite is
 --     for this user's own email, so it is no membership oracle)
+-- 0 no live current user (a deleted account; accept locks the user row first): 42501 account_deleted
 -- p_lock: lock the invite row (for update; accept), so a concurrent accept re-reads it after the
 -- winner commits and fails with invite_used. Called only from the two security definer functions.
 create function invite_require_usable(p_token_hash bytea, p_lock boolean)
@@ -1754,14 +1820,35 @@ declare
   v_inv public.space_invites;
   v_me public.users;
   v_space public.spaces;
+  v_space_id uuid;
 begin
-  select * into v_me from public.users where id = public.app_user_id();
-  if v_me.id is null then
-    raise exception 'no current user' using errcode = '42501';
+  -- Lock order (accept and delete_account): the user row, then the space, then the invite.
+  -- delete_account holds the user row for update before its spaces and invites; accept takes it for
+  -- key share first, so an accept racing its own account deletion waits and then sees the tombstone
+  -- (no tombstone member, no email left on the invite). A fresh statement: it sees that commit.
+  if p_lock then
+    select * into v_me from public.users where id = public.app_user_id() for key share;
+  else
+    select * into v_me from public.users where id = public.app_user_id();
+  end if;
+  if v_me.id is null or v_me.deleted_at is not null then
+    raise exception 'account_deleted' using errcode = '42501', constraint = 'account_deleted';
   end if;
   if p_token_hash is not null and pg_catalog.octet_length(p_token_hash) = 32 then
     if p_lock then
+      -- Lock order (all writers): the space first, then its invites. delete_space_forever,
+      -- delete_account and purge_trash lock a space and then reach its invites (cascade), so accept
+      -- looks the invite's space up without a lock, locks that space (for share: a concurrent trash
+      -- or delete waits, or this one sees it), then the invite (for update), and rechecks that the
+      -- invite still belongs to that space (space_id cannot change: no client privilege).
+      select i.space_id into v_space_id from public.space_invites i where i.token_hash = p_token_hash;
+      if v_space_id is not null then
+        perform 1 from public.spaces where id = v_space_id for share;
+      end if;
       select * into v_inv from public.space_invites where token_hash = p_token_hash for update;
+      if v_inv.id is not null and v_inv.space_id is distinct from v_space_id then
+        raise exception 'invite moved to another space' using errcode = '40001';
+      end if;
     else
       select * into v_inv from public.space_invites where token_hash = p_token_hash;
     end if;
@@ -1779,8 +1866,8 @@ begin
     raise exception 'invite_expired' using errcode = '22023', constraint = 'invite_expired';
   end if;
   if p_lock then
-    -- accept: hold the space (for share) so a concurrent trash waits for this transaction, or this
-    -- one sees it trashed (locked after the invite row; nothing locks them the other way round)
+    -- accept: the space is already held (for share, before the invite row), so a concurrent trash
+    -- waits for this transaction, or this one sees it trashed
     select * into v_space from public.spaces where id = v_inv.space_id for share;
   else
     select * into v_space from public.spaces where id = v_inv.space_id;
@@ -1806,13 +1893,15 @@ end $$;
 -- GET /api/invites/:token (SP-11 c2): the invite screen. Every check of invite_require_usable passes
 -- first; only then the space name, the inviter's name (null if that account is gone), role and expiry.
 create function inspect_invite(p_token_hash bytea)
-returns table (space_id uuid, space_name text, inviter_name text, role space_role, expires_at timestamptz)
+returns table (space_id uuid, space_name text, inviter_name text, inviter_avatar_url text, role space_role,
+               expires_at timestamptz)
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare v_inv public.space_invites;
 begin
   v_inv := public.invite_require_usable(p_token_hash, false);
   return query
-    select s.id, s.title, u.display_name, v_inv.role, v_inv.expires_at
+    select s.id, s.title, case when u.deleted_at is null then u.shown_name end,
+           case when u.deleted_at is null then u.avatar_url end, v_inv.role, v_inv.expires_at
       from public.spaces s left join public.users u on u.id = v_inv.created_by
      where s.id = v_inv.space_id;
 end $$;
@@ -2852,8 +2941,8 @@ end $$;
 -- first (their content goes with them), then projects, areas, folders and items, each locked FOR
 -- UPDATE and re-read (restored meanwhile: kept). In a purged folder, items and subfolders trashed
 -- separately are moved out and stay in the trash with their own timer. Archived rows that are not
--- effectively trashed are never deleted (no expiry, c.1). Personal spaces are never deleted here (they
--- cannot be trashed anyway).
+-- effectively trashed are never deleted (no expiry, c.1). A personal space is in the trash only after
+-- its user's account deletion (delete_account) and is removed here like any other space.
 create function purge_trash(p_older_than interval default interval '30 days') returns void
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
@@ -2866,8 +2955,7 @@ begin
   perform set_config('app.system_move', '', true);
   perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   foreach v_table in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
-    for v_r in execute format('select id from %I where deleted_at < $1 %s order by id', v_table,
-                              case when v_table = 'spaces' then 'and not is_personal' else '' end)
+    for v_r in execute format('select id from %I where deleted_at < $1 order by id', v_table)
                  using v_cutoff loop
       execute format('select deleted_at from %I where id = $1 for update', v_table) into v_deleted using v_r.id;
       get diagnostics n = row_count;
@@ -2877,6 +2965,134 @@ begin
       perform trash_remove_entry(rtrim(v_table, 's')::entity_type, v_r.id);
     end loop;
   end loop;
+end $$;
+
+-- ================================================================ account deletion (ADR-025, para-model i.8)
+
+-- True if p_sub belongs to a deleted account (a deleted_accounts row). resolveUser (organizer_auth)
+-- calls it only when no user has that sub, and then answers 403 account_deleted and creates nothing.
+-- EXECUTE: organizer_auth only.
+create function account_deleted(p_sub text) returns boolean
+language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+  select exists (select 1 from public.deleted_accounts d where d.keycloak_sub = p_sub)
+$$;
+
+-- Spaces that block account deletion (ST-06 c2): live shared (not personal) spaces where the caller
+-- is the only owner, by name, id. Invoker's rights: RLS shows only the caller's spaces.
+create function account_deletion_blockers()
+returns table (id uuid, name text)
+language sql stable set search_path = pg_catalog, public, pg_temp as $$
+  select s.id, s.title
+    from public.spaces s
+    join public.space_members m on m.space_id = s.id and m.user_id = public.app_user_id() and m.role = 'owner'
+   where not s.is_personal and s.deleted_at is null
+     and not exists (select 1 from public.space_members o
+                      where o.space_id = s.id and o.role = 'owner' and o.user_id <> m.user_id)
+   order by s.title, s.id
+$$;
+
+-- Delete the caller's account (DELETE /api/me; para-model i.8, ADR-025). Called as organizer_app with
+-- app.user_id: it always deletes app.user_id, never another user. One transaction (the caller's):
+-- 0. lock order: the user row, then the user's spaces before any invite (the cascade of a deleted
+--    space), like delete_space_forever and accept_invite (space, then invite), so no deadlock with
+--    them: in id order, the trashed shared spaces it alone owns and deletes for update, the others
+--    (left, or the personal space trashed) for no key update, the spaces of invites it accepted and
+--    no longer belongs to for key share; no current user (also a second, concurrent deletion that
+--    waited on the row): 42501 account_deleted (API 403);
+-- 1. 55000 sole_owner, DETAIL [{"id","name"}], while the only owner of a live shared space (API 409);
+-- 2. shared spaces in the trash it solely owns are deleted for good (trash_remove_entry);
+-- 3. every other shared membership is removed (t9_former records a former member row: content stays,
+--    shown as "Deleted user"); invites (also those the user accepted) stay as history;
+-- 4. the personal space is trashed (app.account_deletion, space_protect_personal); purge_trash
+--    removes it after 30 days;
+-- 5. the user's id is removed from documents.unversioned_contributor_ids (no version, no revision);
+-- 6. every invite it accepted loses its email (space_invites_email_present: accepted ones only;
+--    pending invites others sent to that email stay), the sub goes to deleted_accounts and the row becomes an anonymised tombstone (no sub, email,
+--    names, avatar, settings; deleted_at set), kept forever.
+-- Notifications: member.deleted per left space, space.deleted for the trashed personal space and the
+-- deleted spaces (the stream sends access_revoked; collab closes the connections).
+create function delete_account() returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_me public.users;
+  v_blocked jsonb;
+  v_r record;
+begin
+  perform pg_catalog.set_config('app.system_move', '', true);
+  perform pg_catalog.set_config('app.completing', '', true);
+  perform pg_catalog.set_config('app.account_deletion', '', true);
+  select * into v_me from public.users where id = public.app_user_id() for update;
+  if v_me.id is null or v_me.deleted_at is not null then
+    -- also a second, concurrent deletion of the same account (it waited on the row lock): 403
+    raise exception 'account_deleted' using errcode = '42501', constraint = 'account_deleted';
+  end if;
+  -- one pass in id order: the trashed shared spaces it alone owns (deleted below) for update, every
+  -- other space of the user (left, or the personal one trashed) for no key update, and the spaces of
+  -- invites it accepted but is no longer a member of (their email is cleared in 6; lock order: a
+  -- space before its invites) for key share
+  for v_r in
+    select s.id, m.user_id is not null as member,
+           (m.role = 'owner' and not s.is_personal and s.deleted_at is not null
+            and not exists (select 1 from public.space_members o
+                             where o.space_id = s.id and o.role = 'owner' and o.user_id <> v_me.id)) as gone
+      from (select x.space_id from public.space_members x where x.user_id = v_me.id
+            union
+            select i.space_id from public.space_invites i where i.accepted_by = v_me.id) mine
+      join public.spaces s on s.id = mine.space_id
+      left join public.space_members m on m.space_id = s.id and m.user_id = v_me.id
+     order by s.id
+  loop
+    if v_r.gone then
+      perform 1 from public.spaces where id = v_r.id for update;
+    elsif v_r.member then
+      perform 1 from public.spaces where id = v_r.id for no key update;
+    else
+      perform 1 from public.spaces where id = v_r.id for key share;
+    end if;
+  end loop;
+  -- 1
+  select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id', s.id, 'name', s.title) order by s.title, s.id)
+    into v_blocked
+    from public.spaces s join public.space_members m on m.space_id = s.id
+   where m.user_id = v_me.id and m.role = 'owner' and not s.is_personal and s.deleted_at is null
+     and not exists (select 1 from public.space_members o
+                      where o.space_id = s.id and o.role = 'owner' and o.user_id <> v_me.id);
+  if v_blocked is not null then
+    raise exception 'sole_owner' using errcode = '55000', constraint = 'sole_owner', detail = v_blocked::text;
+  end if;
+  -- 2
+  for v_r in
+    select s.id from public.spaces s join public.space_members m on m.space_id = s.id
+     where m.user_id = v_me.id and m.role = 'owner' and not s.is_personal and s.deleted_at is not null
+       and not exists (select 1 from public.space_members o
+                        where o.space_id = s.id and o.role = 'owner' and o.user_id <> v_me.id)
+     order by s.id
+  loop
+    perform public.trash_remove_entry('space', v_r.id);
+  end loop;
+  -- 3
+  delete from public.space_members m
+   using public.spaces s
+   where s.id = m.space_id and m.user_id = v_me.id and not s.is_personal;
+  -- 4
+  perform pg_catalog.set_config('app.account_deletion', 'on', true);
+  update public.spaces set deleted_at = pg_catalog.now()
+   where created_by = v_me.id and is_personal and deleted_at is null;
+  perform pg_catalog.set_config('app.account_deletion', '', true);
+  -- 5
+  update public.documents
+     set unversioned_contributor_ids = pg_catalog.array_remove(unversioned_contributor_ids, v_me.id)
+   where v_me.id = any (unversioned_contributor_ids);
+  -- 6
+  -- the invites it accepted keep no address of it (history: "used", acceptor "Deleted user"); pending
+  -- invites others sent to that email are not touched (a later sign-up with it may accept them)
+  update public.space_invites set email = null where accepted_by = v_me.id;
+  insert into public.deleted_accounts (keycloak_sub) values (v_me.keycloak_sub)
+    on conflict (keycloak_sub) do nothing;
+  update public.users
+     set keycloak_sub = null, email = null, email_verified = false, idp_name = null,
+         display_name = null, avatar_url = null, settings = '{}', deleted_at = pg_catalog.now()
+   where id = v_me.id;
 end $$;
 
 -- ================================================================ links (ADR-020, para-model b.4, g, h)
@@ -3223,13 +3439,20 @@ alter table revisions     enable row level security;
 alter table link_log      enable row level security;
 alter table space_former_members enable row level security;
 alter table task_completions enable row level security;
+-- deleted_accounts: RLS on, no policies, no grants (only the security definer functions reach it)
+alter table deleted_accounts enable row level security;
 
 -- users: yourself and people you share a space with. The sub lookup and the first-sign-in insert run as organizer_auth.
 create policy users_select on users for select to organizer_app
   using (id = app_user_id() or shares_space_with(id));
+-- own live row only: a tombstone (deleted_at set) cannot be changed, also by a request that raced
+-- the deletion
 create policy users_update on users for update to organizer_app
-  using (id = app_user_id()) with check (id = app_user_id());
-create policy users_auth on users for all to organizer_auth using (true) with check (true);
+  using (id = app_user_id() and deleted_at is null) with check (id = app_user_id() and deleted_at is null);
+-- organizer_auth (resolveUser) never reaches a tombstone (deleted_at set): it cannot read, revive or
+-- reassign one.
+create policy users_auth on users for all to organizer_auth
+  using (deleted_at is null) with check (deleted_at is null);
 
 -- spaces
 -- The second branch lets INSERT ... RETURNING see a space created in the current transaction:
@@ -3240,7 +3463,9 @@ create policy spaces_select on spaces for select to organizer_app
   using (has_role(id, 'viewer') or (created_by = app_user_id() and created_at = now()));
 create policy spaces_insert on spaces for insert to organizer_app
   with check (not is_personal  -- personal spaces are created only by the sign-up trigger
-              and created_by = app_user_id());
+              and created_by = app_user_id()
+              -- not by a request that raced its own account deletion (a tombstone owns nothing new)
+              and exists (select 1 from public.users u where u.id = app_user_id() and u.deleted_at is null));
 -- Renaming or trashing a space needs owner.
 create policy spaces_update on spaces for update to organizer_app
   using (has_role(id, 'owner')) with check (has_role(id, 'owner'));
@@ -3378,11 +3603,18 @@ grant select on task_completions to organizer_app;
 grant select on space_former_members to organizer_app;
 
 -- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
-grant select (id, email, email_verified, display_name, avatar_url, settings, created_at)
+-- UPDATE: only the name set in Organizer and the preferences, and only the own row (users_update);
+-- email, email_verified, idp_name and avatar_url come from the token (resolveUser).
+grant select (id, email, email_verified, idp_name, display_name, shown_name, avatar_url, settings,
+              created_at, deleted_at)
   on users to organizer_app;
-grant update (display_name, avatar_url, settings) on users to organizer_app;
+grant update (display_name, settings) on users to organizer_app;
 
-grant select, insert, update, delete on users to organizer_auth;
+-- organizer_auth (resolveUser): look up by sub, create on first sign-in, refresh the token fields.
+-- No DELETE (no hard user delete: delete_account leaves a tombstone), never keycloak_sub after insert.
+grant select on users to organizer_auth;
+grant insert (keycloak_sub, email, email_verified, idp_name, avatar_url) on users to organizer_auth;
+grant update (email, email_verified, idp_name, avatar_url) on users to organizer_auth;
 grant select on spaces, space_members to organizer_auth;
 -- No function is executable by PUBLIC (also those created later in this schema): organizer_collab must
 -- not reach the security definer functions that trust app.user_id (create_invite, accept_invite, ...),
@@ -3397,6 +3629,7 @@ grant execute on all functions in schema public to organizer_app, organizer_auth
 revoke execute on function delete_forever(entity_type, uuid), empty_trash(uuid),
   delete_space_forever(uuid, text), trash_require_owner(uuid) from organizer_auth;
 revoke execute on function member_key_share(uuid, uuid) from organizer_auth;
+revoke execute on function lock_membership(uuid, uuid) from organizer_auth;
 -- Invites: inspect_invite and accept_invite (security definer, trust app.user_id) for organizer_app
 -- only; the shared checks and the mask only inside them.
 revoke execute on function inspect_invite(bytea), accept_invite(bytea), create_invite(uuid, space_role, citext, bytea),
@@ -3404,6 +3637,11 @@ revoke execute on function inspect_invite(bytea), accept_invite(bytea), create_i
 revoke execute on function invite_require_usable(bytea, boolean), mask_email(text)
   from organizer_app, organizer_auth;
 revoke execute on function resolve_items(uuid[]) from organizer_auth;
+-- Account deletion (ADR-025): delete_account and its blocker list for organizer_app only;
+-- account_deleted for organizer_auth only (never organizer_app); the users trigger for nobody.
+revoke execute on function delete_account(), account_deletion_blockers() from organizer_auth;
+revoke execute on function account_deleted(text) from organizer_app;
+revoke execute on function users_refuse_deleted() from organizer_app, organizer_auth;
 revoke execute on function search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)
   from organizer_auth;
 revoke execute on function complete_task(uuid, int, date, boolean),

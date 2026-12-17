@@ -38,8 +38,8 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `spaces`, `space_members`, `space_former_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `task_completions`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
-| [`tests.sql`](../../db/tests.sql) | Behavioural checks (744 `ok:` lines), run as ordinary users and the superuser (see below). |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `deleted_accounts`, `spaces`, `space_members`, `space_former_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `task_completions`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
+| [`tests.sql`](../../db/tests.sql) | Behavioural checks (1107 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
 | `decisions.md` | Decision log (ADR) for the main design choices. |
@@ -65,21 +65,56 @@ Main functions in `schema.sql`:
 - Trigger functions: `guard_immutable`, `document_content_guard`, `bump_version`, `write_revision`,
   `trash_set_deleted_by`, `archive_set_archived_by`, `archive_guard`, `item_set_home_changed_at`, `notify_change`, `notify_member_change`, `folder_lock_tree`, `forbid_cycles`, `folder_check_depth`,
   `space_check_owner`, `space_add_owner`, `space_protect_personal`,
-  `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `delete_user_spaces`, `user_create_personal_space`.
+  `member_protect_personal`, `invite_protect_personal`, `check_space_has_owner`, `users_refuse_deleted`, `user_create_personal_space`.
 
 ## Identity: Keycloak
 
 Sign-in is Keycloak only (realm `myapps`; clients use PKCE; the API verifies the JWT). The app stores no
 passwords and has no guest mode.
 
-- `users.keycloak_sub` (`text not null unique`) holds the token's `sub` claim and identifies the user.
-- `users.email` (`citext not null`) is not unique: it is owned by Keycloak, refreshed from the token claims
-  together with `users.display_name`, and two accounts may share it. A plain index `users_email_idx` is for
+- `users.keycloak_sub` (`text unique`, null only for a tombstone) holds the token's `sub` claim and
+  identifies the user.
+- Names (para-model i.8, ADR-025): `users.idp_name` (1–80) is the token's name, refreshed on every
+  sign-in; `users.display_name` (nullable, trimmed, 1–100 code points) is the name set in Organizer
+  (`PATCH /api/me`); the generated column `users.shown_name` = `coalesce(display_name, idp_name,
+  'Deleted user')` is the name shown everywhere (members, former members, assignees, the inviter).
+  Preferences live in `users.settings` (a JSON object; `theme`, `weekStart`, validated by the API).
+- Account deletion (`delete_account()`, security definer, `organizer_app` only, always `app.user_id`):
+  locks the user row, then every space the user is a member of in id order (the trashed shared spaces
+  it alone owns and deletes `for update`, the others `for no key update`; space before invite, the lock
+  order of `accept_invite` and `delete_space_forever`; also, `for key share`, the spaces of invites the
+  user accepted and no longer belongs to; no live current user, also a second concurrent deletion:
+  42501 `account_deleted`); refuses with 55000 `sole_owner` (DETAIL the spaces `[{ id,
+  name }]`, `account_deletion_blockers()` lists them) while the only owner of a live shared space;
+  deletes the trashed shared spaces it alone owns (`trash_remove_entry`); leaves every shared space
+  (`t9_former` records former member rows; content, authorship, assignees and completions keep the
+  user's id); keeps every invite, but clears `email` on those the user accepted (2026-12-17; CHECK
+  `space_invites_email_present`: only an accepted invite may have no email); trashes the personal space
+  (the guard `space_protect_personal` allows it only for the table owner with `app.account_deletion`,
+  which the function sets and clears; a client setting it has no effect); removes the id from
+  `documents.unversioned_contributor_ids`; inserts the sub into `deleted_accounts`; and turns the row
+  into an anonymised tombstone (`deleted_at` set; no sub, email, names, avatar or settings; CHECK
+  `users_tombstone_anonymous`), kept forever. `purge_trash` removes the trashed personal space after 30
+  days. There is no hard user delete (`delete_user_spaces` is gone; `organizer_auth` has no DELETE).
+- `deleted_accounts (keycloak_sub primary key, deleted_on date)`: RLS on, no policies, no grants;
+  read only through `account_deleted(sub)` (security definer, EXECUTE `organizer_auth` only) and the
+  after-insert trigger `t0_deleted` on `users` (`users_refuse_deleted`, security definer), which raises
+  42501 `account_deleted` for a deleted sub, also for a sign-in that raced the deletion (the insert waits
+  on the unique index while the deletion holds the old row, then sees the tombstone).
+- What stays after a deletion: the tombstone's id in `created_by`, `updated_by`, `deleted_by`,
+  `archived_by`, `assignee_id`, `completed_by`, revision `author_ids` and snapshots, `link_log` and
+  `space_former_members` (ids only, shown as "Deleted user"); invites the user created (other people's
+  emails); invites the user accepted (`email` null, `accepted_by` the tombstone, listed as used);
+  pending invites other users sent to the user's email; the user's own text inside shared
+  content; the trashed personal space until the purge; the sub and date in `deleted_accounts` (forever).
+- `users.email` (`citext`, null only for a tombstone) is not unique: it is owned by Keycloak, refreshed
+  from the token claims, and two accounts may share it. A plain index `users_email_idx` is for
   looking users up by email (for example an admin or invite-by-email search). The identity key is
   `keycloak_sub`.
 - `users.email_verified` (`boolean not null default false`) is stored from the token's `email_verified`
   claim on every sign-in (missing = false). Every invite is bound to an email (`space_invites.email` is
-  `not null`; there are no anonymous link invites), so `inspect_invite` and `accept_invite` refuse an
+  null only on an accepted invite whose acceptor deleted the account, CHECK `space_invites_email_present`;
+  there are no anonymous link invites; a used invite fails with `invite_used` before any email check), so `inspect_invite` and `accept_invite` refuse an
   unverified user (`email_not_verified`, SQLSTATE 42501), after the invite and email checks.
 - Invites: the API generates the token (32 random bytes, base64url) and passes only its sha256
   (`token_hash`, 32 bytes) to `create_invite(space, role, email, token_hash)`; the token never reaches the
@@ -96,8 +131,9 @@ passwords and has no guest mode.
   42501 `invite_email_mismatch`, DETAIL the masked email from `mask_email`: first character, `***`,
   `@domain`), unverified (42501 `email_not_verified`), already a member (23505 `already_member`, DETAIL
   `{"spaceId", "spaceName"}`). Nothing about the space is returned or raised before every check passed.
-  `accept_invite` locks the invite row (`for update`) and the space (`for share`, so a concurrent trash
-  waits or is seen as `space_deleted`), re-checks, inserts the member (t9_former drops a
+  `accept_invite` looks up the invite's space without a lock, locks the space (`for share`, so a
+  concurrent trash waits or is seen as `space_deleted`), then the invite row (`for update`; the lock order
+  of every writer is space, then invite), re-checks, inserts the member (t9_former drops a
   former member row) and sets `accepted_at`, `accepted_by`; a concurrent second accept waits on the lock
   and fails with `invite_used`.
 - `space_invites` has no policy and no privilege for `organizer_app` (RLS stays enabled): it is read and
@@ -107,10 +143,20 @@ passwords and has no guest mode.
   INSERT, UPDATE or DELETE is 42501, for owners too.
 - Members are added only through invites (2026-12-15): `organizer_app` has no INSERT on `space_members`
   (no grant, no policy) and may UPDATE only `role`; members come from `accept_invite` and `t8_owner` (the
-  creator of a space, also the personal space at sign-up), both security definer.
+  creator of a space, also the personal space at sign-up), both security definer. `t8_owner`
+  (`space_add_owner`) re-reads the creator's `users` row `for key share` and raises 42501
+  `account_deleted` if it is a tombstone (2026-12-17): a space insert racing its creator's
+  `delete_account` waits on the row lock and is refused, or commits first and is handled by it.
+  Before a remove, leave or role change the API calls `lock_membership(space, user)` (security
+  definer, EXECUTE `organizer_app` only, a no-op unless the caller is a member of the space): it takes
+  the member's users row (`for key share`) and the space (`for no key update`) before the membership
+  row, the order of `delete_account` (user, space, membership), so such a change racing the member's
+  deletion waits instead of deadlocking. A row trigger cannot do this (the executor locks the
+  membership row first); a direct `space_members` write that skips the call keeps the old order. `delete_account` finds accepted invites through
+  `space_invites_accepted_by_idx`.
 - Errors raised by our functions and triggers that the API maps carry a constraint name (`last_owner`,
   `personal_space`, `email_not_verified`, `invite_not_found`, `invite_revoked`, `invite_used`,
-  `invite_expired`, `space_deleted`, `invite_email_mismatch`, `already_member`), so the API never parses
+  `invite_expired`, `space_deleted`, `invite_email_mismatch`, `already_member`, `account_deleted`), so the API never parses
   message text.
 - Only an owner may update a space row (rename, trash; `spaces_update`). The app role cannot hard-delete
   any space or content row (no DELETE grant, no delete policy): rows are removed only by security definer
@@ -118,12 +164,13 @@ passwords and has no guest mode.
 - A personal space is single-user: it is created only by the sign-up trigger (`spaces_insert` rejects a
   client insert with `is_personal`), its only member is its creator as owner (`member_protect_personal`
   rejects other members and changes to that row; the creator's row is removed only with the space), it has no invites
-  (`invite_protect_personal`), and it cannot be trashed or deleted by the app role.
+  (`invite_protect_personal`), and it cannot be trashed or deleted by the app role (only
+  `delete_account` trashes it and `purge_trash` removes it after that).
 - Former members (D5, para-model i.9): `space_former_members (space_id, user_id, left_at)` gets a row (or
   a new `left_at`) when a member leaves or is removed, and loses it when that user joins again (trigger
   `t9_former`, `member_track_former`, security definer, after insert or delete on `space_members`). A
-  membership removed together with its space or its user (`delete_space_forever`, `purge_trash`, account
-  deletion) records nothing. RLS: any member reads; `organizer_app` has SELECT only. `shares_space_with`
+  membership removed together with its space (`delete_space_forever`, `purge_trash`, the trashed spaces
+  `delete_account` removes) records nothing; account deletion leaves the other spaces and records rows. RLS: any member reads; `organizer_app` has SELECT only. `shares_space_with`
   is also true for a former member of a space I am a member of, so `users_select` keeps their name and
   email readable.
 - Tasks (para-model e.1, D4, D5, D20): `status` is `todo | in_progress | done` (no `cancelled`; `done`
@@ -135,12 +182,18 @@ passwords and has no guest mode.
   stays valid. Indexes for the Tasks view, partial on `deleted_at is null and archived_at is null`:
   `(space_id, due_date, id)`, `(space_id, created_at, id)`, `(space_id, title collate "C", id)`,
   `(space_id, assignee_id)`.
-- The API resolves `sub` to `users.id` and inserts the user on first sign-in as `organizer_auth`, which has
-  full access to `users` (ADR-009 in [`../architecture/decisions.md`](../architecture/decisions.md)).
-  The insert trigger creates the personal space.
+- The API resolves `sub` to `users.id` and inserts the user on first sign-in as `organizer_auth`
+  (ADR-009 in [`../architecture/decisions.md`](../architecture/decisions.md)): SELECT, INSERT of
+  `keycloak_sub`, `email`, `email_verified`, `idp_name`, `avatar_url`, UPDATE of `email`,
+  `email_verified`, `idp_name`, `avatar_url` only (`avatar_url` is the token's `picture`: an `https://`
+  URL of at most 2048 printable ASCII characters, `'^https://[!-~]+$'`, CHECK `users_avatar_url_check`,
+  else null; `resolveUser` retries without the avatar if the CHECK refuses one), no DELETE, and its policy `users_auth` hides tombstones. Only when no user has the sub it asks
+  `account_deleted(sub)`. The insert trigger creates the personal space.
 - Every other request runs as `organizer_app` with `app.user_id` set to `users.id`. That role can read
-  `id`, `email`, `display_name`, `avatar_url`, `settings` and `created_at` of itself and of people it shares
-  a space with, can update `display_name`, `avatar_url` and `settings`, and cannot read `keycloak_sub`.
+  `id`, `email`, `email_verified`, `idp_name`, `display_name`, `shown_name`, `avatar_url`, `settings`,
+  `created_at` and `deleted_at` of itself and of people it shares (or shared) a space with, can update
+  only `display_name` and `settings` and only its own row (`users_update`), and cannot read
+  `keycloak_sub`.
 
 ## Model (ADR-019)
 
@@ -519,14 +572,28 @@ store keeps search current.
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 744 `ok:` lines (on 2026-12-15): one per call of `test.check(...)`,
+A run of `tests.sql` prints 1107 `ok:` lines (on 2026-12-17): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (some sections
 run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
 
 - Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
   message fragment or the constraint name; a self-test shows that `test.fails` rejects a wrong code or message.
-- `keycloak_sub` is required and unique; two users with different `keycloak_sub` may share an email.
+- `keycloak_sub` is required for a live user and unique; two users with different `keycloak_sub` may share
+  an email.
+- Names and account deletion (ADR-025): `shown_name`, the `display_name` and `settings` checks, own row
+  only, column grants; `delete_account` refuses `sole_owner` (DETAIL), a client cannot trash a personal
+  space with `app.account_deletion`; after a deletion: the anonymised tombstone, the `deleted_accounts`
+  row, the solely owned trashed space deleted, former member rows, the trashed personal space, the
+  assignee kept, `unversioned_contributor_ids` cleared without a version, accepted invites kept without
+  their email (also in a space already left; `list_invites` shows them used with a null email,
+  `inspect_invite` answers `invite_used`), a pending invite to the email untouched,
+  `space_invites_email_present`, `users_avatar_url_check`, `t8_owner` refusing a deleted creator
+  (`account_deleted`), a second `delete_account` 42501 `account_deleted`, a tombstone cannot update its row, the
+  notifications (`member.deleted`, `space.deleted`); `account_deleted`, the trigger `t0_deleted`, no hard
+  delete and no tombstone access for `organizer_auth`, EXECUTE grants, security definer with pinned
+  `search_path`, `deleted_accounts` without policies or grants; `purge_trash` removes the trashed
+  personal space and keeps the tombstone.
 - Sign-up creates a personal space and an owner membership; `spaces.space_id = id`, and every space
   revision carries it; each entity writes revision 1 on create; a new item is in the Inbox with
   `home_changed_at` set.
@@ -609,7 +676,7 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   archived 55000; a viewer reads completions but cannot complete, a non-member reads none and gets
   `not_found`; an editor completes; `organizer_auth` cannot execute the functions; `delete_forever`
   (which clears a forged `app.completing`), `empty_trash`, `purge_trash` and `delete_space_forever` delete
-  the completions; account deletion keeps a shared space's completions with `completed_by` null.
+  the completions; account deletion keeps a shared space's completions (`completed_by` the tombstone).
 - Events: the columns and `events_range_idx`; `is_valid_rrule` accepts a local date-time UNTIL and rejects
   malformed ones; `events_shape_check` (missing end, end before start, dates on a timed event, times on an
   all-day one, end date before start date); `t0_event_check` (`unknown_timezone` on insert and update,
@@ -623,8 +690,8 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   column grants of `organizer_app`.
 - Former members: a row on removal and on leaving, dropped on rejoining; readable by members (a viewer
   too), not by the former member; no client insert, update or delete; `shares_space_with` and
-  `users_select` keep a former member's name and email readable; account deletion and deleting a space
-  record no row.
+  `users_select` keep a former member's name and email readable; deleting a space records no row,
+  account deletion records one per shared space left.
 - Trash and homes: trashing sets `deleted_by` and writes a `delete` revision whose `changed_fields` is only
   `deleted_at`; a trashed folder hides its subfolders and their items (`folder_state`, `item_is_active`)
   without marking them, and restoring brings them back; the Inbox is not affected; `list_trash` lists

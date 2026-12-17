@@ -116,6 +116,20 @@ create function test.add_member(p_space uuid, p_user uuid, p_role space_role) re
 language sql security definer as $$
   insert into public.space_members (space_id, user_id, role) values (p_space, p_user, p_role) $$;
 
+-- Deletes an account the way the API does (delete_account as organizer_app with app.user_id = that
+-- user), from any role (restores the caller's role and app.user_id afterwards).
+create function test.delete_account(p_user uuid) returns void language plpgsql as $$
+declare v_role text := current_user; v_uid text := current_setting('app.user_id', true);
+begin
+  reset role;
+  perform set_config('app.user_id', p_user::text, true);
+  set local role organizer_app;
+  perform public.delete_account();
+  reset role;
+  perform set_config('app.user_id', coalesce(v_uid, ''), true);
+  execute format('set local role %I', v_role);
+end $$;
+
 grant usage on schema test to organizer_app;
 grant execute on all functions in schema test to organizer_app;
 
@@ -143,21 +157,21 @@ end $$;
 do $$
 declare a uuid; b uuid; c uuid; d uuid;
 begin
-  insert into users (keycloak_sub, email, display_name) values ('sub-a', 'a@x.io', 'Alice') returning id into a;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-a', 'a@x.io', 'Alice') returning id into a;
   -- Bob stays unverified until the invite section checks that accept_invite refuses him
   update users set email_verified = true where id = a;
-  insert into users (keycloak_sub, email, display_name) values ('sub-b', 'b@x.io', 'Bob')   returning id into b;
-  insert into users (keycloak_sub, email, display_name) values ('sub-c', 'c@x.io', 'Carol') returning id into c;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-b', 'b@x.io', 'Bob')   returning id into b;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-c', 'c@x.io', 'Carol') returning id into c;
   update users set email_verified = true where id = c;
-  insert into users (keycloak_sub, email, display_name) values ('sub-d', 'd@x.io', 'Dave')  returning id into d;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-d', 'd@x.io', 'Dave')  returning id into d;
   perform set_config('t.a', a::text, false);
   perform set_config('t.b', b::text, false);
   perform set_config('t.c', c::text, false);
   perform set_config('t.d', d::text, false);
 
-  perform test.fails('insert into users (email, display_name) values (''e@x.io'', ''Eve'')',
-                     'keycloak_sub is required', '23502', 'keycloak_sub');
-  perform test.fails('insert into users (keycloak_sub, email, display_name) values (''sub-a'', ''e@x.io'', ''Eve'')',
+  perform test.fails('insert into users (email, idp_name) values (''e@x.io'', ''Eve'')',
+                     'keycloak_sub is required for a live user', '23514', 'users_live_identity');
+  perform test.fails('insert into users (keycloak_sub, email, idp_name) values (''sub-a'', ''e@x.io'', ''Eve'')',
                      'keycloak_sub is unique', '23505', 'users_keycloak_sub_key');
 
   perform test.check((select count(*) from spaces where is_personal) = 4, 'each user gets a personal space');
@@ -172,9 +186,10 @@ begin
                         from revisions r where r.entity_type = 'space') and (select bool_and(space_id = id) from spaces),
                      'spaces.space_id = id; a space revision carries it as space_id and in the snapshot');
   -- email is not unique: two Keycloak accounts may share one (removed again so later counts hold)
-  insert into users (keycloak_sub, email, display_name) values ('sub-e', 'a@x.io', 'Alice 2');
+  insert into users (keycloak_sub, email, idp_name) values ('sub-e', 'a@x.io', 'Alice 2');
   perform test.check((select count(*) from users where email = 'a@x.io') = 2,
                      'two users with different keycloak_sub may share an email');
+  delete from spaces where is_personal and created_by = (select id from users where keycloak_sub = 'sub-e');
   delete from users where keycloak_sub = 'sub-e';
 end $$;
 
@@ -429,9 +444,11 @@ end $$;
 -- temp table of the caller named like a catalog or schema table is never used by it.
 
 select set_config('t.space_b', (select id::text from spaces where is_personal and created_by = test.id('b')), false);
-select test.check((select p.proowner from pg_catalog.pg_proc p where p.oid = 'public.delete_user_spaces()'::regprocedure)
-                  = (select c.relowner from pg_catalog.pg_class c where c.oid = 'public.spaces'::regclass),
-                  'delete_user_spaces is owned by the owner of spaces (space_protect_personal relies on it)');
+select test.check((select bool_and(p.proowner = (select c.relowner from pg_catalog.pg_class c
+                                                  where c.oid = 'public.spaces'::regclass))
+                     from pg_catalog.pg_proc p
+                    where p.oid in ('public.delete_account()'::regprocedure, 'public.purge_trash(interval)'::regprocedure)),
+                  'delete_account and purge_trash are owned by the owner of spaces (space_protect_personal relies on it)');
 
 -- The personal-space delete guard, for a role that may delete spaces but is not the table owner:
 -- organizer_auth gets a DELETE grant and policy for this block only.
@@ -505,7 +522,7 @@ begin
   perform test.fails(format('select create_invite(%L, ''owner'', ''x@x.io'', test.h(''own''))', team),
                      'an invite cannot grant owner', '23514', 'space_invites_role_check');
   perform test.fails(format('select create_invite(%L, ''viewer'', null, test.h(''nul''))', team),
-                     'an invite needs an email', '23502', 'email');
+                     'an invite needs an email (only an accepted one may lose it)', '23514', 'space_invites_email_present');
 end $$;
 
 select test.as_user('b');
@@ -766,7 +783,7 @@ begin
   perform test.check((select count(*) from space_former_members
                        where space_id = test.id('space_team') and user_id = test.id('d')) = 1,
                      'leaving on one''s own records a former member row, readable by a viewer');
-  perform test.check((select display_name from users where id = test.id('d')) is not null
+  perform test.check((select shown_name from users where id = test.id('d')) = 'Dave'
                      and (select email from users where id = test.id('d')) is not null,
                      'members still read a former member''s name and email (shares_space_with)');
   perform test.check(shares_space_with(test.id('d')), 'shares_space_with is true for a former member of my space');
@@ -785,23 +802,22 @@ begin
                      'shares_space_with stays true for the owner of the space a member left');
 end $$;
 
--- memberships removed with their space or their user record nothing (and do not fail)
+-- memberships removed with their space record nothing (and do not fail); account deletion records them
 select test.as_admin();
 do $$
 declare u uuid; sp uuid;
 begin
-  insert into users (keycloak_sub, email, display_name) values ('former-x', 'x@example.com', 'X') returning id into u;
+  insert into users (keycloak_sub, email, idp_name) values ('former-x', 'x@example.com', 'X') returning id into u;
   insert into spaces (title, created_by) values ('Former X space', test.id('a')) returning id into sp;
   perform test.add_member(sp, u, 'editor');
-  delete from users where id = u;
-  perform test.check(not exists (select 1 from space_former_members where user_id = u),
-                     'deleting an account records no former member row');
-  insert into users (keycloak_sub, email, display_name) values ('former-y', 'y@example.com', 'Y') returning id into u;
+  perform test.delete_account(u);
+  perform test.check(exists (select 1 from space_former_members where user_id = u and space_id = sp),
+                     'deleting an account leaves its shared spaces as a former member (tombstone)');
+  insert into users (keycloak_sub, email, idp_name) values ('former-y', 'y@example.com', 'Y') returning id into u;
   perform test.add_member(sp, u, 'editor');
   delete from spaces where id = sp;
   perform test.check(not exists (select 1 from space_former_members where space_id = sp),
                      'deleting a space records no former member rows');
-  delete from users where id = u;
 end $$;
 select test.as_user('a');
 
@@ -856,7 +872,7 @@ do $$
 declare e uuid;
 begin
   -- Eve: unverified at first; her stored email differs in case from the invites (citext compare)
-  insert into users (keycloak_sub, email, display_name) values ('sub-e', 'Eve.Long@X.io', 'Eve') returning id into e;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-e', 'Eve.Long@X.io', 'Eve') returning id into e;
   perform set_config('t.e', e::text, false);
 end $$;
 select test.as_user('a');
@@ -2310,13 +2326,13 @@ begin
   update tasks set archived_at = null where id = t;
 end $$;
 
--- account deletion of an assignee of an archived task, and of a task in an archived folder: the FK
--- action (on delete set null, as the table owner) passes archive_guard; archived_at stays
+-- account deletion of an assignee of an archived task, and of a task in an archived folder: the
+-- tombstone stays the assignee, nothing is written to the archived rows
 select test.as_admin();
 do $$
 declare u uuid; sp uuid := test.id('space_team'); t_arch uuid; t_in uuid; f uuid; at1 timestamptz; at2 timestamptz;
 begin
-  insert into users (keycloak_sub, email, display_name) values ('assignee-gone', 'gone@example.com', 'Gone')
+  insert into users (keycloak_sub, email, idp_name) values ('assignee-gone', 'gone@example.com', 'Gone')
     returning id into u;
   perform test.add_member(sp, u, 'editor');
   insert into folders (space_id, title) values (sp, 'Arch assignee F') returning id into f;
@@ -2327,12 +2343,12 @@ begin
   update folders set archived_at = now() - interval '1 hour' where id = f;
   select archived_at into at1 from tasks where id = t_arch;
   select archived_at into at2 from folders where id = f;
-  delete from users where id = u;
-  perform test.check((select assignee_id is null and archived_at = at1 from tasks where id = t_arch),
-                     'deleting the account of the assignee of an archived task clears the assignee, the task stays archived');
-  perform test.check((select assignee_id is null and archived_at is null from tasks where id = t_in)
+  perform test.delete_account(u);
+  perform test.check((select assignee_id = u and archived_at = at1 from tasks where id = t_arch),
+                     'deleting the account of the assignee of an archived task keeps the assignee (a tombstone), the task stays archived');
+  perform test.check((select assignee_id = u and archived_at is null from tasks where id = t_in)
                      and (select archived_at = at2 from folders where id = f),
-                     'deleting the account of the assignee of a task in an archived folder clears the assignee, the folder stays archived');
+                     'deleting the account of the assignee of a task in an archived folder keeps the assignee, the folder stays archived');
   insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned to Carol', test.id('c'));
   update tasks set archived_at = now() where title = 'Arch assigned to Carol';
 end $$;
@@ -2897,17 +2913,17 @@ begin
   perform purge_trash(interval '35 days');
   perform test.check(not exists (select 1 from task_completions where task_id = t),
                      'purge_trash deletes the completions of the tasks it removes');
-  -- account deletion: the completions of a shared space's task stay, completed_by null
-  insert into users (keycloak_sub, email, display_name) values ('sub-rt', 'rt@x.io', 'Rita') returning id into u;
+  -- account deletion: the completions of a shared space's task stay, completed_by the tombstone
+  insert into users (keycloak_sub, email, idp_name) values ('sub-rt', 'rt@x.io', 'Rita') returning id into u;
   perform test.add_member(sp, u, 'editor');
   perform set_config('app.user_id', u::text, true);
   insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
     values (sp, 'Rita''s', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t3;
   perform complete_task(t3, 1, '2027-01-02', false);
   perform set_config('app.user_id', '', true);
-  delete from users where id = u;
-  perform test.check((select count(*) = 1 and bool_and(completed_by is null) from task_completions where task_id = t3),
-                     'account deletion keeps the completions in a shared space with completed_by null');
+  perform test.delete_account(u);
+  perform test.check((select count(*) = 1 and bool_and(completed_by = u) from task_completions where task_id = t3),
+                     'account deletion keeps the completions in a shared space, completed_by the tombstone');
 end $$;
 select test.as_user('a');
 do $$
@@ -3398,11 +3414,11 @@ language sql set search_path = pg_catalog, public, pg_temp as $$
   select pg_catalog.pg_notify(p_channel, p_payload)
 $$;
 
--- account deletion: authorship columns of content in other people's spaces are cleared, the content stays
+-- account deletion: authorship columns of content in other people's spaces keep the tombstone, the content stays
 do $$
 declare x uuid; t uuid;
 begin
-  insert into users (keycloak_sub, email, display_name) values ('sub-x', 'x@x.io', 'Xavier') returning id into x;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-x', 'x@x.io', 'Xavier') returning id into x;
   perform set_config('t.x', x::text, false);
   perform test.add_member(test.id('space_team'), x, 'editor');
 end $$;
@@ -3428,15 +3444,15 @@ select test.as_admin();
 do $$
 declare v int := (select version from tasks where id = test.id('task_x'));
 begin
-  delete from users where id = test.id('x');
-  perform test.check((select created_by is null from item_links where id = test.id('link_x'))
-                     and (select bool_and(created_by is null) from link_log where link_id = test.id('link_x')),
-                     'deleting a user clears created_by of their links and link log rows');
-  perform test.check((select created_by is null and updated_by is null and deleted_by is null
+  perform test.delete_account(test.id('x'));
+  perform test.check((select created_by = test.id('x') from item_links where id = test.id('link_x'))
+                     and (select bool_and(created_by = test.id('x')) from link_log where link_id = test.id('link_x')),
+                     'account deletion keeps created_by of their links and link log rows (the tombstone)');
+  perform test.check((select (created_by, updated_by, deleted_by) = (test.id('x'), test.id('x'), test.id('x'))
                         from tasks where id = test.id('task_x')),
-                     'deleting a user clears created_by, updated_by and deleted_by of their content in other spaces');
+                     'account deletion keeps created_by, updated_by and deleted_by of their content in other spaces');
   perform test.check((select version from tasks where id = test.id('task_x')) = v,
-                     'clearing authorship on account deletion does not create a version');
+                     'account deletion does not create a version of content in other spaces');
 end $$;
 
 -- account deletion cascades
@@ -3450,13 +3466,17 @@ begin
   insert into item_links (space_id, project_id, task_id) values (sp_b, pr, t) returning id into l;
   perform set_config('app.user_id', '', false);
   perform test.check(exists (select 1 from link_log where link_id = l), 'Bob''s link is logged');
-  delete from users where id = test.id('b');
+  perform test.delete_account(test.id('b'));
+  perform test.check((select deleted_at is not null from spaces where id = sp_b)
+                     and not exists (select 1 from space_members m join spaces s on s.id = m.space_id
+                                      where m.user_id = test.id('b') and not s.is_personal),
+                     'account deletion trashes the personal space and removes the shared memberships');
+  perform trash_remove_entry('space', sp_b);   -- what purge_trash does 30 days later
   perform test.check(not exists (select 1 from item_links where id = l)
-                     and not exists (select 1 from link_log where link_id = l or space_id = sp_b),
-                     'account deletion cascades the personal space''s links and link log without logging an unlink');
-  perform test.check(not exists (select 1 from space_members where user_id = test.id('b'))
-                     and not exists (select 1 from spaces where id = sp_b),
-                     'deleting a user removes memberships and their personal space');
+                     and not exists (select 1 from link_log where link_id = l or space_id = sp_b)
+                     and not exists (select 1 from spaces where id = sp_b)
+                     and not exists (select 1 from space_members where user_id = test.id('b')),
+                     'removing the trashed personal space cascades its links, link log and membership without logging an unlink');
 end $$;
 
 -- ---------------------------------------------------------------- events: local time, zone, rule (para-model f.2)
@@ -3756,10 +3776,10 @@ end $$;
 do $$
 declare s1 uuid; s2 uuid; s3 uuid; s4 uuid;
 begin
-  insert into users (keycloak_sub, email, display_name) values ('sub-sc1', 'sc1@x.io', 'Sc1') returning id into s1;
-  insert into users (keycloak_sub, email, display_name) values ('sub-sc2', 'sc2@x.io', 'Sc2') returning id into s2;
-  insert into users (keycloak_sub, email, display_name) values ('sub-sc3', 'sc3@x.io', 'Sc3') returning id into s3;
-  insert into users (keycloak_sub, email, display_name) values ('sub-sc4', 'sc4@x.io', 'Sc4') returning id into s4;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-sc1', 'sc1@x.io', 'Sc1') returning id into s1;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-sc2', 'sc2@x.io', 'Sc2') returning id into s2;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-sc3', 'sc3@x.io', 'Sc3') returning id into s3;
+  insert into users (keycloak_sub, email, idp_name) values ('sub-sc4', 'sc4@x.io', 'Sc4') returning id into s4;
   perform set_config('t.sc1', s1::text, false);
   perform set_config('t.sc2', s2::text, false);
   perform set_config('t.sc3', s3::text, false);
@@ -4075,17 +4095,315 @@ begin
 end $$;
 select test.as_admin();
 
--- account deletion by organizer_auth (the API's user-resolution role) runs delete_user_spaces as definer
-grant usage on schema test to organizer_auth;
-grant execute on all functions in schema test to organizer_auth;
-select set_config('t.space_d', (select id from spaces where is_personal and created_by = test.id('d'))::text, false);
-set role organizer_auth;
+-- ---------------------------------------------------------------- account deletion (ADR-025, para-model i.8)
+
+-- names and preferences: the shown name, the own row only, column grants
+do $$
+declare u1 uuid; u2 uuid; u3 uuid;
+begin
+  insert into users (keycloak_sub, email, idp_name, email_verified) values ('sub-acc1', 'Acc.One@x.io', 'Acc One', true) returning id into u1;
+  insert into users (keycloak_sub, email, idp_name, email_verified) values ('sub-acc2', 'acc2@x.io', 'Acc Two', true) returning id into u2;
+  insert into users (keycloak_sub, email, idp_name, email_verified) values ('sub-acc3', 'acc3@x.io', 'Acc Three', true) returning id into u3;
+  perform set_config('t.acc1', u1::text, false);
+  perform set_config('t.acc2', u2::text, false);
+  perform set_config('t.acc3', u3::text, false);
+  perform test.check((select shown_name from users where id = u1) = 'Acc One', 'the shown name is the idp name by default');
+  perform test.fails_c(format('update users set display_name = %L where id = %L', ' x', u1),
+                       'display_name must be trimmed', '23514', 'users_display_name_check');
+  perform test.fails_c(format('update users set display_name = %L where id = %L', repeat('x', 101), u1),
+                       'display_name is at most 100 characters', '23514', 'users_display_name_check');
+  perform test.fails_c(format('update users set settings = %L where id = %L', '[]', u1),
+                       'settings is a json object', '23514', 'users_settings_check');
+  perform test.fails_c(format('update users set email = null where id = %L', u1),
+                       'a live user keeps an email', '23514', 'users_live_identity');
+  perform test.fails_c(format('update users set deleted_at = now() where id = %L', u1),
+                       'a tombstone holds nothing that identifies the person', '23514', 'users_tombstone_anonymous');
+  -- avatar_url (the token's picture, 2026-12-17): an https URL, at most 2048 characters
+  update users set avatar_url = 'https://img.example/a.png' where id = u1;
+  perform test.check((select avatar_url from users where id = u1) = 'https://img.example/a.png',
+                     'avatar_url takes an https URL');
+  perform test.fails_c(format('update users set avatar_url = %L where id = %L', 'http://img.example/a.png', u1),
+                       'avatar_url must be https', '23514', 'users_avatar_url_check');
+  perform test.fails_c(format('update users set avatar_url = %L where id = %L', 'https://img.example/a b', u1),
+                       'avatar_url has no whitespace', '23514', 'users_avatar_url_check');
+  perform test.fails_c(format('update users set avatar_url = %L where id = %L', E'https://x.io/\u0085', u1),
+                       'avatar_url has no C1 control character (printable ASCII only)', '23514', 'users_avatar_url_check');
+  perform test.fails_c(format('update users set avatar_url = %L where id = %L', 'https://x.io/café', u1),
+                       'avatar_url is ASCII only', '23514', 'users_avatar_url_check');
+  perform test.fails_c(format('update users set avatar_url = %L where id = %L', 'https://x.io/' || repeat('a', 2036), u1),
+                       'avatar_url is at most 2048 characters', '23514', 'users_avatar_url_check');
+  perform test.fails_c(format('update users set deleted_at = now(), keycloak_sub = null, email = null, idp_name = null,'
+                              ' email_verified = false where id = %L', u1),
+                       'a tombstone keeps no avatar', '23514', 'users_tombstone_anonymous');
+end $$;
+select test.as_user('acc1');
+do $$
+declare n int;
+begin
+  update users set display_name = 'Custom One', settings = '{"theme":"dark"}' where id = test.id('acc1');
+  perform test.check((select shown_name from users where id = test.id('acc1')) = 'Custom One',
+                     'a user sets their own display name; the shown name follows it');
+  update users set display_name = 'Hacked' where id = test.id('acc2');
+  get diagnostics n = row_count;
+  perform test.check(n = 0, 'a user cannot change another user''s row');
+  perform test.fails(format('update users set email = %L where id = %L', 'z@x.io', test.id('acc1')),
+                     'organizer_app cannot change the email', '42501', 'permission denied');
+  perform test.fails(format('update users set idp_name = %L where id = %L', 'z', test.id('acc1')),
+                     'organizer_app cannot change idp_name', '42501', 'permission denied');
+  perform test.fails(format('update users set avatar_url = %L where id = %L', 'z', test.id('acc1')),
+                     'organizer_app cannot change avatar_url', '42501', 'permission denied');
+  perform test.fails(format('update users set deleted_at = now() where id = %L', test.id('acc1')),
+                     'organizer_app cannot set deleted_at', '42501', 'permission denied');
+  perform test.fails(format('delete from users where id = %L', test.id('acc1')),
+                     'organizer_app cannot delete users', '42501', 'permission denied');
+  perform test.fails('select * from deleted_accounts', 'organizer_app cannot read deleted_accounts', '42501', 'permission denied');
+  perform test.fails('select account_deleted(''x'')', 'organizer_app cannot execute account_deleted', '42501', 'permission denied');
+end $$;
+
+-- the scene: acc1 owns a live shared space (with acc2), owns a trashed shared space alone (with acc3 as
+-- editor), is an editor of acc2's space (an accepted invite, an assigned task, an unversioned edit)
+select test.as_admin();
+do $$
+declare s_live uuid; s_trash uuid; s_other uuid; t uuid; d uuid; sp1 uuid;
+begin
+  insert into spaces (title, created_by) values ('Acc live', test.id('acc1')) returning id into s_live;
+  perform test.add_member(s_live, test.id('acc2'), 'editor');
+  insert into spaces (title, created_by) values ('Acc trashed', test.id('acc1')) returning id into s_trash;
+  perform test.add_member(s_trash, test.id('acc3'), 'editor');
+  update spaces set deleted_at = now() where id = s_trash;
+  insert into spaces (title, created_by) values ('Acc other', test.id('acc2')) returning id into s_other;
+  perform set_config('t.acc_live', s_live::text, false);
+  perform set_config('t.acc_trash', s_trash::text, false);
+  perform set_config('t.acc_other', s_other::text, false);
+  select id into sp1 from spaces where is_personal and created_by = test.id('acc1');
+  perform set_config('t.acc_personal', sp1::text, false);
+end $$;
+select test.as_user('acc2');
+select create_invite(test.id('acc_other'), 'editor', 'acc.one@X.io', test.h('acc-invite'));
+select test.as_user('acc1');
+select accept_invite(test.h('acc-invite'));
+-- acc3 invites acc1 into a space acc1 later leaves (the accepted invite of a left space), and sends a
+-- second invite to acc1's email that stays pending
+select test.as_admin();
+do $$
+declare s uuid;
+begin
+  insert into spaces (title, created_by) values ('Acc left', test.id('acc3')) returning id into s;
+  perform set_config('t.acc_left', s::text, false);
+end $$;
+select test.as_user('acc3');
+select create_invite(test.id('acc_left'), 'viewer', 'acc.one@x.io', test.h('acc-invite-left'));
+select test.as_user('acc1');
+select accept_invite(test.h('acc-invite-left'));
+delete from space_members where space_id = test.id('acc_left') and user_id = test.id('acc1');
+select test.as_user('acc3');
+select create_invite(test.id('acc_left'), 'editor', 'ACC.ONE@x.io', test.h('acc-invite-pending'));
+select test.as_admin();
+select test.fails_c(format('update space_invites set email = null where token_hash = %L', test.h('acc-invite-pending')),
+                    'a pending invite keeps its email (space_invites_email_present)', '23514', 'space_invites_email_present');
+do $$
+declare t uuid; d uuid;
+begin
+  insert into tasks (space_id, title, assignee_id) values (test.id('acc_other'), 'For acc1', test.id('acc1')) returning id into t;
+  insert into documents (space_id, title) values (test.id('acc_other'), 'Acc doc') returning id into d;
+  update documents set unversioned_contributor_ids = array[test.id('acc1'), test.id('acc2')] where id = d;
+  perform set_config('t.acc_task', t::text, false);
+  perform set_config('t.acc_doc', d::text, false);
+end $$;
+
+select test.as_user('acc1');
 do $$
 begin
-  delete from users where id = test.id('d');
+  perform test.check((select array_agg(name) from account_deletion_blockers()) = '{Acc live}',
+                     'account_deletion_blockers lists the live shared spaces I alone own (not trashed, not personal)');
+  perform test.fails_c('select delete_account()', 'delete_account refuses while the only owner of a live shared space',
+                       '55000', 'sole_owner');
+  perform test.check(test.error_detail('select delete_account()')::jsonb
+                       = jsonb_build_array(jsonb_build_object('id', test.id('acc_live'), 'name', 'Acc live')),
+                     'sole_owner names the blocking spaces in DETAIL');
+  perform test.check((select deleted_at is null from spaces where id = test.id('acc_personal'))
+                     and (select deleted_at is null from users where id = test.id('acc1')),
+                     'a refused deletion changes nothing');
+  -- the personal-space guard: a client cannot use app.account_deletion
+  perform set_config('app.account_deletion', 'on', true);
+  perform test.fails_c(format('update spaces set deleted_at = now() where id = %L', test.id('acc_personal')),
+                       'a client setting app.account_deletion still cannot trash a personal space', '23514', 'personal_space');
+  perform set_config('app.account_deletion', '', true);
+end $$;
+-- acc1 makes acc2 a co-owner: no longer blocked
+select test.as_user('acc1');
+update space_members set role = 'owner' where space_id = test.id('acc_live') and user_id = test.id('acc2');
+select test.check(not exists (select 1 from account_deletion_blockers()), 'with a co-owner the space does not block');
+
+-- live notifications of the deletion (recorded like the live-update section)
+reset role;
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  insert into test.notices (channel, payload) values (p_channel, p_payload::jsonb)
+$$;
+delete from test.notices;
+select test.delete_account(test.id('acc1'));
+select test.check(exists (select 1 from test.notices where payload ->> 'type' = 'member.deleted'
+                            and payload ->> 'id' = test.id('acc1')::text and payload ->> 'spaceId' = test.id('acc_live')::text)
+                  and exists (select 1 from test.notices where payload ->> 'type' = 'member.deleted'
+                                and payload ->> 'id' = test.id('acc1')::text and payload ->> 'spaceId' = test.id('acc_other')::text)
+                  and exists (select 1 from test.notices where payload ->> 'type' = 'space.deleted'
+                                and payload ->> 'id' = test.id('acc_personal')::text)
+                  and exists (select 1 from test.notices where payload ->> 'type' = 'space.deleted'
+                                and payload ->> 'id' = test.id('acc_trash')::text),
+                  'account deletion notifies member.deleted per left space and space.deleted for the personal and deleted spaces');
+delete from test.notices;
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public, pg_temp as $$
+  select pg_catalog.pg_notify(p_channel, p_payload)
+$$;
+
+select test.as_admin();
+do $$
+declare u users;
+begin
+  select * into u from users where id = test.id('acc1');
+  perform test.check(u.keycloak_sub is null and u.email is null and u.idp_name is null and u.display_name is null
+                     and u.avatar_url is null and u.settings = '{}' and not u.email_verified and u.deleted_at is not null
+                     and u.shown_name = 'Deleted user',
+                     'the user row is an anonymised tombstone shown as Deleted user');
+  perform test.check((select count(*) from deleted_accounts where keycloak_sub = 'sub-acc1') = 1
+                     and (select deleted_on from deleted_accounts where keycloak_sub = 'sub-acc1') = current_date,
+                     'the sub is recorded in deleted_accounts (sub and date only)');
+  perform test.check(not exists (select 1 from spaces where id = test.id('acc_trash'))
+                     and not exists (select 1 from revisions where space_id = test.id('acc_trash')),
+                     'a trashed shared space the user alone owned is deleted for good');
+  perform test.check((select deleted_at is not null and deleted_by = test.id('acc1') from spaces where id = test.id('acc_personal')),
+                     'the personal space is in the trash');
+  perform test.check(not exists (select 1 from space_members where user_id = test.id('acc1')
+                                   and space_id in (test.id('acc_live'), test.id('acc_other'))),
+                     'the user left every shared space');
+  perform test.check((select count(*) from space_former_members where user_id = test.id('acc1')
+                        and space_id in (test.id('acc_live'), test.id('acc_other'))) = 2,
+                     'leaving records former member rows');
+  perform test.check(exists (select 1 from spaces where id = test.id('acc_live') and deleted_at is null),
+                     'a co-owned shared space stays');
+  perform test.check((select assignee_id from tasks where id = test.id('acc_task')) = test.id('acc1'),
+                     'a task assigned to the user keeps the tombstone as assignee');
+  perform test.check((select unversioned_contributor_ids from documents where id = test.id('acc_doc')) = array[test.id('acc2')]
+                     and (select version from documents where id = test.id('acc_doc')) = 1,
+                     'the user is removed from unversioned_contributor_ids without a new version');
+  perform test.check((select count(*) from space_invites where accepted_by = test.id('acc1')) = 2
+                     and (select bool_and(email is null and accepted_at is not null) from space_invites
+                           where accepted_by = test.id('acc1')),
+                     'invites the user accepted stay as history, without the email (also in a space it had left)');
+  perform test.check((select email from space_invites where token_hash = test.h('acc-invite-pending')) = 'ACC.ONE@x.io'
+                     and (select accepted_at is null and revoked_at is null from space_invites
+                           where token_hash = test.h('acc-invite-pending')),
+                     'a pending invite another user sent to that email is not touched');
+  perform test.check(not exists (select 1 from space_invites where email = 'acc.one@x.io' and accepted_at is not null),
+                     'no accepted invite keeps the deleted user''s email');
+  perform test.check(not exists (select 1 from users where email = 'acc.one@x.io' or idp_name = 'Acc One'
+                                    or display_name = 'Custom One'),
+                     'no users row keeps the email or the names');
+end $$;
+
+-- other members read the tombstone as Deleted user (former member)
+select test.as_user('acc2');
+select test.check((select shown_name from users where id = test.id('acc1')) = 'Deleted user'
+                  and (select email from users where id = test.id('acc1')) is null,
+                  'members read a deleted user as Deleted user, without email');
+select test.check(not exists (select 1 from spaces where id = test.id('acc_personal')),
+                  'nobody else sees the trashed personal space');
+select test.check((select email is null and status = 'used' and accepted_by = test.id('acc1')
+                     from list_invites(test.id('acc_other')) where accepted_by = test.id('acc1')),
+                  'list_invites lists an invite whose acceptor was deleted: used, no email');
+select test.fails_c(format('select * from inspect_invite(%L)', test.h('acc-invite')),
+                    'inspect_invite of an invite whose email was cleared: invite_used', '22023', 'invite_used');
+
+-- a deleted account cannot delete again, and sign-in with its sub creates nothing
+select test.as_user('acc1');
+select test.fails_c('select delete_account()', 'a tombstone cannot delete again (account_deleted)', '42501', 'account_deleted');
+do $$
+declare n int;
+begin
+  update users set display_name = 'Back', settings = '{"theme":"dark"}' where id = test.id('acc1');
+  get diagnostics n = row_count;
+  perform test.check(n = 0, 'a tombstone cannot change its row (users_update: deleted_at is null)');
+  perform test.fails('insert into spaces (title, created_by) values (''Ghost'', app_user_id())',
+                     'a tombstone cannot create a space (spaces_insert)', '42501', 'row-level security policy');
+end $$;
+-- t8_owner re-reads the creator: even past RLS (the table owner) no space gets a deleted owner
+select test.as_admin();
+select test.fails_c(format('insert into spaces (title, created_by) values (''Ghost'', %L)', test.id('acc1')),
+                    't8_owner refuses a space whose creator is a deleted account', '42501', 'account_deleted');
+select test.check((select bool_and(p.prosecdef and p.proconfig @> array['search_path=pg_catalog, public, pg_temp'])
+                     from pg_proc p where p.oid in ('public.space_add_owner()'::regprocedure,
+                                                    'public.lock_membership(uuid, uuid)'::regprocedure)),
+                  't8_owner (space_add_owner) and lock_membership are security definer with a pinned search_path');
+select test.check(has_function_privilege('organizer_app', 'lock_membership(uuid, uuid)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'lock_membership(uuid, uuid)', 'execute')
+                  and not has_function_privilege('organizer_collab', 'lock_membership(uuid, uuid)', 'execute')
+                  and not has_function_privilege('public', 'lock_membership(uuid, uuid)', 'execute'),
+                  'EXECUTE lock_membership: organizer_app only');
+select test.check(exists (select 1 from pg_indexes where indexname = 'space_invites_accepted_by_idx'),
+                  'space_invites_accepted_by_idx exists (delete_account finds accepted invites)');
+select test.as_admin();
+select set_config('t.users_before', (select count(*) from users)::text, false);
+select set_config('t.personal_before', (select count(*) from spaces where is_personal)::text, false);
+grant usage on schema test to organizer_auth;
+grant execute on all functions in schema test to organizer_auth;
+set role organizer_auth;
+do $$
+declare n int;
+begin
+  perform test.check(account_deleted('sub-acc1') and not account_deleted('sub-acc2') and not account_deleted('nobody'),
+                     'account_deleted is true only for a deleted sub');
+  perform test.check(not exists (select 1 from users where id = test.id('acc1')),
+                     'organizer_auth does not see tombstones');
+  perform test.fails_c('insert into users (keycloak_sub, email, idp_name) values (''sub-acc1'', ''new@x.io'', ''New'')',
+                       'a user cannot be created again for a deleted sub (trigger t0_deleted)', '42501', 'account_deleted');
+  perform test.fails('select * from deleted_accounts', 'organizer_auth cannot read deleted_accounts', '42501', 'permission denied');
+  perform test.fails(format('delete from users where id = %L', test.id('acc2')),
+                     'organizer_auth cannot delete users (no hard delete)', '42501', 'permission denied');
+  perform test.fails(format('update users set keycloak_sub = %L where id = %L', 'sub-acc1', test.id('acc2')),
+                     'organizer_auth cannot change a sub', '42501', 'permission denied');
+  update users set email = 'x@x.io' where id = test.id('acc1');
+  get diagnostics n = row_count;
+  perform test.check(n = 0, 'organizer_auth cannot revive a tombstone');
+  perform test.fails('select delete_account()', 'organizer_auth cannot execute delete_account', '42501', 'permission denied');
 end $$;
 reset role;
-select test.check(not exists (select 1 from spaces where id = test.id('space_d')),
-                  'organizer_auth deleting a user removes their personal space');
+select test.check((select count(*) from users) = current_setting('t.users_before')::bigint
+                  and (select count(*) from spaces where is_personal) = current_setting('t.personal_before')::bigint,
+                  'nothing is created for the deleted sub (users and personal spaces counted before and after)');
+select test.check(not has_function_privilege('organizer_app', 'account_deleted(text)', 'execute')
+                  and has_function_privilege('organizer_auth', 'account_deleted(text)', 'execute')
+                  and not has_function_privilege('organizer_collab', 'account_deleted(text)', 'execute')
+                  and has_function_privilege('organizer_app', 'delete_account()', 'execute')
+                  and not has_function_privilege('organizer_auth', 'delete_account()', 'execute')
+                  and not has_function_privilege('organizer_collab', 'delete_account()', 'execute')
+                  and not has_function_privilege('organizer_app', 'users_refuse_deleted()', 'execute')
+                  and not has_function_privilege('organizer_auth', 'users_refuse_deleted()', 'execute'),
+                  'EXECUTE: delete_account organizer_app only, account_deleted organizer_auth only, the trigger nobody');
+select test.check((select bool_and(p.prosecdef and p.proconfig @> array['search_path=pg_catalog, public, pg_temp'])
+                     from pg_proc p where p.oid in ('public.delete_account()'::regprocedure,
+                                                    'public.account_deleted(text)'::regprocedure,
+                                                    'public.users_refuse_deleted()'::regprocedure)),
+                  'delete_account, account_deleted and the users trigger are security definer with a pinned search_path');
+select test.check((select relrowsecurity from pg_class where oid = 'public.deleted_accounts'::regclass)
+                  and not exists (select 1 from pg_policies where tablename = 'deleted_accounts')
+                  and not has_table_privilege('organizer_app', 'deleted_accounts', 'select')
+                  and not has_table_privilege('organizer_auth', 'deleted_accounts', 'select')
+                  and not has_table_privilege('organizer_collab', 'deleted_accounts', 'select'),
+                  'deleted_accounts: RLS on, no policies, no grants');
+select test.check(not exists (select 1 from pg_proc where proname = 'delete_user_spaces')
+                  and not exists (select 1 from pg_trigger where tgrelid = 'public.users'::regclass and tgname = 't1_spaces'),
+                  'the hard user delete (delete_user_spaces) is gone');
+select test.check(collab_resolve_user('sub-acc1') is null, 'collab resolves no user for a deleted sub');
+
+-- purge_trash removes the personal space of a deleted account after the interval
+do $$
+begin
+  perform purge_trash(interval '0 seconds');
+  perform test.check(not exists (select 1 from spaces where id = test.id('acc_personal'))
+                     and exists (select 1 from users where id = test.id('acc1')),
+                     'purge_trash removes a deleted account''s personal space; the tombstone stays');
+end $$;
 
 select 'ALL TESTS PASSED' as result;

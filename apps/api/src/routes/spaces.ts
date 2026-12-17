@@ -53,7 +53,7 @@ function inviteHash(token: string): Buffer {
 /** A row of `list_invites` (no token hash), with the created_at text for the cursor. */
 interface InviteRow {
   id: string;
-  email: string;
+  email: string | null;
   role: 'editor' | 'viewer';
   status: Invite['status'];
   created_at: Date;
@@ -161,6 +161,19 @@ async function memberMissOrForbidden(
  * Spaces, members and invites. Permissions are decided by the database (RLS, functions,
  * triggers); the handlers only turn results and errors into status codes.
  */
+/**
+ * Takes the member's users row and the space before a membership UPDATE or DELETE (`lock_membership`),
+ * the lock order of `delete_account`, so a remove, leave or role change racing that member's account
+ * deletion waits instead of deadlocking. Called after `requireSpace` (a no-op for a non-member).
+ */
+async function lockMembership(
+  trx: Transaction<DB>,
+  spaceId: string,
+  userId: string,
+): Promise<void> {
+  await sql`select lock_membership(${spaceId}, ${userId})`.execute(trx);
+}
+
 export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config: Config): void {
   app.post('/api/spaces', async (request, reply) => {
     const me = currentUser(request);
@@ -283,8 +296,9 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
           .innerJoin('users', 'users.id', 'space_former_members.user_id')
           .select([
             'space_former_members.user_id as userId',
-            'users.display_name as name',
+            'users.shown_name as name',
             'users.email as email',
+            'users.avatar_url as avatarUrl',
             'space_former_members.left_at as leftAt',
           ])
           .where('space_former_members.space_id', '=', id)
@@ -303,13 +317,14 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
         .innerJoin('users', 'users.id', 'space_members.user_id')
         .select([
           'space_members.user_id as userId',
-          'users.display_name as name',
+          'users.shown_name as name',
           'users.email as email',
+          'users.avatar_url as avatarUrl',
           'space_members.role as role',
         ])
         .where('space_members.space_id', '=', id)
         .orderBy(sql`space_members.role = 'owner'`, 'desc')
-        .orderBy('users.display_name')
+        .orderBy('users.shown_name')
         .orderBy('space_members.user_id')
         .execute();
     });
@@ -322,6 +337,7 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     const { role } = parse(MemberRoleBody, request.body);
     const row = await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
+      await lockMembership(trx, id, userId);
       const updated = await trx
         .updateTable('space_members')
         .set({ role })
@@ -335,8 +351,9 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
         .innerJoin('users', 'users.id', 'space_members.user_id')
         .select([
           'space_members.user_id as userId',
-          'users.display_name as name',
+          'users.shown_name as name',
           'users.email as email',
+          'users.avatar_url as avatarUrl',
           'space_members.role as role',
         ])
         .where('space_members.space_id', '=', id)
@@ -351,6 +368,7 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     const { id, userId } = parse(MemberParams, request.params);
     await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
+      await lockMembership(trx, id, userId);
       const res = await trx
         .deleteFrom('space_members')
         .where('space_id', '=', id)
@@ -430,9 +448,10 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
         space_id: string;
         space_name: string;
         inviter_name: string | null;
+        inviter_avatar_url: string | null;
         role: 'editor' | 'viewer';
         expires_at: Date;
-      }>`select space_id, space_name, inviter_name, role, expires_at from inspect_invite(${hash})`.execute(
+      }>`select space_id, space_name, inviter_name, inviter_avatar_url, role, expires_at from inspect_invite(${hash})`.execute(
         trx,
       );
       return rows[0];
@@ -442,6 +461,7 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
       spaceId: row.space_id,
       spaceName: row.space_name,
       inviterName: row.inviter_name,
+      inviterAvatarUrl: row.inviter_avatar_url,
       role: row.role,
       expiresAt: iso(row.expires_at),
     });
