@@ -38,7 +38,25 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - A personal space is single-user, enforced in the schema: `is_personal` is set only by the sign-up trigger
   (a client insert with it is rejected by RLS, and it is immutable); its only member is its creator as owner
   (no other members, that row cannot be changed or removed); it has no invites; the API role cannot trash or
-  delete it (only account deletion removes it).
+  delete it (only `delete_account` trashes it, `app.account_deletion` honoured only for the table owner,
+  and `purge_trash` removes it 30 days later).
+- Users and accounts (para-model i.8, ADR-025): `users.idp_name` is the token's name (refreshed on
+  sign-in), `users.display_name` the name set in Organizer (nullable, trimmed, 1–100); the shown name
+  everywhere (members, former members, assignees, the inviter) is the generated column `shown_name` =
+  `coalesce(display_name, idp_name, 'Deleted user')`. Email and avatar come from the token (avatar: the
+  `picture` claim, an absolute `https://` URL of at most 2048 printable ASCII characters, else null; CHECK
+  `users_avatar_url_check`). Account
+  deletion (`delete_account`, security definer, always `app.user_id`) keeps the row forever as an
+  anonymised tombstone (`deleted_at`; no sub, email, names, avatar, settings), so authorship, assignees,
+  completions and revision authors stay valid and show "Deleted user"; its sub goes to
+  `deleted_accounts` (forever; no user is ever created again for it: `account_deleted()` in
+  `resolveUser`, trigger `t0_deleted`). There is no hard user delete. Lock order of every writer: a
+  space before its invites (`accept_invite` looks the space up first); accept and `delete_account` take
+  the user row first (accept `for key share`, the deletion `for update`), then the space, then the invite,
+  so an accept racing its own deletion waits and gets 403 `account_deleted`; a membership change (remove,
+  leave, role) takes the member's user row (`for key share`) and then the space (`for no key update`)
+  first: the API calls `lock_membership(space, user)` before the UPDATE or DELETE of `space_members`
+  (security definer, `organizer_app` only, a no-op for a non-member).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
 - Members are added only through invites (decided 2026-12-15): `organizer_app` has no INSERT on
   `space_members` (no grant, no policy; 42501 for owners too) and may UPDATE only `role`; members come only
@@ -137,27 +155,51 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 ## Auth
 
 - Every API route needs a valid Keycloak access token (`Authorization: Bearer <token>`, header only); the verified
-  identity is resolved to our user (see the flow below). Mark a route public with `config: { public: true }` (only `GET /health` and
-  `GET /health/ready` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
+  identity is resolved to our user (see the flow below). Mark a route public with `config: { public: true }` (only `GET /health`,
+  `GET /health/ready` and `GET /api/client-config` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
   Unknown routes get 401 without a token and 404 with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
-- Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. A token without `email` gets 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
+- Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. Only when the select misses, `account_deleted(sub)` (`organizer_auth` only) is asked: a deleted account's sub gets 403 `{"error":"account_deleted"}` and nothing is created (also when the insert races the deletion: trigger `t0_deleted`, 42501). The sign-in refreshes `email`, `email_verified`, `idp_name` and `avatar_url` (the `picture` claim read by `@organizer/auth` `avatarUrlOf`: a string starting `https://`, ≤ 2048 characters, printable ASCII only (U+0021–U+007E), a URL with a host and no user or password; anything else, or no claim, stores null), never `display_name`. A token without `email` gets 403 `{"error":"missing_email"}`; other `UserForbiddenError` reasons 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
   (`inspect_invite` / `accept_invite` raise `email_not_verified`, SQLSTATE 42501: 403). Any unexpected 5xx answers `{"error":"internal"}` (details only in the log).
-- Routes: `GET /api/me` → `{ id, name, email, emailVerified, personalSpaceId }`; `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
+- Routes: `GET /api/me` → `{ id, name, displayName, customName, email, emailVerified, avatarUrl,
+preferences: { theme, weekStart }, personalSpaceId }` (`name` = `displayName` = the shown name,
+  `customName` the name set in Organizer or null; preferences from `users.settings`, Zod defaults
+  `system`, `monday`); `PATCH /api/me` `{ displayName?: string | null, preferences?: { theme?:
+system|light|dark, weekStart?: monday|sunday|saturday } }` → Me (last write wins, no `baseVersion`;
+  preferences merged key by key; notifies nothing; `organizer_app` may UPDATE only `display_name` and
+  `settings` of its own live row, `users_update`; a request that raced its own deletion gets 403
+  `account_deleted`); `GET /api/me/deletion-check` → `{ blockedBy: [{ id, name }] }` (live shared
+  spaces where I am the only owner); `DELETE /api/me` `{ confirmEmail }` → 204 (`confirmEmail` compared
+  case-insensitively, no trim, else 400 `{ error: "email_mismatch" }`; a second, concurrent deletion
+  403 `account_deleted`; 409 `{ error: "sole_owner", spaces: [{ id,
+name }] }`; `delete_account` in one transaction: deletes the trashed shared spaces I alone own, leaves
+  every shared space (former member rows; `member.deleted`; invites stay; those I accepted lose their
+  `email` (null, CHECK `space_invites_email_present`: only an accepted invite may), pending invites others
+  sent to my email are untouched; the spaces of those accepted invites are locked first), trashes my
+  personal space (`space.deleted`), clears me from `unversioned_contributor_ids`, records my sub in
+  `deleted_accounts` and anonymises my row). Client flow after the 204 (ADR-025): the client drops only
+  its own tokens (no RP-initiated logout) and starts an auth request with `kc_action=delete_account`;
+  Keycloak's own page confirms and deletes the Keycloak user (success: Keycloak's page, no redirect); the
+  Organizer kc_action return page handles `kc_action_status=cancelled|error` ("Your sign-in account was
+  not deleted", never success); deploy checklist `docs/deploy/keycloak-account-deletion.md`.
+  `GET /api/client-config` (public) → `{ minVersion: { ios, android }, latestVersion: { ios, android } }`
+  (CE-07, from the env); `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
   SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204 (soft: to the trash);
   `POST /api/spaces/:id/restore` → 200 SpaceSummary (owner; the only space route that reaches a trashed space);
-  `GET …/:id/members` → `{ members: [{ userId, name, email, role }] }` (`?former=true`: the former members
-  `{ members: [{ userId, name, email, leftAt }] }`, newest first; `former` not `true`/`false` 400); `PATCH …/members/:userId` `{ role }` → 200 Member;
+  `GET …/:id/members` → `{ members: [{ userId, name, email, avatarUrl, role }] }` (`?former=true`: the former members
+  `{ members: [{ userId, name, email, avatarUrl, leftAt }] }`, newest first; a deleted account has
+  the name "Deleted user" and `email` null; `former` not `true`/`false` 400); `PATCH …/members/:userId` `{ role }` → 200 Member;
   `DELETE …/members/:userId` → 204; `POST …/invites` `{ email, role: editor|viewer }` → 201 `{ id, email, role, expiresAt, url }`
   (`url` = `${WEB_BASE_URL}/invite/<token>`, shown once; only the sha256 is stored, 7 days, single use);
   `GET …/invites?status=&limit=&cursor=` (owner) → paginated
   `{ items: [{ id, email, role, status, createdAt, createdBy, expiresAt, acceptedAt?, acceptedBy?, revokedAt? }], nextCursor }`
+  (`email` null only for a used invite whose acceptor deleted the account)
   (para-model i.10), every invite, newest first (`createdAt desc, id desc`); `status` a comma list of
   `pending|used|expired|revoked` (derived: revoked > used > expired > pending; absent: all);
   `DELETE …/invites/:inviteId` (owner) → 200 the now revoked Invite (`revoke_invite` sets `revoked_at`, the
   row stays; 409 `invite_used` / `invite_revoked`, unknown 404); `GET /api/invites/:token` →
-  `{ spaceId, spaceName, inviterName, role, expiresAt }` (`inviterName` null if that account is gone);
+  `{ spaceId, spaceName, inviterName, inviterAvatarUrl, role, expiresAt }` (`inviterName`, `inviterAvatarUrl` null if that account is gone);
   `POST /api/invites/accept` `{ token }` → 200 SpaceSummary. Any token string that is not an `InviteToken`
   is 404 `invite_not_found` on both routes (the router's `maxParamLength` is 1000, `MAX_PARAM_LENGTH` in
   `app.ts`: a longer `:token` segment matches no route, the generic 404). The request log redacts
@@ -268,7 +310,7 @@ to + 1 day` and `recurrence_end_at` null or `> from - 1 day` (`events_range_idx`
 &dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&repeating=&sort=&order=` (any
   member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
 home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Resources root), assignee:
-{ id, name, former } | null, repeatRule, repeatMode, version, createdAt, updatedAt }`. `repeating=true`: routines
+{ id, name, avatarUrl, former } | null, repeatRule, repeatMode, version, createdAt, updatedAt }`. `repeating=true`: routines
   only, `false`: none (other values 400). `status` and `assignee` are comma lists
   (`assignee`: user ids, `me`, `none`, `former` = not a current member); due dates inclusive; `noDue=true`
   with a due bound 400; at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in it,
@@ -452,7 +494,8 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   and for the six content kinds archived, unarchived (`archived_at` set / cleared);
   `link.*` only created, updated (a position), deleted, `id` = the link id; no entity data,
   `version` null for link/member/invite) for the live spaces the user is a member of (`invite.*` only to
-  owners: `invite.created`, and `invite.updated` on revoke and on accept, which also sends `member.created`); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
+  owners: `invite.created`, and `invite.updated` on revoke, on accept, which also sends `member.created`, and when the acceptor's account is
+  deleted (its email is cleared)); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
   (every member; refetch at most every ~5 s, only if visible); `{type:"resync"}` after the
   server's LISTEN connection reconnected; `{type:"access_revoked", spaceId}` when the user is removed or the
   space is trashed; `{type:"token_expired"}` at the token's `exp` (no `exp`: after 1 h, `maxStreamMs`), then the stream ends. Heartbeat comment
@@ -474,7 +517,9 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `archived` (SQLSTATE 55000, an archived object or link end is read only) / `not_in_trash` (SQLSTATE
   55000: delete forever of an entry not in the trash), 410 `invite_revoked` / `invite_used` /
   `invite_expired` / `space_deleted` (SQLSTATE 22023), invite routes also 403 `invite_email_mismatch` /
-  `email_not_verified` (42501) and 404 `invite_not_found` (P0002), 422 `personal_space` / `last_owner` /
+  `email_not_verified` (42501) and 404 `invite_not_found` (P0002), auth 403 `missing_email` /
+  `account_deleted` (also 42501 `account_deleted`: `t8_owner` refuses a space whose creator's account was
+  deleted meanwhile, `delete_account` without a live current user), 400 `email_mismatch` (`DELETE /api/me`), 409 `sole_owner` (SQLSTATE 55000, plus `spaces`; `DELETE /api/me`), 422 `personal_space` / `last_owner` /
   `cycle` / `folder_too_deep` /
   `not_a_member` (SQLSTATE 23514: a task's new assignee is not a member) /
   `use_complete` (SQLSTATE 23514: PATCH or create of a repeating task as done, or a version restore of a
@@ -488,7 +533,9 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `events_description_check`, `tasks_rrule_until_check` (a task's UNTIL is a date) are 400
   `invalid_request`.
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
-  `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`. The JWKS URL
+  `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`, `MIN_CLIENT_VERSION_IOS`,
+  `MIN_CLIENT_VERSION_ANDROID`, `LATEST_CLIENT_VERSION_IOS`, `LATEST_CLIENT_VERSION_ANDROID` (each `x.y.z`,
+  default `0.0.0`, `LATEST_*` not below `MIN_*`; checked at startup). The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
 - Keycloak: client `organizer` needs an Audience mapper adding `organizer` to the access token's `aud`; without it
   every request gets 401. `azp` must be `organizer`; RS256 only; `typ`, if present, must be `Bearer`.

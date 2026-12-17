@@ -1,7 +1,9 @@
 export { discoverJwksUri } from './discovery.js';
 export {
   AccessTokenError,
+  avatarUrlOf,
   createAccessTokenVerifier,
+  MAX_AVATAR_URL,
   toAuthUser,
   type AccessTokenClaims,
   type AccessTokenVerifier,

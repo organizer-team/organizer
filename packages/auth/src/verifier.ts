@@ -10,6 +10,38 @@ export interface AuthUser {
   emailVerified?: boolean;
   name?: string;
   username?: string;
+  /** The `picture` claim when it is a usable avatar URL (`avatarUrlOf`), else absent. */
+  picture?: string;
+}
+
+/** Longest avatar URL kept (users.avatar_url CHECK). */
+export const MAX_AVATAR_URL = 2048;
+
+/**
+ * The `picture` claim as an avatar URL, or undefined: kept only when it is a string of at most 2048
+ * characters that starts with `https://` (lowercase, like the database CHECK), contains only
+ * printable ASCII (U+0021–U+007E), parses as a URL with a host and carries no user name or password. Anything
+ * else is ignored (never an error: the avatar is optional).
+ */
+export function avatarUrlOf(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > MAX_AVATAR_URL) return undefined;
+  if (!value.startsWith('https://')) return undefined;
+  // printable ASCII only (no space, control or non-ASCII character), the database CHECK's rule
+  if (!/^[\x21-\x7e]+$/.test(value)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (
+    url.protocol !== 'https:' ||
+    url.hostname === '' ||
+    url.username !== '' ||
+    url.password !== ''
+  )
+    return undefined;
+  return value;
 }
 
 /** A rejected token. `reason` is a short code; it never contains token content. */
@@ -86,5 +118,7 @@ export function toAuthUser(claims: AccessTokenClaims): AuthUser {
   if (typeof claims.email_verified === 'boolean') user.emailVerified = claims.email_verified;
   if (typeof claims.name === 'string') user.name = claims.name;
   if (typeof claims.preferred_username === 'string') user.username = claims.preferred_username;
+  const picture = avatarUrlOf(claims.picture);
+  if (picture !== undefined) user.picture = picture;
   return user;
 }

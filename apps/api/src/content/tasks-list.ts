@@ -33,6 +33,7 @@ interface ListRow {
   created_key: string;
   assignee_id: string | null;
   assignee_name: string | null;
+  assignee_avatar_url: string | null;
   assignee_former: boolean;
   repeat_rule: string | null;
   repeat_mode: 'by_schedule' | 'from_completion' | 'ask';
@@ -186,7 +187,7 @@ export async function listTasks(
     page as (
       select t.id, t.title, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
              t.updated_at, to_json(t.created_at) #>> '{}' as created_key, t.assignee_id,
-             u.display_name as assignee_name, ${formerExpr} as assignee_former, t.repeat_rule,
+             u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
              t.repeat_mode
         from tasks t left join users u on u.id = t.assignee_id
        where ${and(where)}
@@ -233,7 +234,12 @@ function toEntry(r: ListRow): TaskListEntry {
     assignee:
       r.assignee_id === null
         ? null
-        : { id: r.assignee_id, name: assigneeName(r), former: r.assignee_former },
+        : {
+            id: r.assignee_id,
+            name: assigneeName(r),
+            avatarUrl: r.assignee_avatar_url,
+            former: r.assignee_former,
+          },
     repeatRule: r.repeat_rule,
     repeatMode: r.repeat_mode,
     version: r.version,

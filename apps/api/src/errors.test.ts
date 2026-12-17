@@ -16,6 +16,7 @@ describe('mapDbError', () => {
     ['42501', undefined, 403, 'forbidden'],
     ['42501', 'email_not_verified', 403, 'email_not_verified'],
     ['42501', 'invite_email_mismatch', 403, 'invite_email_mismatch'],
+    ['42501', 'account_deleted', 403, 'account_deleted'],
     ['P0002', 'invite_not_found', 404, 'invite_not_found'],
     ['22023', 'invite_revoked', 410, 'invite_revoked'],
     ['22023', 'invite_used', 410, 'invite_used'],
@@ -71,6 +72,23 @@ describe('mapDbError', () => {
       'invite_email_mismatch',
       { maskedEmail: 's***@gmail.com' },
     ]);
+  });
+
+  it('sole_owner carries the blocking spaces from the DETAIL (null, a 500, if it does not parse)', () => {
+    const id = '0b7e7f3e-8c1a-4a57-9d6e-2f0c6a1b2c3d';
+    const e = mapDbError(
+      Object.assign(pgError('55000', 'sole_owner'), {
+        detail: JSON.stringify([{ id, name: 'Team' }]),
+      }),
+    );
+    expect([e?.status, e?.code, e?.extra]).toEqual([
+      409,
+      'sole_owner',
+      { spaces: [{ id, name: 'Team' }] },
+    ]);
+    const bare = mapDbError(Object.assign(pgError('55000', 'sole_owner'), { detail: 'x' }));
+    expect(bare).toBeNull();
+    expect(mapDbError(Object.assign(pgError('55000', 'sole_owner'), { detail: '[]' }))).toBeNull();
   });
 
   it('already_member carries spaceId and spaceName from the DETAIL (none if it does not parse)', () => {

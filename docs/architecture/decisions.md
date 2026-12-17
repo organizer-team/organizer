@@ -291,7 +291,7 @@ Rejected alternatives:
 
 ## ADR-019: PARA data model: spaces, Inbox, projects, areas, folders, item homes
 
-- Status: Accepted (2026-12-12)
+- Status: Accepted (2026-12-12); implemented (2026-12-16)
 - Date: 2026-12-12
 
 Context: decision 21 of [`../user-stories.md`](../user-stories.md) replaces the generic nested areas with
@@ -329,7 +329,7 @@ for the three item kinds (a large refactor of working code without a story needi
 
 ## ADR-020: Links and positions
 
-- Status: Accepted (2026-12-12)
+- Status: Accepted (2026-12-12); implemented (2026-12-16)
 - Date: 2026-12-12
 
 Context: projects and areas hold no items, only many-to-many links (D21); folders hold links to other items
@@ -366,7 +366,7 @@ link entry would need diffing snapshots); a separate table per owner kind (three
 
 ## ADR-021: Archive
 
-- Status: Accepted (2026-12-12)
+- Status: Accepted (2026-12-12); implemented (2026-12-16)
 - Date: 2026-12-12
 
 Context: decision 22 and PA-11, PA-12: projects, areas, folders and items can be archived without expiry,
@@ -402,7 +402,7 @@ it).
 
 ## ADR-022: Routines (repeating tasks)
 
-- Status: Accepted (2026-12-12)
+- Status: Accepted (2026-12-12); implemented (2026-12-16)
 - Date: 2026-12-12
 
 Context: decision 21 (routines) and TK-09 to TK-11: a task with a repeat rule stays one task; on Done the
@@ -431,7 +431,7 @@ computing the next date in SQL (the rule code already exists in TypeScript for e
 
 ## ADR-023: Recurring events and time zones
 
-- Status: Accepted (2026-12-12)
+- Status: Accepted (2026-12-12); implemented (2026-12-16)
 - Date: 2026-12-12
 
 Context: decisions 6 and 7, EV-04 to EV-07: events repeat (daily, weekly on weekdays, monthly, yearly, every
@@ -465,7 +465,7 @@ PostgreSQL 16 without an extension).
 
 ## ADR-024: Trash with links, delete forever and empty trash
 
-- Status: Accepted (2026-12-12)
+- Status: Accepted (2026-12-12); implemented (2026-12-16)
 - Date: 2026-12-12
 
 Context: decisions 27, 30, 31, 39 and TR-01 to TR-06: trashing keeps links; restore brings them back; owners
@@ -500,7 +500,7 @@ reusing `DELETE /api/spaces/:id` (it is the soft delete).
 
 ## ADR-025: Account deletion with anonymisation, display name and preferences
 
-- Status: Accepted (2026-12-12)
+- Status: Accepted (2026-12-12); implemented (2026-12-16)
 - Date: 2026-12-12
 
 Context: decisions 5, 10, 29, 37, 38 and ST-02 to ST-06: an editable display name, theme and first day of week
@@ -560,6 +560,23 @@ Keycloak user (the user asked for the sign-in to go too, decision 38); calling K
 transaction (a slow or failed call would hold or undo the Organizer deletion); a service account with the
 Keycloak admin API (rejected 2026-12-12: a powerful secret in the API).
 
+Note (2026-12-17, decided by Sergey): invite emails and the avatar.
+
+- Invite emails: `delete_account` sets `space_invites.email` to null on every invite the user accepted
+  (`accepted_by` the user), so no address of the deleted person stays; the row stays as history ("used",
+  acceptor "Deleted user"). Pending invites other people sent to that email are not touched: a later
+  sign-up with the same email can still accept them. `email` is nullable only for accepted invites (CHECK
+  `space_invites_email_present`). The spaces of those invites are locked (`for key share`) in the
+  deletion's id-ordered lock pass, so the lock order stays space before invite.
+- Avatar: `users.avatar_url` comes from the token's `picture` claim on every sign-in, like `idp_name`
+  (`organizer_auth` may write it). Only an absolute `https://` URL of at most 2048 printable ASCII characters is kept
+  (no user or password); anything else, or no claim, stores null. The tombstone keeps it
+  null (`users_tombstone_anonymous`). The Me response, members, former members and the Tasks view's
+  assignee return it as `avatarUrl`.
+- An email mismatch on `DELETE /api/me` is 400 `email_mismatch`. A space insert racing its creator's
+  deletion is refused by `t8_owner` (it re-reads the creator `for key share`: 42501 `account_deleted`,
+  403), and a second concurrent `delete_account` gets 42501 `account_deleted` (403).
+
 ## Open items (guesses to verify before building)
 
 - `@blocknote/server-util` converts Yjs state to blocks in Node without a browser.
@@ -585,7 +602,7 @@ Follow-up work (additive migrations needed):
 
 ## ADR-026: Search: trigram substring search under RLS
 
-- Status: Accepted (2026-12-16)
+- Status: Accepted (2026-12-16); implemented (2026-12-16)
 - Date: 2026-12-16
 
 Context: global search (para-model i.6, NV-05) is a literal, case-insensitive substring of the titles of

@@ -2,6 +2,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { describe, expect, it } from 'vitest';
 import {
   AccessTokenError,
+  avatarUrlOf,
   createAccessTokenVerifier,
   discoverJwksUri,
   toAuthUser,
@@ -79,6 +80,45 @@ describe('toAuthUser', () => {
         preferred_username: 'ann',
       }),
     ).toEqual({ sub: 's', email: 'a@b.c', name: 'Ann', username: 'ann' });
+  });
+});
+
+describe('picture (avatar)', () => {
+  it('keeps a valid https picture claim', () => {
+    const picture = 'https://lh3.example.com/a/photo.jpg?sz=96';
+    expect(toAuthUser({ sub: 's', azp: 'organizer', picture })).toEqual({ sub: 's', picture });
+  });
+
+  it('has no picture when the claim is missing', () => {
+    expect(toAuthUser({ sub: 's', azp: 'organizer' })).toEqual({ sub: 's' });
+  });
+
+  it('ignores an invalid picture claim', () => {
+    for (const bad of [
+      'http://example.com/a.png',
+      'HTTPS://example.com/a.png',
+      'javascript:alert(1)',
+      'data:image/png;base64,AAAA',
+      '/relative/a.png',
+      'https://',
+      'https://exa mple.com/a.png',
+      'https://example.com/a.png\n',
+      'https://user:pw@example.com/a.png',
+      'https://example.com/a\u0085b',
+      'https://example.com/caf\u00e9.png',
+      `https://example.com/${'a'.repeat(2048)}`,
+      42,
+      null,
+      { url: 'https://example.com' },
+    ]) {
+      expect(toAuthUser({ sub: 's', azp: 'organizer', picture: bad })).toEqual({ sub: 's' });
+    }
+  });
+
+  it('keeps a URL of exactly 2048 characters', () => {
+    const url = `https://example.com/${'a'.repeat(2048 - 'https://example.com/'.length)}`;
+    expect(url).toHaveLength(2048);
+    expect(avatarUrlOf(url)).toBe(url);
   });
 });
 

@@ -219,7 +219,8 @@ export type HomePathEntry = z.infer<typeof HomePathEntry>;
 /**
  * An entry of the space-wide Tasks view (TK-07 c1). `homePath`: the folders from the Resources root
  * down to the task's folder ([] in the Inbox or at the Resources root; `home` tells which).
- * `assignee.former`: the assignee is no longer a member of the space.
+ * `assignee.former`: the assignee is no longer a member of the space; `assignee.avatarUrl` the token's
+ * picture (null if none or a deleted account).
  */
 export const TaskListEntry = z.object({
   id: z.uuid(),
@@ -230,7 +231,14 @@ export const TaskListEntry = z.object({
   home: ItemHome,
   folderId: z.uuid().nullable(),
   homePath: z.array(HomePathEntry),
-  assignee: z.object({ id: z.uuid(), name: z.string(), former: z.boolean() }).nullable(),
+  assignee: z
+    .object({
+      id: z.uuid(),
+      name: z.string(),
+      avatarUrl: z.string().nullable(),
+      former: z.boolean(),
+    })
+    .nullable(),
   /** Routines: the rule (null: not repeating) and the mode. */
   repeatRule: z.string().nullable(),
   repeatMode: RepeatMode,

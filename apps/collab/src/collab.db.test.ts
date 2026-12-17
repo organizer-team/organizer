@@ -259,7 +259,7 @@ describe.skipIf(!adminUrl)(
     /** A user created as the API would (the sign-up trigger adds the personal space). */
     async function user(name: string): Promise<{ id: string; token: string; name: string }> {
       const { rows } = await q<{ id: string }>(
-        `insert into users (keycloak_sub, email, display_name, email_verified)
+        `insert into users (keycloak_sub, email, idp_name, email_verified)
        values ($1, $2, $3, true) returning id`,
         [`sub-${name}`, `${name}@example.com`, name],
       );
@@ -751,6 +751,23 @@ describe.skipIf(!adminUrl)(
       await waitFor(() => e.closed !== null);
       expect(e.closed).toEqual({ reason: 'access_revoked' });
       expect((await q(`select 1 from documents where id = $1`, [t.doc])).rowCount).toBe(0);
+    });
+
+    it("deleting an account (delete_account) closes that user's connections; others stay open", async () => {
+      const { url } = await start();
+      const t = await team();
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, t.doc, t.owner.token);
+      expect(e.result).toEqual({ ok: true, readOnly: false });
+      await q('begin');
+      await q(`select set_config('app.user_id', $1, true)`, [t.editor.id]);
+      await q('select delete_account()');
+      await q('commit');
+      await waitFor(() => e.closed !== null);
+      expect(e.closed).toEqual({ reason: 'access_revoked' });
+      expect(o.closed).toBeNull();
+      // the deleted sub no longer resolves to a user
+      expect((await open(url, t.doc, t.editor.token)).result).toMatchObject({ ok: false });
     });
 
     it('scenario 4: edit, stop and restart the server, reconnect: the content is there', async () => {

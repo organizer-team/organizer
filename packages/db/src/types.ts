@@ -58,6 +58,11 @@ export interface Areas {
   version: Generated<number>;
 }
 
+export interface DeletedAccounts {
+  deleted_on: Generated<string>;
+  keycloak_sub: string;
+}
+
 export interface Documents {
   archived_at: Timestamp | null;
   archived_by: string | null;
@@ -227,7 +232,7 @@ export interface SpaceInvites {
   accepted_by: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
-  email: string;
+  email: string | null;
   expires_at: Timestamp;
   id: Generated<string>;
   revoked_at: Timestamp | null;
@@ -303,16 +308,20 @@ export interface Tasks {
 export interface Users {
   avatar_url: string | null;
   created_at: Generated<Timestamp>;
-  display_name: string;
-  email: string;
+  deleted_at: Timestamp | null;
+  display_name: string | null;
+  email: string | null;
   email_verified: Generated<boolean>;
   id: Generated<string>;
-  keycloak_sub: string;
+  idp_name: string | null;
+  keycloak_sub: string | null;
   settings: Generated<Json>;
+  shown_name: Generated<string>;
 }
 
 export interface DB {
   areas: Areas;
+  deleted_accounts: DeletedAccounts;
   documents: Documents;
   events: Events;
   folders: Folders;

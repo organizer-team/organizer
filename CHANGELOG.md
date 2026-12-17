@@ -1,5 +1,75 @@
 # Changelog
 
+## 2026-12-17 · PARA step 11: me and account
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/schema.sql`, edited in place before production data):
+  - Names (i.8): `users.idp_name` holds the token name (1–80, refreshed on sign-in). `users.display_name` is the name set in Organizer (nullable, trimmed, 1–100). A generated column `shown_name = coalesce(display_name, idp_name, 'Deleted user')` is read wherever names are shown. `users.settings` holds the preferences (a JSON object).
+  - `keycloak_sub` and `email` are nullable. The CHECKs `users_live_identity` and `users_tombstone_anonymous` enforce that a live user has a sub, an email and an `idp_name`, and a deleted one has none of them.
+  - Grants:
+    - `organizer_app` may update only `display_name` and `settings`, only on its own live row (`users_update` also checks `deleted_at is null`).
+    - `organizer_auth` may insert sub, email, `email_verified` and `idp_name`, may update email, `email_verified` and `idp_name`, cannot delete, and cannot see tombstones.
+  - Account deletion (ADR-025): `delete_account()` is security definer, for `organizer_app` only, and acts on `app.user_id`. In one transaction it:
+    - refuses with `sole_owner` (listing the spaces) while I am the only owner of a live shared space;
+    - deletes the shared spaces I alone own that are already in the trash;
+    - sets `email` to null on every invite I accepted (the row stays as history; pending invites others sent to my email are not touched). `space_invites.email` may be null only on accepted invites (CHECK `space_invites_email_present`);
+    - leaves every shared space (former-member rows; content stays, shown as "Deleted user");
+    - trashes the personal space (the guard allows that only with `app.account_deletion = 'on'` and when `current_user` owns `spaces`; a client that sets the flag still gets `personal_space`);
+    - anonymises the user row into a tombstone;
+    - records the sub in `deleted_accounts` (RLS on, no policies, no grants);
+    - removes the user's id from `documents.unversioned_contributor_ids`.
+  - `account_deleted(p_sub)` is security definer, for `organizer_auth` only. An after-insert trigger on `users` raises 42501 `account_deleted` for a sub in `deleted_accounts`, which closes the sign-in race. `account_deletion_blockers()` backs the deletion check.
+  - Removed: `delete_user_spaces`, the hard user delete, and the dead `archive_guard` exemption for the assignee. A personal space can no longer be restored; `purge_trash` also removes trashed personal spaces.
+  - Races with one's own deletion (follow-up, 2026-12-17): `t8_owner` re-reads the creator `for key share` and raises 42501 `account_deleted` for a tombstone, so a space insert racing the deletion is refused. Accept (`invite_require_usable`) reads the caller `for key share` first and refuses a deleted caller with `account_deleted`, so no tombstone member is added. A second concurrent `delete_account` raises `account_deleted` too (was `forbidden`).
+  - Avatar (2026-12-17): `users.avatar_url` comes from the token's `picture` claim on every sign-in (printable ASCII only, the same rule in `@organizer/auth` and CHECK `users_avatar_url_check` `^https://[!-~]+$`, ≤ 2048; an invalid or missing claim stores null, and a sign-in the CHECK refuses is retried without the avatar). `organizer_auth` may write it.
+  - Member changes (follow-up): `lock_membership(space, user)` (security definer, `organizer_app` only, a no-op unless the caller is a member) takes the user row `for key share`, then the space `for no key update`; the remove, leave and role-change routes call it before writing `space_members`, so they follow the same order as `delete_account` (user → space → member) and no longer deadlock with it (a row trigger cannot do this: it runs after the row is locked). A direct `space_members` write that skips the call keeps the old order. Index `space_invites_accepted_by_idx`; the `delete_account` lock pass reads only my memberships and accepted invites.
+  - Lock order (step 10 leftover): every writer locks the space before the invite.
+    - `invite_require_usable` (used by accept) now locks the space `for share`, then the invite `for update`, then rechecks that the invite still belongs to that space (40001).
+    - `delete_account` locks the user row, then its spaces in id order: `for update` the trashed ones it deletes, `for no key update` the ones it only leaves, `for key share` the spaces of invites it accepted where it is no longer a member. Accept and `delete_account` both take the user row first, then the space, then the invite.
+- API:
+  - `GET /api/me` adds `displayName` (the shown name), `customName`, `avatarUrl` and `preferences { theme, weekStart }` (defaults `system` and `monday`; invalid stored values read as the default).
+  - `PATCH /api/me { displayName?, preferences? }`: last write wins, preferences merged in SQL.
+  - `GET /api/me/deletion-check` returns `{ blockedBy }`.
+  - `DELETE /api/me { confirmEmail }` answers 204. An email mismatch (case-insensitive, not trimmed) is 400 `email_mismatch`; a sole owner gets 409 `sole_owner` with `spaces`.
+  - A request that races its own deletion gets 403 `account_deleted` (GET, PATCH and DELETE me, `POST /api/spaces`, `POST /api/invites/accept`).
+  - `avatarUrl` is returned by Me, members, former members and the Tasks view assignee; `@organizer/auth` exposes `avatarUrlOf` (`new URL` check, a host, no credentials).
+  - The invite list's `email` is nullable (an accepted invite of a deleted account); `GET /api/invites/:token` adds `inviterAvatarUrl`. Clearing those emails sends `invite.updated`.
+  - Auth: a token without an email gets 403 `missing_email`; a deleted sub gets 403 `account_deleted` and nothing is created (`resolveUser` calls `account_deleted` only when the lookup by sub misses).
+  - `GET /api/client-config` (public) returns `{ minVersion, latestVersion }` from `MIN_`/`LATEST_CLIENT_VERSION_IOS`/`_ANDROID`. They are optional, default `0.0.0`, format `x.y.z`; latest below min stops startup.
+- Shared Zod types (`EmailMismatchResponse` added) for the Me response, the PATCH body, preferences, the deletion check, the delete body, the client config and the new error bodies.
+- Docs: CLAUDE.md (routes, errors, env, the shown name, tombstones kept forever, the client flow after the 204), `.env.example`, `db/README.md`, `docs/database/README.md`, ADR-019 to ADR-026 marked implemented; ADR-025 note of 2026-12-17 (invite emails, avatar). New `docs/deploy/keycloak-account-deletion.md`, a realm checklist "to confirm on the real realm before release".
+
+**Verified**
+
+- `pnpm test`: exit 0, 31 s. editor 6/6, auth 14/14, rules 200/200, shared 170/170, api 375/375 (26 files), collab 33/33.
+- `pnpm db:test`: exit 0, 3 s. 1107 checks, "ALL TESTS PASSED".
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`, `pnpm db:codegen`: all exit 0. No drift in `packages/db/src/types.ts`.
+- New tests:
+  - the tombstone is anonymous;
+  - `sole_owner` blocks deletion;
+  - the personal space is trashed, and a client cannot trash it with the flag;
+  - re-sign-in with a deleted sub gets 403, nothing is created, and the two-connection race is refused by the trigger;
+  - lock order: accept versus delete forever and accept versus account deletion, with the interleaving forced;
+  - a deleted user's collab connection is closed with `access_revoked`;
+  - the GET and PATCH me routes;
+  - client-config env validation;
+  - `missing_email`;
+  - follow-up: forced two-connection races (a space insert and `POST /api/spaces`, two `DELETE /api/me`, an accept, each against its own deletion), `email_mismatch`, the avatar claim (valid, missing, invalid) and its CHECK, the accepted-invite email cleared (also in a space left earlier) while a pending invite stays; a member remove and a role change racing that member's deletion, forced with three connections (both fail with 409 without `lock_membership`); deleting an account with an avatar clears it; C1 control and non-ASCII avatar URLs refused on both sides.
+- Three strict-reviewer rounds. Round 1 was approved with 9 minor issues, all fixed. Round 2 was approved with 5 minor issues, all fixed: a racing request could still create a space for a deleted user; `DELETE /api/me` from a deleted session gave 400 instead of 403; the sign-in race test used a fixed wait; a stale check count in the docs; this line. Round 3 was approved with 2 minor issues, both fixed in the follow-up (2026-12-17). Follow-up: three more rounds. Round 1 was rejected (the avatar check in TypeScript and SQL disagreed on C1 controls) with 5 minor issues; 4 were fixed, and 1 is a question below. Round 2 was rejected (a row trigger could not set the member lock order; its tests could not fail), fixed with `lock_membership` and tests checked to fail without it. Round 3 was approved with 4 minor issues, left open (below).
+
+**Open**
+
+- Question for Sergey: expired and revoked invites other people sent to a deleted user's email keep that address (only accepted invites are cleared; pending ones must keep it). Clear those too?
+- Follow-up review round 3 minors, not fixed (the three-round limit):
+  - `lock_membership` lets any member (a viewer too) hold the space `for no key update`, and any user row `for key share`, for one request until its 403. Return early unless `p_user` is a member and is the caller or the caller is an owner; test that a viewer takes no lock.
+  - No forced race test for leave (a member leaving while their own deletion runs); remove and role change are covered.
+  - `apps/api/src/routes/spaces.ts`: `lockMembership` sits between `registerSpaceRoutes` and its doc comment.
+  - `apps/api/src/users.db.test.ts`: the `twoSharedSpaces` comment is garbled.
+- The realm configuration and the client flow are not built (plan sections 5–7).
+
 ## 2026-12-16 · PARA step 10: invites
 
 Not committed yet.

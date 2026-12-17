@@ -1,4 +1,16 @@
+import { ClientVersion } from '@organizer/shared';
 import { z } from 'zod';
+
+/** A client version `x.y.z` (CE-07), default `0.0.0` (no minimum, no newer version known). */
+const version = ClientVersion.default('0.0.0');
+
+/** Compares two `x.y.z` versions numerically. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i]! - pb[i]!;
+  return 0;
+}
 
 const schema = z.object({
   OIDC_ISSUER: z
@@ -25,6 +37,10 @@ const schema = z.object({
   JWT_CLOCK_TOLERANCE_SEC: z.coerce.number().int().min(0).default(30),
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   HOST: z.string().min(1).default('0.0.0.0'),
+  MIN_CLIENT_VERSION_IOS: version,
+  MIN_CLIENT_VERSION_ANDROID: version,
+  LATEST_CLIENT_VERSION_IOS: version,
+  LATEST_CLIENT_VERSION_ANDROID: version,
 });
 
 export interface Config {
@@ -38,6 +54,11 @@ export interface Config {
   jwtClockToleranceSec: number;
   port: number;
   host: string;
+  /** `GET /api/client-config` (CE-07): minimum supported and latest mobile app versions. */
+  clientVersions: {
+    minVersion: { ios: string; android: string };
+    latestVersion: { ios: string; android: string };
+  };
 }
 
 /** Reads and validates the environment; throws an Error naming every invalid variable. */
@@ -52,6 +73,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid configuration:\n${lines.join('\n')}`);
   }
   const c = result.data;
+  const wrongOrder = (['IOS', 'ANDROID'] as const).filter(
+    (p) => compareVersions(c[`LATEST_CLIENT_VERSION_${p}`], c[`MIN_CLIENT_VERSION_${p}`]) < 0,
+  );
+  if (wrongOrder.length > 0) {
+    const lines = wrongOrder.map(
+      (p) => `  LATEST_CLIENT_VERSION_${p}: must not be below MIN_CLIENT_VERSION_${p}`,
+    );
+    throw new Error(`Invalid configuration:\n${lines.join('\n')}`);
+  }
   return {
     oidcIssuer: c.OIDC_ISSUER,
     databaseUrl: c.DATABASE_URL,
@@ -61,5 +91,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jwtClockToleranceSec: c.JWT_CLOCK_TOLERANCE_SEC,
     port: c.PORT,
     host: c.HOST,
+    clientVersions: {
+      minVersion: { ios: c.MIN_CLIENT_VERSION_IOS, android: c.MIN_CLIENT_VERSION_ANDROID },
+      latestVersion: { ios: c.LATEST_CLIENT_VERSION_IOS, android: c.LATEST_CLIENT_VERSION_ANDROID },
+    },
   };
 }

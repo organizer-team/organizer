@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   AcceptInviteBody,
+  AccountDeletedResponse,
+  ClientConfigResponse,
+  DeleteMeBody,
+  DeletionCheckResponse,
+  EmailMismatchResponse,
+  FormerMember,
+  MissingEmailResponse,
+  PatchMeBody,
+  SoleOwnerResponse,
+  StoredPreferences,
   AlreadyMemberResponse,
   CreateInviteBody,
   Invite,
@@ -29,8 +39,12 @@ describe('API schemas', () => {
     const body = {
       id: ID,
       name: 'Ann',
+      displayName: 'Ann',
+      customName: null,
       email: 'ann@example.com',
       emailVerified: true,
+      avatarUrl: null,
+      preferences: { theme: 'system', weekStart: 'monday' },
       personalSpaceId: ID,
     };
     expect(MeResponse.parse({ ...body, keycloak_sub: 'x' })).toEqual(body);
@@ -115,6 +129,8 @@ describe('request schemas', () => {
     expect(Invite.safeParse({ ...invite, status: 'invalid' }).success).toBe(false);
     const used = { ...invite, status: 'used', acceptedAt: invite.createdAt, acceptedBy: ID };
     expect(Invite.parse(used)).toEqual(used);
+    // a used invite whose acceptor deleted the account keeps no email
+    expect(Invite.parse({ ...used, email: null })).toEqual({ ...used, email: null });
     const revoked = { ...invite, status: 'revoked', revokedAt: invite.createdAt, createdBy: null };
     expect(Invite.parse(revoked)).toEqual(revoked);
   });
@@ -135,6 +151,7 @@ describe('request schemas', () => {
       spaceId: ID,
       spaceName: 'Team',
       inviterName: null,
+      inviterAvatarUrl: null,
       role: 'editor',
       expiresAt: '2026-12-18T10:00:00.000Z',
     };
@@ -153,5 +170,77 @@ describe('request schemas', () => {
     expect(InviteTokenParams.safeParse({ token: 'x' }).success).toBe(true);
     expect(InviteTokenParams.safeParse({ token: 'x'.repeat(5000) }).success).toBe(true);
     expect(InviteTokenParams.safeParse({}).success).toBe(false);
+  });
+});
+
+describe('me and account schemas', () => {
+  it('PatchMeBody trims the display name, accepts 1-100 code points and null, rejects unknown keys', () => {
+    expect(PatchMeBody.parse({ displayName: '  Ann  ' })).toEqual({ displayName: 'Ann' });
+    expect(PatchMeBody.parse({ displayName: null })).toEqual({ displayName: null });
+    expect(PatchMeBody.parse({ displayName: '😀'.repeat(100) }).displayName).toBe('😀'.repeat(100));
+    for (const bad of [
+      { displayName: '' },
+      { displayName: '   ' },
+      { displayName: 'x'.repeat(101) },
+      { displayName: 1 },
+      { name: 'Ann' },
+      { preferences: { theme: 'blue' } },
+      { preferences: { weekStart: 'friday' } },
+      { preferences: { theme: 'dark', other: 1 } },
+    ])
+      expect(PatchMeBody.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    expect(PatchMeBody.parse({ preferences: { weekStart: 'sunday' } })).toEqual({
+      preferences: { weekStart: 'sunday' },
+    });
+  });
+
+  it('StoredPreferences fills defaults and ignores unknown or invalid stored values', () => {
+    expect(StoredPreferences.parse({})).toEqual({ theme: 'system', weekStart: 'monday' });
+    expect(StoredPreferences.parse({ theme: 'dark', weekStart: 'x', extra: 1 })).toEqual({
+      theme: 'dark',
+      weekStart: 'monday',
+    });
+  });
+
+  it('account bodies and errors', () => {
+    expect(DeleteMeBody.safeParse({ confirmEmail: 'a@b.c' }).success).toBe(true);
+    expect(DeleteMeBody.safeParse({}).success).toBe(false);
+    expect(
+      DeletionCheckResponse.parse({ blockedBy: [{ id: ID, name: 'Team' }] }).blockedBy,
+    ).toHaveLength(1);
+    expect(SoleOwnerResponse.safeParse({ error: 'sole_owner', spaces: [] }).success).toBe(false);
+    expect(
+      SoleOwnerResponse.safeParse({ error: 'sole_owner', spaces: [{ id: ID, name: 'T' }] }).success,
+    ).toBe(true);
+    expect(MissingEmailResponse.parse({ error: 'missing_email' })).toEqual({
+      error: 'missing_email',
+    });
+    expect(AccountDeletedResponse.parse({ error: 'account_deleted' })).toEqual({
+      error: 'account_deleted',
+    });
+    expect(EmailMismatchResponse.parse({ error: 'email_mismatch' })).toEqual({
+      error: 'email_mismatch',
+    });
+    expect(EmailMismatchResponse.safeParse({ error: 'invalid_request' }).success).toBe(false);
+    expect(
+      FormerMember.safeParse({
+        userId: ID,
+        name: 'Deleted user',
+        email: null,
+        avatarUrl: null,
+        leftAt: '2026-12-16T00:00:00.000Z',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('ClientConfigResponse takes x.y.z versions only', () => {
+    const v = { ios: '1.2.3', android: '0.10.0' };
+    expect(ClientConfigResponse.safeParse({ minVersion: v, latestVersion: v }).success).toBe(true);
+    for (const bad of ['1.2', '01.2.3', '1.2.3-beta', 'v1.2.3', ''])
+      expect(
+        ClientConfigResponse.safeParse({ minVersion: { ...v, ios: bad }, latestVersion: v })
+          .success,
+        bad,
+      ).toBe(false);
   });
 });

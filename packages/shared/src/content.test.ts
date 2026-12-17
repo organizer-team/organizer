@@ -89,7 +89,7 @@ describe('content request schemas', () => {
       home: 'resources',
       folderId: space,
       homePath: [{ id: space, title: 'F' }],
-      assignee: { id: space, name: 'Ann', former: true },
+      assignee: { id: space, name: 'Ann', avatarUrl: null, former: true },
       repeatRule: 'FREQ=DAILY',
       repeatMode: 'ask',
       version: 1,
@@ -110,7 +110,13 @@ describe('content request schemas', () => {
     expect(MembersQuery.parse({ former: 'true' })).toEqual({ former: true });
     expect(MembersQuery.parse({ former: 'false' })).toEqual({ former: false });
     expect(MembersQuery.safeParse({ former: 'yes' }).success).toBe(false);
-    const m = { userId: space, name: 'Ann', email: 'a@x', leftAt: '2027-01-01T00:00:00.000Z' };
+    const m = {
+      userId: space,
+      name: 'Ann',
+      email: 'a@x',
+      avatarUrl: null,
+      leftAt: '2027-01-01T00:00:00.000Z',
+    };
     expect(FormerMembersResponse.parse({ members: [m] }).members[0]).toEqual(m);
     expect(FormerMembersResponse.safeParse({ members: [{ ...m, leftAt: null }] }).success).toBe(
       false,

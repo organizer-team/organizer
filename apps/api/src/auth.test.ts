@@ -273,6 +273,31 @@ describe('user resolution in the auth hook', () => {
     other = undefined;
   });
 
+  it('UserForbiddenError codes: missing_email and account_deleted keep their code, others forbidden', async () => {
+    for (const [err, code] of [
+      [new UserForbiddenError('missing_email_claim', 'missing_email'), 'missing_email'],
+      [new UserForbiddenError('account_deleted', 'account_deleted'), 'account_deleted'],
+      [new UserForbiddenError('something_else'), 'forbidden'],
+    ] as const) {
+      const one = await buildApp({
+        config,
+        keySet: createLocalJWKSet({ keys: [key.jwk] }),
+        db: fakeDb(),
+        resolveUser: async () => {
+          throw err;
+        },
+      });
+      const res = await one.inject({
+        method: 'GET',
+        url: '/api/me',
+        headers: { authorization: `Bearer ${await mint()}` },
+      });
+      await one.close();
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({ error: code });
+    }
+  });
+
   it('UserForbiddenError -> 403 {"error":"forbidden"}, logged at warn', async () => {
     const lines: string[] = [];
     other = await buildApp({
@@ -280,7 +305,7 @@ describe('user resolution in the auth hook', () => {
       keySet: createLocalJWKSet({ keys: [key.jwk] }),
       db: fakeDb(),
       resolveUser: async () => {
-        throw new UserForbiddenError('missing_email_claim');
+        throw new UserForbiddenError('not_allowed');
       },
       logger: { level: 'info', stream: { write: (line: string) => void lines.push(line) } },
     });
@@ -292,7 +317,7 @@ describe('user resolution in the auth hook', () => {
     expect(res.statusCode).toBe(403);
     expect(res.json()).toEqual({ error: 'forbidden' });
     const entries = lines.map((l) => JSON.parse(l) as { level: number; reason?: string });
-    expect(entries.some((e) => e.level === 40 && e.reason === 'missing_email_claim')).toBe(true);
+    expect(entries.some((e) => e.level === 40 && e.reason === 'not_allowed')).toBe(true);
   });
 
   it('an invite token in the URL never reaches the log (req serializer)', async () => {
@@ -329,7 +354,7 @@ describe('user resolution in the auth hook', () => {
     expect(redactUrl('/api/spaces/x/invites/y')).toBe('/api/spaces/x/invites/y');
   });
 
-  it('the default resolver answers 403 for a token without email, without a query', async () => {
+  it('the default resolver answers 403 missing_email for a token without email, without a query', async () => {
     let queries = 0;
     other = await buildApp({
       config,
@@ -342,7 +367,7 @@ describe('user resolution in the auth hook', () => {
       headers: { authorization: `Bearer ${await mint({ email: undefined })}` },
     });
     expect(res.statusCode).toBe(403);
-    expect(res.json()).toEqual({ error: 'forbidden' });
+    expect(res.json()).toEqual({ error: 'missing_email' });
     expect(queries).toBe(0);
   });
 
@@ -400,6 +425,35 @@ describe('public routes', () => {
     const res = await app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'ok' });
+  });
+
+  it('GET /api/client-config works without a token and answers the configured versions', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/client-config' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      minVersion: { ios: '0.0.0', android: '0.0.0' },
+      latestVersion: { ios: '0.0.0', android: '0.0.0' },
+    });
+    const cfg = loadConfig({
+      WEB_BASE_URL: WEB,
+      OIDC_ISSUER: ISS,
+      DATABASE_URL: DB_URL,
+      MIN_CLIENT_VERSION_IOS: '1.2.0',
+      MIN_CLIENT_VERSION_ANDROID: '1.1.0',
+      LATEST_CLIENT_VERSION_IOS: '1.10.0',
+      LATEST_CLIENT_VERSION_ANDROID: '1.1.0',
+    });
+    const one = await buildApp({
+      config: cfg,
+      keySet: createLocalJWKSet({ keys: [key.jwk] }),
+      db: fakeDb(),
+    });
+    const r = await one.inject({ method: 'GET', url: '/api/client-config' });
+    await one.close();
+    expect(r.json()).toEqual({
+      minVersion: { ios: '1.2.0', android: '1.1.0' },
+      latestVersion: { ios: '1.10.0', android: '1.1.0' },
+    });
   });
 });
 
@@ -564,6 +618,33 @@ describe('loadConfig', () => {
       jwtClockToleranceSec: 30,
       port: 3000,
       host: '0.0.0.0',
+      clientVersions: {
+        minVersion: { ios: '0.0.0', android: '0.0.0' },
+        latestVersion: { ios: '0.0.0', android: '0.0.0' },
+      },
     });
+  });
+
+  it('validates the client versions (x.y.z; latest not below minimum), naming the variable', () => {
+    const base = { WEB_BASE_URL: WEB, OIDC_ISSUER: ISS, DATABASE_URL: DB_URL };
+    for (const bad of ['1.2', 'v1.2.3', '1.2.3-beta', '01.2.3', 'x']) {
+      expect(() => loadConfig({ ...base, MIN_CLIENT_VERSION_IOS: bad })).toThrow(
+        /MIN_CLIENT_VERSION_IOS: must be a version x\.y\.z/,
+      );
+      expect(() => loadConfig({ ...base, LATEST_CLIENT_VERSION_ANDROID: bad })).toThrow(
+        /LATEST_CLIENT_VERSION_ANDROID/,
+      );
+    }
+    expect(() =>
+      loadConfig({
+        ...base,
+        MIN_CLIENT_VERSION_ANDROID: '2.0.0',
+        LATEST_CLIENT_VERSION_ANDROID: '1.9.9',
+      }),
+    ).toThrow(/LATEST_CLIENT_VERSION_ANDROID: must not be below MIN_CLIENT_VERSION_ANDROID/);
+    expect(
+      loadConfig({ ...base, MIN_CLIENT_VERSION_IOS: '1.9.0', LATEST_CLIENT_VERSION_IOS: '1.10.0' })
+        .clientVersions.latestVersion.ios,
+    ).toBe('1.10.0');
   });
 });

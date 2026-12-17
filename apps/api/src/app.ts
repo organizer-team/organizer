@@ -5,6 +5,7 @@ import {
   type JWTVerifyGetKey,
 } from '@organizer/auth';
 import type { DB } from '@organizer/db';
+import { ClientConfigResponse } from '@organizer/shared';
 import { sql, type Kysely } from 'kysely';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { Config } from './config.js';
@@ -193,6 +194,9 @@ export async function buildApp({
       clearTimeout(timer);
     }
   });
+  // CE-07: public, no token; the versions come from the environment (validated at startup).
+  const clientConfig = ClientConfigResponse.parse(config.clientVersions);
+  app.get('/api/client-config', { config: { public: true } }, async () => clientConfig);
   registerMeRoutes(app, db);
   registerSpaceRoutes(app, db, config);
   registerContentRoutes(app, db);
