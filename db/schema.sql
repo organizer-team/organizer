@@ -1645,13 +1645,21 @@ create trigger t1_personal before insert or update or delete on space_members
 -- it a remove of B racing B's delete_account deadlocks (the remove holds the membership row and
 -- t9_former's foreign-key check waits on B's row; the deletion holds B's row and waits on the
 -- membership), and so does a role change (its deferred owner check waits on the space the deletion
--- holds). Returns nothing and is a no-op unless the caller (app.user_id) is a member of p_space, so it
--- tells a non-member nothing. EXECUTE: organizer_app only.
+-- holds). Returns nothing and takes the locks only if p_user is a member of p_space and the caller
+-- (app.user_id) is p_user or an owner of p_space (2026-12-17; the callers allowed to make the change),
+-- else it is a no-op without an error (so a viewer or editor cannot hold another user's row or the
+-- space until their request ends with 403, and a non-member learns nothing). The checks are plain
+-- selects (no row locks). EXECUTE: organizer_app only.
 create function lock_membership(p_space uuid, p_user uuid) returns void
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
-  if not exists (select 1 from public.space_members m
-                  where m.space_id = p_space and m.user_id = public.app_user_id()) then
+  if public.app_user_id() is null
+     or not exists (select 1 from public.space_members m
+                  where m.space_id = p_space and m.user_id = p_user)
+     or not (p_user = public.app_user_id()
+             or exists (select 1 from public.space_members m
+                         where m.space_id = p_space and m.user_id = public.app_user_id()
+                           and m.role = 'owner')) then
     return;
   end if;
   perform 1 from public.users u where u.id = p_user for key share;
@@ -2269,8 +2277,10 @@ end $$;
 -- and clears the flag; returns the new version. Without unversioned changes nothing is written and the
 -- current version is returned (no empty revisions), except for a restore (p_restored_from_version
 -- given), which raises 55000. P0002 for a missing or trashed document or an unknown
--- p_restored_from_version; 22023 unless p_created_by (if given) and every contributor is a member of
--- the document's space. An effectively archived document (it or a folder above it) is read only:
+-- p_restored_from_version; 22023 unless p_created_by (if given) is a member of the document's space.
+-- Null and non-member contributors (a member removed since collab filtered them, a deleted account) are
+-- dropped silently (2026-12-17), once, before anything is written; if none is left the checkpoint is
+-- still written, with empty contributor_ids. An effectively archived document (it or a folder above it) is read only:
 -- nothing is written and the current version is returned, the flag stays set (the checkpoint happens
 -- after the unarchive); a restore of one raises P0002.
 create function collab_create_checkpoint(p_doc uuid, p_created_by uuid, p_contributor_ids uuid[],
@@ -2296,11 +2306,14 @@ begin
        select 1 from space_members where space_id = v_doc.space_id and user_id = p_created_by) then
     raise exception 'created_by is not a member of the document''s space' using errcode = '22023';
   end if;
-  if exists (select 1 from unnest(p_contributor_ids) c
-              where c is null or not exists (select 1 from space_members
-                                             where space_id = v_doc.space_id and user_id = c)) then
-    raise exception 'every contributor must be a member of the document''s space' using errcode = '22023';
-  end if;
+  -- only current members (a deleted account is a member of nothing: delete_account leaves every shared
+  -- space and its personal space is trashed, so the live-user check is a guard)
+  p_contributor_ids := coalesce((select array_agg(distinct c order by c)
+                                   from unnest(p_contributor_ids) c
+                                  where c is not null
+                                    and exists (select 1 from space_members m join users u on u.id = m.user_id
+                                                 where m.space_id = v_doc.space_id and m.user_id = c
+                                                   and u.deleted_at is null)), '{}');
   -- An effectively archived document is read only: nothing to checkpoint (no revision, no new
   -- version); has_unversioned_changes stays set, so the checkpoint happens after the unarchive, and
   -- the contributors are kept in unversioned_contributor_ids for it (not metadata: no version, no
@@ -2325,11 +2338,13 @@ begin
     return v_doc.version;
   end if;
   -- plus the contributors kept while the document was archived who are still members
+  -- (the same rule as the filter above: live users who are members)
   v_contributors := coalesce((select array_agg(distinct c order by c)
                                 from unnest(p_contributor_ids || v_doc.unversioned_contributor_ids) c
                                where c is not null
-                                 and exists (select 1 from space_members
-                                              where space_id = v_doc.space_id and user_id = c)), '{}');
+                                 and exists (select 1 from space_members m join users u on u.id = m.user_id
+                                              where m.space_id = v_doc.space_id and m.user_id = c
+                                                and u.deleted_at is null)), '{}');
 
   perform set_config('app.checkpoint', 'on', true);
   perform set_config('app.author_ids', array_to_string(v_contributors, ','), true);

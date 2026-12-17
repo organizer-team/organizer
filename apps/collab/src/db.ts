@@ -48,8 +48,8 @@ export class NotFoundError extends Error {
 }
 
 /**
- * collab_create_checkpoint refused the initiator or a contributor as not a member of the space
- * (22023, e.g. removed meanwhile).
+ * collab_create_checkpoint refused the initiator (`createdBy`) as not a member of the space (22023,
+ * e.g. removed meanwhile). Contributors who are not members are dropped by the function, never refused.
  */
 export class NotMemberError extends Error {
   constructor() {

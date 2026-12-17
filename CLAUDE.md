@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo skeleton (`apps/`, `packages/`, no application code yet) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared` are implemented; `apps/web` is a skeleton and `apps/mobile` a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -56,7 +56,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   so an accept racing its own deletion waits and gets 403 `account_deleted`; a membership change (remove,
   leave, role) takes the member's user row (`for key share`) and then the space (`for no key update`)
   first: the API calls `lock_membership(space, user)` before the UPDATE or DELETE of `space_members`
-  (security definer, `organizer_app` only, a no-op for a non-member).
+  (security definer, `organizer_app` only; it locks only when `user` is a member and the caller is that
+  user or an owner of the space, else a no-op without an error, 2026-12-17).
 - Access is granted per space by role (owner, editor, viewer) and enforced in PostgreSQL by Row Level Security. The client and the API never replace that check.
 - Members are added only through invites (decided 2026-12-15): `organizer_app` has no INSERT on
   `space_members` (no grant, no policy; 42501 for owners too) and may UPDATE only `role`; members come only
@@ -575,6 +576,10 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   written (content only, no revision, no new version), so no edit made before an archive is lost. Clock
   assumption: `p_edited_at` (collab's clock) is compared with `archived_at` (the database's `now()`), so the
   collab and database hosts must be clock-synced (NTP); skew shifts the cut-off by as much.
+  `collab_create_checkpoint` silently drops null and non-member contributors (once, before the archived
+  branch; none left: the checkpoint is still written with empty `contributor_ids`) and refuses only a
+  non-member initiator (`created_by`, 22023, `NotMemberError`) (2026-12-17); collab also filters the
+  contributors first (`checkAccess`).
   `collab_create_checkpoint` writes nothing for an archived document (same version, the flag stays set, so
   the checkpoint happens after the unarchive; its contributors are kept in `unversioned_contributor_ids` and
   merged into that checkpoint's authors) and refuses a content restore of one. On `document.archived`
@@ -607,14 +612,15 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 - Database types: `pnpm db:codegen` regenerates `packages/db/src/types.ts` from `db/schema.sql`; run it after every
   schema change and commit the result (CI fails on drift). Same connection as `pnpm db:test`.
 - Editor prototype: see `docs/database/editor-prototype/README.md`.
-- Client (skeletons only): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
+- Client (`apps/web` skeleton, `apps/mobile` placeholder): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
 - Server (`apps/api`): test (targeted) `pnpm --filter @organizer/api test`, test (full) `pnpm test`, build
   `pnpm build:api`, dev `pnpm dev:api`, start `pnpm start:api`, end-to-end `TBD`.
 - Co-editing server (`apps/collab`): test (targeted) `pnpm --filter @organizer/collab test`, test (full)
   `pnpm test`, build `pnpm build:collab`, dev `pnpm dev:collab`, start `pnpm start:collab`, end-to-end `TBD`.
 - Editor package (`packages/editor`): test (targeted) `pnpm --filter @organizer/editor test`.
 - Rules package (`packages/rules`, repeat-rule grammar and date arithmetic; `rrule` and `luxon`, pinned, also
-  in `apps/api` `dependencies`; `@organizer/rules/grammar` is dependency-free and used by `@organizer/shared`):
+  in `apps/api` and `apps/collab` `dependencies` (the collab build pre-check requires the declared deps of
+  bundled workspace packages); `@organizer/rules/grammar` is dependency-free and used by `@organizer/shared`):
   test (targeted) `pnpm --filter @organizer/rules test`, test (full) `pnpm test`, no build (source package).
 
 Add the install, test (targeted and full), build and end-to-end commands of each part here when that part is created. The `/team` manager reads them from this section.

@@ -602,9 +602,11 @@ const keyOf = (allDay: boolean, ms: number): string => (allDay ? dateKey(ms) : l
 export function sameRulePattern(a: string, b: string): boolean {
   const pa = parseRule(a);
   const pb = parseRule(b);
-  if (!pa.ok || !pb.ok) return false;
-  const x = pa.rule;
-  const y = pb.rule;
+  return pa.ok && pb.ok && samePattern(pa.rule, pb.rule);
+}
+
+/** `sameRulePattern` of two parsed rules. */
+function samePattern(x: Rule, y: Rule): boolean {
   const days = (r: Rule) => (r.byDay ? [...new Set(r.byDay)].sort().join(',') : '');
   const end = (r: Rule) => (r.count !== undefined ? 'count' : r.until !== undefined ? 'until' : '');
   return (
@@ -629,14 +631,15 @@ export function sameRulePattern(a: string, b: string): boolean {
  */
 export function rekeyShift(before: Series, after: Series): number | null {
   if (before.allDay !== after.allDay || before.rrule === null || after.rrule === null) return null;
-  if (!sameRulePattern(before.rrule, after.rrule)) return null;
+  const pb = parseRule(before.rrule);
+  const pa = parseRule(after.rrule);
+  if (!pb.ok || !pa.ok || !samePattern(pb.rule, pa.rule)) return null;
   const a = before.allDay ? before.startDate : before.startLocal;
   const b = after.allDay ? after.startDate : after.startLocal;
   if (a === null || b === null) return null;
-  const parsed = parseRule(after.rrule);
-  const r = parsed.ok ? parsed.rule : null;
+  const r = pa.rule;
   const fixedDates =
-    r !== null && (r.byDay !== undefined || r.byNthDay !== undefined || r.byMonthDay !== undefined);
+    r.byDay !== undefined || r.byNthDay !== undefined || r.byMonthDay !== undefined;
   let d: number;
   if (fixedDates) {
     if (before.allDay) return null;

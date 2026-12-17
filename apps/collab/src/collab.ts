@@ -199,8 +199,9 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
   /**
    * A checkpoint (caller holds the document lock): the contributor set is taken and swapped first,
    * then a forced store and `collab_create_checkpoint`; the set is put back if either fails.
-   * Contributors who are no longer members of the space are left out (the function requires
-   * members). For an archived document the function writes no revision but keeps the contributors
+   * Contributors who are no longer members of the space are left out here; the function also drops
+   * any who stop being members before it runs (only a non-member initiator fails, NotMemberError).
+   * For an archived document the function writes no revision but keeps the contributors
    * in the database (`unversioned_contributor_ids`) for the checkpoint after the unarchive, so the
    * swapped-out set is not lost even when the document unloads meanwhile. Returns the version.
    */

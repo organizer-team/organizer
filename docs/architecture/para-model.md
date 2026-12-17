@@ -1,10 +1,13 @@
 # PARA model and the backend changes for the v1 user stories
 
-Status: Accepted, 2026-12-12. Not applied. Design for the backend changes that
+Status: Accepted, 2026-12-12. Implemented (all steps of section l done, 2026-12-17). Design for the backend changes that
 [`../user-stories.md`](../user-stories.md) needs (decisions 1–40, "Backend changes required by these
 stories", "Open questions"). The decisions behind it are ADR-019 to ADR-025 in [`decisions.md`](decisions.md).
 
-Every SQL block in this document is a **sketch, not applied**. `db/schema.sql` stays the source of truth;
+Note 2026-12-17: the design is implemented; `db/schema.sql` is the source of truth and every SQL block below
+is a historical sketch (the applied SQL may differ).
+
+Every SQL block in this document is a **sketch, not applied** (see the note above: historical sketches; implemented, `db/schema.sql` is the source of truth). `db/schema.sql` stays the source of truth;
 the sketches show intent (columns, constraints, policies) and are written out in full only in the
 implementation steps of section l. The choices that the user stories left open were decided by Sergey on
 2026-12-12; they are marked "decided 2026-12-12" where they appear.
@@ -1254,33 +1257,33 @@ Risks:
 - **Delete a space forever** is not undoable. Mitigations: only from Deleted spaces, owner only, the name
   typed to confirm.
 
-Plan, one PR each, in dependency order:
+Plan, one PR each, in dependency order (all done; step 12 on 2026-12-17):
 
-1. **Schema: spaces, PARA tables, homes, links** (b): `spaces` split, `projects`, `areas`, `folders`, item home
+1. **Schema: spaces, PARA tables, homes, links** (done) (b): `spaces` split, `projects`, `areas`, `folders`, item home
    columns, `project_areas`, `item_links`, positions, RLS, notifications for the new kinds; `db/tests.sql`
    rewritten for it; codegen. Also in this PR, to keep `pnpm test` green: `apps/api/src/routes/content.ts`
    and `apps/api/src/content/store.ts` (area routes and `areaId` removed, documents/tasks/events created in
    Inbox), their tests; the `collab_*` functions (`collab_check_access` uses `area_is_live` and
    `documents.area_id` today; it moves to `folder_state`), `apps/collab/src/collab.ts` (`area.deleted` →
    `folder.deleted`) and `apps/collab/src/collab.db.test.ts`.
-2. **API: projects, areas, folders, homes, moves, Inbox, Resources** (i.1), live kinds in `@organizer/shared`.
-3. **API: links** (i.2), `link_log`, link history and undo (g).
-4. **Archive** (c, i.3): columns, read-only trigger, preview and atomic archive, unarchive, collab read-only.
-5. **Trash** (d, i.4): sections for viewers, preview, restore to Inbox, delete forever, empty trash, purge,
+2. **API: projects, areas, folders, homes, moves, Inbox, Resources** (done) (i.1), live kinds in `@organizer/shared`.
+3. **API: links** (done) (i.2), `link_log`, link history and undo (g).
+4. **Archive** (done) (c, i.3): columns, read-only trigger, preview and atomic archive, unarchive, collab read-only.
+5. **Trash** (done) (d, i.4): sections for viewers, preview, restore to Inbox, delete forever, empty trash, purge,
    delete a space forever (`delete_space_forever`, `POST /api/spaces/:id/delete-forever`).
-6. **Tasks** (e, i.5 list part): `due_date`, statuses, description text, filters and sorts, assignee to users
+6. **Tasks** (done) (e, i.5 list part): `due_date`, statuses, description text, filters and sorts, assignee to users
    and former members (i.9).
-7. **Routines** (e): rule columns, `task_completions`, complete and undo.
-8. **Events: time zones and recurrence** (f): columns, rule validation, expansion, exceptions, scopes,
+7. **Routines** (done) (e): rule columns, `task_completions`, complete and undo.
+8. **Events: time zones and recurrence** (done) (f): columns, rule validation, expansion, exceptions, scopes,
    calendar route.
-9. **Search and batch resolve** (i.6, i.7): `pg_trgm`, `resolve_items`.
-10. **Invites** (i.10): `revoked_at`, statuses, `GET /api/invites/:token`, distinct codes.
-11. **Me and account** (i.8, i.11): `idp_name`, display name, preferences, `missing_email`, client config,
+9. **Search and batch resolve** (done) (i.6, i.7): `pg_trgm`, `resolve_items`.
+10. **Invites** (done) (i.10): `revoked_at`, statuses, `GET /api/invites/:token`, distinct codes.
+11. **Me and account** (done) (i.8, i.11): `idp_name`, display name, preferences, `missing_email`, client config,
     account deletion with tombstones, `deleted_accounts` and `account_deleted(sub)` (`organizer_auth`
     only), 403 `account_deleted` in `resolveUser`, the client flow with `kc_action=delete_account`.
     Deploy item: in realm `myapps` enable the "Delete Account" required action, give users the `account`
     client role `delete-account` (default roles), and add the kc_action return page redirect URI to the
     `organizer` client; the `users` after-insert trigger raising `account_deleted`.
-12. **Docs**: `docs/database/README.md`, `CLAUDE.md`, ADR-019 to ADR-025 accepted.
+12. **Docs** (done): `docs/database/README.md`, `CLAUDE.md`, ADR-019 to ADR-025 accepted.
 
 Steps 6, 9, 10 and 11 depend only on step 1 and can be reordered.

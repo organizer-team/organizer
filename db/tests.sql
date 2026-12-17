@@ -2269,8 +2269,18 @@ end $$;
 -- collab: the final store of edits made before an archive is accepted (content only: no revision, no
 -- new version); edits after the archive time are refused (p_edited_at, step-4 leftover)
 do $$
-declare d uuid := test.id('arch_d'); v int; v2 int; n int; at timestamptz;
+declare d uuid := test.id('arch_d'); v int; v2 int; n int; at timestamptz; fm uuid; gone uuid; pd uuid;
 begin
+  -- a former member and a deleted account (tombstone) of the space, for the contributor filter below
+  insert into users (keycloak_sub, email, idp_name) values ('arch-former', 'arch-former@example.com', 'AF') returning id into fm;
+  perform test.add_member(test.id('space_team'), fm, 'editor');
+  delete from space_members where space_id = test.id('space_team') and user_id = fm;
+  insert into users (keycloak_sub, email, idp_name) values ('arch-gone', 'arch-gone@example.com', 'AG') returning id into gone;
+  perform test.add_member(test.id('space_team'), gone, 'editor');
+  perform test.delete_account(gone);
+  perform test.check((select deleted_at is not null from users where id = gone)
+                     and exists (select 1 from space_former_members where space_id = test.id('space_team') and user_id = fm),
+                     'setup: a former member and a tombstone of the team space');
   update documents set archived_at = now() - interval '1 minute' where id = d;
   select version into v from documents where id = d;
   select count(*) into n from revisions where entity_id = d;
@@ -2280,13 +2290,31 @@ begin
   perform test.check((select plain_text = 'last words' and ydoc = '\x0f'::bytea and version = v from documents where id = d)
                      and (select count(*) from revisions where entity_id = d) = n,
                      'collab_store_document accepts edits made before archived_at: content stored, no revision, no new version');
-  -- a checkpoint of the archived document writes nothing and keeps the flag (after the unarchive)
-  v2 := collab_create_checkpoint(d, null, array[test.id('c')]);
+  -- a checkpoint of the archived document writes nothing and keeps the flag (after the unarchive); null
+  -- and non-member contributors are dropped before they could be kept
+  v2 := collab_create_checkpoint(d, null, array[test.id('c'), fm, gone, gen_random_uuid(), null]);
   perform test.check(v2 = v
                      and (select version = v and has_unversioned_changes and unversioned_contributor_ids = array[test.id('c')]
                             from documents where id = d)
                      and (select count(*) from revisions where entity_id = d) = n,
-                     'collab_create_checkpoint of an archived document: no revision, same version, flag and contributors kept');
+                     'collab_create_checkpoint of an archived document: no revision, same version, flag and member contributors kept (a former member, a tombstone, an unknown id and null dropped)');
+  -- a tombstone is still the member of its own (trashed) personal space: the live-user guard drops it
+  insert into documents (space_id, title) values ((select id from spaces where created_by = gone and is_personal), 'Gone doc')
+    returning id into pd;
+  perform collab_store_document(pd, '\x01'::bytea, '[]'::jsonb, '');
+  update documents set archived_at = now() where id = pd;
+  perform collab_create_checkpoint(pd, null, array[gone]);
+  perform test.check((select has_unversioned_changes and archived_at is not null and unversioned_contributor_ids = '{}'
+                        from documents where id = pd),
+                     'collab_create_checkpoint drops a deleted account even where it is still a member (its personal space)');
+  -- the stored contributors merged into the checkpoint after the unarchive follow the same rule
+  update documents set archived_at = null where id = pd;
+  update documents set unversioned_contributor_ids = array[gone] where id = pd;
+  v2 := collab_create_checkpoint(pd, null, '{}');
+  perform test.check((select (select unversioned_contributor_ids = array[gone] from documents where id = pd) is false
+                        and contributor_ids = '{}' and 'content' = any (changed_fields)
+                        from revisions where entity_type = 'document' and entity_id = pd and version = v2),
+                     'collab_create_checkpoint drops a deleted account from the stored unversioned contributors too');
   perform test.fails(format('select collab_create_checkpoint(%L, null, ''{}'', 1)', d),
                      'collab_create_checkpoint refuses a content restore of an archived document', 'P0002');
   perform collab_store_document(d, '\x10'::bytea, '[]'::jsonb, 'exactly', at);
@@ -3326,8 +3354,6 @@ begin
                      'collab_load_content_at of a content version gives its content');
   perform test.fails(format('select collab_create_checkpoint(%L, %L, ''{}'')', d, test.id('b')),
                      'collab_create_checkpoint: created_by must be a member of the space', '22023');
-  perform test.fails(format('select collab_create_checkpoint(%L, null, array[%L, %L]::uuid[])', d, test.id('a'), test.id('b')),
-                     'collab_create_checkpoint: every contributor must be a member of the space', '22023');
   perform test.fails(format('select collab_create_checkpoint(%L, %L, array[%L]::uuid[], 3)', d, test.id('a'), test.id('a')),
                      'collab_create_checkpoint: a restore without stored changes fails', '55000');
 end $$;
@@ -3367,6 +3393,29 @@ begin
   perform test.check(collab_load_content_at(d, 6) = '[{"type":"paragraph","content":"one"}]'::jsonb,
                      'collab_load_content_at of a metadata-only version gives the content valid at that version');
   reset role;
+end $$;
+
+-- collab_create_checkpoint drops null and non-member contributors (2026-12-17); b is not a member here
+-- (collab space: c owner, a editor); as the superuser, which can read revisions
+do $$
+declare d uuid := test.id('collab_doc'); v int; r revisions;
+begin
+  perform collab_store_document(d, '\x0d'::bytea, '[{"type":"paragraph","content":"mixed"}]', 'mixed');
+  v := collab_create_checkpoint(d, null, array[test.id('b'), test.id('a'), null, gen_random_uuid()]);
+  select * into r from revisions where entity_id = d and version = v;
+  perform test.check(r.contributor_ids = array[test.id('a')] and r.author_ids = array[test.id('a')],
+                     'collab_create_checkpoint: mixed contributors, only the members are recorded');
+  perform collab_store_document(d, '\x0e'::bytea, '[{"type":"paragraph","content":"nobody"}]', 'nobody');
+  v := collab_create_checkpoint(d, null, array[test.id('b'), null]::uuid[]);
+  select * into r from revisions where entity_id = d and version = v;
+  perform test.check(r.version is not null and 'content' = any (r.changed_fields) and r.contributor_ids = '{}'
+                     and not (select has_unversioned_changes from documents where id = d),
+                     'collab_create_checkpoint: every contributor dropped, the checkpoint is still written with no contributors');
+  perform collab_store_document(d, '\x0f'::bytea, '[{"type":"paragraph","content":"one"}]', 'one');
+  v := collab_create_checkpoint(d, test.id('a'), array[test.id('a'), test.id('b')], 3);
+  select * into r from revisions where entity_id = d and version = v;
+  perform test.check(r.op = 'restore' and r.restored_from = 3 and r.contributor_ids = array[test.id('a')],
+                     'collab_create_checkpoint: a restore with a non-member contributor is written without them');
 end $$;
 
 -- trashed documents, folders and spaces

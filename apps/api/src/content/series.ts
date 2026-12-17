@@ -66,8 +66,8 @@ function withSeries(row: EventRow, s: Series): EventRow {
 
 /** The body's series fields (no `scope`). */
 function seriesFields(body: OccurrenceSeriesBody): UpdateEventBody {
-  const { scope, ...fields } = body;
-  void scope;
+  const fields: UpdateEventBody & { scope?: OccurrenceSeriesBody['scope'] } = { ...body };
+  delete fields.scope;
   return fields;
 }
 

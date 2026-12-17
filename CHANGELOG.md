@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-12-17 · Backend cleanup after the PARA plan
+
+Not committed yet.
+
+**Changes**
+
+- `lock_membership` (`db/schema.sql`) takes its locks (the user row `for key share`, then the space `for no key update`) only when `p_user` is a member of `p_space` and the caller is `p_user` or an owner of `p_space`; otherwise (also without `app.user_id`) it returns without locking and without an error. A viewer or an editor can no longer hold a space or another user's row for the length of a refused request. Security definer, `search_path`, grants, lock order and the member routes' HTTP results are unchanged.
+- `collab_create_checkpoint` drops null and non-member contributors (also deleted accounts) silently, once, before the archived branch, so that branch cannot write a former member or a deleted user into `unversioned_contributor_ids` either. The merge of the stored `unversioned_contributor_ids` applies the same rule. If none is left, the checkpoint is written with empty `contributor_ids`. A non-member initiator (`created_by`) is still refused with 22023. `apps/collab` keeps its own filter; its comments and `NotMemberError` now concern the initiator only.
+- Cosmetics, no behaviour change:
+  - `registerSpaceRoutes` has its doc comment back;
+  - the `twoSharedSpaces` test comment is rewritten;
+  - `rekeyShift` in `packages/rules/src/events.ts` parses each rule once (private `samePattern`);
+  - `seriesFields` in `apps/api/src/content/series.ts` drops `scope` without the `void scope` workaround.
+- `apps/collab` now lists `luxon` 3.7.2 and `rrule` 2.8.1 in its dependencies (`pnpm-lock.yaml` +6 lines). `pnpm build:collab` failed on `main` too: its pre-check requires the declared dependencies of every bundled workspace package (`@organizer/shared` → `@organizer/rules`), although the bundle never loads them.
+- Docs (PARA plan step 12):
+  - `docs/architecture/para-model.md` is marked implemented (`db/schema.sql` is the source of truth, its SQL blocks historical sketches), and the plan steps of section l are marked done.
+  - README.md: the PARA intro, the stack (only web and mobile planned), the live-updates line, the implemented apps and packages (`apps/web` a skeleton, `apps/mobile` a placeholder) and the `pnpm test` line. CLAUDE.md: the intro, the `lock_membership` rule, the checkpoint rule and `luxon`/`rrule` in `apps/collab`.
+  - `docs/database/README.md` covers the two rules; a dated note in ADR-018 (`docs/database/decisions.md`: the checkpoint contributor rule) and in ADR-025 (`docs/architecture/decisions.md`): expired and revoked invites sent to a deleted user's email keep that address (decided 2026-12-17; no code change).
+
+**Verified** (with `DB_TEST_ADMIN_URL` set; the database tests ran, none skipped)
+
+- `pnpm test`: exit 0, 31 s. editor 6/6, auth 14/14, rules 200/200, shared 170/170, api 377/377 (26 files), collab 33/33.
+- `pnpm db:test`: exit 0, 4 s. 1112 checks, "ALL TESTS PASSED".
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build:api`, `pnpm build:collab`, `pnpm db:codegen`: all exit 0. No drift in `packages/db/src/types.ts`.
+- New tests:
+  - `lock_membership`, checked from a second connection with `FOR UPDATE NOWAIT`: an editor or a viewer targeting another member takes no lock; an owner targeting a member, or a member targeting themselves, does; no `app.user_id`, an owner targeting a non-member, and a non-member caller take none.
+  - Leave versus one's own account deletion, forced with three connections: 404 `not_found` (the request waits in `lock_membership` on the user row; after the deletion commits there is no membership). Without the `lockMembership` call the test as written fails (no backend waits in `lock_membership`); with its wait pattern temporarily changed to `%space_members%`, it got 409 (a deadlock).
+  - Checkpoint contributors: mixed members and non-members, all dropped (empty `contributor_ids`), the archived branch with a real former member and a deleted account (also one still owning its trashed personal space), and a restore with a dropped contributor, and a deleted account in the stored unversioned contributors.
+- Three strict-reviewer rounds, all approved: round 1 with 5 minor issues and round 2 with 4, all fixed (`lock_membership` without `app.user_id`, real former-member and deleted-account contributors, the owner-on-a-non-member lock case, the stored-contributor merge, docs and wording); round 3 with 2, left open (below).
+
+**Open**
+
+- Review round 3 minors, not fixed (the three-round limit):
+  - `docs/architecture/para-model.md`: the "sketch, not applied (see the note above …)" sentence repeats itself; reword to "Every SQL block in this document is a historical sketch (see the note above); `db/schema.sql` is the source of truth".
+  - `collab_create_checkpoint`'s initiator check is membership only, while the contributor filter also requires a live user: a deleted account still owning its trashed personal space would pass as initiator (collab never sends that). Add `users.deleted_at is null` there and a test.
+- `apps/collab` declares `luxon` and `rrule` only to satisfy its build pre-check. The alternative is to make `apps/collab/scripts/build.mjs` check actual imports.
+
 ## 2026-12-17 · PARA step 11: me and account
 
 Not committed yet.
