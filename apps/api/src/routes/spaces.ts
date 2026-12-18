@@ -158,13 +158,10 @@ async function memberMissOrForbidden(
 }
 
 /**
- * Spaces, members and invites. Permissions are decided by the database (RLS, functions,
- * triggers); the handlers only turn results and errors into status codes.
- */
-/**
  * Takes the member's users row and the space before a membership UPDATE or DELETE (`lock_membership`),
  * the lock order of `delete_account`, so a remove, leave or role change racing that member's account
- * deletion waits instead of deadlocking. Called after `requireSpace` (a no-op for a non-member).
+ * deletion waits instead of deadlocking. Called after `requireSpace`; it locks only when `userId` is a
+ * member and the caller is that member or an owner (else a no-op, and the UPDATE or DELETE answers).
  */
 async function lockMembership(
   trx: Transaction<DB>,
@@ -174,6 +171,10 @@ async function lockMembership(
   await sql`select lock_membership(${spaceId}, ${userId})`.execute(trx);
 }
 
+/**
+ * Spaces, members and invites. Permissions are decided by the database (RLS, functions,
+ * triggers); the handlers only turn results and errors into status codes.
+ */
 export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config: Config): void {
   app.post('/api/spaces', async (request, reply) => {
     const me = currentUser(request);

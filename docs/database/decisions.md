@@ -399,6 +399,14 @@ connecting collab as `organizer_app` with `app.user_id` (impersonation); storing
 (size; the block tree is enough to restore); restoring content through the API (the live Yjs state would
 diverge from the database).
 
+Note (2026-12-17): `collab_create_checkpoint` no longer raises 22023 for a non-member contributor. It
+drops null and non-member contributors (a member removed between collab's `checkAccess` filter and the
+call, a deleted account) once, before anything is written, so neither the revision nor the archived
+branch's `unversioned_contributor_ids` can hold a former member or a deleted user; with none left the
+checkpoint is still written with empty `contributor_ids`. Only a non-member `created_by` (the initiator)
+is still refused with 22023 (collab's `NotMemberError`: `forbidden`). collab keeps its own filter. A
+checkpoint or restore no longer fails because a contributor was removed meanwhile.
+
 ## Open items (guesses to confirm)
 
 - Document checkpoint interval of 10 minutes of active editing, and trash retention of 30 days.

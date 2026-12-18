@@ -148,8 +148,10 @@ passwords and has no guest mode.
   `account_deleted` if it is a tombstone (2026-12-17): a space insert racing its creator's
   `delete_account` waits on the row lock and is refused, or commits first and is handled by it.
   Before a remove, leave or role change the API calls `lock_membership(space, user)` (security
-  definer, EXECUTE `organizer_app` only, a no-op unless the caller is a member of the space): it takes
-  the member's users row (`for key share`) and the space (`for no key update`) before the membership
+  definer, EXECUTE `organizer_app` only; since 2026-12-17 it locks only when `user` is a member of the
+  space and the caller is that user or an owner of the space, else it is a no-op without an error, so a
+  viewer or editor cannot hold another member's row or the space until their request ends with 403; the
+  checks are plain selects): it takes the member's users row (`for key share`) and the space (`for no key update`) before the membership
   row, the order of `delete_account` (user, space, membership), so such a change racing the member's
   deletion waits instead of deadlocking. A row trigger cannot do this (the executor locks the
   membership row first); a direct `space_members` write that skips the call keeps the old order. `delete_account` finds accepted invites through
@@ -447,7 +449,8 @@ passwords and has no guest mode.
   comes from the co-editing server's clock and `archived_at` from the database's: the hosts must be
   clock-synced (NTP). `collab_create_checkpoint` writes nothing for an archived document (current version,
   flag kept; the contributors are kept in `documents.unversioned_contributor_ids`, not metadata, and merged
-  into the next checkpoint's authors if still members) and raises P0002 for a content restore of one. `collab_load_document` returns `(ydoc,
+  into the next checkpoint's authors if still members; non-member contributors are dropped before they
+  are kept, 2026-12-17) and raises P0002 for a content restore of one. `collab_load_document` returns `(ydoc,
   space_id)`. The co-editing server stores pending edits on `document.archived` (that document) and
   `folder.archived` (the loaded documents of that space) before making connections read-only.
 - `purge_trash` never deletes archived rows that are not effectively trashed. In a purged folder's subtree,
@@ -715,8 +718,10 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   `accept_invite` or `has_role` (42501); `organizer_app` cannot update `content`, `ydoc` or
   `has_unversioned_changes` (42501), and setting `app.checkpoint`, `app.author_ids` or
   `app.revision_source` itself has no effect (no version, flag kept, authors and source not forged);
-  `collab_create_checkpoint` refuses a non-member `created_by` or contributor (22023) and a restore without
-  stored changes (55000); `collab_resolve_user`
+  `collab_create_checkpoint` refuses a non-member `created_by` (22023) and a restore without stored
+  changes (55000), and silently drops null and non-member contributors (2026-12-17: mixed lists, all
+  dropped (the checkpoint is still written, empty `contributor_ids`), the archived branch's
+  `unversioned_contributor_ids` and a restore are covered); `collab_resolve_user`
   maps a known `sub` and returns NULL for an unknown one; `collab_check_access` returns the role, NULL for
   non-members, a trashed document, a trashed space or a trashed folder above the document (and the role
   again once the folder is restored); `collab_store_document` stores without a version or

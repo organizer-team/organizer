@@ -825,8 +825,8 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
   });
 
   /**
-   * Two spaces of `owner` that `member` joined, ordered by id: delete_account locks them in that order,
-   * so holding `later` stops the deletion after it took the user row and `first`... or before `first`.
+   * Two spaces of `owner` that `member` joined, ordered by id. delete_account locks the spaces in id
+   * order, so holding `later` stops the deletion after it has taken the member's user row and `first`.
    */
   async function twoSharedSpaces(
     owner: { token: string },
@@ -900,6 +900,87 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
       [first, cee.id],
     );
     expect(rows[0]!.n).toBe(0);
+  });
+
+  it('leaving while my own delete_account is under way: 404 not_found, no deadlock (lock_membership)', async () => {
+    const own = await signIn('race-leave-own');
+    const lee = await signIn('race-leave-lee');
+    const { first, later } = await twoSharedSpaces(own, lee, 'race-leave-lee@example.com');
+    // the deletion holds L's row and `first`, and waits on `later`
+    const { c1, c1Pid, c3, deleting } = await deletionStuckOn(lee, later);
+    const pending = send(app, 'DELETE', `/api/spaces/${first}/members/${lee.id}`, lee.token);
+    // waits in lock_membership on L's row (without that call the DELETE of the membership row would
+    // wait instead, and the deletion would then deadlock with it: 409)
+    await waitQueryLocked('%lock_membership%', c1Pid);
+    await c3.query('commit');
+    await c3.end();
+    expect(await deleting).toBeNull();
+    await c1.query('commit');
+    await c1.end();
+    const res = await pending;
+    // the request passed sign-in before the deletion committed and waited in lock_membership; then the
+    // deletion had removed the membership, so the DELETE finds nothing and the space is no longer
+    // visible: not found (never 409 conflict from a deadlock)
+    expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
+    const { rows } = await q<{ n: number }>(
+      'select count(*)::int as n from space_members where user_id = $1 and space_id = any($2::uuid[])',
+      [lee.id, [first, later]],
+    );
+    expect(rows[0]!.n).toBe(0);
+  });
+
+  /** Whether a superuser connection cannot take `for update nowait` on the row (55P03: someone holds a lock). */
+  async function rowLocked(table: 'users' | 'spaces', id: string): Promise<boolean> {
+    return admin(urlFor(adminUrl!, DB_NAME), async (c) => {
+      await c.query('begin');
+      try {
+        await c.query(`select 1 from ${table} where id = $1 for update nowait`, [id]);
+        return false;
+      } catch (e) {
+        if ((e as { code?: string }).code === '55P03') return true;
+        throw e;
+      } finally {
+        await c.query('rollback');
+      }
+    });
+  }
+
+  it('lock_membership locks only for the member themselves or an owner (seen from a second connection)', async () => {
+    const own = await signIn('lockm-own');
+    const ed = await signIn('lockm-ed');
+    const vi = await signIn('lockm-vi');
+    const tm = await signIn('lockm-tm');
+    const out = await signIn('lockm-out');
+    const space = await newSpace(own.token, 'Lock members');
+    await join(own, ed, space, 'lockm-ed@example.com', 'editor');
+    await join(own, vi, space, 'lockm-vi@example.com', 'viewer');
+    await join(own, tm, space, 'lockm-tm@example.com', 'editor');
+    const cases: [string, string | null, boolean][] = [
+      ['no app.user_id', null, false],
+      ['editor on another member', ed.id, false],
+      ['viewer on another member', vi.id, false],
+      ['owner on a member', own.id, true],
+      ['member on themselves', tm.id, true],
+    ];
+    const outsiderCases: [string, string, string, boolean][] = [
+      ['owner on a non-member', own.id, out.id, false],
+      ['non-member on a member', out.id, tm.id, false],
+    ];
+    for (const [label, caller, target, expected] of [
+      ...cases.map(([l, c, e]) => [l, c, tm.id, e] as const),
+      ...outsiderCases,
+    ]) {
+      const c = await txAs(caller);
+      try {
+        await c.query('select lock_membership($1, $2)', [space, target]);
+        expect([label, await rowLocked('users', target), await rowLocked('spaces', space)]).toEqual(
+          [label, expected, expected],
+        );
+      } finally {
+        await c.query('rollback');
+        await c.end();
+      }
+    }
   });
 
   it('deleting an account clears its avatar: the tombstone and the former member entry have none', async () => {

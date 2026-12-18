@@ -577,6 +577,10 @@ Note (2026-12-17, decided by Sergey): invite emails and the avatar.
   deletion is refused by `t8_owner` (it re-reads the creator `for key share`: 42501 `account_deleted`,
   403), and a second concurrent `delete_account` gets 42501 `account_deleted` (403).
 
+Note (2026-12-17, decided by Sergey): expired and revoked invites sent to a deleted user's email keep that
+address. `delete_account` clears `email` only on the invites the user accepted; an expired or revoked
+invite was never accepted, so it stays as the owner sent it (like a pending one). No code change.
+
 ## Open items (guesses to verify before building)
 
 - `@blocknote/server-util` converts Yjs state to blocks in Node without a browser.
