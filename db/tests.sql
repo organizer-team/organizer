@@ -1,11 +1,18 @@
--- Behavioural tests for schema.sql. Run as superuser on an empty database:
---   psql -v ON_ERROR_STOP=1 -f schema.sql -f tests.sql
+-- Behavioural tests for schema.sql. Run as superuser on an empty database (run.sh does this):
+--   psql -v ON_ERROR_STOP=1 -v rrule_vectors="$(cat ../packages/rules/src/rrule-vectors.json)" \
+--     -f schema.sql -f tests.sql
+-- rrule_vectors: the shared RRULE test vectors, also used by the @organizer/rules tests.
 -- Every check prints "ok: ..." or aborts the script with an exception.
 
 \set ON_ERROR_STOP on
 set client_min_messages = notice;
 
 create schema test;
+
+-- The shared RRULE vectors (packages/rules/src/rrule-vectors.json, passed in by run.sh).
+create table test.rrule_vectors as
+  select v->>'rule' as rule, (v->>'valid')::boolean as valid
+    from jsonb_array_elements((:'rrule_vectors')::jsonb -> 'vectors') v;
 
 create function test.check(p_ok boolean, p_msg text) returns void language plpgsql as $$
 begin
@@ -495,10 +502,10 @@ end $$;
 select test.as_user('a');
 
 do $$
-declare team uuid; t uuid; r record;
+declare team uuid := gen_random_uuid(); t uuid; r record;
 begin
-  -- Alice creates a second, shared space through a plain INSERT ... RETURNING
-  insert into spaces (title) values ('Team') returning id into team;
+  -- Alice creates a second, shared space: her own id, no RETURNING, then a select (spaces_select)
+  insert into spaces (id, title) values (team, 'Team');
   perform set_config('t.space_team', team::text, false);
   perform test.check((select space_id from spaces where id = team) = team
                      and (select role from space_members where space_id = team and user_id = test.id('a')) = 'owner',
@@ -1208,7 +1215,8 @@ begin
   perform test.as_user('a');
 
   -- spaces and their owner membership
-  insert into spaces (title) values ('Live') returning id into lv;
+  lv := gen_random_uuid();
+  insert into spaces (id, title) values (lv, 'Live');
   perform test.notices_are(array[test.n('space.created', lv, lv, 1), test.n('member.created', test.id('a'), lv, null)],
                            'creating a space notifies space.created and member.created for the owner');
   update spaces set title = 'Live 2' where id = lv;
@@ -1285,7 +1293,8 @@ begin
   insert into tasks (space_id, title) values (sp, 'L4') returning id into t;
   insert into events (space_id, title, start_at, end_at, start_local, end_local)
     values (sp, 'L4', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
-  insert into spaces (title, created_by) values ('L4 space', b) returning id into s2;
+  s2 := gen_random_uuid();
+  insert into spaces (id, title, created_by) values (s2, 'L4 space', b);
   perform test.check((select (created_by, updated_by) = (a, a) from projects where id = pr)
                      and (select (created_by, updated_by) = (a, a) from areas where id = ar)
                      and (select (created_by, updated_by) = (a, a) from folders where id = f)
@@ -2713,24 +2722,11 @@ begin
                        where table_schema = 'public' and table_name = 'tasks' and column_name like 'repeat%')
                      = '{repeat_count,repeat_mode,repeat_rule,repeat_start}',
                      'tasks have repeat_rule, repeat_start, repeat_mode, repeat_count');
-  perform test.check((select bool_and(is_valid_rrule(r)) from unnest(array[
-                       'FREQ=DAILY', 'FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR', 'BYDAY=-1FR;FREQ=MONTHLY',
-                       'FREQ=MONTHLY;BYDAY=4SU', 'FREQ=MONTHLY;BYMONTHDAY=31', 'FREQ=YEARLY;UNTIL=20280229',
-                       'FREQ=DAILY;COUNT=1000', 'FREQ=DAILY;INTERVAL=999', 'FREQ=DAILY;COUNT=1']) r),
-                     'is_valid_rrule accepts the grammar (weekly days, Nth weekday, month day, UNTIL, COUNT, bounds)');
-  perform test.check(not (select bool_or(coalesce(is_valid_rrule(r), true)) from unnest(array[
-                       '', 'RRULE:FREQ=DAILY', 'freq=daily', 'FREQ=DAILY;', 'INTERVAL=2', 'FREQ=HOURLY',
-                       'FREQ=DAILY;FREQ=DAILY', 'FREQ=DAILY;INTERVAL=0', 'FREQ=DAILY;INTERVAL=1000',
-                       'FREQ=DAILY;INTERVAL=01', 'FREQ=DAILY;COUNT=0', 'FREQ=DAILY;COUNT=1001',
-                       'FREQ=DAILY;COUNT=2;UNTIL=20271231', 'FREQ=DAILY;UNTIL=20270230',
-                       'FREQ=DAILY;UNTIL=20270229', 'FREQ=DAILY;UNTIL=20271231T000000Z', 'FREQ=DAILY;BYDAY=MO',
-                       'FREQ=YEARLY;BYDAY=MO', 'FREQ=WEEKLY;BYDAY=1MO', 'FREQ=WEEKLY;BYDAY=MO,MO',
-                       'FREQ=WEEKLY;BYDAY=MO,,TU', 'FREQ=MONTHLY;BYDAY=MO', 'FREQ=MONTHLY;BYDAY=5MO',
-                       'FREQ=MONTHLY;BYDAY=+1MO', 'FREQ=MONTHLY;BYDAY=1MO,2MO', 'FREQ=MONTHLY;BYMONTHDAY=0',
-                       'FREQ=MONTHLY;BYMONTHDAY=32', 'FREQ=MONTHLY;BYMONTHDAY=1,2', 'FREQ=WEEKLY;BYMONTHDAY=1',
-                       'FREQ=MONTHLY;BYMONTHDAY=1;BYDAY=1MO', 'FREQ=MONTHLY;BYSETPOS=1', 'FREQ=WEEKLY;WKST=SU',
-                       'FREQ=DAILY;BYHOUR=9']) r),
-                     'is_valid_rrule rejects everything outside the grammar');
+  perform test.check((select count(*) filter (where valid) > 0 and count(*) filter (where not valid) > 0
+                        from test.rrule_vectors),
+                     'the shared RRULE vectors are loaded (valid and invalid cases)');
+  perform test.check((select bool_and(coalesce(is_valid_rrule(rule), false) = valid) from test.rrule_vectors),
+                     'is_valid_rrule agrees with every shared RRULE vector (rrule-vectors.json)');
   perform test.check(not is_valid_rrule(null), 'is_valid_rrule(null) is false');
 end $$;
 
@@ -3550,14 +3546,7 @@ begin
   perform test.check((select indexdef from pg_indexes where indexname = 'events_range_idx')
                      like '%(space_id, start_at, recurrence_end_at) WHERE ((deleted_at IS NULL) AND (archived_at IS NULL))',
                      'events_range_idx is (space_id, start_at, recurrence_end_at) over active rows');
-  perform test.check((select bool_and(is_valid_rrule(r)) from unnest(array[
-                       'FREQ=DAILY;UNTIL=20271231T235959', 'FREQ=WEEKLY;UNTIL=20270101T000000']) r),
-                     'is_valid_rrule accepts a local date-time UNTIL');
-  perform test.check(not (select bool_or(is_valid_rrule(r)) from unnest(array[
-                       'FREQ=DAILY;UNTIL=20271231T240000', 'FREQ=DAILY;UNTIL=20271231T236000',
-                       'FREQ=DAILY;UNTIL=20271231T235960', 'FREQ=DAILY;UNTIL=20271231T2359',
-                       'FREQ=DAILY;UNTIL=20271231T', 'FREQ=DAILY;UNTIL=20270230T090000']) r),
-                     'is_valid_rrule rejects a malformed local date-time UNTIL');
+  -- local date-time UNTIL forms (valid and malformed): the shared RRULE vectors, checked above
   perform test.check(has_column_privilege('organizer_app', 'public.events', 'start_local', 'insert')
                      and has_column_privilege('organizer_app', 'public.events', 'start_date', 'insert')
                      and has_column_privilege('organizer_app', 'public.events', 'rrule', 'insert')
@@ -3839,9 +3828,9 @@ end $$;
 -- sc1 owns "Search team" (sc3 a member, removed below); sc4 owns "Search gone" (trashed below)
 select test.as_user('sc1');
 do $$
-declare team uuid; ft uuid; ft2 uuid; fo uuid; v uuid;
+declare team uuid := gen_random_uuid(); ft uuid; ft2 uuid; fo uuid; v uuid;
 begin
-  insert into spaces (title) values ('Search team') returning id into team;
+  insert into spaces (id, title) values (team, 'Search team');
   perform set_config('t.sc_team', team::text, false);
   perform test.add_member(team, test.id('sc3'), 'editor');
   insert into projects (space_id, title, position) values (team, 'Needle plan', 'a0') returning id into v;
@@ -3877,9 +3866,9 @@ begin
 end $$;
 select test.as_user('sc4');
 do $$
-declare gone uuid; v uuid;
+declare gone uuid := gen_random_uuid(); v uuid;
 begin
-  insert into spaces (title) values ('Search gone') returning id into gone;
+  insert into spaces (id, title) values (gone, 'Search gone');
   insert into documents (space_id, title, position) values (gone, 'needle gone', 'a0') returning id into v;
   perform set_config('t.sc_gone_doc', v::text, false);
   update spaces set deleted_at = now() where id = gone;
@@ -4453,6 +4442,67 @@ begin
   perform test.check(not exists (select 1 from spaces where id = test.id('acc_personal'))
                      and exists (select 1 from users where id = test.id('acc1')),
                      'purge_trash removes a deleted account''s personal space; the tombstone stays');
+end $$;
+
+-- review item 16: documents current behaviour, fix queued for plan section 7.
+-- write_revision (security definer) trusts the GUCs app.revision_op and app.restored_from, which any
+-- role can set with set_config. These checks assert that organizer_app CAN forge them today (a plain
+-- edit recorded as a restore of an arbitrary version, a delete, a create with a restored_from); when
+-- the fix lands they must be inverted.
+do $$
+declare sp uuid; t uuid; r record;
+begin
+  perform test.as_admin();
+  insert into spaces (title, created_by) values ('Item 16', test.id('a')) returning id into sp;
+  perform test.as_user('a');
+  insert into tasks (space_id, title) values (sp, 'Plain') returning id into t;
+  -- a plain title edit, with the GUCs set by the caller (organizer_app, editor/owner)
+  perform set_config('app.revision_op', 'restore', false);
+  perform set_config('app.restored_from', '999', false);
+  update tasks set title = 'Edited' where id = t;
+  perform set_config('app.revision_op', 'delete', false);
+  perform set_config('app.restored_from', '', false);
+  update tasks set title = 'Edited again' where id = t;
+  -- on insert the op cannot be forged ('create'), but restored_from can
+  perform set_config('app.revision_op', 'restore', false);
+  perform set_config('app.restored_from', '7', false);
+  insert into tasks (space_id, title) values (sp, 'Forged create');
+  perform set_config('app.revision_op', '', false);
+  perform set_config('app.restored_from', '', false);
+  perform test.as_admin();
+  select op, restored_from, changed_fields into r from revisions
+   where entity_type = 'task' and entity_id = t and version = 2;
+  perform test.check(r.op = 'restore' and r.restored_from = 999 and r.changed_fields = '{title}',
+                     'review item 16 (current behaviour): organizer_app forges a plain edit as a restore of a nonexistent version 999');
+  perform test.check((select op from revisions where entity_type = 'task' and entity_id = t and version = 3) = 'delete'
+                     and (select deleted_at from tasks where id = t) is null,
+                     'review item 16 (current behaviour): organizer_app forges op delete on an edit that trashes nothing');
+  perform test.check((select v.op = 'create' and v.restored_from = 7 from revisions v join tasks k on k.id = v.entity_id
+                       where k.space_id = sp and k.title = 'Forged create' and v.version = 1),
+                     'review item 16 (current behaviour): on insert op stays create, restored_from is forged');
+  perform test.check(has_function_privilege('organizer_app', 'set_config(text, text, boolean)', 'execute'),
+                     'review item 16: organizer_app can call set_config (the GUCs are not protected)');
+end $$;
+
+-- ---------------------------------------------------------------- creating a space (spaces_select)
+
+do $$
+declare sp uuid := gen_random_uuid();
+begin
+  perform test.as_user('a');
+  perform test.fails('insert into spaces (title) values (''Returning'') returning id',
+                     'INSERT ... RETURNING of a space is refused (no membership during the statement)', '42501');
+  insert into spaces (id, title) values (sp, 'Own id');
+  perform test.check((select title from spaces where id = sp) = 'Own id',
+                     'a space inserted with an own id is readable by its creator in the next statement');
+  -- still the same transaction (created_at = now()): the creator hands the space over and leaves
+  perform test.as_admin();
+  perform test.add_member(sp, test.id('b'), 'owner');
+  perform test.as_user('a');
+  delete from space_members where space_id = sp and user_id = test.id('a');
+  perform test.check(not exists (select 1 from spaces where id = sp),
+                     'a creator without a membership does not see the space, even in the transaction that created it');
+  perform test.as_admin();
 end $$;
 
 select 'ALL TESTS PASSED' as result;

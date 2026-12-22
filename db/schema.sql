@@ -437,9 +437,9 @@ create table documents (
   folder_id               uuid,
   home_changed_at         timestamptz not null default now(),
   title                   text not null check (title = btrim(title) and char_length(title) <= 200),
-  labels                  text[] not null default '{}',
+  labels                  text[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it
   position                text not null default 'a0' collate "C" check (is_valid_position(position)),
-  is_pinned               boolean not null default false,
+  is_pinned               boolean not null default false,  -- reserved, not used by the API; clients must not display or write it
   content                 jsonb not null default '[]',   -- editor block tree (for reads and search)
   ydoc                    bytea,                         -- Yjs update, source of truth during co-editing
   plain_text              text not null default '',
@@ -463,6 +463,10 @@ create table documents (
 );
 comment on column documents.ydoc is
   'Yjs update (Y.encodeStateAsUpdate) of the document; the BlockNote XML fragment is named "blocknote".';
+comment on column documents.labels is
+  'Reserved, not used by the API; clients must not display or write it.';
+comment on column documents.is_pinned is
+  'Reserved, not used by the API; clients must not display or write it.';
 create index documents_home_idx   on documents (space_id, home, folder_id, position)
   where deleted_at is null and archived_at is null;
 create index documents_inbox_idx  on documents (space_id, home_changed_at desc, id)
@@ -499,7 +503,7 @@ create table tasks (
   -- completions logged since the rule was set (for COUNT); written only by complete_task,
   -- undo_task_completion and trigger t1_routine (reset to 0 when repeat_rule or repeat_start changes)
   repeat_count    int not null default 0 check (repeat_count >= 0),
-  labels          text[] not null default '{}',
+  labels          text[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it
   position        text not null default 'a0' collate "C" check (is_valid_position(position)),
   version         int not null default 1,
   created_by      uuid references users (id) on delete set null,
@@ -531,6 +535,8 @@ create index tasks_title_idx    on tasks (space_id, title collate "C", id)
   where deleted_at is null and archived_at is null;
 create index tasks_assignee_idx on tasks (space_id, assignee_id)
   where deleted_at is null and archived_at is null;
+comment on column tasks.labels is
+  'Reserved, not used by the API; clients must not display or write it.';
 create index tasks_labels_idx   on tasks using gin (labels);
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
 create index tasks_title_trgm_idx on tasks using gin (title gin_trgm_ops);
@@ -586,9 +592,9 @@ create table events (
   end_at          timestamptz not null,            -- derived (API)
   recurrence_end_at timestamptz,                   -- derived (API); null = never ends
   location        text,
-  reminders       int[] not null default '{}',              -- minutes before start
-  attendee_ids    uuid[] not null default '{}',
-  labels          text[] not null default '{}',
+  reminders       int[] not null default '{}',  -- minutes before start; reserved, not used by the API; clients must not display or write it
+  attendee_ids    uuid[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it
+  labels          text[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it
   position        text not null default 'a0' collate "C" check (is_valid_position(position)),
   version         int not null default 1,
   created_by      uuid references users (id) on delete set null,
@@ -628,6 +634,12 @@ create index events_range_idx  on events (space_id, start_at, recurrence_end_at)
 -- the calendar's second candidate query (f.3): series with exceptions (moved occurrences)
 create index events_exceptions_idx on events (space_id)
   where rrule is not null and exceptions <> '{}'::jsonb and deleted_at is null and archived_at is null;
+comment on column events.reminders is
+  'Reserved, not used by the API; clients must not display or write it.';
+comment on column events.attendee_ids is
+  'Reserved, not used by the API; clients must not display or write it.';
+comment on column events.labels is
+  'Reserved, not used by the API; clients must not display or write it.';
 create index events_labels_idx on events using gin (labels);
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
 create index events_title_trgm_idx on events using gin (title gin_trgm_ops);
@@ -3470,12 +3482,14 @@ create policy users_auth on users for all to organizer_auth
   using (deleted_at is null) with check (deleted_at is null);
 
 -- spaces
--- The second branch lets INSERT ... RETURNING see a space created in the current transaction:
--- the owner membership is added by an AFTER trigger and is not yet visible to the statement.
+-- Visible to members only. Creating a space: organizer_app inserts it with an id it chose and without
+-- RETURNING, then selects it by that id in the next statement. The owner membership comes from the AFTER
+-- trigger t8_owner, so has_role sees it once the INSERT has ended, not during it: INSERT ... RETURNING
+-- is refused (42501).
 -- No delete policy: a space is removed only by delete_space_forever, purge_trash and account deletion
 -- (security definer).
 create policy spaces_select on spaces for select to organizer_app
-  using (has_role(id, 'viewer') or (created_by = app_user_id() and created_at = now()));
+  using (has_role(id, 'viewer'));
 create policy spaces_insert on spaces for insert to organizer_app
   with check (not is_personal  -- personal spaces are created only by the sign-up trigger
               and created_by = app_user_id()

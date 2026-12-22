@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ListQuery, page } from './content.js';
+import { BaseVersion, ListQuery, page } from './content.js';
 
 /** A member's role in a space, weakest to strongest: viewer, editor, owner. */
 export const SpaceRole = z.enum(['owner', 'editor', 'viewer']);
@@ -116,6 +116,8 @@ export const SpaceSummary = z.object({
   name: z.string(),
   role: SpaceRole,
   isPersonal: z.boolean(),
+  /** The space's version: `PATCH /api/spaces/:id` sends it as `baseVersion` (E2). */
+  version: z.number().int().min(1),
 });
 export type SpaceSummary = z.infer<typeof SpaceSummary>;
 
@@ -126,9 +128,16 @@ export type SpacesResponse = z.infer<typeof SpacesResponse>;
 /** A space name: trimmed, 1–200 characters. */
 const SpaceName = z.string().trim().min(1).max(200);
 
-/** `POST /api/spaces` and `PATCH /api/spaces/:id` body. */
+/** `POST /api/spaces` body. */
 export const SpaceNameBody = z.object({ name: SpaceName });
 export type SpaceNameBody = z.infer<typeof SpaceNameBody>;
+
+/**
+ * `PATCH /api/spaces/:id` body (E2): the new name and the version it was based on. A name changed
+ * since `baseVersion` is 409 `conflict` (`current`: the SpaceSummary); above the current version 422.
+ */
+export const SpacePatchBody = z.object({ name: SpaceName, baseVersion: BaseVersion });
+export type SpacePatchBody = z.infer<typeof SpacePatchBody>;
 
 /** Path `:id` of a space route. */
 export const SpaceParams = z.object({ id: z.uuid() });

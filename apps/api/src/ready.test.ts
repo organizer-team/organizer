@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { fakeDb } from './test-utils/fake-db.js';
+import { dbTestAdminUrl } from '@organizer/db/test-gate';
 
 const config = loadConfig({
   OIDC_ISSUER: 'https://auth.example.test/realms/test',
@@ -92,7 +93,7 @@ describe('health endpoints with a fake db', () => {
 });
 
 // Superuser admin connection (scratch server only); never DATABASE_URL.
-const adminUrl = process.env.DB_TEST_ADMIN_URL;
+const adminUrl = dbTestAdminUrl('ready.test.ts');
 const DB_NAME = 'organizer_api_ready_test';
 
 function urlFor(url: string, name: string): string {

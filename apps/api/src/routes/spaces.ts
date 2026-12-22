@@ -17,6 +17,7 @@ import {
   MembersQuery,
   MembersResponse,
   SpaceNameBody,
+  SpacePatchBody,
   SpaceParams,
   SpaceSummary,
   TrashedSpacesResponse,
@@ -27,8 +28,12 @@ import { z } from 'zod';
 import type { Config } from '../config.js';
 import { withUserTx } from '../db/with-user-tx.js';
 import { decodeCursor, toPage } from '../content/cursor.js';
-import { ApiError, invalidRequest, notFound, forbidden } from '../errors.js';
+import { conflictingFields } from '../content/conflict.js';
+import { ApiError, editConflict, invalidRequest, notFound, forbidden } from '../errors.js';
 import { currentUser } from './me.js';
+
+/** The columns each API field of a space PATCH writes (conflict check). */
+const SPACE_FIELD_COLUMNS = { name: ['title'] } as const;
 
 /** Validates a request part; any failure is 400 invalid_request. */
 function parse<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
@@ -126,6 +131,7 @@ function selectSpace(trx: Transaction<DB>, spaceId: string, userId: string) {
       'spaces.title as name',
       'space_members.role as role',
       'spaces.is_personal as isPersonal',
+      'spaces.version as version',
     ])
     .where('spaces.id', '=', spaceId)
     .executeTakeFirst();
@@ -179,7 +185,8 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
   app.post('/api/spaces', async (request, reply) => {
     const me = currentUser(request);
     const { name } = parse(SpaceNameBody, request.body);
-    // The id is chosen here so the new space can be read back (spaces_select creation branch).
+    // The id is chosen here and the space read back in a second statement: INSERT ... RETURNING is
+    // refused, the owner membership exists only once the INSERT has ended (spaces_select).
     const spaceId = randomUUID();
     const row = await withUserTx(db, me.id, async (trx) => {
       await trx
@@ -192,12 +199,31 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
     return reply.code(201).send(SpaceSummary.parse(row));
   });
 
+  // E2: `baseVersion` and a field-level conflict check, like every other entity's PATCH.
   app.patch('/api/spaces/:id', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
-    const { name } = parse(SpaceNameBody, request.body);
+    const { name, baseVersion } = parse(SpacePatchBody, request.body);
     const row = await withUserTx(db, me.id, async (trx) => {
       await requireSpace(trx, id);
+      // Locked `for no key update` (E2); the update policy hides the row from a non-owner: 403.
+      const locked = await trx
+        .selectFrom('spaces')
+        .select('version')
+        .where('id', '=', id)
+        .forNoKeyUpdate()
+        .executeTakeFirst();
+      if (!locked) throw forbidden();
+      if (baseVersion > locked.version) throw new ApiError(422, 'invalid_request');
+      if (baseVersion < locked.version) {
+        const { rows } = await sql<{ f: string[] }>`
+          select changed_fields_since(${id}, ${baseVersion}) as f`.execute(trx);
+        const fields = conflictingFields(['name'], rows[0]?.f ?? [], SPACE_FIELD_COLUMNS);
+        if (fields.length > 0) {
+          const current = await selectSpace(trx, id, me.id);
+          throw editConflict(SpaceSummary.parse(current), fields);
+        }
+      }
       const updated = await trx
         .updateTable('spaces')
         .set({ title: name })

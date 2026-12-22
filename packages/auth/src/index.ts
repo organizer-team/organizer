@@ -1,8 +1,12 @@
 export { discoverJwksUri } from './discovery.js';
+export { createKeySet, type KeySet, type KeySetOptions } from './jwks.js';
 export {
   AccessTokenError,
   avatarUrlOf,
   createAccessTokenVerifier,
+  isKeyFetchFailure,
+  KeyFetchError,
+  KEYS_UNAVAILABLE,
   MAX_AVATAR_URL,
   toAuthUser,
   type AccessTokenClaims,

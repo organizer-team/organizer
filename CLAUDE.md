@@ -158,10 +158,14 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Every API route needs a valid Keycloak access token (`Authorization: Bearer <token>`, header only); the verified
   identity is resolved to our user (see the flow below). Mark a route public with `config: { public: true }` (only `GET /health`,
   `GET /health/ready` and `GET /api/client-config` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
-  Unknown routes get 401 without a token and 404 with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
+  When the signing keys cannot be fetched (Keycloak unreachable, timeout, bad JWKS response; `@organizer/auth`
+  `createKeySet`, `AccessTokenError` reason `unavailable`) the answer is 503 `{"error":"auth_unavailable"}` with
+  `Retry-After: 10` (logged at error); a token whose key was fetched before keeps working (the last fetched
+  key set is the fallback when a refetch fails).
+  Unknown routes get 401 without a token and 404 `{"error":"not_found"}` with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
 - Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. Only when the select misses, `account_deleted(sub)` (`organizer_auth` only) is asked: a deleted account's sub gets 403 `{"error":"account_deleted"}` and nothing is created (also when the insert races the deletion: trigger `t0_deleted`, 42501). The sign-in refreshes `email`, `email_verified`, `idp_name` and `avatar_url` (the `picture` claim read by `@organizer/auth` `avatarUrlOf`: a string starting `https://`, ≤ 2048 characters, printable ASCII only (U+0021–U+007E), a URL with a host and no user or password; anything else, or no claim, stores null), never `display_name`. A token without `email` gets 403 `{"error":"missing_email"}`; other `UserForbiddenError` reasons 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
-  (`inspect_invite` / `accept_invite` raise `email_not_verified`, SQLSTATE 42501: 403). Any unexpected 5xx answers `{"error":"internal"}` (details only in the log).
+  (`inspect_invite` / `accept_invite` raise `email_not_verified`, SQLSTATE 42501: 403). Any unexpected error answers 500 `{"error":"internal_error"}` (details only in the log).
 - Routes: `GET /api/me` → `{ id, name, displayName, customName, email, emailVerified, avatarUrl,
 preferences: { theme, weekStart }, personalSpaceId }` (`name` = `displayName` = the shown name,
   `customName` the name set in Organizer or null; preferences from `users.settings`, Zod defaults
@@ -184,9 +188,11 @@ name }] }`; `delete_account` in one transaction: deletes the trashed shared spac
   Organizer kc_action return page handles `kc_action_status=cancelled|error` ("Your sign-in account was
   not deleted", never success); deploy checklist `docs/deploy/keycloak-account-deletion.md`.
   `GET /api/client-config` (public) → `{ minVersion: { ios, android }, latestVersion: { ios, android } }`
-  (CE-07, from the env); `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal }] }` (spaces visible by RLS; `isPersonal` means my own personal space).
+  (CE-07, from the env); `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal, version }] }` (spaces visible by RLS; `isPersonal` means my own personal space;
+  `version` is the `baseVersion` of a rename).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
-  SpaceSummary; `PATCH /api/spaces/:id` `{ name }` → 200; `DELETE /api/spaces/:id` → 204 (soft: to the trash);
+  SpaceSummary; `PATCH /api/spaces/:id` `{ name, baseVersion }` → 200 (E2 like every PATCH: missing `baseVersion` 400, too high 422,
+  the name changed since 409 `conflict` with `current` (SpaceSummary) and `conflictingFields: ["name"]`; SpaceSummary has `version`); `DELETE /api/spaces/:id` → 204 (soft: to the trash);
   `POST /api/spaces/:id/restore` → 200 SpaceSummary (owner; the only space route that reaches a trashed space);
   `GET …/:id/members` → `{ members: [{ userId, name, email, avatarUrl, role }] }` (`?former=true`: the former members
   `{ members: [{ userId, name, email, avatarUrl, leftAt }] }`, newest first; a deleted account has
@@ -203,7 +209,8 @@ name }] }`; `delete_account` in one transaction: deletes the trashed shared spac
   `{ spaceId, spaceName, inviterName, inviterAvatarUrl, role, expiresAt }` (`inviterName`, `inviterAvatarUrl` null if that account is gone);
   `POST /api/invites/accept` `{ token }` → 200 SpaceSummary. Any token string that is not an `InviteToken`
   is 404 `invite_not_found` on both routes (the router's `maxParamLength` is 1000, `MAX_PARAM_LENGTH` in
-  `app.ts`: a longer `:token` segment matches no route, the generic 404). The request log redacts
+  `app.ts`: a longer `:token` segment matches no route: 404 `not_found` with a valid token, 401 without, through
+  `frameworkErrors`). The request log redacts
   `/api/invites/<token>` to `/api/invites/[redacted]` (`redactUrl`, req serializer set in `buildApp`). Both through `inspect_invite` / `accept_invite` (security definer, organizer_app only),
   invite first, then the user (D15), in this order: a token that is not an `InviteToken` (checked by the
   API) or no row (also a purged space's) 404 `invite_not_found`; revoked 410 `invite_revoked`; used 410
@@ -509,8 +516,11 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   on `access_revoked` refetch `/api/spaces` and leave that space; on `member.created` for yourself refetch
   `/api/spaces`; while the stream is down, poll the visible screens every 30 s; on `token_expired` (or a 401)
   reconnect with a fresh token. Polling is client side only; there is no polling endpoint.
-- Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name): 400 `invalid_request`
-  (body/params/query/cursor) / `invalid_position`, 403 `forbidden`, 404 `not_found`, 409 `already_member`
+- Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name; every error body,
+  Fastify's own too, never Fastify's `message`): 400 `invalid_request`
+  (body/params/query/cursor) / `invalid_position` / `invalid_json` (unparsable or empty JSON body) / `bad_request` (any
+  other Fastify 4xx, also a URL with a bad escape), 403 `forbidden`, 404 `not_found` (also a path parameter longer than
+  `MAX_PARAM_LENGTH`), 409 `already_member`
   (invites: plus `spaceId`, `spaceName`) /
   `already_linked` / `already_unlinked` / `invite_used` / `invite_revoked` (revoke, SQLSTATE 55000) /
   `conflict` (PATCH: plus `current`, `conflictingFields`; also SQLSTATE 40001/40P01, a serialization
@@ -520,7 +530,7 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `invite_expired` / `space_deleted` (SQLSTATE 22023), invite routes also 403 `invite_email_mismatch` /
   `email_not_verified` (42501) and 404 `invite_not_found` (P0002), auth 403 `missing_email` /
   `account_deleted` (also 42501 `account_deleted`: `t8_owner` refuses a space whose creator's account was
-  deleted meanwhile, `delete_account` without a live current user), 400 `email_mismatch` (`DELETE /api/me`), 409 `sole_owner` (SQLSTATE 55000, plus `spaces`; `DELETE /api/me`), 422 `personal_space` / `last_owner` /
+  deleted meanwhile, `delete_account` without a live current user), 400 `email_mismatch` (`DELETE /api/me`), 409 `sole_owner` (SQLSTATE 55000, plus `spaces`; `DELETE /api/me`), 413 `payload_too_large`, 415 `unsupported_media_type` (Fastify's own), 422 `personal_space` / `last_owner` /
   `cycle` / `folder_too_deep` /
   `not_a_member` (SQLSTATE 23514: a task's new assignee is not a member) /
   `use_complete` (SQLSTATE 23514: PATCH or create of a repeating task as done, or a version restore of a
@@ -528,7 +538,9 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
   an item outside Resources or in that folder) / `name_mismatch` (SQLSTATE 22023: delete a space forever
   with another name) / `range_too_large` (calendar: more than 366 days, more than 1000 occurrences of
-  a series or 5000 in a request), 429 `too_many_streams`. Events: an unknown zone (SQLSTATE 22023
+  a series or 5000 in a request), 429 `too_many_streams`, 500 `internal_error` (anything unrecognised, logged in full), 503 `auth_unavailable` (auth:
+  signing keys unavailable, `Retry-After: 10`). URLs the router rejects before any hook (bad escape, too long
+  parameter) go through `frameworkErrors` in `buildApp`: auth first (401 / 503), then 400 / 404. Events: an unknown zone (SQLSTATE 22023
   `unknown_timezone`), missing derived instants (`event_fields`) and the CHECKs `events_shape_check`,
   `events_rrule_check`, `events_rrule_until_check` (UNTIL form per `all_day`), `events_exceptions_check`,
   `events_description_check`, `tasks_rrule_until_check` (a task's UNTIL is a date) are 400
@@ -565,7 +577,13 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `BLOCKNOTE_FRAGMENT` in `@organizer/editor`.
 - Database: connects as a login granted `organizer_collab` (no table privileges), only through the
   `collab_*` security definer functions; never `withUserTx`, never `app.user_id`.
-- Token checked at connect only (`@organizer/auth`); viewers are read-only; access loss (member removed or
+- Token checked at connect only (`@organizer/auth`); collab remembers its `exp` per connection and closes
+  the connection when it passes (close code 4401, reason `token_expired`; a token without `exp` stays
+  open until disconnect; a token whose `exp` has already passed at connect, accepted only through the clock
+  tolerance, is rejected at connect with `token_expired`); clients refresh the token and reconnect shortly before `exp` (about 60 s) to
+  avoid the close, and reconnect with a fresh token after a `token_expired` close; when the signing keys
+  cannot be fetched (Keycloak down, `createKeySet`: a cached key still verifies) the connect is rejected
+  with `auth_unavailable` (logged; retry later), not `invalid_token`; viewers are read-only; access loss (member removed or
   downgraded, document, a folder above it or the space trashed, or the document or a folder above it moved
   under a trashed folder) closes the connection (LISTEN `organizer_changes`; `document.updated` rechecks
   that document's connections; `folder.deleted`, `folder.updated` and `space.deleted` recheck every
@@ -607,8 +625,13 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 - Lint: `pnpm lint`. Typecheck: `pnpm typecheck`. Format: `pnpm format` (check only: `pnpm format:check`).
 - Test: `pnpm test` (runs each workspace's `test` script: Vitest in `@organizer/shared`, `@organizer/rules`,
   `@organizer/editor`, `@organizer/api` and `@organizer/collab`). The api and collab database tests need `DB_TEST_ADMIN_URL`
-  (superuser, scratch server only) and are skipped without it. Targeted: `pnpm --filter <pkg> test`.
+  (superuser, scratch server only); without it they skip with a `WARNING` locally and fail when `CI=true`
+  (`dbTestAdminUrl` in `@organizer/db/test-gate`; `SKIP_DB_TESTS=1` opts out, set only in the CI `checks` job,
+  whose `db` job runs them). Targeted: `pnpm --filter <pkg> test`.
 - Database checks: `pnpm db:test` (or `sh db/run.sh`; PostgreSQL 16, superuser via `DB_TEST_ADMIN_URL` or the `PG*` variables; `DATABASE_URL` is ignored; exit status 0 means all checks pass; see `db/README.md`).
+- Recompute event instants: `MAINTENANCE_DATABASE_URL=… pnpm --filter @organizer/api recompute-events [--dry-run]`
+  (superuser or table owner, never the API login; after a fix of the instant code or a tzdata update; only
+  differing rows are updated, no version; see `docs/deploy/recompute-events.md`).
 - Database types: `pnpm db:codegen` regenerates `packages/db/src/types.ts` from `db/schema.sql`; run it after every
   schema change and commit the result (CI fails on drift). Same connection as `pnpm db:test`.
 - Editor prototype: see `docs/database/editor-prototype/README.md`.

@@ -8,7 +8,6 @@ import {
   isOccurrenceKey,
   isKnownZone,
   isValidDateRule,
-  isValidRule,
   isValidTimedRule,
   localToInstant,
   nextAfter,
@@ -57,26 +56,7 @@ const range = (from: string, to: string, tz = 'UTC'): ExpandRange => ({
 const iso = (d: Date) => d.toISOString();
 
 describe('grammar: UNTIL forms (f.1)', () => {
-  it.each(['FREQ=DAILY;UNTIL=20271231T235959', 'FREQ=WEEKLY;UNTIL=20270101T000000'])(
-    'accepts the local date-time %s',
-    (text) => {
-      expect(isValidRule(text)).toBe(true);
-      expect(isValidTimedRule(text)).toBe(true);
-      expect(isValidDateRule(text)).toBe(false);
-    },
-  );
-  it.each([
-    'FREQ=DAILY;UNTIL=20271231T240000',
-    'FREQ=DAILY;UNTIL=20271231T236000',
-    'FREQ=DAILY;UNTIL=20271231T235960',
-    'FREQ=DAILY;UNTIL=20271231T2359',
-    'FREQ=DAILY;UNTIL=20271231T',
-    'FREQ=DAILY;UNTIL=20271231T235959Z',
-    'FREQ=DAILY;UNTIL=20270230T090000',
-    'FREQ=DAILY;UNTIL=20271231T090000T090000',
-  ])('rejects %s', (text) => {
-    expect(isValidRule(text)).toBe(false);
-  });
+  // Accepted and rejected UNTIL forms: the shared vectors in rrule-vectors.json.
   it('a date UNTIL is a date rule, not a timed one; no UNTIL is both', () => {
     expect(isValidDateRule('FREQ=DAILY;UNTIL=20271231')).toBe(true);
     expect(isValidTimedRule('FREQ=DAILY;UNTIL=20271231')).toBe(false);

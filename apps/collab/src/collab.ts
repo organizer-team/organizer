@@ -1,6 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Server, type Connection, type Document } from '@hocuspocus/server';
-import { AccessTokenError, createAccessTokenVerifier, type JWTVerifyGetKey } from '@organizer/auth';
+import {
+  AccessTokenError,
+  createAccessTokenVerifier,
+  KEYS_UNAVAILABLE,
+  type JWTVerifyGetKey,
+} from '@organizer/auth';
 import type { DB, SpaceRole } from '@organizer/db';
 import {
   blocknoteFragment,
@@ -33,7 +38,12 @@ export interface CollabContext {
   userId: string;
   docId: string;
   role: SpaceRole;
+  /** The token's `exp` in ms since the epoch (null: the token has none, the connection stays open). */
+  expiresAt: number | null;
 }
+
+/** setTimeout's largest delay; a longer wait is re-armed. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export interface CollabOptions {
   config: CollabConfig;
@@ -452,6 +462,37 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     for (const c of connectionsWhere(() => true)) await recheck(c);
   }
 
+  /**
+   * Token expiry: a connection is closed with reason `token_expired` (code 4401) when its token's
+   * `exp` passes (the token is checked only at connect); the client reconnects with a fresh token.
+   * Keyed by socket and document (one socket may carry several documents).
+   */
+  const expiryTimers = new Map<string, NodeJS.Timeout>();
+  function armExpiry(documentName: string, socketId: string, connection: Connection): void {
+    const key = `${socketId}\u0000${documentName}`;
+    clearExpiry(documentName, socketId);
+    const { expiresAt, userId, docId } = connection.context as CollabContext;
+    if (expiresAt === null) return;
+    const delay = expiresAt - Date.now();
+    const timer = setTimeout(
+      () => {
+        expiryTimers.delete(key);
+        if (Date.now() < expiresAt) return armExpiry(documentName, socketId, connection);
+        log.info({ userId, docId }, 'collab: token expired; closing the connection');
+        connection.close({ code: 4401, reason: 'token_expired' });
+      },
+      Math.min(Math.max(delay, 0), MAX_TIMER_MS),
+    );
+    timer.unref?.();
+    expiryTimers.set(key, timer);
+  }
+  function clearExpiry(documentName: string, socketId: string): void {
+    const key = `${socketId}\u0000${documentName}`;
+    const timer = expiryTimers.get(key);
+    if (timer) clearTimeout(timer);
+    expiryTimers.delete(key);
+  }
+
   let listener: Listener | null = null;
   if (opts.listenUrl) {
     listener = createListener({
@@ -524,15 +565,26 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       if (docId === null) return reject('invalid_document_name');
       if (!token) return reject('missing_token');
       let sub: string;
+      let expiresAt: number | null;
       try {
-        sub = (await verifier.verify(token)).sub;
+        const claims = await verifier.verify(token);
+        sub = claims.sub;
+        expiresAt = typeof claims.exp === 'number' ? claims.exp * 1000 : null;
       } catch (err) {
         if (err instanceof AccessTokenError) {
+          // the signing keys could not be fetched (Keycloak down): not the token's fault
+          if (err.reason === KEYS_UNAVAILABLE) {
+            return reject('auth_unavailable', { detail: err.detail });
+          }
           return reject(err.reason === 'expired' ? 'token_expired' : 'invalid_token', {
             detail: err.reason,
           });
         }
         throw err;
+      }
+      // accepted only through the clock tolerance: already expired, so reject instead of closing at once
+      if (expiresAt !== null && expiresAt <= Date.now()) {
+        return reject('token_expired', { detail: 'expired_within_tolerance' });
       }
       const userId = await store.resolveUser(sub);
       if (userId === null) return reject('unknown_user', { docId });
@@ -543,11 +595,12 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       if (shuttingDown) reject('shutting_down');
       addPending(documentName, socketId, userId);
       if (role === 'viewer') connectionConfig.readOnly = true;
-      return { userId, docId, role } satisfies CollabContext;
+      return { userId, docId, role, expiresAt } satisfies CollabContext;
     },
 
-    async connected({ documentName, socketId, context }) {
+    async connected({ documentName, socketId, context, connection }) {
       removePending(documentName, socketId);
+      armExpiry(documentName, socketId, connection);
       log.info(
         { userId: context.userId, docId: context.docId, role: context.role },
         'collab: connected',
@@ -556,6 +609,7 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
 
     async onDisconnect({ documentName, socketId, context }) {
       removePending(documentName, socketId);
+      clearExpiry(documentName, socketId);
       log.info(
         { userId: context?.userId, docId: context?.docId, role: context?.role },
         'collab: disconnected',
@@ -664,6 +718,8 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     await server.destroy(); // closes connections, flushes stores, unloads documents
     for (const name of [...checkpointTimers.keys()]) stopTimer(name);
     for (const map of pending.values()) for (const p of map.values()) clearTimeout(p.timer);
+    for (const t of expiryTimers.values()) clearTimeout(t);
+    expiryTimers.clear();
     pending.clear();
     await listener?.close();
     await queue;

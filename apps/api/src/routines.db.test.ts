@@ -14,18 +14,15 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { dbTestAdminUrl } from '@organizer/db/test-gate';
 
 // Superuser admin connection (scratch server only); never DATABASE_URL.
-const adminUrl = process.env.DB_TEST_ADMIN_URL;
+const adminUrl = dbTestAdminUrl('routines.db.test.ts');
 const DB_NAME = 'organizer_api_routines_test';
 const LOGIN = 'organizer_api_routines_test_login';
 const PASSWORD = 'organizer-api-routines-test-login';
 const ISS = 'https://auth.example.test/realms/test';
 const WEB = 'https://web.example.test';
-
-if (!adminUrl) {
-  console.log('routines.db.test.ts skipped: DB_TEST_ADMIN_URL is not set (see db/README.md).');
-}
 
 function urlFor(url: string, name: string, user?: { name: string; password: string }): string {
   const u = new URL(url);

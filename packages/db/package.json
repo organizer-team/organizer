@@ -12,6 +12,10 @@
     "./test-roles": {
       "types": "./src/test-roles.ts",
       "default": "./src/test-roles.ts"
+    },
+    "./test-gate": {
+      "types": "./src/test-gate.ts",
+      "default": "./src/test-gate.ts"
     }
   },
   "scripts": {

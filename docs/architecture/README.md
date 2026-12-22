@@ -72,6 +72,15 @@ Signing in and calling the API:
    itself.
 5. Commit; triggers have written the revision and sent the change notice.
 
+Errors the client must handle on every call (2026-12-20): every error body is `{"error": "<code>"}`
+(plus the documented extra fields of some codes, e.g. `conflict`); Fastify's own errors are mapped too
+(400 `invalid_json`, 415 `unsupported_media_type`, 413 `payload_too_large`, 404 `not_found`, other 400
+`bad_request`), an unexpected failure is 500 `internal_error`. 401 `unauthorized` means the token is
+bad: refresh it (or sign in again). 503 `auth_unavailable` (with `Retry-After: 10`) means the API could
+not fetch Keycloak's signing keys: the token may be fine, so retry after the delay without signing out.
+Paged lists: keep paging until `nextCursor` is null; a search page can be shorter than `limit` (even
+empty) while `nextCursor` is set.
+
 Editing a task (no co-editing):
 
 1. The client sends `PATCH /tasks/:id` with the changed fields and `baseVersion`.
@@ -87,6 +96,10 @@ Editing a document (co-editing):
    in the Expo app, which hands it the token.
 2. The editor connects to Hocuspocus (`apps/collab`) under the name `document:<uuid>`; `onAuthenticate`
    checks the token and the role (`collab_check_access`), and viewers get a read-only connection.
+   The token is checked only at connect: collab closes the connection when the token's `exp` passes
+   (close code 4401, reason `token_expired`; a token without `exp` is not closed). The client refreshes
+   its token and reconnects shortly before `exp` (about 60 s before) so the close does not happen, and
+   after a `token_expired` close it reconnects with a fresh token (the Yjs state merges on resync).
 3. Yjs updates flow between editors through Hocuspocus, which autosaves `ydoc` and `content` (debounced
    2 s, at most 10 s; no new version) and notifies `document.content` over SSE.
 4. When the last editor leaves, every 10 minutes while loaded, on "Save version" (stateless message) and on

@@ -21,21 +21,19 @@ import pino from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import * as Y from 'yjs';
+import { dbTestAdminUrl } from '@organizer/db/test-gate';
+import { createKeySet, type JWTVerifyGetKey } from '@organizer/auth';
 import { createCollabServer, type CollabServer } from './collab.js';
 import { loadConfig } from './config.js';
 
 // Superuser admin connection (scratch server only); never DATABASE_URL.
-const adminUrl = process.env.DB_TEST_ADMIN_URL;
+const adminUrl = dbTestAdminUrl('collab.db.test.ts');
 const DB_NAME = 'organizer_collab_test';
 const COLLAB_LOGIN = 'organizer_collab_test_login';
 const COLLAB_PASSWORD = 'organizer-collab-test-login';
 const API_LOGIN = 'organizer_collab_test_api_login';
 const API_PASSWORD = 'organizer-collab-test-api-login';
 const ISS = 'https://auth.example.test/realms/test';
-
-if (!adminUrl) {
-  console.log('collab.db.test.ts skipped: DB_TEST_ADMIN_URL is not set (see db/README.md).');
-}
 
 function urlFor(url: string, name: string, user?: { name: string; password: string }): string {
   const u = new URL(url);
@@ -224,6 +222,8 @@ describe.skipIf(!adminUrl)(
       testHooks?: { duringRestore?: () => Promise<void> },
       /** Collects the server's log lines (JSON, level warn and above) when given. */
       logLines?: string[],
+      /** Replaces the local signing keys when given. */
+      keySet?: JWTVerifyGetKey,
     ) {
       const config = loadConfig({
         DATABASE_URL: collabUrl,
@@ -236,7 +236,7 @@ describe.skipIf(!adminUrl)(
       });
       const server = createCollabServer({
         config,
-        keySet: createLocalJWKSet({ keys: [jwk] }),
+        keySet: keySet ?? createLocalJWKSet({ keys: [jwk] }),
         db: createDb(collabUrl),
         listenUrl: collabUrl,
         address: '127.0.0.1',
@@ -447,6 +447,44 @@ describe.skipIf(!adminUrl)(
       expect(fresh.text()).not.toContain('viewer text');
     });
 
+    it('closes a connection with token_expired when its token expires; others stay open', async () => {
+      const { url } = await start();
+      const t = await team();
+      const now = Math.floor(Date.now() / 1000);
+      const short = await open(url, t.doc, await mint(t.editor.name, { exp: now + 2 }));
+      const long = await open(url, t.doc, t.owner.token);
+      const noExp = await open(url, t.doc, await mint(t.editor.name, { exp: undefined }));
+      expect(short.result).toEqual({ ok: true, readOnly: false });
+      expect(noExp.result).toEqual({ ok: true, readOnly: false });
+      expect(short.closed).toBeNull();
+      await waitFor(() => short.closed !== null, 6000);
+      expect(short.closed).toEqual({ reason: 'token_expired' });
+      await sleep(200);
+      expect(long.closed).toBeNull();
+      expect(noExp.closed).toBeNull();
+      // a reconnect with a fresh token works
+      const again = await open(url, t.doc, await mint(t.editor.name));
+      expect(again.result).toEqual({ ok: true, readOnly: false });
+    });
+
+    it('rejects with auth_unavailable when the signing keys cannot be fetched', async () => {
+      // a local JWKS endpoint that fails (no network): 500 for every request
+      const jwks = http.createServer((_, res) => res.writeHead(500).end('down'));
+      await new Promise<void>((r) => jwks.listen(0, '127.0.0.1', r));
+      try {
+        const port = (jwks.address() as AddressInfo).port;
+        const lines: string[] = [];
+        const keySet = createKeySet(new URL(`http://127.0.0.1:${port}/certs`));
+        const { url } = await start({}, undefined, lines, keySet);
+        const t = await team();
+        const c = await open(url, t.doc, t.editor.token);
+        expect(c.result).toEqual({ ok: false, reason: 'auth_unavailable' });
+        expect(lines.some((l) => l.includes('auth_unavailable'))).toBe(true);
+      } finally {
+        await new Promise((r) => jwks.close(r));
+      }
+    });
+
     it('scenario 3: rejected at connect: no token, expired, wrong aud, foreign space, trashed document, malformed name', async () => {
       const { url } = await start();
       const t = await team();
@@ -457,6 +495,11 @@ describe.skipIf(!adminUrl)(
         [
           'token_expired',
           open(url, t.doc, await mint(t.editor.name, { exp: now - 3600, iat: now - 7200 })),
+        ],
+        // expired 5 s ago: inside the clock tolerance, so it verifies, but it is rejected at connect
+        [
+          'token_expired',
+          open(url, t.doc, await mint(t.editor.name, { exp: now - 5, iat: now - 600 })),
         ],
         ['invalid_token', open(url, t.doc, await mint(t.editor.name, { aud: ['someone-else'] }))],
         ['forbidden', open(url, t.doc, stranger.token)],

@@ -118,7 +118,7 @@ describe('mapDbError', () => {
     expect(parentTrashed().extra).toEqual({});
   });
 
-  it('returns null (500 internal) for unknown pg errors and non-pg errors', () => {
+  it('returns null (500 internal_error) for unknown pg errors and non-pg errors', () => {
     expect(mapDbError(pgError('23514', 'areas_title_check'))).toBeNull();
     expect(mapDbError(pgError('22023'))).toBeNull();
     expect(mapDbError(pgError('P0002'))).toBeNull();

@@ -17,18 +17,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { withUserTx } from './db/with-user-tx.js';
+import { dbTestAdminUrl } from '@organizer/db/test-gate';
 
 // Superuser admin connection (scratch server only); never DATABASE_URL.
-const adminUrl = process.env.DB_TEST_ADMIN_URL;
+const adminUrl = dbTestAdminUrl('users.db.test.ts');
 const DB_NAME = 'organizer_api_users_test';
 // A LOGIN role like production: member of both app roles, no privileges of its own.
 const LOGIN = 'organizer_api_test_login';
 const PASSWORD = 'organizer-api-test-login';
 const ISS = 'https://auth.example.test/realms/test';
-
-if (!adminUrl) {
-  console.log('users.db.test.ts skipped: DB_TEST_ADMIN_URL is not set (see db/README.md).');
-}
 
 function urlFor(url: string, name: string, user?: { name: string; password: string }): string {
   const u = new URL(url);
@@ -189,7 +186,13 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
     expect(res.statusCode).toBe(200);
     const { spaces } = res.json() as { spaces: { id: string }[] };
     expect(spaces).toEqual([
-      { id: meA.personalSpaceId, name: 'Personal', role: 'owner', isPersonal: true },
+      {
+        id: meA.personalSpaceId,
+        name: 'Personal',
+        role: 'owner',
+        isPersonal: true,
+        version: expect.any(Number),
+      },
     ]);
     expect(spaces.map((s) => s.id)).not.toContain(meB.personalSpaceId);
   });
@@ -221,7 +224,15 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
         ((await get(app, '/api/me', token)).json() as { personalSpaceId: string }).personalSpaceId,
       ).toBe(me.personalSpaceId);
       expect((await get(app, '/api/spaces', token)).json()).toEqual({
-        spaces: [{ id: me.personalSpaceId, name: 'Personal', role: 'owner', isPersonal: true }],
+        spaces: [
+          {
+            id: me.personalSpaceId,
+            name: 'Personal',
+            role: 'owner',
+            isPersonal: true,
+            version: expect.any(Number),
+          },
+        ],
       });
     }
   });

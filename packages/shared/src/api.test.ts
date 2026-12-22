@@ -22,6 +22,7 @@ import {
   MemberRoleBody,
   MeResponse,
   SpaceNameBody,
+  SpacePatchBody,
   SpaceParams,
   SpaceRole,
   SpacesResponse,
@@ -58,7 +59,7 @@ describe('API schemas', () => {
   });
 
   it('SpacesResponse parses a list and rejects a bad role', () => {
-    const space = { id: ID, name: 'Personal', role: 'owner', isPersonal: true };
+    const space = { id: ID, name: 'Personal', role: 'owner', isPersonal: true, version: 1 };
     expect(SpacesResponse.parse({ spaces: [space] })).toEqual({ spaces: [space] });
     expect(SpacesResponse.safeParse({ spaces: [{ ...space, role: 'root' }] }).success).toBe(false);
   });
@@ -77,6 +78,15 @@ describe('request schemas', () => {
       null,
     ])
       expect(SpaceNameBody.safeParse(bad).success).toBe(false);
+  });
+
+  it('SpacePatchBody needs a name and a baseVersion >= 1', () => {
+    expect(SpacePatchBody.parse({ name: ' Team ', baseVersion: 2 })).toEqual({
+      name: 'Team',
+      baseVersion: 2,
+    });
+    for (const bad of [{ name: 'Team' }, { name: 'Team', baseVersion: 0 }, { baseVersion: 1 }])
+      expect(SpacePatchBody.safeParse(bad).success).toBe(false);
   });
 
   it('path params need UUIDs', () => {
