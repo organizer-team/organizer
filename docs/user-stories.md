@@ -8,7 +8,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 1. Mobile has full feature parity with web in v1 (members/roles, invites, trash, version history included).
 2. Navigation: one active space at a time with a space switcher; after sign-in open the last used space, else the personal space.
-3. Inside a space: PARA sections (decision 21) plus two space-wide views, "Tasks" (all tasks with filters) and "Calendar" (all events; month/week/day).
+3. Inside a space: PARA sections (decision 21) plus two space-wide views, "Tasks" (all tasks with filters) and "Calendar" (all events; month/week/day) (+ Agenda, decision 43).
 4. Task statuses: fixed set To do / In progress / Done; Done tasks are struck through and can be hidden by a filter.
 5. Assignee removed from the space stays on the task, marked "(former member)"; cannot be assigned to new tasks; any editor can reassign.
 6. **Backend change:** recurring events are Must in v1. Edit scopes "Only this event / This and following / All events". Rules: daily, weekly (chosen weekdays), monthly, yearly, interval "every N", end "never / on date / after N times".
@@ -54,6 +54,21 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 38. **Backend change (decided 2026-12-12):** deleting an account also deletes the Keycloak user (realm `myapps`, shared with other apps such as finance-tracker): right after the Organizer data is deleted, the user confirms on Keycloak's own "Delete account" page; the delete screen warns about it (ST-06).
 39. **Backend change (decided 2026-12-12):** owners can delete a space forever from Deleted spaces, confirmed by typing its name (TR-04); the 30-day purge stays.
 40. Link history (decided 2026-12-12): link changes are recorded in `link_log`, not in the project/area version; an exception to ADR-003 (decision 32 unchanged).
+41. (decided 2026-12-22) Mobile navigation (replaces the bottom tabs Spaces / Tasks / Calendar / Search / Settings of NV-08): a floating pill tab bar above the content, icons only with accessible labels: Home, Calendar, Add (+), Search, Profile (avatar); the active tab has a tinted pill. Home has a horizontally scrolling chip menu Inbox, Agenda, Projects, Areas, Resources, Tasks, with the space switcher at the top. Add opens the quick create menu (NV-06); Profile opens Profile & settings. No floating "+" buttons on screens. Task details, the repeat editor and the document editor hide the tab bar.
+42. (decided 2026-12-22) Web navigation: sidebar order Space switcher, Search (Cmd/Ctrl+K), New; section "Space": Inbox, Agenda, Projects, Areas, Resources, Tasks; "Views": Calendar; "Storage": Archive, Trash; the user at the bottom opens Profile & settings. The sidebar collapses to a 64 px icon rail (tooltips) by a button or Cmd/Ctrl+\, remembered per device; below about 1024 px it is a rail automatically, below about 768 px a drawer opened by a ☰ button. The wordmark is lowercase "organizer".
+43. (decided 2026-12-22) Agenda: a third space-wide view (extends decision 3), a new screen on both platforms (Must, NV-13, NV-14) with the groups Overdue, Today (chronological) and Tomorrow, a Now block for running events, a NOW line, past events dimmed and done tasks struck through with who and when; filters (types, assignee, projects and areas, done tasks, past events, tomorrow) saved per device.
+44. (decided 2026-12-22) No progress indicators anywhere (no bars, no "3 of 7 done"); plain task counts are fine. PA-15 (project progress) moves to Won't.
+45. (decided 2026-12-22) Projects list (PA-17) and Areas list (PA-18): sorts Manual (default; the order is shared with everyone in the space), Deadline (projects only), Title, Recently updated, Date created, with a direction toggle hidden for Manual; drag handles only in Manual; views Compact and Detailed. Sort, direction and view are remembered per device per list.
+46. (decided 2026-12-22) Area page: "Area · ongoing" badge, description, a Projects block (+ Link project), then Tasks / Docs / Events (mobile tabs, web columns); items created there go to the Resources root and are linked (decision 25).
+47. (decided 2026-12-22) Tasks view: the same five sorts (Deadline is "Due date") applied inside each status group, with a direction toggle; views Compact and With descriptions (up to 2 lines). (Manual: not in this view, answered open question 22 / decision 51.)
+48. (decided 2026-12-22) Task details: repeat editor (mobile pushed screen, web popover) with Frequency None / Daily / Weekly (weekdays) / Monthly (day of month only) / Yearly (date) / Custom (every N days/weeks/months/years), Ends Never / On date / After N times, "After you mark it Done, next due date" By schedule / From completion / Ask me, and a summary line; no backend change; "Nth weekday of the month" for routines is Won't (Nth weekday: reversed by decision 54). "Linked to" shows all links (projects ▸, areas ◆); "+ Link" opens a picker with search, a Linked section on top, then Projects and Areas; ticking links or unlinks at once.
+49. (decided 2026-12-22) Profile & settings (replaces "Settings"): Profile, Appearance (Theme Light / Dark / System and the new Style Calm (default) / Vivid, two independent axes), Calendar (first day of week), Account (sign out, delete account), About. Style is stored per account in `users.settings`, like Theme (backend change, item 17).
+50. (decided 2026-12-22) Agenda content (open questions 14–17, 26, 31): Agenda shows the active space only. Today holds tasks due today plus every task completed today whatever its due date ("Done HH:MM by <name>"; a task done today leaves Overdue), and a routine completed today stays in Today as a done row (from the completion log) besides moving to its next due date. An overdue routine is shown once, with its current due date. "Show tomorrow" off hides only the Tomorrow group (footer "That's everything for today"). A multi-day event appears on each of its days with "Day N of M", its time only on the first and last day ("from 18:00", "until 12:00"), never in Overdue or the Now block.
+51. (decided 2026-12-22) Tasks view (open questions 13, 22): the server groups by status: status is the first sort key (To do → In progress → Done), the chosen sort the second, the cursor covers both. No Manual sort (decision 20 stands); sorts Due date (default), Title, Recently updated, Date created.
+52. (decided 2026-12-22) Projects and Areas lists (open questions 18, 19, 23, 29, 30): the up to 10 open tasks of a Detailed card are ordered by due date (overdue first, then upcoming, no due date last); an area's card shows only tasks linked to the area directly; link changes count for "Recently updated" (`activity_at`); on Projects one setting per screen: sort and direction apply to Active, the view to both groups, stored per device; Completed projects are always sorted by completion date, newest first, with no sort control.
+53. (decided 2026-12-22) Navigation entries (open questions 20, 21, 24, 27): Space settings open from the space switcher on both platforms (web menu, mobile sheet), with no sidebar or Home chip entry; on mobile Archive and Trash also open from the switcher sheet (after Space settings, before Deleted spaces). Web sidebar entries only open their screen; the folder tree with drag-and-drop lives on the Resources screen.
+54. (decided 2026-12-22) One repeat editor for events and routines (open question 25): Monthly offers "On day N" and "On the Nth <weekday>" (1st–4th or last). `@organizer/rules` (`grammar.ts`, `byNthDay`) and `is_valid_rrule` are shared by `tasks.repeat_rule` and `events.rrule`, so routines offer it too; this reverses the "Nth weekday" Won't of decision 48.
+55. (decided 2026-12-22) Viewers (open question 28): the mobile Add tab stays visible but disabled; a tap shows "You can view this space but not add to it". Web "New" is the same (disabled, with that text as tooltip).
 
 ---
 
@@ -156,28 +171,30 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** user on the web, **I want** a consistent layout with a sidebar and a main area, **so that** I always know where I am and can get anywhere quickly.
 
 **Acceptance criteria**
-1. **Given** I am signed in, **when** any screen inside a space is open, **then** I see a sidebar with, from top to bottom: the space switcher, the PARA sections (PA-01: Inbox, Tasks, Calendar, Projects, Areas, Resources, Archive, Trash), and the user menu (avatar and name) at the bottom; the selected screen is in the main area.
-2. **Given** the sidebar is open, **when** I press the collapse button (or Cmd/Ctrl+\), **then** the sidebar hides and the main area takes the full width; pressing it again brings it back.
+1. **Given** I am signed in, **when** any screen inside a space is open, **then** I see a sidebar with, from top to bottom: the wordmark "organizer", the space switcher, Search (Cmd/Ctrl+K), New; the section "Space": Inbox, Agenda, Projects, Areas, Resources, Tasks; "Views": Calendar; "Storage": Archive, Trash; and my avatar and name at the bottom; the selected screen is in the main area and its entry is highlighted.
+2. **Given** the sidebar is open, **when** I press the collapse button (or Cmd/Ctrl+\), **then** it collapses to a 64 px icon rail (each icon has a tooltip with its name, the Inbox count shows as a badge) and the main area grows; pressing it again expands it.
 3. **Given** I collapsed the sidebar, **when** I reload the page, **then** it stays collapsed (stored on this device).
-4. **Given** I open the user menu, **when** it opens, **then** I see "Settings" and "Sign out".
+4. **Given** I click my avatar and name at the bottom, **when** it opens, **then** Profile & settings opens (ST-01).
 5. **Given** a screen is loading, **when** the data has not arrived yet, **then** the main area shows a skeleton and the sidebar stays usable.
-6. **Given** I am a viewer in the active space, **when** I look at the sidebar, **then** "Trash" is still shown (read only; see Trash).
+6. **Given** I am a viewer in the active space, **when** I look at the sidebar, **then** "Trash" and "Archive" are still shown (read only) and "New" is disabled with the tooltip "You can view this space but not add to it" (decision 55).
+7. **Given** I press Cmd/Ctrl+K or click Search, **when** it opens, **then** global search opens (NV-05).
 
 **Platform:** web · **Priority:** Must
-**Notes:** Decided: viewers see the trash, read only.
+**Notes:** Decided: viewers see the trash, read only. Layout per decision 42; narrow windows in NV-09.
 
 ### NV-02 Space switcher
 **As a** member of several spaces, **I want** to switch the active space, **so that** I can work in one context at a time.
 
 **Acceptance criteria**
 1. **Given** I open the switcher, **when** the list appears, **then** my personal space is first, labelled "Personal", followed by other spaces in alphabetical order, each with my role (Owner / Editor / Viewer); the active space is marked.
-2. **Given** I choose another space, **when** it opens, **then** the tree, "Tasks" and "Calendar" show that space's content, the URL changes, and it is stored as my last space.
+2. **Given** I choose another space, **when** it opens, **then** the sections, Agenda, Tasks and Calendar show that space's content, the URL changes, and it is stored as my last space.
 3. **Given** the switcher is open, **when** I choose "New space", **then** the create-space dialog opens (see Spaces & sharing).
 4. **Given** I have more than 100 spaces, **when** I scroll the list, **then** more spaces load.
 5. **Given** a space is deleted or I am removed from it while the switcher is open, **when** the live update arrives, **then** that space disappears from the list.
 6. **Given** the active space is deleted or I am removed from it, **when** the live update arrives, **then** I am moved to my personal space and see "You no longer have access to <space name>" (or "<space name> was deleted").
 7. **Given** my role in a space changes, **when** the live update arrives, **then** the role label updates at once.
 8. **Given** the space list fails to load, **when** I open the switcher, **then** I see "Couldn't load spaces" with "Retry".
+9. **Given** I open the switcher, **when** it shows, **then** below the spaces I see "Space settings" (SP-04); on mobile also "Archive" and "Trash" of the active space, then "Deleted spaces (N)" (TR-04) (decision 53).
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on Live updates (access_revoked).
@@ -219,10 +236,10 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As an** editor or owner, **I want** to create a new item from wherever I am, **so that** I can capture things fast.
 
 **Acceptance criteria**
-1. **Given** I am an editor or owner, **when** I press "New", **then** I can choose Project, Area, Folder, Document, Task or Event.
+1. **Given** I am an editor or owner, **when** I press "New" (web: in the sidebar) or the Add (+) tab (mobile), **then** I can choose Project, Area, Folder, Document, Task or Event.
 2. **Given** a Resources folder is open, **when** I create a document, task or event, **then** its home is that folder; on a project or area page it is created in the Resources root and linked (decision 25); anywhere else it goes to Inbox. Folders are created in the open folder or the Resources root.
 3. **Given** I create a document, **when** it is created, **then** it opens with the cursor in the title. For a task or event, the create form opens.
-4. **Given** I am a viewer, **when** I look at the shell, **then** "New" is not shown.
+4. **Given** I am a viewer, **when** I look at the shell, **then** "New" is disabled (web: tooltip; mobile: the Add tab stays visible but disabled) and a tap or hover shows "You can view this space but not add to it" (decision 55).
 5. **Given** the open folder, project or area was archived or deleted by someone else, **when** I try to create inside it, **then** I see "<name> is no longer available" and nothing is created.
 6. **Given** creation fails, **when** the server returns an error, **then** I see "Couldn't create <type>. Try again." and no ghost item stays in the tree.
 
@@ -244,24 +261,71 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** mobile user, **I want** navigation that feels native, **so that** the app is easy to use with one hand.
 
 **Acceptance criteria**
-1. **Given** I am signed in on mobile, **when** the app is open, **then** I see bottom tabs: Spaces, Tasks, Calendar, Search, Settings.
-2. **Given** I am on the Spaces tab, **when** I look at the top, **then** I see the active space's name; tapping it opens the space switcher as a bottom sheet.
-3. **Given** I open an area or item, **when** it opens, **then** it is pushed onto the tab's stack; iOS swipe-back and Android back return to the previous screen.
-4. **Given** I switch tabs, **when** I come back, **then** the tab's stack and scroll position are kept.
-5. **Given** a sheet or dialog is open on Android, **when** I press back, **then** it closes first; at the root of a tab, back sends the app to the background.
-6. **Given** I am a viewer, **when** I use the app, **then** create and edit actions are hidden.
+1. **Given** I am signed in on mobile, **when** the app is open, **then** I see a floating pill tab bar above the content with icons only: Home, Calendar, Add (+), Search, Profile (my avatar); each has an accessible label for VoiceOver/TalkBack, and the active tab has a tinted pill.
+2. **Given** I am on Home, **when** I look at the top, **then** I see the active space's name (tapping it opens the space switcher as a bottom sheet) and below it a horizontally scrolling chip menu: Inbox, Agenda, Projects, Areas, Resources, Tasks; the selected chip is highlighted and its screen shows below.
+3. **Given** I tap Add, **when** it opens, **then** the quick create menu (NV-06) opens as a sheet.
+4. **Given** I tap Profile, **when** it opens, **then** Profile & settings opens (ST-01).
+5. **Given** I tap Search, **when** it opens, **then** search opens with focus (NV-05).
+6. **Given** I open a project, area, folder or item, **when** it opens, **then** it is pushed onto the tab's stack; iOS swipe-back and Android back return to the previous screen.
+7. **Given** I open task details, the repeat editor or a document, **when** it shows, **then** the tab bar is hidden; it returns when I go back.
+8. **Given** I switch tabs or Home chips, **when** I come back, **then** the stack, the selected chip and the scroll position are kept.
+9. **Given** a sheet or dialog is open on Android, **when** I press back, **then** it closes first; at the root of a tab, back sends the app to the background.
+10. **Given** content scrolls under the tab bar, **when** I reach the end of a list, **then** the last row can still be scrolled above the bar; there are no floating "+" buttons on screens.
+11. **Given** I am a viewer, **when** I use the app, **then** create and edit actions are hidden; the Add tab stays visible but disabled and a tap shows "You can view this space but not add to it" (NV-06 c4, decision 55).
 
 **Platform:** mobile · **Priority:** Must
+**Notes:** Decision 41 (replaces the tabs Spaces, Tasks, Calendar, Search, Settings). Archive, Trash and Space settings open from the space switcher sheet (NV-02 c9, decision 53).
 
 ### NV-09 Responsive web
 **As a** user on a narrow window, **I want** the layout to adapt, **so that** the app stays usable.
 
 **Acceptance criteria**
-1. **Given** the window is narrower than 768 px, **when** the app is shown, **then** the sidebar is hidden and a menu button opens it as a drawer.
-2. **Given** the drawer is open, **when** I choose an item or tap outside, **then** it closes.
-3. **Given** I widen the window past 768 px, **when** the layout updates, **then** the sidebar returns in its previous state.
+1. **Given** the window is between about 768 and 1024 px wide, **when** the app is shown, **then** the sidebar is the 64 px icon rail (NV-01 c2) automatically, whatever my stored choice.
+2. **Given** the window is narrower than about 768 px, **when** the app is shown, **then** the sidebar is hidden and a ☰ button in the header opens it as a full drawer.
+3. **Given** the drawer is open, **when** I choose an entry, tap outside or press Esc, **then** it closes.
+4. **Given** I widen the window past 1024 px, **when** the layout updates, **then** the sidebar returns in my stored state (expanded or rail).
 
 **Platform:** web · **Priority:** Should
+**Notes:** Decision 42.
+
+### NV-13 Agenda
+**As a** member, **I want** one screen with what is overdue, today and tomorrow, **so that** I know what to do now without opening Tasks and Calendar.
+
+**Acceptance criteria**
+1. **Given** I open Agenda (web: sidebar; mobile: Home chip), **when** it loads, **then** I see, for the active space, the groups Overdue, Today and Tomorrow; Today holds events of today, tasks due today and every task completed today whatever its due date, in chronological order (all-day events and tasks without a time first, then timed events by start); the list ends with "That's everything up to tomorrow" and an "Open Calendar" button.
+2. **Given** there are open (not done) tasks due before today or Active projects whose deadline is before today, **when** Agenda loads, **then** they are in Overdue (oldest first) with the due date or deadline in red; Overdue is hidden when empty.
+3. **Given** an event of today has ended, **when** I look at Today, **then** it is dimmed and marked "Ended" (hidden when "Show past events" is off).
+4. **Given** a task that does not repeat was completed today (whatever its due date; a task done today leaves Overdue), **when** I look at Today, **then** it is struck through with who and when, e.g. "Done 08:40 by Anna" (hidden when "Show done tasks" is off).
+5. **Given** today is shown, **when** I look at Today, **then** a "NOW" line sits between past and coming entries at the current time and moves as time passes.
+6. **Given** a single-day event is in progress (multi-day events: c7), **when** Agenda shows, **then** a Now block at the very top shows it with title, time, "ends in N min", its linked project and location; it also stays in Today; several running events show several cards; the card disappears when the event ends.
+7. **Given** an event spans several days, **when** it covers today or tomorrow, **then** it is listed on each of its days with "Day N of M"; the time shows only on the first and last day ("from 18:00", "until 12:00"); it never appears in Overdue or the Now block; all-day events show "All day".
+8. **Given** a routine is overdue, **when** Agenda shows, **then** it is listed once with its current due date.
+9. **Given** I am an editor or owner, **when** I tick the checkbox of a task that does not repeat, **then** it is marked Done (TK-03) and shows struck through in Today with "Done HH:MM by <name>" (a task ticked in Overdue moves to Today; c4); **when** I tick a routine's checkbox, **then** it is completed as in TK-10: I see "Next: <date>" with "Undo", and it moves to the group of its new due date or leaves the Agenda; it also stays in Today as a done row "Done HH:MM by <name>" (from the completion log); viewers see checkboxes disabled.
+10. **Given** I tap an entry, **when** it opens, **then** a task opens its details (TK-02), an event its details (EV-02), a project deadline its project page.
+11. **Given** nothing is overdue, due or scheduled up to tomorrow, **when** Agenda loads, **then** I see "Nothing for today or tomorrow" with "Open Calendar" (and, for editors and owners, "New task" / "New event").
+12. **Given** times are shown, **when** the event's zone differs from mine, **then** times and the day groups use my device's time zone (EV-04); all-day events and due dates stay on their dates.
+13. **Given** the app stays open past midnight, **when** the date changes, **then** Agenda reloads: yesterday's open tasks move to Overdue, Tomorrow becomes Today.
+14. **Given** data is loading, **when** it has not arrived, **then** I see a skeleton; **given** loading fails, **then** I see "Couldn't load the agenda" with "Retry".
+15. **Given** something changes elsewhere, **when** the live update arrives, **then** Agenda updates (LU-01).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decision 43. Placed in Navigation & app shell because, like "Tasks" and "Calendar" (decision 3), it is a space-wide view across tasks, events and project deadlines, not a PARA section. Backend change (items 13, 14, 19): overdue, done today, assignee and link filters, event location and linked project; "Done by" for plain tasks. Decision 50 (active space only). "Done by" for routines comes from `task_completions.completed_by`; for plain tasks it needs backend item 14.
+
+### NV-14 Agenda filters
+**As a** member, **I want** to filter the Agenda, **so that** it shows only what matters to me.
+
+**Acceptance criteria**
+1. **Given** I am on Agenda, **when** I tap the filter icon, **then** filters open (mobile: bottom sheet; web: side panel) with: Show Tasks / Events / Project deadlines; Tasks assigned to Anyone / Me / Pick…; Projects & areas; Show done tasks; Show past events; Show tomorrow.
+2. **Given** I choose "Pick…", **when** the assignee picker opens, **then** I can select several members, "Unassigned" and former members (marked "(former member)"); events are never filtered by person.
+3. **Given** I open "Projects & areas", **when** the picker opens, **then** I can search, multi-select projects and areas, use "Select all" and select "Not linked (Inbox, Resources)" for items linked to no project or area; a project deadline shows when its project is selected.
+4. **Given** I change a filter, **when** it applies, **then** the list updates at once and the choice is saved on this device.
+5. **Given** any filter differs from the default (all types, Anyone, all projects and areas, done tasks, past events and tomorrow shown), **when** I look at the filter icon, **then** it shows a dot; "Reset" restores the defaults.
+6. **Given** "Show tomorrow" is off, **when** Agenda shows, **then** the Tomorrow group is hidden and the end line reads "That's everything for today".
+7. **Given** the filters match nothing, **when** Agenda shows, **then** I see "Nothing matches these filters" with "Reset".
+8. **Given** a selected project or member no longer exists or I lost access, **when** Agenda loads, **then** that selection is dropped silently.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decision 43. Filters are per device (client only); filtering by assignee and link needs backend item 13. c6 per decision 50.
 
 ### Could
 - NV-10 Favorites / pinned items in the sidebar.
@@ -321,13 +385,14 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** one place for a space's name, members and invites, **so that** I can see and (as owner) manage who has access.
 
 **Acceptance criteria**
-1. **Given** I am in a space, **when** I choose "Space settings" (switcher menu or sidebar), **then** I see the sections General (name), Members, Invites (owners only) and Danger zone (owners only).
+1. **Given** I am in a space, **when** I choose "Space settings" in the space switcher (web: menu; mobile: sheet), **then** I see the sections General (name), Members, Invites (owners only) and Danger zone (owners only).
 2. **Given** I am an editor or viewer, **when** I open settings, **then** everything is read only and owner-only sections are hidden.
 3. **Given** the space is my personal space, **when** I open settings, **then** Members and Invites are replaced by "Personal spaces can't be shared. Create a new space to work with others." with "New space".
 4. **Given** my role changes while settings are open, **when** the live update arrives, **then** the screen switches between owner and read-only mode without a reload.
 5. **Given** settings fail to load, **when** I open them, **then** I see "Couldn't load settings" with "Retry".
 
 **Platform:** both · **Priority:** Must
+**Notes:** Decision 53: no sidebar or Home chip entry.
 
 ### SP-05 Members list
 **As a** member, **I want** to see who is in the space and their role, **so that** I know who can see and change content.
@@ -459,17 +524,17 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** the space organised into PARA sections, **so that** I always know where things belong.
 
 **Acceptance criteria**
-1. **Given** a space is open, **when** I look at the sidebar (web) or the Spaces tab (mobile), **then** I see, in this order: Inbox (with the number of items), Tasks, Calendar, Projects, Areas, Resources, Archive, Trash.
-2. **Given** I expand Projects, **when** the list shows, **then** I see Active projects in manual order and a collapsed "Completed (N)" group; each project shows its deadline and "Overdue" when it applies.
-3. **Given** I expand Areas, **when** the list shows, **then** I see the areas in manual order.
-4. **Given** I expand Resources, **when** the tree shows, **then** I see folders (nested, expandable) and items in the Resources root in manual order, each with a type icon.
+1. **Given** a space is open, **when** I look at the sidebar (web), **then** I see the section "Space": Inbox (with the number of items), Agenda, Projects, Areas, Resources, Tasks; "Views": Calendar; "Storage": Archive, Trash (NV-01). On mobile, Home shows the chips Inbox, Agenda, Projects, Areas, Resources, Tasks and Calendar is its own tab (NV-08).
+2. **Given** I open Projects, **when** the list shows, **then** I see Active projects (in the chosen sort, PA-17) and a collapsed "Completed (N)" group; each project shows its deadline and "Overdue" when it applies.
+3. **Given** I open Areas, **when** the list shows, **then** I see the areas in the chosen sort (PA-18).
+4. **Given** I open Resources, **when** the tree shows, **then** I see folders (nested, expandable) and items in the Resources root in manual order, each with a type icon.
 5. **Given** Inbox is empty, **when** I look at the sidebar, **then** no count is shown.
-6. **Given** another member creates, renames, moves, archives or deletes something, **when** the live update arrives, **then** the sections update without losing my expanded state or scroll position.
-7. **Given** a section fails to load, **when** I expand it, **then** I see "Couldn't load" with "Retry" inside it and the rest keeps working.
+6. **Given** another member creates, renames, moves, archives or deletes something, **when** the live update arrives, **then** the open screen updates without losing my scroll position.
+7. **Given** a screen fails to load, **when** I open it, **then** I see "Couldn't load" with "Retry" and the sidebar keeps working.
 8. **Given** a list has more than 100 entries, **when** I scroll to its end, **then** "Load more" loads the next page.
 
 **Platform:** both · **Priority:** Must
-**Notes:** Replaces NV-03 (area tree). Expanded state is stored per device.
+**Notes:** Replaces NV-03 (area tree). Section order per decision 42. Web sidebar entries only open their screen; the folder tree (expanded state stored per device) and its drag-and-drop live on the Resources screen (decision 53).
 
 ### PA-02 Inbox
 **As a** member, **I want** an Inbox where new, unsorted items wait, **so that** I can capture quickly and sort later.
@@ -534,30 +599,34 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** an area page with its projects and items, **so that** I can see everything I am responsible for.
 
 **Acceptance criteria**
-1. **Given** I open an area, **when** it loads, **then** I see title, description, a "Projects" list (linked projects with status and deadline) and an "Items" list (linked tasks, documents, events), each in this area's manual order, and a "…" menu (Archive, Version history, Delete).
-2. **Given** I am an editor or owner, **when** I use "Link project" or "Link existing item", **then** I can search and link; "New project" here creates a project already linked to this area; new tasks, documents and events are created in the Resources root and linked (decision 25).
+1. **Given** I open an area, **when** it loads, **then** I see the title with the badge "Area · ongoing", the description, a "Projects" block (linked projects with status and deadline, and "+ Link project" for editors and owners), then the linked items as Tasks / Docs / Events (mobile: tabs; web: three columns), each in this area's manual order, and a "…" menu (Archive, Version history, Delete).
+2. **Given** I am an editor or owner, **when** I use "+ Link project" or "Link existing item", **then** I can search and link; "New project" here creates a project already linked to this area; new tasks, documents and events (from the Tasks, Docs or Events part) are created in the Resources root and linked (decision 25).
 3. **Given** I unlink a project or item, **when** I confirm, **then** only the link is removed, with "Undo".
 4. **Given** I drag entries within a list, **when** I drop, **then** the order is saved for this area only.
 5. **Given** "Hide completed projects" is on (default), **when** the page shows, **then** Completed projects are hidden behind "Show N completed".
 6. **Given** the area has no links, **when** it loads, **then** I see "Nothing linked to this area yet" with the link actions.
 7. **Given** the page fails to load, **when** I open it, **then** I see "Couldn't load this area" with "Retry".
+8. **Given** one of Tasks / Docs / Events is empty, **when** the page shows, **then** that tab or column shows "No <type> linked" with its create action (editors and owners).
 
 **Platform:** both · **Priority:** Must
+**Notes:** Layout per decision 46.
 
 ### PA-07 Link and unlink items, projects and areas
 **As an** editor or owner, **I want** to link an item to several projects and areas, **so that** one note or task can serve several contexts.
 
 **Acceptance criteria**
-1. **Given** I open an item's menu or details, **when** I choose "Link to project/area", **then** a picker shows Active projects and areas with search and checkboxes for the current links.
-2. **Given** I tick or untick entries, **when** I confirm, **then** links are added or removed and the chips on the item update for everyone live.
+1. **Given** I open an item's menu, or press "+ Link" in "Linked to" in its details, **when** the picker opens (web: popover; mobile: sheet), **then** it shows a search field, a "Linked" section on top with the current links, then Projects (▸) and Areas (◆) (Active ones), and the text "Linking never moves the item; unlinking never deletes it."
+2. **Given** I tick or untick an entry, **when** I do it, **then** the link is added or removed at once (no confirm button) and the chips on the item update for everyone live.
 3. **Given** I open a project, **when** I edit its "Areas" field, **then** I can link it to several areas and unlink areas.
-4. **Given** the target project or area was archived or deleted meanwhile, **when** I confirm, **then** I see "<name> is no longer available" and that link is not added; the others are.
+4. **Given** the target project or area was archived or deleted meanwhile, **when** I tick it, **then** I see "<name> is no longer available", the tick is undone and the entry leaves the list.
 5. **Given** two members change the links of the same item at the same time, **when** both arrive, **then** both sets of changes apply (adding and removing different links never conflicts).
 6. **Given** I am a viewer, **when** I look at an item, **then** I see its link chips but cannot change them.
-7. **Given** saving fails, **when** the server returns an error, **then** the previous links come back and I see "Couldn't update links."
+7. **Given** saving fails, **when** the server returns an error, **then** that entry's previous state comes back and I see "Couldn't update links."
+8. **Given** the item itself is archived, **when** I open its details, **then** "+ Link" is not shown and the chips are read only.
+9. **Given** search matches nothing, **when** I type, **then** I see "No projects or areas match".
 
 **Platform:** both · **Priority:** Must
-**Notes:** Links are many-to-many; link changes are recorded in the link history (`link_log`), not in the project/area version (decisions 21, 40). Completed projects are not offered in the picker, but existing links to them stay.
+**Notes:** Links are many-to-many; link changes are recorded in the link history (`link_log`), not in the project/area version (decisions 21, 40). Completed projects are not offered in the picker, but existing links to them stay (shown in "Linked"). Picker per decision 48.
 
 ### PA-08 Resources and folders
 **As an** editor or owner, **I want** to keep reference material in Resources with nested folders, **so that** every item has a clear home.
@@ -567,7 +636,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 2. **Given** I choose "New folder" (in the root or inside a folder), **when** I type a title (1–200) and confirm, **then** the folder is created at the end; an empty title cancels.
 3. **Given** I rename a folder, **when** I save, **then** everyone sees the new name live; concurrent rename shows the conflict choice.
 4. **Given** I choose "Move to…" on an item or folder, **when** the dialog opens, **then** it shows Inbox (items only), the Resources root and the folder tree; a folder and its descendants are disabled as targets for itself.
-5. **Given** I drag items or folders within a list (web: also in the sidebar tree; mobile: long-press), **when** I drop, **then** the new order or new parent is saved and everyone sees it live; two people reordering at once both apply without a conflict dialog.
+5. **Given** I drag items or folders within a list (web: also in the folder tree on the Resources screen; mobile: long-press), **when** I drop, **then** the new order or new parent is saved and everyone sees it live; two people reordering at once both apply without a conflict dialog.
 6. **Given** I choose "Add link here" in a folder, **when** I pick an item from Resources, **then** a link to it appears in the folder; removing the link never moves or deletes the item.
 7. **Given** the target folder was archived or deleted meanwhile, **when** I move something into it, **then** I see "That folder is no longer available" and nothing moves.
 8. **Given** a folder is empty, **when** I open it, **then** I see "This folder is empty" and create actions (editors and owners).
@@ -580,7 +649,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** to see where an item lives and what it is linked to, **so that** I understand its context.
 
 **Acceptance criteria**
-1. **Given** I open a task, document or event, **when** it loads, **then** I see its home as breadcrumbs (Inbox, or Resources › folder › …) and chips for every linked project and area.
+1. **Given** I open a task, document or event, **when** it loads, **then** I see its home as breadcrumbs (Inbox, or Resources › folder › …) and a "Linked to" row with chips for every linked project (▸) and area (◆), and "+ Link" for editors and owners (PA-07).
 2. **Given** I click a chip, **when** I have access, **then** that project or area opens.
 3. **Given** a linked project is Completed, **when** I look at the chips, **then** its chip shows a check mark.
 4. **Given** an item is linked to an archived project, **when** I look at the chips, **then** that chip is greyed with "Archived".
@@ -592,7 +661,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As an** editor or owner, **I want** to mark a project completed, **so that** it leaves my active list before I decide to archive it.
 
 **Acceptance criteria**
-1. **Given** an Active project, **when** I choose "Mark completed", **then** its status becomes Completed, it moves to the "Completed" group in the sidebar, its "Overdue" mark disappears, and I see "Project completed" with "Archive now" and "Undo".
+1. **Given** an Active project, **when** I choose "Mark completed", **then** its status becomes Completed, it moves to the "Completed" group of the Projects list, its "Overdue" mark disappears, and I see "Project completed" with "Archive now" and "Undo".
 2. **Given** a Completed project, **when** I choose "Reopen", **then** it becomes Active again at the end of the Active list.
 3. **Given** linked tasks are not done, **when** I mark the project completed, **then** I see "N linked tasks are still open. Complete the project anyway?"; the tasks are not changed.
 4. **Given** another member changed the status a moment earlier, **when** my change arrives, **then** I see the conflict choice.
@@ -643,14 +712,48 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 27 (assumption).
 
+### PA-17 Projects list: sort and views
+**As a** member, **I want** to sort the Projects list and choose how much it shows, **so that** I can scan projects the way I need.
+
+**Acceptance criteria**
+1. **Given** I open Projects, **when** I open the sort menu, **then** I can choose Manual (default), Deadline, Title, Recently updated or Date created.
+2. **Given** a sort other than Manual, **when** it applies, **then** a direction toggle shows (Deadline: Soonest / Latest; Title: A–Z / Z–A; Recently updated and Date created: Newest / Oldest; Recently updated counts field changes and link changes, `activity_at`); projects without a deadline are last in both Deadline directions; for Manual the toggle is hidden.
+3. **Given** Manual is chosen and I am an editor or owner, **when** I look at the list, **then** drag handles show and dragging saves the order for everyone in the space; in any other sort there are no drag handles.
+4. **Given** I choose the view Compact, **when** the list shows, **then** each project is one row with title and deadline.
+5. **Given** I choose the view Detailed, **when** the list shows, **then** each project is a card with title, deadline badge ("Overdue" highlighted for an Active project past its deadline), description, up to 10 open linked tasks (title only, no checkboxes; by due date: overdue first, then upcoming, no due date last) and "+N more open tasks", linked areas, and the numbers of linked documents and events.
+6. **Given** any view, **when** it shows, **then** there is no progress indicator (no bar, no "3 of 7 done").
+7. **Given** I change sort, direction or view, **when** I come back on this device, **then** they are restored (one setting per Projects screen: sort and direction apply to Active, the view to both groups; stored per device).
+8. **Given** the Completed group, **when** it is open, **then** its projects are always sorted by completion date, newest first, with no sort control and no drag handles; the chosen view applies.
+9. **Given** projects change elsewhere, **when** the live update arrives, **then** the list re-sorts; loading fails, **then** "Couldn't load projects" with "Retry".
+10. **Given** there are no projects, **when** the list loads, **then** I see "No projects yet" with "New project" (editors and owners).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decisions 44, 45. Preferences are per device (client only). Backend change (items 15, 16, 20): sort parameters, open tasks and counts per row, `activity_at`. Decision 52.
+
+### PA-18 Areas list: sort and views
+**As a** member, **I want** to sort the Areas list and choose how much it shows, **so that** I can see my areas of responsibility at a glance.
+
+**Acceptance criteria**
+1. **Given** I open Areas, **when** I open the sort menu, **then** I can choose Manual (default), Title, Recently updated or Date created (no Deadline).
+2. **Given** a sort other than Manual, **when** it applies, **then** a direction toggle shows (A–Z / Z–A, Newest / Oldest; Recently updated counts field changes and link changes (`activity_at`)); for Manual it is hidden.
+3. **Given** Manual is chosen and I am an editor or owner, **when** I look at the list, **then** drag handles show and the order is shared with everyone in the space; other sorts have no drag handles.
+4. **Given** the view Compact, **when** the list shows, **then** each area is one row with title and the number of linked projects.
+5. **Given** the view Detailed, **when** the list shows, **then** each area is a card with description, linked projects as chips with their deadline, up to 10 open tasks linked to the area directly (not through its projects; no checkboxes; by due date: overdue first, then upcoming, no due date last) and "+N more open tasks", and the numbers of linked documents and events; no progress indicator.
+6. **Given** I change sort, direction or view, **when** I come back on this device, **then** they are restored.
+7. **Given** there are no areas, **when** the list loads, **then** I see "No areas yet" with "New area" (editors and owners); loading fails, **then** "Couldn't load areas" with "Retry".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decisions 44, 45, 52. Backend change (items 15, 16, 20).
+
 ### Could
 - PA-14 Starter structure template for new spaces (example projects/areas/folders).
-- PA-15 Project progress from linked tasks (e.g. "7/12 done").
+- PA-15 *(Moved to Won't, decision 44.)*
 - PA-16 Project owner (responsible member).
 
 ### Won't (v1)
 - Moving items between spaces.
 - Folders inside projects or areas.
+- Progress indicators for projects or areas (bars, "7/12 done"; was PA-15, decision 44).
 
 ---
 
@@ -844,8 +947,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** to open a task and see all its details, **so that** I can understand and update it.
 
 **Acceptance criteria**
-1. **Given** I click a task in any list, **when** it opens, **then** on the web a side panel shows it next to the list (the list stays visible); on mobile a full screen opens.
-2. **Given** the task is open, **when** it loads, **then** I see title, status, assignee, due date, description, area (breadcrumbs), "Created by <name> on <date>" and "Updated <relative time>", and a "…" menu with Move to…, Copy link, Version history, Delete.
+1. **Given** I click a task in any list, **when** it opens, **then** on the web a side panel shows it next to the list (the list stays visible); on mobile a full screen opens without the tab bar (NV-08).
+2. **Given** the task is open, **when** it loads, **then** I see title, status, assignee, due date, repeat (TK-09), description, home (breadcrumbs), "Linked to" with every linked project (▸) and area (◆) and "+ Link" (PA-07, PA-09), "Created by <name> on <date>" and "Updated <relative time>", and a "…" menu with Move to…, Copy link, Version history, Delete.
 3. **Given** I am a viewer, **when** I open a task, **then** all fields are read only and the menu shows only Copy link and Version history.
 4. **Given** someone else changes a field, **when** the live update arrives, **then** the field updates in the open panel unless I am editing that field right now (then Live updates & conflicts applies).
 5. **Given** the task's URL is opened directly, **when** it loads on the web, **then** its area list (or the "Tasks" view) opens with the panel for the task.
@@ -919,20 +1022,21 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** to see all tasks of the space in one list with filters, **so that** I can plan my work across areas.
 
 **Acceptance criteria**
-1. **Given** I open "Tasks", **when** it loads, **then** I see all tasks of the active space (not in trash), each with checkbox, title, area path, assignee and due date, sorted by due date (earliest first, tasks without a date last).
+1. **Given** I open "Tasks", **when** it loads, **then** I see all tasks of the active space (not in trash), grouped by status (To do, In progress, Done), each with checkbox, title, home path, assignee and due date, sorted by due date inside each group (earliest first, tasks without a date last).
 2. **Given** I use the quick filters "Overdue", "Today" or "Assigned to me", **when** one is selected, **then** the list shows only matching tasks; I can combine one quick filter with the other filters.
 3. **Given** I open "Filters", **when** I set status (multi-select), assignee (members, Unassigned, former members), due date (overdue / today / this week / no date / range) and project / area (linked tasks) or folder (including subfolders), **then** the list updates and the active filters show as removable chips with "Clear all".
-4. **Given** "Hide done" is on (the default), **when** the list shows, **then** Done tasks are hidden; turning it off shows them at the end of their group.
-5. **Given** I change the sort (due date, created date, title), **when** it applies, **then** the list reorders; manual drag-and-drop is not available in this view.
+4. **Given** "Hide done" is on (the default), **when** the list shows, **then** the Done group is hidden; turning it off shows the Done group.
+5. **Given** I open the sort menu, **when** I choose Due date (default), Title, Recently updated or Date created, **then** the tasks are reordered inside each status group (the server sorts by status first, then by the chosen sort); a direction toggle (Soonest / Latest, A–Z / Z–A, Newest / Oldest) is shown; tasks without a due date are last in both Due date directions; manual drag-and-drop is not available in this view.
 6. **Given** the list is long, **when** I scroll to the end, **then** the next 100 tasks load.
 7. **Given** there are no tasks at all, **when** the view loads, **then** I see "No tasks yet" with "Add task" (editors and owners).
 8. **Given** filters match nothing, **when** the view loads, **then** I see "No tasks match these filters" with "Clear filters".
 9. **Given** tasks change elsewhere, **when** live updates arrive, **then** the list updates (a task that no longer matches the filters leaves the list).
 10. **Given** I come back to "Tasks" in this space on this device, **when** it opens, **then** my last filters, sort and "Hide done" are restored.
 11. **Given** the view fails to load, **when** I open it, **then** I see "Couldn't load tasks" with "Retry".
+12. **Given** I choose the view Compact or With descriptions, **when** it applies, **then** Compact shows one line per task and With descriptions adds up to 2 lines of the description under the title (cut with an ellipsis); the view is restored with the other settings (c10).
 
 **Platform:** both · **Priority:** Must
-**Notes:** Filters and sorting must be supported by the tasks list API (check: filter by status, assignee, due range, area subtree; sort; cursor pagination).
+**Notes:** Filters and sorting must be supported by the tasks list API (check: filter by status, assignee, due range, area subtree; sort; cursor pagination). Decisions 47, 51: no Manual sort (decision 20; manual order lives in folders, projects and areas). Backend change (items 15, 18): `sort=updated`, status as the first sort key and in the cursor.
 
 ### TK-08 Delete a task
 **As an** editor or owner, **I want** to delete a task, **so that** lists stay clean, with a chance to undo.
@@ -950,15 +1054,18 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As an** editor or owner, **I want** to give a task a repeat rule, **so that** recurring work comes back by itself.
 
 **Acceptance criteria**
-1. **Given** I open a task's due date picker, **when** I choose "Repeat", **then** I can set daily, weekly (chosen weekdays), monthly, yearly, "every N", and end never / on date / after N times, plus "Next due date": By schedule (default) / From completion date / Ask me.
-2. **Given** a repeat rule is set, **when** I save, **then** the task shows a repeat icon and a short rule text (e.g. "Every Mon, Wed") and is listed in Resources › Routines (all tasks with a repeat rule).
-3. **Given** a repeat rule needs a first due date, **when** none is set, **then** the first date by the rule from today is used.
-4. **Given** I choose "Stop repeating", **when** I save, **then** the task becomes a normal task keeping its current due date.
-5. **Given** another member changed the rule at the same time, **when** my change arrives, **then** I see the conflict choice.
-6. **Given** I am a viewer, **when** I look at the task, **then** I see the rule but can't change it.
+1. **Given** I choose "Repeat" in task details, **when** the repeat editor opens (mobile: a pushed screen without the tab bar; web: a popover), **then** I can set Frequency: None / Daily / Weekly (choose weekdays) / Monthly ("On day N" or "On the Nth <weekday>", 1st–4th or last) / Yearly (date) / Custom (every N days, weeks, months or years); Ends: Never / On date / After N times; and "After you mark it Done, next due date": By schedule (default) / From completion / Ask me.
+2. **Given** I change any option, **when** the editor updates, **then** a summary line shows the rule and the next due date (e.g. "Every Mon, Wed · next Wed 24 Dec").
+3. **Given** a repeat rule is set, **when** I save, **then** the task shows a repeat icon and a short rule text (e.g. "Every Mon, Wed") and is listed in Resources › Routines (all tasks with a repeat rule).
+4. **Given** a repeat rule needs a first due date, **when** none is set, **then** the first date by the rule from today is used.
+5. **Given** I choose Frequency "None" (Stop repeating), **when** I save, **then** the task becomes a normal task keeping its current due date.
+6. **Given** "After N times" with N < 1, "On date" before the first due date, Custom with N < 1, or Weekly with no weekday, **when** I try to save, **then** saving is blocked with a clear message.
+7. **Given** another member changed the rule at the same time, **when** my change arrives, **then** I see the conflict choice.
+8. **Given** I am a viewer, **when** I look at the task, **then** I see the rule but can't change it.
+9. **Given** saving fails, **when** the server returns an error, **then** the editor keeps my choices and shows "Couldn't save the repeat rule."
 
 **Platform:** both · **Priority:** Must
-**Notes:** Backend change (decision 21: routines). Same rule options as recurring events.
+**Notes:** Backend change (decision 21: routines). Editor per decisions 48 and 54: one editor for events and routines, no backend change; "On the Nth <weekday>" is supported for routines by `@organizer/rules` (`byNthDay`) and `is_valid_rrule`.
 
 ### TK-10 Complete a routine
 **As an** editor or owner, **I want** completing a routine to schedule the next one, **so that** I don't recreate it by hand.
@@ -1064,7 +1171,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** another member changed the rule at the same time, **when** my change arrives, **then** I see the conflict choice.
 
 **Platform:** both · **Priority:** Must
-**Notes:** Backend change (decision 6): rule storage and expansion of occurrences for a date range.
+**Notes:** Backend change (decision 6): rule storage and expansion of occurrences for a date range. The same repeat editor as routines (TK-09, decision 54).
 
 ### EV-06 Edit or delete a recurring event
 **As an** editor or owner, **I want** to choose which occurrences a change applies to, **so that** I can move one meeting without breaking the series.
@@ -1575,7 +1682,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** mobile user, **I want** to pull a list down to refresh it, **so that** I can force an update when I doubt it is current.
 
 **Acceptance criteria**
-1. **Given** I am on Inbox, Tasks, a project, an area, Resources/a folder, Archive or Trash, **when** I pull down at the top, **then** a refresh indicator shows and the list reloads.
+1. **Given** I am on Inbox, Agenda, Projects, Areas, Tasks, a project, an area, Resources/a folder, Archive or Trash, **when** I pull down at the top, **then** a refresh indicator shows and the list reloads.
 2. **Given** the refresh fails, **when** it ends, **then** I see "Couldn't refresh" and the old list stays.
 3. **Given** I am offline, **when** I pull to refresh, **then** I see "You're offline".
 
@@ -1633,15 +1740,17 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 ## Epic: Settings & account
 
-### ST-01 Settings screen
+### ST-01 Profile & settings screen
 **As a** user, **I want** one place for my account and preferences, **so that** I can adjust the app.
 
 **Acceptance criteria**
-1. **Given** I am signed in, **when** I choose "Settings" (web: user menu; mobile: Settings tab), **then** I see sections Profile, Preferences, Account and About.
+1. **Given** I am signed in, **when** I open "Profile & settings" (web: my avatar and name at the bottom of the sidebar; mobile: the Profile tab), **then** I see sections Profile, Appearance (Theme, Style), Calendar (first day of week), Account (sign out, delete account) and About.
 2. **Given** settings fail to load, **when** I open them, **then** I see "Couldn't load settings" with "Retry".
 3. **Given** I change a setting, **when** it saves, **then** it applies at once on this device and on my other devices after their next refresh.
+4. **Given** saving a setting fails, **when** the server returns an error, **then** the previous value comes back and I see "Couldn't save. Try again."
 
 **Platform:** both · **Priority:** Must
+**Notes:** Renamed from "Settings" (decision 49).
 
 ### ST-02 Profile and display name
 **As a** user, **I want** to set the name others see, **so that** colleagues recognise me.
@@ -1660,7 +1769,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** user, **I want** to choose light or dark mode, **so that** the app is comfortable to look at.
 
 **Acceptance criteria**
-1. **Given** I open Preferences, **when** I choose Light, Dark or System, **then** the app switches at once.
+1. **Given** I open Appearance, **when** I choose Theme Light, Dark or System, **then** the app switches at once; the chosen Style (ST-11) is kept.
 2. **Given** I chose System, **when** the OS theme changes, **then** the app follows.
 3. **Given** I sign in on another device, **when** the app starts, **then** my saved theme is applied (System by default).
 
@@ -1671,7 +1780,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** user, **I want** to choose the first day of the week, **so that** calendars match my habits.
 
 **Acceptance criteria**
-1. **Given** I open Preferences, **when** I choose Monday, Sunday or Saturday, **then** the calendar month and week views and all date pickers start the week on that day.
+1. **Given** I open the Calendar section, **when** I choose Monday, Sunday or Saturday, **then** the calendar month and week views and all date pickers start the week on that day.
 2. **Given** I never chose, **when** the app starts, **then** Monday is used.
 3. **Given** I change it while the calendar is open, **when** it saves, **then** the calendar redraws.
 
@@ -1718,6 +1827,18 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Privacy policy is required for store publishing. Sergey writes the policy texts.
 
+### ST-11 Style
+**As a** user, **I want** to choose between a calm and a vivid look, **so that** the app matches my taste independently of light or dark mode.
+
+**Acceptance criteria**
+1. **Given** I open Appearance, **when** I choose Style Calm or Vivid, **then** the app switches at once; the Theme (ST-03) is unchanged (any Theme works with any Style).
+2. **Given** I never chose, **when** the app starts, **then** Calm is used.
+3. **Given** I sign in on another device, **when** the app starts, **then** my saved style is applied.
+4. **Given** saving fails, **when** the server returns an error, **then** the previous style comes back and I see "Couldn't save. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decision 49. Stored per account in `users.settings`, like Theme. Backend change (item 17): `style: calm|vivid` in the preferences schemas, no migration.
+
 ### Could
 - ST-08 Export all my data.
 - ST-09 Date and time format settings.
@@ -1734,9 +1855,9 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 | Epic | Must | Should | Could / Won't (one line each in the epic) |
 |---|---|---|---|
 | Onboarding & sign-in (ON) | 6 | — | ON-07 · Won't: tour, guest mode |
-| Navigation & app shell (NV) | 7 | NV-09 | NV-10–12 |
+| Navigation & app shell (NV) | 9 | NV-09 | NV-10–12 |
 | Spaces & sharing (SP) | 12 | — | SP-13–15 |
-| PARA structure (PA) | 13 | — | PA-14–16 |
+| PARA structure (PA) | 15 | — | PA-14, PA-16 · Won't: progress indicators (was PA-15) |
 | Documents & co-editing (DC) | 11 | — | DC-12–17 |
 | Tasks incl. routines (TK) | 11 | — | TK-12–16 |
 | Events & calendar (EV) | 10 | EV-11 | EV-12–16 |
@@ -1745,8 +1866,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 | Live updates & conflicts (LU) | 6 | — | LU-07–08 |
 | Connection & errors (CE) | 6 | CE-07 | CE-08–09 |
 | Mobile specifics (MB) | 6 | MB-07 | MB-08–11 |
-| Settings & account (ST) | 7 | — | ST-08–10 |
-| **Total** | **107** | **4** | |
+| Settings & account (ST) | 8 | — | ST-08–10 |
+| **Total** | **112** | **4** | |
 
 NV-03 is replaced by PA-01 and PA-08 and is not counted.
 
@@ -1768,6 +1889,14 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 10. **Account** (10, 37, 38): display name, preferences (theme, first day of week), delete account with anonymisation; realm configuration: the "Delete Account" required action and the `delete-account` role in realm `myapps`, so the user deletes the Keycloak user on Keycloak's page; tombstones refuse a deleted account's sign-in (`403 account_deleted`).
 11. **Calendar and lists** (28, open questions 3, 6, 7): date-range queries across events/tasks/project deadlines; task filters and sorts; batch resolve of linked item ids.
 12. **Client version** (35): minimum supported client version.
+13. **Agenda feed** (43; NV-13, NV-14): today `GET /api/spaces/:id/calendar?from&to&tz&types` covers only part of it (expanded occurrences, tasks due in range with done ones, project deadlines in range). Missing: overdue (open tasks and Active project deadlines before `from` in one call; there is no deadline-before query), the assignee filter (incl. none and former) and the project/area link filter incl. "not linked", tasks done today but due another day, and the event's location and linked project for the Now block (Occurrence has neither). Smallest change: `overdue=true`, `assignee=`, `linkedTo=` / `unlinked=true` on the calendar route and `location` plus linked project ids on Occurrence; or a dedicated `GET /api/spaces/:id/agenda`.
+14. **Done by on plain tasks** (43; NV-13 c4): `tasks.completed_at` exists (`completedAt`) but there is no `completed_by`; only routines log `task_completions.completed_by`, and `updated_by` is a proxy only until the next edit. Smallest change: `tasks.completed_by` (references `users`) set by trigger when the status becomes done, cleared otherwise, exposed as `completedBy`.
+15. **Sorting** (45, 47; PA-17, PA-18, TK-07): the tasks view sorts `due|created|title` only (no `updated`); `…/projects` and `…/areas` sort only by position (Active) or `completed_at desc` (Completed), with no sort parameter. Smallest change: `sort=manual|deadline|title|updated|created&order=` on `…/projects` and `…/areas` (deadline for projects only, undated last), `sort=updated` on tasks, a cursor tuple per sort as in the tasks list. Grouping by status: item 18.
+16. **Open tasks and counts in list cards** (45; PA-17 c5, PA-18 c5): the lists return projects and areas only; `GET /api/projects/:id/links` per row is N+1. Smallest change: `?include=openTasks` on `…/projects` and `…/areas` returning per row up to 10 open linked tasks (lateral join, limit 10), `openTaskCount`, `documentCount`, `eventCount`, linked areas (projects) or linked projects with deadline (areas).
+17. **Style preference** (49; ST-11): add `style: calm|vivid` (default `calm`) to `Preferences` / `StoredPreferences` (`packages/shared/src/api.ts`) and `PATCH /api/me` `preferences`; stored in the `users.settings` jsonb, so no schema migration (API and Zod change only).
+18. **Tasks view grouped by status** (51; TK-07): `content/tasks-list.ts`: status (To do → In progress → Done) as the first sort key before the chosen sort, in the keyset cursor too.
+19. **Agenda: done today** (50; NV-13 c1, c4, c9): the Agenda feed also selects tasks with `completed_at` within the shown days (whatever their due date) and routine completions (`task_completions`) of those days, with who and when.
+20. **`activity_at` on projects and areas** (52; PA-17, PA-18): a new column set on content changes and on link add/remove (no new version; link history stays in `link_log`); the "Recently updated" sort uses it. Needs an edit of `db/schema.sql` (allowed while there is no production data, else an additive migration) and `pnpm db:codegen`; triggers on `item_links` and `project_areas` insert and delete; not a versioned field, not in `changed_fields`, makes no version (like the derived event instants).
 
 ## Draft screen list
 
@@ -1775,28 +1904,28 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 |---|---|---|---|
 | S-01 | Sign-in | both | ON-01, ON-02, ON-05 |
 | S-02 | Session expired dialog | both | ON-06 |
-| S-03 | App shell: sidebar (web) / tab bar + Spaces tab (mobile) | both | NV-01, NV-08, NV-09, PA-01, CE-01, CE-03 |
-| S-04 | Space switcher (menu / bottom sheet), incl. "Deleted spaces" | both | NV-02, TR-04 |
+| S-03 | App shell: sidebar (web) / pill tab bar + Home with chips (mobile; the old tabs Spaces / Tasks / Calendar / Search / Settings are replaced, decision 41) | both | NV-01, NV-08, NV-09, PA-01, CE-01, CE-03 |
+| S-04 | Space switcher (menu / bottom sheet), incl. Space settings, Archive and Trash (mobile) and "Deleted spaces" | both | NV-02, SP-04, TR-04 |
 | S-05 | Create space dialog | both | SP-01 |
 | S-06 | Space settings: General, Members, Invites, Danger zone | both | SP-02–SP-10 |
 | S-07 | Invite link dialog | both | SP-09 |
 | S-08 | Invite acceptance and invite error screens | both | SP-11, SP-12, ON-05 |
 | S-09 | Inbox | both | PA-02, TK-01, MB-04, MB-05 |
-| S-10 | Projects list and project page | both | PA-01, PA-03, PA-04, PA-10 |
+| S-10 | Projects list and project page (list variants in S-40) | both | PA-01, PA-03, PA-04, PA-10, PA-17 |
 | S-11 | New / edit project form | both | PA-03 |
-| S-12 | Areas list and area page | both | PA-05, PA-06 |
+| S-12 | Areas list and area page (list variants in S-40; area page layout in S-41) | both | PA-05, PA-06, PA-18 |
 | S-13 | Resources and folder page | both | PA-08 |
 | S-14 | Move to… dialog | both | PA-08, PA-02 |
-| S-15 | Link to project/area picker; Link existing item picker | both | PA-04, PA-06, PA-07 |
+| S-15 | Link to project/area picker (web popover / mobile sheet: search, Linked section, Projects ▸, Areas ◆, instant tick); Link existing item picker | both | PA-04, PA-06, PA-07, PA-09, TK-02 |
 | S-16 | Archive dialog (project/area options) | both | PA-11 |
 | S-17 | Archive section | both | PA-12 |
 | S-18 | Document editor (web; mobile WebView) | both | DC-01–DC-11, MB-01 |
 | S-19 | Task list rows and quick add (shared component) | both | TK-01, TK-03, MB-05 |
 | S-20 | Task details (side panel / full screen) | both | TK-02–TK-06, TK-08, TK-09–TK-11, PA-09 |
-| S-21 | "Tasks" view with filters | both | TK-07 |
+| S-21 | "Tasks" view with filters, sort menu, Compact / With descriptions | both | TK-07 |
 | S-22 | Calendar: month / week / day | both | EV-07, EV-08, EV-09, EV-11 |
 | S-23 | Event form and event details | both | EV-01–EV-06, EV-10, PA-09 |
-| S-24 | Repeat rule editor (events and routines) | both | EV-05, TK-09 |
+| S-24 | Repeat rule editor (one editor for events and routines: mobile pushed screen, web popover, Frequency incl. Monthly "On day N" / "On the Nth <weekday>", Ends, next due date mode for routines, summary line) | both | EV-05, TK-09 |
 | S-25 | Recurring scope dialog | both | EV-06, EV-10, EV-11 |
 | S-26 | Trash section and trash preview | both | TR-01–TR-03, TR-05, TR-06 |
 | S-27 | Version history panel (fields; document Text/Details tabs) | both | VH-01–VH-06 |
@@ -1806,9 +1935,15 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 | S-31 | Quick create menu | both | NV-06 |
 | S-32 | Not found / no access / in trash screens | both | NV-07, ON-05 |
 | S-33 | System states: maintenance, crash, update required, slow/timeout | both | CE-04–CE-07 |
-| S-34 | Settings: Profile, Preferences, Account (delete), About | both | ST-01–ST-07 |
+| S-34 | Profile & settings: Profile, Appearance (Theme, Style), Calendar, Account (sign out, delete), About | both | ST-01–ST-07, ST-11 |
 | S-35 | Share to Organizer sheet | mobile | MB-07 |
 | S-36 | Empty states for first use | both | ON-03, PA-02 |
+| S-37 | Agenda (Now block, Overdue / Today / Tomorrow, NOW line) | both | NV-13 |
+| S-38 | Agenda filters (mobile bottom sheet / web side panel) | both | NV-14 |
+| S-39 | Assignee picker and project/area multi-select picker (filters) | both | NV-14, TK-07 |
+| S-40 | Projects / Areas list variants: sort menu with direction, Compact / Detailed | both | PA-17, PA-18 |
+| S-41 | Area page (badge, Projects block, Tasks / Docs / Events tabs or columns) | both | PA-06 |
+| S-42 | Collapsed sidebar: icon rail and narrow-window drawer | web | NV-01, NV-09 |
 
 ---
 
@@ -1829,9 +1964,10 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 ## Backend notes (from the read-only check, not stories)
 - DB does not reject whitespace-only titles; only the API does.
 - API (Zod, UTF-16 units) and DB (`char_length`, code points) count the 200 limit differently; titles with many emoji may be refused by the API below 200 characters.
+- (2026-12-22) Already supported for the new stories: the calendar route returns expanded occurrences (past and future), tasks due in range (done included) and project deadlines in range (NV-13 Today and Tomorrow); today's overdue tasks can be read with `GET …/tasks?dueBefore=`; `tasks.completed_at` (`completedAt`) exists for every task; routines log `task_completions(completed_at, completed_by)`; the tasks view sorts `due|created|title` asc/desc with a keyset cursor; Theme and first day of week are stored per account in `users.settings` (`PATCH /api/me` `preferences`). Per-device preferences (sidebar collapsed, list sort and view, Agenda filters) are client only, no backend.
 
 ## Open questions
-All answered on 2026-12-12; numbers kept because stories refer to them.
+1–12 answered on 2026-12-12, 13–31 answered on 2026-12-22; numbers kept because stories refer to them.
 
 1. PA-08: does the backend limit folder nesting depth? Answered: yes, 20 levels, cycles refused (para-model.md k, b.3).
 2. PA-11: can the API return, for a project/area, how many linked items are used by no other active project/area (for the archive dialog)? Answered: yes, `GET …/archive-preview` (para-model.md c.3).
@@ -1845,3 +1981,25 @@ All answered on 2026-12-12; numbers kept because stories refer to them.
 10. ST-06: is the Keycloak user deleted too? Closed: see Resolved questions.
 11. ST-07: who writes the privacy policy and terms texts. Closed: see Resolved questions.
 12. MB-02: apple-app-site-association and assetlinks.json on organizer.zettelkast.com (deploy task). Answered: a deploy task, no API change (para-model.md k).
+
+New questions of 2026-12-22 (from the approved mockups); 13–31 were answered on 2026-12-22:
+
+13. TK-07: is "sort inside each status group" done by the server (status as the first sort key) or by the client grouping one sorted list (which breaks with pagination)? Answered 2026-12-22: the server groups by status (first sort key To do → In progress → Done, the chosen sort second, the cursor covers both); decision 51, backend item 18.
+14. NV-13: does Today include tasks completed today but due earlier or later, or only tasks due today? Answered 2026-12-22: Today = tasks due today plus every task completed today, whatever its due date; decision 50, backend item 19.
+15. NV-14: does "Show tomorrow" off hide only the Tomorrow group (assumed in NV-14 c6)? Answered 2026-12-22: yes, only the Tomorrow group; the footer reads "That's everything for today".
+16. NV-13: is an overdue routine shown once with its current due date (assumed in NV-13 c8), or once per missed date? Answered 2026-12-22: once, with its current due date.
+17. NV-13: is Agenda for the active space only (assumed) or across all my spaces? Answered 2026-12-22: the active space only.
+18. PA-17/PA-18: in which order are the up to 10 open tasks of a Detailed card shown (due date, or the project's/area's manual link order)? Answered 2026-12-22: by due date: overdue first, then upcoming, no due date last; decision 52.
+19. PA-17/PA-18: does a link change count for "Recently updated" (links make no version and do not change `updated_at`)? Answered 2026-12-22: yes, link changes count (`activity_at`); decision 52, backend item 20.
+20. NV-08: how are Archive and Trash reached on mobile (no tab or Home chip for them; e.g. from Profile or the space switcher)? Answered 2026-12-22: from the space switcher sheet (after Space settings, before Deleted spaces); decision 53.
+21. NV-08/SP-04: where do Space settings live on web (assumed in SP-04: the space switcher menu, as decision 42 has no sidebar entry) and on mobile (space switcher sheet, Home header)? Answered 2026-12-22: from the space switcher on both platforms (web menu, mobile sheet); no sidebar or Home chip entry; decision 53.
+22. TK-07: decision 47 names five sorts including Manual, but the Tasks view has no manual order (decision 20); is Manual dropped there (assumed), or does it mean something else? Answered 2026-12-22: no Manual sort (decision 20 stands); Due date (default), Title, Recently updated, Date created; decision 51.
+23. PA-18: do an area's open tasks and counts in the Detailed card include tasks linked only through its projects, or only tasks linked to the area directly (assumed)? Answered 2026-12-22: only tasks linked to the area directly; decision 52.
+24. PA-01/PA-08: do web sidebar entries (Projects, Areas, Resources) still expand into lists and the folder tree with drag-and-drop (PA-08 c5), or only open the screen? Answered 2026-12-22: sidebar entries only open their screen; the folder tree with drag-and-drop is on the Resources screen; decision 53. Could: already NV-10.
+25. EV-05/S-24: does the event repeat editor use the routine options of decision 48 (no "Nth weekday"), or keep EV-05's "on the Nth weekday"? Answered 2026-12-22: one editor for events and routines; Monthly offers "On day N" and "On the Nth <weekday>"; routines too (`@organizer/rules` `byNthDay` and `is_valid_rrule` are shared); decision 54.
+26. NV-13: should a routine completed today also stay visible in Today as a done row ("Done HH:MM by <name>"), besides moving to its new due date? Answered 2026-12-22: yes, as a done row from the completion log, besides moving to its next due date; decision 50, backend item 19.
+27. SP-04: is a web sidebar entry for Space settings wanted (decision 42 has none)? Answered 2026-12-22: no; Space settings open from the space switcher (decision 53).
+28. NV-06/NV-08: is hiding the Add tab for viewers right (assumed, as "New" on web), or should it show disabled with an explanation? Answered 2026-12-22: visible but disabled, a tap shows "You can view this space but not add to it"; web "New" the same; decision 55.
+29. PA-17 c7: are sort, direction and view remembered separately for Active and Completed projects (assumed)? Answered 2026-12-22: one setting per Projects screen: sort and direction apply to Active, the view to both groups, per device; decision 52.
+30. PA-17 c8: in the Completed group, does Manual mean completed date, newest first (assumed)? Answered 2026-12-22: Completed projects are always sorted by completion date, newest first, with no sort control; decision 52.
+31. NV-13 c7: is a multi-day event labelled "Day N of M" (assumed)? Answered 2026-12-22: yes, on each of its days; time only on the first and last day ("from 18:00", "until 12:00"); never in Overdue or the Now block; decision 50.
