@@ -253,7 +253,7 @@ name }] }`; `delete_account` in one transaction: deletes the trashed shared spac
   without `repeatStart` (which rewrites the start) conflicts with a `repeatStart` change since. Events
   (`content/events.ts`): POST and PATCH write `startLocal`/`endLocal` (`YYYY-MM-DDTHH:mm`) and `timezone`
   (IANA, required on create; unknown 400), or `allDay: true` with `startDate`/`endDate`; `rrule`,
-  `description` (plain text ≤ 10 000), `location`; end before start, the wrong `UNTIL` form, `UNTIL`
+  `description` (plain text ≤ 10 000), `location` (plain text ≤ 200, CHECK `events_location_check`); end before start, the wrong `UNTIL` form, `UNTIL`
   before the start, `COUNT` < 1 or a rule without any date 400; `startsAt`/`endsAt` (old write names) 400. PATCH: fields of the other kind 400; switching `allDay` needs both fields of the new kind (the
   other pair is cleared and counts in the conflict check); rule and time fields take part in the
   conflict check (API names); it edits the whole series: a field it changes (a new value) is removed from
@@ -303,7 +303,7 @@ newSeries }`; DELETE `following` only ends the old series → `{ event }`. On th
   paginated, every key always present (a type left out of `types`, comma list of `events,tasks,projects`,
   default all, is `[]`). `from`/`to` dates, `to <= from` 400, more than 366 days 422 `range_too_large`;
   `tz` IANA (unknown 400): the range is `[from 00:00, to 00:00)` in `tz`. Occurrence `{ eventId, key,
-title, startsAt, endsAt, allDay, startDate?, endDate?, timezone, recurring, modified }` (`key` the
+title, startsAt, endsAt, allDay, startDate?, endDate?, timezone, recurring, modified, location }` (`key` the
   original local start `YYYY-MM-DDTHH:mm` or the date; all-day: dates overlapping `[from, to)`, instants
   at 00:00 UTC; exceptions applied: cancelled keys dropped, an overridden one `modified: true` with its
   title and moved instants, `key` the original), by `startsAt`, `eventId`, `key`; candidates by `start_at <
@@ -315,6 +315,36 @@ to + 1 day` and `recurrence_end_at` null or `> from - 1 day` (`events_range_idx`
   `[from, to)`, done included, by due date, id. ProjectDeadline `{ id, title, deadline, status }`: deadline
   in `[from, to)`, both statuses, by deadline, id. Active rows only (`activeInList`). A stored event that
   cannot be expanded is skipped with a warning in the log, not a 500.
+- Agenda (`apps/api/src/routes/agenda.ts`, helpers `content/agenda.ts`, `content/agenda-days.ts`, shapes in
+  `@organizer/shared` `agenda.ts`; NV-13, NV-14, decisions 43, 50): `GET /api/spaces/:id/agenda?tz=&types=
+&assignees=&links=&notLinked=&showDone=&showPast=&showTomorrow=` (any member; non-member 404; the path space
+  only) → `{ now, overdue, overdueTotal, today, tomorrow, truncated: { today, tomorrow } }`, not paginated.
+  `tz` required (IANA, unknown 400); every day boundary is local midnight in `tz` (`@organizer/rules`
+  zone code; the clock is `Date.now()`). Items by `kind`: `task` `{ id, title, status, done, dueDate,
+completedAt, completedBy, isRoutine, assignee: { id, name, avatarUrl, former } | null, version }`,
+  `routine_completion` `{ id (the completion), taskId, title, done, isRoutine, completedAt, completedBy,
+dueDate }`, `event` (the calendar Occurrence with `id` = event id, plus `location`, `ended`, `dayIndex`,
+  `dayCount`), `project_deadline` `{ id, title, deadline, status }`; every item has `links: [{ id, title,
+kind: project|area }]` (direct links to active projects and areas; a deadline: its project's areas), all
+  in one query. `now`: timed occurrences of one local day in progress; `overdue`: open tasks due before
+  today (a routine once, its current due date) and deadlines before today of active projects, oldest first
+  (date, deadlines first, id), ≤ 50, `overdueTotal` all; `today`: occurrences covering today (`ended`),
+  deadlines of today (both statuses), tasks due today or completed today (done included; a routine's last
+  completion logged today shows only as its completion), routine completions of today
+  (`task_completions`); order: all-day and multi-day occurrences (by start) and deadlines (title byte
+  order), then one chronological sequence of timed occurrences (start), done tasks and completions
+  (completion time; ties event < task < completion, id), then open tasks (due date, title byte order, id);
+  ≤ 200 then `truncated.today`;
+  `tomorrow` the same without completions. A multi-day occurrence (more than one local day; an end at
+  local midnight belongs to the day before) is on each covered day with `dayIndex` / `dayCount`; never in
+  `now`. Filters (default all; applied in SQL before the caps and to `overdueTotal`, events after the
+  expansion): `types` comma list `tasks` (with completions), `events`, `deadlines`; `assignees` comma list
+  `me`, user ids (former members too), `unassigned` (tasks by assignee, completions by `completed_by`;
+  events and deadlines never); `links` (project/area ids) and `notLinked=true` (entries linked to any listed
+  one, plus those linked to none; a deadline matches its project or one of its areas, never `notLinked`);
+  `showDone=false` (no done tasks, no completions), `showPast=false` (no ended events), `showTomorrow=false`
+  (`tomorrow: []`); booleans `true|false` only, else 400. Active rows only (`activeInList`); a constant
+  number of queries.
 - Tasks view (`content/tasks-list.ts`, para-model i.5, TK-07): `GET /api/spaces/:id/tasks?status=&assignee=
 &dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&repeating=&sort=&order=` (any
   member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
@@ -365,18 +395,18 @@ position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder
   items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type`, `home_changed_at desc, id`),
   `…/resources?folderId=` (`{ entry: "folder" | "item", … }`, and for a folder `{ entry: "link", linkId,
 position, item }` while the item is active, in Resources and not directly in that folder, all by `position, id`; folder not active: 404),
-  `…/projects?status=active|completed&sort=&order=&include=&today=` (PA-17; active: `sort=manual|deadline|
+  `…/projects?status=active|completed&sort=&order=&include=&tz=` (PA-17; active: `sort=manual|deadline|
 title|updated|created`, default `manual` = position; `order=asc|desc` (ignored for manual); `deadline`
   undated last in both orders, `title` `lower(title)` byte order, `updated` = `activity_at`; ties by id in
   the same direction; cursor `[sort, order, key, id]`, another sort or order 400; completed: always
   `completed_at desc, id`, `sort`/`order` ignored), `…/areas?sort=manual|title|updated|created&order=&include=
-&today=` (PA-18, `deadline` 400) are paginated like every list; `include=openTasks` (one more query per
+&tz=` (PA-18, `deadline` 400) are paginated like every list; `include=openTasks` (one more query per
   page, `content/para-lists.ts`) adds per row `openTasks` (≤ 10 directly linked tasks todo/in progress,
-  by due date, undated last, id: `{ id, title, dueDate, overdue (dueDate < today), isRoutine }`),
+  by due date, undated last, id: `{ id, title, dueDate, overdue (dueDate < today in tz), isRoutine }`),
   `openTaskCount`, `docCount`, `upcomingEventCount` (linked events with `recurrence_end_at` null or after
-  `today` 00:00 UTC; a series once), and `areas: [{ id, title }]` (project, its link order) or
+  today's local midnight in `tz`; a series once), and `areas: [{ id, title }]` (project, its link order) or
   `projects: [{ id, title, deadline }]` (area, active not completed); only direct links, active ends
-  (`activeInList`); `today` the client's date (within one day of the server's UTC date, else 400); `…/folders` → `{ folders: [{ id, parentId, title,
+  (`activeInList`); `tz` the client's IANA zone, required with `include` (missing or unknown 400; `today` is no longer read); `…/folders` → `{ folders: [{ id, parentId, title,
 position }] }` (whole active tree, not paginated); `…/counts` → `{ inbox }`. Every list and get uses the
   one visible/active expression of `content/store.ts` (`visibleExpr`, `activeInList`).
 - Link routes (`apps/api/src/routes/links.ts`, helpers `content/links.ts`, shapes in `@organizer/shared`

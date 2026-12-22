@@ -444,7 +444,7 @@ export const CreateEventBody = z
     description: PlainDescription.optional(),
     timezone: TimeZone,
     ...EventTimeFields,
-    location: z.string().max(500).nullable().optional(),
+    location: z.string().max(200).nullable().optional(),
     position: Position.optional(),
     ...Placement,
   })
@@ -476,7 +476,7 @@ export const UpdateEventBody = z.strictObject({
   description: PlainDescription.optional(),
   timezone: TimeZone.optional(),
   ...EventTimeFields,
-  location: z.string().max(500).nullable().optional(),
+  location: z.string().max(200).nullable().optional(),
 });
 export type UpdateEventBody = z.infer<typeof UpdateEventBody>;
 

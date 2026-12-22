@@ -37,8 +37,11 @@ describe('calendar schemas', () => {
       timezone: 'Europe/Amsterdam',
       recurring: false,
       modified: false,
+      location: 'Town hall',
     };
     expect(Occurrence.safeParse(occ).success).toBe(true);
+    expect(Occurrence.safeParse({ ...occ, location: null }).success).toBe(true);
+    expect(Occurrence.safeParse({ ...occ, location: undefined }).success).toBe(false);
     expect(CalendarResponse.safeParse({ events: [occ], tasks: [], projects: [] }).success).toBe(
       true,
     );

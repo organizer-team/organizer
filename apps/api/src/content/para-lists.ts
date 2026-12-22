@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { invalidRequest } from '../errors.js';
 import { decodeCursor, toPage } from './cursor.js';
 import { toArea, toProject } from './para-map.js';
-import { checkClientDate, serverToday } from './routines.js';
+import { localDay, type LocalDay } from './agenda-days.js';
 import { activeInList, liveFoldersCte, requireLiveSpace, type RowOf } from './store.js';
 
 /**
@@ -105,13 +105,6 @@ function afterCursor(sort: Sort, order: Order, cursor: string): RawBuilder<unkno
   }
 }
 
-/** `today` of the card data: the client's date (within one day of the server's) or the server's. */
-function cardToday(today: string | undefined): string {
-  if (today === undefined) return serverToday();
-  checkClientDate(today);
-  return today;
-}
-
 type Keyed<R> = R & { _key: string | null };
 
 async function listOwners<K extends 'project' | 'area'>(
@@ -157,20 +150,22 @@ interface Card {
  * not trashed, not archived, no trashed or archived folder above); RLS applies (the caller's
  * transaction). Open tasks: status todo or in progress, by due date (overdue first, then upcoming,
  * undated last), id; at most 10, `openTaskCount` all. `upcomingEventCount`: linked events not over
- * before `today` 00:00 UTC (`recurrence_end_at` null or later: a series counts once, an event in
- * progress counts). Project cards: active linked areas in the project's link order; area cards:
- * active, not completed linked projects in the area's link order.
+ * before today's local midnight in the client's `tz` (`recurrence_end_at` null or later: a series
+ * counts once, an event in progress counts); `overdue`: due before today's date in `tz`. Project
+ * cards: active linked areas in the project's link order; area cards: active, not completed linked
+ * projects in the area's link order.
  */
 async function loadCards(
   trx: Transaction<DB>,
   kind: 'project' | 'area',
   spaceId: string,
   ids: string[],
-  today: string,
+  day: LocalDay,
 ): Promise<Map<string, Card>> {
   const out = new Map<string, Card>();
   if (ids.length === 0) return out;
-  const dayStart = `${today}T00:00:00Z`;
+  const { today } = day;
+  const dayStart = day.todayStart.toISOString();
   const owned = sql`coalesce(l.project_id, l.area_id, l.folder_id) = o.id`;
   const links =
     kind === 'project'
@@ -237,7 +232,7 @@ export async function listProjects(
   spaceId: string,
   q: ProjectsQuery,
 ): Promise<{ items: ProjectListEntry[]; nextCursor: string | null }> {
-  const today = q.include === undefined ? '' : cardToday(q.today);
+  const day = q.include === undefined || q.tz === undefined ? undefined : localDay(q.tz);
   let rows: Keyed<RowOf['project']>[];
   let sortKey: (r: Keyed<RowOf['project']>) => unknown[];
   if (q.status === 'active') {
@@ -261,14 +256,14 @@ export async function listProjects(
     sortKey = (r) => [r._key, r.id];
   }
   const cards =
-    q.include === undefined
+    day === undefined
       ? undefined
       : await loadCards(
           trx,
           'project',
           spaceId,
           rows.slice(0, q.limit).map((r) => r.id),
-          today,
+          day,
         );
   return toPage(
     rows,
@@ -292,18 +287,18 @@ export async function listAreas(
   spaceId: string,
   q: AreasQuery,
 ): Promise<{ items: AreaListEntry[]; nextCursor: string | null }> {
-  const today = q.include === undefined ? '' : cardToday(q.today);
+  const day = q.include === undefined || q.tz === undefined ? undefined : localDay(q.tz);
   const order: Order = q.sort === 'manual' ? 'asc' : q.order;
   const rows = await listOwners(trx, 'area', spaceId, q, sql`true`);
   const cards =
-    q.include === undefined
+    day === undefined
       ? undefined
       : await loadCards(
           trx,
           'area',
           spaceId,
           rows.slice(0, q.limit).map((r) => r.id),
-          today,
+          day,
         );
   return toPage(
     rows,

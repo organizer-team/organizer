@@ -11,7 +11,7 @@ import {
   type JWTPayload,
 } from 'jose';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { KyselyPlugin } from 'kysely';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
@@ -460,7 +460,7 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
     const cards = async (path: string, query = '', token?: string) => {
       const res = await call(
         'GET',
-        `/api/spaces/${t.space}/${path}?include=openTasks${query}`,
+        `/api/spaces/${t.space}/${path}?include=openTasks${query.includes('&tz=') ? '' : '&tz=UTC'}${query}`,
         token ?? t.viewer,
       );
       expect(res.statusCode).toBe(200);
@@ -659,14 +659,22 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       ]);
     });
 
-    it('today: overdue follows the client date; without include the shape is unchanged; bad values 400', async () => {
-      const tomorrow = dayOffset(today, 1);
-      const c1 = (await cards('projects', `&today=${tomorrow}`)).find((p) => p.id === p1.id)!;
-      expect(c1.openTasks.filter((o) => o.overdue).map((o) => o.title)).toEqual([
-        'overdue -3',
-        'overdue -1',
-        'today',
-      ]);
+    it('tz: overdue follows the date in tz; without include the shape is unchanged; bad values 400', async () => {
+      // a zone whose date is tomorrow (UTC+14 from 10:00 UTC) or yesterday (UTC-12 before 12:00 UTC)
+      const hour = new Date().getUTCHours();
+      const [tz, local] =
+        hour >= 10
+          ? ['Pacific/Kiritimati', dayOffset(today, 1)]
+          : ['Etc/GMT%2B12', dayOffset(today, -1)];
+      const c1 = (await cards('projects', `&tz=${tz}`)).find((p) => p.id === p1.id)!;
+      expect(c1.openTasks.filter((o) => o.overdue).map((o) => o.title)).toEqual(
+        ['overdue -3', 'overdue -1', 'today'].filter((title) => {
+          const due = { 'overdue -3': dayOffset(today, -3), 'overdue -1': dayOffset(today, -1) }[
+            title
+          ];
+          return (due ?? today) < local;
+        }),
+      );
       for (const path of ['projects', 'areas']) {
         const res = await call('GET', `/api/spaces/${t.space}/${path}`, t.viewer);
         const item = (res.json() as { items: Record<string, unknown>[] }).items[0]!;
@@ -682,8 +690,9 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
         }
         for (const query of [
           'include=tasks',
-          `include=openTasks&today=${dayOffset(today, 3)}`,
-          'include=openTasks&today=x',
+          'include=openTasks',
+          'include=openTasks&tz=Mars%2FBase',
+          `include=openTasks&tz=${'x'.repeat(65)}`,
         ]) {
           const r = await call('GET', `/api/spaces/${t.space}/${path}?${query}`, t.viewer);
           expect([path, query, ...err(r)]).toEqual([
@@ -696,6 +705,39 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       }
     });
 
+    it('tz: upcomingEventCount counts from local midnight in tz', async () => {
+      // 10:00 UTC on 15 January 2030: Amsterdam (UTC+1) midnight is 14 January 23:00 UTC
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2030-01-15T10:00:00Z'));
+      try {
+        const u = await team('cards-tz');
+        const p = await create(u.editor, 'projects', { spaceId: u.space, title: 'P' });
+        // 14 January 23:30–23:45 UTC = 15 January 00:30–00:45 in Amsterdam: today there, yesterday in UTC
+        await create(u.editor, 'events', {
+          spaceId: u.space,
+          title: 'late',
+          startLocal: '2030-01-14T23:30',
+          endLocal: '2030-01-14T23:45',
+          timezone: 'UTC',
+          linkTo: [{ type: 'project', id: p.id }],
+        });
+        const countIn = async (tz: string) => {
+          const res = await call(
+            'GET',
+            `/api/spaces/${u.space}/projects?include=openTasks&tz=${tz}`,
+            u.viewer,
+          );
+          expect(res.statusCode).toBe(200);
+          const items = (res.json() as { items: Card[] }).items;
+          return items.find((x) => x.id === p.id)!.upcomingEventCount;
+        };
+        expect(await countIn('Europe%2FAmsterdam')).toBe(1);
+        expect(await countIn('UTC')).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('access: a non-member gets 404; every member role sees the same counts; links never cross spaces', async () => {
       // Links are same-space only (composite FKs, t5_link_check) and RLS grants a whole space, so a
       // member reads every linked row of the space and a non-member reads nothing: the only leak would
@@ -703,7 +745,11 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       const stranger = await mint('cards-stranger');
       await newSpace(stranger, 'Stranger');
       for (const path of ['projects', 'areas']) {
-        const r = await call('GET', `/api/spaces/${t.space}/${path}?include=openTasks`, stranger);
+        const r = await call(
+          'GET',
+          `/api/spaces/${t.space}/${path}?include=openTasks&tz=UTC`,
+          stranger,
+        );
         expect([path, ...err(r)]).toEqual([path, 404, { error: 'not_found' }]);
       }
       const strip = (xs: Card[]) =>
@@ -742,9 +788,9 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       };
       for (const path of ['projects', 'areas']) {
         const base = `/api/spaces/${t.space}/${path}`;
-        const one = await count(`${base}?include=openTasks&limit=1`);
-        const five = await count(`${base}?include=openTasks&limit=5`);
-        const all = await count(`${base}?include=openTasks&sort=title`);
+        const one = await count(`${base}?include=openTasks&tz=UTC&limit=1`);
+        const five = await count(`${base}?include=openTasks&tz=UTC&limit=5`);
+        const all = await count(`${base}?include=openTasks&tz=UTC&sort=title`);
         const plain = await count(`${base}?limit=5`);
         expect([path, one.items, five.items]).toEqual([path, 1, 5]);
         expect(all.items).toBeGreaterThan(5);

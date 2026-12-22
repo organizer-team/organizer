@@ -353,3 +353,24 @@ describe('occurrence exceptions (f.3)', () => {
     expect(OccurrenceParams.safeParse({ id: space, key: 'x' }).success).toBe(false);
   });
 });
+
+describe('event location', () => {
+  it('is plain text of at most 200 characters on create and PATCH', () => {
+    const base = {
+      spaceId: '00000000-0000-4000-8000-000000000001',
+      title: 'Meeting',
+      timezone: 'UTC',
+      startLocal: '2027-01-01T09:00',
+      endLocal: '2027-01-01T10:00',
+    };
+    expect(CreateEventBody.safeParse({ ...base, location: 'x'.repeat(200) }).success).toBe(true);
+    expect(CreateEventBody.safeParse({ ...base, location: 'x'.repeat(201) }).success).toBe(false);
+    expect(UpdateEventBody.safeParse({ baseVersion: 1, location: 'é'.repeat(200) }).success).toBe(
+      true,
+    );
+    expect(UpdateEventBody.safeParse({ baseVersion: 1, location: 'x'.repeat(201) }).success).toBe(
+      false,
+    );
+    expect(UpdateEventBody.safeParse({ baseVersion: 1, location: null }).success).toBe(true);
+  });
+});

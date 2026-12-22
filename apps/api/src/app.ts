@@ -20,6 +20,7 @@ import authPlugin, {
   type CurrentUser,
 } from './plugins/auth.js';
 import { registerArchiveRoutes } from './routes/archive.js';
+import { registerAgendaRoutes } from './routes/agenda.js';
 import { registerCalendarRoutes } from './routes/calendar.js';
 import { registerMeRoutes } from './routes/me.js';
 import { registerContentRoutes } from './routes/content.js';
@@ -237,6 +238,7 @@ export async function buildApp({
   registerArchiveRoutes(app, db);
   registerTrashRoutes(app, db);
   registerCalendarRoutes(app, db);
+  registerAgendaRoutes(app, db);
   registerSearchRoutes(app, db);
   registerStreamRoutes(app, registry, {
     heartbeatMs: live.heartbeatMs,
