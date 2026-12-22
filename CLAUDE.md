@@ -167,10 +167,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
   (`inspect_invite` / `accept_invite` raise `email_not_verified`, SQLSTATE 42501: 403). Any unexpected error answers 500 `{"error":"internal_error"}` (details only in the log).
 - Routes: `GET /api/me` → `{ id, name, displayName, customName, email, emailVerified, avatarUrl,
-preferences: { theme, weekStart }, personalSpaceId }` (`name` = `displayName` = the shown name,
+preferences: { theme, weekStart, style }, personalSpaceId }` (`name` = `displayName` = the shown name,
   `customName` the name set in Organizer or null; preferences from `users.settings`, Zod defaults
-  `system`, `monday`); `PATCH /api/me` `{ displayName?: string | null, preferences?: { theme?:
-system|light|dark, weekStart?: monday|sunday|saturday } }` → Me (last write wins, no `baseVersion`;
+  `system`, `monday`, `calm`); `PATCH /api/me` `{ displayName?: string | null, preferences?: { theme?:
+system|light|dark, weekStart?: monday|sunday|saturday, style?: calm|vivid } }` → Me (last write wins, no `baseVersion`;
   preferences merged key by key; notifies nothing; `organizer_app` may UPDATE only `display_name` and
   `settings` of its own live row, `users_update`; a request that raced its own deletion gets 403
   `account_deleted`); `GET /api/me/deletion-check` → `{ blockedBy: [{ id, name }] }` (live shared
@@ -239,7 +239,8 @@ name }] }`; `delete_account` in one transaction: deletes the trashed shared spac
   `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
   be empty). Tasks expose `status` (`todo|in_progress|done`) and derived `done`, `dueDate` (`YYYY-MM-DD` or
   null), `description` (plain text, ≤ 10 000), `assigneeId`; POST and PATCH take them (`dueAt` 400; a
-  non-member assignee 422 `not_a_member`); PATCH `status` sets `completedAt`. Tasks also expose
+  non-member assignee 422 `not_a_member`); PATCH `status` sets `completedAt`; `completedBy` (read
+  only, a user id or null) is who set it done (trigger `t2_completed`, every path; null when not done). Tasks also expose
   `repeatRule` (null: not repeating), `repeatStart`, `repeatMode`, `repeatCount` (read only); POST and
   PATCH take the first three and `today` (`YYYY-MM-DD`, within one day of the server's UTC date, else 400;
   default the server's date): with a rule and no due date (TK-09 c3) the due date is the rule's first date
@@ -348,7 +349,8 @@ completedBy, dueDate, nextDueDate }` newest first (`completedAt desc, id desc`);
   `POST /api/projects` `{ spaceId, title, description?, deadline? (YYYY-MM-DD), areaIds? }` → 201 Project
   (`deadline` a date string, `status`, `completedAt`; appended to Active; `areaIds` insert `project_areas`
   in the same transaction: an invisible or trashed area 404, another space's 422 `cross_space`);
-  `POST /api/areas` `{ spaceId, title, description? }`; `POST /api/folders` `{ spaceId, parentId?, title,
+  `POST /api/areas` `{ spaceId, title, description? }`; projects and areas expose `activityAt` (read
+  only: the row's own changes and link adds/removes, no version, not in `changed_fields`); `POST /api/folders` `{ spaceId, parentId?, title,
 position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder_too_deep`); PATCH
   `{ baseVersion, … }` of projects (title, description, deadline), areas (title, description), folders
   (title) never changes home, parent, position or status; `POST /api/projects/:id/complete|reopen`

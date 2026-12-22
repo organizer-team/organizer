@@ -362,6 +362,9 @@ create table projects (
   deleted_by   uuid references users (id) on delete set null,  -- set by trigger t2_trash
   archived_at  timestamptz,                     -- archive (ADR-021), no expiry
   archived_by  uuid references users (id) on delete set null,  -- set by trigger t2_archive
+  -- last activity (sorting): the row's own changes and link adds/removes (trigger t2_activity,
+  -- link_write_log); no version, no revision, not in changed_fields (meta_changed_fields)
+  activity_at  timestamptz not null default now(),
   unique (space_id, id),
   check ((status = 'completed') = (completed_at is not null))
 );
@@ -390,6 +393,7 @@ create table areas (
   deleted_by  uuid references users (id) on delete set null,  -- set by trigger t2_trash
   archived_at timestamptz,                     -- archive (ADR-021), no expiry
   archived_by uuid references users (id) on delete set null,  -- set by trigger t2_archive
+  activity_at timestamptz not null default now(),  -- as projects.activity_at
   unique (space_id, id)
 );
 create index areas_list_idx on areas (space_id, position) where deleted_at is null and archived_at is null;
@@ -493,6 +497,8 @@ create table tasks (
   assignee_id     uuid references users (id) on delete set null,
   due_date        date,                            -- D20: a date only, no time
   completed_at    timestamptz,
+  -- who set the task done (app.user_id; trigger t2_completed), null when not done or unknown
+  completed_by    uuid references users (id) on delete set null,
   -- routines (para-model e.1, D21): a routine is this one task; completing it logs a task_completions
   -- row and moves due_date by the rule (complete_task). repeat_start is the rule's DTSTART.
   repeat_rule     text check (repeat_rule is null or is_valid_rrule(repeat_rule)),
@@ -785,6 +791,9 @@ $$;
 -- (trigger t2_home), which is counted. The derived instants of events (start_at, end_at,
 -- recurrence_end_at, computed by the API from the local fields) are excluded: they never make a
 -- version by themselves (the API writes them just before restore_revision without a new version).
+-- tasks.completed_by is excluded like deleted_by: it changes only with status (counted), and the FK
+-- action (on delete set null) must not create a version. activity_at (projects, areas) is excluded:
+-- moving it (a link added or removed) makes no version, revision, notification or conflict.
 create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
 language sql immutable as $$
   with
@@ -792,12 +801,12 @@ language sql immutable as $$
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
                                'unversioned_contributor_ids','start_at','end_at',
-                               'recurrence_end_at'] as j),
+                               'recurrence_end_at','completed_by','activity_at'] as j),
     n as (select p_new - array['version','updated_at','updated_by','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
                                'unversioned_contributor_ids','start_at','end_at',
-                               'recurrence_end_at'] as j)
+                               'recurrence_end_at','completed_by','activity_at'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -864,6 +873,43 @@ begin
   else
     -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
     new.deleted_by := case when new.deleted_by is null then null else old.deleted_by end;
+  end if;
+  return new;
+end $$;
+
+-- Tasks: completed_by is the user who set the task done (app.user_id), set when status becomes done
+-- (insert as done, or an update from another status: PATCH, complete_task, undo, restore_revision)
+-- or when completed_at changes while the task stays done (a restore_revision of another done version,
+-- a PATCH setting done again), so completed_at and completed_by always describe the same completion;
+-- cleared when status is not done; a client cannot set it. A restore records the restoring user.
+create function task_set_completed_by() returns trigger
+language plpgsql as $$
+begin
+  if new.status <> 'done' then
+    new.completed_by := null;
+  elsif tg_op = 'INSERT' or old.status <> 'done'
+        or new.completed_at is distinct from old.completed_at then
+    new.completed_by := app_user_id();
+  else
+    -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
+    new.completed_by := case when new.completed_by is null then null else old.completed_by end;
+  end if;
+  return new;
+end $$;
+
+-- Projects, areas: activity_at moves to now() when the row itself changes (any metadata field, also
+-- archive and trash). An update that changes nothing counted (link_write_log's own update, an FK set
+-- null action, a superuser) never moves it backwards: greatest of the supplied and the old value.
+-- organizer_app has no grant on the column.
+create function para_set_activity_at() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    new.activity_at := now();
+  elsif cardinality(meta_changed_fields(to_jsonb(old), to_jsonb(new))) > 0 then
+    new.activity_at := now();
+  else
+    new.activity_at := greatest(new.activity_at, old.activity_at);
   end if;
   return new;
 end $$;
@@ -1164,6 +1210,9 @@ begin
 end $$;
 
 create trigger t2_content before update on documents for each row execute function document_content_guard();
+create trigger t2_completed before insert or update on tasks for each row execute function task_set_completed_by();
+create trigger t2_activity before insert or update on projects for each row execute function para_set_activity_at();
+create trigger t2_activity before insert or update on areas for each row execute function para_set_activity_at();
 
 -- t1_assignee (D5, para-model i.9): an assignee that is set (insert) or changed (update) to a non-null
 -- user must be a current member of the task's space: else 23514 constraint not_a_member (API 422). The
@@ -3225,6 +3274,14 @@ end $$;
 -- t9_log: writes link_log ('linked' on insert, 'unlinked' on delete; not on position updates).
 -- created_by is app.user_id. A delete cascaded from deleting an end or the space (purge_trash,
 -- account deletion) is not an unlink and is not logged (the log of a deleted space goes with it).
+-- A logged add or remove also moves activity_at of its project and area ends (owner, and the area of
+-- project_areas) to now(): no version, revision or notification (meta_changed_fields excludes it).
+-- Deadlock-free by construction: each end is updated only if its row lock can be taken at once
+-- (FOR NO KEY UPDATE SKIP LOCKED), so this trigger never waits for a row lock. An end skipped because
+-- another transaction holds its lock is usually being written by that transaction (a row change through
+-- t2_activity, or another link change through this trigger), which moves activity_at itself; if that
+-- transaction does not write the row (e.g. a PATCH answered 409) or rolls back, this move is lost.
+-- activity_at only orders lists, so that is accepted in exchange for never raising a 40P01.
 create function link_write_log() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
@@ -3265,6 +3322,17 @@ begin
   insert into link_log (space_id, op, owner_type, owner_id, target_type, target_id, link_id, created_by)
   values (v_space, case when tg_op = 'DELETE' then 'unlinked' else 'linked' end,
           v_owner_type, v_owner, v_target_type, v_target, (v_row ->> 'id')::uuid, app_user_id());
+  if v_owner_type = 'project' then
+    update projects set activity_at = now()
+     where id = (select id from projects where id = v_owner for no key update skip locked);
+  elsif v_owner_type = 'area' then
+    update areas set activity_at = now()
+     where id = (select id from areas where id = v_owner for no key update skip locked);
+  end if;
+  if v_target_type = 'area' then
+    update areas set activity_at = now()
+     where id = (select id from areas where id = v_target for no key update skip locked);
+  end if;
   return null;
 end $$;
 

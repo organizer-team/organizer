@@ -102,7 +102,7 @@ export const RepeatMode = z.enum(['by_schedule', 'from_completion', 'ask']);
 export type RepeatMode = z.infer<typeof RepeatMode>;
 
 /**
- * A task; `done` is derived (`status === 'done'`), `completedAt` is set by the server. `dueDate` is a
+ * A task; `done` is derived (`status === 'done'`), `completedAt` and `completedBy` are set by the server. `dueDate` is a
  * date only (D20); `description` plain text; `assigneeId` a user who is or was a member of the space
  * (a former member stays assigned, D5).
  */
@@ -114,6 +114,9 @@ export const Task = z.object({
   status: TaskStatus,
   done: z.boolean(),
   completedAt: Timestamp.nullable(),
+  /** Who set the task done (null: not done, or done before this was recorded); a user id, shown
+   * through members / former members ("Deleted user" for a deleted account). */
+  completedBy: z.uuid().nullable(),
   dueDate: DateOnly.nullable(),
   assigneeId: z.uuid().nullable(),
   priority: z.number().int().min(0).max(3),

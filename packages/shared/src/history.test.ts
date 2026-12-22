@@ -40,6 +40,7 @@ const task = {
   status: 'done',
   done: true,
   completedAt: ts,
+  completedBy: null,
   dueDate: null,
   assigneeId: null,
   priority: 1,

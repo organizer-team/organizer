@@ -137,6 +137,14 @@ begin
   execute format('set local role %I', v_role);
 end $$;
 
+-- Sets activity_at back to 2000-01-01 with triggers off (t2_activity never moves it backwards).
+create function test.reset_activity(p_table text, p_ids uuid[]) returns void language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  execute format('update %I set activity_at = ''2000-01-01'' where id = any ($1)', p_table) using p_ids;
+  set local session_replication_role = origin;
+end $$;
+
 grant usage on schema test to organizer_app;
 grant execute on all functions in schema test to organizer_app;
 
@@ -4502,6 +4510,164 @@ begin
   delete from space_members where space_id = sp and user_id = test.id('a');
   perform test.check(not exists (select 1 from spaces where id = sp),
                      'a creator without a membership does not see the space, even in the transaction that created it');
+  perform test.as_admin();
+end $$;
+
+-- ---------------------------------------------------------------- tasks.completed_by, projects/areas.activity_at
+
+do $$
+declare sp uuid; t uuid; t2 uuid; pr uuid; ar uuid; ar2 uuid; lk uuid; pa uuid; u uuid;
+        v int; n int; act timestamptz; upd timestamptz; revs bigint;
+begin
+  perform test.as_admin();
+  insert into spaces (title, created_by) values ('Activity', test.id('a')) returning id into sp;
+  perform test.add_member(sp, test.id('b'), 'editor');
+  -- completed_by
+  perform test.as_user('a');
+  insert into tasks (space_id, title) values (sp, 'Done by') returning id into t;
+  perform test.check((select completed_by is null from tasks where id = t), 'a new task that is not done has no completed_by');
+  perform test.fails(format('update tasks set completed_by = %L where id = %L', test.id('a'), t),
+                     'organizer_app cannot write tasks.completed_by', '42501', 'permission denied');
+  perform test.fails(format('insert into tasks (space_id, title, completed_by) values (%L, ''x'', %L)', sp, test.id('a')),
+                     'organizer_app cannot insert tasks.completed_by', '42501', 'permission denied');
+  perform test.as_user('b');
+  update tasks set status = 'done', completed_at = now() where id = t;
+  perform test.check((select completed_by = test.id('b') from tasks where id = t),
+                     'setting a task done records completed_by = app.user_id');
+  perform test.as_user('a');
+  update tasks set title = 'Done by B' where id = t;
+  perform test.check((select completed_by = test.id('b') from tasks where id = t),
+                     'another edit of a done task keeps completed_by');
+  update tasks set status = 'todo', completed_at = null where id = t;
+  perform test.check((select completed_by is null from tasks where id = t), 'leaving done clears completed_by');
+  perform test.check((select changed_fields from revisions where entity_id = t order by version desc limit 1)
+                       = '{completed_at,status}', 'completed_by is not in changed_fields');
+  -- restore of the done version (status todo -> done) records the restoring user
+  n := restore_revision('task', t, 2);
+  perform test.check((select status = 'done' and completed_by = test.id('a') from tasks where id = t),
+                     'a restore_revision that makes the task done sets completed_by to the restoring user');
+  perform test.check((select (snapshot ->> 'completed_by')::uuid = test.id('a') from revisions where entity_id = t and version = n),
+                     'the revision snapshot carries completed_by');
+  -- restore of another done version while done: completed_at from the snapshot, completed_by follows
+  perform test.as_user('b');
+  update tasks set completed_at = clock_timestamp() where id = t;
+  perform test.check((select completed_by = test.id('b') from tasks where id = t),
+                     'a new completed_at while the task stays done records the current user');
+  perform test.as_user('a');
+  n := restore_revision('task', t, 2);
+  perform test.check((select status = 'done' and completed_by = test.id('a')
+                        and completed_at = (select (snapshot ->> 'completed_at')::timestamptz from revisions
+                                             where entity_id = t and version = 2) from tasks where id = t),
+                     'a restore that keeps the task done but changes completed_at records the restoring user');
+  n := restore_revision('task', t, 4);
+  perform test.check((select status = 'todo' and completed_by is null from tasks where id = t),
+                     'a restore_revision to a version that is not done clears completed_by');
+  insert into tasks (space_id, title, status, completed_at) values (sp, 'Born done', 'done', now()) returning id into t2;
+  perform test.check((select completed_by = test.id('a') from tasks where id = t2), 'a task inserted done records completed_by');
+  -- complete_task, final completion
+  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
+    values (sp, 'Routine end', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id, version into t2, v;
+  perform complete_task(t2, v, null, true);
+  perform test.check((select status = 'done' and completed_by = test.id('a') from tasks where id = t2),
+                     'complete_task ending a routine sets completed_by');
+  perform undo_task_completion(t2, (select id from task_completions where task_id = t2),
+                               (select version from tasks where id = t2));
+  perform test.check((select status = 'todo' and completed_by is null and repeat_rule is not null from tasks where id = t2),
+                     'undoing the final routine completion clears completed_by');
+  -- FK on delete set null (a superuser deleting a user row)
+  perform test.as_admin();
+  insert into users (keycloak_sub, email, idp_name) values ('sub-cb', 'cb@x.io', 'Completer') returning id into u;
+  perform test.add_member(sp, u, 'editor');
+  perform set_config('app.user_id', u::text, false);
+  set role organizer_app;
+  update tasks set status = 'done', completed_at = now() where id = t;
+  perform test.as_admin();
+  perform test.check((select completed_by = u from tasks where id = t), 'completed_by set for the temporary user');
+  select version into v from tasks where id = t;
+  delete from space_members where user_id = u and space_id = sp;
+  delete from space_former_members where user_id = u;
+  delete from spaces where is_personal and created_by = u;
+  delete from users where id = u;
+  perform test.check((select completed_by is null and status = 'done' and version = v from tasks where id = t),
+                     'deleting the user sets completed_by null without a new version');
+
+  -- activity_at
+  perform test.as_user('a');
+  insert into projects (space_id, title) values (sp, 'P act') returning id into pr;
+  insert into areas (space_id, title) values (sp, 'A act') returning id into ar;
+  insert into areas (space_id, title) values (sp, 'A act 2') returning id into ar2;
+  perform test.fails(format('update projects set activity_at = now() where id = %L', pr),
+                     'organizer_app cannot write projects.activity_at', '42501', 'permission denied');
+  perform test.fails(format('update areas set activity_at = now() where id = %L', ar),
+                     'organizer_app cannot write areas.activity_at', '42501', 'permission denied');
+  perform test.fails(format('insert into areas (space_id, title, activity_at) values (%L, ''x'', now())', sp),
+                     'organizer_app cannot insert areas.activity_at', '42501', 'permission denied');
+  perform test.as_admin();
+  perform test.reset_activity('projects', array[pr]);
+  perform test.reset_activity('areas', array[ar, ar2]);
+  perform test.as_user('a');
+  update projects set title = 'P act renamed' where id = pr;
+  perform test.check((select activity_at > '2001-01-01' from projects where id = pr), 'a project field change moves activity_at');
+  perform test.as_admin();
+  perform test.reset_activity('projects', array[pr]);
+  perform test.as_user('a');
+  update projects set archived_at = now() where id = pr;
+  perform test.check((select activity_at > '2001-01-01' from projects where id = pr), 'archiving a project moves activity_at');
+  update projects set archived_at = null where id = pr;
+  update areas set deleted_at = now() where id = ar2;
+  perform test.check((select activity_at > '2001-01-01' from areas where id = ar2), 'trashing an area moves activity_at');
+  -- item link add on a project, then a linked task change, then remove
+  perform test.as_admin();
+  perform test.reset_activity('projects', array[pr]);
+  perform test.as_user('a');
+  select version, updated_at into v, upd from projects where id = pr;
+  select count(*) into revs from revisions where entity_id = pr;
+  insert into item_links (space_id, project_id, task_id) values (sp, pr, t) returning id into lk;
+  perform test.check((select activity_at > '2001-01-01' from projects where id = pr), 'adding an item link moves the project''s activity_at');
+  perform test.check((select version = v and updated_at = upd from projects where id = pr)
+                     and (select count(*) from revisions where entity_id = pr) = revs,
+                     'a link add does not bump the project version, updated_at or write a revision');
+  perform test.as_admin();
+  perform test.reset_activity('projects', array[pr]);
+  perform test.as_user('a');
+  update tasks set title = 'Linked change' where id = t;
+  perform test.check((select activity_at = '2000-01-01' from projects where id = pr),
+                     'a change of a linked task does not move activity_at');
+  delete from item_links where id = lk;
+  perform test.check((select activity_at > '2001-01-01' and version = v from projects where id = pr),
+                     'removing an item link moves the project''s activity_at, version unchanged');
+  -- item link on an area
+  perform test.as_admin();
+  perform test.reset_activity('areas', array[ar]);
+  perform test.as_user('a');
+  select version into v from areas where id = ar;
+  insert into item_links (space_id, area_id, task_id) values (sp, ar, t) returning id into lk;
+  perform test.check((select activity_at > '2001-01-01' and version = v from areas where id = ar),
+                     'adding an item link moves the area''s activity_at, version unchanged');
+  perform test.as_admin();
+  perform test.reset_activity('areas', array[ar]);
+  perform test.as_user('a');
+  delete from item_links where id = lk;
+  perform test.check((select activity_at > '2001-01-01' from areas where id = ar), 'removing an item link moves the area''s activity_at');
+  -- project_areas: both ends
+  perform test.as_admin();
+  perform test.reset_activity('projects', array[pr]);
+  perform test.reset_activity('areas', array[ar]);
+  perform test.as_user('a');
+  insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar) returning id into pa;
+  perform test.check((select activity_at > '2001-01-01' from projects where id = pr)
+                     and (select activity_at > '2001-01-01' from areas where id = ar),
+                     'adding a project-area link moves activity_at of both ends');
+  perform test.as_admin();
+  perform test.reset_activity('projects', array[pr]);
+  perform test.reset_activity('areas', array[ar]);
+  perform test.as_user('a');
+  delete from project_areas where id = pa;
+  perform test.check((select activity_at > '2001-01-01' from projects where id = pr)
+                     and (select activity_at > '2001-01-01' from areas where id = ar),
+                     'removing a project-area link moves activity_at of both ends');
+  perform test.check(not exists (select 1 from revisions where entity_id in (pr, ar) and 'activity_at' = any (changed_fields)),
+                     'activity_at never appears in changed_fields');
   perform test.as_admin();
 end $$;
 

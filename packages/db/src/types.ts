@@ -42,6 +42,7 @@ export type TaskStatus = 'done' | 'in_progress' | 'todo';
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
 export interface Areas {
+  activity_at: Generated<Timestamp>;
   archived_at: Timestamp | null;
   archived_by: string | null;
   created_at: Generated<Timestamp>;
@@ -199,6 +200,7 @@ export interface ProjectAreas {
 }
 
 export interface Projects {
+  activity_at: Generated<Timestamp>;
   archived_at: Timestamp | null;
   archived_by: string | null;
   completed_at: Timestamp | null;
@@ -295,6 +297,7 @@ export interface Tasks {
   archived_by: string | null;
   assignee_id: string | null;
   completed_at: Timestamp | null;
+  completed_by: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;

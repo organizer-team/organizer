@@ -344,7 +344,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
       email: 'me@example.com',
       emailVerified: false,
       avatarUrl: null,
-      preferences: { theme: 'system', weekStart: 'monday' },
+      preferences: { theme: 'system', weekStart: 'monday', style: 'calm' },
       personalSpaceId: rows[0]!.space,
     });
   });
@@ -377,6 +377,17 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
     expect(res.json()).toMatchObject({ preferences: { theme: 'dark', weekStart: 'monday' } });
     res = await send(app, 'PATCH', '/api/me', token, { preferences: { weekStart: 'sunday' } });
     expect(res.json()).toMatchObject({ preferences: { theme: 'dark', weekStart: 'sunday' } });
+    expect(res.json().preferences.style).toBe('calm');
+    res = await send(app, 'PATCH', '/api/me', token, { preferences: { style: 'vivid' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().preferences).toEqual({ theme: 'dark', weekStart: 'sunday', style: 'vivid' });
+    res = await get(app, '/api/me', token);
+    expect(res.json().preferences.style).toBe('vivid');
+    res = await send(app, 'PATCH', '/api/me', token, { preferences: { style: 'calm' } });
+    expect(res.json().preferences.style).toBe('calm');
+    res = await send(app, 'PATCH', '/api/me', token, { preferences: { style: 'loud' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
     res = await send(app, 'PATCH', '/api/me', token, { displayName: null });
     // the token used here carries 'Pat Provider', refreshed on this request
     expect(res.json()).toMatchObject({ displayName: 'Pat Provider', customName: null });
@@ -393,7 +404,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
       'select settings from users where keycloak_sub = $1',
       [sub],
     );
-    expect(rows[0]!.settings).toEqual({ theme: 'dark', weekStart: 'sunday' });
+    expect(rows[0]!.settings).toEqual({ theme: 'dark', weekStart: 'sunday', style: 'calm' });
   });
 
   it('a token without email gets 403 missing_email and creates nothing', async () => {

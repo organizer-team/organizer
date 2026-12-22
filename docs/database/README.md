@@ -176,7 +176,11 @@ passwords and has no guest mode.
   is also true for a former member of a space I am a member of, so `users_select` keeps their name and
   email readable.
 - Tasks (para-model e.1, D4, D5, D20): `status` is `todo | in_progress | done` (no `cancelled`; `done`
-  exactly when `completed_at` is set), `due_date` is a `date`, `description` plain text (at most 10 000
+  exactly when `completed_at` is set; `completed_by` (`on delete set null`) is the user who set it done,
+  set by trigger `t2_completed` on a transition to done or a new `completed_at` while done (any path:
+  PATCH, `complete_task`, undo, `restore_revision`, which records the restoring user), cleared when not
+  done, kept otherwise; not
+  writable by `organizer_app`, not in `changed_fields`; no backfill), `due_date` is a `date`, `description` plain text (at most 10 000
   code points). `assignee_id` references `users` (`on delete set null`), not `space_members`: leaving the
   space keeps the assignee. Trigger `t1_assignee` (`task_check_assignee`, security definer) requires an
   assignee that is set on insert or changed on update to be a current member (the membership row locked
@@ -204,7 +208,12 @@ passwords and has no guest mode.
   revisions and notifications carry it. It is NULL inside BEFORE triggers (PostgreSQL computes it
   afterwards), so `meta_changed_fields` ignores `space_id` (immutable everywhere anyway).
 - `projects` (title, plain-text description, date-only `deadline`, `status` active|completed with
-  `completed_at`), `areas` (flat: title, description), `folders` (Resources only, nested by `parent_id`, null
+  `completed_at`), `areas` (flat: title, description), both with `activity_at` (last activity: trigger
+  `t2_activity` moves it on any counted change of the row, also archive and trash, and `link_write_log`
+  on every logged link add or remove of that project or area (both ends of `project_areas`; `FOR NO
+  KEY UPDATE SKIP LOCKED`, so it never waits and cannot deadlock); changes of
+  linked items do not move it; no version, revision, notification or `changed_fields` entry, excluded by
+  `meta_changed_fields`; not writable by `organizer_app`), `folders` (Resources only, nested by `parent_id`, null
   = the Resources root; trigger `t4_cycles` refuses a loop, `t4_depth` more than 20 levels:
   `folder_too_deep`, SQLSTATE 23514). Before both, trigger `t4_0lock` (`folder_lock_tree`) takes
   `pg_advisory_xact_lock(hashtextextended('folders:' || space_id, 0))` on every folder insert with a parent
