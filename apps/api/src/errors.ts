@@ -55,6 +55,7 @@ const EVENT_CHECKS = new Set([
   'events_rrule_check',
   'events_exceptions_check',
   'events_description_check',
+  'events_location_check',
   'events_rrule_until_check',
   'tasks_rrule_until_check',
 ]);

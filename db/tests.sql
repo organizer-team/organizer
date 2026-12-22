@@ -3620,6 +3620,15 @@ begin
   update events set description = repeat('é', 10000) where id = e;
   perform test.check((select char_length(description) = 10000 from events where id = e),
                      'an event description of 10000 characters is accepted');
+  perform test.fails_c(format('update events set location = repeat(''x'', 201) where id = %L', e),
+                       'an event location of 201 characters is rejected', '23514', 'events_location_check');
+  update events set location = repeat('é', 200) where id = e;
+  perform test.check((select char_length(location) = 200 from events where id = e),
+                     'an event location of 200 characters is accepted');
+  perform test.check((select r.snapshot ->> 'location' = repeat('é', 200) and 'location' = any (r.changed_fields)
+                        and r.version = (select version from events where id = e)
+                        from revisions r where r.entity_id = e order by r.version desc limit 1),
+                     'a location change makes a new version whose revision has location in its snapshot and changed_fields');
   update events set exceptions = (select jsonb_object_agg(to_char(date '2027-01-01' + i, 'YYYY-MM-DD'),
                                                           jsonb_build_object('cancelled', true))
                                     from generate_series(1, 500) i) where id = e;

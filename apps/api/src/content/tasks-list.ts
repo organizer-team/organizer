@@ -111,7 +111,8 @@ function sortKey(q: TasksListQuery, r: ListRow): unknown[] {
   return [q.sort, q.order, r.status, key, r.id];
 }
 
-const formerExpr = sql<boolean>`(t.assignee_id is not null and not exists (
+/** SQL: the assignee of task `t` is not a current member (a former member). */
+export const formerExpr = sql<boolean>`(t.assignee_id is not null and not exists (
   select 1 from space_members m where m.space_id = t.space_id and m.user_id = t.assignee_id))`;
 
 /** SQL: the assignee filter (any of the values). */

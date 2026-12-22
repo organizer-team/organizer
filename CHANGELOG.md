@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-12-22 · Agenda feed and event location limit
+
+Not committed yet.
+
+**Changes**
+
+- New `GET /api/spaces/:id/agenda?tz=` (NV-13, NV-14; decisions 43, 50; backend changes 13 and 19, now
+  marked done): `{ now, overdue, overdueTotal, today, tomorrow, truncated }`, day boundaries in `tz`
+  (required IANA zone, unknown 400; member only, else 404). Now block: running single-day timed events.
+  Overdue: open tasks (routines once) and Active project deadlines before today, oldest first, ≤ 50, with
+  the full count. Today: events (ended flagged), tasks due today, every task completed today, routine
+  completions of today, deadlines; Tomorrow the same without completions; ≤ 200 each, then `truncated`.
+  Order inside a day: all-day and multi-day events and project deadlines first; then one chronological
+  sequence of timed events (by start), done tasks and routine completions (by `completedAt`); then open
+  tasks due that day (by due date, title). Multi-day events on each day with `dayIndex`/`dayCount`.
+  Items carry `links` (direct active projects and areas, one batched query). Filters `types`, `assignees` (`me`, ids, `unassigned`; tasks and
+  completions only), `links` + `notLinked`, `showDone`, `showPast`, `showTomorrow`, applied before the caps.
+  Events are expanded through the calendar's `loadCalendar`; a fixed number of queries per request.
+  Files: `apps/api/src/routes/agenda.ts`, `apps/api/src/content/agenda.ts`, `agenda-days.ts`,
+  `packages/shared/src/agenda.ts`.
+- Projects and areas lists, `include=openTasks`: `tz` (required with `include`) replaces `today`;
+  `upcomingEventCount` counts from local midnight in `tz`.
+- `events.location`: CHECK `events_location_check` (≤ 200 characters, `db/schema.sql` in place; 400),
+  Zod max 200 (was 500); `location` added to calendar occurrences and Agenda event items.
+- Docs: CLAUDE.md (Agenda routes, lists `tz`, location), `docs/architecture/para-model.md`,
+  `docs/user-stories.md` (Location field in EV-01/EV-02; backend changes 13 and 19 done).
+
+**Verified**
+
+- `pnpm test`: exit 0, 34 s; editor 6/6, rules 213/213, shared 176/176, auth 24/24, api 31 files 423/423,
+  collab 35/35; 0 failed, 0 skipped.
+- `pnpm db:test`: exit 0, 3 s, ALL TESTS PASSED (location length check and versioning added).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. Strict review: approved.
+
+**Open**
+
+- Zod `max(200)` counts UTF-16 units and the CHECK counts code points, so the API is stricter for emoji.
+- A `today` query on the projects and areas lists is now ignored (the query schema is not strict), not
+  rejected.
+
 ## 2026-12-22 · List sorts and card data for Projects, Areas and Tasks
 
 Not committed yet.

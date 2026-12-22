@@ -87,19 +87,23 @@ describe('Project', () => {
       expect(ProjectsQuery.parse({ sort, order: 'desc' }).sort).toBe(sort);
     }
     expect(
-      AreasQuery.parse({ sort: 'updated', include: 'openTasks', today: '2027-01-01' }),
+      AreasQuery.parse({ sort: 'updated', include: 'openTasks', tz: 'Europe/Amsterdam' }),
     ).toEqual({
       limit: 100,
       sort: 'updated',
       order: 'asc',
       include: 'openTasks',
-      today: '2027-01-01',
+      tz: 'Europe/Amsterdam',
     });
+    // `today` is gone: an unknown key is ignored like any other (non-strict query)
+    expect('today' in ProjectsQuery.parse({ today: '2027-01-01' })).toBe(false);
     for (const bad of [
       { sort: 'position' },
       { order: 'up' },
       { include: 'tasks' },
-      { today: '2027-01-01T00:00:00Z' },
+      { include: 'openTasks' },
+      { include: 'openTasks', tz: 'Mars/Base' },
+      { tz: 'Mars/Base' },
     ]) {
       expect([bad, ProjectsQuery.safeParse(bad).success]).toEqual([bad, false]);
       expect([bad, AreasQuery.safeParse(bad).success]).toEqual([bad, false]);

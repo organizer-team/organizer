@@ -597,7 +597,8 @@ create table events (
   start_at        timestamptz not null,            -- derived (API)
   end_at          timestamptz not null,            -- derived (API)
   recurrence_end_at timestamptz,                   -- derived (API); null = never ends
-  location        text,
+  location        text constraint events_location_check
+                    check (location is null or char_length(location) <= 200),  -- plain text
   reminders       int[] not null default '{}',  -- minutes before start; reserved, not used by the API; clients must not display or write it
   attendee_ids    uuid[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it
   labels          text[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it

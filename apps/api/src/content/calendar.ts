@@ -143,6 +143,7 @@ export async function loadCalendar(
           timezone: row.timezone,
           recurring: row.rrule !== null,
           modified: o.modified === true,
+          location: row.location,
         })),
       );
     } catch (err) {

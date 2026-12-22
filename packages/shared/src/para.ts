@@ -10,6 +10,7 @@ import {
   restoredObject,
   revisionDetail,
   Task,
+  TimeZone,
 } from './content.js';
 
 // PARA API (ADR-019, para-model.md i.1): projects, areas, folders, the Inbox and Resources lists, moves.
@@ -113,7 +114,7 @@ export const CardTask = z.object({
   id: z.uuid(),
   title: z.string(),
   dueDate: IsoDate.nullable(),
-  /** `dueDate` before `today`. */
+  /** `dueDate` before today (the local date in the query's `tz`). */
   overdue: z.boolean(),
   /** The task repeats (`repeatRule` set). */
   isRoutine: z.boolean(),
@@ -167,9 +168,15 @@ const SortOrder = z.enum(['asc', 'desc']).default('asc');
 /** Card data on the Projects and Areas lists. */
 const CardInclude = {
   include: z.literal('openTasks').optional(),
-  /** The client's local date for `overdue` and upcoming events (within one day of the server's). */
-  today: IsoDate.optional(),
+  /**
+   * The client's IANA zone (required with `include`, unknown 400): `overdue` compares with today's
+   * date there and upcoming events count from today's local midnight there.
+   */
+  tz: TimeZone.optional(),
 };
+/** `include` needs `tz`. */
+const cardTzOk = (q: { include?: string | undefined; tz?: string | undefined }) =>
+  q.include === undefined || q.tz !== undefined;
 
 /**
  * `GET /api/spaces/:id/projects` (PA-17): `sort` and `order` apply to the Active group (`manual` =
@@ -181,7 +188,7 @@ export const ProjectsQuery = ListQuery.extend({
   sort: z.enum(['manual', 'deadline', 'title', 'updated', 'created']).default('manual'),
   order: SortOrder,
   ...CardInclude,
-});
+}).refine(cardTzOk);
 export type ProjectsQuery = z.infer<typeof ProjectsQuery>;
 
 /** `GET /api/spaces/:id/areas` (PA-18). */
@@ -189,7 +196,7 @@ export const AreasQuery = ListQuery.extend({
   sort: z.enum(['manual', 'title', 'updated', 'created']).default('manual'),
   order: SortOrder,
   ...CardInclude,
-});
+}).refine(cardTzOk);
 export type AreasQuery = z.infer<typeof AreasQuery>;
 
 // ---------------------------------------------------------------- bodies

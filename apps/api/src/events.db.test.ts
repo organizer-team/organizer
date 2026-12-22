@@ -1537,6 +1537,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
         timezone: 'Europe/Amsterdam',
         recurring: true,
         modified: false,
+        location: null,
       });
       expect(body.events[3]).toMatchObject({
         allDay: true,

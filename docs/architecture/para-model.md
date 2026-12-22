@@ -892,8 +892,8 @@ createdBy, updatedBy`; content objects add `archivedAt, archivedBy`.
 | `GET /api/spaces/:id/inbox` | `limit, cursor` | items (tasks, documents, events mixed, `type`), newest arrival first | 404 |
 | `GET /api/spaces/:id/resources` | `folderId?` (root if absent) | entries `{ entry: "folder" \| "item" \| "link", … }` by position | 404 |
 | `GET /api/spaces/:id/folders` | | flat folder tree `{ id, parentId, title, position }` (move dialog, breadcrumbs) | 404 |
-| `GET /api/spaces/:id/projects` | `status=active\|completed`, `sort=manual\|deadline\|title\|updated\|created`, `order=asc\|desc`, `include=openTasks`, `today?` | projects (active by `sort`, default position; completed always by `completed_at desc`); with `include` card data (below) | 400, 404 |
-| `GET /api/spaces/:id/areas` | `sort=manual\|title\|updated\|created`, `order`, `include=openTasks`, `today?` | areas by `sort` (default position; replaces the nested list) | 400, 404 |
+| `GET /api/spaces/:id/projects` | `status=active\|completed`, `sort=manual\|deadline\|title\|updated\|created`, `order=asc\|desc`, `include=openTasks`, `tz` (IANA, required with `include`) | projects (active by `sort`, default position; completed always by `completed_at desc`); with `include` card data (below) | 400, 404 |
+| `GET /api/spaces/:id/areas` | `sort=manual\|title\|updated\|created`, `order`, `include=openTasks`, `tz` (IANA, required with `include`) | areas by `sort` (default position; replaces the nested list) | 400, 404 |
 | `POST /api/projects` | `{ spaceId, title, description?, deadline?, areaIds? }` | 201 Project (Active, appended) | 400, 403, 404 |
 | `POST /api/areas` | `{ spaceId, title, description? }` | 201 Area | 400, 403, 404 |
 | `POST /api/folders` | `{ spaceId, parentId?, title, position? }` | 201 Folder | 400, 403, 404, 409 `parent_trashed` / `archived`, 422 `folder_too_deep` |
@@ -962,14 +962,23 @@ and the `areaId` filters are removed.
 | `GET /api/tasks/:id/completions` | `limit, cursor` | `{ id, completedAt, completedBy, dueDate, nextDueDate }` newest first | 404 |
 | `POST /api/tasks/:id/completions/:cid/undo` | `{ baseVersion }` | Task | 404, 409 |
 | `GET /api/spaces/:id/calendar` | `from`, `to` (dates), `tz` (IANA), `types=events,tasks,projects` | `{ events: [Occurrence], tasks: [Task], projects: [ProjectDeadline] }` | 400, 404, 422 `range_too_large` |
+| `GET /api/spaces/:id/agenda` | `tz` (IANA, required), `types=tasks,events,deadlines`, `assignees=me,<userId>,unassigned`, `links=<projectOrAreaId>,…`, `notLinked`, `showDone`, `showPast`, `showTomorrow` | `{ now, overdue, overdueTotal, today, tomorrow, truncated }` (NV-13, NV-14) | 400, 404 |
 | `PATCH /api/events/:id/occurrences/:key` | `{ baseVersion, scope: this\|following\|all, …fields }` | `{ event, newSeries? }` | 409, 422 |
 | `DELETE /api/events/:id/occurrences/:key` | `?scope=this\|following\|all&baseVersion=` | `{ event \| null }` | 409 |
 
 Calendar (D28, EV-07, open question EV-07/TK-07): `to - from` ≤ 366 days; the range in instants is `[from
 00:00, to 00:00)` in `tz`. `Occurrence = { eventId, key, title, startsAt, endsAt, allDay, startDate?,
-endDate?, timezone, recurring, modified }`; tasks with `due_date` in the range (incl. Done; the client hides
+endDate?, timezone, recurring, modified, location }`; tasks with `due_date` in the range (incl. Done; the client hides
 them); projects with `deadline` in the range (both statuses, `status` included). No pagination
 (decided 2026-12-12; bounded by f.5 limits).
+
+Agenda (NV-13, NV-14, decisions 43, 50): one response for the path space, day boundaries at local
+midnight in `tz`: `now` (timed single-day occurrences in progress), `overdue` (open tasks due before
+today, a routine once, and deadlines before today of active projects; oldest first, ≤ 50, `overdueTotal`),
+`today` (occurrences, deadlines, tasks due or completed today, routine completions of today; all-day
+and multi-day occurrences and deadlines first, then timed occurrences, done tasks and completions in one
+chronological sequence, then open tasks by due date and title; ≤ 200, `truncated.today`), `tomorrow` (the same without completions). Multi-day occurrences carry `dayIndex` /
+`dayCount` on each covered day. Items carry their direct project/area links. Filters apply before the caps.
 
 ### i.6 Search (D9, NV-05)
 
