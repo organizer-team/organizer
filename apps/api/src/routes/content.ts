@@ -122,6 +122,8 @@ export const toTask = (r: RowOf['task']): Task =>
     status: r.status,
     done: r.status === 'done',
     completedAt: isoOrNull(r.completed_at),
+    // a revision snapshot written before the column existed has no completed_by key
+    completedBy: r.completed_by ?? null,
     // a `date`: pg returns it as `YYYY-MM-DD` (createDb), as does a revision snapshot
     dueDate: r.due_date,
     assigneeId: r.assignee_id,

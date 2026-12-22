@@ -247,12 +247,20 @@ describe.skipIf(!adminUrl)(
         done: true,
       });
       expect(json(res).completedAt).not.toBeNull();
+      expect(json(res).completedBy).toBe(t.editorId);
       res = await call('PATCH', `/api/tasks/${task.id}`, t.editor, {
         baseVersion: 2,
         status: 'todo',
         assigneeId: null,
       });
-      expect(json(res)).toMatchObject({ version: 3, completedAt: null, assigneeId: null });
+      expect(json(res)).toMatchObject({
+        version: 3,
+        completedAt: null,
+        completedBy: null,
+        assigneeId: null,
+      });
+      res = await call('GET', `/api/tasks/${task.id}`, t.editor);
+      expect(json(res).completedBy).toBeNull();
 
       // validation: 400 before anything is written
       const bad: object[] = [

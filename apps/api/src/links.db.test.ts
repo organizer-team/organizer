@@ -343,6 +343,56 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     expect(rows[0].created_by).toBe(w.editorId);
   });
 
+  it('a link add or remove moves activityAt of projects and areas, not their version', async () => {
+    const w = await world('activity');
+    const getObj = async (path: string, id: string) =>
+      json(await call('GET', `/api/${path}/${id}`, w.editor));
+    const p0 = await getObj('projects', w.project.id);
+    const a0 = await getObj('areas', w.a1.id);
+    expect(typeof p0.activityAt).toBe('string');
+    expect(typeof a0.activityAt).toBe('string');
+    await sleep(5);
+    const pa = await link(w.editor, P(w.project.id), A(w.a1.id));
+    const p1 = await getObj('projects', w.project.id);
+    const a1 = await getObj('areas', w.a1.id);
+    expect(Date.parse(p1.activityAt as string)).toBeGreaterThan(
+      Date.parse(p0.activityAt as string),
+    );
+    expect(Date.parse(a1.activityAt as string)).toBeGreaterThan(
+      Date.parse(a0.activityAt as string),
+    );
+    expect([p1.version, p1.updatedAt, a1.version]).toEqual([p0.version, p0.updatedAt, a0.version]);
+    // a rename with the old baseVersion still succeeds (no 409)
+    let res = await call('PATCH', `/api/projects/${w.project.id}`, w.editor, {
+      baseVersion: p0.version,
+      title: 'P renamed',
+    });
+    expect(res.statusCode).toBe(200);
+    const p2 = json(res);
+    await sleep(5);
+    // a change of a linked task does not move it; removing the link does
+    const at = await link(w.editor, A(w.a1.id), T(w.task.id));
+    const a2 = await getObj('areas', w.a1.id);
+    res = await call('PATCH', `/api/tasks/${w.task.id}`, w.editor, {
+      baseVersion: w.task.version,
+      title: 'T2',
+    });
+    expect(res.statusCode).toBe(200);
+    expect((await getObj('areas', w.a1.id)).activityAt).toBe(a2.activityAt);
+    await sleep(5);
+    expect((await call('DELETE', `/api/links/${at.id}`, w.editor)).statusCode).toBe(204);
+    expect((await call('DELETE', `/api/links/${pa.id}`, w.editor)).statusCode).toBe(204);
+    const a3 = await getObj('areas', w.a1.id);
+    const p3 = await getObj('projects', w.project.id);
+    expect(Date.parse(a3.activityAt as string)).toBeGreaterThan(
+      Date.parse(a2.activityAt as string),
+    );
+    expect(Date.parse(p3.activityAt as string)).toBeGreaterThan(
+      Date.parse(p2.activityAt as string),
+    );
+    expect([p3.version, a3.version]).toEqual([p2.version, a0.version]);
+  });
+
   it('PATCH and DELETE /api/links/:id', async () => {
     const w = await world('edit');
     const stranger = await mint('edit-stranger');

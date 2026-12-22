@@ -64,6 +64,7 @@ describe('trash previews', () => {
       status: 'active',
       completedAt: null,
       position: 'a0',
+      activityAt: '2027-01-01T00:00:00.000Z',
       links: { areas: [{ ...link, type: 'area' }], items: [{ ...link, type: 'task' }] },
     };
     expect(ProjectTrashPreview.parse(project).links.items).toHaveLength(1);

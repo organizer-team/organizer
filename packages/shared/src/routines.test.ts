@@ -29,6 +29,7 @@ const task = {
   status: 'todo',
   done: false,
   completedAt: null,
+  completedBy: null,
   dueDate: '2027-01-02',
   assigneeId: null,
   priority: 0,

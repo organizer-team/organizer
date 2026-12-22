@@ -45,7 +45,7 @@ describe('API schemas', () => {
       email: 'ann@example.com',
       emailVerified: true,
       avatarUrl: null,
-      preferences: { theme: 'system', weekStart: 'monday' },
+      preferences: { theme: 'system', weekStart: 'monday', style: 'calm' },
       personalSpaceId: ID,
     };
     expect(MeResponse.parse({ ...body, keycloak_sub: 'x' })).toEqual(body);
@@ -196,20 +196,32 @@ describe('me and account schemas', () => {
       { name: 'Ann' },
       { preferences: { theme: 'blue' } },
       { preferences: { weekStart: 'friday' } },
+      { preferences: { style: 'loud' } },
       { preferences: { theme: 'dark', other: 1 } },
     ])
       expect(PatchMeBody.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     expect(PatchMeBody.parse({ preferences: { weekStart: 'sunday' } })).toEqual({
       preferences: { weekStart: 'sunday' },
     });
+    expect(PatchMeBody.parse({ preferences: { style: 'vivid' } })).toEqual({
+      preferences: { style: 'vivid' },
+    });
   });
 
   it('StoredPreferences fills defaults and ignores unknown or invalid stored values', () => {
-    expect(StoredPreferences.parse({})).toEqual({ theme: 'system', weekStart: 'monday' });
-    expect(StoredPreferences.parse({ theme: 'dark', weekStart: 'x', extra: 1 })).toEqual({
+    expect(StoredPreferences.parse({})).toEqual({
+      theme: 'system',
+      weekStart: 'monday',
+      style: 'calm',
+    });
+    expect(
+      StoredPreferences.parse({ theme: 'dark', weekStart: 'x', style: 'loud', extra: 1 }),
+    ).toEqual({
       theme: 'dark',
       weekStart: 'monday',
+      style: 'calm',
     });
+    expect(StoredPreferences.parse({ style: 'vivid' }).style).toBe('vivid');
   });
 
   it('account bodies and errors', () => {

@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-12-22 · Backend fields for the approved mockups (completed_by, activity_at, style)
+
+Not committed yet.
+
+**Changes**
+
+- `db/schema.sql` (in place): `tasks.completed_by` (references `users`, on delete set null), set to
+  `app.user_id` by trigger `t2_completed` when the status becomes done, cleared when it leaves done (PATCH,
+  `complete_task`, routine undo, `restore_revision`; no backfill). `projects.activity_at` and
+  `areas.activity_at` (`not null default now()`), moved by trigger `t2_activity` on any row change and by
+  `link_write_log` on a logged link add or remove (both ends of project ↔ area); linked item changes do
+  not move it; that update never waits for a row lock (`for no key update skip locked`, so no deadlock;
+  an end locked by another transaction is skipped). `activity_at` never moves backwards. Both columns
+  are in `meta_changed_fields`: no version, revision, `updated_at`, `changed_fields` or live
+  notification; not writable by `organizer_app`. Restore never writes them; whenever `completed_at`
+  changes (a restore included) `completed_by` becomes the current user, so the two always describe one
+  completion (manager-accepted).
+- `db/tests.sql`: helper `test.reset_activity` (superuser, triggers off) to rewind `activity_at`.
+- API and `@organizer/shared`: `completedBy` on tasks, `activityAt` on projects and areas,
+  `preferences.style` (`calm|vivid`, default `calm`) on `GET`/`PATCH /api/me`; `packages/db/src/types.ts`
+  regenerated.
+- Docs: `CLAUDE.md`, `docs/database/README.md`; `docs/user-stories.md` backend changes 14, 17, 20 marked
+  done. No ADR (the version/snapshot rule is unchanged).
+
+**Verified**
+
+- `sh db/run.sh`: exit 0, ALL TESTS PASSED, 1149 checks (was 1117).
+- `pnpm test`: exit 0; api 400 (was 399), shared 171, rules 213, auth 24, collab 35, editor 6, all passed.
+- typecheck, lint, format:check exit 0. Strict review approved in round 2 (round 1's five minor
+  comments fixed; round 2's comment wording fixed by the manager).
+
+**Open**
+
+- No two-session test of the skip-locked path (`tests.sql` runs in one session); a link change can
+  miss its `activity_at` move while another transaction holds the end's lock without writing it.
+
 ## 2026-12-22 · Answers to user-story open questions 13–31
 
 Not committed yet.

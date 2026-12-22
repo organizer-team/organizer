@@ -35,6 +35,8 @@ export const Project = z.object({
   status: ProjectStatus,
   completedAt: Timestamp.nullable(),
   position: z.string(),
+  /** Last activity: the project's own changes and link adds/removes (no version of its own). */
+  activityAt: Timestamp,
 });
 export type Project = z.infer<typeof Project>;
 
@@ -44,6 +46,8 @@ export const Area = z.object({
   title: z.string(),
   description: z.string(),
   position: z.string(),
+  /** Last activity: the area's own changes and link adds/removes (no version of its own). */
+  activityAt: Timestamp,
 });
 export type Area = z.infer<typeof Area>;
 

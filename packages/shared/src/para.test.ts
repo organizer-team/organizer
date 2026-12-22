@@ -42,6 +42,7 @@ describe('Project', () => {
       status: 'active',
       completedAt: null,
       position: 'a0',
+      activityAt: '2027-01-01T00:00:00.000Z',
     };
     expect(Project.parse(p)).toEqual(p);
     expect(Project.safeParse({ ...p, deadline: '2027-03-01T00:00:00Z' }).success).toBe(false);
@@ -134,6 +135,7 @@ describe('item placement', () => {
       status: 'todo',
       done: false,
       completedAt: null,
+      completedBy: null,
       dueDate: null,
       assigneeId: null,
       priority: 0,

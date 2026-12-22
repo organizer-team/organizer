@@ -13,17 +13,22 @@ export type Theme = z.infer<typeof Theme>;
 export const WeekStart = z.enum(['monday', 'sunday', 'saturday']);
 export type WeekStart = z.infer<typeof WeekStart>;
 
+/** The visual style preference: `calm` (default) or `vivid`. */
+export const Style = z.enum(['calm', 'vivid']);
+export type Style = z.infer<typeof Style>;
+
 /** The preferences of `GET /api/me` (stored per account in `users.settings`), defaults filled in. */
-export const Preferences = z.object({ theme: Theme, weekStart: WeekStart });
+export const Preferences = z.object({ theme: Theme, weekStart: WeekStart, style: Style });
 export type Preferences = z.infer<typeof Preferences>;
 
 /**
  * The stored `users.settings`, read leniently: a missing or unknown value gives the default
- * (`system`, `monday`), so an old or partial object never breaks `GET /api/me`.
+ * (`system`, `monday`, `calm`), so an old or partial object never breaks `GET /api/me`.
  */
 export const StoredPreferences = z.object({
   theme: Theme.catch('system').default('system'),
   weekStart: WeekStart.catch('monday').default('monday'),
+  style: Style.catch('calm').default('calm'),
 });
 
 /** A display name set in Organizer (ST-02): trimmed, 1–100 code points. */
@@ -60,7 +65,11 @@ export type MeResponse = z.infer<typeof MeResponse>;
 export const PatchMeBody = z.strictObject({
   displayName: DisplayName.nullable().optional(),
   preferences: z
-    .strictObject({ theme: Theme.optional(), weekStart: WeekStart.optional() })
+    .strictObject({
+      theme: Theme.optional(),
+      weekStart: WeekStart.optional(),
+      style: Style.optional(),
+    })
     .optional(),
 });
 export type PatchMeBody = z.infer<typeof PatchMeBody>;

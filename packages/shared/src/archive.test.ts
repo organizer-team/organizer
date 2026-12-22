@@ -69,6 +69,7 @@ describe('archive answers', () => {
       status: 'active',
       completedAt: null,
       position: 'a0',
+      activityAt: '2027-01-01T00:00:00.000Z',
     };
     expect(ArchiveProjectResult.parse({ object: project, affected: 1, shared: 2 }).affected).toBe(
       1,
@@ -88,6 +89,7 @@ describe('archive answers', () => {
       status: 'todo',
       done: false,
       completedAt: null,
+      completedBy: null,
       dueDate: null,
       assigneeId: null,
       priority: 0,
