@@ -289,7 +289,7 @@ const commaSplit = z
 export const AssigneeFilter = z.union([z.uuid(), z.enum(['me', 'none', 'former'])]);
 export type AssigneeFilter = z.infer<typeof AssigneeFilter>;
 
-export const TaskSort = z.enum(['due', 'created', 'title']);
+export const TaskSort = z.enum(['due', 'created', 'title', 'updated']);
 export type TaskSort = z.infer<typeof TaskSort>;
 
 /**
@@ -297,8 +297,10 @@ export type TaskSort = z.infer<typeof TaskSort>;
  * `assignee` (comma lists, any of), `dueBefore` / `dueAfter` (dates, inclusive), `noDue` (no due date;
  * not with a due range), at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in
  * it; `subfolders=true`: anywhere below it). Done tasks are left out unless `includeDone=true` or
- * `status` names `done`. `repeating` (`true` routines only, `false` none). `sort` (default `due`, tasks without a date last in both orders), `order`
- * (default `asc`); ties by id in the same direction.
+ * `status` names `done`. `repeating` (`true` routines only, `false` none). Status is always the first
+ * sort key (todo, in progress, done); then `sort` (`due` default, tasks without a date last in their
+ * status group in both orders; `title`, `updated`, `created`), `order` (default `asc`); ties by id in
+ * the same direction.
  */
 export const TasksListQuery = ListQuery.extend({
   status: commaSplit.pipe(z.array(TaskStatus).min(1).max(100)).optional(),

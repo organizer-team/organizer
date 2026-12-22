@@ -53,6 +53,7 @@ describe('content request schemas', () => {
     });
     expect(TasksListQuery.parse({ folderId: space, subfolders: 'true' }).subfolders).toBe(true);
     expect(TasksListQuery.parse({ noDue: 'true' }).noDue).toBe(true);
+    expect(TasksListQuery.parse({ sort: 'updated' }).sort).toBe('updated');
     for (const bad of [
       { status: 'cancelled' },
       { status: 'todo,' },
@@ -63,6 +64,7 @@ describe('content request schemas', () => {
       { noDue: 'yes' },
       { includeDone: '1' },
       { sort: 'position' },
+      { sort: 'manual' },
       { order: 'up' },
       { projectId: space, areaId: space },
       { projectId: space, folderId: space },

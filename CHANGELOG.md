@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-22 · List sorts and card data for Projects, Areas and Tasks
+
+Not committed yet.
+
+**Changes**
+
+- `GET /api/spaces/:id/projects` and `…/areas`: `sort` (projects `manual|deadline|title|updated|created`,
+  areas without `deadline`; default `manual`) and `order=asc|desc` (default `asc`, ignored for manual);
+  `updated` = `activity_at`, title `lower(title) collate "C"`, undated projects last in both directions,
+  id the last key; cursor `[sort, order, key, id]`, another sort or order 400 `invalid_request`.
+  `status=completed` stays `completed_at desc, id` (sort and order ignored). New
+  `apps/api/src/content/para-lists.ts`.
+- `include=openTasks` (with optional `today`) on both lists, one extra query per page (lateral joins):
+  `openTasks` (≤ 10 open, directly linked, by due date, undated last; `overdue`, `isRoutine`),
+  `openTaskCount`, `docCount`, `upcomingEventCount` (`recurrence_end_at` null or after `today` 00:00 UTC,
+  a series once), `areas` on projects, active `projects` on areas; archived, trashed and folder-hidden
+  ends excluded (`activeInList`).
+- `GET /api/spaces/:id/tasks`: status first (todo → in_progress → done), then `sort=due|updated|created|title`,
+  then id; cursor `[sort, order, status, key, id]` (the old cursor 400).
+- `@organizer/shared`: `ProjectsQuery`, `AreasQuery`, `CardTask`, `ProjectListEntry`, `AreaListEntry`,
+  `TaskSort` `updated`. Docs: `CLAUDE.md`, `docs/architecture/para-model.md`; `docs/user-stories.md`
+  backend changes 15, 16, 18 marked done. No schema change, no ADR.
+
+**Verified**
+
+- `pnpm test`: exit 0 (33 s); api 410 (was 400; new `list-sorts.db.test.ts`, incl. a query-count check:
+  the same count for 1, 5 and all cards), shared 173 (was 171), rules 213, auth 24, collab 35, editor 6,
+  all passed. `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. No db check run (no schema
+  change); baseline `sh db/run.sh` before the change: exit 0, ALL TESTS PASSED.
+- strict-reviewer: APPROVED, no blockers.
+
+**Open**
+
+- A cursor of another sort uses the generic 400 `invalid_request` (the repo's list convention), not a
+  distinct code.
+- `upcomingEventCount` counts from UTC midnight of `today`, not the client's local midnight.
+- Missing exclusion tests: trashed area on a project card, archived or trashed project on an area card,
+  archived or trashed event, archived document (the code filters them).
+- `today` is ignored, not validated, without `include`; the effective `order` is computed in two places
+  in `para-lists.ts`.
+- Status-first task sorting no longer fully uses `tasks_due_idx` / `tasks_created_idx`; not measured.
+
 ## 2026-12-22 · Backend fields for the approved mockups (completed_by, activity_at, style)
 
 Not committed yet.

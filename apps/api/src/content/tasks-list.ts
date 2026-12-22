@@ -12,11 +12,13 @@ import { activeInList, getActive, liveFoldersCte, requireLiveSpace } from './sto
  * checked by `requireLiveSpace`). One query per page: the filters, keyset paging on the sort key and
  * the folder paths of the page's tasks (one recursive CTE over the page's folders, not per row).
  *
- * Sorts (ties by id, in the same direction as the sort):
- * - `due`: by `due_date`, tasks without a date last in both orders;
- * - `created`: by `created_at`;
+ * The status is always the first key (todo, in progress, done: the enum order, whatever `order`);
+ * then the sort (ties by id, in the same direction as the sort):
+ * - `due`: by `due_date`, tasks without a date last in their status group in both orders;
+ * - `created`: by `created_at`; `updated`: by `updated_at`;
  * - `title`: by the title as stored, byte order (`collate "C"`).
- * The cursor is `[sort, order, key, id]`; a cursor of another sort or order is 400 invalid_request.
+ * The cursor is `[sort, order, status, key, id]`; a cursor of another sort or order, or of the old
+ * format without the status, is 400 invalid_request.
  */
 
 interface ListRow {
@@ -31,6 +33,8 @@ interface ListRow {
   updated_at: Date;
   /** `created_at` as PostgreSQL prints it in JSON (microseconds), for the cursor. */
   created_key: string;
+  /** `updated_at` likewise. */
+  updated_key: string;
   assignee_id: string | null;
   assignee_name: string | null;
   assignee_avatar_url: string | null;
@@ -41,42 +45,41 @@ interface ListRow {
 }
 
 const Uuid = z.uuid();
-const DueCursor = z.tuple([
-  z.literal('due'),
-  z.enum(['asc', 'desc']),
-  z.iso.date().nullable(),
-  Uuid,
-]);
-const CreatedCursor = z.tuple([
-  z.literal('created'),
-  z.enum(['asc', 'desc']),
-  z.iso.datetime({ offset: true }),
-  Uuid,
-]);
-const TitleCursor = z.tuple([z.literal('title'), z.enum(['asc', 'desc']), z.string(), Uuid]);
+const Order = z.enum(['asc', 'desc']);
+const Status = z.enum(['todo', 'in_progress', 'done']);
+const Instant = z.iso.datetime({ offset: true });
+const CURSORS = {
+  due: z.tuple([z.literal('due'), Order, Status, z.iso.date().nullable(), Uuid]),
+  created: z.tuple([z.literal('created'), Order, Status, Instant, Uuid]),
+  updated: z.tuple([z.literal('updated'), Order, Status, Instant, Uuid]),
+  title: z.tuple([z.literal('title'), Order, Status, z.string(), Uuid]),
+} as const;
 
 const and = (parts: RawBuilder<unknown>[]) =>
   parts.length === 0 ? sql`true` : sql.join(parts, sql` and `);
 
-/** SQL: the keyset condition "after the cursor" for the sort and order. */
+/**
+ * SQL: the keyset condition "after the cursor": a later status group (always todo, in progress, done,
+ * the enum order), or the same status and after the key in the sort direction.
+ */
 function afterCursor(q: TasksListQuery, cursor: string): RawBuilder<unknown> {
-  const desc = q.order === 'desc';
-  const cmp = desc ? sql`<` : sql`>`;
-  if (q.sort === 'due') {
-    const [, order, due, id] = decodeCursor(cursor, DueCursor);
-    if (order !== q.order) throw invalidRequest();
-    // nulls last in both orders: after a dated task come further dates in the sort direction, then every undated task
-    if (due === null) return sql`(t.due_date is null and t.id ${cmp} ${id}::uuid)`;
-    return sql`(t.due_date is null or (t.due_date, t.id) ${cmp} (${due}::date, ${id}::uuid))`;
-  }
-  if (q.sort === 'created') {
-    const [, order, at, id] = decodeCursor(cursor, CreatedCursor);
-    if (order !== q.order) throw invalidRequest();
-    return sql`(t.created_at, t.id) ${cmp} (${at}::timestamptz, ${id}::uuid)`;
-  }
-  const [, order, title, id] = decodeCursor(cursor, TitleCursor);
+  const cmp = q.order === 'desc' ? sql`<` : sql`>`;
+  const [, order, status, key, id] = decodeCursor(cursor, CURSORS[q.sort]);
   if (order !== q.order) throw invalidRequest();
-  return sql`(t.title collate "C", t.id) ${cmp} (${title}::text collate "C", ${id}::uuid)`;
+  let inner: RawBuilder<unknown>;
+  if (q.sort === 'due') {
+    // nulls last in both orders: after a dated task come further dates in the sort direction, then every undated task
+    inner =
+      key === null
+        ? sql`(t.due_date is null and t.id ${cmp} ${id}::uuid)`
+        : sql`(t.due_date is null or (t.due_date, t.id) ${cmp} (${key}::date, ${id}::uuid))`;
+  } else if (q.sort === 'created' || q.sort === 'updated') {
+    const col = sql.raw(q.sort === 'created' ? 't.created_at' : 't.updated_at');
+    inner = sql`(${col}, t.id) ${cmp} (${key}::timestamptz, ${id}::uuid)`;
+  } else {
+    inner = sql`(t.title collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
+  }
+  return sql`(t.status > ${status}::task_status or (t.status = ${status}::task_status and ${inner}))`;
 }
 
 /** A cursor of another sort decodes against the wrong tuple: checked before the sort's own decode. */
@@ -88,15 +91,24 @@ function checkCursorSort(q: TasksListQuery, cursor: string): void {
 function orderBy(q: TasksListQuery, alias: string): RawBuilder<unknown> {
   const dir = q.order === 'desc' ? sql`desc` : sql`asc`;
   const a = sql.raw(alias);
-  if (q.sort === 'due') return sql`${a}.due_date ${dir} nulls last, ${a}.id ${dir}`;
-  if (q.sort === 'created') return sql`${a}.created_at ${dir}, ${a}.id ${dir}`;
-  return sql`${a}.title collate "C" ${dir}, ${a}.id ${dir}`;
+  // the status groups come first, always in the enum order (todo, in_progress, done)
+  const st = sql`${a}.status asc`;
+  if (q.sort === 'due') return sql`${st}, ${a}.due_date ${dir} nulls last, ${a}.id ${dir}`;
+  if (q.sort === 'created') return sql`${st}, ${a}.created_at ${dir}, ${a}.id ${dir}`;
+  if (q.sort === 'updated') return sql`${st}, ${a}.updated_at ${dir}, ${a}.id ${dir}`;
+  return sql`${st}, ${a}.title collate "C" ${dir}, ${a}.id ${dir}`;
 }
 
 function sortKey(q: TasksListQuery, r: ListRow): unknown[] {
-  if (q.sort === 'due') return ['due', q.order, r.due_date, r.id];
-  if (q.sort === 'created') return ['created', q.order, r.created_key, r.id];
-  return ['title', q.order, r.title, r.id];
+  const key =
+    q.sort === 'due'
+      ? r.due_date
+      : q.sort === 'created'
+        ? r.created_key
+        : q.sort === 'updated'
+          ? r.updated_key
+          : r.title;
+  return [q.sort, q.order, r.status, key, r.id];
 }
 
 const formerExpr = sql<boolean>`(t.assignee_id is not null and not exists (
@@ -186,7 +198,8 @@ export async function listTasks(
     ${liveFoldersCte(spaceId)}${subtree},
     page as (
       select t.id, t.title, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
-             t.updated_at, to_json(t.created_at) #>> '{}' as created_key, t.assignee_id,
+             t.updated_at, to_json(t.created_at) #>> '{}' as created_key,
+             to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
              t.repeat_mode
         from tasks t left join users u on u.id = t.assignee_id

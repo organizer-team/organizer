@@ -540,7 +540,14 @@ describe.skipIf(!adminUrl)(
       });
 
       const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-      /** Expected due order: dated ascending, ties by id, then undated by id (desc: all reversed per group). */
+      const RANK = { todo: 0, in_progress: 1, done: 2 } as Record<string, number>;
+      /** Status first (todo, in progress, done; stable inside a group): TK-07. */
+      const statusFirst = (order: string[]) => {
+        const rank = (id: string) =>
+          RANK[String(Object.values(tk).find((o) => o.id === id)!.status)]!;
+        return [...order].sort((a, b) => rank(a) - rank(b));
+      };
+      /** Expected due order: status groups; dated ascending, ties by id, then undated by id (desc: all reversed per group). */
       function dueOrder(keys: string[], desc = false): string[] {
         const rows = keys.map((k) => tk[k]!);
         const dated = rows.filter((r) => r.dueDate !== null);
@@ -553,7 +560,7 @@ describe.skipIf(!adminUrl)(
           dated.reverse();
           undated.reverse();
         }
-        return [...dated, ...undated].map((r) => r.id);
+        return statusFirst([...dated, ...undated].map((r) => r.id));
       }
       const ACTIVE = ['t1', 't2', 't3', 't4', 't6'];
 
@@ -742,27 +749,91 @@ describe.skipIf(!adminUrl)(
           `select id from tasks where id = any($1::uuid[]) order by created_at, id`,
           [ACTIVE.map((k) => tk[k]!.id)],
         );
-        const created = (rows as { id: string }[]).map((r) => r.id);
+        const createdAsc = (rows as { id: string }[]).map((r) => r.id);
+        const created = statusFirst(createdAsc);
         const byte = (s: string) => Buffer.from(s, 'utf8');
-        const titled = ACTIVE.map((k) => tk[k]!)
+        const titleAsc = ACTIVE.map((k) => tk[k]!)
           .sort((a, b) => Buffer.compare(byte(a.title), byte(b.title)) || byId(a.id, b.id))
           .map((r) => r.id);
+        const titled = statusFirst(titleAsc);
         expect(titled.map((id) => ACTIVE.find((k) => tk[k]!.id === id))).toEqual([
-          't2', // Alpha
-          't4', // Zed
+          't4', // Zed (todo group first)
           't6', // _root
           't3', // alpha
           't1', // beta
+          't2', // Alpha (in progress)
         ]);
         for (const limit of [2, 100]) {
           expect(ids(await list(t.viewer, t.space, 'sort=created', limit))).toEqual(created);
           expect(ids(await list(t.viewer, t.space, 'sort=created&order=desc', limit))).toEqual(
-            [...created].reverse(),
+            statusFirst([...createdAsc].reverse()),
           );
           expect(ids(await list(t.viewer, t.space, 'sort=title', limit))).toEqual(titled);
           expect(ids(await list(t.viewer, t.space, 'sort=title&order=desc', limit))).toEqual(
-            [...titled].reverse(),
+            statusFirst([...titleAsc].reverse()),
           );
+        }
+      });
+
+      it('status first across pages: every sort and order, page breaks inside and between groups', async () => {
+        const keys = [...ACTIVE, 't5'];
+        const all = keys.map((k) => tk[k]!.id);
+        const order = async (col: string, dir: string) => {
+          const { rows } = await q(
+            `select id from tasks where id = any($1::uuid[])
+              order by status, ${col} ${dir} nulls last, id ${dir}`,
+            [all],
+          );
+          return (rows as { id: string }[]).map((r) => r.id);
+        };
+        const expected: Record<string, string[]> = {
+          'sort=due': dueOrder(keys),
+          'sort=due&order=desc': dueOrder(keys, true),
+          'sort=updated': await order('updated_at', 'asc'),
+          'sort=updated&order=desc': await order('updated_at', 'desc'),
+          'sort=created': await order('created_at', 'asc'),
+          'sort=created&order=desc': await order('created_at', 'desc'),
+          'sort=title': await order('title collate "C"', 'asc'),
+          'sort=title&order=desc': await order('title collate "C"', 'desc'),
+        };
+        // todo first, then in progress, then done; undated last inside the todo group in both orders
+        const names = (xs: string[]) => xs.map((id) => keys.find((k) => tk[k]!.id === id));
+        expect(names(expected['sort=due']!).slice(-2)).toEqual(['t2', 't5']);
+        expect(names(expected['sort=due&order=desc']!).slice(-2)).toEqual(['t2', 't5']);
+        for (const e of [expected['sort=due']!, expected['sort=due&order=desc']!]) {
+          expect(names(e.slice(2, 4)).sort()).toEqual(['t3', 't6']);
+        }
+        for (const [query, want] of Object.entries(expected)) {
+          for (const limit of [1, 2, 3, 100]) {
+            const got = ids(await list(t.viewer, t.space, `includeDone=true&${query}`, limit));
+            expect([query, limit, got]).toEqual([query, limit, want]);
+          }
+        }
+        // the cursor carries the status; an old-format cursor (no status) is 400
+        const res = await call('GET', `/api/spaces/${t.space}/tasks?limit=4`, t.viewer);
+        const cursor = (res.json() as { nextCursor: string }).nextCursor;
+        const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as unknown[];
+        expect(decoded.slice(0, 3)).toEqual(['due', 'asc', 'todo']);
+        const old = Buffer.from(
+          JSON.stringify([decoded[0], decoded[1], decoded[3], decoded[4]]),
+        ).toString('base64url');
+        const upd = await call(
+          'GET',
+          `/api/spaces/${t.space}/tasks?limit=1&sort=updated`,
+          t.viewer,
+        );
+        const updCursor = (upd.json() as { nextCursor: string }).nextCursor;
+        for (const query of [
+          `cursor=${old}`,
+          `cursor=${updCursor}`,
+          `sort=created&cursor=${updCursor}`,
+        ]) {
+          const r = await call('GET', `/api/spaces/${t.space}/tasks?${query}`, t.viewer);
+          expect([query, r.statusCode, r.json()]).toEqual([
+            query,
+            400,
+            { error: 'invalid_request' },
+          ]);
         }
       });
 

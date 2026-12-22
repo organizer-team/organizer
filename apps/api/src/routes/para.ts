@@ -1,6 +1,7 @@
 import type { DB } from '@organizer/db';
 import {
   AreasPage,
+  AreasQuery,
   CountsResponse,
   CreateAreaBody,
   CreateFolderBody,
@@ -27,6 +28,7 @@ import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { decodeCursor, toPage } from '../content/cursor.js';
 import { apiFields } from '../content/history.js';
+import { listAreas, listProjects } from '../content/para-lists.js';
 import { PARA_FIELD_COLUMNS, toArea, toFolder, toProject } from '../content/para-map.js';
 import { positionAfter } from '../content/position.js';
 import {
@@ -509,56 +511,19 @@ export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
     });
   });
 
-  // Projects: `status=active` (default) by position, id; `status=completed` by completed_at desc, id.
+  // Projects (PA-17): the Active group by `sort`/`order` (default manual = position); completed by
+  // completed_at desc, id. Areas (PA-18) likewise. `include=openTasks`: card data (content/para-lists.ts).
   app.get('/api/spaces/:id/projects', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
     const q = parse(ProjectsQuery, request.query);
-    const active = q.status === 'active';
-    const after =
-      q.cursor === undefined
-        ? undefined
-        : active
-          ? decodeCursor(q.cursor, PosCursor)
-          : decodeCursor(q.cursor, TimeCursor);
-    const rows = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, id);
-      const { rows } = await sql<RowOf['project'] & { _done: string | null }>`
-        select t.*, ${utcText(sql`t.completed_at`)} as "_done" from projects t
-         where t.space_id = ${id} and t.status = ${q.status}::project_status
-           and ${activeInList('project')}
-           ${
-             after === undefined
-               ? sql``
-               : active
-                 ? sql`and (t.position, t.id) > (${after[0]}::text collate "C", ${after[1]}::uuid)`
-                 : sql`and (t.completed_at < ${after[0]}::timestamptz
-                         or (t.completed_at = ${after[0]}::timestamptz and t.id > ${after[1]}::uuid))`
-           }
-         order by ${active ? sql`t.position, t.id` : sql`t.completed_at desc, t.id`}
-         limit ${q.limit + 1}`.execute(trx);
-      return rows;
-    });
-    return ProjectsPage.parse(
-      toPage(rows, q.limit, toProject, (r) => (active ? [r.position, r.id] : [r._done, r.id])),
-    );
+    return ProjectsPage.parse(await tx(me.id, (trx) => listProjects(trx, id, q)));
   });
 
   app.get('/api/spaces/:id/areas', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
-    const q = parse(ListQuery, request.query);
-    const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, PosCursor);
-    const rows = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, id);
-      const { rows } = await sql<RowOf['area']>`
-        select t.* from areas t
-         where t.space_id = ${id} and ${activeInList('area')}
-           ${after === undefined ? sql`` : sql`and (t.position, t.id) > (${after[0]}::text collate "C", ${after[1]}::uuid)`}
-         order by t.position, t.id
-         limit ${q.limit + 1}`.execute(trx);
-      return rows;
-    });
-    return AreasPage.parse(toPage(rows, q.limit, toArea, (r) => [r.position, r.id]));
+    const q = parse(AreasQuery, request.query);
+    return AreasPage.parse(await tx(me.id, (trx) => listAreas(trx, id, q)));
   });
 }
