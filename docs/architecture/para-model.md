@@ -892,8 +892,8 @@ createdBy, updatedBy`; content objects add `archivedAt, archivedBy`.
 | `GET /api/spaces/:id/inbox` | `limit, cursor` | items (tasks, documents, events mixed, `type`), newest arrival first | 404 |
 | `GET /api/spaces/:id/resources` | `folderId?` (root if absent) | entries `{ entry: "folder" \| "item" \| "link", … }` by position | 404 |
 | `GET /api/spaces/:id/folders` | | flat folder tree `{ id, parentId, title, position }` (move dialog, breadcrumbs) | 404 |
-| `GET /api/spaces/:id/projects` | `status=active\|completed` | projects (active by position, completed by `completed_at desc`) | 404 |
-| `GET /api/spaces/:id/areas` | | areas by position (replaces the nested list) | 404 |
+| `GET /api/spaces/:id/projects` | `status=active\|completed`, `sort=manual\|deadline\|title\|updated\|created`, `order=asc\|desc`, `include=openTasks`, `today?` | projects (active by `sort`, default position; completed always by `completed_at desc`); with `include` card data (below) | 400, 404 |
+| `GET /api/spaces/:id/areas` | `sort=manual\|title\|updated\|created`, `order`, `include=openTasks`, `today?` | areas by `sort` (default position; replaces the nested list) | 400, 404 |
 | `POST /api/projects` | `{ spaceId, title, description?, deadline?, areaIds? }` | 201 Project (Active, appended) | 400, 403, 404 |
 | `POST /api/areas` | `{ spaceId, title, description? }` | 201 Area | 400, 403, 404 |
 | `POST /api/folders` | `{ spaceId, parentId?, title, position? }` | 201 Folder | 400, 403, 404, 409 `parent_trashed` / `archived`, 422 `folder_too_deep` |
@@ -950,8 +950,9 @@ and the `areaId` filters are removed.
 - `status` (comma list), `assignee` (comma list of user ids, `me`, `none`, `former` = not a current member),
   `dueBefore`, `dueAfter` (dates, inclusive), `noDue=true`, `projectId` | `areaId` (linked tasks) |
   `folderId` with `subfolders=true`, `repeating=true`, `includeDone` (default false; D4 "Hide done").
-- `sort=due|created|title` (`order=asc|desc`); `due` sorts tasks without a date last; ties by id. The cursor
-  holds the sort key.
+- Status is always the first key (To do, In progress, Done, whatever `order`; decision 51), then
+  `sort=due|updated|created|title` (`order=asc|desc`); `due` sorts tasks without a date last in their status
+  group; ties by id. The cursor holds the sort, order, status and sort key.
 - Overdue / Today quick filters are `dueBefore` / `dueAfter` with the viewer's local date (the client knows
   it; D20). Only active tasks (not archived, not trashed).
 

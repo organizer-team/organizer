@@ -325,8 +325,11 @@ home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Re
   with a due bound 400; at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in it,
   `subfolders=true`: the whole subtree), else 400; `subfolders` without `folderId` 400; a scope not active
   or of another space 404. Done tasks hidden unless `includeDone=true` or `status` names `done`.
-  `sort=due|created|title` (default `due`, undated last in both orders; title byte order, `collate "C"`),
-  `order=asc|desc`; ties by id in the same direction; a cursor of another sort or order 400.
+  Status is always the first key (todo, in_progress, done, whatever `order`; TK-07), then
+  `sort=due|updated|created|title` (default `due`, undated last in their status group in both orders;
+  `updated` = `updated_at`; title byte order, `collate "C"`), `order=asc|desc`; ties by id in the same
+  direction; cursor `[sort, order, status, key, id]`; a cursor of another sort or order (or without the
+  status) 400.
 - Routine routes (`apps/api/src/routes/routines.ts`, helpers `content/routines.ts`, shapes in
   `@organizer/shared` `routines.ts`; para-model e.3, e.4, i.5): `POST /api/tasks/:id/complete`
   `{ baseVersion, completedOn, nextDueDate? }` → `{ task, completion | null }` (editor, owner; viewer 403,
@@ -362,8 +365,18 @@ position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder
   items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type`, `home_changed_at desc, id`),
   `…/resources?folderId=` (`{ entry: "folder" | "item", … }`, and for a folder `{ entry: "link", linkId,
 position, item }` while the item is active, in Resources and not directly in that folder, all by `position, id`; folder not active: 404),
-  `…/projects?status=active|completed` (active by position; completed by `completed_at desc, id`),
-  `…/areas` (by position) are paginated like every list; `…/folders` → `{ folders: [{ id, parentId, title,
+  `…/projects?status=active|completed&sort=&order=&include=&today=` (PA-17; active: `sort=manual|deadline|
+title|updated|created`, default `manual` = position; `order=asc|desc` (ignored for manual); `deadline`
+  undated last in both orders, `title` `lower(title)` byte order, `updated` = `activity_at`; ties by id in
+  the same direction; cursor `[sort, order, key, id]`, another sort or order 400; completed: always
+  `completed_at desc, id`, `sort`/`order` ignored), `…/areas?sort=manual|title|updated|created&order=&include=
+&today=` (PA-18, `deadline` 400) are paginated like every list; `include=openTasks` (one more query per
+  page, `content/para-lists.ts`) adds per row `openTasks` (≤ 10 directly linked tasks todo/in progress,
+  by due date, undated last, id: `{ id, title, dueDate, overdue (dueDate < today), isRoutine }`),
+  `openTaskCount`, `docCount`, `upcomingEventCount` (linked events with `recurrence_end_at` null or after
+  `today` 00:00 UTC; a series once), and `areas: [{ id, title }]` (project, its link order) or
+  `projects: [{ id, title, deadline }]` (area, active not completed); only direct links, active ends
+  (`activeInList`); `today` the client's date (within one day of the server's UTC date, else 400); `…/folders` → `{ folders: [{ id, parentId, title,
 position }] }` (whole active tree, not paginated); `…/counts` → `{ inbox }`. Every list and get uses the
   one visible/active expression of `content/store.ts` (`visibleExpr`, `activeInList`).
 - Link routes (`apps/api/src/routes/links.ts`, helpers `content/links.ts`, shapes in `@organizer/shared`

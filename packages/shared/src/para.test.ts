@@ -5,10 +5,13 @@ import {
   CreateFolderBody,
   CreateProjectBody,
   CreateTaskBody,
+  AreaListEntry,
+  AreasQuery,
   InboxPage,
   MoveFolderBody,
   MoveItemBody,
   Project,
+  ProjectListEntry,
   ProjectsQuery,
   ReorderBody,
   ResourceEntry,
@@ -70,6 +73,92 @@ describe('Project', () => {
   it('list status defaults to active', () => {
     expect(ProjectsQuery.parse({}).status).toBe('active');
     expect(ProjectsQuery.safeParse({ status: 'archived' }).success).toBe(false);
+  });
+
+  it('list sort, order and include (PA-17, PA-18)', () => {
+    expect(ProjectsQuery.parse({})).toEqual({
+      limit: 100,
+      status: 'active',
+      sort: 'manual',
+      order: 'asc',
+    });
+    expect(AreasQuery.parse({})).toEqual({ limit: 100, sort: 'manual', order: 'asc' });
+    for (const sort of ['manual', 'deadline', 'title', 'updated', 'created']) {
+      expect(ProjectsQuery.parse({ sort, order: 'desc' }).sort).toBe(sort);
+    }
+    expect(
+      AreasQuery.parse({ sort: 'updated', include: 'openTasks', today: '2027-01-01' }),
+    ).toEqual({
+      limit: 100,
+      sort: 'updated',
+      order: 'asc',
+      include: 'openTasks',
+      today: '2027-01-01',
+    });
+    for (const bad of [
+      { sort: 'position' },
+      { order: 'up' },
+      { include: 'tasks' },
+      { today: '2027-01-01T00:00:00Z' },
+    ]) {
+      expect([bad, ProjectsQuery.safeParse(bad).success]).toEqual([bad, false]);
+      expect([bad, AreasQuery.safeParse(bad).success]).toEqual([bad, false]);
+    }
+    expect(AreasQuery.safeParse({ sort: 'deadline' }).success).toBe(false);
+  });
+
+  it('list entries: card fields are optional', () => {
+    const project = {
+      id,
+      spaceId: id,
+      version: 1,
+      createdAt: '2027-01-01T00:00:00.000Z',
+      updatedAt: '2027-01-01T00:00:00.000Z',
+      createdBy: id,
+      updatedBy: id,
+      archivedAt: null,
+      archivedBy: null,
+      title: 'P',
+      description: '',
+      deadline: null,
+      status: 'active',
+      completedAt: null,
+      position: 'a0',
+      activityAt: '2027-01-01T00:00:00.000Z',
+    };
+    expect(ProjectListEntry.safeParse(project).success).toBe(true);
+    const card = {
+      openTasks: [{ id, title: 'T', dueDate: '2027-01-01', overdue: true, isRoutine: false }],
+      openTaskCount: 12,
+      docCount: 0,
+      upcomingEventCount: 1,
+    };
+    expect(
+      ProjectListEntry.safeParse({ ...project, ...card, areas: [{ id, title: 'A' }] }).success,
+    ).toBe(true);
+    const area = Object.fromEntries(
+      Object.entries(project).filter(([k]) => !['deadline', 'status', 'completedAt'].includes(k)),
+    );
+    expect(
+      AreaListEntry.safeParse({
+        ...area,
+        ...card,
+        projects: [{ id, title: 'P', deadline: null }],
+      }).success,
+    ).toBe(true);
+    expect(ProjectListEntry.safeParse({ ...project, openTaskCount: -1 }).success).toBe(false);
+    expect(
+      ProjectListEntry.safeParse({
+        ...project,
+        openTasks: Array.from({ length: 11 }, () => card.openTasks[0]),
+      }).success,
+    ).toBe(false);
+    expect(
+      ProjectListEntry.safeParse({
+        ...project,
+        openTasks: [{ id, title: 'T', dueDate: null, overdue: false }],
+      }).success,
+    ).toBe(false);
   });
 });
 

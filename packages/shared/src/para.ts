@@ -108,9 +108,50 @@ export type FolderNode = z.infer<typeof FolderNode>;
 export const FoldersResponse = z.object({ folders: z.array(FolderNode) });
 export type FoldersResponse = z.infer<typeof FoldersResponse>;
 
-export const ProjectsPage = page(Project);
+/** An open task on a project or area card (`include=openTasks`). */
+export const CardTask = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  dueDate: IsoDate.nullable(),
+  /** `dueDate` before `today`. */
+  overdue: z.boolean(),
+  /** The task repeats (`repeatRule` set). */
+  isRoutine: z.boolean(),
+});
+export type CardTask = z.infer<typeof CardTask>;
+
+const Count = z.number().int().min(0);
+
+/**
+ * Card data of `include=openTasks` (PA-17, PA-18): up to 10 open tasks linked directly (overdue first,
+ * then upcoming, undated last), their total, the linked documents and the events not over from today.
+ */
+const CardFields = {
+  openTasks: z.array(CardTask).max(10).optional(),
+  openTaskCount: Count.optional(),
+  docCount: Count.optional(),
+  upcomingEventCount: Count.optional(),
+};
+
+export const ProjectListEntry = Project.extend({
+  ...CardFields,
+  /** Linked areas in the project's link order. */
+  areas: z.array(z.object({ id: z.uuid(), title: z.string() })).optional(),
+});
+export type ProjectListEntry = z.infer<typeof ProjectListEntry>;
+
+export const AreaListEntry = Area.extend({
+  ...CardFields,
+  /** Linked active (not completed) projects in the area's link order. */
+  projects: z
+    .array(z.object({ id: z.uuid(), title: z.string(), deadline: IsoDate.nullable() }))
+    .optional(),
+});
+export type AreaListEntry = z.infer<typeof AreaListEntry>;
+
+export const ProjectsPage = page(ProjectListEntry);
 export type ProjectsPage = z.infer<typeof ProjectsPage>;
-export const AreasPage = page(Area);
+export const AreasPage = page(AreaListEntry);
 export type AreasPage = z.infer<typeof AreasPage>;
 
 /** `GET /api/spaces/:id/counts`. */
@@ -122,8 +163,34 @@ export type CountsResponse = z.infer<typeof CountsResponse>;
 export const ResourcesQuery = ListQuery.extend({ folderId: z.uuid().optional() });
 export type ResourcesQuery = z.infer<typeof ResourcesQuery>;
 
-export const ProjectsQuery = ListQuery.extend({ status: ProjectStatus.default('active') });
+const SortOrder = z.enum(['asc', 'desc']).default('asc');
+/** Card data on the Projects and Areas lists. */
+const CardInclude = {
+  include: z.literal('openTasks').optional(),
+  /** The client's local date for `overdue` and upcoming events (within one day of the server's). */
+  today: IsoDate.optional(),
+};
+
+/**
+ * `GET /api/spaces/:id/projects` (PA-17): `sort` and `order` apply to the Active group (`manual` =
+ * position, `order` ignored; `deadline` undated last in both orders); completed projects are always
+ * by completion date, newest first.
+ */
+export const ProjectsQuery = ListQuery.extend({
+  status: ProjectStatus.default('active'),
+  sort: z.enum(['manual', 'deadline', 'title', 'updated', 'created']).default('manual'),
+  order: SortOrder,
+  ...CardInclude,
+});
 export type ProjectsQuery = z.infer<typeof ProjectsQuery>;
+
+/** `GET /api/spaces/:id/areas` (PA-18). */
+export const AreasQuery = ListQuery.extend({
+  sort: z.enum(['manual', 'title', 'updated', 'created']).default('manual'),
+  order: SortOrder,
+  ...CardInclude,
+});
+export type AreasQuery = z.infer<typeof AreasQuery>;
 
 // ---------------------------------------------------------------- bodies
 
