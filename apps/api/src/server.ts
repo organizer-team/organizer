@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, discoverJwksUri } from '@organizer/auth';
+import { createKeySet, discoverJwksUri } from '@organizer/auth';
 import { createDb } from '@organizer/db';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
@@ -17,7 +17,7 @@ async function main(): Promise<void> {
   });
   const app = await buildApp({
     config,
-    keySet: createRemoteJWKSet(jwksUri),
+    keySet: createKeySet(jwksUri),
     db,
     logger: true,
     live: { listenUrl: config.databaseUrl },

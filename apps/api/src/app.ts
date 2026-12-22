@@ -7,10 +7,18 @@ import {
 import type { DB } from '@organizer/db';
 import { ClientConfigResponse } from '@organizer/shared';
 import { sql, type Kysely } from 'kysely';
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import Fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyServerOptions,
+} from 'fastify';
 import type { Config } from './config.js';
-import { ApiError, mapDbError } from './errors.js';
-import authPlugin, { type CurrentUser } from './plugins/auth.js';
+import { ApiError, fastifyErrorBody, mapDbError } from './errors.js';
+import authPlugin, {
+  authenticate,
+  type AuthPluginOptions,
+  type CurrentUser,
+} from './plugins/auth.js';
 import { registerArchiveRoutes } from './routes/archive.js';
 import { registerCalendarRoutes } from './routes/calendar.js';
 import { registerMeRoutes } from './routes/me.js';
@@ -84,7 +92,10 @@ function requestSerializer(req: {
   };
 }
 
-/** Longest path parameter Fastify matches (`GET /api/invites/:token`); longer: a generic 404. */
+/**
+ * Longest path parameter Fastify matches (`GET /api/invites/:token`); longer: 404 `not_found` with a
+ * valid token, 401 without (the `frameworkErrors` handler in buildApp).
+ */
 export const MAX_PARAM_LENGTH = 1000;
 
 export async function buildApp({
@@ -106,13 +117,49 @@ export async function buildApp({
             req: requestSerializer,
           },
         };
+  const verifier = createAccessTokenVerifier({
+    issuer: config.oidcIssuer,
+    audience: config.oidcAudience,
+    clientId: config.oidcClientId,
+    clockToleranceSec: config.jwtClockToleranceSec,
+    keySet,
+  });
+  const authOptions: AuthPluginOptions = {
+    verify: async (token) => {
+      const claims = await verifier.verify(token);
+      return {
+        ...toAuthUser(claims),
+        ...(typeof claims.exp === 'number' ? { exp: claims.exp } : {}),
+      };
+    },
+    resolve,
+  };
   const app = Fastify({
     logger: loggerOptions,
     routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
+    // URLs the router rejects before any hook runs: auth first like every route (no or invalid
+    // token: 401, keys unavailable: 503), then a bad escape 400 `bad_request`, a parameter longer than
+    // MAX_PARAM_LENGTH 404 `not_found` (as if no route matched), anything else 400 `bad_request`.
+    // Fastify's message (which echoes the path) is never sent.
+    frameworkErrors: (err, request, rawReply) => {
+      const reply = rawReply as FastifyReply;
+      void (async () => {
+        try {
+          if (!(await authenticate(request, reply, authOptions))) return;
+          const code = (err as { code?: unknown }).code;
+          if (code === 'FST_ERR_MAX_PARAM_LENGTH')
+            return void reply.code(404).send({ error: 'not_found' });
+          return void reply.code(400).send({ error: 'bad_request' });
+        } catch (e) {
+          request.log.error({ err: e }, 'request failed');
+          if (!reply.sent) reply.code(500).send({ error: 'internal_error' });
+        }
+      })();
+    },
   });
-  // ApiError and mapped database errors: their status and `{"error": code}`.
-  // 5xx: log the error, answer a fixed body (no database or internal message leaks).
-  // Other 4xx (payload errors, ...) keep Fastify's default reply.
+  // Every error answers `{"error": code}` (ApiError extras included); Fastify's own `message` is
+  // never sent. ApiError and mapped database errors: their status and code. Fastify's own errors
+  // (fastifyErrorBody); anything else: 500 `internal_error`, the full error only in the log.
   app.setErrorHandler((err, request, reply) => {
     const dbError = err instanceof ApiError ? null : mapDbError(err);
     // A mapped database error is logged: e.g. a missing GRANT would otherwise be a silent 403.
@@ -121,16 +168,16 @@ export async function buildApp({
     const apiError = err instanceof ApiError ? err : dbError;
     if (apiError)
       return reply.code(apiError.status).send({ ...apiError.extra, error: apiError.code });
-    const status =
-      typeof (err as { statusCode?: unknown }).statusCode === 'number'
-        ? (err as { statusCode: number }).statusCode
-        : 500;
-    if (status >= 500) {
-      request.log.error({ err }, 'request failed');
-      return reply.code(status).send({ error: 'internal' });
+    const mapped = fastifyErrorBody(err);
+    if (mapped) {
+      request.log.info({ err }, `request error mapped to ${mapped.status} ${mapped.code}`);
+      return reply.code(mapped.status).send({ error: mapped.code });
     }
-    return reply.send(err);
+    request.log.error({ err }, 'request failed');
+    return reply.code(500).send({ error: 'internal_error' });
   });
+  // Unknown routes. The auth hook runs first, so without a valid token they still get 401.
+  app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not_found' }));
   const registry = new LiveRegistry({
     loadSpaces: (userId) => loadLiveSpaces(db, userId),
     maxPerUser: live.maxStreamsPerUser,
@@ -157,23 +204,7 @@ export async function buildApp({
   app.addHook('onClose', async () => {
     await db.destroy();
   });
-  const verifier = createAccessTokenVerifier({
-    issuer: config.oidcIssuer,
-    audience: config.oidcAudience,
-    clientId: config.oidcClientId,
-    clockToleranceSec: config.jwtClockToleranceSec,
-    keySet,
-  });
-  await app.register(authPlugin, {
-    verify: async (token) => {
-      const claims = await verifier.verify(token);
-      return {
-        ...toAuthUser(claims),
-        ...(typeof claims.exp === 'number' ? { exp: claims.exp } : {}),
-      };
-    },
-    resolve,
-  });
+  await app.register(authPlugin, authOptions);
 
   app.get('/health', { config: { public: true } }, async () => ({ status: 'ok' }));
   app.get('/health/ready', { config: { public: true } }, async (request, reply) => {

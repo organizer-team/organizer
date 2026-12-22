@@ -6,4 +6,5 @@ cd "$(dirname "$0")"
 . ./lib.sh
 DB=organizer_test
 admin_psql -c "drop database if exists $DB" -c "create database $DB"
-db_psql $DB -f schema.sql -f tests.sql
+# The shared RRULE vectors go in as a psql variable (no file path inside the server).
+db_psql $DB -v rrule_vectors="$(cat ../packages/rules/src/rrule-vectors.json)" -f schema.sql -f tests.sql

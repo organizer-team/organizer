@@ -9,80 +9,10 @@ import {
   parseRule,
 } from './index.js';
 import * as grammar from './grammar.js';
+import vectors from './rrule-vectors.json' with { type: 'json' };
 
 describe('grammar', () => {
-  const accepted = [
-    'FREQ=DAILY',
-    'FREQ=WEEKLY',
-    'FREQ=MONTHLY',
-    'FREQ=YEARLY',
-    'FREQ=DAILY;INTERVAL=1',
-    'FREQ=DAILY;INTERVAL=999',
-    'INTERVAL=2;FREQ=WEEKLY',
-    'FREQ=WEEKLY;BYDAY=MO',
-    'FREQ=WEEKLY;BYDAY=MO,WE,FR',
-    'FREQ=WEEKLY;BYDAY=SU,SA,FR,TH,WE,TU,MO',
-    'FREQ=MONTHLY;BYDAY=1MO',
-    'FREQ=MONTHLY;BYDAY=4FR',
-    'FREQ=MONTHLY;BYDAY=-1SU',
-    'FREQ=MONTHLY;BYMONTHDAY=1',
-    'FREQ=MONTHLY;BYMONTHDAY=31',
-    'FREQ=DAILY;COUNT=1',
-    'FREQ=DAILY;COUNT=1000',
-    'FREQ=DAILY;UNTIL=20271231',
-    'FREQ=YEARLY;UNTIL=20280229',
-  ];
-  it.each(accepted)('accepts %s', (text) => {
-    expect(isValidRule(text)).toBe(true);
-  });
-
-  const rejected: [string, string][] = [
-    ['', 'empty'],
-    ['RRULE:FREQ=DAILY', 'prefix'],
-    ['freq=daily', 'lower case'],
-    ['FREQ=DAILY;', 'empty part'],
-    ['FREQ=DAILY; INTERVAL=2', 'space'],
-    ['INTERVAL=2', 'no FREQ'],
-    ['FREQ=HOURLY', 'FREQ value'],
-    ['FREQ=DAILY;FREQ=DAILY', 'duplicate key'],
-    ['FREQ=DAILY;INTERVAL=0', 'INTERVAL 0'],
-    ['FREQ=DAILY;INTERVAL=1000', 'INTERVAL 1000'],
-    ['FREQ=DAILY;INTERVAL=01', 'INTERVAL leading zero'],
-    ['FREQ=DAILY;INTERVAL=-1', 'INTERVAL negative'],
-    ['FREQ=DAILY;COUNT=0', 'COUNT 0'],
-    ['FREQ=DAILY;COUNT=1001', 'COUNT 1001'],
-    ['FREQ=DAILY;COUNT=2;UNTIL=20271231', 'UNTIL and COUNT'],
-    ['FREQ=DAILY;UNTIL=20270230', 'UNTIL not a date'],
-    ['FREQ=DAILY;UNTIL=20270229', 'UNTIL 29 Feb non-leap'],
-    ['FREQ=DAILY;UNTIL=20271231T000000Z', 'UNTIL with time'],
-    ['FREQ=DAILY;UNTIL=2027-12-31', 'UNTIL dashed'],
-    ['FREQ=DAILY;BYDAY=MO', 'BYDAY daily'],
-    ['FREQ=YEARLY;BYDAY=MO', 'BYDAY yearly'],
-    ['FREQ=WEEKLY;BYDAY=1MO', 'BYDAY weekly ordinal'],
-    ['FREQ=WEEKLY;BYDAY=MO,MO', 'BYDAY duplicates'],
-    ['FREQ=WEEKLY;BYDAY=XX', 'BYDAY unknown'],
-    ['FREQ=WEEKLY;BYDAY=', 'BYDAY empty'],
-    ['FREQ=MONTHLY;BYDAY=MO', 'BYDAY monthly without ordinal'],
-    ['FREQ=MONTHLY;BYDAY=5MO', 'BYDAY monthly 5th'],
-    ['FREQ=MONTHLY;BYDAY=-2MO', 'BYDAY monthly -2'],
-    ['FREQ=MONTHLY;BYDAY=+1MO', 'BYDAY monthly with +'],
-    ['FREQ=MONTHLY;BYDAY=1MO,2MO', 'BYDAY monthly two'],
-    ['FREQ=MONTHLY;BYMONTHDAY=0', 'BYMONTHDAY 0'],
-    ['FREQ=MONTHLY;BYMONTHDAY=32', 'BYMONTHDAY 32'],
-    ['FREQ=MONTHLY;BYMONTHDAY=-1', 'BYMONTHDAY negative'],
-    ['FREQ=MONTHLY;BYMONTHDAY=1,15', 'BYMONTHDAY list'],
-    ['FREQ=WEEKLY;BYMONTHDAY=1', 'BYMONTHDAY weekly'],
-    ['FREQ=MONTHLY;BYMONTHDAY=1;BYDAY=1MO', 'BYMONTHDAY + BYDAY'],
-    ['FREQ=MONTHLY;BYSETPOS=1', 'BYSETPOS'],
-    ['FREQ=DAILY;BYHOUR=9', 'BYHOUR'],
-    ['FREQ=WEEKLY;WKST=SU', 'WKST'],
-    ['FREQ=YEARLY;BYMONTH=2', 'BYMONTH'],
-    ['FREQ=DAILY;X-FOO=1', 'unknown key'],
-  ];
-  it.each(rejected)('rejects %s (%s)', (text) => {
-    expect(isValidRule(text)).toBe(false);
-  });
-
+  // Accepted and rejected rules: the shared vectors in rrule-vectors.json (rrule-vectors.test.ts).
   it('parses into a rule object', () => {
     expect(parseRule('FREQ=MONTHLY;INTERVAL=2;BYDAY=-1FR;UNTIL=20271231')).toEqual({
       ok: true,
@@ -95,7 +25,7 @@ describe('grammar', () => {
   });
 
   it('the dependency-free grammar module gives the same answers', () => {
-    for (const text of [...accepted, ...rejected.map(([t]) => t)]) {
+    for (const { rule: text } of vectors.vectors) {
       expect(grammar.isValidRule(text)).toBe(isValidRule(text));
     }
   });
@@ -249,7 +179,9 @@ describe('fast-forward: same results as walking from the start, cost independent
         naiveOccurrence(r, st, ref, true),
       ]);
     }
-  });
+    // 480 cases against a naive walk from the start: about 1 s alone, but over the 5 s default when
+    // the suites run in parallel on a loaded machine (CI); the cost bound is the next test.
+  }, 30_000);
 
   it('a start in year 1 is answered quickly', () => {
     const t0 = Date.now();

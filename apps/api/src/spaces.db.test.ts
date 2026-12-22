@@ -16,18 +16,15 @@ import type { Kysely } from 'kysely';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { withUserTx } from './db/with-user-tx.js';
+import { dbTestAdminUrl } from '@organizer/db/test-gate';
 
 // Superuser admin connection (scratch server only); never DATABASE_URL.
-const adminUrl = process.env.DB_TEST_ADMIN_URL;
+const adminUrl = dbTestAdminUrl('spaces.db.test.ts');
 const DB_NAME = 'organizer_api_spaces_test';
 const LOGIN = 'organizer_api_spaces_test_login';
 const PASSWORD = 'organizer-api-spaces-test-login';
 const ISS = 'https://auth.example.test/realms/test';
 const WEB = 'https://web.example.test';
-
-if (!adminUrl) {
-  console.log('spaces.db.test.ts skipped: DB_TEST_ADMIN_URL is not set (see db/README.md).');
-}
 
 function urlFor(url: string, name: string, user?: { name: string; password: string }): string {
   const u = new URL(url);
@@ -54,6 +51,7 @@ interface Space {
   name: string;
   role: string;
   isPersonal: boolean;
+  version: number;
 }
 
 describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => {
@@ -179,13 +177,54 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     const space = res.json() as Space;
     expect(space).toMatchObject({ name: 'Work', role: 'owner', isPersonal: false });
     expect((await spaces(t)).map((s) => s.id)).toContain(space.id);
-    const renamed = await call('PATCH', `/api/spaces/${space.id}`, t, { name: 'Job' });
+    const renamed = await call('PATCH', `/api/spaces/${space.id}`, t, {
+      name: 'Job',
+      baseVersion: space.version,
+    });
     expect(renamed.statusCode).toBe(200);
-    expect(renamed.json()).toEqual({ ...space, name: 'Job' });
+    expect(renamed.json()).toEqual({ ...space, name: 'Job', version: space.version + 1 });
     const del = await call('DELETE', `/api/spaces/${space.id}`, t);
     expect(del.statusCode).toBe(204);
     expect(del.body).toBe('');
     expect((await spaces(t)).map((s) => s.id)).not.toContain(space.id);
+  });
+
+  it('PATCH checks baseVersion (E2): stale name 409 conflict, too high 422, other changes merge', async () => {
+    const t = await mint('e2');
+    const created = (await call('POST', '/api/spaces', t, { name: 'One' })).json() as Space;
+    const v1 = created.version;
+    let res = await call('PATCH', `/api/spaces/${created.id}`, t, {
+      name: 'Two',
+      baseVersion: v1,
+    });
+    expect(res.statusCode).toBe(200);
+    const v2 = (res.json() as Space).version;
+    expect(v2).toBe(v1 + 1);
+    // a rename based on v1: the name changed since -> 409 with current and conflictingFields
+    res = await call('PATCH', `/api/spaces/${created.id}`, t, { name: 'Three', baseVersion: v1 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({
+      error: 'conflict',
+      current: { ...created, name: 'Two', version: v2 },
+      conflictingFields: ['name'],
+    });
+    // nothing changed
+    expect((await spaces(t)).find((s) => s.id === created.id)).toMatchObject({
+      name: 'Two',
+      version: v2,
+    });
+    // baseVersion above the current version: 422 invalid_request
+    res = await call('PATCH', `/api/spaces/${created.id}`, t, { name: 'X', baseVersion: v2 + 1 });
+    expect([res.statusCode, res.json()]).toEqual([422, { error: 'invalid_request' }]);
+    // a change since baseVersion that does not touch the name (trash and restore) merges
+    expect((await call('DELETE', `/api/spaces/${created.id}`, t)).statusCode).toBe(204);
+    res = await call('POST', `/api/spaces/${created.id}/restore`, t);
+    expect(res.statusCode).toBe(200);
+    const v4 = (res.json() as Space).version;
+    expect(v4).toBeGreaterThan(v2);
+    res = await call('PATCH', `/api/spaces/${created.id}`, t, { name: 'Four', baseVersion: v2 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ name: 'Four', version: v4 + 1 });
   });
 
   it('DELETE moves a space to the trash; only an owner deletes and restores it', async () => {
@@ -206,7 +245,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     }
     for (const res of [
       await call('GET', `/api/spaces/${t.space}/members`, t.owner),
-      await call('PATCH', `/api/spaces/${t.space}`, t.owner, { name: 'x' }),
+      await call('PATCH', `/api/spaces/${t.space}`, t.owner, { name: 'x', baseVersion: 1 }),
       await call('DELETE', `/api/spaces/${t.space}`, t.owner),
     ]) {
       expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
@@ -221,6 +260,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
       name: 'trash space',
       role: 'owner',
       isPersonal: false,
+      version: expect.any(Number),
     });
     expect((await spaces(t.editor)).map((s) => s.id)).toContain(t.space);
     // restoring a space that is not in the trash: 404
@@ -236,7 +276,12 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     for (const res of [
       await call('POST', '/api/spaces', t, { name: '   ' }),
       await call('POST', '/api/spaces', t, {}),
-      await call('PATCH', '/api/spaces/not-a-uuid', t, { name: 'x' }),
+      await call('PATCH', '/api/spaces/not-a-uuid', t, { name: 'x', baseVersion: 1 }),
+      await call('PATCH', `/api/spaces/${(await me(t)).personalSpaceId}`, t, { name: 'x' }),
+      await call('PATCH', `/api/spaces/${(await me(t)).personalSpaceId}`, t, {
+        name: 'x',
+        baseVersion: 0,
+      }),
       await call('GET', '/api/spaces/123/members', t),
       await call('POST', '/api/invites/accept', t, { token: 42 }),
       await call('GET', '/api/spaces/x/invites?status=pending', t),
@@ -255,13 +300,18 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
   it('personal space: rename works; delete and invite -> 422 personal_space', async () => {
     const t = await mint('personal');
     const { personalSpaceId } = await me(t);
-    const res = await call('PATCH', `/api/spaces/${personalSpaceId}`, t, { name: 'Mine' });
+    const before = (await spaces(t)).find((s) => s.id === personalSpaceId)!;
+    const res = await call('PATCH', `/api/spaces/${personalSpaceId}`, t, {
+      name: 'Mine',
+      baseVersion: before.version,
+    });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       id: personalSpaceId,
       name: 'Mine',
       role: 'owner',
       isPersonal: true,
+      version: before.version + 1,
     });
     for (const r of [
       await call('DELETE', `/api/spaces/${personalSpaceId}`, t),
@@ -366,7 +416,13 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     expect((await spaces(b)).map((s) => s.id)).not.toContain(space);
     res = await call('POST', '/api/invites/accept', b, { token });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ id: space, name: 'Shared', role: 'editor', isPersonal: false });
+    expect(res.json()).toEqual({
+      id: space,
+      name: 'Shared',
+      role: 'editor',
+      isPersonal: false,
+      version: expect.any(Number),
+    });
     expect((await spaces(b)).map((s) => s.id)).toContain(space);
     const bId = (await me(b)).id;
     // reused
@@ -717,7 +773,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
         }),
         await call('GET', `/api/spaces/${t.space}/invites`, tok),
         await call('DELETE', `/api/spaces/${t.space}/invites/${pending.id}`, tok),
-        await call('PATCH', `/api/spaces/${t.space}`, tok, { name: 'Hijacked' }),
+        await call('PATCH', `/api/spaces/${t.space}`, tok, { name: 'Hijacked', baseVersion: 1 }),
         await call('DELETE', `/api/spaces/${t.space}`, tok),
       ]) {
         expect([res.statusCode, res.json()]).toEqual([403, { error: 'forbidden' }]);
@@ -812,7 +868,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
     const stranger = await mint('nm-stranger');
     const base = `/api/spaces/${t.space}`;
     for (const [method, url, body] of [
-      ['PATCH', base, { name: 'x' }],
+      ['PATCH', base, { name: 'x', baseVersion: 1 }],
       ['DELETE', base, undefined],
       ['GET', `${base}/members`, undefined],
       ['PATCH', `${base}/members/${t.viewerId}`, { role: 'editor' }],

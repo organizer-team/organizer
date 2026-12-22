@@ -77,7 +77,13 @@ export interface Documents {
   home: Generated<ItemHome>;
   home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
+  /**
+   * Reserved, not used by the API; clients must not display or write it.
+   */
   is_pinned: Generated<boolean>;
+  /**
+   * Reserved, not used by the API; clients must not display or write it.
+   */
   labels: Generated<string[]>;
   plain_text: Generated<string>;
   position: Generated<string>;
@@ -97,6 +103,9 @@ export interface Events {
   all_day: Generated<boolean>;
   archived_at: Timestamp | null;
   archived_by: string | null;
+  /**
+   * Reserved, not used by the API; clients must not display or write it.
+   */
   attendee_ids: Generated<string[]>;
   created_at: Generated<Timestamp>;
   created_by: string | null;
@@ -111,10 +120,16 @@ export interface Events {
   home: Generated<ItemHome>;
   home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
+  /**
+   * Reserved, not used by the API; clients must not display or write it.
+   */
   labels: Generated<string[]>;
   location: string | null;
   position: Generated<string>;
   recurrence_end_at: Timestamp | null;
+  /**
+   * Reserved, not used by the API; clients must not display or write it.
+   */
   reminders: Generated<number[]>;
   rrule: string | null;
   space_id: string;
@@ -290,6 +305,9 @@ export interface Tasks {
   home: Generated<ItemHome>;
   home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
+  /**
+   * Reserved, not used by the API; clients must not display or write it.
+   */
   labels: Generated<string[]>;
   position: Generated<string>;
   priority: Generated<number>;

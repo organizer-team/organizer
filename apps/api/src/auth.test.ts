@@ -14,7 +14,7 @@ import {
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp, redactUrl } from './app.js';
 import { loadConfig } from './config.js';
-import type { AuthUser } from '@organizer/auth';
+import { createKeySet, type AuthUser } from '@organizer/auth';
 import { UserForbiddenError } from './plugins/auth.js';
 import { fakeDb } from './test-utils/fake-db.js';
 
@@ -383,39 +383,128 @@ describe('user resolution in the auth hook', () => {
       headers: { authorization: `Bearer ${await mint()}` },
     });
     expect(res.statusCode).toBe(500);
-    expect(res.json()).toEqual({ error: 'internal' });
+    expect(res.json()).toEqual({ error: 'internal_error' });
     expect(res.body).not.toContain('connection refused');
     expect(res.headers['www-authenticate']).toBeUndefined();
   });
 });
 
 describe('error handler', () => {
-  it('keeps 4xx: invalid JSON body -> 400 with Fastify default body', async () => {
-    const a = await buildApp({
+  let a: FastifyInstance;
+  const lines: string[] = [];
+  beforeAll(async () => {
+    a = await buildApp({
       config,
       keySet: createLocalJWKSet({ keys: [key.jwk] }),
       db: fakeDb(),
       resolveUser: resolveStub,
+      logger: { level: 'info', stream: { write: (line: string) => void lines.push(line) } },
     });
-    a.post('/test/echo', async (request) => request.body);
+    a.post('/test/echo', { bodyLimit: 100 }, async (request) => request.body);
     a.get('/test/bad-request', async () => {
       throw Object.assign(new Error('bad input'), { statusCode: 400 });
     });
-    try {
-      const auth = { authorization: `Bearer ${await mint()}` };
-      const res = await a.inject({
-        method: 'POST',
-        url: '/test/echo',
-        headers: { ...auth, 'content-type': 'application/json' },
-        payload: '{not json',
-      });
+    a.get('/test/teapot', async () => {
+      throw Object.assign(new Error('teapot secret'), { statusCode: 418 });
+    });
+    a.get('/test/boom', async () => {
+      throw new Error('secret failure detail');
+    });
+    a.get('/test/unavailable', async () => {
+      throw Object.assign(new Error('secret 503 detail'), { statusCode: 503 });
+    });
+  });
+  afterAll(async () => {
+    await a.close();
+  });
+  const auth = async () => ({ authorization: `Bearer ${await mint()}` });
+  const post = async (payload: string, contentType: string) =>
+    a.inject({
+      method: 'POST',
+      url: '/test/echo',
+      headers: { ...(await auth()), 'content-type': contentType },
+      payload,
+    });
+
+  it('invalid JSON body -> 400 invalid_json', async () => {
+    const res = await post('{not json', 'application/json');
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_json' });
+  });
+
+  it('empty JSON body -> 400 invalid_json', async () => {
+    const res = await post('', 'application/json');
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_json' });
+  });
+
+  it('unsupported content type -> 415 unsupported_media_type', async () => {
+    const res = await post('<a/>', 'application/xml');
+    expect(res.statusCode).toBe(415);
+    expect(res.json()).toEqual({ error: 'unsupported_media_type' });
+  });
+
+  it('body too large -> 413 payload_too_large', async () => {
+    const res = await post(JSON.stringify({ a: 'x'.repeat(200) }), 'application/json');
+    expect(res.statusCode).toBe(413);
+    expect(res.json()).toEqual({ error: 'payload_too_large' });
+  });
+
+  it('unknown route with a token -> 404 not_found', async () => {
+    const res = await a.inject({ method: 'GET', url: '/nope', headers: await auth() });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+  });
+
+  it('other Fastify-style 4xx -> 400 bad_request without the message', async () => {
+    for (const url of ['/test/bad-request', '/test/teapot']) {
+      const res = await a.inject({ method: 'GET', url, headers: await auth() });
       expect(res.statusCode).toBe(400);
-      expect(res.json()).toMatchObject({ statusCode: 400, code: 'FST_ERR_CTP_INVALID_JSON_BODY' });
-      const thrown = await a.inject({ method: 'GET', url: '/test/bad-request', headers: auth });
-      expect(thrown.statusCode).toBe(400);
-      expect(thrown.json()).toMatchObject({ statusCode: 400, message: 'bad input' });
-    } finally {
-      await a.close();
+      expect(res.json()).toEqual({ error: 'bad_request' });
+    }
+  });
+
+  it('a real Fastify 4xx (Content-Length mismatch) -> 400 bad_request', async () => {
+    const res = await a.inject({
+      method: 'POST',
+      url: '/test/echo',
+      headers: { ...(await auth()), 'content-type': 'application/json', 'content-length': '50' },
+      payload: '{"a":1}',
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'bad_request' });
+  });
+
+  it('a URL with a bad escape: 401 without a token, 400 bad_request with one', async () => {
+    let res = await a.inject({ method: 'GET', url: '/api/spaces/%zz' });
+    expect(res.statusCode).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer error="invalid_token"');
+    expect(res.json()).toEqual({ error: 'unauthorized' });
+    res = await a.inject({ method: 'GET', url: '/api/spaces/%zz', headers: await auth() });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'bad_request' });
+    expect(res.body).not.toContain('%zz');
+  });
+
+  it('a path parameter over MAX_PARAM_LENGTH: 401 without a token, 404 not_found with one', async () => {
+    const url = `/api/invites/${'a'.repeat(1001)}`;
+    let res = await a.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: 'unauthorized' });
+    res = await a.inject({ method: 'GET', url, headers: await auth() });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+    expect(res.body).not.toContain('aaaa');
+  });
+
+  it('anything else -> 500 internal_error, logged in full', async () => {
+    for (const url of ['/test/boom', '/test/unavailable']) {
+      lines.length = 0;
+      const res = await a.inject({ method: 'GET', url, headers: await auth() });
+      expect(res.statusCode).toBe(500);
+      expect(res.json()).toEqual({ error: 'internal_error' });
+      expect(res.body).not.toContain('secret');
+      expect(lines.some((l) => l.includes('"level":50') && l.includes('secret'))).toBe(true);
     }
   });
 });
@@ -507,35 +596,90 @@ describe('key set fetch failure', () => {
     await new Promise<void>((r) => server.close(() => r()));
   });
 
-  it('answers 401, logs a warning and never logs the token', async () => {
-    // The JWKS endpoint returns HTTP 500: jose throws a generic JOSEError,
-    // which the verifier reports as jwks_fetch_failed (a server-side fault).
+  /** A loopback JWKS endpoint: `mode.ok` serves the key, otherwise HTTP 500. */
+  async function start(mode: { ok: boolean }, lines: string[], cacheMaxAgeMs?: number) {
     server = createServer((_req, res) => {
-      res.statusCode = 500;
-      res.end('boom');
+      if (!mode.ok) {
+        res.statusCode = 500;
+        res.end('boom');
+        return;
+      }
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ keys: [key.jwk] }));
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const { port } = server.address() as AddressInfo;
-    const lines: string[] = [];
     failApp = await buildApp({
       config,
-      keySet: createRemoteJWKSet(new URL(`http://127.0.0.1:${port}/certs`)),
+      keySet: createKeySet(new URL(`http://127.0.0.1:${port}/certs`), { cacheMaxAgeMs }),
       db: fakeDb(),
+      resolveUser: resolveStub,
       logger: { level: 'debug', stream: { write: (line: string) => void lines.push(line) } },
     });
+    addWhoami(failApp);
+  }
+  const call = (token: string) =>
+    failApp.inject({ method: 'GET', url: WHOAMI, headers: { authorization: `Bearer ${token}` } });
+
+  it('JWKS unavailable -> 503 auth_unavailable with Retry-After, logged, token never logged', async () => {
+    const lines: string[] = [];
+    await start({ ok: false }, lines);
     const token = await mint();
-    const res = await failApp.inject({
-      method: 'GET',
-      url: '/api/me',
-      headers: { authorization: `Bearer ${token}` },
-    });
-    expect(res.statusCode).toBe(401);
-    expect(res.headers['www-authenticate']).toBe('Bearer error="invalid_token"');
+    const res = await call(token);
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['retry-after']).toBe('10');
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(res.json()).toEqual({ error: 'auth_unavailable' });
     const entries = lines.map((l) => JSON.parse(l) as { level: number; reason?: string });
-    expect(entries.some((e) => e.level === 40 && e.reason === 'jwks_fetch_failed')).toBe(true);
+    expect(entries.some((e) => e.level === 50 && e.reason === 'unavailable')).toBe(true);
     const all = lines.join('');
     expect(all).not.toContain(token);
     expect(all).not.toContain(token.split('.')[2]);
+  });
+
+  it('JWKS unavailable on a URL the router rejects -> 503 too (auth first)', async () => {
+    await start({ ok: false }, []);
+    const res = await failApp.inject({
+      method: 'GET',
+      url: '/api/spaces/%zz',
+      headers: { authorization: `Bearer ${await mint()}` },
+    });
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['retry-after']).toBe('10');
+    expect(res.json()).toEqual({ error: 'auth_unavailable' });
+  });
+
+  it('JWKS unreachable (connection refused) -> 503', async () => {
+    await start({ ok: true }, []);
+    await new Promise<void>((r) => server.close(() => r()));
+    server = createServer(); // afterEach closes it
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const res = await call(await mint());
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: 'auth_unavailable' });
+  });
+
+  it('a token whose key is cached keeps working while the JWKS endpoint fails', async () => {
+    const mode = { ok: true };
+    await start(mode, [], 0); // cacheMaxAge 0: every request refetches, the fallback must serve it
+    expect((await call(await mint())).statusCode).toBe(200);
+    mode.ok = false;
+    expect((await call(await mint())).statusCode).toBe(200);
+  });
+
+  it('bad signature, expired, wrong aud or iss stay 401 while keys are available', async () => {
+    await start({ ok: true }, []);
+    const now = Math.floor(Date.now() / 1000);
+    for (const token of [
+      await mint({}, otherKey),
+      await mint({ exp: now - 120, iat: now - 600 }),
+      await mint({ aud: 'other' }),
+      await mint({ iss: 'https://evil.example.test' }),
+    ]) {
+      const res = await call(token);
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toEqual({ error: 'unauthorized' });
+    }
   });
 });
 

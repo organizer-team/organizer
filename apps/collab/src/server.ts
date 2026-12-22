@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, discoverJwksUri } from '@organizer/auth';
+import { createKeySet, discoverJwksUri } from '@organizer/auth';
 import { createDb } from '@organizer/db';
 import pino from 'pino';
 import { createCollabServer } from './collab.js';
@@ -8,8 +8,8 @@ async function main(): Promise<void> {
   const config = loadConfig();
   const log = pino({ name: 'collab' });
   const jwksUri = await discoverJwksUri(config.issuer);
-  const keySet = createRemoteJWKSet(jwksUri);
-  // Load the signing keys now: startup fails if they cannot be fetched.
+  const keySet = createKeySet(jwksUri);
+  // Startup fails if the signing keys cannot be fetched.
   await keySet.reload();
   const db = createDb(config.databaseUrl, {
     onPoolError: (err) => log.warn({ err }, 'database pool error (idle client)'),

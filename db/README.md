@@ -11,6 +11,9 @@ described in [`docs/database/README.md`](../docs/database/README.md).
 | `codegen.sh` | Regenerates the Kysely types `packages/db/src/types.ts` from `schema.sql`.               |
 | `lib.sh`     | Admin-connection helpers sourced by `run.sh` and `codegen.sh`.                           |
 
+`run.sh` passes the shared RRULE vectors (`packages/rules/src/rrule-vectors.json`) to `tests.sql` as the
+psql variable `rrule_vectors`; running `tests.sql` by hand needs the same `-v rrule_vectors=...`.
+
 There is no migrations framework yet: until there is production data, `schema.sql` is refined in place;
 after that, changes are additive migrations.
 

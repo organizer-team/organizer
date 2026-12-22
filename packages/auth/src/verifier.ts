@@ -47,10 +47,13 @@ export function avatarUrlOf(value: unknown): string | undefined {
 /** A rejected token. `reason` is a short code; it never contains token content. */
 export class AccessTokenError extends Error {
   readonly reason: string;
-  constructor(reason: string) {
+  /** For `reason` `unavailable`: what failed (for the log; no token content). */
+  readonly detail?: string;
+  constructor(reason: string, detail?: string) {
     super(`access token rejected: ${reason}`);
     this.name = 'AccessTokenError';
     this.reason = reason;
+    if (detail !== undefined) this.detail = detail;
   }
 }
 
@@ -70,6 +73,38 @@ export interface AccessTokenVerifier {
   verify(token: string): Promise<AccessTokenClaims>;
 }
 
+/**
+ * Reason of an AccessTokenError raised because the signing keys could not be fetched (JWKS endpoint
+ * unreachable, timed out, non-200 or not a key set): a server-side failure, not a bad token. The API
+ * answers it with 503 `auth_unavailable`, collab rejects the connection with `auth_unavailable`.
+ */
+export const KEYS_UNAVAILABLE = 'unavailable';
+
+/**
+ * A failure of the key set's own fetch that jose does not classify (network error, DNS, connection
+ * refused): `createKeySet` wraps such errors in it, so only they count as a fetch failure, never an
+ * arbitrary unexpected error.
+ */
+export class KeyFetchError extends Error {
+  constructor(cause: unknown) {
+    super(
+      `signing keys could not be fetched: ${cause instanceof Error ? cause.message : String(cause)}`,
+      {
+        cause,
+      },
+    );
+    this.name = 'KeyFetchError';
+  }
+}
+
+/** Whether `err` is a failure to fetch the key set (not a verdict on the token). */
+export function isKeyFetchFailure(err: unknown): boolean {
+  if (err instanceof KeyFetchError) return true;
+  if (err instanceof errors.JWKSTimeout || err instanceof errors.JWKSInvalid) return true;
+  // Plain JOSEError (ERR_JOSE_GENERIC): the JWKS endpoint returned non-200 or non-JSON.
+  return err instanceof errors.JOSEError && err.code === 'ERR_JOSE_GENERIC';
+}
+
 function reasonOf(err: unknown): string {
   if (err instanceof errors.JWTExpired) return 'expired';
   if (err instanceof errors.JWTClaimValidationFailed) return `claim_${err.claim}`;
@@ -77,14 +112,19 @@ function reasonOf(err: unknown): string {
   if (err instanceof errors.JOSEAlgNotAllowed) return 'alg_not_allowed';
   if (err instanceof errors.JWKSNoMatchingKey) return 'no_matching_key';
   if (err instanceof errors.JWKSMultipleMatchingKeys) return 'multiple_matching_keys';
-  if (err instanceof errors.JWKSTimeout) return 'jwks_timeout';
   if (err instanceof errors.JWSInvalid || err instanceof errors.JWTInvalid) return 'malformed';
   if (err instanceof errors.JOSENotSupported) return 'not_supported';
-  // Plain JOSEError: JWKS endpoint returned non-200 or non-JSON.
-  if (err instanceof errors.JOSEError && err.code === 'ERR_JOSE_GENERIC')
-    return 'jwks_fetch_failed';
-  // Anything else (e.g. a network error fetching the JWKS) is unexpected.
+  if (isKeyFetchFailure(err)) return KEYS_UNAVAILABLE;
   return 'invalid_token';
+}
+
+/** Short description of a key fetch failure for the log (never token content). */
+function detailOf(err: unknown): string {
+  if (err instanceof errors.JWKSTimeout) return 'jwks_timeout';
+  if (err instanceof errors.JWKSInvalid) return 'jwks_invalid';
+  if (err instanceof KeyFetchError) return `jwks_fetch_failed: ${err.message}`;
+  if (err instanceof errors.JOSEError) return `jwks_fetch_failed: ${err.message}`;
+  return `jwks_fetch_failed: ${err instanceof Error ? err.message : String(err)}`;
 }
 
 export function createAccessTokenVerifier(opts: AccessTokenVerifierOptions): AccessTokenVerifier {
@@ -99,7 +139,8 @@ export function createAccessTokenVerifier(opts: AccessTokenVerifierOptions): Acc
           clockTolerance: opts.clockToleranceSec,
         }));
       } catch (err) {
-        throw new AccessTokenError(reasonOf(err));
+        const reason = reasonOf(err);
+        throw new AccessTokenError(reason, reason === KEYS_UNAVAILABLE ? detailOf(err) : undefined);
       }
       if (payload.azp !== opts.clientId) throw new AccessTokenError('claim_azp');
       if (payload.typ !== undefined && payload.typ !== 'Bearer')

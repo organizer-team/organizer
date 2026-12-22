@@ -111,7 +111,7 @@ function soleOwner(detail: unknown): ApiError | null {
     parsed = undefined;
   }
   const d = z.array(BlockingSpace).min(1).safeParse(parsed);
-  // a DETAIL that does not parse is a server fault (500 internal), never a 409 without spaces
+  // a DETAIL that does not parse is a server fault (500 internal_error), never a 409 without spaces
   if (!d.success) return null;
   const body = SoleOwnerResponse.parse({ error: 'sole_owner', spaces: d.data });
   return new ApiError(409, body.error, { spaces: body.spaces });
@@ -120,7 +120,7 @@ function soleOwner(detail: unknown): ApiError | null {
 /**
  * Maps a PostgreSQL error to an `ApiError` by its SQLSTATE and constraint name (set by the
  * schema's RAISE ... CONSTRAINT), never by message text. Returns null for anything else
- * (answered as 500 internal). Deferred checks (last_owner) fail at COMMIT, inside
+ * (answered as 500 internal_error). Deferred checks (last_owner) fail at COMMIT, inside
  * `withUserTx`, and reach this mapper the same way.
  */
 export function mapDbError(err: unknown): ApiError | null {
@@ -199,4 +199,24 @@ export function mapDbError(err: unknown): ApiError | null {
     default:
       return null;
   }
+}
+
+/**
+ * Fastify's own request errors (body parsing, content type, size, other 4xx) as our codes; null for
+ * anything else (a 5xx or an error without a 4xx `statusCode`: 500 `internal_error`).
+ */
+export function fastifyErrorBody(err: unknown): { status: number; code: string } | null {
+  const e = err as { code?: unknown; statusCode?: unknown };
+  switch (e.code) {
+    case 'FST_ERR_CTP_INVALID_JSON_BODY':
+    case 'FST_ERR_CTP_EMPTY_JSON_BODY':
+      return { status: 400, code: 'invalid_json' };
+    case 'FST_ERR_CTP_INVALID_MEDIA_TYPE':
+      return { status: 415, code: 'unsupported_media_type' };
+    case 'FST_ERR_CTP_BODY_TOO_LARGE':
+      return { status: 413, code: 'payload_too_large' };
+  }
+  if (typeof e.statusCode === 'number' && e.statusCode >= 400 && e.statusCode < 500)
+    return { status: 400, code: 'bad_request' };
+  return null;
 }

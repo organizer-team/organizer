@@ -45,7 +45,10 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm format:check
+      # The database tests run in the db job; without SKIP_DB_TESTS they fail here (CI=true).
       - run: pnpm test
+        env:
+          SKIP_DB_TESTS: '1'
 
   db:
     runs-on: ubuntu-latest

@@ -217,6 +217,10 @@ passwords and has no guest mode.
   insert and whenever `home` changes (Inbox order, newest arrival first) and cannot be written otherwise.
   `position` is the order in the home. There are no `area_id`, `parent_document_id`, `parent_task_id` or
   `links` columns any more.
+- Reserved columns (kept for later features): `documents.labels`, `documents.is_pinned`, `tasks.labels`,
+  `events.reminders`, `events.attendee_ids`, `events.labels`. Reserved, not used by the API; clients must
+  not display or write them (column comments in `schema.sql`). They appear only in the column grants,
+  revision snapshots and version restore, and a series split (`following`) copies them unchanged.
 - Links (not entities: no version, no revision; ADR-020): `project_areas` (project ↔ area, one row,
   a position per side, unique pair) and `item_links` (exactly one owner of project, area, folder and
   exactly one target of document, task, event; `item_links_one_owner`, `item_links_one_target`; unique pair
@@ -575,11 +579,17 @@ store keeps search current.
 
 ## What `tests.sql` covers
 
-A run of `tests.sql` prints 1107 `ok:` lines (on 2026-12-17): one per call of `test.check(...)`,
+A run of `tests.sql` prints 1117 `ok:` lines (on 2026-12-21): one per call of `test.check(...)`,
 `test.fails(...)`, `test.fails_c(...)`, `test.zero_rows(...)` and the notification helpers
 `test.one_notice(...)` / `test.no_notice(...)` / `test.notices_are(...)`, counted per execution (some sections
 run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`. Groups:
 
+- `is_valid_rrule` is checked against the shared RRULE vectors
+  (`packages/rules/src/rrule-vectors.json`, also used by the `@organizer/rules` tests); `run.sh` passes the
+  file's content as the psql variable `rrule_vectors` (no file path inside the server).
+- Review item 16 (documents current behaviour, fix queued for plan section 7): `write_revision` trusts
+  `app.revision_op` and `app.restored_from`, so `organizer_app` can forge a revision's `op` (on an update)
+  and `restored_from` (on any write); the checks assert that it can today.
 - Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
   message fragment or the constraint name; a self-test shows that `test.fails` rejects a wrong code or message.
 - `keycloak_sub` is required for a live user and unique; two users with different `keycloak_sub` may share

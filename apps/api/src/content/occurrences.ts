@@ -34,7 +34,7 @@ type EventRow = RowOf['event'];
 
 /**
  * The stored exceptions of a row (or snapshot); `{}` if absent. Strict, for write paths: a stored
- * value that does not parse throws (500 internal) instead of being rewritten as `{}`.
+ * value that does not parse throws (500 internal_error) instead of being rewritten as `{}`.
  */
 export function exceptionsOf(r: { exceptions?: unknown }): Exceptions {
   const parsed = Exceptions.safeParse(r.exceptions ?? {});

@@ -148,6 +148,7 @@ export function registerMeRoutes(app: FastifyInstance, db: Kysely<DB>): void {
           'spaces.title as name',
           'space_members.role as role',
           isMine.as('isPersonal'),
+          'spaces.version as version',
         ])
         .where('spaces.deleted_at', 'is', null)
         .orderBy(isMine, 'desc')

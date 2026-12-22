@@ -12,9 +12,6 @@ export const Position = z.string().min(1).max(128);
 /** The version the client edited from; PATCH bodies carry it (field-level conflict check). */
 export const BaseVersion = z.number().int().min(1);
 
-/** A block list (event description): any JSON array. */
-export const Blocks = z.array(z.unknown());
-
 /** A calendar date `YYYY-MM-DD` (a real date: `2027-02-30` is rejected); a task's due date (D20). */
 const DateOnly = z.iso.date();
 

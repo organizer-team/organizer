@@ -1,0 +1,374 @@
+{
+  "description": "Shared RRULE test vectors: used by @organizer/rules (rrule-vectors.test.ts) and db/tests.sql (is_valid_rrule, loaded by db/run.sh). valid: the grammar accepts it; until: the UNTIL form (date: tasks and all-day events, timed: timed events); dates: the first occurrences anchored on start.",
+  "vectors": [
+    {
+      "rule": "FREQ=DAILY",
+      "valid": true,
+      "start": "2027-01-30",
+      "dates": ["2027-01-30", "2027-01-31", "2027-02-01"]
+    },
+    {
+      "rule": "FREQ=WEEKLY",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=MONTHLY",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=YEARLY",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=DAILY;INTERVAL=1",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=DAILY;INTERVAL=999",
+      "valid": true
+    },
+    {
+      "rule": "INTERVAL=2;FREQ=WEEKLY",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=MO",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=MO,WE,FR",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=SU,SA,FR,TH,WE,TU,MO",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR",
+      "valid": true,
+      "start": "2027-01-04",
+      "dates": ["2027-01-04", "2027-01-06", "2027-01-08", "2027-01-18"]
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=1MO",
+      "valid": true,
+      "start": "2027-01-01",
+      "dates": ["2027-01-04", "2027-02-01", "2027-03-01"]
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=4FR",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=4SU",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=-1SU",
+      "valid": true
+    },
+    {
+      "rule": "BYDAY=-1FR;FREQ=MONTHLY",
+      "valid": true,
+      "start": "2027-01-01",
+      "dates": ["2027-01-29", "2027-02-26", "2027-03-26"]
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=1",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=31",
+      "valid": true,
+      "start": "2027-01-31",
+      "dates": ["2027-01-31", "2027-03-31", "2027-05-31"]
+    },
+    {
+      "rule": "FREQ=DAILY;COUNT=1",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=DAILY;COUNT=1000",
+      "valid": true
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231",
+      "valid": true,
+      "until": "date",
+      "start": "2027-12-30",
+      "dates": ["2027-12-30", "2027-12-31"]
+    },
+    {
+      "rule": "FREQ=YEARLY;UNTIL=20280229",
+      "valid": true,
+      "until": "date",
+      "start": "2024-02-29",
+      "dates": ["2024-02-29", "2028-02-29"]
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T235959",
+      "valid": true,
+      "until": "timed"
+    },
+    {
+      "rule": "FREQ=WEEKLY;UNTIL=20270101T000000",
+      "valid": true,
+      "until": "timed"
+    },
+    {
+      "rule": "",
+      "valid": false,
+      "note": "empty"
+    },
+    {
+      "rule": "RRULE:FREQ=DAILY",
+      "valid": false,
+      "note": "prefix"
+    },
+    {
+      "rule": "freq=daily",
+      "valid": false,
+      "note": "lower case"
+    },
+    {
+      "rule": "FREQ=DAILY;",
+      "valid": false,
+      "note": "empty part"
+    },
+    {
+      "rule": "FREQ=DAILY; INTERVAL=2",
+      "valid": false,
+      "note": "space"
+    },
+    {
+      "rule": "INTERVAL=2",
+      "valid": false,
+      "note": "no FREQ"
+    },
+    {
+      "rule": "FREQ=HOURLY",
+      "valid": false,
+      "note": "FREQ value"
+    },
+    {
+      "rule": "FREQ=DAILY;FREQ=DAILY",
+      "valid": false,
+      "note": "duplicate key"
+    },
+    {
+      "rule": "FREQ=DAILY;INTERVAL=0",
+      "valid": false,
+      "note": "INTERVAL 0"
+    },
+    {
+      "rule": "FREQ=DAILY;INTERVAL=1000",
+      "valid": false,
+      "note": "INTERVAL 1000"
+    },
+    {
+      "rule": "FREQ=DAILY;INTERVAL=01",
+      "valid": false,
+      "note": "INTERVAL leading zero"
+    },
+    {
+      "rule": "FREQ=DAILY;INTERVAL=-1",
+      "valid": false,
+      "note": "INTERVAL negative"
+    },
+    {
+      "rule": "FREQ=DAILY;COUNT=0",
+      "valid": false,
+      "note": "COUNT 0"
+    },
+    {
+      "rule": "FREQ=DAILY;COUNT=1001",
+      "valid": false,
+      "note": "COUNT 1001"
+    },
+    {
+      "rule": "FREQ=DAILY;COUNT=2;UNTIL=20271231",
+      "valid": false,
+      "note": "UNTIL and COUNT"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20270230",
+      "valid": false,
+      "note": "UNTIL not a date"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20270229",
+      "valid": false,
+      "note": "UNTIL 29 Feb non-leap"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T000000Z",
+      "valid": false,
+      "note": "UNTIL UTC form"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=2027-12-31",
+      "valid": false,
+      "note": "UNTIL dashed"
+    },
+    {
+      "rule": "FREQ=DAILY;BYDAY=MO",
+      "valid": false,
+      "note": "BYDAY daily"
+    },
+    {
+      "rule": "FREQ=YEARLY;BYDAY=MO",
+      "valid": false,
+      "note": "BYDAY yearly"
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=1MO",
+      "valid": false,
+      "note": "BYDAY weekly ordinal"
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=MO,MO",
+      "valid": false,
+      "note": "BYDAY duplicates"
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=MO,,TU",
+      "valid": false,
+      "note": "BYDAY empty item"
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=XX",
+      "valid": false,
+      "note": "BYDAY unknown"
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYDAY=",
+      "valid": false,
+      "note": "BYDAY empty"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=MO",
+      "valid": false,
+      "note": "BYDAY monthly without ordinal"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=5MO",
+      "valid": false,
+      "note": "BYDAY monthly 5th"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=-2MO",
+      "valid": false,
+      "note": "BYDAY monthly -2"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=+1MO",
+      "valid": false,
+      "note": "BYDAY monthly with +"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYDAY=1MO,2MO",
+      "valid": false,
+      "note": "BYDAY monthly two"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=0",
+      "valid": false,
+      "note": "BYMONTHDAY 0"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=32",
+      "valid": false,
+      "note": "BYMONTHDAY 32"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=-1",
+      "valid": false,
+      "note": "BYMONTHDAY negative"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=1,15",
+      "valid": false,
+      "note": "BYMONTHDAY list"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=1,2",
+      "valid": false,
+      "note": "BYMONTHDAY list of two"
+    },
+    {
+      "rule": "FREQ=WEEKLY;BYMONTHDAY=1",
+      "valid": false,
+      "note": "BYMONTHDAY weekly"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYMONTHDAY=1;BYDAY=1MO",
+      "valid": false,
+      "note": "BYMONTHDAY + BYDAY"
+    },
+    {
+      "rule": "FREQ=MONTHLY;BYSETPOS=1",
+      "valid": false,
+      "note": "BYSETPOS"
+    },
+    {
+      "rule": "FREQ=DAILY;BYHOUR=9",
+      "valid": false,
+      "note": "BYHOUR"
+    },
+    {
+      "rule": "FREQ=WEEKLY;WKST=SU",
+      "valid": false,
+      "note": "WKST"
+    },
+    {
+      "rule": "FREQ=YEARLY;BYMONTH=2",
+      "valid": false,
+      "note": "BYMONTH"
+    },
+    {
+      "rule": "FREQ=DAILY;X-FOO=1",
+      "valid": false,
+      "note": "unknown key"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T240000",
+      "valid": false,
+      "note": "UNTIL hour 24"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T236000",
+      "valid": false,
+      "note": "UNTIL minute 60"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T235960",
+      "valid": false,
+      "note": "UNTIL second 60"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T2359",
+      "valid": false,
+      "note": "UNTIL time too short"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T",
+      "valid": false,
+      "note": "UNTIL empty time"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T235959Z",
+      "valid": false,
+      "note": "UNTIL local time with Z"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20270230T090000",
+      "valid": false,
+      "note": "UNTIL date-time not a date"
+    },
+    {
+      "rule": "FREQ=DAILY;UNTIL=20271231T090000T090000",
+      "valid": false,
+      "note": "UNTIL two times"
+    }
+  ]
+}

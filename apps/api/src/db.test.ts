@@ -4,15 +4,12 @@ import { createDb, type DB } from '@organizer/db';
 import { sql, type Kysely } from 'kysely';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from 'vitest';
+import { dbTestAdminUrl } from '@organizer/db/test-gate';
 
-// Superuser admin connection, the same variable as db/run.sh. Without it the
-// suite is skipped so `pnpm test` runs without a database.
-const adminUrl = process.env.DB_TEST_ADMIN_URL;
+// Superuser admin connection, the same variable as db/run.sh. Without it the suite is skipped
+// with a warning locally and fails in CI (dbTestAdminUrl).
+const adminUrl = dbTestAdminUrl('db.test.ts');
 const DB_NAME = 'organizer_api_test';
-
-if (!adminUrl) {
-  console.log('db.test.ts skipped: DB_TEST_ADMIN_URL is not set (see db/README.md).');
-}
 
 /** The admin URL with its database replaced by `name`. */
 function urlFor(url: string, name: string): string {

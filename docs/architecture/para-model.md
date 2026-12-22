@@ -320,7 +320,7 @@ not allowed → 403 (`apps/api/src/errors.ts`).
 
 | Table | select | insert | update | delete (hard) |
 | --- | --- | --- | --- | --- |
-| `spaces` | viewer (+ the creation branch kept from `areas_select`) | own, not personal | owner | none: the `areas_delete` owner policy is not carried over; spaces are removed only by `purge_trash`, `delete_space_forever` and `delete_account` (security definer) |
+| `spaces` | viewer (no creation branch: insert with an own id, then select) | own, not personal | owner | none: the `areas_delete` owner policy is not carried over; spaces are removed only by `purge_trash`, `delete_space_forever` and `delete_account` (security definer) |
 | `space_former_members` | viewer | none: written only by a security definer trigger on `space_members` | none | none |
 | `projects`, `areas`, `folders`, `documents`, `tasks`, `events` | viewer | editor | editor | none: only `delete_forever` / `empty_trash` (security definer, owner) |
 | `project_areas`, `item_links` | viewer | editor | editor (positions only, column grant) | editor (unlink) |
@@ -877,8 +877,10 @@ Same channel, same notification-only payload `{ type, id, spaceId, version }` (A
 
 ## i. API surface
 
-Conventions stay: Zod shapes in `@organizer/shared`, `{ error: code }`, PATCH with `baseVersion` and 409
-`conflict` (`current`, `conflictingFields`), 422 for `baseVersion` too high, lists `{ items, nextCursor }`
+Conventions stay: Zod shapes in `@organizer/shared`, `{ error: code }` for every error (also Fastify's own:
+400 `invalid_json`, 415 `unsupported_media_type`, 413 `payload_too_large`, 404 `not_found`, other 400
+`bad_request`; unexpected 500 `internal_error`; 2026-12-20), PATCH with `baseVersion` and 409
+`conflict` (`current`, `conflictingFields`; spaces too since 2026-12-20), 422 for `baseVersion` too high, lists `{ items, nextCursor }`
 with `limit` 1–100 and an opaque cursor. Every object has `id, spaceId, version, createdAt, updatedAt,
 createdBy, updatedBy`; content objects add `archivedAt, archivedBy`.
 
@@ -998,6 +1000,10 @@ or more consecutive letters or digits (Unicode; the characters pg_trgm makes tri
 titles only (no trigram, so the text pass read every document: 0.5–0.8 s). The page says
 `textSearched` so the client can show "Type one more character to search in document text". `[[`
 suggestions and Cmd/Ctrl+K, where short queries are typed, look for titles.
+
+Client rule (2026-12-20): a page can hold fewer than `limit` items (even none) while `nextCursor` is not
+null: a candidate that Row Level Security hides when the page is read is dropped, not replaced. A short
+page is not the end; the client keeps paging until `nextCursor` is null.
 
 ### i.7 Batch resolve (DC-11, open question 3)
 

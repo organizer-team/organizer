@@ -1,5 +1,74 @@
 # Changelog
 
+## 2026-12-22 · Pre-client backend fixes
+
+Not committed yet.
+
+**Changes**
+
+- Unified error format (API): every error body is `{"error":"<code>"}`, including Fastify's own errors, and
+  Fastify's `message` is never sent. Invalid or empty JSON 400 `invalid_json`, unsupported content type 415
+  `unsupported_media_type`, body too large 413 `payload_too_large`, unknown route 404 `not_found` (401 first
+  without a token), other Fastify 4xx 400 `bad_request`, anything unrecognised 500 `internal_error`
+  (renamed from `internal`; the full error is logged). Router errors (`frameworkErrors`: a bad URL escape,
+  a path parameter over `MAX_PARAM_LENGTH`) go through the same auth check (`authenticate()` in
+  `plugins/auth.ts`) and then answer 400 `bad_request` / 404 `not_found`.
+- JWKS outage: `@organizer/auth` `createKeySet` (stale-key fallback, `reload()`) and `KeyFetchError`; a key
+  fetch failure (network, timeout, non-200, bad set) is reason `unavailable`: the API answers 503
+  `auth_unavailable` with `Retry-After: 10` (logged), collab rejects the connect with `auth_unavailable`.
+  Tokens whose key is cached keep working; bad signature, expiry, wrong `aud`/`iss` stay 401.
+- `PATCH /api/spaces/:id` requires `baseVersion` with the E2 contract (row locked `for no key update`; too
+  high 422; overlap 409 `conflict` with `current` and `conflictingFields`; otherwise merge). `SpaceSummary`
+  has `version` (`SpacePatchBody` in `@organizer/shared`).
+- Reserved columns `documents.labels`, `documents.is_pinned`, `tasks.labels`, `events.reminders`,
+  `events.attendee_ids`, `events.labels`: comments and `comment on column` in `db/schema.sql` ("reserved,
+  not used by the API; clients must not display or write it"), `docs/database/README.md`, regenerated
+  `packages/db/src/types.ts` (JSDoc only). The series split (`following`) copies `reminders`,
+  `attendee_ids`, `labels` unchanged into the new event (documented, not changed). No "four entities"
+  wording remained outside past ADR titles.
+- Collab closes a connection when its token's `exp` passes (close code 4401, reason `token_expired`); a
+  token already expired at connect (accepted only by clock tolerance) is rejected with `token_expired`; no
+  `exp`: stays open. Client behaviour (refresh and reconnect about 60 s before `exp`) in CLAUDE.md and
+  `docs/architecture/README.md`. Collab startup fetches the keys with `keySet.reload()`.
+- `pnpm --filter @organizer/api recompute-events [--dry-run]` (`apps/api/src/maintenance/`): recomputes
+  `events.start_at`, `end_at`, `recurrence_end_at` with the API's `derivedColumns`, updates only rows that
+  differ (no version, revision, `updated_at`/`updated_by` change or notification), through
+  `MAINTENANCE_DATABASE_URL`; `docs/deploy/recompute-events.md`.
+- RRULE test vectors: one fixture `packages/rules/src/rrule-vectors.json` (75 vectors) used by the
+  `@organizer/rules` tests and by `db/tests.sql` (`db/run.sh` passes it as the psql variable
+  `rrule_vectors`).
+- Database tests without `DB_TEST_ADMIN_URL`: fail with `CI=true`, warn and skip locally
+  (`packages/db/src/test-gate.ts`); the CI `checks` job sets `SKIP_DB_TESTS=1` (the `db` job runs them).
+- Review item 16: a `db/tests.sql` check documents the current behaviour (`organizer_app` can set
+  `app.revision_op` / `app.restored_from` and forge a revision's op and `restored_from`); not fixed, queued
+  for plan section 7.
+- Cleanup: `Blocks` removed from `@organizer/shared`; `packages/db/src/test-roles.ts` runs the roles
+  section of `db/schema.sql`; docs: a search page can be shorter than `limit` while `nextCursor` is set.
+- Space creation RLS (approved by Sergey 2026-12-22): `spaces_select` is `has_role(id, 'viewer')` only;
+  the implicit branch `created_by = app_user_id() and created_at = now()` is gone. A space is created
+  with an id of its own and no `RETURNING`, then read in the next statement (the owner membership from
+  `t8_owner` exists once the INSERT has ended); `INSERT ... RETURNING` of a space is 42501. The API
+  already did this (`POST /api/spaces`, comment updated); `db/tests.sql` (five inserts rewritten, three
+  new checks: RETURNING refused, readable in the next statement, a creator who left in the same
+  transaction no longer sees it), `docs/database/README.md`, `docs/architecture/para-model.md`.
+- `packages/rules/src/rules.test.ts`: the fast-forward test "agrees on 480 cases for nextAfter and
+  firstOnOrAfter" has a 30 s timeout (default 5 s): it timed out once with the suites run in parallel.
+
+**Verified** (scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set; the database tests ran, none skipped)
+
+- Tests (run per workspace, in parallel, each database suite on its own scratch server): all exit 0,
+  none skipped. editor 6/6, rules 213/213, shared 171/171, auth 24/24, api 399/399 (29 files),
+  collab 35/35.
+- `pnpm db:test`: exit 0, 3 s. 1117 checks, "ALL TESTS PASSED".
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. Strict review: approved in round 2.
+- `pnpm build:api`, `pnpm build:collab`: exit 0.
+
+**Open**
+
+- Review item 16 fix (plan section 7).
+- `frameworkErrors` maps every other router error, also `FST_ERR_ASYNC_CONSTRAINT`, to 400; none is
+  reachable today.
+
 ## 2026-12-17 · Backend cleanup after the PARA plan
 
 Not committed yet.

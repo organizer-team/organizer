@@ -8,7 +8,8 @@
     "build": "node scripts/build.mjs",
     "start": "node --enable-source-maps --env-file-if-exists=../../.env dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "recompute-events": "tsx src/maintenance/recompute-events-cli.ts"
   },
   "dependencies": {
     "@organizer/auth": "workspace:*",

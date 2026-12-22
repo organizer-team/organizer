@@ -1,5 +1,5 @@
-import type { AuthUser } from '@organizer/auth';
-import type { FastifyPluginAsync } from 'fastify';
+import { KEYS_UNAVAILABLE, type AuthUser } from '@organizer/auth';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 
 /** The caller as an application user: `users.id` and the token's `sub`. */
@@ -51,63 +51,86 @@ export interface AuthPluginOptions {
   resolve: (authUser: AuthUser) => Promise<CurrentUser>;
 }
 
-/** Reasons caused by the key fetch or an unexpected error, not by the token itself. */
-const SERVER_FAULTS = new Set([
-  'jwks_fetch_failed',
-  'jwks_timeout',
-  'invalid_token',
-  'verify_failed',
-]);
+/** Reasons caused by an unexpected error, not by the token itself (still 401). */
+const SERVER_FAULTS = new Set(['invalid_token', 'verify_failed']);
 
 const BEARER = /^Bearer +([A-Za-z0-9\-._~+/]+=*)$/i;
 
 /**
- * Requires `Authorization: Bearer <token>` on every route except those with
- * `config: { public: true }`. Unknown routes go through Fastify's not-found
- * handler, which also runs this hook and has no public flag: without a valid
- * token they get 401, with one they get Fastify's normal 404. So route
- * existence is not revealed to unauthenticated callers. After a token verifies,
- * `resolve` turns the caller into `request.user` (403 on `UserForbiddenError`).
+ * Checks `Authorization: Bearer <token>` of one request: verifies the token and turns the caller into
+ * `request.user` (`resolve`). Returns true when the request is authenticated; otherwise it has sent the
+ * answer and returns false: 401 `unauthorized` (with `WWW-Authenticate`) for a missing or invalid
+ * token, 503 `auth_unavailable` with `Retry-After: 10` when the signing keys cannot be fetched
+ * (`AccessTokenError` reason `unavailable`), 403 on `UserForbiddenError`. Any other error from
+ * `resolve` is thrown (a 500). Used by the onRequest hook and by the app's `frameworkErrors` handler.
+ */
+export async function authenticate(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  opts: AuthPluginOptions,
+): Promise<boolean> {
+  const header = request.headers.authorization;
+  const match = typeof header === 'string' ? BEARER.exec(header) : null;
+  let reason = 'missing_or_malformed_header';
+  let tokenFault = true;
+  if (match?.[1]) {
+    let authUser: AuthUser | undefined;
+    let exp: number | undefined;
+    try {
+      ({ exp, ...authUser } = await opts.verify(match[1]));
+    } catch (err) {
+      if ((err as { reason?: unknown }).reason === KEYS_UNAVAILABLE) {
+        // The signing keys could not be fetched (and this token's key is not cached): not the
+        // token's fault, so 503 and the client retries.
+        request.log.error(
+          { reason: KEYS_UNAVAILABLE, detail: (err as { detail?: unknown }).detail },
+          'access token could not be verified: signing keys unavailable',
+        );
+        await reply.code(503).header('Retry-After', '10').send({ error: 'auth_unavailable' });
+        return false;
+      }
+      reason =
+        typeof (err as { reason?: unknown }).reason === 'string'
+          ? (err as { reason: string }).reason
+          : 'verify_failed';
+      tokenFault = !SERVER_FAULTS.has(reason);
+    }
+    if (authUser) {
+      try {
+        request.user = await opts.resolve(authUser);
+        request.tokenExp = typeof exp === 'number' ? exp : null;
+        return true;
+      } catch (err) {
+        if (!(err instanceof UserForbiddenError)) throw err; // 500
+        request.log.warn({ reason: err.reason }, 'signed-in user forbidden');
+        await reply.code(403).send({ error: err.code });
+        return false;
+      }
+    }
+  }
+  if (tokenFault) request.log.debug({ reason }, 'access token rejected');
+  else request.log.warn({ reason }, 'access token could not be verified (server-side failure)');
+  await reply
+    .code(401)
+    .header('WWW-Authenticate', 'Bearer error="invalid_token"')
+    .send({ error: 'unauthorized' });
+  return false;
+}
+
+/**
+ * Requires a valid access token (`authenticate`) on every route except those with
+ * `config: { public: true }`. Unknown routes go through the not-found handler, which also runs this
+ * hook and has no public flag: without a valid token they get 401, with one 404 `not_found`. So route
+ * existence is not revealed to unauthenticated callers. URLs the router rejects before any hook (a bad
+ * escape, a too long parameter) go through the app's `frameworkErrors` handler, which applies the same
+ * rule.
  */
 const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
   app.decorateRequest('user', null);
   app.decorateRequest('tokenExp', null);
   app.addHook('onRequest', async (request, reply) => {
     if (request.routeOptions.config.public) return;
-    const header = request.headers.authorization;
-    const match = typeof header === 'string' ? BEARER.exec(header) : null;
-    let reason = 'missing_or_malformed_header';
-    let tokenFault = true;
-    if (match?.[1]) {
-      let authUser: AuthUser | undefined;
-      let exp: number | undefined;
-      try {
-        ({ exp, ...authUser } = await opts.verify(match[1]));
-      } catch (err) {
-        reason =
-          typeof (err as { reason?: unknown }).reason === 'string'
-            ? (err as { reason: string }).reason
-            : 'verify_failed';
-        tokenFault = !SERVER_FAULTS.has(reason);
-      }
-      if (authUser) {
-        try {
-          request.user = await opts.resolve(authUser);
-          request.tokenExp = typeof exp === 'number' ? exp : null;
-          return;
-        } catch (err) {
-          if (!(err instanceof UserForbiddenError)) throw err; // 500
-          request.log.warn({ reason: err.reason }, 'signed-in user forbidden');
-          return reply.code(403).send({ error: err.code });
-        }
-      }
-    }
-    if (tokenFault) request.log.debug({ reason }, 'access token rejected');
-    else request.log.warn({ reason }, 'access token could not be verified (server-side failure)');
-    return reply
-      .code(401)
-      .header('WWW-Authenticate', 'Bearer error="invalid_token"')
-      .send({ error: 'unauthorized' });
+    if (!(await authenticate(request, reply, opts))) return reply;
   });
 };
 
