@@ -1,5 +1,58 @@
 # Changelog
 
+## 2026-12-22 · Answers to user-story open questions 13–31
+
+Not committed yet.
+
+**Changes**
+
+- `docs/user-stories.md`: open questions 13–31 marked "Answered 2026-12-22"; decisions 50–55 (Agenda
+  content, Tasks view grouping and sorts without Manual, Projects/Areas lists, navigation entries in the
+  space switcher, one repeat editor with Nth weekday for routines too, disabled create entry for viewers).
+  Stories changed: NV-01, NV-02, NV-06, NV-08, NV-13, NV-14, SP-04, PA-01, PA-08, PA-17, PA-18, TK-07,
+  TK-09, EV-05; screens S-04, S-24. Decision 48's Nth-weekday Won't is marked reversed by decision 54.
+- Backend changes 18 (status as the first sort key of the tasks view, in the cursor), 19 (Agenda feed:
+  tasks completed and routine completions of the shown days), 20 (`activity_at` on projects and areas,
+  set on field and link changes, no version); item 15 refers to 18.
+
+**Verified**
+
+- `npx -y pnpm@12.28.0 exec prettier --check docs/user-stories.md`: exit 0. Strict review approved in round
+  2. `@organizer/rules` `byNthDay` (`BYDAY=1MO…4MO|-1MO`) and `is_valid_rrule` are shared by tasks and
+  events, so routines support the Nth weekday. No test suite applies (docs only).
+
+**Open**
+
+- Answer 24's "Favourites in the sidebar" is already the Could story NV-10; no new line added.
+
+## 2026-12-22 · User stories updated to the approved mockups
+
+Not committed yet.
+
+**Changes**
+
+- `docs/user-stories.md`: decisions 41–49 (mobile pill tab bar and Home chips, web sidebar with icon rail
+  and drawer, Agenda, Projects/Areas/Tasks sorts and views, no progress indicators, repeat editor, link
+  picker, Profile & settings with Style). Stories changed: NV-01, NV-02, NV-06, NV-08, NV-09, PA-01, PA-06,
+  PA-07, PA-09, PA-10, PA-15 (to Won't), SP-04, TK-02, TK-07, TK-09, ST-01, ST-03, ST-04, MB-04. Added:
+  NV-13 Agenda, NV-14 Agenda filters, PA-17 Projects list sort and views, PA-18 Areas list sort and views,
+  ST-11 Style (all Must; 112 Must, 4 Should).
+- Backend changes 13–17 from a read-only check: Agenda feed (overdue, assignee and link filters, event
+  location and project), `tasks.completed_by`, list sorts for projects/areas and `sort=updated` for tasks,
+  open tasks and counts in list cards, `style` preference in `users.settings`.
+- Screens S-37–S-42 added; S-03 (old mobile tabs, replaced), S-10, S-12, S-15, S-21, S-24, S-34 updated.
+  Open questions 13–31 added.
+
+**Verified**
+
+- `npx -y pnpm@12.28.0 exec prettier --check docs/user-stories.md`: exit 0. Strict review approved in round 2.
+  No test suite applies (docs only).
+
+**Open**
+
+- Open questions 13–31, notably 22 (Manual sort in the Tasks view conflicts with decision 20) and 21/27
+  (where Space settings lives on mobile and web).
+
 ## 2026-12-22 · Pre-client backend fixes
 
 Not committed yet.
