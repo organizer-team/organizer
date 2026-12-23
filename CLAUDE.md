@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared` are implemented; `apps/web` is a skeleton and `apps/mobile` a placeholder) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell without data (no API yet) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -680,7 +680,14 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 - Database types: `pnpm db:codegen` regenerates `packages/db/src/types.ts` from `db/schema.sql`; run it after every
   schema change and commit the result (CI fails on drift). Same connection as `pnpm db:test`.
 - Editor prototype: see `docs/database/editor-prototype/README.md`.
-- Client (`apps/web` skeleton, `apps/mobile` placeholder): test (targeted) `TBD`, test (full) `TBD`, build `TBD`, end-to-end `TBD`.
+- Web client (`apps/web`, see `apps/web/README.md`): test (targeted) `pnpm --filter @organizer/web test`, test
+  (full) `pnpm test`, build `pnpm --filter @organizer/web build`, dev `pnpm --filter @organizer/web dev`, Storybook
+  `pnpm --filter web storybook` (build `build-storybook`, a11y `pnpm --filter @organizer/web test-storybook`),
+  end-to-end `pnpm --filter @organizer/web e2e` (Playwright, Chromium: `playwright install chromium` once).
+- Tokens (`packages/tokens`, colours for Calm/Vivid × Light/Dark, contrast check in its tests): test (targeted)
+  `pnpm --filter @organizer/tokens test`; regenerate the committed CSS with `pnpm --filter @organizer/tokens
+generate` (a drift test fails otherwise). No raw hex colours in `apps/web/src` (a test greps for them).
+- Mobile (`apps/mobile`, placeholder): test, build, end-to-end `TBD`.
 - Server (`apps/api`): test (targeted) `pnpm --filter @organizer/api test`, test (full) `pnpm test`, build
   `pnpm build:api`, dev `pnpm dev:api`, start `pnpm start:api`, end-to-end `TBD`.
 - Co-editing server (`apps/collab`): test (targeted) `pnpm --filter @organizer/collab test`, test (full)

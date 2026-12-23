@@ -1,0 +1,22 @@
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/brygada-1918/500.css';
+import '@fontsource/brygada-1918/600.css';
+import './styles.css';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { createBrowserRouter, RouterProvider } from 'react-router';
+import { AppearanceSync, AppProviders } from './App.tsx';
+import { routes } from './routes.tsx';
+
+const router = createBrowserRouter(routes);
+
+createRoot(document.getElementById('root') as HTMLElement).render(
+  <StrictMode>
+    <AppProviders>
+      <AppearanceSync />
+      <RouterProvider router={router} />
+    </AppProviders>
+  </StrictMode>,
+);

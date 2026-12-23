@@ -111,3 +111,42 @@ jobs:
         run: pnpm --filter @organizer/collab test
         env:
           DB_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+
+  # Web client: unit tests and the token contrast check also run in checks (pnpm test); this job
+  # builds the app and Storybook, runs the Storybook a11y checks and the Playwright smoke tests.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Enable pnpm through corepack
+        run: |
+          npm install -g corepack@0.37.0
+          corepack enable
+          pnpm --version
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile --filter organizer --filter "@organizer/web..."
+      - name: Install Playwright Chromium
+        run: pnpm --filter @organizer/web exec playwright install --with-deps chromium
+      - name: Token contrast check
+        run: pnpm --filter @organizer/tokens test
+      - name: Web unit tests
+        run: pnpm --filter @organizer/web test
+      - name: Build web
+        run: pnpm --filter @organizer/web build
+      - name: Build Storybook
+        run: pnpm --filter @organizer/web build-storybook
+      - name: Storybook a11y checks
+        run: pnpm --filter @organizer/web test-storybook
+      - name: Playwright smoke tests
+        run: pnpm --filter @organizer/web e2e
