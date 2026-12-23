@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-style="calm">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Organizer</title>
+    <script>
+      // Sets the theme and style before React renders (no flash). Keep the storage keys and
+      // values in sync with src/lib/appearance.ts.
+      (function () {
+        try {
+          var theme = localStorage.getItem('organizer.theme');
+          var style = localStorage.getItem('organizer.style');
+          if (theme !== 'light' && theme !== 'dark') {
+            theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+          }
+          if (style !== 'vivid') style = 'calm';
+          document.documentElement.setAttribute('data-theme', theme);
+          document.documentElement.setAttribute('data-style', style);
+        } catch (e) {
+          // localStorage unavailable: keep the defaults.
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+@import 'tailwindcss';
+@import '@organizer/tokens/tokens.css';
+@import '@organizer/tokens/theme.css';
+
+@layer base {
+  html,
+  body {
+    background-color: var(--surface);
+    color: var(--ink);
+    font-family: var(--tk-font-sans);
+  }
+
+  :focus-visible {
+    outline-color: var(--focus-ring);
+  }
+}

@@ -1,0 +1,82 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { Menu } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import {
+  useCollapseShortcut,
+  useLayout,
+  useSidebarCollapsed,
+  type Layout,
+} from '../lib/sidebar.ts';
+import { Wordmark } from './Logo.tsx';
+import { Sidebar } from './Sidebar.tsx';
+
+export interface AppShellProps {
+  spaceId: string;
+  children: ReactNode;
+  /** Forces a layout (Storybook); by default it follows the window width. */
+  layout?: Layout;
+  /** Opens the drawer initially (Storybook). */
+  defaultDrawerOpen?: boolean;
+}
+
+/** Sidebar (expanded, rail or drawer, NV-01, NV-09) and the main area. */
+export function AppShell({ spaceId, children, layout, defaultDrawerOpen = false }: AppShellProps) {
+  const detected = useLayout();
+  const current = layout ?? detected;
+  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
+  const [drawerOpen, setDrawerOpen] = useState(defaultDrawerOpen);
+  // Only the wide layout shows the stored choice; elsewhere the shortcut would flip it unseen.
+  useCollapseShortcut(toggleCollapsed, current === 'wide');
+
+  const main = (
+    <main id="main" className="min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-10">
+      {children}
+    </main>
+  );
+
+  if (current === 'narrow') {
+    return (
+      <div className="flex min-h-dvh flex-col bg-surface text-ink">
+        <header className="flex h-14 items-center gap-2 border-b border-border bg-sidebar px-2">
+          <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+            <Dialog.Trigger
+              aria-label="Open navigation"
+              className="flex size-11 items-center justify-center rounded-md text-sidebar-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-focus-ring"
+            >
+              <Menu aria-hidden="true" className="size-5" />
+            </Dialog.Trigger>
+            <Dialog.Portal>
+              <Dialog.Overlay
+                data-testid="drawer-backdrop"
+                className="fixed inset-0 z-40 bg-ink/50"
+              />
+              <Dialog.Content
+                aria-describedby={undefined}
+                className="fixed inset-y-0 left-0 z-50 shadow-xl focus:outline-none"
+              >
+                <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+                <Sidebar spaceId={spaceId} inDrawer onNavigate={() => setDrawerOpen(false)} />
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
+          <Wordmark />
+        </header>
+        {main}
+      </div>
+    );
+  }
+
+  const rail = current === 'medium' || collapsed;
+  return (
+    <div className="flex h-dvh bg-surface text-ink">
+      <div className="shrink-0 border-r border-border">
+        <Sidebar
+          spaceId={spaceId}
+          collapsed={rail}
+          onToggleCollapse={current === 'wide' ? toggleCollapsed : undefined}
+        />
+      </div>
+      {main}
+    </div>
+  );
+}

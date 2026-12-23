@@ -1,5 +1,72 @@
 # Changelog
 
+## 2026-12-23 · Web e2e: deterministic drawer backdrop test
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/shell.spec.ts` (narrow 720 px drawer test): the backdrop close no longer clicks by
+  coordinates right after opening. It waits until the drawer and its overlay are visible, checks the
+  drawer leaves part of the overlay uncovered, clicks the overlay locator (`data-testid="drawer-backdrop"`,
+  already on `Dialog.Overlay`) to the right of the drawer, and asserts the drawer closed and focus
+  returned to ☰. Likely cause of the CI failure: the click came before the dialog had rendered (Radix
+  listens for outside pointer events from one tick after opening), so it landed on the page and was lost.
+- `apps/web/playwright.config.ts`: `reducedMotion: 'reduce'` for the e2e context (the drawer has no
+  animation today; this keeps future ones out of the tests).
+- Real behaviour confirmed: the overlay receives the pointer event and closes the drawer; no component
+  change needed.
+
+**Verified**
+
+- `pnpm --filter @organizer/web e2e --repeat-each=10`: exit 0, 110 passed (21.2 s); again with
+  `--workers=12`: exit 0, 110 passed (18.3 s). `pnpm lint`, web `typecheck`: exit 0.
+
+**Open**
+
+- Not yet confirmed on GitHub CI.
+
+## 2026-12-22 · Web foundation: tokens, app shell, Storybook
+
+Not committed yet.
+
+**Changes**
+
+- New package `packages/tokens` (`@organizer/tokens`): semantic colours for Style Calm/Vivid × Theme
+  Light/Dark ("Dusk sail" palette), radii, spacing, fonts, type scale; generated CSS variables
+  (`tokens.css`, `theme.css`, scoped by `[data-theme][data-style]`, committed with a drift test) and plain
+  values for NativeWind later; a contrast test over 23 text/UI pairs in all four combinations. Contrast
+  change: Vivid `sidebar-active-bg` `#C4567A` → `#B85277` (white text 4.23 → 4.65). Added tokens
+  `sidebar-success`, `sidebar-muted`, `sidebar-focus-ring`, `heading`, `border-strong`, `--brand-*`.
+- `apps/web`: Vite + React 19 + React Router 7 + TanStack Query provider, Tailwind themed by the tokens,
+  shadcn-style Button, Radix tooltip and dialog, lucide icons, Inter and Brygada 1918 from `@fontsource`.
+  Placeholder routes under `/s/:spaceId/…` and `/settings`, `/` to the placeholder space's Inbox, a
+  "Page not found" screen. Sidebar (wordmark and logo, space switcher, Search, New, Space / Views /
+  Storage, user row, Live placeholder); 64 px rail by button or Cmd/Ctrl+\ (remembered per device,
+  shortcut only in the wide layout, focus kept on toggle); rail below 1024 px, top bar and drawer below
+  768 px. Theme (Light/Dark/System, System live) and Style in local storage behind `lib/appearance.ts`,
+  set before render by an inline script in `index.html`. A test fails on hex colours in `apps/web/src`.
+- Storybook 11 (Vite) with Theme/Style toolbar, a11y (fails on violations) and docs; stories Tokens,
+  Button, Sidebar, Drawer, AppShell (1440/960/720), NotFound. Playwright smoke tests in `apps/web/e2e`.
+- CI: new `web` job (unit and contrast tests, build, Storybook build and a11y, Playwright Chromium);
+  ESLint React hooks rules and browser globals for `apps/web`.
+- Docs: `apps/web/README.md`, `packages/tokens/README.md`, CLAUDE.md (commands, intro), README.md.
+  No user story marked done (no real data).
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm test`: exit 0 (web 17/17, tokens 95/95; api 196 passed, 227 skipped and collab 3 passed, 32
+  skipped without a database).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 22/22. `pnpm --filter @organizer/web e2e`:
+  exit 0, 11/11. The new CI `web` job has not run on GitHub yet.
+
+**Open**
+
+- Step 2: auth (PKCE), API client, real spaces, user and counts; preferences from `GET/PATCH /api/me`;
+  Search (⌘K), New and the space switcher.
+- Possible dev-mode warning: the tooltip switches between controlled and uncontrolled on rail toggle.
+
 ## 2026-12-22 · Agenda feed and event location limit
 
 Not committed yet.

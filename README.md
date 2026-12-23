@@ -10,7 +10,7 @@ zettelkast.com: the app at organizer.zettelkast.com, sign-in through Keycloak at
 is used in code yet).
 
 The repository holds the database design, the API and the co-editing server with their shared packages
-(implemented), and the clients: the web client is a skeleton and the mobile app a placeholder.
+(implemented), and the clients: the web client has its shell (tokens, navigation, Storybook; no data yet) and the mobile app a placeholder.
 
 ## Stack
 
@@ -28,7 +28,7 @@ The repository holds the database design, the API and the co-editing server with
 ```text
 apps/api         Fastify REST API + SSE
 apps/collab      Hocuspocus co-editing server
-apps/web         React + Vite web client (skeleton)
+apps/web         React + Vite web client (shell, no data yet)
 apps/mobile      Expo app (placeholder, not initialised)
 packages/shared  Zod schemas and types of the API
 packages/editor  BlockNote schema and Yjs/block helpers (editor page not built yet)
