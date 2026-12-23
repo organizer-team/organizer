@@ -7,7 +7,11 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? 'github' : 'list',
-  use: { baseURL: `http://localhost:${port}`, trace: 'on-first-retry' },
+  use: {
+    baseURL: `http://localhost:${port}`,
+    trace: 'on-first-retry',
+    contextOptions: { reducedMotion: 'reduce' },
+  },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
     command: `vite build && vite preview --port ${port} --strictPort`,

@@ -117,9 +117,25 @@ test.describe('narrow (720 px)', () => {
     await expect(dialog).toHaveCount(0);
     await expect(menu).toBeFocused();
 
+    // Backdrop: wait until the drawer is open and settled, then click the overlay itself (to the right of
+    // the drawer, which covers its left part). Radix starts listening for outside pointer events one tick
+    // after opening, so a click by coordinates right after opening could land too early.
     await menu.click();
-    await page.mouse.click(700, 450);
+    await expect(dialog).toBeVisible();
+    const backdrop = page.getByTestId('drawer-backdrop');
+    await expect(backdrop).toBeVisible();
+    const drawerBox = await dialog.boundingBox();
+    const backdropBox = await backdrop.boundingBox();
+    if (!drawerBox || !backdropBox) throw new Error('drawer or backdrop has no box');
+    expect(drawerBox.width).toBeLessThan(backdropBox.width - 40);
+    await backdrop.click({
+      position: {
+        x: (drawerBox.x + drawerBox.width + backdropBox.width) / 2,
+        y: backdropBox.height / 2,
+      },
+    });
     await expect(dialog).toHaveCount(0);
+    await expect(menu).toBeFocused();
 
     await menu.click();
     await page.getByRole('link', { name: 'Tasks' }).click();

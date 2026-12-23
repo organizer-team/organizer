@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-23 · Web e2e: deterministic drawer backdrop test
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/shell.spec.ts` (narrow 720 px drawer test): the backdrop close no longer clicks by
+  coordinates right after opening. It waits until the drawer and its overlay are visible, checks the
+  drawer leaves part of the overlay uncovered, clicks the overlay locator (`data-testid="drawer-backdrop"`,
+  already on `Dialog.Overlay`) to the right of the drawer, and asserts the drawer closed and focus
+  returned to ☰. Likely cause of the CI failure: the click came before the dialog had rendered (Radix
+  listens for outside pointer events from one tick after opening), so it landed on the page and was lost.
+- `apps/web/playwright.config.ts`: `reducedMotion: 'reduce'` for the e2e context (the drawer has no
+  animation today; this keeps future ones out of the tests).
+- Real behaviour confirmed: the overlay receives the pointer event and closes the drawer; no component
+  change needed.
+
+**Verified**
+
+- `pnpm --filter @organizer/web e2e --repeat-each=10`: exit 0, 110 passed (21.2 s); again with
+  `--workers=12`: exit 0, 110 passed (18.3 s). `pnpm lint`, web `typecheck`: exit 0.
+
+**Open**
+
+- Not yet confirmed on GitHub CI.
+
 ## 2026-12-22 · Web foundation: tokens, app shell, Storybook
 
 Not committed yet.
