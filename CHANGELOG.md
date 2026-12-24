@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-12-24 · Keycloak moved to auth.zettelkast.com
+
+Not committed yet.
+
+**Changes**
+
+- The issuer is `https://auth.zettelkast.com/realms/myapps` (realm, client, keys, audience, roles and user
+  ids unchanged; users sign in again): `OIDC_ISSUER` and `KEYCLOAK_ISSUER` in `.env.example` (its outdated
+  "This realm will move" comment removed), `VITE_OIDC_AUTHORITY` in `apps/web/.env.example`, the default in
+  `apps/web/src/config.ts`, the env table and CSP example in `apps/web/README.md`.
+- Docs: ADR-009 names the new host, with a note on the move (the old host only redirects); `README.md` says
+  the Keycloak is in use; new `docs/deploy/organizer-zettelkast.md` records facts for the later deploy of
+  organizer.zettelkast.com and the shared theme cookie `ft_theme`.
+- No API, collab or test code changed: both servers have no default issuer and read `jwks_uri` from
+  discovery; no test hard-coded the old issuer.
+
+**Verified**
+
+- Scratch PostgreSQL 16. `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. `pnpm test`: exit 0
+  (39 s): tokens 95, editor 6, auth 26, rules 213, shared 188, web 42, api 426, collab 36 passed, 0 skipped.
+  `pnpm --filter @organizer/web e2e`: exit 0, 19 passed. `test-storybook`: exit 0, 46 passed. `sh db/run.sh`
+  (in the PostgreSQL container, the host has no `psql`): exit 0, "ALL TESTS PASSED". `build:api`,
+  `build:collab`, web `build`, `build-storybook`: exit 0; the web bundle names only the new issuer.
+- The built API and collab, started with the issuers of `.env.example` and the real discovery document and
+  keys plus one local test key: a token with the new issuer is accepted by both (200, authenticated); the old
+  issuer, the new one with a trailing `/`, another realm, a foreign issuer and the new issuer signed with
+  another key are rejected by both (401, `invalid_token`). Strict review: approved (wording nits applied).
+
+**Open**
+
+- Not tried with a token issued by the real Keycloak (needs a sign-in in the browser).
+- Local `.env`, `.env.collab` and `apps/web/.env.local` files elsewhere that set the old issuer must be
+  updated by hand, then the API and collab restarted and the web rebuilt.
+- `docs/deploy/keycloak-organizer-client.md` lists exact redirect and logout URIs; production has wildcards
+  (`…/*`) and the mobile `organizer://` addresses. Every address the code uses is allowed; decide which is right.
+
 ## 2026-12-23 · Web sign-in (PKCE), API client, real user and spaces; API role check
 
 Not committed yet.

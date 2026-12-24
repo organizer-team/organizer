@@ -13,7 +13,7 @@ function trimSlash(value: string): string {
 export const config = {
   /** Empty: same origin (dev: the Vite proxy forwards `/api` to http://localhost:3000). */
   apiUrl: trimSlash(env.VITE_API_URL || ''),
-  oidcAuthority: trimSlash(env.VITE_OIDC_AUTHORITY || 'https://auth.finance-nl.com/realms/myapps'),
+  oidcAuthority: trimSlash(env.VITE_OIDC_AUTHORITY || 'https://auth.zettelkast.com/realms/myapps'),
   oidcClientId: env.VITE_OIDC_CLIENT_ID || 'organizer',
   oidcRedirectUri: env.VITE_OIDC_REDIRECT_URI || `${origin}/auth/callback`,
   oidcPostLogoutUri: env.VITE_OIDC_POST_LOGOUT_URI || `${origin}/`,

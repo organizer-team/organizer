@@ -20,7 +20,7 @@ variable has a dev default for http://localhost:5173:
 | Variable                    | Default                                     | Meaning                                                                                           |
 | --------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `VITE_API_URL`              | empty (same origin)                         | API origin, no trailing slash. In dev the Vite server forwards `/api` to `http://localhost:3000`. |
-| `VITE_OIDC_AUTHORITY`       | `https://auth.finance-nl.com/realms/myapps` | Keycloak realm issuer (the API's `OIDC_ISSUER`).                                                  |
+| `VITE_OIDC_AUTHORITY`       | `https://auth.zettelkast.com/realms/myapps` | Keycloak realm issuer (the API's `OIDC_ISSUER`).                                                  |
 | `VITE_OIDC_CLIENT_ID`       | `organizer`                                 | Public client.                                                                                    |
 | `VITE_OIDC_REDIRECT_URI`    | `<origin>/auth/callback`                    | Must be a valid redirect URI of the client.                                                       |
 | `VITE_OIDC_POST_LOGOUT_URI` | `<origin>/`                                 | Must be a valid post-logout redirect URI.                                                         |
@@ -59,8 +59,8 @@ No third-party scripts; set on the web server (header), for example:
 ```
 Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-<hash of the inline theme script in index.html>';
   style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self';
-  connect-src 'self' <API origin> https://auth.finance-nl.com; frame-ancestors 'none';
-  base-uri 'self'; form-action 'self' https://auth.finance-nl.com
+  connect-src 'self' <API origin> https://auth.zettelkast.com; frame-ancestors 'none';
+  base-uri 'self'; form-action 'self' https://auth.zettelkast.com
 ```
 
 `connect-src`: only the app itself, the API (if on another origin; also SSE and the collab
