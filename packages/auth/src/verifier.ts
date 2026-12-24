@@ -65,6 +65,11 @@ export interface AccessTokenVerifierOptions {
   /** Required `azp` (the client the token was issued to). */
   clientId: string;
   clockToleranceSec: number;
+  /**
+   * Client role of `clientId` the token must carry in `resource_access.<clientId>.roles`
+   * (default `user`); without it the token is rejected with reason `no_access` (`NO_ACCESS`).
+   */
+  requiredRole?: string;
   /** Key resolver, in production `createRemoteJWKSet(jwksUri)`. */
   keySet: JWTVerifyGetKey;
 }
@@ -98,6 +103,24 @@ export class KeyFetchError extends Error {
 }
 
 /** Whether `err` is a failure to fetch the key set (not a verdict on the token). */
+/**
+ * Reason of an AccessTokenError for a valid token that lacks the required client role
+ * (`resource_access.<clientId>.roles` without `user`). The API answers 403 `no_access` (not 401),
+ * collab rejects the connection with `no_access`.
+ */
+export const NO_ACCESS = 'no_access';
+
+/** Whether verified claims carry client role `role` of client `clientId`. */
+export function hasClientRole(claims: JWTPayload, clientId: string, role: string): boolean {
+  const access = claims.resource_access;
+  if (typeof access !== 'object' || access === null) return false;
+  if (!Object.prototype.hasOwnProperty.call(access, clientId)) return false;
+  const client = (access as Record<string, unknown>)[clientId];
+  if (typeof client !== 'object' || client === null) return false;
+  const roles = (client as { roles?: unknown }).roles;
+  return Array.isArray(roles) && roles.includes(role);
+}
+
 export function isKeyFetchFailure(err: unknown): boolean {
   if (err instanceof KeyFetchError) return true;
   if (err instanceof errors.JWKSTimeout || err instanceof errors.JWKSInvalid) return true;
@@ -147,6 +170,9 @@ export function createAccessTokenVerifier(opts: AccessTokenVerifierOptions): Acc
         throw new AccessTokenError('claim_typ');
       if (typeof payload.sub !== 'string' || payload.sub === '')
         throw new AccessTokenError('claim_sub');
+      // Checked last: only an otherwise valid token is a "no access" (403), never a bad one (401).
+      if (!hasClientRole(payload, opts.clientId, opts.requiredRole ?? 'user'))
+        throw new AccessTokenError(NO_ACCESS);
       return payload as AccessTokenClaims;
     },
   };

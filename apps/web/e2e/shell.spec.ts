@@ -1,7 +1,15 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { mockApi, mockOidc, signedIn } from './mock.ts';
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' });
+
+// Signed in through the mocked OIDC provider; the API is mocked too (e2e/mock.ts).
+test.beforeEach(async ({ page }) => {
+  await signedIn(page);
+  await mockOidc(page);
+  await mockApi(page);
+});
 
 test.describe('wide (1440 px)', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -62,6 +70,10 @@ test.describe('wide (1440 px)', () => {
   for (const theme of ['light', 'dark'] as const) {
     for (const style of ['calm', 'vivid'] as const) {
       test(`axe: no serious or critical violations (${style} ${theme})`, async ({ page }) => {
+        await page.unrouteAll();
+        await signedIn(page);
+        await mockOidc(page);
+        await mockApi(page, { theme, style });
         await page.addInitScript(
           ({ t, s }) => {
             localStorage.setItem('organizer.theme', t);
@@ -69,7 +81,7 @@ test.describe('wide (1440 px)', () => {
           },
           { t: theme, s: style },
         );
-        for (const path of ['/', '/settings']) {
+        for (const path of ['/', '/settings', '/signin?again=1']) {
           await page.goto(path);
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           await expect(page.locator('html')).toHaveAttribute('data-style', style);

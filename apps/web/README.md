@@ -1,8 +1,9 @@
 # @organizer/web
 
 The React + Vite web client (Tailwind v4, shadcn/ui-style components, React Router 7, TanStack
-Query). Step 1 (foundation): the app shell, design tokens, Theme and Style, Storybook. No API calls
-and no sign-in yet; the space ("Family") and the user are static placeholders (`src/placeholder.ts`).
+Query). Step 1: the app shell, design tokens, Theme and Style, Storybook. Step 2: sign-in
+(Authorization Code + PKCE with Keycloak), the API client and the real user and spaces; the content
+screens (Inbox, Projects, …), Search and New are still placeholders.
 
 Run every command from the repository root (`pnpm` or, on this host, `npx -y pnpm@12.28.0`).
 
@@ -11,15 +12,71 @@ Run every command from the repository root (`pnpm` or, on this host, `npx -y pnp
 - Dev server: `pnpm --filter web dev` (http://localhost:5173).
 - Build: `pnpm --filter web build` (typecheck, then `apps/web/dist`); preview: `pnpm --filter web preview`.
 
+## Configuration (env)
+
+Vite reads `apps/web/.env`, `.env.local` (never committed) at build time; see `.env.example`. Every
+variable has a dev default for http://localhost:5173:
+
+| Variable                    | Default                                     | Meaning                                                                                           |
+| --------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `VITE_API_URL`              | empty (same origin)                         | API origin, no trailing slash. In dev the Vite server forwards `/api` to `http://localhost:3000`. |
+| `VITE_OIDC_AUTHORITY`       | `https://auth.finance-nl.com/realms/myapps` | Keycloak realm issuer (the API's `OIDC_ISSUER`).                                                  |
+| `VITE_OIDC_CLIENT_ID`       | `organizer`                                 | Public client.                                                                                    |
+| `VITE_OIDC_REDIRECT_URI`    | `<origin>/auth/callback`                    | Must be a valid redirect URI of the client.                                                       |
+| `VITE_OIDC_POST_LOGOUT_URI` | `<origin>/`                                 | Must be a valid post-logout redirect URI.                                                         |
+
+## Running against the local API and the shared Keycloak
+
+1. Keycloak: the `organizer` client must be set up as in `docs/deploy/keycloak-organizer-client.md`
+   (redirect URI `http://localhost:5173/auth/callback`, client role `user` in the default roles).
+2. API: `pnpm dev:api` with `OIDC_ISSUER` = the realm issuer above, `WEB_BASE_URL=http://localhost:5173`
+   and a `DATABASE_URL` (see the root `CLAUDE.md`, "Run the API locally"); it listens on port 3000.
+3. Web: `pnpm --filter web dev`, open http://localhost:5173, "Continue with Google" or "… GitHub".
+
+## Sign-in and session
+
+- `oidc-client-ts` + `react-oidc-context` (`src/auth/oidc.tsx`); screens only use `useSession()`
+  (`src/auth/session.tsx`). Scope `openid profile email`; `kc_idp_hint=google|github` per button.
+- Tokens live in localStorage (`oidc.user:<authority>:organizer`), shared by the tabs. Automatic silent
+  renew is off: the app renews 60 s before expiry under one Web Lock (`organizer.token-refresh`,
+  `src/auth/refresher.ts`) and skips its refresh when another tab already stored a newer token
+  (refresh-token rotation: a reused refresh token fails). Other tabs follow through the `storage`
+  event; a sign-out in one tab signs out all.
+- A failed refresh (online) shows "Session expired" with "Sign in again" (the current URL is the
+  return target). Any protected URL opened while signed out goes to `/signin` and is reopened after
+  the callback (`organizer.returnTo`, same-origin paths only). Sign-out: end-session with
+  `id_token_hint` and `post_logout_redirect_uri`.
+- API client: `createApiClient` in `@organizer/shared` (`client.ts`, no DOM or React; reusable by the
+  mobile app): 401 → one refresh → one retry → session expired; 403 `no_access` → the "No access"
+  screen; 503 `auth_unavailable` → "Can't reach the server, retrying…" (after `Retry-After`); a
+  network error → "You're offline. Reconnecting…". Hooks: `src/api/hooks.ts`.
+- `/` opens the last-used space of this device (`organizer.lastSpaceId`), else the personal space.
+
+## Content Security Policy (production)
+
+No third-party scripts; set on the web server (header), for example:
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-<hash of the inline theme script in index.html>';
+  style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self';
+  connect-src 'self' <API origin> https://auth.finance-nl.com; frame-ancestors 'none';
+  base-uri 'self'; form-action 'self' https://auth.finance-nl.com
+```
+
+`connect-src`: only the app itself, the API (if on another origin; also SSE and the collab
+`wss://` origin once used) and Keycloak (discovery, token, end-session). `img-src https:` is for
+avatar URLs from the identity provider (`picture`). Recompute the script hash when the inline script
+in `index.html` changes.
+
 ## Design tokens, Theme and Style
 
 - Colours, radii, spacing, fonts and the type scale come from `@organizer/tokens`
   (`packages/tokens`); `src/styles.css` imports its generated `tokens.css` (CSS variables) and
   `theme.css` (the Tailwind mapping: `bg-surface`, `text-ink`, `border-border`, …). Tailwind's own
   palette is removed; hex colours in `src` fail a unit test.
-- `<html data-theme="light|dark" data-style="calm|vivid">`. Preferences live in
-  `src/lib/appearance.ts` (localStorage keys `organizer.theme`, `organizer.style`; step 2 swaps the
-  source for `/api/me` preferences). The inline script in `index.html` sets the attributes before
+- `<html data-theme="light|dark" data-style="calm|vivid">`. The source is `GET /api/me`
+  `preferences`; a change is `PATCH /api/me` (optimistic, rolled back on error). localStorage
+  (`organizer.theme`, `organizer.style`, `src/lib/appearance.ts`) is only the first-paint cache. The inline script in `index.html` sets the attributes before
   React renders; keep it in sync.
 - Sidebar state: `organizer.sidebarCollapsed` (this device). Cmd/Ctrl+\ toggles the rail.
 - Fonts: Inter and Brygada 1918 from `@fontsource` (self-hosted, no Google Fonts requests).
@@ -35,6 +92,8 @@ Run every command from the repository root (`pnpm` or, on this host, `npx -y pnp
 ## Tests
 
 - Unit (Vitest, jsdom; part of `pnpm test`): `pnpm --filter web test`.
-- End-to-end smoke tests (Playwright, Chromium, `e2e/`): once `pnpm --filter web exec playwright
-install chromium`, then `pnpm --filter web e2e` (builds and serves the app on port 4173).
+- End-to-end tests (Playwright, Chromium, `e2e/`): once `pnpm --filter web exec playwright
+install chromium`, then `pnpm --filter web e2e` (builds and serves the app on port 4173). Keycloak and
+  the API are mocked with `page.route` (`e2e/mock.ts`, built with `VITE_OIDC_AUTHORITY` /
+  `VITE_API_URL` pointing at fake hosts; no real Keycloak).
 - Token contrast check: `pnpm --filter @organizer/tokens test`.

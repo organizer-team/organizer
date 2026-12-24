@@ -143,6 +143,7 @@ describe.skipIf(!adminUrl)('live updates over SSE (real database)', () => {
       iss: ISS,
       aud: ['organizer'],
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       typ: 'Bearer',
       sub: `sub-${name}`,
       email: `${name}@example.com`,

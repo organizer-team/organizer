@@ -4,14 +4,14 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
 import { SIDEBAR_COLLAPSED_KEY } from '../lib/sidebar.ts';
-import { placeholderSpace } from '../placeholder.ts';
+import { fakeApi, fakeSession, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { routes } from '../routes.tsx';
 import { mockMatchMedia } from '../test-media.ts';
 
-function renderApp(path = `/s/${placeholderSpace.id}/inbox`) {
+function renderApp(path = `/s/${sampleSpaces[1]!.id}/inbox`) {
   const router = createMemoryRouter(routes, { initialEntries: [path] });
   return render(
-    <AppProviders>
+    <AppProviders api={fakeApi()} session={fakeSession()} queryClient={seededQueryClient()}>
       <RouterProvider router={router} />
     </AppProviders>,
   );
@@ -37,7 +37,7 @@ describe('AppShell', () => {
       'Calendar',
       'Archive',
       'Trash',
-      'AMAlex Morgan',
+      'AMAlex Morganalex@example.com',
     ]);
     expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page');
   });

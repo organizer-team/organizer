@@ -66,6 +66,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
       iss: ISS,
       aud: ['organizer'],
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       typ: 'Bearer',
       sub: `sub-${name}`,
       email,

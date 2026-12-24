@@ -77,6 +77,7 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       iss: ISS,
       aud: ['organizer'],
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       typ: 'Bearer',
       sub: `sub-${name}`,
       email,

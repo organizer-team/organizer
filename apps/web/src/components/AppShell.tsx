@@ -8,7 +8,7 @@ import {
   type Layout,
 } from '../lib/sidebar.ts';
 import { Wordmark } from './Logo.tsx';
-import { Sidebar } from './Sidebar.tsx';
+import { Sidebar, type SidebarProps } from './Sidebar.tsx';
 
 export interface AppShellProps {
   spaceId: string;
@@ -17,10 +17,21 @@ export interface AppShellProps {
   layout?: Layout;
   /** Opens the drawer initially (Storybook). */
   defaultDrawerOpen?: boolean;
+  /** Spaces, user and create action for the sidebar. */
+  data?: Pick<SidebarProps, 'spaces' | 'user' | 'onCreateSpace'>;
+  /** Shown above the main area (the connection banner). */
+  banner?: ReactNode;
 }
 
 /** Sidebar (expanded, rail or drawer, NV-01, NV-09) and the main area. */
-export function AppShell({ spaceId, children, layout, defaultDrawerOpen = false }: AppShellProps) {
+export function AppShell({
+  spaceId,
+  children,
+  layout,
+  defaultDrawerOpen = false,
+  data,
+  banner,
+}: AppShellProps) {
   const detected = useLayout();
   const current = layout ?? detected;
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
@@ -29,9 +40,12 @@ export function AppShell({ spaceId, children, layout, defaultDrawerOpen = false 
   useCollapseShortcut(toggleCollapsed, current === 'wide');
 
   const main = (
-    <main id="main" className="min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-10">
-      {children}
-    </main>
+    <div className="flex min-w-0 flex-1 flex-col">
+      {banner}
+      <main id="main" className="min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-10">
+        {children}
+      </main>
+    </div>
   );
 
   if (current === 'narrow') {
@@ -55,7 +69,12 @@ export function AppShell({ spaceId, children, layout, defaultDrawerOpen = false 
                 className="fixed inset-y-0 left-0 z-50 shadow-xl focus:outline-none"
               >
                 <Dialog.Title className="sr-only">Navigation</Dialog.Title>
-                <Sidebar spaceId={spaceId} inDrawer onNavigate={() => setDrawerOpen(false)} />
+                <Sidebar
+                  {...data}
+                  spaceId={spaceId}
+                  inDrawer
+                  onNavigate={() => setDrawerOpen(false)}
+                />
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
@@ -71,6 +90,7 @@ export function AppShell({ spaceId, children, layout, defaultDrawerOpen = false 
     <div className="flex h-dvh bg-surface text-ink">
       <div className="shrink-0 border-r border-border">
         <Sidebar
+          {...data}
           spaceId={spaceId}
           collapsed={rail}
           onToggleCollapse={current === 'wide' ? toggleCollapsed : undefined}

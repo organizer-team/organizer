@@ -1,4 +1,4 @@
-import { KEYS_UNAVAILABLE, type AuthUser } from '@organizer/auth';
+import { KEYS_UNAVAILABLE, NO_ACCESS, type AuthUser } from '@organizer/auth';
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 
@@ -61,7 +61,8 @@ const BEARER = /^Bearer +([A-Za-z0-9\-._~+/]+=*)$/i;
  * `request.user` (`resolve`). Returns true when the request is authenticated; otherwise it has sent the
  * answer and returns false: 401 `unauthorized` (with `WWW-Authenticate`) for a missing or invalid
  * token, 503 `auth_unavailable` with `Retry-After: 10` when the signing keys cannot be fetched
- * (`AccessTokenError` reason `unavailable`), 403 on `UserForbiddenError`. Any other error from
+ * (`AccessTokenError` reason `unavailable`), 403 `no_access` for a token without the client role
+ * `user` (reason `no_access`), 403 on `UserForbiddenError`. Any other error from
  * `resolve` is thrown (a 500). Used by the onRequest hook and by the app's `frameworkErrors` handler.
  */
 export async function authenticate(
@@ -87,6 +88,13 @@ export async function authenticate(
           'access token could not be verified: signing keys unavailable',
         );
         await reply.code(503).header('Retry-After', '10').send({ error: 'auth_unavailable' });
+        return false;
+      }
+      if ((err as { reason?: unknown }).reason === NO_ACCESS) {
+        // A valid token without the client role `user` of `organizer`: 403, not 401 (the client
+        // shows "no access" instead of signing in again).
+        request.log.warn({ reason: NO_ACCESS }, 'access token lacks the client role');
+        await reply.code(403).send({ error: 'no_access' });
         return false;
       }
       reason =

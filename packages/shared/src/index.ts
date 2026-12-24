@@ -19,3 +19,4 @@ export * from './para.js';
 export * from './routines.js';
 export * from './search.js';
 export * from './trash.js';
+export * from './client.js';

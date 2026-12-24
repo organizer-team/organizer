@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell without data (no API yet) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces (content screens are placeholders) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -162,6 +162,10 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `createKeySet`, `AccessTokenError` reason `unavailable`) the answer is 503 `{"error":"auth_unavailable"}` with
   `Retry-After: 10` (logged at error); a token whose key was fetched before keeps working (the last fetched
   key set is the fallback when a refetch fails).
+  The token must carry the client role `user` of client `organizer` (`resource_access.<OIDC_CLIENT_ID>.roles`
+  contains `user`; Keycloak: in `default-roles-myapps`, `docs/deploy/keycloak-organizer-client.md`),
+  checked last by `@organizer/auth` (reason `no_access`, `NO_ACCESS`): a valid token without it gets 403
+  `{"error":"no_access"}` (not 401, no `WWW-Authenticate`, no user resolved); collab rejects the connect with `no_access`.
   Unknown routes get 401 without a token and 404 `{"error":"not_found"}` with one. `request.user` is `{ id, sub } | null` (null on public routes); protected handlers narrow it.
 - Flow: verify the token → `resolveUser` (as `organizer_auth`: select by `keycloak_sub`; if missing or email/name changed, `insert … on conflict (keycloak_sub) do update … where distinct`, then select). The insert's triggers create the personal space and the owner membership; concurrent first sign-ins end with one user. Only when the select misses, `account_deleted(sub)` (`organizer_auth` only) is asked: a deleted account's sub gets 403 `{"error":"account_deleted"}` and nothing is created (also when the insert races the deletion: trigger `t0_deleted`, 42501). The sign-in refreshes `email`, `email_verified`, `idp_name` and `avatar_url` (the `picture` claim read by `@organizer/auth` `avatarUrlOf`: a string starting `https://`, ≤ 2048 characters, printable ASCII only (U+0021–U+007E), a URL with a host and no user or password; anything else, or no claim, stores null), never `display_name`. A token without `email` gets 403 `{"error":"missing_email"}`; other `UserForbiddenError` reasons 403 `{"error":"forbidden"}`. `users.email_verified` is stored from the
   `email_verified` claim on every sign-in (missing = false); accepting an invite needs a verified email
@@ -188,8 +192,8 @@ name }] }`; `delete_account` in one transaction: deletes the trashed shared spac
   Organizer kc_action return page handles `kc_action_status=cancelled|error` ("Your sign-in account was
   not deleted", never success); deploy checklist `docs/deploy/keycloak-account-deletion.md`.
   `GET /api/client-config` (public) → `{ minVersion: { ios, android }, latestVersion: { ios, android } }`
-  (CE-07, from the env); `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal, version }] }` (spaces visible by RLS; `isPersonal` means my own personal space;
-  `version` is the `baseVersion` of a rename).
+  (CE-07, from the env); `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal, version, memberCount }] }` (Zod `SpaceListEntry`; spaces visible by RLS; `isPersonal` means my own personal space;
+  `version` is the `baseVersion` of a rename; `memberCount` the current members, counted under RLS).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
   SpaceSummary; `PATCH /api/spaces/:id` `{ name, baseVersion }` → 200 (E2 like every PATCH: missing `baseVersion` 400, too high 422,
   the name changed since 409 `conflict` with `current` (SpaceSummary) and `conflictingFields: ["name"]`; SpaceSummary has `version`); `DELETE /api/spaces/:id` → 204 (soft: to the trash);
@@ -573,7 +577,7 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `archived` (SQLSTATE 55000, an archived object or link end is read only) / `not_in_trash` (SQLSTATE
   55000: delete forever of an entry not in the trash), 410 `invite_revoked` / `invite_used` /
   `invite_expired` / `space_deleted` (SQLSTATE 22023), invite routes also 403 `invite_email_mismatch` /
-  `email_not_verified` (42501) and 404 `invite_not_found` (P0002), auth 403 `missing_email` /
+  `email_not_verified` (42501) and 404 `invite_not_found` (P0002), auth 403 `missing_email` / `no_access` (token without the client role `user`) /
   `account_deleted` (also 42501 `account_deleted`: `t8_owner` refuses a space whose creator's account was
   deleted meanwhile, `delete_account` without a live current user), 400 `email_mismatch` (`DELETE /api/me`), 409 `sole_owner` (SQLSTATE 55000, plus `spaces`; `DELETE /api/me`), 413 `payload_too_large`, 415 `unsupported_media_type` (Fastify's own), 422 `personal_space` / `last_owner` /
   `cycle` / `folder_too_deep` /
@@ -596,11 +600,14 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   default `0.0.0`, `LATEST_*` not below `MIN_*`; checked at startup). The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
 - Keycloak: client `organizer` needs an Audience mapper adding `organizer` to the access token's `aud`; without it
-  every request gets 401. `azp` must be `organizer`; RS256 only; `typ`, if present, must be `Bearer`.
+  every request gets 401. `azp` must be `organizer`; RS256 only; `typ`, if present, must be `Bearer`; client role
+  `user` required (403 `no_access`). The whole client checklist (public client, PKCE S256, redirect URIs, rotation):
+  `docs/deploy/keycloak-organizer-client.md`.
 - Token verification (`createAccessTokenVerifier`, `discoverJwksUri`, `toAuthUser`) lives in `@organizer/auth`
   (no Fastify, reusable by `apps/collab`); the Fastify plugin is `apps/api/src/plugins/auth.ts`.
 - Tests mint tokens locally (`apps/api/src/auth.test.ts`): RSA keys from jose `generateKeyPair`, a local JWKS
-  passed to `buildApp({ keySet })`, tokens signed with `SignJWT`; no network.
+  passed to `buildApp({ keySet })`, tokens signed with `SignJWT` (with `resource_access: { organizer: {
+roles: ['user'] } }`); no network.
 
 ## Run the API locally
 

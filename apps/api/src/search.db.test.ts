@@ -66,6 +66,7 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
       iss: ISS,
       aud: ['organizer'],
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       typ: 'Bearer',
       sub: `sub-${name}`,
       email,

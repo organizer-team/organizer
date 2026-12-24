@@ -204,6 +204,7 @@ describe.skipIf(!adminUrl)(
         iss: ISS,
         aud: ['organizer'],
         azp: 'organizer',
+        resource_access: { organizer: { roles: ['user'] } },
         typ: 'Bearer',
         sub: `sub-${name}`,
         email: `${name}@example.com`,
@@ -465,6 +466,17 @@ describe.skipIf(!adminUrl)(
       // a reconnect with a fresh token works
       const again = await open(url, t.doc, await mint(t.editor.name));
       expect(again.result).toEqual({ ok: true, readOnly: false });
+    });
+
+    it('rejects with no_access a token without the client role user', async () => {
+      const { url } = await start();
+      const t = await team();
+      const c = await open(
+        url,
+        t.doc,
+        await mint(t.editor.name, { resource_access: { account: { roles: ['user'] } } }),
+      );
+      expect(c.result).toEqual({ ok: false, reason: 'no_access' });
     });
 
     it('rejects with auth_unavailable when the signing keys cannot be fetched', async () => {

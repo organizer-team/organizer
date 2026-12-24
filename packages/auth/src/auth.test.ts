@@ -5,6 +5,7 @@ import {
   avatarUrlOf,
   createAccessTokenVerifier,
   discoverJwksUri,
+  NO_ACCESS,
   toAuthUser,
 } from './index.js';
 
@@ -29,6 +30,7 @@ async function setup() {
       azp: 'organizer',
       typ: 'Bearer',
       sub: 'user-1',
+      resource_access: { organizer: { roles: ['user'] } },
       iat: now,
       exp: now + 300,
       ...claims,
@@ -43,6 +45,30 @@ describe('createAccessTokenVerifier', () => {
     const { verifier, sign } = await setup();
     const claims = await verifier.verify(await sign({ email: 'a@b.c' }));
     expect(claims.sub).toBe('user-1');
+  });
+
+  it('rejects a token without the client role user with reason no_access', async () => {
+    const { verifier, sign } = await setup();
+    for (const resource_access of [
+      undefined,
+      {},
+      { organizer: { roles: [] } },
+      { organizer: { roles: ['admin'] } },
+      { account: { roles: ['user'] } },
+      { organizer: { roles: 'user' } },
+    ]) {
+      const err = await verifier.verify(await sign({ resource_access })).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AccessTokenError);
+      expect((err as AccessTokenError).reason).toBe(NO_ACCESS);
+    }
+  });
+
+  it('checks the role only after the other claims (a wrong azp stays claim_azp)', async () => {
+    const { verifier, sign } = await setup();
+    const err = await verifier
+      .verify(await sign({ azp: 'other', resource_access: undefined }))
+      .catch((e: unknown) => e);
+    expect((err as AccessTokenError).reason).toBe('claim_azp');
   });
 
   it('rejects a wrong azp with reason claim_azp', async () => {

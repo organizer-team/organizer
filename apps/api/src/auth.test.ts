@@ -67,6 +67,7 @@ async function mint(
     iss: ISS,
     aud: ['organizer', 'account'],
     azp: 'organizer',
+    resource_access: { organizer: { roles: ['user'] } },
     typ: 'Bearer',
     sub: 'user-1',
     email: 'ann@example.com',
@@ -212,6 +213,28 @@ describe('auth on protected routes', () => {
 
   it('aud string "organizer" accepted', async () => {
     expect((await me(`Bearer ${await mint({ aud: 'organizer' })}`)).statusCode).toBe(200);
+  });
+
+  it('client role user of organizer -> 200', async () => {
+    const res = await me(`Bearer ${await mint()}`);
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('without the client role user -> 403 {"error":"no_access"}, not 401, nothing resolved', async () => {
+    for (const resource_access of [
+      undefined,
+      { organizer: { roles: [] } },
+      { organizer: { roles: ['admin'] } },
+      // the role of another client only
+      { account: { roles: ['user'] } },
+    ]) {
+      resolved.length = 0;
+      const res = await me(`Bearer ${await mint({ resource_access })}`);
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({ error: 'no_access' });
+      expect(res.headers['www-authenticate']).toBeUndefined();
+      expect(resolved).toEqual([]);
+    }
   });
 
   it('wrong azp -> 401', async () => {

@@ -1,0 +1,147 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppProviders } from './App.tsx';
+import { RETURN_TO_KEY } from './auth/return-to.ts';
+import type { Session } from './auth/session.tsx';
+import { fakeApi, fakeSession, sampleSpaces, seededQueryClient } from './fixtures.ts';
+import { LAST_SPACE_KEY } from './lib/last-space.ts';
+import { resetAppStatus, setAppStatus } from './lib/status.ts';
+import { routes } from './routes.tsx';
+import { mockMatchMedia } from './test-media.ts';
+
+function renderAt(path: string, session: Session = fakeSession(), api = fakeApi()) {
+  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  render(
+    <AppProviders api={api} session={session} queryClient={seededQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return router;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetAppStatus();
+});
+
+describe('routes', () => {
+  it('signed out: a protected deep link goes to /signin and is remembered', async () => {
+    mockMatchMedia();
+    const router = renderAt('/invite/abc?x=1#h', fakeSession({ signedIn: false }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
+    expect(localStorage.getItem(RETURN_TO_KEY)).toBe('/invite/abc?x=1#h');
+    expect(screen.getByRole('heading', { name: 'organizer' })).toBeInTheDocument();
+  });
+
+  it('sign-in buttons start the flow with the provider hint', async () => {
+    mockMatchMedia();
+    const signIn = vi.fn(async () => {});
+    renderAt('/signin', fakeSession({ signedIn: false, signIn }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continue with GitHub' }));
+    expect(signIn).toHaveBeenCalledWith('github');
+    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeDisabled();
+  });
+
+  it('the callback opens the stored target', async () => {
+    mockMatchMedia();
+    localStorage.setItem(RETURN_TO_KEY, `/s/${sampleSpaces[2]!.id}/tasks`);
+    const router = renderAt('/auth/callback?code=1&state=2');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${sampleSpaces[2]!.id}/tasks`),
+    );
+    expect(localStorage.getItem(RETURN_TO_KEY)).toBeNull();
+  });
+
+  it('a failed callback without a user goes back to sign-in, no error page', async () => {
+    mockMatchMedia();
+    const router = renderAt(
+      '/auth/callback?code=1&state=2',
+      fakeSession({ signedIn: false, completeSignIn: async () => false }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Sign-in failed');
+  });
+
+  it('/ opens the last-used space, else the personal space', async () => {
+    mockMatchMedia();
+    localStorage.setItem(LAST_SPACE_KEY, sampleSpaces[3]!.id);
+    let router = renderAt('/');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${sampleSpaces[3]!.id}/inbox`),
+    );
+    localStorage.setItem(LAST_SPACE_KEY, 'gone');
+    router = renderAt('/');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${sampleSpaces[0]!.id}/inbox`),
+    );
+  });
+
+  it('an unknown space shows Page not found', async () => {
+    mockMatchMedia();
+    renderAt('/s/00000000-0000-4000-8000-00000000ffff/inbox');
+    expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
+  });
+
+  it('the switcher lists spaces personal first with roles and switches', async () => {
+    mockMatchMedia({ width: 1440 });
+    const user = userEvent.setup();
+    const router = renderAt(`/s/${sampleSpaces[1]!.id}/inbox`);
+    await user.click(screen.getByRole('button', { name: /^Space: ?Family/ }));
+    const menu = await screen.findByRole('menu');
+    const items = within(menu).getAllByRole('menuitemradio');
+    expect(items.map((i) => i.textContent)).toEqual([
+      'PPersonalPersonal · 1 member',
+      'BBook clubViewer · 12 members',
+      'FFamilyOwner · 4 members',
+      'WWorkEditor · 2 members',
+    ]);
+    expect(items[2]).toHaveAttribute('aria-checked', 'true');
+    await user.click(items[3]!);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${sampleSpaces[3]!.id}/inbox`),
+    );
+    expect(localStorage.getItem(LAST_SPACE_KEY)).toBe(sampleSpaces[3]!.id);
+  });
+
+  it('creates a space and switches to it; validates the name', async () => {
+    mockMatchMedia({ width: 1440 });
+    const user = userEvent.setup();
+    const api = fakeApi();
+    const createSpace = vi.spyOn(api, 'createSpace');
+    const router = renderAt(`/s/${sampleSpaces[1]!.id}/inbox`, fakeSession(), api);
+    await user.click(screen.getByRole('button', { name: /^Space: ?Family/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Create space' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create space' });
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Enter a name.');
+    expect(createSpace).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByLabelText('Name'), '  Garden  ');
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    expect(createSpace).toHaveBeenCalledWith('Garden');
+    await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/s\/.+\/inbox$/));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(router.state.location.pathname).not.toContain(sampleSpaces[1]!.id);
+  });
+
+  it('no_access shows the No access screen with Sign out', async () => {
+    mockMatchMedia();
+    const signOut = vi.fn(async () => {});
+    renderAt(`/s/${sampleSpaces[1]!.id}/inbox`, fakeSession({ signOut }));
+    setAppStatus({ noAccess: true });
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(signOut).toHaveBeenCalled();
+  });
+
+  it('session expired: the dialog keeps the URL as the return target', async () => {
+    mockMatchMedia();
+    const path = `/s/${sampleSpaces[1]!.id}/tasks`;
+    const router = renderAt(path);
+    setAppStatus({ sessionExpired: true });
+    const dialog = await screen.findByRole('dialog', { name: 'Session expired' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Sign in again' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
+    expect(localStorage.getItem(RETURN_TO_KEY)).toBe(path);
+  });
+});

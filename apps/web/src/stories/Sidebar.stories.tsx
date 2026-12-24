@@ -1,14 +1,21 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { MemoryRouter } from 'react-router';
 import { Sidebar } from '../components/Sidebar.tsx';
-import { placeholderSpace } from '../placeholder.ts';
+import { sampleMe, sampleSpaces } from '../fixtures.ts';
 
-const at = (path: string) => `/s/${placeholderSpace.id}/${path}`;
+const space = sampleSpaces[1]!;
+
+const at = (path: string) => `/s/${space.id}/${path}`;
 
 const meta: Meta<typeof Sidebar> = {
   title: 'Shell/Sidebar',
   component: Sidebar,
-  args: { spaceId: placeholderSpace.id, onToggleCollapse: () => {} },
+  args: {
+    spaceId: space.id,
+    onToggleCollapse: () => {},
+    spaces: sampleSpaces,
+    user: { name: sampleMe.displayName, email: sampleMe.email, avatarUrl: null },
+  },
   decorators: [
     (Story, { parameters }) => (
       <MemoryRouter initialEntries={[(parameters.path as string | undefined) ?? at('inbox')]}>
