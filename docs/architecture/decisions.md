@@ -92,7 +92,7 @@ Rejected alternatives:
 - Status: Accepted
 - Date: 2026-11-27
 
-Context: finance-tracker already uses a Keycloak 26 at auth.finance-nl.com, with registration, Google and GitHub
+Context: finance-tracker already uses a Keycloak 26 at auth.zettelkast.com, with registration, Google and GitHub
 sign-in, password reset and themed pages.
 
 Decision: a new client `organizer` in realm `myapps` of that Keycloak. The web client and the Expo app both use
@@ -116,6 +116,9 @@ Consequences:
   confirms it on Keycloak's own "Delete account" page (`kc_action=delete_account`, ADR-025); the API holds no
   admin secret. This ends the user's sign-in to every app on the realm. The realm enables the "Delete Account"
   required action and the `account` role `delete-account`, so users of every app on it can delete their account.
+- Note (2026-12-24): Keycloak moved from auth.finance-nl.com to auth.zettelkast.com (issuer
+  `https://auth.zettelkast.com/realms/myapps`). The old host only redirects (307), is retired in mid-2027 and
+  must not be used.
 
 Rejected alternatives:
 
