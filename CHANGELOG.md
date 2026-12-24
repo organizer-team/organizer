@@ -1,5 +1,50 @@
 # Changelog
 
+## 2026-12-24 · Web sign-in polish: refresh check, tab sync, preference rollback, return target
+
+Not committed yet.
+
+**Changes**
+
+- Refresher (`apps/web/src/auth/refresher.ts`, `oidc.tsx`): after the Web Lock it compares the stored access
+  token with the stale one the caller held, not the expiry. The shared API client passes the token of the
+  request that got 401 (`refresh(staleToken)`). At least 30 s between scheduled renewals (no loop when
+  Keycloak caps the expiry at the end of the SSO session).
+- Tabs: new `session-channel.ts`, `BroadcastChannel` `organizer.session` with `refreshed` (the new user) and
+  `signed_out`; `storage` stays as the fallback and for sign-in; a page restored from the back/forward cache
+  re-reads localStorage. A signed-out tab ignores late messages.
+- Theme and Style (`apps/web/src/api/hooks.ts`): PATCHes go out one after another; a failure rolls back only
+  its own change, also when `/api/me` was not loaded yet; a GET never overwrites a pending change.
+- Return target: read once in an effect (StrictMode-safe) on `/signin`; stored with its time, valid for less
+  than 1 hour (invite links too), else ignored and removed. `/signin` stays blank until the stored user is read.
+- `packages/auth/src/verifier.ts`: misplaced comment moved.
+- Docs: `docs/deploy/keycloak-organizer-client.md` (production values, Troubleshooting for `no_access`),
+  CLAUDE.md (local database and sign-in recipe, development only), `apps/web/README.md`,
+  `docs/user-stories.md` ("Web status" lines: ON-01 done for web; ON-04, ON-05, ON-06, NV-02 with what is open).
+- Tests: new `oidc.test.tsx` (two tabs over the real module), more in refresher, return target, hooks, routes
+  and client tests; e2e: sign-out in one tab signs out the other, browser Back never shows the sign-in screen.
+
+**Verified**
+
+- Scratch PostgreSQL 16. `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. `pnpm test`: exit 0
+  (41 s): tokens 95, editor 6, auth 26, rules 213, shared 189, web 75, api 426, collab 36 passed, 0 skipped.
+  `pnpm --filter @organizer/web test-storybook`: exit 0, 46 passed. `pnpm --filter @organizer/web e2e`: exit 0,
+  21 passed; the two new e2e tests also 10 times each. After the last one-line guard in `oidc.tsx`, lint,
+  typecheck, format and the web unit, Storybook and e2e suites ran again: exit 0, same counts.
+- The CLAUDE.md recipe, run as written on a scratch container (other name and port): the built API answers
+  `/health/ready` 200 and `/api/me` 401, collab `/health/ready` 200. Strict review: approved (nits only).
+
+**Open**
+
+- Not tried again by hand against the real Keycloak after these changes.
+- Review nits: if the lock reaches a waiting tab before both the message and localStorage, a used refresh
+  token could still be sent (narrower than before; a short wait and re-read would close it); a sign-out while
+  a refresh is running can be undone by its result (as before); a tab frozen during sign-out and a new sign-in
+  may show the sign-in screen until reload; Settings shows an error only for the latest of overlapping changes.
+- Keycloak checklist boxes not confirmed here stay unticked (client type, flows, PKCE, audience mapper, token
+  settings). `.env.example` still names `organizer_app` as the API's database login.
+- User stories: ON-04 c2–c3, ON-05 c1–c5, ON-06 c3–c5 (c6 has no automated test), NV-02 c2, c4–c8.
+
 ## 2026-12-24 · Keycloak moved to auth.zettelkast.com
 
 Not committed yet.

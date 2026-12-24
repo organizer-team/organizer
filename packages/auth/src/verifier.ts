@@ -102,7 +102,6 @@ export class KeyFetchError extends Error {
   }
 }
 
-/** Whether `err` is a failure to fetch the key set (not a verdict on the token). */
 /**
  * Reason of an AccessTokenError for a valid token that lacks the required client role
  * (`resource_access.<clientId>.roles` without `user`). The API answers 403 `no_access` (not 401),
@@ -121,6 +120,7 @@ export function hasClientRole(claims: JWTPayload, clientId: string, role: string
   return Array.isArray(roles) && roles.includes(role);
 }
 
+/** Whether `err` is a failure to fetch the key set (not a verdict on the token). */
 export function isKeyFetchFailure(err: unknown): boolean {
   if (err instanceof KeyFetchError) return true;
   if (err instanceof errors.JWKSTimeout || err instanceof errors.JWKSInvalid) return true;

@@ -30,7 +30,8 @@ variable has a dev default for http://localhost:5173:
 1. Keycloak: the `organizer` client must be set up as in `docs/deploy/keycloak-organizer-client.md`
    (redirect URI `http://localhost:5173/auth/callback`, client role `user` in the default roles).
 2. API: `pnpm dev:api` with `OIDC_ISSUER` = the realm issuer above, `WEB_BASE_URL=http://localhost:5173`
-   and a `DATABASE_URL` (see the root `CLAUDE.md`, "Run the API locally"); it listens on port 3000.
+   and a `DATABASE_URL`; it listens on port 3000. A copy-paste recipe (PostgreSQL container, roles, root
+   `.env`) is in the root [`CLAUDE.md`](../../CLAUDE.md), "Run the API locally".
 3. Web: `pnpm --filter web dev`, open http://localhost:5173, "Continue with Google" or "… GitHub".
 
 ## Sign-in and session
@@ -39,16 +40,18 @@ variable has a dev default for http://localhost:5173:
   (`src/auth/session.tsx`). Scope `openid profile email`; `kc_idp_hint=google|github` per button.
 - Tokens live in localStorage (`oidc.user:<authority>:organizer`), shared by the tabs. Automatic silent
   renew is off: the app renews 60 s before expiry under one Web Lock (`organizer.token-refresh`,
-  `src/auth/refresher.ts`) and skips its refresh when another tab already stored a newer token
-  (refresh-token rotation: a reused refresh token fails). Other tabs follow through the `storage`
-  event; a sign-out in one tab signs out all.
+  `src/auth/refresher.ts`) and skips its refresh when the stored access token is no longer the one it
+  wanted to replace, whatever the expiries (refresh-token rotation: a reused refresh token fails).
+- Other tabs follow through a `BroadcastChannel` (`organizer.session`, `src/auth/session-channel.ts`:
+  `refreshed` with the new user, `signed_out`), with the `storage` event as the fallback and for sign-in;
+  a page restored from the back/forward cache re-reads localStorage. A sign-out in one tab signs out all.
 - A failed refresh (online) shows "Session expired" with "Sign in again" (the current URL is the
   return target). Any protected URL opened while signed out goes to `/signin` and is reopened after
-  the callback (`organizer.returnTo`, same-origin paths only). Sign-out: end-session with
-  `id_token_hint` and `post_logout_redirect_uri`.
+  the callback (`organizer.returnTo`, same-origin paths only, valid for less than
+  1 hour). Sign-out: end-session with `id_token_hint` and `post_logout_redirect_uri`.
 - API client: `createApiClient` in `@organizer/shared` (`client.ts`, no DOM or React; reusable by the
-  mobile app): 401 → one refresh → one retry → session expired; 403 `no_access` → the "No access"
-  screen; 503 `auth_unavailable` → "Can't reach the server, retrying…" (after `Retry-After`); a
+  mobile app): 401 → one refresh (for the token that request used) → one retry → session
+  expired; 403 `no_access` → the "No access" screen; 503 `auth_unavailable` → "Can't reach the server, retrying…" (after `Retry-After`); a
   network error → "You're offline. Reconnecting…". Hooks: `src/api/hooks.ts`.
 - `/` opens the last-used space of this device (`organizer.lastSpaceId`), else the personal space.
 
@@ -75,7 +78,8 @@ in `index.html` changes.
   `theme.css` (the Tailwind mapping: `bg-surface`, `text-ink`, `border-border`, …). Tailwind's own
   palette is removed; hex colours in `src` fail a unit test.
 - `<html data-theme="light|dark" data-style="calm|vivid">`. The source is `GET /api/me`
-  `preferences`; a change is `PATCH /api/me` (optimistic, rolled back on error). localStorage
+  `preferences`; a change is `PATCH /api/me` (optimistic; requests go out one after another; a failure
+  rolls back only its own change, so the last successful change wins, `src/api/hooks.ts`). localStorage
   (`organizer.theme`, `organizer.style`, `src/lib/appearance.ts`) is only the first-paint cache. The inline script in `index.html` sets the attributes before
   React renders; keep it in sync.
 - Sidebar state: `organizer.sidebarCollapsed` (this device). Cmd/Ctrl+\ toggles the rail.

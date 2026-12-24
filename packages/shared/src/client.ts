@@ -13,8 +13,8 @@ import {
  *
  * - `Authorization: Bearer <getToken()>` on every request, JSON in and out.
  * - An `{"error": code}` answer becomes an `ApiError` (status, code, body, retryAfter).
- * - 401: one `refresh()` (the single refresher of the platform), then the request is sent once more;
- *   a refresh that fails or a second 401 calls `onSessionExpired` (ON-06).
+ * - 401: one `refresh(token of that request)` (the single refresher of the platform), then the
+ *   request is sent once more; a refresh that fails or a second 401 calls `onSessionExpired` (ON-06).
  * - 403 `no_access` (the token lacks the client role): `onNoAccess`.
  * - 503 `auth_unavailable`: `onAuthUnavailable(retryAfterSeconds)` (the caller retries later).
  * - `fetch` throws (offline, DNS, CORS): `onNetworkError`, then a `NetworkError` is thrown.
@@ -48,9 +48,10 @@ export interface ApiClientOptions extends ApiClientEvents {
   getToken: () => Promise<string | null> | string | null;
   /**
    * Gets a fresh access token through the single refresher; resolves to the new token, or null /
-   * rejects when the session cannot be renewed.
+   * rejects when the session cannot be renewed. `staleToken` is the token of the request that got 401
+   * (null: it had none), so a token already replaced meanwhile is returned without another refresh.
    */
-  refresh: () => Promise<string | null>;
+  refresh: (staleToken: string | null) => Promise<string | null>;
   fetch: FetchLike;
 }
 
@@ -162,11 +163,12 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
   }
 
   async function request<T>(method: string, path: string, ro: RequestOptions<T> = {}): Promise<T> {
-    let res = await send(method, path, await opts.getToken(), ro.body);
+    const token = await opts.getToken();
+    let res = await send(method, path, token, ro.body);
     if (res.status === 401) {
       let fresh: string | null;
       try {
-        fresh = await opts.refresh();
+        fresh = await opts.refresh(token);
       } catch {
         fresh = null;
       }

@@ -5,6 +5,7 @@ import {
   NetworkError,
   parseRetryAfter,
   SESSION_EXPIRED,
+  type ApiClientOptions,
   type FetchLike,
   type ResponseLike,
 } from './client.js';
@@ -32,7 +33,7 @@ function res(status: number, body?: unknown, headers: Record<string, string> = {
 
 function setup(
   answers: (ResponseLike | Error)[],
-  refresh = vi.fn(async (): Promise<string | null> => 'fresh'),
+  refresh = vi.fn<ApiClientOptions['refresh']>(async () => 'fresh'),
 ) {
   const calls: { url: string; auth: string | undefined; body?: string }[] = [];
   const fetch: FetchLike = vi.fn(async (url, init) => {
@@ -79,8 +80,33 @@ describe('createApiClient', () => {
     ]);
     expect(await client.getMe()).toEqual(me);
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledWith('old');
     expect(calls.map((c) => c.auth)).toEqual(['Bearer old', 'Bearer fresh']);
     expect(events.onSessionExpired).not.toHaveBeenCalled();
+  });
+
+  it('401 -> refresh gets the token that request used, not the current one', async () => {
+    let current = 'T0';
+    const seen: (string | undefined)[] = [];
+    // the platform's refresher: a token already replaced is returned without a grant
+    const grant = vi.fn();
+    const client = createApiClient({
+      baseUrl: '',
+      getToken: () => current,
+      refresh: async (stale) => {
+        if (stale === current) grant();
+        return current;
+      },
+      fetch: async (_url, init) => {
+        seen.push(init.headers.Authorization);
+        if (seen.length > 1) return res(200, me);
+        current = 'T1'; // another tab refreshed while the request was on its way
+        return res(401, { error: 'unauthorized' });
+      },
+    });
+    expect(await client.getMe()).toEqual(me);
+    expect(grant).not.toHaveBeenCalled();
+    expect(seen).toEqual(['Bearer T0', 'Bearer T1']);
   });
 
   it('401 twice -> session expired, no third request', async () => {
@@ -97,7 +123,7 @@ describe('createApiClient', () => {
   });
 
   it('401 and a failed refresh -> session expired without a retry', async () => {
-    const refresh = vi.fn(async (): Promise<string | null> => {
+    const refresh = vi.fn<ApiClientOptions['refresh']>(async () => {
       throw new Error('invalid_grant');
     });
     const { client, calls, events } = setup([res(401, { error: 'unauthorized' })], refresh);

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { takeReturnTo } from '../auth/return-to.ts';
 import { useSession, type IdentityProvider } from '../auth/session.tsx';
 import { Logo } from '../components/Logo.tsx';
@@ -67,9 +67,19 @@ export function SignInPage() {
   const [message, setMessage] = useState<string | null>(
     params.get('error') ? 'Sign-in failed. Please try again.' : null,
   );
-  if (!session.isLoading && session.signedIn && params.get('again') === null) {
-    return <Navigate to={takeReturnTo()} replace />;
-  }
+  const navigate = useNavigate();
+  const again = params.get('again') !== null;
+  const leaving = !session.isLoading && session.signedIn && !again;
+  // taking the target clears it: only once, StrictMode runs the effect twice
+  const taken = useRef(false);
+  useEffect(() => {
+    if (!leaving || taken.current) return;
+    taken.current = true;
+    void navigate(takeReturnTo(), { replace: true });
+  }, [leaving, navigate]);
+  // also until the stored user is read: a signed-in user must not see the buttons flash (browser Back)
+  if (leaving || (session.isLoading && !again))
+    return <main aria-busy="true" className="min-h-dvh bg-surface" />;
   const onSignIn = (idp: IdentityProvider) => {
     if (navigator.onLine === false) {
       setMessage("You're offline. Check your connection and try again.");

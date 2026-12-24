@@ -1,9 +1,10 @@
 import { User, UserManager, WebStorageStateStore } from 'oidc-client-ts';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { config } from '../config.ts';
 import { resetAppStatus, setAppStatus } from '../lib/status.ts';
 import { createSingleRefresher, type LockManagerLike } from './refresher.ts';
+import { openSessionChannel, type SessionChannel, type SessionEvent } from './session-channel.ts';
 import { SessionContext, type IdentityProvider, type Session } from './session.tsx';
 
 /**
@@ -30,32 +31,72 @@ export const USER_STORE_KEY = `oidc.user:${config.oidcAuthority}:${config.oidcCl
 /** Seconds before the access token's expiry at which it is renewed. */
 export const REFRESH_LEAD_SEC = 60;
 
+/**
+ * Seconds before a just renewed token is renewed again: near the end of the SSO session Keycloak caps
+ * every new token at the same expiry, which must not become a refresh loop.
+ */
+const RENEWED_WAIT_SEC = 30;
+
+/**
+ * The user this tab shows: undefined until read, null when signed out. Kept by `useCrossTabSync`
+ * from the userManager events.
+ */
+let tabUser: User | null | undefined;
+
+/** The last user received from another tab; localStorage may still show the one before it. */
+let received: User | null = null;
+
+/** The open channel to the other tabs (while the provider is mounted). */
+let channel: SessionChannel | null = null;
+
+/** Whether `a` was issued before `b` (id token `iat`; the expiry when that does not tell). */
+function isOlder(a: User, b: User): boolean {
+  const [ia, ib] = [a.profile.iat, b.profile.iat];
+  if (ia !== undefined && ib !== undefined && ia !== ib) return ia < ib;
+  return (a.expires_at ?? 0) < (b.expires_at ?? 0);
+}
+
+/** The newer of localStorage and the last received user; an empty localStorage = signed out. */
+async function readShared(): Promise<User | null> {
+  const stored = await userManager.getUser();
+  if (!stored) received = null;
+  if (!stored || !received || received.access_token === stored.access_token) return stored;
+  return isOlder(received, stored) ? stored : received;
+}
+
+/** The shared user, or null once this tab is signed out (its localStorage view may lag). */
+async function currentUser(): Promise<User | null> {
+  return tabUser === null ? null : readShared();
+}
+
 /** Exactly one refresher per browser (see refresher.ts). */
-const refreshOnce = createSingleRefresher<User & { expiresAt: number }>({
+const refreshOnce = createSingleRefresher<User>({
   locks: (navigator as { locks?: LockManagerLike }).locks,
-  readStored: async () => {
-    const u = await userManager.getUser();
-    return u ? Object.assign(u, { expiresAt: u.expires_at ?? 0 }) : null;
-  },
-  refresh: async () => {
-    const current = await userManager.getUser();
-    if (!current?.refresh_token) throw new Error('no refresh token');
+  readStored: currentUser,
+  refresh: async (stored) => {
+    if (!stored.refresh_token) throw new Error('no refresh token');
+    // signinSilent reads localStorage: never let it reuse the rotated refresh token of a lagging view
+    if (stored === received) await userManager.storeUser(stored);
     // With a refresh token signinSilent runs the refresh_token grant (no iframe) and stores the user.
     const u = await userManager.signinSilent();
     if (!u) throw new Error('refresh returned no user');
-    return Object.assign(u, { expiresAt: u.expires_at ?? 0 });
+    received = null;
+    channel?.post({ type: 'refreshed', user: u.toStorageString() });
+    return u;
   },
 });
 
 /**
- * A fresh access token (renewed by this tab or another), or null when the session is gone. A
- * failure while online marks the session expired (ON-06); offline it only waits (CE, ON-06 c6).
+ * A fresh access token (renewed by this tab or another), or null when the session is gone;
+ * `staleToken` is the token to replace (null: unknown). A failure while online marks the session
+ * expired (ON-06); offline it only waits (CE, ON-06 c6).
  */
-export async function refreshAccessToken(): Promise<string | null> {
-  const current = await userManager.getUser();
+export async function refreshAccessToken(staleToken: string | null): Promise<string | null> {
   try {
-    const u = await refreshOnce(current?.expires_at ?? null);
-    if (u && u.expiresAt !== current?.expires_at) {
+    const u = await refreshOnce(staleToken);
+    // signed out meanwhile: never load the user again
+    if (tabUser === null) return null;
+    if (u && u.access_token !== tabUser?.access_token) {
       // refreshed by another tab: let react-oidc-context see it in this tab too
       await userManager.events.load(u);
     }
@@ -68,30 +109,75 @@ export async function refreshAccessToken(): Promise<string | null> {
 
 /** The current access token for the API client. */
 export async function getAccessToken(): Promise<string | null> {
-  return (await userManager.getUser())?.access_token ?? null;
+  return (await currentUser())?.access_token ?? null;
 }
 
-/** Keeps this tab in step with the others (storage event on the shared user store). */
+/** Another tab signed out: so does this one, without reading localStorage (it may lag). */
+async function applySignedOut(): Promise<void> {
+  received = null;
+  await userManager.events.unload();
+}
+
+/** Applies a message of another tab. Never posts: that would echo between the tabs. */
+async function applySessionEvent(event: SessionEvent): Promise<void> {
+  if (event.type === 'signed_out') return applySignedOut();
+  // late messages: never sign a signed-out tab in again, never go back to an older token
+  if (!tabUser || isOlder(event.user, tabUser)) return;
+  received = event.user;
+  await userManager.events.load(event.user);
+}
+
+/** Brings this tab in line with localStorage. */
+async function syncFromStorage(): Promise<void> {
+  const u = await readShared();
+  if (u) await userManager.events.load(u);
+  else await applySignedOut();
+}
+
+/**
+ * Keeps this tab in step with the others: the BroadcastChannel, the storage event on the shared user
+ * store as the fallback, and a re-read when the page returns from the back/forward cache (a frozen page
+ * misses both).
+ */
 function useCrossTabSync() {
   useEffect(() => {
+    const offLoaded = userManager.events.addUserLoaded((u) => {
+      tabUser = u;
+    });
+    const offUnloaded = userManager.events.addUserUnloaded(() => {
+      tabUser = null;
+    });
+    void userManager.getUser().then((u) => {
+      if (tabUser === undefined) tabUser = u;
+    });
+    const own = openSessionChannel((event) => void applySessionEvent(event));
+    channel = own;
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== USER_STORE_KEY && e.key !== null) return;
-      void (async () => {
-        const u = await userManager.getUser();
-        // another tab signed out: so does this one
-        if (!u) await userManager.events.unload();
-        else await userManager.events.load(u);
-      })();
+      if (e.key === USER_STORE_KEY || e.key === null) void syncFromStorage();
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) void syncFromStorage();
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', onPageShow);
+      own.close();
+      if (channel === own) channel = null;
+      offLoaded();
+      offUnloaded();
+    };
   }, []);
 }
 
 /** Renews the token REFRESH_LEAD_SEC before it expires (and at once if it already has). */
-function useScheduledRefresh(expiresAt: number | undefined) {
+function useScheduledRefresh(expiresAt: number | undefined, token: string | undefined) {
+  const last = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (expiresAt === undefined) return;
+    const renewed = last.current !== undefined && last.current !== token;
+    last.current = token;
+    if (expiresAt === undefined || token === undefined) return;
 
     let onOnline: (() => void) | undefined;
     const run = () => {
@@ -103,15 +189,19 @@ function useScheduledRefresh(expiresAt: number | undefined) {
         window.addEventListener('online', onOnline);
         return;
       }
-      refreshAccessToken().catch(() => undefined);
+      refreshAccessToken(token).catch(() => undefined);
     };
-    const delay = Math.max(0, expiresAt * 1000 - REFRESH_LEAD_SEC * 1000 - Date.now());
+    const delay = Math.max(
+      renewed ? RENEWED_WAIT_SEC * 1000 : 0,
+      expiresAt * 1000 - REFRESH_LEAD_SEC * 1000 - Date.now(),
+    );
     const timer = setTimeout(run, Math.min(delay, 2_147_000_000));
     return () => {
       clearTimeout(timer);
       if (onOnline) window.removeEventListener('online', onOnline);
     };
-  }, [expiresAt]);
+    // the token too: a renewed one may have the same expiry
+  }, [expiresAt, token]);
 }
 
 /** Callbacks already processed (StrictMode runs effects twice; a code is single use). */
@@ -120,7 +210,7 @@ const callbacks = new Map<string, Promise<boolean>>();
 function SessionBridge({ children }: { children: ReactNode }) {
   const auth = useAuth();
   useCrossTabSync();
-  useScheduledRefresh(auth.user?.expires_at);
+  useScheduledRefresh(auth.user?.expires_at, auth.user?.access_token);
   const session = useMemo<Session>(
     () => ({
       isLoading: auth.isLoading,
@@ -129,8 +219,13 @@ function SessionBridge({ children }: { children: ReactNode }) {
         await userManager.signinRedirect({ extraQueryParams: { kc_idp_hint: idp } });
       },
       signOut: async () => {
-        // removes the stored user first (every tab follows), then end-session with id_token_hint
-        await userManager.signoutRedirect();
+        // removes the stored user and tells the other tabs first (also if the redirect then fails),
+        // then end-session with id_token_hint
+        const user = await userManager.getUser();
+        await userManager.removeUser();
+        received = null;
+        channel?.post({ type: 'signed_out' });
+        await userManager.signoutRedirect({ id_token_hint: user?.id_token });
       },
       completeSignIn: (url: string) => {
         let p = callbacks.get(url);
