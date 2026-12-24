@@ -1,13 +1,20 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { placeholderSpace } from '../placeholder.ts';
+import { AppProviders } from '../App.tsx';
+import { fakeApi, fakeSession, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { routes } from '../routes.tsx';
 
 function FullApp() {
-  const router = createMemoryRouter(routes, {
-    initialEntries: [`/s/${placeholderSpace.id}/inbox`],
-  });
-  return <RouterProvider router={router} />;
+  const [router] = useState(() =>
+    createMemoryRouter(routes, { initialEntries: [`/s/${sampleSpaces[1]!.id}/inbox`] }),
+  );
+  const [qc] = useState(seededQueryClient);
+  return (
+    <AppProviders api={fakeApi()} session={fakeSession()} queryClient={qc}>
+      <RouterProvider router={router} />
+    </AppProviders>
+  );
 }
 
 const meta: Meta = { title: 'Shell/AppShell', render: () => <FullApp /> };

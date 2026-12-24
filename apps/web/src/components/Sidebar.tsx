@@ -1,11 +1,20 @@
-import { ChevronsUpDown, PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
+import type { SpaceListEntry } from '@organizer/shared';
+import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Link, NavLink } from 'react-router';
+import { Link, NavLink, useNavigate } from 'react-router';
 import { navSections } from '../nav.ts';
-import { placeholderSpace, placeholderUser } from '../placeholder.ts';
 import { cn } from '../lib/utils.ts';
+import { Avatar, initialsOf } from './Avatar.tsx';
 import { Logo, Wordmark } from './Logo.tsx';
+import { SpaceSwitcher } from './SpaceSwitcher.tsx';
 import { Tooltip } from './ui/tooltip.tsx';
+
+/** The signed-in user as the sidebar shows it (from `GET /api/me`). */
+export interface SidebarUser {
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+}
 
 export interface SidebarProps {
   spaceId: string;
@@ -17,6 +26,12 @@ export interface SidebarProps {
   inDrawer?: boolean;
   /** Called after an entry is chosen (the drawer closes). */
   onNavigate?: () => void;
+  /** The user's spaces, personal first (switcher). */
+  spaces?: SpaceListEntry[];
+  /** The signed-in user; undefined while loading. */
+  user?: SidebarUser;
+  /** Opens the create-space dialog. */
+  onCreateSpace?: () => void;
 }
 
 const focusRing =
@@ -28,7 +43,16 @@ export function Sidebar({
   onToggleCollapse,
   inDrawer = false,
   onNavigate,
+  spaces = [],
+  user,
+  onCreateSpace,
 }: SidebarProps) {
+  const navigate = useNavigate();
+  const current = spaces.find((s) => s.id === spaceId);
+  const go = (to: string) => {
+    onNavigate?.();
+    void navigate(to);
+  };
   const rail = collapsed && !inDrawer;
   const row = cn(
     'flex items-center gap-3 rounded-md text-sm text-sidebar-ink hover:bg-sidebar-active-bg/60',
@@ -70,30 +94,19 @@ export function Sidebar({
       </div>
 
       {item(
-        `${placeholderSpace.name} space`,
-        <button
-          type="button"
-          aria-label={rail ? `Space: ${placeholderSpace.name}` : undefined}
-          className={cn(row, !rail && 'border border-sidebar-muted py-2')}
-        >
-          <span
-            aria-hidden="true"
-            className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-active-bg font-semibold text-sidebar-active-ink"
-          >
-            {placeholderSpace.name.charAt(0)}
-          </span>
-          {!rail && (
-            <>
-              <span className="flex min-w-0 flex-1 flex-col text-left">
-                <span className="truncate font-medium">{placeholderSpace.name}</span>
-                <span className="text-xs text-sidebar-muted">
-                  {placeholderSpace.role} · {placeholderSpace.memberCount} members
-                </span>
-              </span>
-              <ChevronsUpDown aria-hidden="true" className="size-4 text-sidebar-muted" />
-            </>
-          )}
-        </button>,
+        current ? `${current.name} space` : 'Space',
+        <span className={cn('flex', !rail && 'w-full')}>
+          <SpaceSwitcher
+            spaces={spaces}
+            current={current}
+            rail={rail}
+            triggerClassName={cn(row, !rail && 'w-full border border-sidebar-muted py-2')}
+            onSelect={(id) => go(`/s/${id}/inbox`)}
+            onCreate={() => onCreateSpace?.()}
+            onSettings={() => go(`/s/${spaceId}/settings`)}
+            onDeleted={() => go('/spaces/deleted')}
+          />
+        </span>,
       )}
 
       {item(
@@ -166,24 +179,24 @@ export function Sidebar({
 
       <div className={cn('flex items-center gap-2 pt-2', rail ? 'flex-col' : 'justify-between')}>
         {item(
-          `${placeholderUser.name}: profile and settings`,
+          `${user?.name ?? 'Profile'}: profile and settings`,
           <Link
             to="/settings"
             onClick={onNavigate}
             aria-label={
               rail
-                ? `${placeholderUser.initials} ${placeholderUser.name}: profile and settings`
+                ? `${user?.avatarUrl ? '' : `${initialsOf(user?.name ?? '')} `}${user?.name ?? 'Profile'}: profile and settings`
                 : undefined
             }
-            className={cn(row, !rail && 'flex-1')}
+            className={cn(row, !rail && 'min-w-0 flex-1')}
           >
-            <span
-              aria-hidden="true"
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-sidebar-active-bg text-xs font-semibold text-sidebar-active-ink"
-            >
-              {placeholderUser.initials}
-            </span>
-            {!rail && <span className="truncate">{placeholderUser.name}</span>}
+            <Avatar name={user?.name ?? ''} url={user?.avatarUrl ?? null} />
+            {!rail && (
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">{user?.name ?? 'Loading…'}</span>
+                {user && <span className="truncate text-xs text-sidebar-muted">{user.email}</span>}
+              </span>
+            )}
           </Link>,
         )}
         <span

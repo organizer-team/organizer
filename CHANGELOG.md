@@ -1,5 +1,51 @@
 # Changelog
 
+## 2026-12-23 · Web sign-in (PKCE), API client, real user and spaces; API role check
+
+Not committed yet.
+
+**Changes**
+
+- `@organizer/auth`: the verifier requires client role `user` in `resource_access.<OIDC_CLIENT_ID>.roles`,
+  checked after every other claim (a bad token stays 401); exports `NO_ACCESS`, `hasClientRole`. API: a
+  valid token without the role gets 403 `{"error":"no_access"}` (no `WWW-Authenticate`, no user
+  resolved); collab rejects the connect with `no_access`. Test token helpers carry the role.
+- `GET /api/spaces`: items have `memberCount` (Zod `SpaceListEntry`, counted under RLS).
+- `@organizer/shared` `client.ts`: fetch wrapper (Bearer, JSON, typed `{error}`; 401 → one refresh and one
+  retry, then `session_expired`; 403 `no_access`; 503 `auth_unavailable` with `Retry-After`; network errors).
+- `apps/web`: `oidc-client-ts` 3.5.0 + `react-oidc-context` 3.3.1, PKCE S256, user in localStorage; one
+  refresher per browser under a Web Lock, ~60 s before expiry, cross-tab sync via `storage`, sign-out of all
+  tabs through end-session; `/signin` (Google / GitHub via `kc_idp_hint`), `/auth/callback` (duplicate
+  callbacks tolerated), `/terms`, `/privacy`; return target `organizer.returnTo` (same-origin paths only);
+  Session expired dialog, No access screen, connection banner; Theme and Style from `/api/me` with
+  optimistic PATCH and rollback (localStorage only as first-paint cache); routes under `/s/:spaceId`, `/`
+  opens the last-used space or the personal one; space switcher (personal first, role, member count),
+  Create space dialog, placeholders for Space settings, Deleted spaces, `/invite/:token`; env
+  `.env.example`, Vite dev proxy `/api` → `localhost:3000`; `src/placeholder.ts` removed.
+- Tests: client, refresher lock, return target, preferences hooks, role check (api, auth, collab),
+  `memberCount`; e2e `auth.spec.ts` with a mocked OIDC provider and API; stories SignIn, SessionExpired,
+  NoAccess, SpaceSwitcher, CreateSpace, OfflineBanner in the four Theme × Style combinations.
+- Docs: `docs/deploy/keycloak-organizer-client.md` (checklist), `apps/web/README.md` (env, local run, CSP
+  example), CLAUDE.md (role, `no_access`, `memberCount`).
+
+**Verified**
+
+- Scratch PostgreSQL 16 for the database tests. `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+  `pnpm test`: exit 0 (40 s): tokens 95, editor 6, auth 26, rules 213, shared 188, web 42, api 426, collab 36
+  passed, 0 skipped. `pnpm --filter @organizer/web test-storybook`: exit 0, 46 passed. `pnpm --filter
+  @organizer/web e2e`: exit 0, 19 passed. Strict review: approved (nits only).
+
+**Open**
+
+- Keycloak settings in the checklist to be applied (role `user` in `default-roles-myapps`; confirm IdP
+  aliases `google`, `github`). The API has no CORS: production must serve it on the web origin, or CORS is added.
+- Review nits: the refresher's skip check should compare the stale token (an extra refresh is possible);
+  harden cross-tab localStorage lag (BroadcastChannel); preference rollback when Me was not loaded and for
+  overlapping changes; `takeReturnTo` during render; a misplaced comment in `verifier.ts`; no cross-tab
+  sync test; the stored invite return target has no expiry.
+- User stories ON-01, ON-04, ON-05, ON-06, NV-02 not marked done (conditions left: ON-04 c2–c3, ON-05
+  c2–c4, ON-06 c3–c6, NV-02 c4–c8).
+
 ## 2026-12-23 · Web e2e: deterministic drawer backdrop test
 
 Not committed yet.

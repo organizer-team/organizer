@@ -16,7 +16,14 @@ export default defineConfig({
   webServer: {
     command: `vite build && vite preview --port ${port} --strictPort`,
     url: `http://localhost:${port}`,
-    reuseExistingServer: !process.env.CI,
+    // never reuse: a server built without the e2e env would talk to real hosts
+    reuseExistingServer: false,
     timeout: 120_000,
+    // the OIDC provider and the API are mocked with page.route (e2e/mock.ts)
+    env: {
+      VITE_API_URL: 'https://api.e2e.test',
+      VITE_OIDC_AUTHORITY: 'https://auth.e2e.test/realms/myapps',
+      VITE_OIDC_CLIENT_ID: 'organizer',
+    },
   },
 });

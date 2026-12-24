@@ -149,6 +149,13 @@ export function registerMeRoutes(app: FastifyInstance, db: Kysely<DB>): void {
           'space_members.role as role',
           isMine.as('isPersonal'),
           'spaces.version as version',
+          // under RLS: a member reads every member row of their spaces
+          (eb) =>
+            eb
+              .selectFrom('space_members as m')
+              .select(sql<number>`count(*)::int`.as('n'))
+              .whereRef('m.space_id', '=', 'spaces.id')
+              .as('memberCount'),
         ])
         .where('spaces.deleted_at', 'is', null)
         .orderBy(isMine, 'desc')

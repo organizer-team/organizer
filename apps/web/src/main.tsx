@@ -7,16 +7,20 @@ import './styles.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router';
+import { apiClient } from './api/client.ts';
 import { AppearanceSync, AppProviders } from './App.tsx';
+import { OidcSessionProvider } from './auth/oidc.tsx';
 import { routes } from './routes.tsx';
 
 const router = createBrowserRouter(routes);
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
-    <AppProviders>
-      <AppearanceSync />
-      <RouterProvider router={router} />
-    </AppProviders>
+    <OidcSessionProvider>
+      <AppProviders api={apiClient}>
+        <AppearanceSync />
+        <RouterProvider router={router} />
+      </AppProviders>
+    </OidcSessionProvider>
   </StrictMode>,
 );

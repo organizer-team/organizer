@@ -74,6 +74,7 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
       iss: ISS,
       aud: ['organizer'],
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       typ: 'Bearer',
       sub: `sub-${name}`,
       email,
@@ -168,6 +169,21 @@ describe.skipIf(!adminUrl)('spaces, members and invites (real database)', () => 
       await c.query(`drop database if exists ${DB_NAME}`);
       await c.query(`drop role if exists ${LOGIN}`);
     });
+  });
+
+  it('GET /api/spaces counts the current members of each space (memberCount)', async () => {
+    const t = await team('count');
+    const { personalSpaceId } = await me(t.viewer);
+    for (const tok of [t.owner, t.editor, t.viewer]) {
+      expect((await spaces(tok)).find((s) => s.id === t.space)).toMatchObject({ memberCount: 3 });
+    }
+    expect((await spaces(t.viewer)).find((s) => s.id === personalSpaceId)).toMatchObject({
+      memberCount: 1,
+    });
+    // a member who leaves is no longer counted
+    const res = await call('DELETE', `/api/spaces/${t.space}/members/${t.viewerId}`, t.viewer);
+    expect(res.statusCode).toBe(204);
+    expect((await spaces(t.owner)).find((s) => s.id === t.space)).toMatchObject({ memberCount: 2 });
   });
 
   it('creates, renames and deletes a regular space', async () => {

@@ -69,6 +69,7 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
       iss: ISS,
       aud: ['organizer'],
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       typ: 'Bearer',
       sub: `sub-${name}`,
       email,

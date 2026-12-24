@@ -49,6 +49,7 @@ async function setup(cacheMaxAgeMs = 600_000) {
       iss: ISS,
       aud: 'organizer',
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       sub: 'u',
       iat: now,
       exp: now + 300,

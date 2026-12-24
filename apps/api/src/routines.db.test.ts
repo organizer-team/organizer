@@ -68,6 +68,7 @@ describe.skipIf(!adminUrl)(
         iss: ISS,
         aud: ['organizer'],
         azp: 'organizer',
+        resource_access: { organizer: { roles: ['user'] } },
         typ: 'Bearer',
         sub: `sub-${name}`,
         email,

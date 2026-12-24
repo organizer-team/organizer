@@ -1,3 +1,6 @@
+import { useMe, useUpdateMe } from '../api/hooks.ts';
+import { useSession } from '../auth/session.tsx';
+import { Button } from '../components/ui/button.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
 import { PageTitle } from './PageHeader.tsx';
 
@@ -39,9 +42,17 @@ function Choice<T extends string>({
   );
 }
 
-/** Profile & settings placeholder: only Appearance for now (ST-03, ST-11). */
+/**
+ * Profile & settings placeholder: Appearance (ST-03, ST-11) and Sign out. Theme and Style are saved
+ * with `PATCH /api/me` (optimistic; rolled back when it fails).
+ */
 export function SettingsPage() {
-  const { theme, style, setTheme, setStyle } = useAppearance();
+  const { theme, style } = useAppearance();
+  useMe();
+  const update = useUpdateMe();
+  const session = useSession();
+  const setTheme = (value: ThemePreference) => update.mutate({ preferences: { theme: value } });
+  const setStyle = (value: StylePreference) => update.mutate({ preferences: { style: value } });
   return (
     <>
       <PageTitle>Profile &amp; settings</PageTitle>
@@ -70,6 +81,21 @@ export function SettingsPage() {
             { value: 'vivid', label: 'Vivid' },
           ]}
         />
+        {update.isError && (
+          <p role="alert" className="text-sm text-danger">
+            Couldn&apos;t save the change. Try again.
+          </p>
+        )}
+      </section>
+      <section aria-labelledby="account" className="mt-10 flex max-w-xl flex-col gap-4">
+        <h2 id="account" className="font-heading text-xl font-semibold">
+          Account
+        </h2>
+        <div>
+          <Button variant="outline" onClick={() => void session.signOut()}>
+            Sign out
+          </Button>
+        </div>
       </section>
     </>
   );

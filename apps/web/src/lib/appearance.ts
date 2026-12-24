@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 /**
- * Theme and Style preferences (ST-03, ST-11). The ONE place that reads and writes them: for now
- * localStorage; step 2 swaps the source for GET/PATCH /api/me `preferences`. The inline script in
- * index.html reads the same keys before React renders: keep both in sync.
+ * Theme and Style preferences (ST-03, ST-11). The source is `GET /api/me` `preferences` (changed with
+ * `PATCH /api/me`, `useUpdateMe` in `src/api/hooks.ts`); localStorage here is only the first-paint
+ * cache, refreshed from /api/me. The inline script in index.html reads the same keys before React
+ * renders: keep both in sync.
  */
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type StylePreference = 'calm' | 'vivid';

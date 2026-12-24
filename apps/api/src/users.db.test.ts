@@ -81,6 +81,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
       iss: ISS,
       aud: ['organizer', 'account'],
       azp: 'organizer',
+      resource_access: { organizer: { roles: ['user'] } },
       typ: 'Bearer',
       sub: 'sub-a',
       email: 'ann@example.com',
@@ -192,6 +193,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
         role: 'owner',
         isPersonal: true,
         version: expect.any(Number),
+        memberCount: 1,
       },
     ]);
     expect(spaces.map((s) => s.id)).not.toContain(meB.personalSpaceId);
@@ -230,6 +232,7 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
             name: 'Personal',
             role: 'owner',
             isPersonal: true,
+            memberCount: 1,
             version: expect.any(Number),
           },
         ],

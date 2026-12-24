@@ -59,8 +59,21 @@ describe('API schemas', () => {
   });
 
   it('SpacesResponse parses a list and rejects a bad role', () => {
-    const space = { id: ID, name: 'Personal', role: 'owner', isPersonal: true, version: 1 };
+    const space = {
+      id: ID,
+      name: 'Personal',
+      role: 'owner',
+      isPersonal: true,
+      version: 1,
+      memberCount: 1,
+    };
     expect(SpacesResponse.parse({ spaces: [space] })).toEqual({ spaces: [space] });
+    const noCount: Partial<typeof space> = { ...space };
+    delete noCount.memberCount;
+    expect(SpacesResponse.safeParse({ spaces: [noCount] }).success).toBe(false);
+    expect(SpacesResponse.safeParse({ spaces: [{ ...space, memberCount: 0 }] }).success).toBe(
+      false,
+    );
     expect(SpacesResponse.safeParse({ spaces: [{ ...space, role: 'root' }] }).success).toBe(false);
   });
 });

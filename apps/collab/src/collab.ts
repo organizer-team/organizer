@@ -4,6 +4,7 @@ import {
   AccessTokenError,
   createAccessTokenVerifier,
   KEYS_UNAVAILABLE,
+  NO_ACCESS,
   type JWTVerifyGetKey,
 } from '@organizer/auth';
 import type { DB, SpaceRole } from '@organizer/db';
@@ -576,6 +577,8 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
           if (err.reason === KEYS_UNAVAILABLE) {
             return reject('auth_unavailable', { detail: err.detail });
           }
+          // a valid token without the client role `user`
+          if (err.reason === NO_ACCESS) return reject('no_access');
           return reject(err.reason === 'expired' ? 'token_expired' : 'invalid_token', {
             detail: err.reason,
           });

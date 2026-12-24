@@ -130,8 +130,12 @@ export const SpaceSummary = z.object({
 });
 export type SpaceSummary = z.infer<typeof SpaceSummary>;
 
+/** One entry of `GET /api/spaces`: the SpaceSummary plus the number of current members. */
+export const SpaceListEntry = SpaceSummary.extend({ memberCount: z.number().int().min(1) });
+export type SpaceListEntry = z.infer<typeof SpaceListEntry>;
+
 /** `GET /api/spaces`: personal space first, then by name. */
-export const SpacesResponse = z.object({ spaces: z.array(SpaceSummary) });
+export const SpacesResponse = z.object({ spaces: z.array(SpaceListEntry) });
 export type SpacesResponse = z.infer<typeof SpacesResponse>;
 
 /** A space name: trimmed, 1–200 characters. */
