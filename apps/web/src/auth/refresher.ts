@@ -2,7 +2,8 @@
  * Exactly one token refresh per browser (decision: refresh-token rotation is on; a reused refresh
  * token fails with `invalid_grant` and detaches the Keycloak session). Every tab refreshes under the
  * same Web Lock; after acquiring it the tab re-reads the stored user and skips its own refresh when
- * another tab already stored a newer one. Within one tab, concurrent calls share one attempt.
+ * the stored access token is no longer the one it wanted to replace. Within one tab, concurrent calls
+ * share one attempt.
  */
 export const REFRESH_LOCK = 'organizer.token-refresh';
 
@@ -12,8 +13,7 @@ export interface LockManagerLike {
 }
 
 export interface StoredSession {
-  /** Access token expiry, seconds since the epoch. */
-  expiresAt: number;
+  access_token: string;
 }
 
 export interface SingleRefresherOptions<U extends StoredSession> {
@@ -21,27 +21,32 @@ export interface SingleRefresherOptions<U extends StoredSession> {
   locks: LockManagerLike | undefined;
   /** Reads the stored (shared) session, or null when signed out. */
   readStored: () => Promise<U | null>;
-  /** Runs the refresh-token grant and stores the result. */
-  refresh: () => Promise<U>;
+  /** Runs the refresh-token grant for the stored session just read and stores the result. */
+  refresh: (stored: U) => Promise<U>;
   lockName?: string;
 }
 
 /**
- * Returns `refresh(knownExpiresAt)`: resolves to the fresh session (refreshed here or by another tab),
- * or null when the stored session is gone (signed out elsewhere); rejects when the refresh fails.
- * `knownExpiresAt` is the expiry of the token the caller holds (null: unknown, always refresh).
+ * Returns `refresh(staleToken)`: resolves to the fresh session (refreshed here or by another tab), or
+ * null when the stored session is gone (signed out elsewhere); rejects when the refresh fails.
+ * `staleToken` is the access token the caller held when it decided to refresh (null: unknown, always
+ * refresh). Only the token is compared, never an expiry: a renewed token may expire no later than the
+ * old one (Keycloak caps it at the end of the SSO session).
  */
 export function createSingleRefresher<U extends StoredSession>(
   opts: SingleRefresherOptions<U>,
-): (knownExpiresAt: number | null) => Promise<U | null> {
+): (staleToken: string | null) => Promise<U | null> {
   let inflight: Promise<U | null> | null = null;
-  return (knownExpiresAt) => {
-    if (inflight) return inflight;
+  const refresh = (staleToken: string | null): Promise<U | null> => {
+    if (inflight) {
+      // the shared attempt may have been for an older token and found this caller's one stored
+      return inflight.then((u) => (u && u.access_token === staleToken ? refresh(staleToken) : u));
+    }
     const run = async (): Promise<U | null> => {
       const stored = await opts.readStored();
       if (stored === null) return null;
-      if (knownExpiresAt !== null && stored.expiresAt > knownExpiresAt) return stored;
-      return opts.refresh();
+      if (staleToken !== null && stored.access_token !== staleToken) return stored;
+      return opts.refresh(stored);
     };
     const name = opts.lockName ?? REFRESH_LOCK;
     inflight = (opts.locks ? opts.locks.request(name, run) : run()).finally(() => {
@@ -49,4 +54,5 @@ export function createSingleRefresher<U extends StoredSession>(
     });
     return inflight;
   };
+  return refresh;
 }

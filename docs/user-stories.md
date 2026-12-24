@@ -87,6 +87,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Keycloak with PKCE; the UI shows only Google and GitHub in v1.
+**Web status:** done (2026-12-24): conditions 1–5; condition 6 is mobile.
 
 ### ON-02 Sign-in errors
 **As a** user, **I want** to see a clear message when sign-in fails, **so that** I know what happened and what to do.
@@ -127,6 +128,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: last space is stored per device.
+**Web status:** not done: 1, 4 and 5 are covered; open: 2 and 3 (the notice "The space you used last is no longer available.").
 
 ### ON-05 Deep link while signed out
 **As a** user who received a link, **I want** to get to the linked item after signing in, **so that** I don't have to look for it.
@@ -141,6 +143,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on invite stories and NV-07. Universal links (iOS) / App Links (Android) need domain association files on organizer.zettelkast.com (deploy task; answered: para-model.md k).
+**Web status:** not done: the return to the link after sign-in works; open: 1 (no item screens yet), 2–4 (no access, in trash, no longer exists), 5 (the invite screen is a placeholder); 6 is mobile.
 
 ### ON-06 Session expiry
 **As a** signed-in user, **I want** my session to renew without interrupting me, and to sign in again without losing my work when it cannot, **so that** I don't lose edits.
@@ -155,6 +158,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on Connection & errors and Documents & co-editing (collab re-auth).
+**Web status:** not done: 1 and 2 are covered; 6 is implemented but has no automated test; open: 3 (the screen is restored, but there are no edits to send yet), 4 (different account) and 5 (document editor).
 
 ### Could
 - ON-07 Sign in with email and password or with other providers.
@@ -198,6 +202,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on Live updates (access_revoked).
+**Web status:** not done: 1, 3 (the entry is labelled "Create space") and 9 are covered; open: 2 (the URL and the last space change, the content screens are placeholders), 4 (more than 100 spaces), 5–7 (live updates) and 8 (load error in the switcher).
 
 ### NV-03 Area tree
 *Replaced by PA-01 (sections in the sidebar) and PA-08 (Resources and folders).*

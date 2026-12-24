@@ -1,9 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from './App.tsx';
-import { RETURN_TO_KEY } from './auth/return-to.ts';
+import { RETURN_TO_KEY, saveReturnTo, takeReturnTo } from './auth/return-to.ts';
 import type { Session } from './auth/session.tsx';
 import { fakeApi, fakeSession, sampleSpaces, seededQueryClient } from './fixtures.ts';
 import { LAST_SPACE_KEY } from './lib/last-space.ts';
@@ -31,7 +32,7 @@ describe('routes', () => {
     mockMatchMedia();
     const router = renderAt('/invite/abc?x=1#h', fakeSession({ signedIn: false }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
-    expect(localStorage.getItem(RETURN_TO_KEY)).toBe('/invite/abc?x=1#h');
+    expect(takeReturnTo()).toBe('/invite/abc?x=1#h');
     expect(screen.getByRole('heading', { name: 'organizer' })).toBeInTheDocument();
   });
 
@@ -46,12 +47,51 @@ describe('routes', () => {
 
   it('the callback opens the stored target', async () => {
     mockMatchMedia();
-    localStorage.setItem(RETURN_TO_KEY, `/s/${sampleSpaces[2]!.id}/tasks`);
+    saveReturnTo(`/s/${sampleSpaces[2]!.id}/tasks`);
     const router = renderAt('/auth/callback?code=1&state=2');
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/s/${sampleSpaces[2]!.id}/tasks`),
     );
     expect(localStorage.getItem(RETURN_TO_KEY)).toBeNull();
+  });
+
+  it.each(['/signin', '/auth/callback?code=1&state=2'])(
+    'StrictMode, signed in: %s opens the stored target once, without the sign-in buttons',
+    async (path) => {
+      mockMatchMedia();
+      const target = `/s/${sampleSpaces[2]!.id}/tasks`;
+      saveReturnTo(target);
+      const router = createMemoryRouter(routes, { initialEntries: [path] });
+      const seen: string[] = [];
+      let buttons = 0;
+      router.subscribe((s) => {
+        if (s.location.pathname !== seen.at(-1)) seen.push(s.location.pathname);
+        buttons += screen.queryAllByRole('button', { name: /^Continue with/ }).length;
+      });
+      render(
+        <StrictMode>
+          <AppProviders api={fakeApi()} session={fakeSession()} queryClient={seededQueryClient()}>
+            <RouterProvider router={router} />
+          </AppProviders>
+        </StrictMode>,
+      );
+      await screen.findByRole('heading', { level: 1, name: 'Tasks' });
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+      expect(seen).toEqual([target]);
+      expect(router.state.historyAction).toBe('REPLACE');
+      expect(buttons).toBe(0);
+      expect(localStorage.getItem(RETURN_TO_KEY)).toBeNull();
+    },
+  );
+
+  it('/signin?again=1 keeps the sign-in screen and the target for a signed-in user', async () => {
+    mockMatchMedia();
+    saveReturnTo('/settings');
+    const router = renderAt('/signin?again=1');
+    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(router.state.location.pathname).toBe('/signin');
+    expect(takeReturnTo()).toBe('/settings');
   });
 
   it('a failed callback without a user goes back to sign-in, no error page', async () => {
@@ -142,6 +182,6 @@ describe('routes', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Session expired' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Sign in again' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
-    expect(localStorage.getItem(RETURN_TO_KEY)).toBe(path);
+    expect(takeReturnTo()).toBe(path);
   });
 });

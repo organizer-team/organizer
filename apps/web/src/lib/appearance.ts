@@ -21,7 +21,8 @@ const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 const listeners = new Set<() => void>();
 
-function readPreferences(): Preferences {
+/** The cached preferences (defaults: System, Calm). */
+export function readPreferences(): Preferences {
   let theme: string | null = null;
   let style: string | null = null;
   try {

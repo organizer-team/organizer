@@ -1,0 +1,282 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LockManagerLike } from './refresher.ts';
+import { SESSION_CHANNEL } from './session-channel.ts';
+
+/**
+ * The real wiring of oidc.tsx in simulated tabs: every tab is its own instance of the module (own
+ * UserManager, own state) over the shared localStorage and the runtime's BroadcastChannel; only the
+ * network is fake. jsdom raises no `storage` event for writes of the same window, so here nothing but
+ * the channel keeps the tabs in step (the fallback tests dispatch the event themselves).
+ */
+const b64 = (v: unknown) => btoa(JSON.stringify(v)).replace(/=+$/, '');
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+let expiresIn = 3600;
+let discoveryFails = false;
+let refreshes: string[] = [];
+
+function userString(n: number, iat: number, extra: object = {}) {
+  const claims = { iss: 'x', sub: 'sub-1', aud: 'organizer', iat, exp: iat + 3600 };
+  return JSON.stringify({
+    id_token: `${b64({ alg: 'RS256' })}.${b64(claims)}.c2ln`,
+    access_token: `access-${n}`,
+    refresh_token: `refresh-${n}`,
+    token_type: 'Bearer',
+    scope: 'openid profile email',
+    profile: claims,
+    expires_at: nowSec() + 3600,
+    ...extra,
+  });
+}
+
+async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = String(input);
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+  if (url.endsWith('/.well-known/openid-configuration')) {
+    if (discoveryFails) throw new TypeError('Failed to fetch');
+    return json({ issuer: 'x', token_endpoint: 'https://kc.test/token' });
+  }
+  refreshes.push(new URLSearchParams(String(init?.body)).get('refresh_token') ?? '');
+  const n = refreshes.length;
+  const u = JSON.parse(userString(n, nowSec() + n)) as Record<string, unknown>;
+  return json({ ...u, profile: undefined, expires_at: undefined, expires_in: expiresIn });
+}
+
+function fakeLocks(): LockManagerLike {
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    request(_name, cb) {
+      const next = tail.then(cb, cb);
+      tail = next.catch(() => undefined);
+      return next;
+    },
+  };
+}
+
+async function openTab(name: string) {
+  vi.resetModules();
+  const oidc = await import('./oidc.tsx');
+  const { useSession } = await import('./session.tsx');
+  let session!: ReturnType<typeof useSession>;
+  function Show() {
+    session = useSession();
+    return <p data-testid={name}>{session.signedIn ? 'in' : 'out'}</p>;
+  }
+  const loads = vi.fn();
+  oidc.userManager.events.addUserLoaded((u) => loads(u.access_token));
+  const view = render(
+    <StrictMode>
+      <oidc.OidcSessionProvider>
+        <Show />
+      </oidc.OidcSessionProvider>
+    </StrictMode>,
+  );
+  await act(() => new Promise((r) => setTimeout(r, 0)));
+  return {
+    oidc,
+    loads,
+    view,
+    session: () => session,
+    state: () => screen.getByTestId(name).textContent,
+  };
+}
+
+/** Lets channel messages arrive. */
+const deliver = () => act(() => new Promise((r) => setTimeout(r, 50)));
+const T1_IAT = nowSec() - 100;
+let key: string;
+const seed = async () => {
+  key = (await import('./oidc.tsx')).USER_STORE_KEY;
+  localStorage.setItem(key, userString(0, T1_IAT));
+};
+
+beforeEach(async () => {
+  expiresIn = 3600;
+  discoveryFails = false;
+  refreshes = [];
+  vi.stubGlobal('fetch', vi.fn(fakeFetch));
+  Object.defineProperty(navigator, 'locks', { value: fakeLocks(), configurable: true });
+  await seed();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  delete (navigator as { locks?: unknown }).locks;
+});
+
+describe('two tabs', () => {
+  it('sign-out in one signs out the other, even when the redirect fails', async () => {
+    const [a, b] = [await openTab('a'), await openTab('b')];
+    expect([a.state(), b.state()]).toEqual(['in', 'in']);
+    const redirect = vi.spyOn(a.oidc.userManager, 'signoutRedirect');
+    const idToken = (JSON.parse(localStorage.getItem(key)!) as { id_token: string }).id_token;
+    discoveryFails = true;
+    await act(async () => {
+      await expect(a.session().signOut()).rejects.toThrow();
+    });
+    await deliver();
+    expect([a.state(), b.state()]).toEqual(['out', 'out']);
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(redirect).toHaveBeenCalledWith({ id_token_hint: idToken });
+  });
+
+  it('signed_out is applied even while localStorage still shows the old user', async () => {
+    const b = await openTab('b');
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage({ type: 'signed_out' });
+    await deliver();
+    expect(localStorage.getItem(key)).not.toBeNull();
+    expect(b.state()).toBe('out');
+    expect(await b.oidc.getAccessToken()).toBeNull();
+    // a late `refreshed` does not sign the tab in again
+    other.postMessage({ type: 'refreshed', user: userString(9, nowSec()) });
+    await deliver();
+    expect(b.state()).toBe('out');
+    other.close();
+  });
+
+  it('a refresh is applied in the other tab: one grant, no echo', async () => {
+    const [a, b] = [await openTab('a'), await openTab('b')];
+    const spy = new BroadcastChannel(SESSION_CHANNEL);
+    const messages: unknown[] = [];
+    spy.onmessage = (e: MessageEvent<{ type: string }>) => messages.push(e.data.type);
+    await act(() => a.oidc.refreshAccessToken('access-0'));
+    await deliver();
+    expect(b.loads.mock.calls).toEqual([['access-1']]);
+    // a 401 for the old token arrives late in the other tab
+    let token: string | null = null;
+    await act(async () => {
+      token = await b.oidc.refreshAccessToken('access-0');
+    });
+    await deliver();
+    expect(token).toBe('access-1');
+    expect(refreshes).toEqual(['refresh-0']);
+    expect(messages).toEqual(['refreshed']);
+    spy.close();
+  });
+
+  it('both refresh at once -> one grant', async () => {
+    const [a, b] = [await openTab('a'), await openTab('b')];
+    const tokens = await act(() =>
+      Promise.all([a.oidc.refreshAccessToken('access-0'), b.oidc.refreshAccessToken('access-0')]),
+    );
+    expect(tokens).toEqual(['access-1', 'access-1']);
+    expect(refreshes).toEqual(['refresh-0']);
+    expect(b.loads).toHaveBeenCalledWith('access-1');
+  });
+
+  it('a lagging localStorage never brings back a rotated refresh token', async () => {
+    const [a, b] = [await openTab('a'), await openTab('b')];
+    const old = localStorage.getItem(key)!;
+    await act(() => a.oidc.refreshAccessToken('access-0'));
+    await deliver();
+    localStorage.setItem(key, old); // what a lagging view of tab b would still show
+    expect(await b.oidc.getAccessToken()).toBe('access-1');
+    await act(() => b.oidc.refreshAccessToken('access-1'));
+    expect(refreshes).toEqual(['refresh-0', 'refresh-1']);
+    expect(await b.oidc.getAccessToken()).toBe('access-2');
+    // an empty localStorage is always signed out
+    localStorage.removeItem(key);
+    expect(await b.oidc.getAccessToken()).toBeNull();
+  });
+
+  it('ignores malformed and older messages', async () => {
+    const b = await openTab('b');
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    for (const bad of [
+      null,
+      'signed_out',
+      { type: 'other' },
+      { type: 'refreshed' },
+      { type: 'refreshed', user: '{' },
+      { type: 'refreshed', user: 'null' },
+      { type: 'refreshed', user: '{"access_token":"x"}' },
+      { type: 'refreshed', user: userString(9, nowSec(), { access_token: '' }) },
+      { type: 'refreshed', user: userString(9, T1_IAT - 1) },
+    ])
+      other.postMessage(bad);
+    await deliver();
+    expect(b.state()).toBe('in');
+    expect(b.loads).not.toHaveBeenCalled();
+    expect(await b.oidc.getAccessToken()).toBe('access-0');
+    other.close();
+  });
+
+  it('closes the channel and listeners on unmount', async () => {
+    const b = await openTab('b');
+    b.view.unmount();
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage({ type: 'refreshed', user: userString(9, nowSec()) });
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+    await deliver();
+    expect(b.loads).not.toHaveBeenCalled();
+    other.close();
+  });
+});
+
+describe('fallbacks', () => {
+  it('without BroadcastChannel the storage event keeps the tab in step', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const [a, b] = [await openTab('a'), await openTab('b')];
+    await act(() => a.oidc.refreshAccessToken('access-0'));
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    });
+    await deliver();
+    expect(b.loads).toHaveBeenCalledWith('access-1');
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+    await deliver();
+    expect([a.state(), b.state()]).toEqual(['out', 'out']);
+  });
+
+  it('a page restored from the back/forward cache re-reads localStorage', async () => {
+    const b = await openTab('b');
+    localStorage.removeItem(key);
+    const show = (persisted: boolean) =>
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+    show(false);
+    await deliver();
+    expect(b.state()).toBe('in');
+    show(true);
+    await deliver();
+    expect(b.state()).toBe('out');
+  });
+});
+
+describe('scheduled refresh', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+  });
+
+  it('replaces the token it was scheduled for, also when a new one has the same expiry', async () => {
+    const same = { expires_at: nowSec() + 600 };
+    localStorage.setItem(key, userString(0, T1_IAT, same));
+    const b = await openTab('b');
+    const newer = userString(7, nowSec(), same);
+    localStorage.setItem(key, newer);
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage({ type: 'refreshed', user: newer });
+    await waitFor(() => expect(b.loads).toHaveBeenCalledWith('access-7'));
+    await act(() => vi.advanceTimersByTimeAsync(530_000));
+    expect(refreshes).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    await waitFor(() => expect(refreshes).toEqual(['refresh-7']));
+    other.close();
+  });
+
+  it('a renewed token that is about to expire as well is not renewed in a loop', async () => {
+    expiresIn = 30;
+    localStorage.setItem(key, userString(0, T1_IAT, { expires_at: nowSec() + 30 }));
+    await openTab('b');
+    await waitFor(() => expect(refreshes).toEqual(['refresh-0']));
+    await deliver();
+    expect(refreshes).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await waitFor(() => expect(refreshes).toEqual(['refresh-0', 'refresh-1']));
+  });
+});

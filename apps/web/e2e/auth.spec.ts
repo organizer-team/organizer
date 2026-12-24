@@ -24,6 +24,28 @@ test('sign-in button → callback → shell with the real user and spaces', asyn
   expect(await page.evaluate((k) => localStorage.getItem(k) !== null, USER_KEY)).toBe(true);
 });
 
+test('after sign-in browser Back never shows the sign-in screen', async ({ page }) => {
+  await mockOidc(page);
+  await mockApi(page);
+  // notes every document that ever renders the provider buttons, however briefly
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.body?.textContent?.includes('Continue with Google'))
+        sessionStorage.setItem('e2e.signInSeen', '1');
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const seen = () => page.evaluate(() => sessionStorage.getItem('e2e.signInSeen'));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await expect(page).toHaveURL(new RegExp(`/s/${PERSONAL}/inbox$`));
+  expect(await seen()).toBe('1');
+  await page.evaluate(() => sessionStorage.removeItem('e2e.signInSeen'));
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/s/${PERSONAL}/inbox$`));
+  await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
+  expect(await seen()).toBeNull();
+});
+
 test('protected deep link → sign-in → back to the link', async ({ page }) => {
   await mockOidc(page);
   await mockApi(page);
@@ -125,4 +147,29 @@ test('sign out ends the session at Keycloak with id_token_hint', async ({ page }
   expect(await page.evaluate((k) => localStorage.getItem(k), USER_KEY)).toBeNull();
   expect(oidc.logout[0]?.get('id_token_hint')).toBeTruthy();
   expect(oidc.logout[0]?.get('post_logout_redirect_uri')).toBe('http://localhost:4173/');
+});
+
+test('sign out in one tab signs out the other tab', async ({ page, context }) => {
+  await signedIn(page);
+  const oidc = await mockOidc(page);
+  await mockApi(page);
+  await page.goto('/settings');
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+
+  // the second tab is signed in through the shared localStorage only: it must not seed it again
+  const other = await context.newPage();
+  const otherOidc = await mockOidc(other);
+  await mockApi(other);
+  await other.goto(`/s/${FAMILY}/tasks`);
+  await expect(other.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
+  await other.evaluate(() => Object.assign(window, { e2eSameDocument: true }));
+
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(other).toHaveURL(/\/signin$/);
+  await expect(other.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  // it followed the other tab: no reload, no request of its own
+  expect(await other.evaluate(() => 'e2eSameDocument' in window)).toBe(true);
+  expect(otherOidc.logout).toHaveLength(0);
+  await expect.poll(() => oidc.logout.length).toBe(1);
+  await expect(page).toHaveURL(/\/signin$/);
 });
