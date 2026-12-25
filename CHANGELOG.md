@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-25 · Web lists: Projects, Areas, Tasks, project and area pages, live updates
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web`: Projects and Areas screens (Manual/Deadline/Title/Updated/Created sort with direction,
+  Compact/Detailed, per-device setting, drag and keyboard reorder through `…/move`, Completed group,
+  `include=openTasks&tz=`, cursor loading); project and area pages (links, quick add stored in Resources
+  and linked, Complete/Reopen, link area/project, linked-task reorder); create/edit dialog with the 409
+  "Updated by …" toast; archive dialog with keep/archive/Inbox (archive-preview); delete and archive with
+  5 s Undo; Tasks screen (status groups across pages, sort, Overdue/Today/Assigned to me, Hide done,
+  Compact/With descriptions, optimistic checkbox with rollback and Undo, routine completion with the
+  "Ask me" date picker); viewer mode; toasts; sidebar Live indicator; `access_revoked` → no-access screen.
+- `packages/shared`: `createLiveClient` (SSE over `fetch` with Bearer header, backoff, refetch after
+  reconnect and `resync`, 45 s heartbeat timeout, 30 s polling while down, token refresh on 401 /
+  `token_expired` with one immediate retry per `ready`); `TaskListEntry` gains `description` and `links`.
+- `apps/api`: `GET /api/spaces/:id/tasks` returns `description` and `links` (direct links to active
+  projects and areas; one more query per page).
+- Tests: Vitest + MSW (`msw` 3.0.13), Storybook stories (in-memory fake API) in four Theme × Style
+  combinations, Playwright `e2e/lists.spec.ts` with a mocked open stream. `fractional-indexing` 4.0.0 added to web.
+- `.env.example`: the API login is a role granted `organizer_app` and `organizer_auth`.
+- Docs: `apps/web/README.md`, `CLAUDE.md`, "Web status" lines in `docs/user-stories.md`.
+
+**Verified**
+
+- `pnpm test` (with `DB_TEST_ADMIN_URL`, scratch container): exit 0, 39 s; tokens 95, editor 6, auth 26,
+  rules 213, shared 202, web 122, api 427, collab 36 passed, 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 14 s, 16 files, 114 tests passed.
+- `pnpm --filter @organizer/web e2e`: exit 0, 15 s, 27 passed.
+- Strict review: approved in round 2.
+
+**Open**
+
+- No total counts of projects/areas in the API: headers show loaded counts ("100+ active").
+- Linked tasks on project/area pages have no checkbox (link entries carry no status/version).
+- Unlinking from the pages; setting In progress; task details panel (step 4).
+- Live client: a token refresh that never settles leaves only polling running (no timeout); item events
+  invalidate link lists of every space.
+
 ## 2026-12-25 · Developer and reviewer subagents pinned to Opus 5.5
 
 Not committed yet.

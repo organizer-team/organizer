@@ -141,18 +141,38 @@ export interface ApiState {
     memberCount: number;
   }[];
   patches: unknown[];
+  /** Content of every space (lists step): projects, tasks; requests recorded. */
+  projects: Record<string, unknown>[];
+  tasks: Record<string, unknown>[];
+  /** `POST /api/projects|…/move` and task PATCH bodies, in order. */
+  writes: { method: string; path: string; body: unknown }[];
   /** Answer every request with this status (e.g. 401). */
   failWith?: number;
 }
 
 export async function mockApi(
   page: Page,
-  init: { theme?: string; style?: string; failWith?: number } = {},
+  init: {
+    theme?: string;
+    style?: string;
+    failWith?: number;
+    /** The Family space's role (default editor). */
+    familyRole?: string;
+    projects?: Record<string, unknown>[];
+    tasks?: Record<string, unknown>[];
+  } = {},
 ): Promise<ApiState> {
   const state: ApiState = {
     preferences: { theme: init.theme ?? 'light', weekStart: 'monday', style: init.style ?? 'calm' },
     spaces: [
-      { id: FAMILY, name: 'Family', role: 'editor', isPersonal: false, version: 1, memberCount: 4 },
+      {
+        id: FAMILY,
+        name: 'Family',
+        role: init.familyRole ?? 'editor',
+        isPersonal: false,
+        version: 1,
+        memberCount: 4,
+      },
       {
         id: PERSONAL,
         name: 'Personal',
@@ -163,6 +183,9 @@ export async function mockApi(
       },
     ],
     patches: [],
+    projects: init.projects ?? [],
+    tasks: init.tasks ?? [],
+    writes: [],
     failWith: init.failWith,
   };
   const me = () => ({
@@ -176,6 +199,36 @@ export async function mockApi(
     preferences: state.preferences,
     personalSpaceId: PERSONAL,
   });
+  // The live stream stays open (route.fulfill can only send a finished body): `fetch` of
+  // `/api/stream` is answered in the page by a ReadableStream; `pushStream` writes a message to it.
+  await page.addInitScript((api: string) => {
+    const w = window as unknown as {
+      __streams: ReadableStreamDefaultController<Uint8Array>[];
+      __streamConnects: number;
+      __pushStream: (m: unknown) => void;
+    };
+    w.__streams = [];
+    w.__streamConnects = 0;
+    const enc = new TextEncoder();
+    const send = (c: ReadableStreamDefaultController<Uint8Array>, m: unknown) =>
+      c.enqueue(enc.encode(`data: ${JSON.stringify(m)}\n\n`));
+    w.__pushStream = (m) => w.__streams.forEach((c) => send(c, m));
+    const real = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url !== `${api}/api/stream`) return real(input, init);
+      w.__streamConnects += 1;
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          w.__streams.push(c);
+          send(c, { type: 'ready' });
+        },
+      });
+      return Promise.resolve(
+        new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+      );
+    };
+  }, API);
   await page.route(`${API}/**`, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -197,7 +250,152 @@ export async function mockApi(
       state.spaces.push({ ...space, memberCount: 1 });
       return json(route, 201, space);
     }
+    const content = await contentRoute(state, req.method(), new URL(req.url()), req.postDataJSON());
+    if (content) return json(route, content.status, content.body);
     return json(route, 404, { error: 'not_found' });
   });
   return state;
+}
+
+const TS = '2026-12-01T10:00:00.000Z';
+const base = (id: string, spaceId: string) => ({
+  id,
+  spaceId,
+  version: 1,
+  createdAt: TS,
+  updatedAt: TS,
+  createdBy: null,
+  updatedBy: null,
+  archivedAt: null,
+  archivedBy: null,
+});
+
+/** A project as the API returns it (list entries add the card fields). */
+export function e2eProject(n: number, title: string, spaceId = FAMILY) {
+  return {
+    ...base(`00000000-0000-4000-8000-${String(1000 + n).padStart(12, '0')}`, spaceId),
+    title,
+    description: '',
+    deadline: null,
+    status: 'active',
+    completedAt: null,
+    position: `a${n}`,
+    activityAt: TS,
+  };
+}
+
+/** A Tasks view entry. */
+export function e2eTask(n: number, title: string) {
+  return {
+    id: `00000000-0000-4000-8000-${String(3000 + n).padStart(12, '0')}`,
+    title,
+    description: '',
+    links: [],
+    status: 'todo',
+    done: false,
+    dueDate: null,
+    home: 'inbox',
+    folderId: null,
+    homePath: [],
+    assignee: null,
+    repeatRule: null,
+    repeatMode: 'by_schedule',
+    version: 1,
+    createdAt: TS,
+    updatedAt: TS,
+  };
+}
+
+const card = { openTasks: [], openTaskCount: 0, docCount: 0, upcomingEventCount: 0, areas: [] };
+
+/** Content routes of the lists step; null when not handled. */
+async function contentRoute(
+  state: ApiState,
+  method: string,
+  url: URL,
+  body: unknown,
+): Promise<{ status: number; body: unknown } | null> {
+  const path = url.pathname;
+  const page = (items: unknown[]) => ({ status: 200, body: { items, nextCursor: null } });
+  if (/^\/api\/spaces\/[^/]+\/projects$/.test(path) && method === 'GET') {
+    if (url.searchParams.get('status') === 'completed') return page([]);
+    const sort = url.searchParams.get('sort');
+    const key = (p: Record<string, unknown>) => String(sort === 'title' ? p.title : p.position);
+    const items = [...state.projects].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+    if (url.searchParams.get('order') === 'desc' && sort !== 'manual') items.reverse();
+    return page(items.map((p) => ({ ...p, ...card })));
+  }
+  if (/^\/api\/spaces\/[^/]+\/(areas|tasks)$/.test(path) && method === 'GET')
+    return page(path.endsWith('tasks') ? state.tasks : []);
+  if (/^\/api\/spaces\/[^/]+\/members$/.test(path)) return { status: 200, body: { members: [] } };
+  if (path === '/api/projects' && method === 'POST') {
+    const b = body as {
+      spaceId: string;
+      title: string;
+      description?: string;
+      deadline?: string | null;
+    };
+    const p = {
+      ...e2eProject(state.projects.length + 1, b.title, b.spaceId),
+      description: b.description ?? '',
+      deadline: b.deadline ?? null,
+      position: `b${state.projects.length + 1}`,
+    };
+    state.projects.push(p);
+    state.writes.push({ method, path, body });
+    return { status: 201, body: p };
+  }
+  const move = /^\/api\/projects\/([^/]+)\/move$/.exec(path);
+  if (move && method === 'POST') {
+    const p = state.projects.find((x) => x.id === move[1]);
+    if (p) p.position = (body as { position: string }).position;
+    state.writes.push({ method, path, body });
+    return { status: 200, body: p };
+  }
+  const task = /^\/api\/tasks\/([^/]+)$/.exec(path);
+  if (task && method === 'PATCH') {
+    const t = state.tasks.find((x) => x.id === task[1]);
+    if (!t) return { status: 404, body: { error: 'not_found' } };
+    const b = body as { status: string };
+    t.status = b.status;
+    t.done = b.status === 'done';
+    t.version = Number(t.version) + 1;
+    state.writes.push({ method, path, body });
+    return {
+      status: 200,
+      body: {
+        ...base(String(t.id), FAMILY),
+        version: t.version,
+        home: 'inbox',
+        folderId: null,
+        title: t.title,
+        description: '',
+        status: t.status,
+        done: t.done,
+        completedAt: null,
+        completedBy: null,
+        dueDate: null,
+        assigneeId: null,
+        priority: 0,
+        position: 'a0',
+        repeatRule: null,
+        repeatStart: null,
+        repeatMode: 'by_schedule',
+        repeatCount: 0,
+      },
+    };
+  }
+  return null;
+}
+
+/** Sends a message on the open mocked live stream(s) of the page. */
+export async function pushStream(page: Page, message: unknown): Promise<void> {
+  await page.evaluate((m) => {
+    (window as unknown as { __pushStream: (m: unknown) => void }).__pushStream(m);
+  }, message);
+}
+
+/** How many times the page opened the live stream. */
+export async function streamConnects(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __streamConnects: number }).__streamConnects);
 }

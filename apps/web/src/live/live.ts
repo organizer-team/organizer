@@ -1,0 +1,182 @@
+import type { LiveStatus, StreamMessage } from '@organizer/shared';
+import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
+import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
+import { meKey, spacesKey } from '../api/hooks.ts';
+import { entityKey, entityMutationKey, listKey } from '../api/keys.ts';
+import { cachedVersion, isPending } from '../lib/optimistic.ts';
+
+/**
+ * Live updates in the web app (decision 7, LU-01…LU-06): the stream client (`createLiveClient` of
+ * `@organizer/shared`) is started through a connector from the context (the real one in `main.tsx`,
+ * none in unit tests and Storybook); its messages become TanStack Query invalidations.
+ */
+export interface LiveHandlers {
+  onMessage: (m: StreamMessage) => void;
+  onReconnect: () => void;
+  onPoll: () => void;
+  onStatus: (s: LiveStatus) => void;
+}
+
+/** Starts a stream; returns its stop. */
+export type LiveConnector = (handlers: LiveHandlers) => () => void;
+
+export const LiveContext = createContext<LiveConnector | null>(null);
+
+// ------------------------------------------------------------- store (status, revoked spaces)
+
+interface LiveState {
+  status: LiveStatus | null;
+  revoked: ReadonlySet<string>;
+}
+let state: LiveState = { status: null, revoked: new Set() };
+const listeners = new Set<() => void>();
+function set(change: Partial<LiveState>) {
+  state = { ...state, ...change };
+  for (const l of listeners) l();
+}
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+const get = () => state;
+
+export function useLiveState(): LiveState {
+  return useSyncExternalStore(subscribe, get, get);
+}
+
+export function resetLiveState(): void {
+  set({ status: null, revoked: new Set() });
+}
+
+export function markRevoked(spaceId: string): void {
+  set({ revoked: new Set([...state.revoked, spaceId]) });
+}
+
+function clearRevoked() {
+  if (state.revoked.size > 0) set({ revoked: new Set() });
+}
+
+// ------------------------------------------------------------- messages → invalidations
+
+const lists = (spaceId: string, ...names: Parameters<typeof listKey>[1][]): QueryKey[] =>
+  names.map((n) => listKey(spaceId, n));
+
+/** The queries a change makes stale (lists, pages, counts). */
+export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
+  switch (kind) {
+    case 'project':
+    case 'area':
+      return [...lists(spaceId, 'projects', 'areas', 'tasks'), entityKey(kind, id)];
+    case 'task':
+      return [...lists(spaceId, 'tasks', 'projects', 'areas', 'counts'), entityKey('task', id)];
+    case 'document':
+    case 'event':
+      return [
+        ...lists(
+          spaceId,
+          'projects',
+          'areas',
+          'counts',
+          kind === 'document' ? 'documents' : 'events',
+        ),
+        entityKey(kind, id),
+      ];
+    case 'link':
+      // a link id says nothing about its ends: every list and page that shows links
+      return [...lists(spaceId, 'projects', 'areas', 'tasks'), ['project'], ['area'], ['task']];
+    case 'folder':
+      return [
+        ['space', spaceId, 'folders'],
+        ['space', spaceId, 'resources'],
+        entityKey('folder', id),
+      ];
+    case 'space':
+      return [spacesKey];
+    case 'member':
+      return [spacesKey, listKey(spaceId, 'members')];
+    case 'invite':
+      return [['space', spaceId, 'invites']];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The owners whose `[kind, id, 'links']` queries (project and area pages, the edit dialog) a change
+ * makes stale: an item appears on, changes or leaves its owners' pages; a project or area is listed
+ * on the other side of project ↔ area links.
+ */
+export function linkOwnersFor(kind: string): ('project' | 'area')[] {
+  if (kind === 'task' || kind === 'document' || kind === 'event' || kind === 'link')
+    return ['project', 'area'];
+  if (kind === 'project') return ['area'];
+  if (kind === 'area') return ['project'];
+  return [];
+}
+
+const linksQuery = (owner: string) => (q: { queryKey: readonly unknown[] }) =>
+  q.queryKey[0] === owner && q.queryKey[2] === 'links';
+
+const versioned = new Set(['project', 'area', 'folder', 'document', 'task', 'event']);
+
+/**
+ * Applies one stream message. Own edits do not flicker: a change of an entity with a pending mutation
+ * (`entityMutationKey`) or whose cached copies are all at the event's version or newer is skipped.
+ */
+export function applyLiveMessage(
+  qc: QueryClient,
+  m: StreamMessage,
+  ctx: { meId: string | undefined },
+): void {
+  if (m.type === 'ready' || m.type === 'resync' || m.type === 'token_expired') return;
+  if (m.type === 'access_revoked') {
+    markRevoked(m.spaceId);
+    void qc.invalidateQueries({ queryKey: spacesKey });
+    return;
+  }
+  if (m.type === 'document.content') {
+    void qc.invalidateQueries({ queryKey: entityKey('document', m.id) });
+    return;
+  }
+  const [kind, op] = m.type.split('.') as [string, string];
+  if (kind === 'member' && op === 'created' && m.id === ctx.meId) {
+    clearRevoked();
+    void qc.invalidateQueries({ queryKey: spacesKey });
+  }
+  if (versioned.has(kind)) {
+    if (qc.isMutating({ mutationKey: entityMutationKey(kind, m.id) }) > 0) return;
+    if (isPending(kind, m.id)) return;
+    const cached = cachedVersion(qc, m.id, keysFor(kind, m.id, m.spaceId));
+    if (m.version !== null && cached !== null && cached >= m.version && op === 'updated') return;
+  }
+  for (const queryKey of keysFor(kind, m.id, m.spaceId)) void qc.invalidateQueries({ queryKey });
+  for (const owner of linkOwnersFor(kind))
+    void qc.invalidateQueries({ predicate: linksQuery(owner) });
+}
+
+/** Refetch the visible screens (after a reconnect, `resync`, and the polling fallback). */
+export function refetchVisible(qc: QueryClient): void {
+  void qc.refetchQueries({ type: 'active' });
+}
+
+/** Runs the stream while mounted (inside the signed-in shell); returns the status for the sidebar. */
+export function useLiveUpdates(): LiveStatus | undefined {
+  const connector = useContext(LiveContext);
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!connector) return;
+    const stop = connector({
+      onMessage: (m) =>
+        applyLiveMessage(qc, m, { meId: qc.getQueryData<{ id: string }>(meKey)?.id }),
+      onReconnect: () => refetchVisible(qc),
+      onPoll: () => refetchVisible(qc),
+      onStatus: (status) => set({ status }),
+    });
+    return () => {
+      stop();
+      set({ status: null });
+    };
+  }, [connector, qc]);
+  const { status } = useLiveState();
+  return connector ? (status ?? 'connecting') : undefined;
+}

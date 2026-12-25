@@ -222,9 +222,19 @@ export type HomePathEntry = z.infer<typeof HomePathEntry>;
  * `assignee.former`: the assignee is no longer a member of the space; `assignee.avatarUrl` the token's
  * picture (null if none or a deleted account).
  */
+/** A direct link of a Tasks view entry to an active project or area (its chip). */
+export const TaskListLink = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  kind: z.enum(['project', 'area']),
+});
+export type TaskListLink = z.infer<typeof TaskListLink>;
+
 export const TaskListEntry = z.object({
   id: z.uuid(),
   title: z.string(),
+  /** Plain text (may be empty). */
+  description: z.string(),
   status: TaskStatus,
   done: z.boolean(),
   dueDate: DateOnly.nullable(),
@@ -242,6 +252,8 @@ export const TaskListEntry = z.object({
   /** Routines: the rule (null: not repeating) and the mode. */
   repeatRule: z.string().nullable(),
   repeatMode: RepeatMode,
+  /** Direct links to active projects and areas, by link position in the owner's list, then owner id. */
+  links: z.array(TaskListLink),
   version: z.number().int().min(1),
   createdAt: Timestamp,
   updatedAt: Timestamp,

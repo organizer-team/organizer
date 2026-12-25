@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces (content screens are placeholders) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view and live updates (the other content screens are placeholders) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -353,7 +353,11 @@ kind: project|area }]` (direct links to active projects and areas; a deadline: i
 &dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&repeating=&sort=&order=` (any
   member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
 home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Resources root), assignee:
-{ id, name, avatarUrl, former } | null, repeatRule, repeatMode, version, createdAt, updatedAt }`. `repeating=true`: routines
+{ id, name, avatarUrl, former } | null, repeatRule, repeatMode, description, links: [{ id, title, kind:
+project|area }], version, createdAt, updatedAt }` (`description` plain text, may be empty; `links` the
+  direct links to active projects and areas (`activeInList`; folder links and trashed or archived ends are not listed),
+  ordered by each link's position in its owner's list, then the owner id (across owners a tie-break
+  only), one more query per page). `repeating=true`: routines
   only, `false`: none (other values 400). `status` and `assignee` are comma lists
   (`assignee`: user ids, `me`, `none`, `former` = not a current member); due dates inclusive; `noDue=true`
   with a due bound 400; at most one of `projectId` / `areaId` (linked tasks) / `folderId` (directly in it,

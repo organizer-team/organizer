@@ -1,4 +1,4 @@
-import type { SpaceListEntry } from '@organizer/shared';
+import type { LiveStatus, SpaceListEntry } from '@organizer/shared';
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router';
@@ -32,7 +32,22 @@ export interface SidebarProps {
   user?: SidebarUser;
   /** Opens the create-space dialog. */
   onCreateSpace?: () => void;
+  /** The live-update stream's state (decision 7); undefined: shown as connected. */
+  live?: LiveStatus;
 }
+
+const liveText: Record<LiveStatus, string> = {
+  connected: 'connected',
+  connecting: 'connecting',
+  reconnecting: 'reconnecting',
+  offline: 'offline',
+};
+const liveShort: Record<LiveStatus, string> = {
+  connected: 'Live',
+  connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
+  offline: 'Offline',
+};
 
 const focusRing =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-focus-ring';
@@ -46,6 +61,7 @@ export function Sidebar({
   spaces = [],
   user,
   onCreateSpace,
+  live = 'connected',
 }: SidebarProps) {
   const navigate = useNavigate();
   const current = spaces.find((s) => s.id === spaceId);
@@ -202,10 +218,23 @@ export function Sidebar({
         <span
           className="flex items-center gap-1.5 text-xs text-sidebar-muted"
           role="status"
-          aria-label="Live updates: connected"
+          aria-label={`Live updates: ${liveText[live]}`}
+          data-live={live}
         >
-          <span aria-hidden="true" className="size-2 rounded-full bg-sidebar-success" />
-          {!rail && <span aria-hidden="true">Live</span>}
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-2 rounded-full',
+              live === 'connected'
+                ? 'bg-sidebar-success'
+                : live === 'offline'
+                  ? 'bg-danger'
+                  : 'animate-pulse bg-sidebar-muted',
+            )}
+          />
+          {!rail && (
+            <span aria-hidden="true">{live === 'connected' ? 'Live' : liveShort[live]}</span>
+          )}
         </span>
       </div>
     </nav>

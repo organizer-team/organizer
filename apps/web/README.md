@@ -3,7 +3,9 @@
 The React + Vite web client (Tailwind v4, shadcn/ui-style components, React Router 7, TanStack
 Query). Step 1: the app shell, design tokens, Theme and Style, Storybook. Step 2: sign-in
 (Authorization Code + PKCE with Keycloak), the API client and the real user and spaces; the content
-screens (Inbox, Projects, …), Search and New are still placeholders.
+screens (Inbox, Projects, …), Search and New are still placeholders. Step 3: Projects, Areas, the
+project and area pages, the Tasks view and live updates; Inbox, Resources, Agenda, Calendar, Archive,
+Trash, Search, task details and the document editor are still placeholders.
 
 Run every command from the repository root (`pnpm` or, on this host, `npx -y pnpm@12.28.0`).
 
@@ -55,6 +57,34 @@ variable has a dev default for http://localhost:5173:
   network error → "You're offline. Reconnecting…". Hooks: `src/api/hooks.ts`.
 - `/` opens the last-used space of this device (`organizer.lastSpaceId`), else the personal space.
 
+## Lists, pages and live updates (step 3)
+
+- Screens: `/s/:spaceId/projects` and `/areas` (`src/pages/ContainersPage.tsx`), `/projects/:id` and
+  `/areas/:id` (`ContainerPage.tsx`), `/tasks` (`TasksPage.tsx`); task, document and event rows open
+  placeholders. Data hooks: `src/api/para.ts`, `pages.ts`, `tasks.ts`; query keys `src/api/keys.ts`
+  (`['space', id, <list>]`, `[<kind>, id]`).
+- Per-device settings (localStorage, `src/lib/list-prefs.ts`): `organizer.projectsList`,
+  `organizer.areasList` (sort, direction, Compact/Detailed), `organizer.tasksList` (sort, direction,
+  Hide done, Compact/With descriptions). Quick filters are not stored. Task rows show the linked
+  project and area chips (the home only when there are none); With descriptions adds up to 2 lines.
+- Lists load 100 per page with the cursor ("Load more", also when scrolled into view). Projects and
+  areas ask `include=openTasks&tz=<device zone>`. The header counts are counted from the loaded pages
+  ("100+ active"): the API has no total count.
+- Manual order: drag a row, or focus its handle and use the arrow keys (Home / End); the new
+  `position` is a fractional-index key between the neighbours (`POST …/move`; linked tasks on a page
+  `PATCH /api/links/:id`). Handles only in Manual order and only for owners and editors.
+- Quick actions are optimistic (`src/lib/optimistic.ts`): checkbox, drag, archive and delete change the
+  UI at once and roll back with the toast "Couldn’t update. Try again". Done, Archive and Delete toasts
+  have Undo for 5 s (`src/lib/toast.ts`, `components/Toaster.tsx`). A routine in mode "Ask me" opens a
+  date picker first. A 409 on an edit keeps the dialog open with the fresh values and shows "Updated by
+  <name> — your change was not applied".
+- Viewers get no create, edit, drag or checkbox controls; "New …" is disabled with a tooltip.
+- Live updates: `createLiveClient` in `@organizer/shared` (fetch with the Bearer header, reconnect with
+  backoff, 45 s heartbeat timeout, 30 s polling while down, a fresh token after `token_expired` or 401),
+  started by `src/live/connector.ts`; `src/live/live.ts` turns events into query invalidations (skipped
+  for an entity with a pending change or an already cached version), shows the sidebar "Live" state and
+  a no-access screen on `access_revoked` for the current space.
+
 ## Content Security Policy (production)
 
 No third-party scripts; set on the web server (header), for example:
@@ -95,7 +125,10 @@ in `index.html` changes.
 
 ## Tests
 
-- Unit (Vitest, jsdom; part of `pnpm test`): `pnpm --filter web test`.
+- Unit (Vitest, jsdom; part of `pnpm test`): `pnpm --filter web test`. Screen tests use MSW
+  (`src/test/msw.ts`: the real API client against `http://api.test`, unhandled requests fail).
+- Stories of the lists step use an in-memory route table instead of MSW (`src/stories/mock-api.ts`; no
+  service worker needed in the browser test run).
 - End-to-end tests (Playwright, Chromium, `e2e/`): once `pnpm --filter web exec playwright
 install chromium`, then `pnpm --filter web e2e` (builds and serves the app on port 4173). Keycloak and
   the API are mocked with `page.route` (`e2e/mock.ts`, built with `VITE_OIDC_AUTHORITY` /

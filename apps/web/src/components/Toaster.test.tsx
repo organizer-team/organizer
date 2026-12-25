@@ -1,0 +1,37 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clearToasts, showToast, showUpdateFailed, TOAST_MS } from '../lib/toast.ts';
+import { Toaster } from './Toaster.tsx';
+
+afterEach(() => {
+  clearToasts();
+  vi.useRealTimers();
+});
+
+describe('Toaster', () => {
+  it('Undo runs the action and closes the toast; without a click it is gone after 5 s', () => {
+    vi.useFakeTimers();
+    render(<Toaster />);
+    const undo = vi.fn();
+    act(
+      () => void showToast('Project moved to Trash', { action: { label: 'Undo', onClick: undo } }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Project moved to Trash')).toBeNull();
+
+    act(() => void showToast('Project archived', { action: { label: 'Undo', onClick: undo } }));
+    act(() => vi.advanceTimersByTime(TOAST_MS - 1));
+    expect(screen.getByText('Project archived')).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByText('Project archived')).toBeNull();
+    expect(TOAST_MS).toBe(5000);
+  });
+
+  it('the failure toast', () => {
+    render(<Toaster />);
+    act(() => void showUpdateFailed());
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t update. Try again');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Couldn’t update');
+  });
+});

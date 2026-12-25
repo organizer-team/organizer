@@ -10,6 +10,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router';
 import { apiClient } from './api/client.ts';
 import { AppearanceSync, AppProviders } from './App.tsx';
 import { OidcSessionProvider } from './auth/oidc.tsx';
+import { browserLiveConnector } from './live/connector.ts';
 import { routes } from './routes.tsx';
 
 const router = createBrowserRouter(routes);
@@ -17,7 +18,7 @@ const router = createBrowserRouter(routes);
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
     <OidcSessionProvider>
-      <AppProviders api={apiClient}>
+      <AppProviders api={apiClient} live={browserLiveConnector}>
         <AppearanceSync />
         <RouterProvider router={router} />
       </AppProviders>
