@@ -37,6 +37,8 @@ export interface SidebarProps {
   live?: LiveStatus;
   /** New → Task (the global Add, also the `N` shortcut); undefined: not allowed (viewer). */
   onNewTask?: () => void;
+  /** New → Event; undefined: not allowed (viewer). */
+  onNewEvent?: () => void;
 }
 
 const liveText: Record<LiveStatus, string> = {
@@ -66,6 +68,7 @@ export function Sidebar({
   onCreateSpace,
   live = 'connected',
   onNewTask,
+  onNewEvent,
 }: SidebarProps) {
   const navigate = useNavigate();
   const current = spaces.find((s) => s.id === spaceId);
@@ -168,6 +171,16 @@ export function Sidebar({
             >
               Task
               <kbd className="text-xs text-muted">N</kbd>
+            </Menu.Item>
+            <Menu.Item
+              disabled={!onNewEvent}
+              className="flex cursor-pointer items-center justify-between gap-4 rounded px-2 py-1.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-surface"
+              onSelect={() => {
+                onNavigate?.();
+                onNewEvent?.();
+              }}
+            >
+              Event
             </Menu.Item>
           </Menu.Content>
         </Menu.Portal>

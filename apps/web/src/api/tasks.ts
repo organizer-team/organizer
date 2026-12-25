@@ -1,11 +1,18 @@
-import { CompleteTaskResult, Task, TasksListResponse, type TaskListEntry } from '@organizer/shared';
+import {
+  CompleteTaskResult,
+  Task,
+  TasksListResponse,
+  type AgendaResponse,
+  type TaskListEntry,
+} from '@organizer/shared';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { todayLocal } from '../lib/dates.ts';
 import { markPending, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
 import { pageLinksFilter, updateLinkedItems } from './task.ts';
-import { listKey } from './keys.ts';
+import { entityKey, listKey } from './keys.ts';
 import { PAGE_LIMIT } from './para.ts';
 
 // Tasks view (decision 5, TK-07) and the quick checkbox (decision 6, TK-01, TK-09, TK-10).
@@ -62,7 +69,8 @@ export function useTasksList(spaceId: string, f: TaskFilters) {
   });
 }
 
-interface Flip {
+/** An optimistic flip of a task's checkbox: undo it, and end its pending mark. */
+export interface Flip {
   rollback: () => void;
   unmark: () => void;
 }
@@ -80,6 +88,8 @@ const lists = (spaceId: string) => [
   listKey(spaceId, 'tasks'),
   listKey(spaceId, 'projects'),
   listKey(spaceId, 'areas'),
+  listKey(spaceId, 'agenda'),
+  listKey(spaceId, 'calendar'),
 ];
 
 /** The fields of a project/area page's linked task the checkbox needs (fetched on demand). */
@@ -105,13 +115,21 @@ export function useToggleTask(spaceId: string) {
     updateListItems<TaskListEntry>(qc, listKey(spaceId, 'tasks'), (items) =>
       items.map((i) => (i.id === task.id ? { ...i, done } : i)),
     );
+    const status = done ? 'done' : task.status === 'done' ? 'todo' : task.status;
     updateLinkedItems(qc, spaceId, (items) =>
-      items.map((i) =>
-        i.id === task.id
-          ? { ...i, status: done ? 'done' : task.status === 'done' ? 'todo' : task.status }
-          : i,
-      ),
+      items.map((i) => (i.id === task.id ? { ...i, status } : i)),
     );
+    qc.setQueriesData<AgendaResponse>({ queryKey: listKey(spaceId, 'agenda') }, (old) => {
+      if (!old || !Array.isArray(old.today)) return old;
+      const flip = <T extends { kind: string; id: string }>(items: T[]): T[] =>
+        items.map((i) => (i.kind === 'task' && i.id === task.id ? { ...i, done, status } : i));
+      return {
+        ...old,
+        overdue: flip(old.overdue),
+        today: flip(old.today),
+        tomorrow: flip(old.tomorrow),
+      };
+    });
   };
   const mutation = useMutation({
     mutationFn: async ({ task, nextDueDate }: ToggleInput & { flip: Flip }) => {
@@ -137,6 +155,7 @@ export function useToggleTask(spaceId: string) {
     // `mutate` below, in the click's own event
     onMutate: async (v: ToggleInput & { flip: Flip }) => {
       await qc.cancelQueries({ queryKey: listKey(spaceId, 'tasks') }, { revert: false });
+      await qc.cancelQueries({ queryKey: listKey(spaceId, 'agenda') }, { revert: false });
       return v.flip;
     },
     onError: (_e, _v, ctx) => {
@@ -172,24 +191,110 @@ export function useToggleTask(spaceId: string) {
       ctx?.unmark();
     },
   });
+  /** Flips the row at once in every cached list, page and Agenda; returns how to undo it. */
+  const flip = (task: ToggleInput['task'], done: boolean): Flip => {
+    const unmark = markPending('task', task.id);
+    const snapshot = [
+      ...qc.getQueriesData({ queryKey: listKey(spaceId, 'tasks') }),
+      ...qc.getQueriesData(pageLinksFilter(spaceId)),
+      ...qc.getQueriesData({ queryKey: listKey(spaceId, 'agenda') }),
+    ];
+    setDone(task, done);
+    return {
+      rollback: () => {
+        for (const [k, data] of snapshot) qc.setQueryData(k, data);
+      },
+      unmark,
+    };
+  };
   return {
     isPending: mutation.isPending,
     /**
      * Flips the row at once (a controlled checkbox must change in the same event; TanStack calls
      * `onMutate` asynchronously), then sends the change.
      */
-    mutate: (input: ToggleInput) => {
-      const unmark = markPending('task', input.task.id);
-      const key = listKey(spaceId, 'tasks');
-      const snapshot = [
-        ...qc.getQueriesData({ queryKey: key }),
-        ...qc.getQueriesData(pageLinksFilter(spaceId)),
-      ];
-      setDone(input.task, !input.task.done);
-      const rollback = () => {
-        for (const [k, data] of snapshot) qc.setQueryData(k, data);
-      };
-      mutation.mutate({ ...input, flip: { rollback, unmark } });
+    mutate: (input: ToggleInput) =>
+      mutation.mutate({ ...input, flip: flip(input.task, !input.task.done) }),
+    flip,
+    /** Sends a change whose flip was already shown (`flip`). */
+    send: (input: ToggleInput, f: Flip) => mutation.mutate({ ...input, flip: f }),
+  };
+}
+
+/** The fields of a row whose checkbox ticks before the task's repeat fields are known. */
+export interface CheckItem {
+  id: string;
+  title: string;
+  status: TaskListEntry['status'];
+  done: boolean;
+  /** Absent (an older list entry): the task is read first and ticked after that. */
+  version?: number;
+}
+
+/**
+ * The checkbox of a row without the task's repeat fields (project and area pages, the Agenda): the
+ * row ticks at once (optimistic) while the task is read in the background (cached for 30 s) for the
+ * routine rules; then a routine completes, "Ask me" asks for the date first (Cancel rolls back), a
+ * plain task toggles. A failed read or change rolls back with the toast.
+ */
+export function useQuickCheck(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const toggle = useToggleTask(spaceId);
+  const [asking, setAsking] = useState<{ task: ToggleTask; flip: Flip } | null>(null);
+  const read = (id: string) =>
+    qc.fetchQuery({
+      queryKey: entityKey('task', id),
+      queryFn: () => api.request('GET', `/api/tasks/${id}`, { schema: Task }),
+      staleTime: 30_000,
+      retry: false,
+    });
+  const decide = (t: ToggleTask, f: Flip) => {
+    if (t.repeatRule && !t.done && t.repeatMode === 'ask') setAsking({ task: t, flip: f });
+    else toggle.send({ task: t }, f);
+  };
+  const check = async (item: CheckItem): Promise<void> => {
+    if (item.version === undefined) {
+      // no version to send: read the task first, then tick
+      let task: Task;
+      try {
+        task = await read(item.id);
+      } catch {
+        showUpdateFailed();
+        return;
+      }
+      const t: ToggleTask = { ...task, done: item.done, status: item.status };
+      decide(t, toggle.flip(t, !t.done));
+      return;
+    }
+    const version = item.version;
+    const f = toggle.flip(
+      { ...item, version, repeatRule: null, repeatMode: 'by_schedule' },
+      !item.done,
+    );
+    let task: Task;
+    try {
+      task = await read(item.id);
+    } catch {
+      f.rollback();
+      f.unmark();
+      showUpdateFailed();
+      return;
+    }
+    decide({ ...task, done: item.done, status: item.status, version }, f);
+  };
+  return {
+    check,
+    /** The routine waiting for its next date ("Ask me"), or null. */
+    asking: asking?.task ?? null,
+    confirm: (nextDueDate: string | null) => {
+      if (asking) toggle.send({ task: asking.task, nextDueDate }, asking.flip);
+      setAsking(null);
+    },
+    cancel: () => {
+      asking?.flip.rollback();
+      asking?.flip.unmark();
+      setAsking(null);
     },
   };
 }

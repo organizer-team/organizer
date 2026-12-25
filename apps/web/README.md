@@ -5,8 +5,8 @@ Query). Step 1: the app shell, design tokens, Theme and Style, Storybook. Step 2
 (Authorization Code + PKCE with Keycloak), the API client and the real user and spaces; the content
 screens (Inbox, Projects, …), Search and New are still placeholders. Step 3: Projects, Areas, the
 project and area pages, the Tasks view and live updates. Step 4: the task panel (details, repeat and
-link editors, quick add, global Add → Task). Inbox, Resources, Agenda, Calendar, Archive, Trash,
-Search and the document editor are still placeholders.
+link editors, quick add, global Add → Task). Step 5: Agenda, Calendar and the event panel. Inbox,
+Resources, Archive, Trash, Search and the document editor are still placeholders.
 
 Run every command from the repository root (`pnpm` or, on this host, `npx -y pnpm@12.28.0`).
 
@@ -62,8 +62,8 @@ variable has a dev default for http://localhost:5173:
 
 - Screens: `/s/:spaceId/projects` and `/areas` (`src/pages/ContainersPage.tsx`), `/projects/:id` and
   `/areas/:id` (`ContainerPage.tsx`), `/tasks` (`TasksPage.tsx`); task rows open the task panel (step 4),
-  document and event rows open
-  placeholders. Data hooks: `src/api/para.ts`, `pages.ts`, `tasks.ts`; query keys `src/api/keys.ts`
+  event rows the event panel (step 5), document rows open placeholders. Data hooks:
+  `src/api/para.ts`, `pages.ts`, `tasks.ts`; query keys `src/api/keys.ts`
   (`['space', id, <list>]`, `[<kind>, id]`).
 - Per-device settings (localStorage, `src/lib/list-prefs.ts`): `organizer.projectsList`,
   `organizer.areasList` (sort, direction, Compact/Detailed), `organizer.tasksList` (sort, direction,
@@ -122,6 +122,52 @@ variable has a dev default for http://localhost:5173:
   position). Tasks rows have the same status menu.
 - Live: the link lists of project and area pages are keyed by space (`linksKey`), an event invalidates
   only its own space's.
+
+## Agenda, Calendar and the event panel (step 5)
+
+- Agenda `/s/:spaceId/agenda` (`src/pages/AgendaPage.tsx`, `src/api/agenda.ts`):
+  `GET /api/spaces/:id/agenda?tz=<device zone>` → Now (the running events, also in Today), Overdue (≤ 50
+  and "N more" from `overdueTotal`), Today (the server's order: all-day / multi-day events and
+  deadlines, then events, done tasks and routine completions by time, then open tasks; ended events
+  dimmed), Tomorrow. Filters People (Everyone / Me / picked members → `assignees`), Scope (whole space
+  or picked projects and areas → `links`) and Show Tomorrow, per device and space in localStorage
+  (`organizer.agenda.<spaceId>`). Task rows: the checkbox ticks at once while the task is read for its
+  repeat fields (`useQuickCheck` in `src/api/tasks.ts`; routines complete, "Ask me" asks the date,
+  Cancel rolls back; Undo 5 s); the same instant tick on project and area pages. Quick add (due
+  today), "Open Calendar", "New event". The query key holds the local date: the device's midnight
+  re-queries; live events refetch it.
+- Calendar `/s/:spaceId/calendar?view=week|month|day&date=YYYY-MM-DD` (`src/pages/CalendarPage.tsx`,
+  layout `src/lib/calendar-layout.ts`, time helpers `src/lib/time.ts`): `GET …/calendar?from&to&tz`;
+  Week (default) and Day: the time grid (48 px per hour), overlaps side by side, all-day and multi-day
+  events and task chips (done struck through) in the top band, the current-time line; Month: six weeks.
+  The last view is stored per device (`organizer.calendar`); the week starts on the profile's
+  `preferences.weekStart` (Settings → Week starts on: Monday / Sunday / Saturday). ≥ 768 px, editors
+  and owners: drag an event (15-minute snap, across days) or its bottom edge; focus an event and use
+  the arrows (15 min / 1 day), Shift+↑/↓ to resize; drag a task chip to another day
+  (`PATCH dueDate`); drag on empty time (or click: one hour) opens a new event with that range. A recurring
+  event asks "Only this event / This and following / All events"
+  (`PATCH /api/events/:id/occurrences/:key`, `scope`; All events shifts the series by the same difference,
+  counted in the event's zone). Moving to another day with All events or This and following rewrites the
+  rule in the same body (`rrule`, `lib/rule-shift.ts`): weekly BYDAY swaps the moved weekday, BYMONTHDAY
+  takes the new day, an Nth weekday takes the new weekday and week (a fifth week only for a `-1` rule, else
+  "Couldn’t move" toast; the event panel does the same when a repeating event's start date changes). All-day and multi-day band items move by days (drag, ←/→). Each move first reads
+  the event: if its stored times differ from what was shown, it is rolled back with "Updated by … — your
+  change was not applied" and nothing is sent; moves of one event are sent one after another, and the
+  focused event keeps keyboard focus. Moves are optimistic, rolled back with the toast; "Event moved" / "Due date changed" with Undo (not
+  for "This and following", which splits the series). < 768 px: Day and a list by day, no drag; a tap
+  on empty time creates. Viewers: no drag, no create.
+- Event panel (`src/components/event/EventPanel.tsx`): the task panel's pattern and routing
+  (`…/events/:eventId` under Agenda, Calendar and the project and area pages; `EventPanelRoute`, the
+  screen's query string is kept). Title, start / end (shown and entered in the device zone, converted
+  to the event's zone), All day, Multi-day, Repeat (the repeat editor with event semantics: no
+  completion modes, a timed end date as `…T235959`), Location, Description, links (the link editor),
+  menu Copy link / Archive / Delete (Undo). Each field is its own `PATCH` with `baseVersion`; 409, focus
+  protection and the not-found texts as in the task panel; a recurring event's panel edits the whole
+  series. New → Event, "New event" and "Add event" on project and area pages open an empty panel with
+  the next full hour, one hour long (Calendar: the dragged range); the event is created on the first
+  title. Participants are not built (events have no participants).
+- Repeat preview by mode (tasks): By schedule the schedule dates, From completion the dates as if
+  completed today, Ask me "You’ll pick each next date".
 
 ## Content Security Policy (production)
 

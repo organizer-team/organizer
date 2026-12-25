@@ -3,7 +3,15 @@
  * so a live update can invalidate a whole list family; single objects are `[<kind>, id]`.
  */
 export type ListName =
-  'projects' | 'areas' | 'tasks' | 'counts' | 'members' | 'documents' | 'events';
+  | 'projects'
+  | 'areas'
+  | 'tasks'
+  | 'counts'
+  | 'members'
+  | 'documents'
+  | 'events'
+  | 'agenda'
+  | 'calendar';
 
 export const spaceKey = (spaceId: string) => ['space', spaceId] as const;
 export const listKey = (spaceId: string, list: ListName) => ['space', spaceId, list] as const;

@@ -43,12 +43,14 @@ function Choice<T extends string>({
 }
 
 /**
- * Profile & settings placeholder: Appearance (ST-03, ST-11) and Sign out. Theme and Style are saved
+ * Profile & settings placeholder: Appearance (ST-03, ST-11), Week starts on (the Calendar) and Sign
+ * out. Theme and Style are saved
  * with `PATCH /api/me` (optimistic; rolled back when it fails).
  */
 export function SettingsPage() {
   const { theme, style } = useAppearance();
-  useMe();
+  const me = useMe();
+  const weekStart = me.data?.preferences.weekStart ?? 'monday';
   const update = useUpdateMe();
   const session = useSession();
   const setTheme = (value: ThemePreference) => update.mutate({ preferences: { theme: value } });
@@ -79,6 +81,17 @@ export function SettingsPage() {
           options={[
             { value: 'calm', label: 'Calm' },
             { value: 'vivid', label: 'Vivid' },
+          ]}
+        />
+        <Choice<'monday' | 'sunday' | 'saturday'>
+          legend="Week starts on"
+          name="weekStart"
+          value={weekStart}
+          onChange={(value) => update.mutate({ preferences: { weekStart: value } })}
+          options={[
+            { value: 'monday', label: 'Monday' },
+            { value: 'sunday', label: 'Sunday' },
+            { value: 'saturday', label: 'Saturday' },
           ]}
         />
         {update.isError && (

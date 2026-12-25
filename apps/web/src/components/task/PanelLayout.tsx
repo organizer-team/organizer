@@ -9,6 +9,7 @@ import {
 } from 'react-router';
 import { NEW_TASK, type Owner } from '../../api/task.ts';
 import { cn } from '../../lib/utils.ts';
+import { EventPanel, type EventPrefill } from '../event/EventPanel.tsx';
 import { TaskPanel } from './TaskPanel.tsx';
 
 // The task panel's routing (decision 1): `…/tasks/:taskId` nested under the screen's route. Opening
@@ -17,6 +18,8 @@ import { TaskPanel } from './TaskPanel.tsx';
 
 interface PanelState {
   panel?: boolean;
+  /** A new event's times (Calendar drag or tap). */
+  prefill?: EventPrefill;
 }
 
 interface PanelContext {
@@ -26,7 +29,10 @@ interface PanelContext {
 
 /** The screen's own path (the panel's parent) for a location inside or outside the panel. */
 export function panelBase(pathname: string): string {
-  const base = pathname.replace(/\/$/, '').replace(/\/tasks\/[^/]+$/, '');
+  const base = pathname
+    .replace(/\/$/, '')
+    .replace(/\/events\/[^/]+$/, '')
+    .replace(/\/tasks\/[^/]+$/, '');
   // the Tasks screen itself: `/s/:spaceId/tasks/:taskId` → `/s/:spaceId/tasks`
   return /^\/s\/[^/]+$/.test(base) && base !== pathname ? `${base}/tasks` : base;
 }
@@ -36,24 +42,45 @@ export function panelUrl(base: string, id: string): string {
   return /^\/s\/[^/]+\/tasks$/.test(base) ? `${base}/${id}` : `${base}/tasks/${id}`;
 }
 
+/** The event panel URL over the screen `base`. */
+export function eventPanelUrl(base: string, id: string): string {
+  return `${base}/events/${id}`;
+}
+
 /**
  * Where the global Add → Task opens its empty panel: over the current screen when it has panels
- * (Tasks, a project or area page), else over Tasks.
+ * (Tasks, Agenda, Calendar, a project or area page), else over Tasks.
  */
 export function newTaskPath(pathname: string, spaceId: string): string {
   const base = panelBase(pathname);
-  if (/^\/s\/[^/]+\/(tasks|projects\/[^/]+|areas\/[^/]+)$/.test(base)) return panelUrl(base, 'new');
+  if (/^\/s\/[^/]+\/(tasks|agenda|calendar|projects\/[^/]+|areas\/[^/]+)$/.test(base))
+    return panelUrl(base, 'new');
   return `/s/${spaceId}/tasks/new`;
 }
 
+/**
+ * Where Add → Event opens its empty panel: over Agenda, Calendar or a project or area page, else
+ * over Calendar.
+ */
+export function newEventPath(pathname: string, spaceId: string): string {
+  const base = panelBase(pathname);
+  if (/^\/s\/[^/]+\/(agenda|calendar|projects\/[^/]+|areas\/[^/]+)$/.test(base))
+    return eventPanelUrl(base, 'new');
+  return `/s/${spaceId}/calendar/events/new`;
+}
+
 /** The link props of a task row: push when no panel is open, replace (swap) when one is. */
-export function usePanelLink(base: string) {
-  const { taskId } = useParams();
+export function usePanelLink(base: string, kind: 'task' | 'event' = 'task') {
+  const { taskId, eventId } = useParams();
   const location = useLocation();
-  const open = taskId !== undefined;
+  const open = taskId !== undefined || eventId !== undefined;
   return (id: string): { to: To; state: PanelState; replace: boolean } => ({
-    to: panelUrl(base, id),
-    state: open ? ((location.state as PanelState | null) ?? {}) : { panel: true },
+    // the screen's query (Calendar: view and date) stays while the panel is open
+    to: {
+      pathname: kind === 'task' ? panelUrl(base, id) : eventPanelUrl(base, id),
+      search: location.search,
+    },
+    state: open ? { panel: (location.state as PanelState | null)?.panel } : { panel: true },
     replace: open,
   });
 }
@@ -71,14 +98,17 @@ export function PanelLayout({
   owner?: Owner;
   children: ReactNode;
 }) {
-  const { taskId } = useParams();
+  const params = useParams();
+  const taskId = params.taskId ?? params.eventId;
   const last = useRef<string | undefined>(undefined);
   useEffect(() => {
     const prev = last.current;
     last.current = taskId;
     if (prev && !taskId) {
       const id = window.setTimeout(() => {
-        document.querySelector<HTMLElement>(`[data-task-link="${prev}"]`)?.focus();
+        document
+          .querySelector<HTMLElement>(`[data-task-link="${prev}"], [data-event-link="${prev}"]`)
+          ?.focus();
       }, 0);
       return () => window.clearTimeout(id);
     }
@@ -113,7 +143,7 @@ export function TaskPanelRoute() {
   }, [taskId, location.key]);
   const close = () => {
     if (state?.panel) void navigate(-1);
-    else void navigate(base, { replace: true });
+    else void navigate({ pathname: base, search: location.search }, { replace: true });
   };
   return (
     <TaskPanel
@@ -124,7 +154,51 @@ export function TaskPanelRoute() {
       onRemoved={close}
       onCreated={(id) => {
         if (current.current === openedAt.current)
-          void navigate(panelUrl(base, id), { replace: true, state });
+          void navigate(
+            { pathname: panelUrl(base, id), search: location.search },
+            { replace: true, state },
+          );
+      }}
+    />
+  );
+}
+
+/** The `:eventId` route: the event panel with close, create and removal wired to the URL. */
+export function EventPanelRoute() {
+  const { spaceId = '', eventId = '' } = useParams();
+  const { base, owner } = useOutletContext<PanelContext>();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const state = (location.state as PanelState | null) ?? null;
+  const current = useRef(location.key);
+  useEffect(() => {
+    current.current = location.key;
+  });
+  const openedAt = useRef(location.key);
+  useEffect(() => {
+    if (eventId === 'new') openedAt.current = location.key;
+  }, [eventId, location.key]);
+  const close = () => {
+    if (state?.panel) void navigate(-1);
+    else void navigate({ pathname: base, search: location.search }, { replace: true });
+  };
+  return (
+    <EventPanel
+      spaceId={spaceId}
+      eventId={eventId}
+      owner={owner}
+      prefill={state?.prefill}
+      onClose={close}
+      onRemoved={close}
+      onCreated={(id) => {
+        if (current.current === openedAt.current)
+          void navigate(
+            { pathname: eventPanelUrl(base, id), search: location.search },
+            {
+              replace: true,
+              state: { panel: state?.panel },
+            },
+          );
       }}
     />
   );

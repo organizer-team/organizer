@@ -66,9 +66,15 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
   switch (kind) {
     case 'project':
     case 'area':
-      return [...lists(spaceId, 'projects', 'areas', 'tasks'), entityKey(kind, id)];
+      return [
+        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda', 'calendar'),
+        entityKey(kind, id),
+      ];
     case 'task':
-      return [...lists(spaceId, 'tasks', 'projects', 'areas', 'counts'), entityKey('task', id)];
+      return [
+        ...lists(spaceId, 'tasks', 'projects', 'areas', 'counts', 'agenda', 'calendar'),
+        entityKey('task', id),
+      ];
     case 'document':
     case 'event':
       return [
@@ -77,13 +83,21 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
           'projects',
           'areas',
           'counts',
-          kind === 'document' ? 'documents' : 'events',
+          ...(kind === 'document'
+            ? (['documents'] as const)
+            : (['events', 'agenda', 'calendar'] as const)),
         ),
         entityKey(kind, id),
       ];
     case 'link':
       // a link id says nothing about its ends: every list and page that shows links
-      return [...lists(spaceId, 'projects', 'areas', 'tasks'), ['project'], ['area'], ['task']];
+      return [
+        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda'),
+        ['project'],
+        ['area'],
+        ['task'],
+        ['event'],
+      ];
     case 'folder':
       return [
         ['space', spaceId, 'folders'],

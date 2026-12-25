@@ -1,5 +1,12 @@
 import type { RepeatMode } from '@organizer/shared';
-import { firstOnOrAfter, nextAfter, parseRule, WEEKDAYS, type Weekday } from '@organizer/rules';
+import {
+  firstOnOrAfter,
+  nextAfter,
+  nextFromCompletion,
+  parseRule,
+  WEEKDAYS,
+  type Weekday,
+} from '@organizer/rules';
 
 // The repeat editor's model (TK-09–TK-11): a draft edited in the panel, turned into the RRULE subset
 // of tasks (`@organizer/rules` grammar, dates only) when "Done" is pressed.
@@ -125,8 +132,15 @@ export function draftFromTask(
   return { ...base, ...end, frequency: frequency[r.freq]!, weekdays, monthlyBy };
 }
 
-/** The RRULE of a draft (null: does not repeat). Monthly days come from `anchor`. */
-export function ruleFromDraft(draft: RepeatDraft, anchor: string): string | null {
+/**
+ * The RRULE of a draft (null: does not repeat). Monthly days come from `anchor`. `timedUntil`: the
+ * end date is written as a local date-time at the end of that day (`YYYYMMDDT235959`, timed events).
+ */
+export function ruleFromDraft(
+  draft: RepeatDraft,
+  anchor: string,
+  timedUntil = false,
+): string | null {
   if (draft.frequency === 'none') return null;
   const freq =
     draft.frequency === 'custom'
@@ -142,19 +156,37 @@ export function ruleFromDraft(draft: RepeatDraft, anchor: string): string | null
     if (draft.monthlyBy === 'nth') out.push(`BYDAY=${nthOf(anchor)}${weekdayOf(anchor)}`);
     else out.push(`BYMONTHDAY=${parts(anchor).d}`);
   }
-  if (draft.end === 'date' && draft.until) out.push(`UNTIL=${draft.until.replaceAll('-', '')}`);
+  if (draft.end === 'date' && draft.until)
+    out.push(`UNTIL=${draft.until.replaceAll('-', '')}${timedUntil ? 'T235959' : ''}`);
   if (draft.end === 'count') out.push(`COUNT=${Math.min(Math.max(draft.count, 1), 1000)}`);
   return out.join(';');
 }
 
 /**
- * The next `n` due dates of a rule (device time zone: "today" is the local date): the first on or
- * after the anchor (the due date, else today) and the following ones; COUNT limits the number.
+ * The next `n` due dates of a rule (device time zone: "today" is the local date). By schedule (the
+ * default): the first on or after the anchor (the due date, else today) and the following ones. From
+ * completion: as if completed today, each next date one rule step after the previous one. Ask me has
+ * no dates (the user picks each one): `[]`. COUNT limits the number.
  */
-export function previewDates(rule: string, anchor: string, today: string, n = 3): string[] {
+export function previewDates(
+  rule: string,
+  anchor: string,
+  today: string,
+  n = 3,
+  mode: RepeatMode = 'by_schedule',
+): string[] {
   const parsed = parseRule(rule);
-  if (!parsed.ok) return [];
+  if (!parsed.ok || mode === 'ask') return [];
   const limit = Math.min(n, parsed.rule.count ?? n);
+  if (mode === 'from_completion') {
+    const out: string[] = [];
+    let next = nextFromCompletion(rule, today);
+    while (next !== null && out.length < limit) {
+      out.push(next);
+      next = nextFromCompletion(rule, next);
+    }
+    return out;
+  }
   const from = anchor < today ? today : anchor;
   const out: string[] = [];
   let next = firstOnOrAfter(rule, anchor, from);

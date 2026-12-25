@@ -17,7 +17,12 @@ import { ConnectionBanner } from './components/ConnectionBanner.tsx';
 import { CreateSpaceDialog } from './components/CreateSpaceDialog.tsx';
 import { NoAccessScreen } from './components/NoAccessScreen.tsx';
 import { SessionExpiredDialog } from './components/SessionExpiredDialog.tsx';
-import { newTaskPath, TaskPanelRoute } from './components/task/PanelLayout.tsx';
+import {
+  EventPanelRoute,
+  newEventPath,
+  newTaskPath,
+  TaskPanelRoute,
+} from './components/task/PanelLayout.tsx';
 import { Button } from './components/ui/button.tsx';
 import { pickHomeSpace, readLastSpaceId, saveLastSpaceId } from './lib/last-space.ts';
 import { setAppStatus, useAppStatus, watchOnline } from './lib/status.ts';
@@ -25,6 +30,8 @@ import { useLiveState, useLiveUpdates } from './live/live.ts';
 import { navEntries, type NavEntry } from './nav.ts';
 import { CallbackPage } from './pages/CallbackPage.tsx';
 import { LegalPage } from './pages/LegalPage.tsx';
+import { AgendaPage } from './pages/AgendaPage.tsx';
+import { CalendarPage } from './pages/CalendarPage.tsx';
 import { AreaPage, ProjectPage } from './pages/ContainerPage.tsx';
 import { AreasPage, ProjectsPage } from './pages/ContainersPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
@@ -52,8 +59,11 @@ const inviteEntry: NavEntry = {
   empty: 'Invitations open here soon.',
 };
 
-/** The task panel nested under a screen route (`…/tasks/:taskId`, decision 1). */
-const panelChildren: RouteObject[] = [{ path: 'tasks/:taskId', element: <TaskPanelRoute /> }];
+/** The task and event panels nested under a screen route (`…/tasks/:taskId`, `…/events/:eventId`). */
+const panelChildren: RouteObject[] = [
+  { path: 'tasks/:taskId', element: <TaskPanelRoute /> },
+  { path: 'events/:eventId', element: <EventPanelRoute /> },
+];
 
 /** The live stream told us we lost access to this space (removed, or the space was trashed). */
 function SpaceAccessLost() {
@@ -72,6 +82,8 @@ const screens: Record<string, ComponentType> = {
   projects: ProjectsPage,
   areas: AreasPage,
   tasks: TasksPage,
+  agenda: AgendaPage,
+  calendar: CalendarPage,
 };
 
 function Loading() {
@@ -163,6 +175,10 @@ function ShellLayout() {
     if (!spaceId || !canCreate) return;
     void navigate(newTaskPath(location.pathname, spaceId), { state: { panel: true } });
   };
+  const newEvent = () => {
+    if (!spaceId || !canCreate) return;
+    void navigate(newEventPath(location.pathname, spaceId), { state: { panel: true } });
+  };
   const newTaskRef = useRef(newTask);
   useEffect(() => {
     newTaskRef.current = newTask;
@@ -200,6 +216,7 @@ function ShellLayout() {
           : undefined,
         live,
         onNewTask: canCreate ? newTask : undefined,
+        onNewEvent: canCreate ? newEvent : undefined,
         onCreateSpace: () => {
           create.reset();
           setCreating(true);
@@ -249,6 +266,12 @@ export const routes: RouteObject[] = [
                     path: 'tasks',
                     element: <TasksPage />,
                     children: [{ path: ':taskId', element: <TaskPanelRoute /> }],
+                  };
+                if (entry.path === 'agenda' || entry.path === 'calendar')
+                  return {
+                    path: entry.path,
+                    element: Screen ? <Screen /> : null,
+                    children: panelChildren,
                   };
                 return {
                   path: entry.path,

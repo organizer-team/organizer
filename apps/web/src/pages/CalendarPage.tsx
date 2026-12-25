@@ -1,0 +1,1024 @@
+import type { CalendarResponse, Occurrence, Task } from '@organizer/shared';
+import { ChevronLeft, ChevronRight, Plus, Repeat } from 'lucide-react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import {
+  useCalendar,
+  useMoveOccurrence,
+  useMoveTaskDue,
+  type MoveInput,
+  type MoveTarget,
+  type OccurrenceScope,
+} from '../api/events.ts';
+import { useMe } from '../api/hooks.ts';
+import { RecurringScopeDialog } from '../components/event/RecurringScopeDialog.tsx';
+import type { EventPrefill } from '../components/event/EventPanel.tsx';
+import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
+import { Button } from '../components/ui/button.tsx';
+import {
+  bandItems,
+  daysFrom,
+  layoutDay,
+  movedRange,
+  occurrenceId,
+  timedSegments,
+  type Placed,
+  type Segment,
+} from '../lib/calendar-layout.ts';
+import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
+import { readListPrefs, saveListPrefs } from '../lib/list-prefs.ts';
+import { useCanEdit } from '../lib/role.ts';
+import { useMediaQuery } from '../lib/sidebar.ts';
+import {
+  addDays,
+  addMonths,
+  atMinutes,
+  convertLocal,
+  formatDay,
+  formatMonth,
+  formatTime,
+  isDate,
+  minutesOf,
+  snap,
+  startOfMonth,
+  startOfWeek,
+  toLocal,
+  type WeekStart,
+} from '../lib/time.ts';
+import { cn } from '../lib/utils.ts';
+import { PageTitle } from './PageHeader.tsx';
+
+// The Calendar (plan section 5, step 5; EV-07…EV-11): Week (default), Month and Day, view and date
+// in the URL, the last view per device; timed events in the grid (overlaps side by side), all-day and
+// multi-day events and task chips in the top band, the current-time line. ≥ 768 px: drag to move
+// (15-minute snap) and resize, keyboard moves, task chips dragged to another day, drag on empty
+// time to create; recurring events ask for the scope. < 768 px: Day and a list, tap to create.
+
+export type CalendarView = 'week' | 'month' | 'day' | 'list';
+
+export const CALENDAR_PREFS_KEY = 'organizer.calendar';
+/** Height of one hour in the time grid (px). */
+export const HOUR_PX = 48;
+const PX_PER_MIN = HOUR_PX / 60;
+
+const parseView = (raw: unknown): { view: CalendarView } => {
+  const v = (raw as { view?: unknown } | null)?.view;
+  return { view: v === 'month' || v === 'day' || v === 'list' || v === 'week' ? v : 'week' };
+};
+
+/** The days a view shows and the request range (`to` exclusive). */
+export function viewRange(
+  view: CalendarView,
+  date: string,
+  weekStart: WeekStart,
+): { days: string[]; from: string; to: string } {
+  if (view === 'day') return { days: [date], from: date, to: addDays(date, 1) };
+  if (view === 'list') return { days: daysFrom(date, 7), from: date, to: addDays(date, 7) };
+  if (view === 'month') {
+    const first = startOfWeek(startOfMonth(date), weekStart);
+    const days = daysFrom(first, 42);
+    return { days, from: first, to: addDays(first, 42) };
+  }
+  const first = startOfWeek(date, weekStart);
+  return { days: daysFrom(first, 7), from: first, to: addDays(first, 7) };
+}
+
+export function CalendarPage() {
+  const { spaceId = '' } = useParams();
+  const base = `/s/${spaceId}/calendar`;
+  return (
+    <PanelLayout base={base}>
+      <CalendarContent base={base} />
+    </PanelLayout>
+  );
+}
+
+function CalendarContent({ base }: { base: string }) {
+  const { spaceId = '' } = useParams();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const wide = useMediaQuery('(min-width: 768px)');
+  const canEdit = useCanEdit(spaceId);
+  const me = useMe();
+  const weekStart = (me.data?.preferences.weekStart ?? 'monday') as WeekStart;
+  const today = todayLocal();
+
+  const asked = params.get('view');
+  const stored = readListPrefs(CALENDAR_PREFS_KEY, parseView).view;
+  let view: CalendarView =
+    asked === 'week' || asked === 'month' || asked === 'day' || asked === 'list' ? asked : stored;
+  if (!wide && view !== 'day') view = 'list';
+  if (wide && view === 'list') view = 'week';
+  const dateParam = params.get('date');
+  const date = isDate(dateParam) ? dateParam : today;
+  const { days, from, to } = viewRange(view, date, weekStart);
+  const calendar = useCalendar(spaceId, from, to);
+  const move = useMoveOccurrence(spaceId);
+  const moveTask = useMoveTaskDue(spaceId);
+  const eventLink = usePanelLink(base, 'event');
+  const taskLink = usePanelLink(base);
+  const [asking, setAsking] = useState<MoveInput | null>(null);
+  const canDrag = canEdit && wide;
+
+  const go = (change: { view?: CalendarView; date?: string }) => {
+    const next = new URLSearchParams(params);
+    if (change.view) {
+      next.set('view', change.view);
+      if (change.view !== 'list') saveListPrefs(CALENDAR_PREFS_KEY, { view: change.view });
+    } else if (!next.get('view')) next.set('view', view);
+    if (change.date) next.set('date', change.date);
+    setParams(next);
+  };
+  const step = (dir: 1 | -1) =>
+    go({
+      date: view === 'month' ? addMonths(date, dir) : addDays(date, dir * (view === 'day' ? 1 : 7)),
+    });
+
+  const onMove = (input: MoveInput) => {
+    if (input.occurrence.recurring) setAsking(input);
+    else move.mutate(input);
+  };
+  const onCreate = (prefill?: EventPrefill) => {
+    if (!canEdit) return;
+    void navigate(
+      { pathname: eventPanelUrl(base, 'new'), search: params.toString() ? `?${params}` : '' },
+      { state: { panel: true, prefill } },
+    );
+  };
+  const openEvent = (o: Occurrence) => {
+    const l = eventLink(o.eventId);
+    void navigate(l.to, { state: l.state, replace: l.replace });
+  };
+
+  const title =
+    view === 'month'
+      ? formatMonth(date)
+      : view === 'day'
+        ? formatDay(date)
+        : `${formatDay(days[0]!)} – ${formatDay(days[days.length - 1]!)}`;
+  const views: CalendarView[] = wide ? ['day', 'week', 'month'] : ['day', 'list'];
+  const viewLabel: Record<CalendarView, string> = {
+    day: 'Day',
+    week: 'Week',
+    month: 'Month',
+    list: 'List',
+  };
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PageTitle>Calendar</PageTitle>
+        {canEdit && (
+          <Button variant="secondary" onClick={() => onCreate()}>
+            <Plus aria-hidden="true" />
+            New event
+          </Button>
+        )}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => go({ date: today })}>
+          Today
+        </Button>
+        <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => step(-1)}>
+          <ChevronLeft aria-hidden="true" />
+        </Button>
+        <Button variant="ghost" size="icon" aria-label="Next" onClick={() => step(1)}>
+          <ChevronRight aria-hidden="true" />
+        </Button>
+        <h2
+          aria-live="polite"
+          className="min-w-0 flex-1 font-heading text-lg font-semibold text-heading"
+        >
+          {title}
+        </h2>
+        <div role="group" aria-label="View" className="flex gap-1">
+          {views.map((v) => (
+            <Button
+              key={v}
+              size="sm"
+              variant={v === view ? 'default' : 'outline'}
+              aria-pressed={v === view}
+              onClick={() => go({ view: v })}
+            >
+              {viewLabel[v]}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {calendar.isPending ? (
+        <p aria-busy="true" className="py-8 text-center text-muted">
+          Loading…
+        </p>
+      ) : calendar.isError && !calendar.data ? (
+        <div className="flex flex-col items-center gap-3 py-8 text-center">
+          <p>Couldn’t load the calendar.</p>
+          <Button variant="outline" onClick={() => void calendar.refetch()}>
+            Retry
+          </Button>
+        </div>
+      ) : calendar.data ? (
+        <div className="mt-4">
+          {view === 'month' ? (
+            <MonthGrid
+              days={days}
+              month={date.slice(0, 7)}
+              data={calendar.data}
+              today={today}
+              canDrag={canDrag}
+              onOpenEvent={openEvent}
+              taskLink={taskLink}
+              onMoveTask={(task, dueDate) => moveTask.mutate({ task, dueDate })}
+            />
+          ) : view === 'list' ? (
+            <ListView
+              days={days}
+              data={calendar.data}
+              onOpenEvent={openEvent}
+              taskLink={taskLink}
+              onCreateDay={
+                canEdit ? (d) => onCreate({ allDay: true, startDate: d, endDate: d }) : undefined
+              }
+            />
+          ) : (
+            <TimeGrid
+              days={days}
+              data={calendar.data}
+              today={today}
+              canDrag={canDrag}
+              canCreate={canEdit}
+              tapOnly={!wide}
+              onOpenEvent={openEvent}
+              taskLink={taskLink}
+              onMove={onMove}
+              onMoveTask={(task, dueDate) => moveTask.mutate({ task, dueDate })}
+              onCreate={onCreate}
+            />
+          )}
+        </div>
+      ) : null}
+
+      <RecurringScopeDialog
+        open={asking !== null}
+        title={asking?.occurrence.title ?? ''}
+        onCancel={() => setAsking(null)}
+        onChoose={(scope: OccurrenceScope) => {
+          if (asking) move.mutate({ ...asking, scope });
+          setAsking(null);
+        }}
+      />
+    </>
+  );
+}
+
+type TaskLinkFn = ReturnType<typeof usePanelLink>;
+
+/** The current minute of the device clock, refreshed every minute. */
+function useNowMinutes(): { date: string; minutes: number } {
+  const read = () => {
+    const local = toLocal(new Date());
+    return { date: local.slice(0, 10), minutes: minutesOf(local) };
+  };
+  const [now, setNow] = useState(read);
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(read()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+  return now;
+}
+
+function TaskChip({
+  task,
+  canDrag,
+  taskLink,
+}: {
+  task: Task;
+  canDrag: boolean;
+  taskLink: TaskLinkFn;
+}) {
+  const l = taskLink(task.id);
+  return (
+    <Link
+      to={l.to}
+      state={l.state}
+      replace={l.replace}
+      draggable={canDrag}
+      data-task-link={task.id}
+      data-task-chip={task.id}
+      aria-label={`Task: ${task.title}${task.done ? ', done' : ''}`}
+      onDragStart={(e: DragEvent) => {
+        e.dataTransfer.setData('text/plain', `task:${task.id}`);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      className={cn(
+        'block truncate rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-ink hover:border-border-strong',
+        task.done && 'text-muted line-through',
+      )}
+    >
+      {task.title}
+    </Link>
+  );
+}
+
+/** Drop target props for task chips: a chip dropped on `date` gets that due date. */
+function dropProps(
+  date: string,
+  data: CalendarResponse,
+  enabled: boolean,
+  onMoveTask: (task: Task, date: string) => void,
+) {
+  if (!enabled) return {};
+  return {
+    onDragOver: (e: DragEvent) => {
+      if (e.dataTransfer.types.includes('text/plain')) e.preventDefault();
+    },
+    onDrop: (e: DragEvent) => {
+      const v = e.dataTransfer.getData('text/plain');
+      if (!v.startsWith('task:')) return;
+      e.preventDefault();
+      const task = data.tasks.find((t) => t.id === v.slice(5));
+      if (task && task.dueDate !== date) onMoveTask(task, date);
+    },
+  };
+}
+
+interface DragState {
+  id: string;
+  /** `band`: an all-day or multi-day entry of the top band, moved by whole days. */
+  mode: 'move' | 'resize' | 'band';
+  x: number;
+  y: number;
+  col: number;
+  deltaMin: number;
+  deltaDays: number;
+  moved: boolean;
+}
+
+interface CreateState {
+  date: string;
+  startMin: number;
+  endMin: number;
+  y: number;
+  moved: boolean;
+}
+
+/** Week and Day: the top band and the time grid. */
+function TimeGrid({
+  days,
+  data,
+  today,
+  canDrag,
+  canCreate,
+  tapOnly,
+  onOpenEvent,
+  taskLink,
+  onMove,
+  onMoveTask,
+  onCreate,
+}: {
+  days: string[];
+  data: CalendarResponse;
+  today: string;
+  canDrag: boolean;
+  canCreate: boolean;
+  /** Narrow: a tap on empty time creates a one-hour event (no drag). */
+  tapOnly: boolean;
+  onOpenEvent: (o: Occurrence) => void;
+  taskLink: TaskLinkFn;
+  onMove: (m: MoveInput) => void;
+  onMoveTask: (task: Task, date: string) => void;
+  onCreate: (p: EventPrefill) => void;
+}) {
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [drag, setDragState] = useState<DragState | null>(null);
+  const [create, setCreateState] = useState<CreateState | null>(null);
+  // the latest values for the window listeners (state updaters must stay free of side effects)
+  const dragRef = useRef<DragState | null>(null);
+  const createRef = useRef<CreateState | null>(null);
+  const setDrag = (d: DragState | null) => {
+    dragRef.current = d;
+    setDragState(d);
+  };
+  const setCreate = (c: CreateState | null) => {
+    createRef.current = c;
+    setCreateState(c);
+  };
+  const justDragged = useRef(false);
+  const now = useNowMinutes();
+  const segments = timedSegments(data.events, days);
+  const band = bandItems(data.events, days);
+  const placed = days.map((d) => layoutDay(segments.filter((s) => s.date === d)));
+  const tasksOn = (d: string) => data.tasks.filter((t) => t.dueDate === d);
+  const cols = days.length;
+
+  useEffect(() => {
+    // start the grid at 7:00
+    if (scrollRef.current) scrollRef.current.scrollTop = 7 * HOUR_PX;
+  }, []);
+
+  const colAt = (clientX: number): number | null => {
+    const rect = columnsRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return null;
+    return Math.min(cols - 1, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * cols)));
+  };
+
+  // keyboard moves re-render the entry; `alt` is its id once a series move re-keyed it
+  const refocus = useRef<{ eventId: string; occurrence: string; alt?: string } | null>(null);
+  const expectKey = (o: Occurrence, key: string) => {
+    if (refocus.current?.eventId === o.eventId)
+      refocus.current = { ...refocus.current, alt: occurrenceId({ eventId: o.eventId, key }) };
+  };
+  const commitMove = (seg: Segment, deltaMin: number, deltaDays: number, resize: boolean) => {
+    const shifted = { start: seg.start, end: seg.end };
+    if (deltaDays !== 0 && !resize) {
+      shifted.start = `${addDays(seg.start.slice(0, 10), deltaDays)}${seg.start.slice(10)}`;
+      shifted.end = `${addDays(seg.end.slice(0, 10), deltaDays)}${seg.end.slice(10)}`;
+    }
+    const next = movedRange(shifted, deltaMin, resize);
+    const from: MoveTarget = { allDay: false, start: seg.start, end: seg.end };
+    if (next.start === seg.start && next.end === seg.end) return;
+    // after "All events" the occurrence has a new key (its new start in the event's zone)
+    expectKey(seg.occurrence, convertLocal(next.start, deviceTimeZone(), seg.occurrence.timezone));
+    onMove({ occurrence: seg.occurrence, from, to: { allDay: false, ...next } });
+  };
+
+  // pointer drag of an event (move or resize)
+  /** An all-day or multi-day entry moved by whole days. */
+  const commitBand = (o: Occurrence, days: number) => {
+    if (o.allDay) {
+      const startDate = o.startDate ?? o.startsAt.slice(0, 10);
+      const endDate = o.endDate ?? startDate;
+      expectKey(o, addDays(startDate, days));
+      onMove({
+        occurrence: o,
+        from: { allDay: true, startDate, endDate },
+        to: { allDay: true, startDate: addDays(startDate, days), endDate: addDays(endDate, days) },
+      });
+      return;
+    }
+    const start = toLocal(o.startsAt);
+    const end = toLocal(o.endsAt);
+    const shift = (l: string) => `${addDays(l.slice(0, 10), days)}${l.slice(10)}`;
+    expectKey(o, shift(toLocal(o.startsAt, o.timezone)).slice(0, 16));
+    onMove({
+      occurrence: o,
+      from: { allDay: false, start, end },
+      to: { allDay: false, start: shift(start), end: shift(end) },
+    });
+  };
+
+  useEffect(() => {
+    if (!drag) return;
+    const onMoveEvt = (e: PointerEvent) => {
+      const deltaMin = snap((e.clientY - drag.y) / PX_PER_MIN);
+      const col = drag.mode !== 'resize' ? colAt(e.clientX) : null;
+      const deltaDays = col === null ? 0 : col - drag.col;
+      const d = dragRef.current;
+      if (!d) return;
+      setDrag({
+        ...d,
+        deltaMin,
+        deltaDays,
+        moved: d.moved || Math.abs(e.clientY - d.y) > 3 || Math.abs(e.clientX - d.x) > 3,
+      });
+    };
+    const onUp = () => {
+      const d = dragRef.current;
+      setDrag(null);
+      if (d && d.moved) {
+        justDragged.current = true;
+        if (d.mode === 'band') {
+          const b = band.find((x) => x.id === d.id);
+          if (b && d.deltaDays !== 0) commitBand(b.occurrence, d.deltaDays);
+          return;
+        }
+        const seg = segments.find((s) => s.id === d.id);
+        if (seg) commitMove(seg, d.deltaMin, d.deltaDays, d.mode === 'resize');
+      }
+    };
+    window.addEventListener('pointermove', onMoveEvt);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMoveEvt);
+      window.removeEventListener('pointerup', onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drag?.id, drag?.mode]);
+
+  // pointer drag on empty time (create)
+  useEffect(() => {
+    if (!create) return;
+    const onMoveEvt = (e: PointerEvent) => {
+      const c = createRef.current;
+      if (tapOnly || !c) return;
+      const endMin = Math.min(1440, Math.max(0, snap(c.startMin + (e.clientY - c.y) / PX_PER_MIN)));
+      setCreate({ ...c, endMin, moved: c.moved || Math.abs(e.clientY - c.y) > 3 });
+    };
+    const onUp = () => {
+      const c = createRef.current;
+      setCreate(null);
+      if (!c) return;
+      let a = Math.min(c.startMin, c.endMin);
+      let b = Math.max(c.startMin, c.endMin);
+      if (!c.moved || a === b) {
+        a = c.startMin;
+        b = Math.min(c.startMin + 60, 1440);
+      }
+      onCreate({ allDay: false, start: atMinutes(c.date, a), end: atMinutes(c.date, b) });
+    };
+    window.addEventListener('pointermove', onMoveEvt);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMoveEvt);
+      window.removeEventListener('pointerup', onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [create?.date, create?.startMin]);
+
+  // keyboard moves re-render the entry (another column, a new key after the refetch): focus follows
+  useEffect(() => {
+    const want = refocus.current;
+    if (!want || !columnsRef.current) return;
+    const root = columnsRef.current.closest('[data-calendar-grid]') ?? columnsRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (active?.dataset.eventLink === want.eventId) return;
+    const el =
+      root.querySelector<HTMLElement>(`[data-occurrence="${CSS.escape(want.occurrence)}"]`) ??
+      (want.alt
+        ? root.querySelector<HTMLElement>(`[data-occurrence="${CSS.escape(want.alt)}"]`)
+        : null) ??
+      root.querySelector<HTMLElement>(`[data-event-link="${CSS.escape(want.eventId)}"]`);
+    el?.focus();
+  });
+  useEffect(() => {
+    // a click anywhere ends the keyboard session
+    const clear = (e: PointerEvent) => {
+      // answering the scope dialog of that move keeps the session
+      if ((e.target as Element | null)?.closest?.('[role="dialog"]')) return;
+      refocus.current = null;
+    };
+    window.addEventListener('pointerdown', clear, true);
+    return () => window.removeEventListener('pointerdown', clear, true);
+  }, []);
+  const keepFocus = (eventId: string, occurrence: string) => {
+    refocus.current = { eventId, occurrence };
+  };
+  const onBlurEntry = (e: { relatedTarget: EventTarget | null }) => {
+    // focus moved elsewhere by the user (not lost by a re-render)
+    const to = e.relatedTarget as Element | null;
+    // the scope dialog of this move takes focus for a moment: the session goes on
+    if (to && !to.closest?.('[role="dialog"]')) refocus.current = null;
+  };
+
+  const onBandKey = (o: Occurrence, id: string) => (e: KeyboardEvent) => {
+    if (!canDrag || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    keepFocus(o.eventId, id);
+    commitBand(o, e.key === 'ArrowLeft' ? -1 : 1);
+  };
+
+  const onKey = (seg: Segment) => (e: KeyboardEvent) => {
+    if (!canDrag) return;
+    const keys: Record<string, [number, number]> = {
+      ArrowUp: [-15, 0],
+      ArrowDown: [15, 0],
+      ArrowLeft: [0, -1],
+      ArrowRight: [0, 1],
+    };
+    const k = keys[e.key];
+    if (!k) return;
+    e.preventDefault();
+    keepFocus(seg.occurrence.eventId, seg.id);
+    if (e.shiftKey) {
+      if (k[0] !== 0) commitMove(seg, k[0], 0, true);
+      return;
+    }
+    commitMove(seg, k[0], k[1], false);
+  };
+
+  const preview = (p: Placed): { date: string; top: number; height: number } | null => {
+    if (!drag || drag.id !== p.id || !drag.moved) return null;
+    const resize = drag.mode === 'resize';
+    const startMin = resize ? p.startMin : p.startMin + drag.deltaMin;
+    const length = Math.max(15, p.endMin - p.startMin + (resize ? drag.deltaMin : 0));
+    const date = resize ? p.date : addDays(p.date, drag.deltaDays);
+    return { date, top: startMin * PX_PER_MIN, height: length * PX_PER_MIN };
+  };
+
+  const block = (p: Placed) => {
+    const o = p.occurrence;
+    const past = p.date < today || (p.date === now.date && p.endMin <= now.minutes);
+    const pv = preview(p);
+    return (
+      <button
+        // a single event keeps its element when moved within the day (its key is its start)
+        key={o.recurring ? p.id : o.eventId}
+        type="button"
+        data-event-link={o.eventId}
+        data-occurrence={p.id}
+        onBlur={onBlurEntry}
+        aria-describedby={canDrag ? 'calendar-drag-help' : undefined}
+        onClick={(e) => {
+          if (justDragged.current) {
+            justDragged.current = false;
+            e.preventDefault();
+            return;
+          }
+          onOpenEvent(o);
+        }}
+        onKeyDown={onKey(p)}
+        onPointerDown={(e: ReactPointerEvent) => {
+          if (!canDrag || e.button !== 0) return;
+          const mode = (e.target as HTMLElement).dataset.resize ? 'resize' : 'move';
+          e.stopPropagation();
+          setDrag({
+            id: p.id,
+            mode,
+            x: e.clientX,
+            y: e.clientY,
+            col: days.indexOf(p.date),
+            deltaMin: 0,
+            deltaDays: 0,
+            moved: false,
+          });
+        }}
+        style={{
+          top: `${pv ? pv.top : p.startMin * PX_PER_MIN}px`,
+          height: `${Math.max(pv ? pv.height : (p.endMin - p.startMin) * PX_PER_MIN, 18)}px`,
+          left: pv ? '0%' : `${(p.col / p.cols) * 100}%`,
+          width: pv ? '100%' : `${100 / p.cols}%`,
+          ...(pv && pv.date !== p.date
+            ? { transform: `translateX(${(days.indexOf(pv.date) - days.indexOf(p.date)) * 100}%)` }
+            : {}),
+        }}
+        className={cn(
+          'absolute overflow-hidden rounded-md border border-border-strong bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink hover:z-10 focus:z-10',
+          past && 'text-muted',
+          pv && 'z-20 opacity-80 shadow-lg',
+          canDrag && 'cursor-grab touch-none',
+        )}
+      >
+        <span className="flex items-center gap-1 font-medium">
+          {o.recurring && <Repeat aria-hidden="true" className="size-3 shrink-0" />}
+          <span className="truncate">
+            {o.title}
+            <span className="sr-only">,</span>
+          </span>
+        </span>
+        <span className="block truncate">
+          {formatTime(p.start)}
+          <span className="sr-only"> – {formatTime(p.end)}</span>
+        </span>
+        {canDrag && (
+          <span
+            aria-hidden="true"
+            data-resize="true"
+            className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize"
+          />
+        )}
+      </button>
+    );
+  };
+
+  const template = { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` };
+
+  return (
+    <div data-calendar-grid className="rounded-lg border border-border bg-surface">
+      {canDrag && (
+        <p id="calendar-drag-help" className="sr-only">
+          Arrow keys move by 15 minutes or one day; Shift with up or down changes the length.
+        </p>
+      )}
+      {canDrag && (
+        <p id="calendar-band-help" className="sr-only">
+          Left and right arrow keys move by one day.
+        </p>
+      )}
+      <div className="flex border-b border-border">
+        <div className="w-14 shrink-0" />
+        <div className="grid flex-1" style={template}>
+          {days.map((d) => (
+            <div
+              key={d}
+              className={cn(
+                'border-l border-border px-1 py-1 text-center text-xs',
+                d === today ? 'font-semibold text-primary' : 'text-muted',
+              )}
+            >
+              {formatDay(d)}
+            </div>
+          ))}
+        </div>
+      </div>
+      <section aria-label="All day" className="flex border-b border-border">
+        <div className="w-14 shrink-0 px-1 py-1 text-right text-xs text-muted">All day</div>
+        <div className="grid flex-1 gap-y-0.5 py-1" style={template}>
+          {band.map((b) => (
+            <button
+              key={b.occurrence.recurring ? b.id : b.occurrence.eventId}
+              type="button"
+              data-event-link={b.occurrence.eventId}
+              data-occurrence={b.id}
+              aria-describedby={canDrag ? 'calendar-band-help' : undefined}
+              onBlur={onBlurEntry}
+              onKeyDown={onBandKey(b.occurrence, b.id)}
+              onPointerDown={(e: ReactPointerEvent) => {
+                if (!canDrag || e.button !== 0) return;
+                const col = colAt(e.clientX);
+                setDrag({
+                  id: b.id,
+                  mode: 'band',
+                  x: e.clientX,
+                  y: e.clientY,
+                  col: col ?? 0,
+                  deltaMin: 0,
+                  deltaDays: 0,
+                  moved: false,
+                });
+              }}
+              onClick={(e) => {
+                if (justDragged.current) {
+                  justDragged.current = false;
+                  e.preventDefault();
+                  return;
+                }
+                onOpenEvent(b.occurrence);
+              }}
+              style={{
+                gridColumn: `${days.indexOf(b.from) + 1} / ${days.indexOf(b.to) + 2}`,
+              }}
+              className="mx-0.5 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong"
+            >
+              {b.occurrence.title}
+              <span className="sr-only">, all day</span>
+            </button>
+          ))}
+          {days.map((d, i) => (
+            <ul
+              key={d}
+              aria-label={`Tasks ${formatDay(d)}`}
+              data-drop-date={d}
+              style={{ gridColumn: `${i + 1} / ${i + 2}` }}
+              className="flex min-h-6 flex-col gap-0.5 px-0.5"
+              {...dropProps(d, data, canDrag, onMoveTask)}
+            >
+              {tasksOn(d).map((t) => (
+                <li key={t.id}>
+                  <TaskChip task={t} canDrag={canDrag} taskLink={taskLink} />
+                </li>
+              ))}
+            </ul>
+          ))}
+        </div>
+      </section>
+      <div ref={scrollRef} className="max-h-[70dvh] overflow-y-auto">
+        <div className="flex">
+          <div className="w-14 shrink-0" aria-hidden="true">
+            {Array.from({ length: 24 }, (_, h) => (
+              <div
+                key={h}
+                style={{ height: HOUR_PX }}
+                className="pr-1 text-right text-xs text-muted"
+              >
+                {h === 0 ? '' : formatTime(atMinutes('2000-01-01', h * 60))}
+              </div>
+            ))}
+          </div>
+          <div ref={columnsRef} className="relative grid flex-1" style={template}>
+            {days.map((d, i) => (
+              <div
+                key={d}
+                role="group"
+                aria-label={formatDay(d)}
+                data-date={d}
+                onPointerDown={(e: ReactPointerEvent<HTMLDivElement>) => {
+                  if (!canCreate || e.button !== 0 || e.target !== e.currentTarget) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const startMin = Math.min(
+                    1425,
+                    Math.max(0, Math.floor((e.clientY - rect.top) / PX_PER_MIN / 15) * 15),
+                  );
+                  setCreate({ date: d, startMin, endMin: startMin, y: e.clientY, moved: false });
+                }}
+                className={cn(
+                  'relative border-l border-border',
+                  canCreate && 'cursor-crosshair touch-none',
+                )}
+                style={{
+                  height: 24 * HOUR_PX,
+                  backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${HOUR_PX - 1}px, var(--color-border) ${HOUR_PX - 1}px, var(--color-border) ${HOUR_PX}px)`,
+                }}
+              >
+                {placed[i]!.map(block)}
+                {create && create.date === d && create.moved && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0.5 rounded-md bg-primary/20 ring-1 ring-primary"
+                    style={{
+                      top: Math.min(create.startMin, create.endMin) * PX_PER_MIN,
+                      height: Math.abs(create.endMin - create.startMin) * PX_PER_MIN,
+                    }}
+                  />
+                )}
+                {d === now.date && (
+                  <div
+                    role="presentation"
+                    data-testid="now-line"
+                    className="pointer-events-none absolute inset-x-0 z-30 border-t-2 border-danger"
+                    style={{ top: now.minutes * PX_PER_MIN }}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Month: six weeks of day cells with events and task chips (chips drag to another day). */
+function MonthGrid({
+  days,
+  month,
+  data,
+  today,
+  canDrag,
+  onOpenEvent,
+  taskLink,
+  onMoveTask,
+}: {
+  days: string[];
+  month: string;
+  data: CalendarResponse;
+  today: string;
+  canDrag: boolean;
+  onOpenEvent: (o: Occurrence) => void;
+  taskLink: TaskLinkFn;
+  onMoveTask: (task: Task, date: string) => void;
+}) {
+  const band = bandItems(data.events, days);
+  const timed = timedSegments(data.events, days);
+  return (
+    <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-border bg-surface">
+      {days.slice(0, 7).map((d) => (
+        <div
+          key={`h-${d}`}
+          className="border-b border-border px-1 py-1 text-center text-xs text-muted"
+        >
+          {formatDay(d).slice(0, 3)}
+        </div>
+      ))}
+      {days.map((d) => {
+        const items = [
+          ...band
+            .filter((b) => b.from <= d && b.to >= d)
+            .map((b) => ({ o: b.occurrence, seg: undefined })),
+          ...timed
+            .filter((s) => s.date === d)
+            .sort((a, b) => a.startMin - b.startMin)
+            .map((s) => ({ o: s.occurrence, seg: s })),
+        ];
+        return (
+          <div
+            key={d}
+            role="group"
+            aria-label={formatDay(d)}
+            data-drop-date={d}
+            className={cn(
+              'flex min-h-24 flex-col gap-0.5 border-t border-l border-border p-1',
+              d.slice(0, 7) !== month && 'bg-surface-raised/50',
+            )}
+            {...dropProps(d, data, canDrag, onMoveTask)}
+          >
+            <span
+              className={cn(
+                'self-end text-xs',
+                d === today
+                  ? 'rounded-full bg-primary px-1.5 font-semibold text-on-primary'
+                  : 'text-muted',
+              )}
+            >
+              {Number(d.slice(8, 10))}
+            </span>
+            {items.map(({ o, seg }) => (
+              <button
+                key={`${o.eventId}|${o.key}`}
+                type="button"
+                data-event-link={o.eventId}
+                onClick={() => onOpenEvent(o)}
+                className="truncate rounded px-1 text-left text-xs text-ink hover:bg-surface-raised"
+              >
+                {seg && <span className="text-muted">{formatTime(seg.start)} </span>}
+                {o.title}
+                <span className="sr-only">
+                  {seg ? ` until ${formatTime(seg.end)}` : ', all day'}
+                </span>
+              </button>
+            ))}
+            {data.tasks
+              .filter((t) => t.dueDate === d)
+              .map((t) => (
+                <TaskChip key={t.id} task={t} canDrag={canDrag} taskLink={taskLink} />
+              ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Narrow: the days as a list (agenda-like), no drag. */
+function ListView({
+  days,
+  data,
+  onOpenEvent,
+  taskLink,
+  onCreateDay,
+}: {
+  days: string[];
+  data: CalendarResponse;
+  onOpenEvent: (o: Occurrence) => void;
+  taskLink: TaskLinkFn;
+  onCreateDay?: (date: string) => void;
+}) {
+  const band = bandItems(data.events, days);
+  const timed = timedSegments(data.events, days);
+  return (
+    <div className="flex flex-col gap-4">
+      {days.map((d) => {
+        const allDay = band.filter((b) => b.from <= d && b.to >= d);
+        const segs = timed.filter((s) => s.date === d).sort((a, b) => a.startMin - b.startMin);
+        const tasks = data.tasks.filter((t) => t.dueDate === d);
+        const empty = allDay.length + segs.length + tasks.length === 0;
+        return (
+          <section key={d} aria-label={formatDay(d)}>
+            <div className="mb-1 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-heading">{formatDay(d)}</h3>
+              {onCreateDay && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`New event on ${formatDay(d)}`}
+                  onClick={() => onCreateDay(d)}
+                >
+                  <Plus aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+            {empty ? (
+              <p className="text-sm text-muted">Nothing planned.</p>
+            ) : (
+              <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+                {allDay.map((b) => (
+                  <li key={b.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
+                    <span className="w-24 shrink-0 text-xs text-muted">All day</span>
+                    <button
+                      type="button"
+                      data-event-link={b.occurrence.eventId}
+                      className="min-w-0 flex-1 truncate text-left hover:underline"
+                      onClick={() => onOpenEvent(b.occurrence)}
+                    >
+                      {b.occurrence.title}
+                    </button>
+                  </li>
+                ))}
+                {segs.map((s) => (
+                  <li key={s.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
+                    <span className="w-24 shrink-0 text-xs tabular-nums text-muted">
+                      {formatTime(s.start)} – {formatTime(s.end)}
+                    </span>
+                    <button
+                      type="button"
+                      data-event-link={s.occurrence.eventId}
+                      className="min-w-0 flex-1 truncate text-left hover:underline"
+                      onClick={() => onOpenEvent(s.occurrence)}
+                    >
+                      {s.occurrence.title}
+                    </button>
+                  </li>
+                ))}
+                {tasks.map((t) => (
+                  <li key={t.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
+                    <span className="w-24 shrink-0 text-xs text-muted">Task</span>
+                    <div className="min-w-0 flex-1">
+                      <TaskChip task={t} canDrag={false} taskLink={taskLink} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}

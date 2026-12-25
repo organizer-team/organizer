@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { generateKeyBetween } from 'fractional-indexing';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppProviders } from '../App.tsx';
@@ -207,6 +207,117 @@ describe('Project page', () => {
       }),
     );
     expect(await screen.findByText('Task completed')).toBeInTheDocument();
+  });
+
+  it('linked task checkbox ticks instantly while the task is still being read', async () => {
+    const { p, calls } = projectApi();
+    const task = fullTask(taskEntry(1, { title: 'task 1' }), { version: 4 });
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: 'todo', version: 4 }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/tasks/${task.id}`, async () => {
+        await delay('infinite');
+        return HttpResponse.json(task);
+      }),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const box = await screen.findByRole('checkbox', { name: 'Done: task 1' });
+    await userEvent.click(box);
+    // checked before the task has been read (no PATCH yet)
+    await waitFor(() => expect(box).toBeChecked());
+    expect(calls.filter((c) => c.method === 'PATCH')).toEqual([]);
+  });
+
+  it('linked task without a version: not ticked until the task is read, then PATCH with its version', async () => {
+    const { p, calls } = projectApi();
+    const task = fullTask(taskEntry(1, { title: 'task 1' }), { version: 6 });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: 'todo' }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/tasks/${task.id}`, async () => {
+        await gate;
+        return HttpResponse.json(task);
+      }),
+      http.patch(`${API}/api/tasks/${task.id}`, async ({ request }) => {
+        calls.push({ method: 'PATCH', path: `/api/tasks/${task.id}`, body: await request.json() });
+        return HttpResponse.json({ ...task, status: 'done', done: true, version: 7 });
+      }),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const box = await screen.findByRole('checkbox', { name: 'Done: task 1' });
+    await userEvent.click(box);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(box).not.toBeChecked();
+    release();
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({
+        baseVersion: 6,
+        status: 'done',
+      }),
+    );
+  });
+
+  it('linked task checkbox rolls back when reading the task fails', async () => {
+    const { p } = projectApi();
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: 'todo', version: 4 }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/tasks/${uuid(3001)}`, () =>
+        HttpResponse.json({ error: 'internal_error' }, { status: 500 }),
+      ),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const box = await screen.findByRole('checkbox', { name: 'Done: task 1' });
+    await userEvent.click(box);
+    expect(await screen.findByText('Couldn’t update. Try again')).toBeInTheDocument();
+    await waitFor(() => expect(box).not.toBeChecked());
+  });
+
+  it('linked "Ask me" routine: ticks, asks the date; Cancel rolls back', async () => {
+    const { p, calls } = projectApi();
+    const task = fullTask(taskEntry(1, { title: 'task 1' }), {
+      version: 4,
+      repeatRule: 'FREQ=WEEKLY',
+      repeatMode: 'ask',
+      dueDate: '2030-01-18',
+    });
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: 'todo', version: 4 }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/tasks/${task.id}`, () => HttpResponse.json(task)),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const box = await screen.findByRole('checkbox', { name: 'Done: task 1' });
+    await userEvent.click(box);
+    const dialog = await screen.findByRole('dialog', { name: 'Next due date' });
+    expect(box).toBeChecked();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(box).not.toBeChecked());
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
   });
 
   it('linked task: "Remove from project" unlinks at once; Undo links it again', async () => {

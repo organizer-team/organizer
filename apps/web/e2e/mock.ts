@@ -148,6 +148,8 @@ export interface ApiState {
   writes: { method: string; path: string; body: unknown }[];
   /** Project → task links (task card step). */
   links: { id: string; projectId: string; taskId: string }[];
+  /** Events (agenda and calendar step), wall clock in UTC (the e2e browser zone). */
+  events: E2eEvent[];
   /** Answer every request with this status (e.g. 401). */
   failWith?: number;
 }
@@ -162,6 +164,7 @@ export async function mockApi(
     familyRole?: string;
     projects?: Record<string, unknown>[];
     tasks?: Record<string, unknown>[];
+    events?: E2eEvent[];
   } = {},
 ): Promise<ApiState> {
   const state: ApiState = {
@@ -189,6 +192,7 @@ export async function mockApi(
     tasks: init.tasks ?? [],
     writes: [],
     links: [],
+    events: init.events ?? [],
     failWith: init.failWith,
   };
   const me = () => ({
@@ -310,6 +314,97 @@ export function e2eTask(n: number, title: string) {
 }
 
 const card = { openTasks: [], openTaskCount: 0, docCount: 0, upcomingEventCount: 0, areas: [] };
+
+/** An event of the mocked API: timed, in UTC; `rrule` only `FREQ=WEEKLY` (or none). */
+export interface E2eEvent {
+  id: string;
+  title: string;
+  startLocal: string;
+  endLocal: string;
+  rrule: string | null;
+  version: number;
+  /** Moved occurrences ("Only this event"): key → new local times. */
+  exceptions: Record<string, { fields: { startLocal: string; endLocal: string } }>;
+}
+
+export function e2eEvent(
+  n: number,
+  title: string,
+  startLocal: string,
+  endLocal: string,
+  rrule: string | null = null,
+): E2eEvent {
+  return {
+    id: `00000000-0000-4000-8000-${String(5000 + n).padStart(12, '0')}`,
+    title,
+    startLocal,
+    endLocal,
+    rrule,
+    version: 1,
+    exceptions: {},
+  };
+}
+
+const iso = (local: string) => `${local}:00.000Z`;
+const addDaysIso = (date: string, n: number) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+function fullEvent(e: E2eEvent) {
+  return {
+    ...base(e.id, FAMILY),
+    version: e.version,
+    home: 'inbox',
+    folderId: null,
+    title: e.title,
+    description: '',
+    allDay: false,
+    startLocal: e.startLocal,
+    endLocal: e.endLocal,
+    startDate: null,
+    endDate: null,
+    timezone: 'UTC',
+    rrule: e.rrule,
+    exceptions: e.exceptions,
+    startsAt: iso(e.startLocal),
+    endsAt: iso(e.endLocal),
+    recurrenceEndsAt: e.rrule ? null : iso(e.endLocal),
+    location: null,
+    position: 'a0',
+  };
+}
+
+/** The occurrences of the events overlapping `[from, to)` (dates, UTC). */
+function occurrences(state: ApiState, from: string, to: string) {
+  const out: Record<string, unknown>[] = [];
+  for (const e of state.events) {
+    const span = Date.parse(iso(e.endLocal)) - Date.parse(iso(e.startLocal));
+    const starts: string[] = [];
+    if (e.rrule) {
+      for (let d = e.startLocal.slice(0, 10); d < to; d = addDaysIso(d, 7))
+        starts.push(`${d}${e.startLocal.slice(10)}`);
+    } else starts.push(e.startLocal);
+    for (const key of starts) {
+      const moved = e.exceptions[key]?.fields;
+      const start = moved?.startLocal ?? key;
+      const end =
+        moved?.endLocal ?? new Date(Date.parse(iso(key)) + span).toISOString().slice(0, 16);
+      if (end.slice(0, 10) < from || start.slice(0, 10) >= to) continue;
+      out.push({
+        eventId: e.id,
+        key,
+        title: e.title,
+        startsAt: iso(start),
+        endsAt: iso(end),
+        allDay: false,
+        timezone: 'UTC',
+        recurring: e.rrule !== null,
+        modified: moved !== undefined,
+        location: null,
+      });
+    }
+  }
+  return out.sort((a, b) => (String(a.startsAt) < String(b.startsAt) ? -1 : 1));
+}
 
 /** Content routes of the lists step; null when not handled. */
 async function contentRoute(
@@ -477,6 +572,103 @@ async function contentRoute(
     t.version = Number(t.version) + 1;
     state.writes.push({ method, path, body });
     return { status: 200, body: fullTask(t) };
+  }
+  const taskRead = (t: Record<string, unknown>) => fullTask(t);
+  if (/^\/api\/spaces\/[^/]+\/agenda$/.test(path) && method === 'GET') {
+    const today = new Date().toISOString().slice(0, 10);
+    const tomorrow = addDaysIso(today, 1);
+    const nowIso = new Date().toISOString();
+    const agendaTask = (t: Record<string, unknown>) => ({
+      kind: 'task',
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      done: t.status === 'done',
+      dueDate: t.dueDate ?? null,
+      completedAt: null,
+      completedBy: null,
+      isRoutine: false,
+      assignee: null,
+      version: t.version,
+      links: [],
+    });
+    const day = (d: string) => [
+      ...occurrences(state, d, addDaysIso(d, 1)).map((o) => ({
+        ...o,
+        kind: 'event',
+        id: o.eventId,
+        ended: String(o.endsAt) <= nowIso && d === today,
+        dayIndex: 1,
+        dayCount: 1,
+        links: [],
+      })),
+      ...state.tasks.filter((t) => t.dueDate === d).map(agendaTask),
+    ];
+    return {
+      status: 200,
+      body: {
+        now: [],
+        overdue: [],
+        overdueTotal: 0,
+        today: day(today),
+        tomorrow: url.searchParams.get('showTomorrow') === 'false' ? [] : day(tomorrow),
+        truncated: { today: false, tomorrow: false },
+      },
+    };
+  }
+  if (/^\/api\/spaces\/[^/]+\/calendar$/.test(path) && method === 'GET') {
+    const from = url.searchParams.get('from') ?? '';
+    const to = url.searchParams.get('to') ?? '';
+    return {
+      status: 200,
+      body: {
+        events: occurrences(state, from, to),
+        tasks: state.tasks
+          .filter((t) => typeof t.dueDate === 'string' && t.dueDate >= from && t.dueDate < to)
+          .map(taskRead),
+        projects: [],
+      },
+    };
+  }
+  if (path === '/api/events' && method === 'POST') {
+    const b = body as { title: string; startLocal: string; endLocal: string };
+    const e = e2eEvent(state.events.length + 100, b.title, b.startLocal, b.endLocal);
+    state.events.push(e);
+    state.writes.push({ method, path, body });
+    return { status: 201, body: fullEvent(e) };
+  }
+  const eventLinks = /^\/api\/events\/([^/]+)\/links$/.exec(path);
+  if (eventLinks && method === 'GET')
+    return {
+      status: 200,
+      body: { home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] },
+    };
+  const occurrence = /^\/api\/events\/([^/]+)\/occurrences\/([^/]+)$/.exec(path);
+  if (occurrence && method === 'PATCH') {
+    const e = state.events.find((x) => x.id === occurrence[1]);
+    if (!e) return { status: 404, body: { error: 'not_found' } };
+    const b = body as { scope: string; startLocal?: string; endLocal?: string };
+    const key = decodeURIComponent(occurrence[2]!);
+    if (b.scope === 'this' && b.startLocal && b.endLocal)
+      e.exceptions[key] = { fields: { startLocal: b.startLocal, endLocal: b.endLocal } };
+    e.version += 1;
+    state.writes.push({ method, path, body });
+    return { status: 200, body: { event: fullEvent(e) } };
+  }
+  const event = /^\/api\/events\/([^/]+)$/.exec(path);
+  if (event && method === 'GET') {
+    const e = state.events.find((x) => x.id === event[1]);
+    return e ? { status: 200, body: fullEvent(e) } : { status: 404, body: { error: 'not_found' } };
+  }
+  if (event && method === 'PATCH') {
+    const e = state.events.find((x) => x.id === event[1]);
+    if (!e) return { status: 404, body: { error: 'not_found' } };
+    const fields = { ...(body as Record<string, unknown>) };
+    delete fields.baseVersion;
+    Object.assign(e, fields);
+    e.version += 1;
+    state.writes.push({ method, path, body });
+    return { status: 200, body: fullEvent(e) };
   }
   return null;
 }
