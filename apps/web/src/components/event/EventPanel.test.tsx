@@ -533,18 +533,77 @@ describe('EventPanel', () => {
     );
   });
 
-  it('409: the fresh value and "Updated by <name>"', async () => {
+  it('409: the typed title stays with "Not saved"; Use theirs shows the fresh value', async () => {
     eventServer(sampleEvent(), {
       conflict: sampleEvent({ title: 'Changed', version: 4, updatedBy: uuid(77) }),
     });
     renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
     const p = await panel();
     const title = await within(p).findByLabelText('Title');
+    const typed = `${(title as HTMLTextAreaElement).value} x`;
     await userEvent.type(title, ' x{Enter}');
     expect(
       await screen.findByText('Updated by Sam Lee — your change was not applied'),
     ).toBeInTheDocument();
+    expect(await within(p).findByText('Not saved —')).toBeInTheDocument();
+    expect(within(p).getByLabelText('Title')).toHaveValue(typed);
+    await userEvent.click(within(p).getByRole('button', { name: 'Use theirs for the title' }));
     await waitFor(() => expect(within(p).getByLabelText('Title')).toHaveValue('Changed'));
+  });
+
+  it('a failed location save keeps the text; a plain focus and blur sends nothing', async () => {
+    eventServer(sampleEvent());
+    let patches = 0;
+    server.use(
+      http.patch(`${API}/api/events/:id`, () => {
+        patches += 1;
+        return HttpResponse.json({ error: 'internal_error' }, { status: 500 });
+      }),
+    );
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    const p = await panel();
+    const loc = await within(p).findByLabelText('Location');
+    await userEvent.clear(loc);
+    await userEvent.type(loc, 'Room 4{Enter}');
+    expect(await within(p).findByText('Not saved —')).toBeInTheDocument();
+    expect(loc).toHaveValue('Room 4');
+    expect(patches).toBe(1);
+    await userEvent.click(loc);
+    await userEvent.tab();
+    expect(patches).toBe(1);
+    expect(within(p).getByText('Not saved —')).toBeInTheDocument();
+    expect(loc).toHaveValue('Room 4');
+  });
+
+  it('a failed description save keeps the typed text with Not saved — Retry', async () => {
+    eventServer(sampleEvent());
+    let fail = true;
+    const bodies: unknown[] = [];
+    server.use(
+      http.patch(`${API}/api/events/:id`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        if (fail) return HttpResponse.json({ error: 'internal_error' }, { status: 500 });
+        return HttpResponse.json(
+          sampleEvent({ description: body.description as string, version: 4 }),
+        );
+      }),
+    );
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    const p = await panel();
+    const edit = within(p).queryByRole('button', { name: 'Edit description' });
+    if (edit) await userEvent.click(edit);
+    const box = await within(p).findByLabelText('Description');
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'Bring snacks' } });
+    fireEvent.blur(box);
+    expect(await within(p).findByText('Not saved —')).toBeInTheDocument();
+    expect(within(p).getByTestId('task-description')).toHaveTextContent('Bring snacks');
+    fail = false;
+    await userEvent.click(within(p).getByRole('button', { name: 'Retry saving the description' }));
+    await waitFor(() => expect(bodies.at(-1)).toMatchObject({ description: 'Bring snacks' }));
+    await waitFor(() => expect(within(p).queryByText('Not saved —')).toBeNull());
+    expect(within(p).getByTestId('task-description')).toHaveTextContent('Bring snacks');
   });
 
   it('a live update does not overwrite a focused time field', async () => {

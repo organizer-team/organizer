@@ -170,6 +170,7 @@ export function SearchPalette({
   return (
     <Modal open={open} onOpenChange={onOpenChange} title="Search" className="max-w-xl">
       <input
+        data-palette-input=""
         role="combobox"
         aria-label="Search"
         aria-expanded="true"

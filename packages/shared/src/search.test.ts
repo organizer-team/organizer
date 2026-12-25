@@ -40,6 +40,8 @@ describe('search', () => {
       spaceId: id,
       spaceName: 'S',
       title: 'T',
+      home: 'resources',
+      folderId: id,
       homePath: [{ id, title: 'F' }],
       archived: false,
       snippet: { text: 'a match', match: [2, 7] },
@@ -58,6 +60,9 @@ describe('search', () => {
       false,
     );
     expect(SearchItem.safeParse({ ...item, type: 'space' }).success).toBe(false);
+    expect(SearchItem.safeParse({ ...item, home: 'archive' }).success).toBe(false);
+    expect(SearchItem.safeParse({ ...item, home: undefined }).success).toBe(false);
+    expect(SearchItem.parse({ ...item, home: 'inbox', folderId: null }).folderId).toBeNull();
     expect(SearchItem.safeParse({ ...item, snippet: { text: 'x', match: [3, 2] } }).success).toBe(
       false,
     );

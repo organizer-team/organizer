@@ -29,15 +29,13 @@ const placeLabels: Record<PlaceFilter, string> = {
 };
 
 /**
- * Where a result lives, as far as the result tells: archived → Archive; a folder, or anything with
- * folders above it → Resources; another item → Inbox (the result has no `home`, so an item at the
- * Resources root also counts as Inbox); projects and areas → none.
+ * Where a result lives: archived → Archive; else its `home` (`inbox`, `resources`: folders and items
+ * in Resources, the root included); projects and areas → none.
  */
 export function placeOf(r: SearchItem): PlaceFilter | null {
   if (r.archived) return 'archive';
-  if (r.type === 'folder' || r.homePath.length > 0) return 'resources';
-  if (r.type === 'project' || r.type === 'area') return null;
-  return 'inbox';
+  if (r.home === 'inbox' || r.home === 'resources') return r.home;
+  return null;
 }
 
 /** The results that pass the filters (none chosen in a group: that group lets everything through). */
@@ -88,11 +86,25 @@ export function SearchPage() {
   const textSearched = search.data?.pages[0]?.textSearched ?? true;
   // the filters work on loaded pages: when they hide a whole page, load a few more by themselves
   const pagesLoaded = search.data?.pages.length ?? 0;
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = search;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, isFetchNextPageError } = search;
+  // a failed page stops every automatic load (no request loop) until Retry
   useEffect(() => {
-    if (items.length === 0 && hasNextPage && !isFetchingNextPage && pagesLoaded < 5)
+    if (
+      items.length === 0 &&
+      hasNextPage &&
+      !isFetchingNextPage &&
+      !isFetchNextPageError &&
+      pagesLoaded < 5
+    )
       void fetchNextPage();
-  }, [items.length, hasNextPage, isFetchingNextPage, pagesLoaded, fetchNextPage]);
+  }, [
+    items.length,
+    hasNextPage,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    pagesLoaded,
+    fetchNextPage,
+  ]);
 
   const chip = (label: string, on: boolean, onClick: () => void) => (
     <Button
@@ -145,7 +157,7 @@ export function SearchPage() {
           <p aria-busy="true" className="py-8 text-center text-muted">
             Searching…
           </p>
-        ) : search.isError ? (
+        ) : search.isError && !isFetchNextPageError ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t search.</p>
             <Button variant="outline" onClick={() => void search.refetch()}>
@@ -196,11 +208,20 @@ export function SearchPage() {
             ))}
           </ul>
         )}
-        <LoadMore
-          hasMore={search.hasNextPage}
-          loading={search.isFetchingNextPage}
-          onLoad={() => void search.fetchNextPage()}
-        />
+        {isFetchNextPageError && !isFetchingNextPage ? (
+          <div role="alert" className="mt-4 flex items-center justify-center gap-3 text-sm">
+            <span>Couldn’t load more</span>
+            <Button variant="outline" size="sm" onClick={() => void fetchNextPage()}>
+              Retry
+            </Button>
+          </div>
+        ) : (
+          <LoadMore
+            hasMore={search.hasNextPage}
+            loading={search.isFetchingNextPage}
+            onLoad={() => void search.fetchNextPage()}
+          />
+        )}
       </section>
     </>
   );

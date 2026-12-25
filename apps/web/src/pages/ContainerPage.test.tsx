@@ -537,3 +537,78 @@ describe('Area page', () => {
     );
   });
 });
+
+describe('Project and area that cannot be shown', () => {
+  const S = personalSpace.id;
+  const ID = uuid(1999);
+  const notFound = (kind: string, status: string, spaceId = S) =>
+    server.use(
+      http.get(`${API}/api/${kind}/${ID}`, () =>
+        HttpResponse.json({ error: 'not_found' }, { status: 404 }),
+      ),
+      http.get(`${API}/api/${kind}/${ID}/links`, () =>
+        HttpResponse.json({ error: 'not_found' }, { status: 404 }),
+      ),
+      http.post(`${API}/api/items/resolve`, () =>
+        HttpResponse.json({
+          items: [
+            status === 'trashed'
+              ? { id: ID, status, type: 'project', title: 'Old', spaceId }
+              : { id: ID, status },
+          ],
+        }),
+      ),
+    );
+
+  it('a project 404 that no longer exists: its screen, a way back, no Retry', async () => {
+    notFound('projects', 'purged');
+    renderAt(`/s/${S}/projects/${ID}`);
+    expect(await screen.findByText('This project no longer exists')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to Projects' })).toHaveAttribute(
+      'href',
+      `/s/${S}/projects`,
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('a project in the trash: "Open in trash" for an editor', async () => {
+    notFound('projects', 'trashed');
+    renderAt(`/s/${S}/projects/${ID}`);
+    expect(await screen.findByText('This project is in the trash')).toBeVisible();
+    expect(await screen.findByRole('link', { name: 'Open in trash' })).toHaveAttribute(
+      'href',
+      `/s/${S}/trash`,
+    );
+  });
+
+  it('an area without access', async () => {
+    notFound('areas', 'no_access');
+    renderAt(`/s/${S}/areas/${ID}`);
+    expect(await screen.findByText('You don’t have access to this area')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to Areas' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Open in trash' })).toBeNull();
+  });
+
+  it('the check fails: "Couldn’t check this project" with Retry', async () => {
+    let fail = true;
+    server.use(
+      http.get(`${API}/api/projects/${ID}`, () =>
+        HttpResponse.json({ error: 'not_found' }, { status: 404 }),
+      ),
+      http.get(`${API}/api/projects/${ID}/links`, () =>
+        HttpResponse.json({ error: 'not_found' }, { status: 404 }),
+      ),
+      http.post(`${API}/api/items/resolve`, () =>
+        fail
+          ? HttpResponse.json({ error: 'invalid_request' }, { status: 400 })
+          : HttpResponse.json({ items: [{ id: ID, status: 'purged' }] }),
+      ),
+    );
+    renderAt(`/s/${S}/projects/${ID}`);
+    expect(await screen.findByText('Couldn’t check this project')).toBeVisible();
+    expect(screen.queryByText('This project no longer exists')).toBeNull();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('This project no longer exists')).toBeVisible();
+  });
+});

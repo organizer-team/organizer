@@ -38,7 +38,15 @@ export const SearchSnippet = z.object({
 export type SearchSnippet = z.infer<typeof SearchSnippet>;
 
 /**
- * One result. `homePath`: the folders above it, root first (items in Resources and folders; `[]`
+ * Where a result lives (NV-05 place filter): an item's own home (`inbox` | `resources`), a folder
+ * `resources`, a project `project`, an area `area`. Archived rows keep their real home (`archived`).
+ */
+export const SearchHome = z.enum(['inbox', 'resources', 'project', 'area']);
+export type SearchHome = z.infer<typeof SearchHome>;
+
+/**
+ * One result. `home`: see `SearchHome`; `folderId`: an item's folder, a folder's parent (null: the
+ * Inbox, the Resources root, projects and areas). `homePath`: the folders above it, root first (items in Resources and folders; `[]`
  * otherwise). `archived`: the effective state (own `archivedAt` or inside an archived folder).
  * `snippet`: only for documents whose text matches; it can be absent even then, when the match's
  * position cannot be mapped (lower() changed the text's length before it, e.g. 'İ' under an ICU
@@ -50,6 +58,8 @@ export const SearchItem = z.object({
   spaceId: z.uuid(),
   spaceName: z.string(),
   title: z.string(),
+  home: SearchHome,
+  folderId: z.uuid().nullable(),
   homePath: z.array(HomePathEntry),
   archived: z.boolean(),
   snippet: SearchSnippet.optional(),

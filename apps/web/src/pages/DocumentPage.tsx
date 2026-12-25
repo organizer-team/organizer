@@ -29,6 +29,7 @@ import { LinkChips } from '../components/task/TaskPanel.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Modal } from '../components/ui/dialog.tsx';
 import { useAppearance } from '../lib/appearance.ts';
+import { useLeaveGuard } from '../lib/leave-guard.tsx';
 import { markPending } from '../lib/optimistic.ts';
 import { pushRecent } from '../lib/recent.ts';
 import { setAppStatus } from '../lib/status.ts';
@@ -362,6 +363,9 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
       session.setMe({ id: myId, name: myName, avatarUrl: myAvatar, color });
   }, [session, myId, myName, myAvatar, color]);
 
+  // DC-07: a pending title save or editor changes collab has not confirmed yet
+  const leaveGuard = useLeaveGuard(!collab.denied && (titleSaves > 0 || collab.unsynced > 0));
+
   if (collab.denied) return <Unavailable id={doc.id} closed />;
 
   const saveTitle = async (title: string, baseVersion: number) => {
@@ -419,6 +423,7 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
 
   return (
     <div className="flex flex-col gap-4">
+      {leaveGuard}
       <nav aria-label="Breadcrumb">
         <Link
           to={back.path}

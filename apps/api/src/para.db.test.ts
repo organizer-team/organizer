@@ -779,6 +779,44 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     expect((await call('GET', `/api/spaces/${t.space}/counts`, stranger)).statusCode).toBe(404);
   });
 
+  it('Inbox links: direct links to active projects and areas; trashed or archived ends not listed', async () => {
+    const t = await team('inbox-links');
+    const task = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Linked' });
+    const doc = await create(t.editor, 'documents', { spaceId: t.space, title: 'Plain' });
+    const p1 = await create(t.editor, 'projects', { spaceId: t.space, title: 'Trip' });
+    const a1 = await create(t.editor, 'areas', { spaceId: t.space, title: 'Home' });
+    const gone = await create(t.editor, 'projects', { spaceId: t.space, title: 'Gone' });
+    const old = await create(t.editor, 'areas', { spaceId: t.space, title: 'Old' });
+    for (const from of [
+      { type: 'project', id: p1.id },
+      { type: 'area', id: a1.id },
+      { type: 'project', id: gone.id },
+      { type: 'area', id: old.id },
+    ]) {
+      const res = await call('POST', '/api/links', t.editor, {
+        from,
+        to: { type: 'task', id: task.id },
+      });
+      expect(res.statusCode).toBe(201);
+    }
+    expect((await call('DELETE', `/api/projects/${gone.id}`, t.editor)).statusCode).toBe(204);
+    expect(
+      (await call('POST', `/api/areas/${old.id}/archive`, t.editor, { baseVersion: old.version }))
+        .statusCode,
+    ).toBe(200);
+    const items = (await page(t.viewer, `/api/spaces/${t.space}/inbox`)).items;
+    const byId = new Map(items.map((i) => [i.id, i]));
+    const links = byId.get(task.id)!.links as unknown[];
+    expect(links).toHaveLength(2);
+    expect(links).toEqual(
+      expect.arrayContaining([
+        { id: p1.id, title: 'Trip', kind: 'project' },
+        { id: a1.id, title: 'Home', kind: 'area' },
+      ]),
+    );
+    expect(byId.get(doc.id)!.links).toEqual([]);
+  });
+
   it('Resources: folders and items in one order, paginated; trashed folders hide their content', async () => {
     const t = await team('res');
     const f1 = await create(t.editor, 'folders', { spaceId: t.space, title: 'F1' }); // a0

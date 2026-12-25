@@ -211,6 +211,8 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     spaceId: string;
     spaceName: string;
     title: string;
+    home: string;
+    folderId: string | null;
     homePath: { id: string; title: string }[];
     archived: boolean;
     snippet?: { text: string; match: [number, number] };
@@ -325,6 +327,8 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
       spaceId: t.space,
       spaceName: 'kinds space',
       title: `E ${m}`,
+      home: 'inbox',
+      folderId: null,
       homePath: [],
       archived: false,
     });
@@ -473,6 +477,8 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     expect(got.get(y.id)).toMatchObject({ archived: true });
     expect(got.get(inY.id)).toMatchObject({
       archived: true,
+      home: 'resources',
+      folderId: y.id,
       homePath: [
         { id: x.id, title: `FX ${m}` },
         { id: y.id, title: `FY ${m}` },
@@ -482,6 +488,42 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     // a trashed space hides everything in it
     expect((await call('DELETE', `/api/spaces/${t.space}`, t.owner)).statusCode).toBe(204);
     expect(await find(t.owner, m)).toEqual([]);
+  });
+
+  it('home and folderId: Inbox, Resources root, folder, folder parent, project, area, archived', async () => {
+    const t = await team('home');
+    const m = marker();
+    const mk = (path: string, title: string, extra: object = {}) =>
+      create(t.editor, path, { spaceId: t.space, title: `${title} ${m}`, ...extra });
+    const inbox = await mk('documents', 'inbox');
+    const root = await mk('tasks', 'root', { home: 'resources' });
+    const folder = await mk('folders', 'F');
+    const sub = await mk('folders', 'S', { parentId: folder.id });
+    const inFolder = await mk('documents', 'in-folder', { folderId: folder.id });
+    const project = await mk('projects', 'proj');
+    const area = await mk('areas', 'area');
+    const archivedInbox = await mk('tasks', 'archived');
+    expect(
+      (
+        await call('POST', `/api/tasks/${archivedInbox.id}/archive`, t.editor, {
+          baseVersion: archivedInbox.version,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const got = new Map((await find(t.viewer, m)).map((h) => [h.id, h]));
+    expect(got.get(inbox.id)).toMatchObject({ home: 'inbox', folderId: null });
+    expect(got.get(root.id)).toMatchObject({ home: 'resources', folderId: null });
+    expect(got.get(folder.id)).toMatchObject({ home: 'resources', folderId: null });
+    expect(got.get(sub.id)).toMatchObject({ home: 'resources', folderId: folder.id });
+    expect(got.get(inFolder.id)).toMatchObject({ home: 'resources', folderId: folder.id });
+    expect(got.get(project.id)).toMatchObject({ home: 'project', folderId: null });
+    expect(got.get(area.id)).toMatchObject({ home: 'area', folderId: null });
+    expect(got.get(archivedInbox.id)).toMatchObject({
+      home: 'inbox',
+      folderId: null,
+      archived: true,
+    });
+    expect(got.size).toBe(8);
   });
 
   it('every space of the user, any role; never a space the user is not a member of', async () => {

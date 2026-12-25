@@ -40,6 +40,7 @@ import { RepeatEditor } from '../task/RepeatEditor.tsx';
 import {
   ChangedHint,
   DescriptionField,
+  NotSaved,
   formatStamp,
   LinkChips,
   Row,
@@ -531,8 +532,19 @@ function LocationField({
   const [draft, setDraft] = useState(event.location ?? '');
   const [pending, setPending] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
+  /** A location the server refused: kept until Retry, Use theirs or a new edit. */
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const at = useRef({ value: event.location ?? '', version: event.version, skip: false });
-  const shown = focused ? draft : (pending ?? event.location ?? '');
+  const shown = focused ? draft : (unsaved ?? pending ?? event.location ?? '');
+  const send = (t: string, version: number) => {
+    setPending(t);
+    setUnsaved(null);
+    void onSave(t === '' ? null : t, version)
+      .then((r) => {
+        if (r === null) setUnsaved(t);
+      })
+      .finally(() => setPending(null));
+  };
   return (
     <Row label="Location" htmlFor={id}>
       <input
@@ -542,7 +554,8 @@ function LocationField({
         maxLength={200}
         placeholder={readOnly ? '' : 'Add a location'}
         onFocus={() => {
-          const value = pending ?? event.location ?? '';
+          // a refused location is the baseline: a plain focus and blur sends nothing
+          const value = unsaved ?? pending ?? event.location ?? '';
           setFocused(true);
           setDraft(value);
           setHint(null);
@@ -567,14 +580,20 @@ function LocationField({
             return;
           }
           const t = draft.trim();
-          if (t !== at.current.value) {
-            setPending(t);
-            void onSave(t === '' ? null : t, at.current.version).finally(() => setPending(null));
-          } else if ((event.location ?? '') !== at.current.value)
+          if (t !== at.current.value) send(t, at.current.version);
+          else if (unsaved !== null) return;
+          else if ((event.location ?? '') !== at.current.value)
             setHint(`Changed by ${changedBy()}`);
         }}
         className={`${fieldClass} w-full`}
       />
+      {unsaved !== null && !focused && (
+        <NotSaved
+          what="location"
+          onRetry={() => send(unsaved, event.version)}
+          onUseTheirs={() => setUnsaved(null)}
+        />
+      )}
       <ChangedHint text={hint} />
     </Row>
   );

@@ -47,6 +47,11 @@ const inboxItems = [
   eventItem(3, { title: 'Dentist' }),
   taskItem(4, { title: 'Renew passport' }),
 ];
+// "Link to…" keeps an item in the Inbox with its chips (PA-02 c4): the first task is linked
+const inboxRows = inboxItems.map((i, n) => ({
+  ...i,
+  links: n === 0 ? [{ id: project(1).id, title: 'Holiday', kind: 'project' }] : [],
+}));
 
 const screenAt = (
   kind: 'inbox' | 'resources' | 'archive' | 'trash',
@@ -82,14 +87,14 @@ const variant = (story: Story, combo: keyof typeof combos): Story => ({
 });
 
 const inbox: Story = {
-  render: screenAt('inbox', { 'GET /api/spaces/:id/inbox': page(inboxItems) }),
+  render: screenAt('inbox', { 'GET /api/spaces/:id/inbox': page(inboxRows) }),
 };
 const inboxEmpty: Story = { render: screenAt('inbox', { 'GET /api/spaces/:id/inbox': page([]) }) };
 const inboxError: Story = { render: screenAt('inbox', { 'GET /api/spaces/:id/inbox': 'error' }) };
 const inboxViewer: Story = {
   render: screenAt(
     'inbox',
-    { 'GET /api/spaces/:id/inbox': page(inboxItems) },
+    { 'GET /api/spaces/:id/inbox': page(inboxRows) },
     { spaceId: sampleSpaces[2]!.id },
   ),
 };
@@ -124,6 +129,20 @@ const linkDialog: Story = {
       }),
     );
     await screen.findByRole('dialog', { name: 'Link “Call the plumber” to…' });
+    await screen.findByRole('button', { name: 'Holiday' });
+  },
+};
+
+const linkFileDialog: Story = {
+  render: inbox.render,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('checkbox', { name: 'Select Call the plumber' }));
+    await userEvent.click(
+      within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
+        name: 'Link & file',
+      }),
+    );
+    await screen.findByRole('dialog', { name: 'Link & file “Call the plumber”' });
     await screen.findByRole('button', { name: 'Holiday' });
   },
 };
@@ -266,6 +285,10 @@ export const LinkDialogLightCalm = variant(linkDialog, 'lightCalm');
 export const LinkDialogLightVivid = variant(linkDialog, 'lightVivid');
 export const LinkDialogDarkCalm = variant(linkDialog, 'darkCalm');
 export const LinkDialogDarkVivid = variant(linkDialog, 'darkVivid');
+export const LinkFileDialogLightCalm = variant(linkFileDialog, 'lightCalm');
+export const LinkFileDialogLightVivid = variant(linkFileDialog, 'lightVivid');
+export const LinkFileDialogDarkCalm = variant(linkFileDialog, 'darkCalm');
+export const LinkFileDialogDarkVivid = variant(linkFileDialog, 'darkVivid');
 export const ResourcesLightCalm = variant(resources, 'lightCalm');
 export const ResourcesLightVivid = variant(resources, 'lightVivid');
 export const ResourcesDarkCalm = variant(resources, 'darkCalm');

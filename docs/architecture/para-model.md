@@ -889,7 +889,7 @@ createdBy, updatedBy`; content objects add `archivedAt, archivedBy`.
 | Route | Body / query | Response | Errors |
 | --- | --- | --- | --- |
 | `GET /api/spaces/:id/counts` | | `{ inbox }` | 404 |
-| `GET /api/spaces/:id/inbox` | `limit, cursor` | items (tasks, documents, events mixed, `type`), newest arrival first | 404 |
+| `GET /api/spaces/:id/inbox` | `limit, cursor` | items (tasks, documents, events mixed, `type`, `links: [{ id, title, kind: project\|area }]`: direct links to active projects and areas, link position then owner id, one query per page; 2026-12-25), newest arrival first | 404 |
 | `GET /api/spaces/:id/resources` | `folderId?` (root if absent) | entries `{ entry: "folder" \| "item" \| "link", … }` by position | 404 |
 | `GET /api/spaces/:id/folders` | | flat folder tree `{ id, parentId, title, position }` (move dialog, breadcrumbs) | 404 |
 | `GET /api/spaces/:id/projects` | `status=active\|completed`, `sort=manual\|deadline\|title\|updated\|created`, `order=asc\|desc`, `include=openTasks`, `tz` (IANA, required with `include`) | projects (active by `sort`, default position; completed always by `completed_at desc`); with `include` card data (below) | 400, 404 |
@@ -989,7 +989,9 @@ everything in a trashed space; includes archived ones with `archived: true`, whe
 state (own `archived_at` or inside an archived folder). `q` is matched literally: the API escapes `\`, `%`
 and `_` and the query uses `ILIKE … ESCAPE '\'`.
 
-Item: `{ type, id, spaceId, spaceName, title, homePath: [{ id, title }], archived, snippet? }`. Order: title
+Item: `{ type, id, spaceId, spaceName, title, home, folderId, homePath: [{ id, title }], archived, snippet? }`
+(`home` 2026-12-25: an item's `inbox` | `resources`, a folder `resources`, a project `project`, an area
+`area`; archived rows keep their real home; `folderId` an item's folder or a folder's parent, else null). Order: title
 matches before text matches, then `updated_at desc, id`. `snippet` is up to 160 characters of `plain_text`
 around the first match, with the match offsets (`[start, end]`) so the client highlights it.
 

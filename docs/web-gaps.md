@@ -44,6 +44,24 @@ Nine items (B1–B9) for 10 rows: B4 covers the TK-06 and EV-02 rows.
 
 B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7 are server and Keycloak setup, B6 is text Sergey writes.
 
+### Status (2026-12-25, branch `fix/web-predeploy`)
+
+- **Done:** B1 ("Link to…" only links, the row keeps a project/area chip; "Link & file", Shift+L, in the
+  row actions, the row menu and the selection bar, links and moves to the Resources root; one Undo
+  each), B2 (`SearchItem.home` = `inbox | resources | project | area` and `folderId`; archived rows keep
+  their real home with `archived: true`; the place filter uses it), B3 (router blocker "You have unsent
+  changes. Leave anyway?" and `beforeunload` while a title save is pending or collab has unsynced
+  changes), B4 (task and event panels: a failed or conflicting title, description or location save keeps
+  the typed text with "Not saved — Retry" and "Use theirs"), B8 ("Not now" to `/`; no decline route in
+  the API, so no "Decline"), B9 (the `missing_email` screen with the account console link, "Try another
+  account" (`prompt=login`) and "Sign out").
+- **Done, safety items:** the search results stop auto-loading after a failed page ("Couldn’t load
+  more" with Retry); not-found / no-access / in-trash (and archived, for folders) screens for projects,
+  areas and folders with "Open in trash"; an error boundary on every route ("Something went wrong" with
+  "Reload", logged with `console.error`); Cmd/Ctrl+K is ignored in text inputs and textareas (not in the
+  palette's own field).
+- **Open:** B5, B6, B7 (deployment).
+
 ## 2. Tables per epic
 
 ### Onboarding & sign-in
@@ -54,13 +72,13 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | ON-02 | c3 "Sign-in failed. Please try again."                              | Already done  | Shown on a failed start or an `error` return                        | –    | no     | `pages/SignInPage.tsx:68`, `:92`                                                          |
 | ON-02 | c4 offline message, not sent to the provider                        | Already done  |                                                                     | –    | no     | `pages/SignInPage.tsx:85`                                                                 |
 | ON-02 | c1 cancel at the provider returns without an error                  | Later         | A cancel comes back with `error=` and shows "Sign-in failed"; buttons work | S    | no     | `pages/SignInPage.tsx:68`                                                                 |
-| ON-02 | c2 screen for 403 `missing_email` with "Sign in with another account" and "Sign out" | **Before deploy** | Dead end: "Couldn't load spaces" with a Retry that never succeeds, no sign-out | S | no | `routes.tsx:136-151`; like `AccountDeletedScreen` (B9) |
+| ON-02 | c2 screen for 403 `missing_email` with "Sign in with another account" and "Sign out" | **Before deploy** | Dead end: "Couldn't load spaces" with a Retry that never succeeds, no sign-out | S | no | Done 2026-12-25 (B9). `routes.tsx:136-151`; like `AccountDeletedScreen` (B9) |
 | ON-02 | c5 "Organizer is unavailable right now" text                        | Later         | "Couldn't load spaces" + Retry, still signed in                     | S    | no     | `routes.tsx:136`                                                                          |
 | ON-03 | c1, c3, c5 personal space created, marked "Personal", one per user  | Already done  | Backend trigger; the switcher marks it                              | –    | no     | `components/SpaceSwitcher.tsx`                                                            |
 | ON-03 | c2 empty state with the five "New …" actions and the PARA line      | Later         | Polish; every section has its own empty text (`nav.ts:33-49`)       | M    | no     |                                                                                           |
 | ON-03 | c4 "We couldn't set up your account" with Retry                     | Later         | "Couldn't load spaces" + Retry, no broken shell                     | S    | no     | `routes.tsx:149-151`                                                                      |
 | ON-04 | c2, c3 notice "The space you used last is no longer available."     | Later         | Falls back to the personal space silently                           | S    | no     |                                                                                           |
-| ON-05 | c1–c4 for projects, areas and folders, "Open in trash" for them | Later | Misleading: a 404 shows "Couldn't load this project" with a Retry that cannot help; nothing is lost | S | no | `pages/ContainerPage.tsx:98-104`; reuse the `unavailableText` pattern of `components/task/TaskPanel.tsx:461-478` / `pages/DocumentPage.tsx:54-82`; optional in PR 1 |
+| ON-05 | c1–c4 for projects, areas and folders, "Open in trash" for them | Later | Misleading: a 404 shows "Couldn't load this project" with a Retry that cannot help; nothing is lost | S | no | Done 2026-12-25 (safety item). `pages/ContainerPage.tsx:98-104`; reuse the `unavailableText` pattern of `components/task/TaskPanel.tsx:461-478` / `pages/DocumentPage.tsx:54-82`; optional in PR 1 |
 | ON-05 | c6 mobile                                                           | Mobile only   |                                                                     | –    | –      |                                                                                           |
 | ON-06 | c3 unsaved field edits sent after signing in again                  | Later         | Field edits are saved at once; the document part is covered by B3   | M    | no     | The sign-in is a full redirect                                                            |
 | ON-06 | c4 different account: discard with a warning                        | Later         | The redirect reloads the app, no cached data of the first user stays | S    | no     | No persisted query cache                                                                  |
@@ -85,17 +103,17 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | NV-04 | c2 home breadcrumbs of tasks and events                                  | Later        | Documents, folders, projects and areas have them; panels do not         | M    | no     | Same as PA-09 c1, TK-02                                                                 |
 | NV-04 | c3 "…" collapse of long paths                                            | Later        | Polish                                                                  | S    | no     |                                                                                         |
 | NV-04 | c6 breadcrumbs update on a live move                                     | Later        | The page refetches; not checked separately                              | S    | no     |                                                                                         |
-| NV-05 | place filter: Resources-root items counted as Inbox                      | **Before deploy** | Wrong results; the result has no `home`                            | S    | yes    | `pages/SearchPage.tsx:33-38`; add `home` to `SearchItem` (`packages/shared` `search.ts`, `apps/api/src/content/search.ts`) |
+| NV-05 | place filter: Resources-root items counted as Inbox                      | **Before deploy** | Wrong results; the result has no `home`                            | S    | yes    | Done 2026-12-25 (B2). `pages/SearchPage.tsx:33-38`; add `home` to `SearchItem` (`packages/shared` `search.ts`, `apps/api/src/content/search.ts`) |
 | NV-05 | palette: all spaces, grouping by type, switching the space on open       | Later        | Current space only (step-7 plan); results open by their own URL          | M    | no     | See section 4                                                                           |
 | NV-05 | c4, c5 texts, 300 ms debounce                                            | Later        | Polish                                                                  | S    | no     |                                                                                         |
-| NV-05 | auto-load keeps requesting `/api/search` in a loop while the server fails | Later | Only when filters hide whole pages and the server keeps failing; S fix | S | no | `pages/SearchPage.tsx:92-95` counts only loaded pages, so a failed page is fetched again and again |
-| NV-05 | ⌘/Ctrl+K opens the palette from plain text inputs                        | Later        | Only contenteditable is skipped; harmless                               | S    | no     | `routes.tsx:210-217`                                                                    |
+| NV-05 | auto-load keeps requesting `/api/search` in a loop while the server fails | Later | Only when filters hide whole pages and the server keeps failing; S fix | S | no | Done 2026-12-25 (safety item). `pages/SearchPage.tsx:92-95` counts only loaded pages, so a failed page is fetched again and again |
+| NV-05 | ⌘/Ctrl+K opens the palette from plain text inputs                        | Later        | Only contenteditable is skipped; harmless                               | S    | no     | Done 2026-12-25 (safety item). `routes.tsx:210-217` |
 | NV-06 | c1 Project, Area, Folder in "New"                                        | Later        | "New" has Task, Event, Document; the others on their screens            | S    | no     | `components/Sidebar.tsx:189-230`                                                        |
 | NV-06 | c2 home from the open folder / project / area                            | Later        | Quick add rows do it per screen; "New" creates in the Inbox             | S    | no     |                                                                                         |
 | NV-06 | c3 document opens with the cursor in the title                           | Later        | Not checked separately                                                  | S    | no     |                                                                                         |
 | NV-06 | c4 viewer tooltip; c5, c6 texts                                          | Later        | Disabled; the generic error toast                                       | S    | no     |                                                                                         |
 | NV-06 | c4 mobile Add tab                                                        | Mobile only  |                                                                         | –    | –      |                                                                                         |
-| NV-07 | projects, areas, folders; c5                                             | Later        | Same as ON-05                                                           | S    | no     |                                                                                         |
+| NV-07 | projects, areas, folders; c5                                             | Later        | Same as ON-05                                                           | S    | no     | Done 2026-12-25 for projects, areas, folders (safety item).  |
 | NV-09 | c1–c4 rail 768–1024, drawer below 768, closes on choose/outside/Esc, stored state back | Already done |                                                          | –    | no     | `lib/sidebar.ts:61-64`, `components/AppShell.tsx:48-86`                                 |
 | NV-13 | end line, NOW line, "ends in N min", "Done HH:MM by", "Ended", skeleton, c11 texts | Later | Polish; the data and order are right                                   | M    | no     |                                                                                         |
 | NV-14 | types, done and past toggles, Unassigned, former members, Not linked, search, dot, c7, c8 | Later | The API supports them; power-user filters                       | M    | no     |                                                                                         |
@@ -117,7 +135,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | SP-09 | c2, c8 texts, dialog                                             | Later        | Polish                                                      | S    | no     |                                                 |
 | SP-09 | c3, c4 checks                                                    | Later        | The API has no such checks                                  | M    | yes    |                                                 |
 | SP-10 | created by, accepted by, revoke confirmation, filter, c4, c6, paging | Later    | Polish                                                      | S    | no     |                                                 |
-| SP-11 | "Decline" / "Not now" on the invite screen (goes to `/`) | **Before deploy** | Dead end: a bare frame with only "Join", the logo is not a link, no shell | S | no | `pages/InvitePage.tsx:86-95`, `:129-146` (B8) |
+| SP-11 | "Decline" / "Not now" on the invite screen (goes to `/`) | **Before deploy** | Dead end: a bare frame with only "Join", the logo is not a link, no shell | S | no | Done 2026-12-25 (B8: "Not now" only, the API has no decline route). `pages/InvitePage.tsx:86-95`, `:129-146` (B8) |
 | SP-12 | exact texts, "Sign in with another account", "Try again", c7, c9 | Later        | Every code has its own screen already                       | S    | no     |                                                 |
 
 ### PARA structure
@@ -127,7 +145,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | PA-01 | c1, c5 Inbox count in the sidebar                                     | Later             | Convenience                                                     | S    | no     | `GET …/counts` exists, unused                                      |
 | PA-01 | c2 totals ("100+ active", "Completed (N)" over 100)                   | Later             | Shows "100+" honestly                                           | S    | yes    | `pages/ContainersPage.tsx:133`; needs a count in the API           |
 | PA-01 | c4 nested, expandable tree                                            | Later             | Folder list with breadcrumb instead                             | M    | no     |                                                                    |
-| PA-02 | c4 "Link to…" only links; "Link & file" (Shift+L) links and moves     | **Before deploy** | Today it moves the item to the Resources root                   | S–M  | no     | `pages/InboxPage.tsx:235`, `:411`, `:440`; `api/storage.ts:323`    |
+| PA-02 | c4 "Link to…" only links; "Link & file" (Shift+L) links and moves     | **Before deploy** | Today it moves the item to the Resources root                   | S–M  | no     | Done 2026-12-25 (B1). `pages/InboxPage.tsx:235`, `:411`, `:440`; `api/storage.ts:323` |
 | PA-02 | c1 created by / when, status and assignee in the row                  | Later             | The panel shows them                                            | S    | no     |                                                                    |
 | PA-02 | c2 Delete and Done in the row actions                                 | Later             | Both in the item's panel or page                                | S    | no     |                                                                    |
 | PA-02 | Move to Inbox; c5 text and create buttons; c8 texts                   | Later             | Polish; see section 4 for c5                                    | S    | no     |                                                                    |
@@ -154,7 +172,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | DC-02 | Enter into the first block; c5 Keep theirs / Use mine    | Later             | A title is short to retype                                           | S    | no     |                                                                    |
 | DC-03 | Toggle, Image by URL, Link to item                       | Later             | Decided out of step 6                                                | M–L  | no     | See section 4                                                      |
 | DC-05 | role in the avatar tooltip                               | Later             | Polish                                                               | S    | no     |                                                                    |
-| DC-07 | leave confirmation                                       | **Before deploy** | Unsent text is lost on leave (no IndexedDB persistence)              | S    | no     | `collab/session.ts:344` (`unsynced`), `pages/DocumentPage.tsx:518` |
+| DC-07 | leave confirmation                                       | **Before deploy** | Unsent text is lost on leave (no IndexedDB persistence)              | S    | no     | Done 2026-12-25 (B3). `collab/session.ts:344` (`unsynced`), `pages/DocumentPage.tsx:518` |
 | DC-08 | "Your role changed" texts, in-trash screen on live trash | Later             | Read only / no-access screen already                                 | S    | no     |                                                                    |
 | DC-09 | Move to…                                                 | Later             | Inbox and Resources Move to… move documents                          | S    | no     |                                                                    |
 | DC-10 | confirmation, title in the texts                         | Later             | Undo exists                                                          | S    | no     |                                                                    |
@@ -169,7 +187,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | TK-03 | In-progress icon, c4 3 s stay, c6 conflict choice                | Later             | Status is one click to redo                                            | S    | no     |                                                                             |
 | TK-04 | "Me" first, avatars and search, c6                               | Later             | Polish                                                                 | S    | no     |                                                                             |
 | TK-05 | Today / Tomorrow / Next week, Today highlight                    | Later             | Polish                                                                 | S    | no     |                                                                             |
-| TK-06 | c6 keep the typed description on a failed or conflicting save    | **Before deploy** | The draft is replaced by the server value on any failure: text lost    | S–M  | no     | `components/task/TaskPanel.tsx:83-92`, `:335-350`                           |
+| TK-06 | c6 keep the typed description on a failed or conflicting save    | **Before deploy** | The draft is replaced by the server value on any failure: text lost    | S–M  | no     | Done 2026-12-25 (B4). `components/task/TaskPanel.tsx:83-92`, `:335-350` |
 | TK-06 | c6 full "Keep theirs / Use mine" choice; double-click edit       | Later             | Once B4 keeps the draft, the choice is convenience                      | S    | no     |                                                                             |
 | TK-07 | Filters panel (c3), c7, c8 texts                                 | Later             | Quick filters exist                                                    | M    | no     |                                                                             |
 | TK-07 | slow Tasks-view db test (30 s timeout)                           | Later             | Test speed, not user facing                                            | S    | no     | `apps/api/src/tasks.db.test.ts:841`                                         |
@@ -182,7 +200,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | Story | Condition (short)                                                  | Class        | Why                                                                     | Size | API/DB | Notes                                                    |
 | ----- | ------------------------------------------------------------------ | ------------ | ----------------------------------------------------------------------- | ---- | ------ | -------------------------------------------------------- |
 | EV-01 | zone picker, "Event created", c5, c6 texts                         | Later        | Device zone used                                                        | S    | no     |                                                          |
-| EV-02 | keep the typed description on a failed or conflicting save | **Before deploy** | Part of B4 (same pattern as the task panel) | – | no | `components/event/EventPanel.tsx:107-110`, `:173-176`; counted in B4 |
+| EV-02 | keep the typed description on a failed or conflicting save | **Before deploy** | Part of B4 (same pattern as the task panel) | – | no | Done 2026-12-25 (B4). `components/event/EventPanel.tsx:107-110`, `:173-176`; counted in B4 |
 | EV-02 | zone note, home breadcrumbs, Move to…, Version history, conflict choice | Later   | Convenience                                                             | M    | no     |                                                          |
 | EV-02 | participants                                                       | Later        | No schema column; see section 4                                         | L    | yes    |                                                          |
 | EV-03 | a timed event over midnight in the next column                     | Later        | Drawn in the top band, still visible                                    | M    | no     |                                                          |
@@ -237,7 +255,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | CE-04 | c1–c5 texts, maintenance screen, one toast per error           | Later        | Generic error toasts; no data lost (B4 for descriptions)     | M    | no     |                                          |
 | CE-05 | c1–c3 delayed indicator, "Still working…", 30 s timeout        | Later        | Polish                                                       | M    | no     |                                          |
 | CE-05 | c4 no duplicate request                                        | Later        | Buttons disable while pending in most dialogs; not audited   | S    | no     |                                          |
-| CE-06 | c1–c3 error boundaries, "Copy error details"                   | Later        | No boundary (`main.tsx:17`, router default page); reload works | M  | no     | Worth adding early                       |
+| CE-06 | c1–c3 error boundaries, "Copy error details"                   | Later        | No boundary (`main.tsx:17`, router default page); reload works | M  | no     | Error boundary per route done 2026-12-25 (safety item; "Copy error details" open). Worth adding early |
 | CE-07 | c1 "A new version is available"                                | Later        | A reload picks up the new build                              | S    | no     |                                          |
 | CE-07 | c2, c3                                                         | Mobile only  |                                                              | –    | –      |                                          |
 
@@ -286,7 +304,8 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 
 Optional Later items for PR 1: the search auto-load stop on error (NV-05, S), the not-found / in-trash
 screens with "Open in trash" for projects, areas and folders (ON-05, NV-07, S) and an error boundary
-(CE-06, M).
+(CE-06, M). Items 1–6 and these safety items (plus Cmd/Ctrl+K in text fields) were done on
+2026-12-25 in `fix/web-predeploy` (see the status in section 1).
 
 ## 4. Stories whose wording should change (proposals only)
 

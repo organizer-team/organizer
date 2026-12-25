@@ -30,7 +30,7 @@ import {
 import { applyOptimistic, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
-import { listKey, spaceKey } from './keys.ts';
+import { entityKey, listKey, spaceKey } from './keys.ts';
 import { PAGE_LIMIT } from './para.ts';
 
 // Storage screens (plan section 5, step 7; IN-*, RS-*, AR-*, TR-*): the Inbox, Resources and the
@@ -219,13 +219,16 @@ export type LinkTarget = { type: 'project' | 'area'; id: string; title: string }
 export type ItemAction =
   | { kind: 'archive' }
   | { kind: 'move'; folderId: string | null; folderTitle: string }
-  | { kind: 'link'; target: LinkTarget };
+  | { kind: 'link'; target: LinkTarget }
+  /** "Link & file" (PA-02 c4): links, and moves Inbox items to the Resources root. */
+  | { kind: 'linkFile'; target: LinkTarget };
 
 /** The toast text of a finished action on `n` items (`one`: the item's title when n = 1). */
 export function actionText(action: ItemAction, n: number, one: string): string {
   const what = n === 1 ? `“${one}”` : `${n} items`;
   if (action.kind === 'archive') return `Archived ${what}`;
   if (action.kind === 'move') return `Moved ${what} to ${action.folderTitle}`;
+  if (action.kind === 'linkFile') return `Linked and filed ${what} (${action.target.title})`;
   return `Linked ${what} to ${action.target.title}`;
 }
 
@@ -301,7 +304,7 @@ async function runAll(
 ): Promise<{ done: Done[]; errors: unknown[] }> {
   const done: Done[] = [];
   const errors: unknown[] = [];
-  if (action.kind !== 'link') {
+  if (action.kind === 'archive' || action.kind === 'move') {
     const rs = await Promise.allSettled(
       items.map((item) =>
         action.kind === 'archive'
@@ -317,10 +320,14 @@ async function runAll(
     });
     return { done, errors };
   }
-  // Link to…: Inbox items go to the Resources root first, then ONE batch adds every link
+  // Link to… only links (PA-02 c4: the items stay where they are); Link & file moves Inbox items to
+  // the Resources root first; then ONE batch adds every link
+  const file = action.kind === 'linkFile';
   const moved = await Promise.allSettled(
     items.map((item) =>
-      item.home === 'inbox' ? moveItem(api, item, { folderId: null }) : Promise.resolve(null),
+      file && item.home === 'inbox'
+        ? moveItem(api, item, { folderId: null })
+        : Promise.resolve(null),
     ),
   );
   const ready: ItemRef[] = [];
@@ -348,7 +355,7 @@ async function runAll(
   });
   // not linked: put the Inbox ones back where they were
   await Promise.allSettled(
-    back.filter((i) => i.home === 'inbox').map((i) => moveItem(api, i, { home: 'inbox' })),
+    back.filter((i) => file && i.home === 'inbox').map((i) => moveItem(api, i, { home: 'inbox' })),
   );
   return { done, errors };
 }
@@ -373,6 +380,8 @@ async function undoAll(api: ApiClient, done: Done[], action: ItemAction): Promis
     revert = done.filter((d) => d.linkIds.every((id) => removed.has(id)));
     failed += done.length - revert.length;
   }
+  // Link to… moved nothing: removing the links is the whole Undo
+  if (action.kind === 'link') return failed;
   const rs = await Promise.allSettled(revert.map((d) => moveItem(api, d.item, placeOf(d.item))));
   return failed + rs.filter((r) => r.status === 'rejected').length;
 }
@@ -390,6 +399,8 @@ export function useItemActions(spaceId: string, source: QueryKey) {
       return runAll(api, v.items, v.action);
     },
     onMutate: async (v) => {
+      // Link to… keeps the rows (they only gain a chip)
+      if (v.action.kind === 'link') return { rollback: () => {} };
       const ids = new Set(v.items.map((i) => i.id));
       const rollback = await applyOptimistic(qc, [source], () =>
         updateListItems<{ id?: string }>(qc, source, (items) =>
@@ -415,6 +426,10 @@ export function useItemActions(spaceId: string, source: QueryKey) {
                   tone: 'error',
                 });
               void refreshStorage(qc, spaceId);
+              void refreshItemLinks(
+                qc,
+                done.map((d) => d.item),
+              );
             });
           },
         },
@@ -429,8 +444,20 @@ export function useItemActions(spaceId: string, source: QueryKey) {
       ctx?.rollback();
       showUpdateFailed();
     },
-    onSettled: () => refreshStorage(qc, spaceId),
+    onSettled: (_r, _e, v) => {
+      void refreshItemLinks(qc, v.items);
+      return refreshStorage(qc, spaceId);
+    },
   });
+}
+
+/** The link-list query key of an item (`GET /api/<items>/:id/links`, shared with the panels). */
+export const itemLinksKey = (item: Pick<ItemRef, 'type' | 'id'>) =>
+  [...entityKey(item.type, item.id), 'links'] as const;
+
+/** Refetches the link chips of these items. */
+export async function refreshItemLinks(qc: QueryClient, items: Pick<ItemRef, 'type' | 'id'>[]) {
+  await Promise.all(items.map((i) => qc.invalidateQueries({ queryKey: itemLinksKey(i) })));
 }
 
 // ----------------------------------------------------------------------------------- folders

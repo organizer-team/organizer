@@ -94,7 +94,12 @@ const plural = { documents: 'document', tasks: 'task', events: 'event' } as cons
 
 export async function mockStorage(
   page: Page,
-  init: { items?: StorageItem[]; folders?: StorageFolder[] } = {},
+  init: {
+    items?: StorageItem[];
+    folders?: StorageFolder[];
+    /** Titles of link owners (project and area ids) for the item chips. */
+    titles?: Record<string, string>;
+  } = {},
 ): Promise<StorageState> {
   const state: StorageState = {
     items: init.items ?? [],
@@ -137,7 +142,23 @@ export async function mockStorage(
       return reply(
         route,
         200,
-        page_(state.items.filter((i) => live(i) && !i.archivedAt && i.home === 'inbox').map(strip)),
+        page_(
+          state.items
+            .filter((i) => live(i) && !i.archivedAt && i.home === 'inbox')
+            .map((i) => ({
+              ...strip(i),
+              links: state.links
+                .filter((l) => l.to.id === i.id)
+                .map((l) => {
+                  const from = l.from as { type: string; id: string };
+                  return {
+                    id: from.id,
+                    title: init.titles?.[from.id] ?? 'Linked',
+                    kind: from.type,
+                  };
+                }),
+            })),
+        ),
       );
     if (/^\/api\/spaces\/[^/]+\/folders$/.test(path))
       return reply(route, 200, {
@@ -220,6 +241,31 @@ export async function mockStorage(
         }),
       ];
       return reply(route, 200, { results });
+    }
+    const itemLinks = /^\/api\/(documents|tasks|events)\/([^/]+)\/links$/.exec(path);
+    if (itemLinks && method === 'GET') {
+      const i = state.items.find((x) => x.id === itemLinks[2]);
+      if (!i) return route.fallback();
+      const chips = (type: string) =>
+        state.links
+          .filter((l) => l.to.id === i.id && (l.from as { type: string }).type === type)
+          .map((l, n) => {
+            const from = l.from as { type: string; id: string };
+            return {
+              linkId: l.id,
+              position: `a${n}`,
+              type,
+              id: from.id,
+              title: init.titles?.[from.id] ?? 'Linked',
+              archived: false,
+              ...(type === 'project' ? { status: 'active' } : {}),
+            };
+          });
+      return reply(route, 200, {
+        home: { type: i.home, folderPath: [] },
+        projects: chips('project'),
+        areas: chips('area'),
+      });
     }
     const folder = /^\/api\/folders\/([^/]+)(\/[a-z]+)?$/.exec(path);
     if (folder) {

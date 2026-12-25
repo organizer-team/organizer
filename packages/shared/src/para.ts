@@ -10,6 +10,7 @@ import {
   restoredObject,
   revisionDetail,
   Task,
+  TaskListLink,
   TimeZone,
 } from './content.js';
 
@@ -72,8 +73,19 @@ export const TypedItem = z.discriminatedUnion('type', [
 ]);
 export type TypedItem = z.infer<typeof TypedItem>;
 
+/**
+ * An Inbox entry: the item with its `type` and `links`, its direct links to active projects and areas
+ * (the row's chips; link position, then owner id; 2026-12-25).
+ */
+export const InboxItem = z.discriminatedUnion('type', [
+  DocumentMeta.extend({ type: z.literal('document'), links: z.array(TaskListLink) }),
+  Task.extend({ type: z.literal('task'), links: z.array(TaskListLink) }),
+  CalendarEvent.extend({ type: z.literal('event'), links: z.array(TaskListLink) }),
+]);
+export type InboxItem = z.infer<typeof InboxItem>;
+
 /** `GET /api/spaces/:id/inbox`: documents, tasks and events mixed, newest arrival first. */
-export const InboxPage = page(TypedItem);
+export const InboxPage = page(InboxItem);
 export type InboxPage = z.infer<typeof InboxPage>;
 
 /**

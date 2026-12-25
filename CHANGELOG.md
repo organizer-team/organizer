@@ -1,5 +1,53 @@
 # Changelog
 
+## 2026-12-26 · Web pre-deploy fixes B1–B4, B8, B9 and safety items
+
+Not committed yet.
+
+**Changes**
+
+- B1 (PA-02 c4): Inbox "Link to…" only links (the row stays and shows project/area chips); new "Link &
+  file" (Shift+L, row button, row menu, selection bar) links and moves to the Resources root, one Undo
+  for both. Keyboard help and stories updated.
+- API: `GET /api/search` items carry `home` (`inbox` | `resources` for items, `resources` for folders,
+  `project` | `area`) and `folderId`; an archived row keeps its home with `archived: true` (B2, NV-05).
+  `GET /api/spaces/:id/inbox` items carry `links: [{ id, title, kind }]` (direct links to active projects
+  and areas, one more query per page; review fix, replaces per-row requests). Shared Zod `SearchItem`,
+  `InboxItem`. The search page's place filter uses `home`.
+- B3 (DC-07): document page leave guard (router blocker "You have unsent changes. Leave anyway?" and
+  `beforeunload`) while a title save is pending or collab has unsynced changes.
+- B4 (TK-06 c6, EV-02): task and event panel title, description and location keep refused text with "Not
+  saved — Retry" and "Use theirs"; a plain refocus does not re-send.
+- B8 (SP-11 c4): invite screen "Join <space>" and "Not now" (to `/`; no decline route exists).
+- B9 (ON-02 c2): `MissingEmailScreen` for 403 `missing_email` (account console link, "Try another
+  account", "Sign out", no Retry).
+- Safety: search results stop auto-loading after a failed page ("Couldn't load more" + Retry);
+  not-found / no-access / in-trash / archived screens for projects, areas and folders ("Open in trash");
+  per-route error boundary ("Something went wrong" + Reload); Cmd/Ctrl+K ignored in text fields; live
+  `link.*` also refreshes documents and the Inbox list.
+- Docs: `docs/web-gaps.md` (items marked done), `docs/user-stories.md` Web status lines,
+  `apps/web/README.md`, `docs/architecture/para-model.md`, `CLAUDE.md` (search and inbox shapes).
+
+**Verified**
+
+- `npx -y pnpm@12.28.0 test` (with `DB_TEST_ADMIN_URL`, scratch container): exit 0, 54 s; api 31 files /
+  440 tests, web 33 / 425, collab 2 / 37, shared 16 / 203, rules 4 / 213, tokens 1 / 99, auth 2 / 26,
+  editor 2 / 11; 0 failed.
+- `sh db/run.sh`: exit 0, "ALL TESTS PASSED", 2 s.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0 each.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 22 files / 458 tests, 24 s.
+- `pnpm --filter @organizer/web e2e`: exit 0, 57 passed, 24 s.
+- Strict review: round 1 rejected (per-row Inbox link requests), round 2 approved.
+
+**Open**
+
+- B5–B7 (Keycloak checklist, `purge_trash` schedule, legal texts) go with deployment.
+- No prompt when closing a task/event panel while "Not saved" shows (text lost on close).
+- Inbox and Tasks-view link queries filter `document_id/task_id/event_id = any(…)` and cannot use
+  `item_links_target_idx` (`coalesce(…)`); switch both to the coalesce form.
+- `routes.test.tsx` missing-email failure test waits a fixed 300 ms because the screen mounts twice
+  (`HomeRedirect`, then `AccountGate`); render it in one place and drop the sleep.
+
 ## 2026-12-25 · Docs: audit of open web user-story conditions before deployment
 
 Not committed yet.

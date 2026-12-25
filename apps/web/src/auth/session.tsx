@@ -23,6 +23,11 @@ export interface Session {
    * request with `kc_action=delete_account`, so Keycloak deletes the sign-in account.
    */
   deleteAccount: () => Promise<void>;
+  /**
+   * "Try another account" (ON-02 c2): drops only our own tokens (no end-session) and starts sign-in
+   * again with `prompt=login`, so Keycloak asks for credentials instead of reusing its session.
+   */
+  switchAccount: () => Promise<void>;
 }
 
 export const SessionContext = createContext<Session | null>(null);

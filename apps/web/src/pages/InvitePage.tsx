@@ -11,7 +11,8 @@ import { Button } from '../components/ui/button.tsx';
 import { showToast } from '../lib/toast.ts';
 
 // `/invite/:token` (IV-*): signed out a sign-in prompt (the link is the return target); signed in
-// the space and inviter from `GET /api/invites/:token`, then "Join <space>". Every ordered error
+// the space and inviter from `GET /api/invites/:token`, then "Join <space>" or "Not now" (to `/`, the
+// invite stays pending; the API has no decline route). Every ordered error
 // code of inspect/accept has its own message.
 
 /** The message of an invite error (inspect or accept), with a link where one helps. */
@@ -119,11 +120,14 @@ export function InviteDetails({
   pending,
   error,
   onJoin,
+  onNotNow,
 }: {
   info: InviteInfo;
   pending: boolean;
   error: unknown;
   onJoin: () => void;
+  /** "Not now": to the user's spaces; nothing is sent, the invite stays pending (SP-11 c4). */
+  onNotNow?: () => void;
 }) {
   const e = error ? inviteErrorText(error) : null;
   return (
@@ -140,9 +144,20 @@ export function InviteDetails({
           {e.title}. {e.text}
         </p>
       )}
-      <Button size="lg" disabled={pending} onClick={onJoin}>
-        Join {info.spaceName}
-      </Button>
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button size="lg" disabled={pending} onClick={onJoin}>
+          Join {info.spaceName}
+        </Button>
+        {onNotNow ? (
+          <Button size="lg" variant="outline" disabled={pending} onClick={onNotNow}>
+            Not now
+          </Button>
+        ) : (
+          <Button size="lg" variant="outline" asChild>
+            <Link to="/">Not now</Link>
+          </Button>
+        )}
+      </div>
     </Frame>
   );
 }
@@ -188,6 +203,7 @@ export function InvitePage() {
       info={info.data}
       pending={accept.isPending}
       error={accept.error}
+      onNotNow={() => void navigate('/')}
       onJoin={() =>
         accept.mutate(token, {
           onSuccess: (s) => {

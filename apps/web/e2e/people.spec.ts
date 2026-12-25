@@ -74,6 +74,8 @@ test('Cmd+K → type → open a task', async ({ page }) => {
               spaceId: FAMILY,
               spaceName: 'Family',
               title: 'Buy milk',
+              home: 'inbox',
+              folderId: null,
               homePath: [],
               archived: false,
             },

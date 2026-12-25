@@ -182,8 +182,41 @@ export function ChangedHint({ text }: { text: string | null }) {
 }
 
 /**
+ * "Not saved — Retry" and "Use theirs" under a field whose save failed or conflicted (TK-06 c6,
+ * EV-02): the typed text stays in the field until the user picks one.
+ */
+export function NotSaved({
+  what,
+  onRetry,
+  onUseTheirs,
+}: {
+  what: string;
+  onRetry: () => void;
+  onUseTheirs: () => void;
+}) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-danger">
+      <span>Not saved —</span>
+      <Button variant="outline" size="sm" aria-label={`Retry saving the ${what}`} onClick={onRetry}>
+        Retry
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Use theirs for the ${what}`}
+        onClick={onUseTheirs}
+      >
+        Use theirs
+      </Button>
+    </div>
+  );
+}
+
+/**
  * Title: saved on blur or Enter, Esc reverts; required, at most 200. While focused, a new value from
  * the server (live update) does not replace the text; on blur the fresh value is shown with a hint.
+ * A refused save (`onSave` resolves null: conflict or error) keeps the typed title with "Not saved —
+ * Retry" (saved again over the latest version) and "Use theirs" (the server's title).
  */
 export function TitleField({
   task,
@@ -206,8 +239,20 @@ export function TitleField({
   const [draft, setDraft] = useState(task.title);
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
+  /** A title the server refused: kept (shown) until Retry, Use theirs or a new edit. */
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const at = useRef({ value: task.title, version: task.version, skip: false });
-  const shown = focused ? draft : (pending ?? task.title);
+  const shown = focused ? draft : (unsaved ?? pending ?? task.title);
+
+  const send = (t: string, version: number) => {
+    setPending(t);
+    setUnsaved(null);
+    void Promise.resolve(onSave(t, version))
+      .then((r) => {
+        if (r === null) setUnsaved(t);
+      })
+      .finally(() => setPending(null));
+  };
 
   const commit = () => {
     setFocused(false);
@@ -221,10 +266,9 @@ export function TitleField({
       return;
     }
     setError(null);
-    if (t !== at.current.value) {
-      setPending(t);
-      void Promise.resolve(onSave(t, at.current.version)).finally(() => setPending(null));
-    } else if (task.title !== at.current.value) setHint(`Changed by ${changedBy()}`);
+    if (t !== at.current.value) send(t, at.current.version);
+    else if (unsaved !== null) return;
+    else if (task.title !== at.current.value) setHint(`Changed by ${changedBy()}`);
   };
 
   return (
@@ -242,7 +286,9 @@ export function TitleField({
         placeholder={placeholder}
         aria-invalid={error !== null}
         onFocus={() => {
-          const value = pending ?? task.title;
+          // a refused title stays in the field and is the baseline: a plain focus and blur sends
+          // nothing; an edit saves over the latest version (or Retry)
+          const value = unsaved ?? pending ?? task.title;
           setFocused(true);
           setDraft(value);
           setHint(null);
@@ -253,12 +299,12 @@ export function TitleField({
           if (e.key === 'Enter') {
             e.preventDefault();
             e.currentTarget.blur();
-          } else if (e.key === 'Escape' && draft !== task.title) {
+          } else if (e.key === 'Escape' && draft !== (unsaved ?? task.title)) {
             // something to revert: Esc reverts (a second Esc closes the panel)
             e.preventDefault();
             e.stopPropagation();
             at.current.skip = true;
-            setDraft(task.title);
+            setDraft(unsaved ?? task.title);
             setError(null);
             e.currentTarget.blur();
           }
@@ -271,6 +317,13 @@ export function TitleField({
           {error}
         </p>
       )}
+      {unsaved !== null && !focused && (
+        <NotSaved
+          what="title"
+          onRetry={() => send(unsaved, task.version)}
+          onUseTheirs={() => setUnsaved(null)}
+        />
+      )}
       <ChangedHint text={hint} />
     </div>
   );
@@ -278,7 +331,9 @@ export function TitleField({
 
 /**
  * Description: plain text, line breaks kept, URLs shown as links when not editing; saved 1 s after the
- * last keystroke and on blur, with "Saving…" / "Saved". Focus protects the text like the title.
+ * last keystroke and on blur, with "Saving…" / "Saved". Focus protects the text like the title. A
+ * refused save (conflict or error) keeps the typed text with "Not saved — Retry" (saved over the
+ * latest version) and "Use theirs" (the server's text); automatic saves wait until then.
  */
 export function DescriptionField({
   task,
@@ -307,6 +362,9 @@ export function DescriptionField({
   const ref = useRef<HTMLTextAreaElement>(null);
   /** The text on its way to the server: shown (not the old value) until the save settles. */
   const [pending, setPending] = useState<string | null>(null);
+  /** The server refused the last save: the typed text stays until Retry or Use theirs. */
+  const [unsaved, setUnsaved] = useState(false);
+  const unsavedRef = useRef(false);
   const draftRef = useRef(draft);
   const saveRef = useRef(onSave);
   useEffect(() => {
@@ -328,11 +386,19 @@ export function DescriptionField({
     [],
   );
 
-  const flush = async (text: string) => {
+  const markUnsaved = (on: boolean) => {
+    unsavedRef.current = on;
+    setUnsaved(on);
+  };
+
+  const flush = async (text: string, force = false) => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    if (text === at.current.saved) return;
+    // after a refused save only Retry sends again (no automatic saves over a stale version)
+    if (unsavedRef.current && !force) return;
+    if (text === at.current.saved && !force) return;
     at.current.saved = text;
+    markUnsaved(false);
     setState('saving');
     setPending(text);
     const t = await onSave(text, at.current.version);
@@ -341,23 +407,42 @@ export function DescriptionField({
       at.current.version = t.version;
       setState('saved');
     } else {
-      // not applied (conflict or error): continue from the fresh value
+      // not applied (conflict or error): the typed text stays, marked "Not saved"
       setState('idle');
-      const fresh = latest();
-      const value = fresh?.description ?? at.current.value;
-      at.current = { value, saved: value, version: fresh?.version ?? at.current.version };
-      setDraft(value);
+      markUnsaved(true);
+      setDraft(text);
+      draftRef.current = text;
     }
   };
 
-  const shownText = pending ?? task.description;
+  /** Retry: the field's text over the latest version the server gave. */
+  const retry = () => {
+    const fresh = latest();
+    if (fresh) at.current.version = fresh.version;
+    void flush(draftRef.current, true);
+  };
+  /** Use theirs: the server's text replaces the typed one. */
+  const useTheirs = () => {
+    const fresh = latest();
+    const value = fresh?.description ?? task.description;
+    at.current = { value, saved: value, version: fresh?.version ?? task.version };
+    markUnsaved(false);
+    setDraft(value);
+    draftRef.current = value;
+  };
+
+  const shownText = unsaved ? draft : (pending ?? task.description);
   const start = () => {
     if (readOnly) return;
     setDraft(shownText);
     setHint(null);
-    at.current = { value: shownText, saved: shownText, version: task.version };
+    if (!unsavedRef.current)
+      at.current = { value: shownText, saved: shownText, version: task.version };
     setEditing(true);
   };
+  const notSaved = unsaved && pending === null && (
+    <NotSaved what="description" onRetry={retry} onUseTheirs={useTheirs} />
+  );
 
   if (readOnly || (!editing && shownText !== '')) {
     return (
@@ -384,6 +469,7 @@ export function DescriptionField({
           </p>
         )}
         <SaveState state={state} />
+        {notSaved}
         <ChangedHint text={hint} />
       </div>
     );
@@ -415,12 +501,13 @@ export function DescriptionField({
           const untouched = text === at.current.value;
           void flush(text);
           setEditing(false);
-          if (untouched && task.description !== at.current.value)
+          if (untouched && !unsavedRef.current && task.description !== at.current.value)
             setHint(`Changed by ${changedBy()}`);
         }}
         className={cn(fieldClass, 'resize-y')}
       />
       <SaveState state={state} />
+      {notSaved}
       <ChangedHint text={hint} />
     </div>
   );

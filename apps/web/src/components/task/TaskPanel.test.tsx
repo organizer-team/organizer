@@ -313,7 +313,46 @@ describe('autosave per field', () => {
     await waitFor(() => expect(calls.at(-1)?.body).toEqual({ baseVersion: 3, assigneeId: OTHER }));
   });
 
-  it('409 on the same field: the fresh value and "Updated by <name>"', async () => {
+  it('409 on the title: the typed title stays, "Not saved — Retry" or "Use theirs"', async () => {
+    const { store, calls } = taskServer([t1()]);
+    const current = { ...t1(), title: 'Their title', version: 2, updatedBy: OTHER };
+    let conflict = true;
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body });
+        if (conflict) {
+          store.set(current.id, current);
+          return HttpResponse.json(
+            { error: 'conflict', current, conflictingFields: ['title'] },
+            { status: 409 },
+          );
+        }
+        const saved = { ...current, title: body.title as string, version: 3 };
+        store.set(current.id, saved);
+        return HttpResponse.json(saved);
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine{Enter}');
+    expect(
+      await screen.findByText('Updated by Sam Lee — your change was not applied'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Not saved —')).toBeInTheDocument();
+    expect(title).toHaveValue('Mine');
+    // a refetch of the task does not replace the typed title
+    await waitFor(() => expect(store.get(t1().id)?.version).toBe(2));
+    expect(title).toHaveValue('Mine');
+    conflict = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry saving the title' }));
+    await waitFor(() => expect(calls.at(-1)?.body).toEqual({ baseVersion: 2, title: 'Mine' }));
+    await waitFor(() => expect(screen.queryByText('Not saved —')).toBeNull());
+    expect(title).toHaveValue('Mine');
+  });
+
+  it('409 on the title, "Use theirs": the server title replaces the typed one', async () => {
     const { store } = taskServer([t1()]);
     const current = { ...t1(), title: 'Their title', version: 2, updatedBy: OTHER };
     server.use(
@@ -329,10 +368,97 @@ describe('autosave per field', () => {
     const title = await titleBox();
     await userEvent.clear(title);
     await userEvent.type(title, 'Mine{Enter}');
-    expect(
-      await screen.findByText('Updated by Sam Lee — your change was not applied'),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(title).toHaveValue('Their title'));
+    await screen.findByText('Not saved —');
+    // a plain focus and blur of the refused title sends nothing and keeps "Not saved"
+    let patches = 0;
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, () => {
+        patches += 1;
+        return HttpResponse.json(
+          { error: 'conflict', current, conflictingFields: ['title'] },
+          {
+            status: 409,
+          },
+        );
+      }),
+    );
+    await userEvent.click(title);
+    expect(title).toHaveValue('Mine');
+    await userEvent.tab();
+    expect(patches).toBe(0);
+    expect(screen.getByText('Not saved —')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Use theirs for the title' }));
+    expect(title).toHaveValue('Their title');
+    expect(screen.queryByText('Not saved —')).toBeNull();
+  });
+
+  it('a failed description save keeps the text: Not saved — Retry, or Use theirs', async () => {
+    const { store, calls } = taskServer([{ ...t1(), description: 'Old' }]);
+    let fail = true;
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body });
+        if (fail) return HttpResponse.json({ error: 'internal_error' }, { status: 500 });
+        const saved = {
+          ...store.get(t1().id)!,
+          description: body.description as string,
+          version: 2,
+        };
+        store.set(saved.id, saved);
+        return HttpResponse.json(saved);
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const p = await panel();
+    await userEvent.click(await within(p).findByRole('button', { name: 'Edit description' }));
+    const box = within(p).getByLabelText('Description');
+    fireEvent.change(box, { target: { value: 'My long text' } });
+    fireEvent.blur(box);
+    expect(await within(p).findByText('Not saved —')).toBeInTheDocument();
+    expect(within(p).getByTestId('task-description')).toHaveTextContent('My long text');
+    // more typing does not save by itself while unsaved
+    const n = calls.filter((c) => c.method === 'PATCH').length;
+    await userEvent.click(within(p).getByTestId('task-description'));
+    fireEvent.change(within(p).getByLabelText('Description'), {
+      target: { value: 'My long text!' },
+    });
+    fireEvent.blur(within(p).getByLabelText('Description'));
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(n);
+    fail = false;
+    await userEvent.click(within(p).getByRole('button', { name: 'Retry saving the description' }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, description: 'My long text!' }),
+    );
+    expect(await within(p).findByText('Saved')).toBeInTheDocument();
+    expect(within(p).queryByText('Not saved —')).toBeNull();
+  });
+
+  it('a conflicting description save: Use theirs shows the server text', async () => {
+    const { store } = taskServer([{ ...t1(), description: 'Old' }]);
+    const current = { ...t1(), description: 'Theirs', version: 2, updatedBy: OTHER };
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, () => {
+        store.set(current.id, current);
+        return HttpResponse.json(
+          { error: 'conflict', current, conflictingFields: ['description'] },
+          { status: 409 },
+        );
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const p = await panel();
+    await userEvent.click(await within(p).findByRole('button', { name: 'Edit description' }));
+    const box = within(p).getByLabelText('Description');
+    fireEvent.change(box, { target: { value: 'Mine' } });
+    fireEvent.blur(box);
+    await within(p).findByText('Not saved —');
+    expect(within(p).getByTestId('task-description')).toHaveTextContent('Mine');
+    await userEvent.click(
+      within(p).getByRole('button', { name: 'Use theirs for the description' }),
+    );
+    expect(within(p).getByTestId('task-description')).toHaveTextContent('Theirs');
+    expect(within(p).queryByText('Not saved —')).toBeNull();
   });
 
   it('a live update does not overwrite a focused field; on blur the fresh value with a hint', async () => {

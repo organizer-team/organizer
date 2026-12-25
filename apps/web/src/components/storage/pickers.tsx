@@ -205,12 +205,15 @@ export function LinkToDialog({
   what,
   onPick,
   onClose,
+  file = false,
 }: {
   open: boolean;
   spaceId: string;
   what: string;
   onPick: (target: LinkTarget) => void;
   onClose: () => void;
+  /** "Link & file" (PA-02 c4): also moves the item to the Resources root. */
+  file?: boolean;
 }) {
   const id = useId();
   const projects = useProjectsList(
@@ -243,8 +246,12 @@ export function LinkToDialog({
     <Modal
       open={open}
       onOpenChange={(o) => !o && close()}
-      title={`Link ${what} to…`}
-      description="It moves to Resources and is linked to the project or area."
+      title={file ? `Link & file ${what}` : `Link ${what} to…`}
+      description={
+        file
+          ? 'It is linked to the project or area and moves to Resources.'
+          : 'It is linked to the project or area and stays where it is.'
+      }
     >
       <label htmlFor={id} className="sr-only">
         Filter projects and areas
