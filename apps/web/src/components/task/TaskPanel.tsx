@@ -170,8 +170,12 @@ function useTaskSaver(spaceId: string, id: string) {
   return { save, complete };
 }
 
+interface Versioned {
+  version: number;
+}
+
 /** The "Changed by <name>" hint of a field whose value changed elsewhere while it had focus. */
-function ChangedHint({ text }: { text: string | null }) {
+export function ChangedHint({ text }: { text: string | null }) {
   if (!text) return null;
   return <p className="text-xs text-muted">{text}</p>;
 }
@@ -180,14 +184,16 @@ function ChangedHint({ text }: { text: string | null }) {
  * Title: saved on blur or Enter, Esc reverts; required, at most 200. While focused, a new value from
  * the server (live update) does not replace the text; on blur the fresh value is shown with a hint.
  */
-function TitleField({
+export function TitleField({
   task,
   readOnly,
   onSave,
   changedBy,
   autoFocus,
+  placeholder = 'Task title',
 }: {
   task: Pick<Task, 'title' | 'version'>;
+  placeholder?: string;
   readOnly: boolean;
   onSave: (title: string, baseVersion: number) => Promise<unknown> | void;
   changedBy: () => string;
@@ -232,7 +238,7 @@ function TitleField({
         readOnly={readOnly}
         maxLength={TITLE_MAX}
         autoFocus={autoFocus}
-        placeholder="Task title"
+        placeholder={placeholder}
         aria-invalid={error !== null}
         onFocus={() => {
           const value = pending ?? task.title;
@@ -273,7 +279,7 @@ function TitleField({
  * Description: plain text, line breaks kept, URLs shown as links when not editing; saved 1 s after the
  * last keystroke and on blur, with "Saving…" / "Saved". Focus protects the text like the title.
  */
-function DescriptionField({
+export function DescriptionField({
   task,
   readOnly,
   onSave,
@@ -282,10 +288,10 @@ function DescriptionField({
 }: {
   task: Pick<Task, 'description' | 'version'>;
   readOnly: boolean;
-  onSave: (description: string, baseVersion: number) => Promise<Task | null>;
+  onSave: (description: string, baseVersion: number) => Promise<Versioned | null>;
   changedBy: () => string;
-  /** The task as cached now (after a refused save: the fresh value). */
-  latest: () => Task | undefined;
+  /** The object as cached now (after a refused save: the fresh value). */
+  latest: () => (Versioned & { description: string }) | undefined;
 }) {
   const id = useId();
   const [editing, setEditing] = useState(false);
@@ -416,7 +422,7 @@ function DescriptionField({
   );
 }
 
-function SaveState({ state }: { state: 'idle' | 'saving' | 'saved' }) {
+export function SaveState({ state }: { state: 'idle' | 'saving' | 'saved' }) {
   return (
     <p aria-live="polite" className="h-4 text-xs text-muted">
       {state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : ''}
@@ -424,7 +430,7 @@ function SaveState({ state }: { state: 'idle' | 'saving' | 'saved' }) {
   );
 }
 
-function Row({
+export function Row({
   label,
   htmlFor,
   children,
@@ -454,7 +460,7 @@ const unavailableText = {
 } as const;
 
 /** Not found, no access or in Trash (ON-05 texts) instead of the fields. */
-function Unavailable({ id }: { id: string }) {
+export function Unavailable({ id }: { id: string }) {
   const resolve = useResolveItem(id, true);
   if (resolve.isPending)
     return (
@@ -472,7 +478,7 @@ function Unavailable({ id }: { id: string }) {
   return <p className="py-6 text-center text-ink">{text}</p>;
 }
 
-function formatStamp(at: string): string {
+export function formatStamp(at: string): string {
   return new Date(at).toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -871,7 +877,7 @@ function TaskBody({
   );
 }
 
-function LinkChips({
+export function LinkChips({
   spaceId,
   links,
   onEdit,
@@ -912,7 +918,7 @@ function LinkChips({
  * The panel's menu: Copy link for everyone; editors and owners also Archive (Unarchive on an archived
  * task) and Delete.
  */
-function TaskActions({
+export function TaskActions({
   title,
   canEdit,
   archived,

@@ -2,7 +2,7 @@ import type { ItemLinksResponse } from '@organizer/shared';
 import { ChevronLeft } from 'lucide-react';
 import { useId, useState } from 'react';
 import { itemsOf, useAreasList, useProjectsList } from '../../api/para.ts';
-import { useToggleTaskLink } from '../../api/task.ts';
+import { useToggleItemLink } from '../../api/task.ts';
 import { Button } from '../ui/button.tsx';
 
 interface Option {
@@ -13,17 +13,20 @@ interface Option {
 }
 
 /**
- * The link editor inside the task panel (LK-*): the space's active projects and areas with a search,
+ * The link editor inside the task and event panels (LK-*): the space's active projects and areas with a search,
  * the current links on top, a checkbox each; every change is applied at once (link / unlink).
  */
 export function LinkEditor({
   spaceId,
   taskId,
+  kind = 'task',
   links,
   onBack,
 }: {
   spaceId: string;
+  /** The item's id (a task, or an event with `kind="event"`). */
   taskId: string;
+  kind?: 'task' | 'event';
   links: ItemLinksResponse | undefined;
   onBack: () => void;
 }) {
@@ -33,7 +36,7 @@ export function LinkEditor({
   const [local, setLocal] = useState<Record<string, boolean>>({});
   const projects = useProjectsList(spaceId, { status: 'active', sort: 'title', order: 'asc' });
   const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' });
-  const toggle = useToggleTaskLink(spaceId, taskId);
+  const toggle = useToggleItemLink(spaceId, kind, taskId);
   const linked = new Map<string, string>();
   for (const l of [...(links?.projects ?? []), ...(links?.areas ?? [])]) linked.set(l.id, l.linkId);
 

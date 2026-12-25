@@ -1,0 +1,751 @@
+import { CalendarEvent } from '@organizer/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft, Repeat, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useApi } from '../../api/context.tsx';
+import {
+  NEW_EVENT,
+  refreshEvent,
+  useCreateEvent,
+  useEvent,
+  useEventLinks,
+  type EventTimes,
+} from '../../api/events.ts';
+import { entityKey } from '../../api/keys.ts';
+import { conflictOf } from '../../api/para.ts';
+import { isNotFound, type Owner } from '../../api/task.ts';
+import { deviceTimeZone, todayLocal } from '../../lib/dates.ts';
+import { markPending } from '../../lib/optimistic.ts';
+import { describeRule } from '../../lib/repeat.ts';
+import { RuleShiftRefused, shiftRule } from '../../lib/rule-shift.ts';
+import { useCanEdit } from '../../lib/role.ts';
+import {
+  addDays,
+  addMinutes,
+  convertLocal,
+  minutesBetween,
+  nextHourRange,
+} from '../../lib/time.ts';
+import { showToast, showUpdateFailed } from '../../lib/toast.ts';
+import { useUserName } from '../ContainerDialogs.tsx';
+import { LinkEditor } from '../task/LinkEditor.tsx';
+import { RepeatEditor } from '../task/RepeatEditor.tsx';
+import {
+  ChangedHint,
+  DescriptionField,
+  formatStamp,
+  LinkChips,
+  Row,
+  TaskActions,
+  TitleField,
+  Unavailable,
+} from '../task/TaskPanel.tsx';
+import { Button } from '../ui/button.tsx';
+
+// The event card (plan section 5, step 5; EV-01…EV-11, LU-01…LU-06): the same panel pattern as the
+// task card. Every field saves on its own (one PATCH with `baseVersion` each); a recurring event's
+// panel edits the whole series (an occurrence's own move is the Calendar's scope dialog).
+
+const fieldClass =
+  'rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink disabled:opacity-70';
+
+/** The times a new event opens with (Calendar drag or tap): device-local. */
+export type EventPrefill = EventTimes;
+
+type Patch = Partial<
+  Pick<
+    CalendarEvent,
+    | 'title'
+    | 'description'
+    | 'location'
+    | 'rrule'
+    | 'allDay'
+    | 'startLocal'
+    | 'endLocal'
+    | 'startDate'
+    | 'endDate'
+  >
+>;
+
+/** One PATCH after another; a 409 shows the fresh event and "Updated by <name> — …". */
+function useEventSaver(spaceId: string, id: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const nameOf = useUserName(spaceId);
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const own = useRef<Record<string, number>>({});
+  const key = entityKey('event', id);
+
+  const save = (fields: Patch, baseVersion?: number): Promise<CalendarEvent | null> => {
+    const job = async () => {
+      const current = qc.getQueryData<CalendarEvent>(key);
+      const names = Object.keys(fields);
+      const base =
+        baseVersion === undefined
+          ? current?.version
+          : Math.max(baseVersion, ...names.map((f) => own.current[f] ?? 0));
+      const unmark = markPending('event', id);
+      try {
+        const e = await api.request('PATCH', `/api/events/${id}`, {
+          body: { baseVersion: base, ...fields },
+          schema: CalendarEvent,
+        });
+        for (const f of names) own.current[f] = e.version;
+        qc.setQueryData(key, e);
+        void refreshEvent(qc, spaceId, '');
+        return e;
+      } catch (err) {
+        const c = conflictOf(err, CalendarEvent);
+        if (c) {
+          qc.setQueryData(key, c.current);
+          showToast(`Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`, {
+            tone: 'error',
+          });
+        } else showUpdateFailed();
+        void qc.invalidateQueries({ queryKey: key, exact: true });
+        return null;
+      } finally {
+        unmark();
+      }
+    };
+    const p = chain.current.then(job, job);
+    chain.current = p.catch(() => undefined);
+    return p;
+  };
+  return { save };
+}
+
+export interface EventPanelProps {
+  spaceId: string;
+  eventId: string;
+  /** Project or area page: an event created from an empty panel is linked to it. */
+  owner?: Owner;
+  /** A new event's times (default: the next full hour, one hour long). */
+  prefill?: EventPrefill;
+  onClose: () => void;
+  onCreated?: (id: string) => void;
+  onRemoved?: () => void;
+}
+
+/** The event panel: beside the screen (≥ 1024 px) or full width with "‹ Back"; Esc closes. */
+export function EventPanel(props: EventPanelProps) {
+  const { eventId, onClose } = props;
+  const ref = useRef<HTMLElement>(null);
+  const [view, setView] = useState<{ id: string; sub: 'main' | 'repeat' | 'links' }>({
+    id: eventId,
+    sub: 'main',
+  });
+  const sub = view.id === eventId ? view.sub : 'main';
+  const setSub = (s: 'main' | 'repeat' | 'links') => setView({ id: eventId, sub: s });
+
+  useEffect(() => {
+    if (eventId !== NEW_EVENT) ref.current?.focus();
+  }, [eventId]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
+    e.preventDefault();
+    if (sub !== 'main') setSub('main');
+    else onClose();
+  };
+
+  return (
+    <aside
+      ref={ref}
+      tabIndex={-1}
+      aria-label="Event details"
+      onKeyDown={onKeyDown}
+      className="flex w-full flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
+    >
+      <div className="flex items-center justify-between">
+        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
+          <ChevronLeft aria-hidden="true" />
+          Back
+        </Button>
+        <span className="hidden lg:block" />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Close event"
+          className="hidden lg:inline-flex"
+          onClick={onClose}
+        >
+          <X aria-hidden="true" />
+        </Button>
+      </div>
+      {eventId === NEW_EVENT ? (
+        <NewEventBody {...props} />
+      ) : (
+        <EventBody key={eventId} {...props} sub={sub} setSub={setSub} />
+      )}
+    </aside>
+  );
+}
+
+/** The editable times of a panel: timed (device-local) or all-day dates. */
+function TimeFields({
+  times: given,
+  readOnly,
+  onChange,
+  onFocusIn,
+}: {
+  times: EventTimes;
+  readOnly: boolean;
+  onChange: (t: EventTimes) => void;
+  /** Focus entered the time fields (the panel keeps the version seen then). */
+  onFocusIn?: () => void;
+}) {
+  const id = useId();
+  // while a time field has focus it shows its own value: a live update does not overwrite it
+  const [local, setLocal] = useState<EventTimes | null>(null);
+  const times = local ?? given;
+  const emit = (t: EventTimes) => {
+    if (local !== null) setLocal(t);
+    onChange(t);
+  };
+  const startDate = times.allDay ? times.startDate : times.start.slice(0, 10);
+  const endDate = times.allDay ? times.endDate : times.end.slice(0, 10);
+  const [multi, setMulti] = useState(endDate !== startDate);
+  const multiDay = multi || endDate !== startDate;
+  const error = times.allDay ? times.endDate < times.startDate : times.end < times.start;
+
+  const setAllDay = (allDay: boolean) => {
+    if (allDay === times.allDay) return;
+    if (allDay) emit({ allDay: true, startDate, endDate });
+    else {
+      const start = `${startDate}T09:00`;
+      emit({
+        allDay: false,
+        start,
+        end: endDate === startDate ? `${startDate}T10:00` : `${endDate}T10:00`,
+      });
+    }
+  };
+  const setStart = (date: string, time?: string) => {
+    if (times.allDay) {
+      const span = Math.max(
+        0,
+        minutesBetween(`${times.startDate}T00:00`, `${times.endDate}T00:00`) / 1440,
+      );
+      emit({ allDay: true, startDate: date, endDate: addDays(date, span) });
+    } else {
+      // the end keeps the duration
+      const start = `${date}T${time ?? times.start.slice(11)}`;
+      emit({
+        allDay: false,
+        start,
+        end: addMinutes(start, minutesBetween(times.start, times.end)),
+      });
+    }
+  };
+  const setEnd = (date: string, time?: string) => {
+    if (times.allDay) emit({ allDay: true, startDate: times.startDate, endDate: date });
+    else
+      emit({
+        allDay: false,
+        start: times.start,
+        end: `${date}T${time ?? times.end.slice(11)}`,
+      });
+  };
+  const complete = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && Number(v.slice(0, 4)) >= 1000;
+  const time = (v: string) => /^\d{2}:\d{2}$/.test(v);
+
+  return (
+    <div
+      className="flex flex-col gap-2"
+      onFocus={() => {
+        if (local === null) {
+          setLocal(given);
+          onFocusIn?.();
+        }
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLocal(null);
+      }}
+    >
+      <Row label="Starts" htmlFor={`${id}-sd`}>
+        <div className="flex flex-wrap gap-1">
+          <input
+            id={`${id}-sd`}
+            type="date"
+            aria-label="Start date"
+            value={startDate}
+            disabled={readOnly}
+            onChange={(e) => complete(e.target.value) && setStart(e.target.value)}
+            className={fieldClass}
+          />
+          {!times.allDay && (
+            <input
+              type="time"
+              aria-label="Start time"
+              step={900}
+              value={times.start.slice(11)}
+              disabled={readOnly}
+              onChange={(e) => time(e.target.value) && setStart(startDate, e.target.value)}
+              className={fieldClass}
+            />
+          )}
+        </div>
+      </Row>
+      <Row label="Ends" htmlFor={`${id}-ed`}>
+        <div className="flex flex-wrap gap-1">
+          {multiDay && (
+            <input
+              id={`${id}-ed`}
+              type="date"
+              aria-label="End date"
+              value={endDate}
+              min={startDate}
+              disabled={readOnly}
+              onChange={(e) => complete(e.target.value) && setEnd(e.target.value)}
+              className={fieldClass}
+            />
+          )}
+          {!times.allDay && (
+            <input
+              id={multiDay ? undefined : `${id}-ed`}
+              type="time"
+              aria-label="End time"
+              step={900}
+              value={times.end.slice(11)}
+              disabled={readOnly}
+              onChange={(e) => time(e.target.value) && setEnd(endDate, e.target.value)}
+              className={fieldClass}
+            />
+          )}
+          {times.allDay && !multiDay && <span className="text-sm text-muted">Same day</span>}
+        </div>
+      </Row>
+      <div className="flex flex-wrap gap-4 text-sm">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={times.allDay}
+            disabled={readOnly}
+            onChange={(e) => setAllDay(e.target.checked)}
+          />
+          All day
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={multiDay}
+            disabled={readOnly}
+            onChange={(e) => {
+              setMulti(e.target.checked);
+              if (!e.target.checked && endDate !== startDate) setEnd(startDate);
+            }}
+          />
+          Multi-day
+        </label>
+      </div>
+      {error && (
+        <p role="alert" className="text-xs text-danger">
+          The end is before the start.
+        </p>
+      )}
+      {!times.allDay && <p className="text-xs text-muted">Times in {deviceTimeZone()}</p>}
+    </div>
+  );
+}
+
+const valid = (t: EventTimes) => (t.allDay ? t.endDate >= t.startDate : t.end >= t.start);
+
+/** Add → Event, Calendar drag or tap: an empty panel with the times; created on the first title. */
+function NewEventBody({ spaceId, owner, prefill, onCreated }: EventPanelProps) {
+  const create = useCreateEvent(spaceId);
+  const [times, setTimes] = useState<EventTimes>(
+    () => prefill ?? { allDay: false, ...nextHourRange() },
+  );
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return (
+    <div className="flex flex-col gap-3">
+      <TitleField
+        task={{ title: '', version: 1 }}
+        readOnly={create.isPending}
+        placeholder="Event title"
+        autoFocus
+        changedBy={() => ''}
+        onSave={(title) => {
+          if (!valid(times)) return;
+          create.mutate(
+            { title, times, ...(owner ? { linkTo: [owner] } : {}) },
+            {
+              onSuccess: (e) => {
+                if (alive.current) onCreated?.(e.id);
+              },
+            },
+          );
+        }}
+      />
+      <TimeFields times={times} readOnly={create.isPending} onChange={setTimes} />
+      <p className="text-sm text-muted">
+        {create.isPending ? 'Creating…' : 'Enter a title to create the event.'}
+      </p>
+    </div>
+  );
+}
+
+/** The event's times as the device shows them. */
+export function timesOf(e: CalendarEvent, zone = deviceTimeZone()): EventTimes {
+  if (e.allDay) return { allDay: true, startDate: e.startDate ?? '', endDate: e.endDate ?? '' };
+  return {
+    allDay: false,
+    start: convertLocal(e.startLocal ?? '', e.timezone, zone),
+    end: convertLocal(e.endLocal ?? '', e.timezone, zone),
+  };
+}
+
+/**
+ * The PATCH fields of new times (timed: in the event's zone). A repeating event whose start moves to
+ * another day (same kind) gets its rule rewritten in the same body (`shiftRule`; throws
+ * `RuleShiftRefused` when the rule cannot follow).
+ */
+export function timePatch(e: CalendarEvent, t: EventTimes, zone = deviceTimeZone()): Patch {
+  let patch: Patch;
+  if (t.allDay)
+    patch = e.allDay
+      ? { startDate: t.startDate, endDate: t.endDate }
+      : { allDay: true, startDate: t.startDate, endDate: t.endDate };
+  else {
+    const fields = {
+      startLocal: convertLocal(t.start, zone, e.timezone),
+      endLocal: convertLocal(t.end, zone, e.timezone),
+    };
+    patch = e.allDay ? { allDay: false, ...fields } : fields;
+  }
+  if (e.rrule && e.allDay === t.allDay) {
+    const from = (e.allDay ? e.startDate : e.startLocal)?.slice(0, 10) ?? '';
+    const to = (t.allDay ? patch.startDate : patch.startLocal)?.slice(0, 10) ?? '';
+    const rule = from && to ? shiftRule(e.rrule, from, to) : null;
+    if (rule) patch = { ...patch, rrule: rule };
+  }
+  return patch;
+}
+
+/** Location: plain text, at most 200; saved on blur or Enter; Esc reverts. */
+function LocationField({
+  event,
+  readOnly,
+  onSave,
+  changedBy,
+}: {
+  event: CalendarEvent;
+  readOnly: boolean;
+  onSave: (location: string | null, baseVersion: number) => Promise<unknown>;
+  changedBy: () => string;
+}) {
+  const id = useId();
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(event.location ?? '');
+  const [pending, setPending] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const at = useRef({ value: event.location ?? '', version: event.version, skip: false });
+  const shown = focused ? draft : (pending ?? event.location ?? '');
+  return (
+    <Row label="Location" htmlFor={id}>
+      <input
+        id={id}
+        value={shown}
+        readOnly={readOnly}
+        maxLength={200}
+        placeholder={readOnly ? '' : 'Add a location'}
+        onFocus={() => {
+          const value = pending ?? event.location ?? '';
+          setFocused(true);
+          setDraft(value);
+          setHint(null);
+          at.current = { value, version: event.version, skip: false };
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape' && draft !== at.current.value) {
+            e.preventDefault();
+            e.stopPropagation();
+            at.current.skip = true;
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={() => {
+          setFocused(false);
+          if (at.current.skip) {
+            at.current.skip = false;
+            return;
+          }
+          const t = draft.trim();
+          if (t !== at.current.value) {
+            setPending(t);
+            void onSave(t === '' ? null : t, at.current.version).finally(() => setPending(null));
+          } else if ((event.location ?? '') !== at.current.value)
+            setHint(`Changed by ${changedBy()}`);
+        }}
+        className={`${fieldClass} w-full`}
+      />
+      <ChangedHint text={hint} />
+    </Row>
+  );
+}
+
+function EventBody({
+  spaceId: urlSpaceId,
+  eventId,
+  onRemoved,
+  sub,
+  setSub,
+}: EventPanelProps & {
+  sub: 'main' | 'repeat' | 'links';
+  setSub: (s: 'main' | 'repeat' | 'links') => void;
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const eventQ = useEvent(eventId);
+  const spaceId = eventQ.data?.spaceId ?? urlSpaceId;
+  const linksQ = useEventLinks(eventId, eventQ.data !== undefined);
+  const canEdit = useCanEdit(spaceId);
+  const nameOf = useUserName(spaceId);
+  const { save } = useEventSaver(spaceId, eventId);
+  /** Times being edited but not valid yet (end before start): shown, not saved. */
+  const [draftTimes, setDraftTimes] = useState<EventTimes | null>(null);
+  /** The version when focus entered the time fields (a change by someone else since: 409). */
+  const timesBase = useRef<number | null>(null);
+
+  if (eventQ.isPending)
+    return (
+      <p aria-busy="true" className="text-sm text-muted">
+        Loading…
+      </p>
+    );
+  if (eventQ.isError && isNotFound(eventQ.error)) return <Unavailable id={eventId} />;
+  if (eventQ.isError && !eventQ.data)
+    return (
+      <div className="flex flex-col items-center gap-3 py-6 text-center">
+        <p>Couldn’t load the event.</p>
+        <Button variant="outline" onClick={() => void eventQ.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  const event = eventQ.data;
+  const archived = event.archivedAt !== null;
+  const readOnly = !canEdit || archived;
+  const changedBy = () =>
+    nameOf(qc.getQueryData<CalendarEvent>(entityKey('event', eventId))?.updatedBy ?? null);
+  const times = draftTimes ?? timesOf(event);
+  const startDate = times.allDay ? times.startDate : times.start.slice(0, 10);
+
+  if (sub === 'repeat')
+    return (
+      <RepeatEditor
+        kind="event"
+        timedUntil={!event.allDay}
+        task={{ repeatRule: event.rrule, repeatMode: 'by_schedule', dueDate: startDate }}
+        today={todayLocal()}
+        onBack={() => setSub('main')}
+        onDone={(r) => {
+          setSub('main');
+          if (r.repeatRule === undefined) return;
+          void save({ rrule: r.repeatRule });
+        }}
+      />
+    );
+  if (sub === 'links')
+    return (
+      <LinkEditor
+        spaceId={spaceId}
+        taskId={eventId}
+        kind="event"
+        links={linksQ.data}
+        onBack={() => setSub('main')}
+      />
+    );
+
+  const refresh = () => void refreshEvent(qc, spaceId, event.id);
+
+  return (
+    <>
+      {archived && (
+        <p className="rounded-md bg-surface px-3 py-2 text-sm text-muted">
+          This event is archived and read only.
+        </p>
+      )}
+      {!canEdit && (
+        <p className="rounded-md bg-surface px-3 py-2 text-sm text-muted">
+          Viewers can’t make changes in this space.
+        </p>
+      )}
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <TitleField
+            task={event}
+            readOnly={readOnly}
+            placeholder="Event title"
+            changedBy={changedBy}
+            onSave={(title, base) => save({ title }, base)}
+          />
+        </div>
+        <TaskActions
+          title={event.title}
+          canEdit={canEdit}
+          archived={archived}
+          onCopy={() => {
+            const url = `${window.location.origin}/s/${spaceId}/calendar/events/${event.id}`;
+            void navigator.clipboard
+              ?.writeText(url)
+              .then(() => showToast('Link copied'))
+              .catch(() => showUpdateFailed());
+          }}
+          onUnarchive={() => {
+            api
+              .request('POST', `/api/events/${event.id}/unarchive`, { schema: CalendarEvent })
+              .then((e) => {
+                qc.setQueryData(entityKey('event', e.id), e);
+                showToast('Event unarchived');
+              })
+              .catch(() => showUpdateFailed())
+              .finally(refresh);
+          }}
+          onArchive={() => {
+            api
+              .request('POST', `/api/events/${event.id}/archive`, {
+                body: { baseVersion: event.version },
+                schema: CalendarEvent,
+              })
+              .then(() => {
+                onRemoved?.();
+                showToast('Event archived', {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      api
+                        .request('POST', `/api/events/${event.id}/unarchive`, {
+                          schema: CalendarEvent,
+                        })
+                        .catch(() => showUpdateFailed())
+                        .finally(refresh);
+                    },
+                  },
+                });
+              })
+              .catch((err: unknown) => {
+                const c = conflictOf(err, CalendarEvent);
+                if (!c) {
+                  showUpdateFailed();
+                  return;
+                }
+                qc.setQueryData(entityKey('event', c.current.id), c.current);
+                showToast(
+                  `Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`,
+                  { tone: 'error' },
+                );
+              })
+              .finally(refresh);
+          }}
+          onDelete={() => {
+            api
+              .request('DELETE', `/api/events/${event.id}`)
+              .then(() => {
+                onRemoved?.();
+                showToast('Event moved to Trash', {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      api
+                        .request('POST', `/api/events/${event.id}/restore`, {
+                          body: {},
+                          schema: CalendarEvent,
+                        })
+                        .catch(() => showUpdateFailed())
+                        .finally(refresh);
+                    },
+                  },
+                });
+              })
+              .catch(() => showUpdateFailed())
+              .finally(refresh);
+          }}
+        />
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <TimeFields
+          times={times}
+          readOnly={readOnly}
+          onFocusIn={() => {
+            timesBase.current = event.version;
+          }}
+          onChange={(t) => {
+            if (!valid(t)) {
+              setDraftTimes(t);
+              return;
+            }
+            let patch: Patch;
+            try {
+              patch = timePatch(event, t);
+            } catch (err) {
+              if (!(err instanceof RuleShiftRefused)) throw err;
+              showToast('Couldn’t move: the repeat rule can’t follow this day', { tone: 'error' });
+              return;
+            }
+            setDraftTimes(t);
+            void save(patch, timesBase.current ?? undefined).finally(() => setDraftTimes(null));
+          }}
+        />
+        <Row label="Repeat">
+          <div className="flex items-center gap-2">
+            {event.rrule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
+            {readOnly ? (
+              <span className="text-sm">{describeRule(event.rrule)}</span>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={`Repeat: ${describeRule(event.rrule)}`}
+                onClick={() => setSub('repeat')}
+              >
+                {describeRule(event.rrule)}
+              </Button>
+            )}
+          </div>
+        </Row>
+        <LocationField
+          event={event}
+          readOnly={readOnly}
+          changedBy={changedBy}
+          onSave={(location, base) => save({ location }, base)}
+        />
+        <Row label="Links">
+          <LinkChips
+            spaceId={spaceId}
+            links={linksQ.data}
+            onEdit={readOnly ? undefined : () => setSub('links')}
+          />
+        </Row>
+      </div>
+
+      <DescriptionField
+        task={event}
+        readOnly={readOnly}
+        changedBy={changedBy}
+        latest={() => qc.getQueryData<CalendarEvent>(entityKey('event', eventId))}
+        onSave={(description, base) => save({ description }, base)}
+      />
+
+      <p className="text-xs text-muted">
+        Created {formatStamp(event.createdAt)}
+        {event.createdBy ? ` by ${nameOf(event.createdBy)}` : ''} · Updated{' '}
+        {formatStamp(event.updatedAt)}
+        {event.updatedBy ? ` by ${nameOf(event.updatedBy)}` : ''}
+      </p>
+    </>
+  );
+}

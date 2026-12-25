@@ -18,7 +18,10 @@ export interface AppShellProps {
   /** Opens the drawer initially (Storybook). */
   defaultDrawerOpen?: boolean;
   /** Spaces, user and create action for the sidebar. */
-  data?: Pick<SidebarProps, 'spaces' | 'user' | 'onCreateSpace' | 'live' | 'onNewTask'>;
+  data?: Pick<
+    SidebarProps,
+    'spaces' | 'user' | 'onCreateSpace' | 'live' | 'onNewTask' | 'onNewEvent'
+  >;
   /** Shown above the main area (the connection banner). */
   banner?: ReactNode;
 }

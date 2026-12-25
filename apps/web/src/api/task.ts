@@ -76,6 +76,8 @@ export async function refreshTask(qc: QueryClient, spaceId: string, id: string):
     qc.invalidateQueries({ queryKey: listKey(spaceId, 'projects') }),
     qc.invalidateQueries({ queryKey: listKey(spaceId, 'areas') }),
     qc.invalidateQueries({ queryKey: listKey(spaceId, 'counts') }),
+    qc.invalidateQueries({ queryKey: listKey(spaceId, 'agenda') }),
+    qc.invalidateQueries({ queryKey: listKey(spaceId, 'calendar') }),
     qc.invalidateQueries({
       predicate: (q) =>
         (q.queryKey[0] === 'project' || q.queryKey[0] === 'area') &&
@@ -292,12 +294,12 @@ export function useUnlinkTask(spaceId: string, owner: Owner) {
 
 /**
  * The link editor: link (`POST /api/links`) or unlink (`DELETE /api/links/:id`) one project or area,
- * applied at once to the task's chips and rolled back with the toast.
+ * applied at once to the item's chips and rolled back with the toast.
  */
-export function useToggleTaskLink(spaceId: string, taskId: string) {
+export function useToggleItemLink(spaceId: string, kind: 'task' | 'event', itemId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  const key = taskLinksKey(taskId);
+  const key = [...entityKey(kind, itemId), 'links'] as const;
   return useMutation({
     mutationFn: async (v: { owner: Owner; title: string; linkId: string | null }) => {
       if (v.linkId) {
@@ -305,7 +307,7 @@ export function useToggleTaskLink(spaceId: string, taskId: string) {
         return null;
       }
       return api.request('POST', '/api/links', {
-        body: { from: v.owner, to: { type: 'task', id: taskId } },
+        body: { from: v.owner, to: { type: kind, id: itemId } },
         schema: Link,
       });
     },
@@ -333,6 +335,19 @@ export function useToggleTaskLink(spaceId: string, taskId: string) {
       showUpdateFailed();
     },
     onSettled: () =>
-      Promise.all([qc.invalidateQueries({ queryKey: key }), refreshTask(qc, spaceId, taskId)]),
+      Promise.all([
+        qc.invalidateQueries({ queryKey: key }),
+        kind === 'task'
+          ? refreshTask(qc, spaceId, itemId)
+          : Promise.all([
+              qc.invalidateQueries(pageLinksFilter(spaceId)),
+              qc.invalidateQueries({ queryKey: listKey(spaceId, 'agenda') }),
+            ]),
+      ]),
   });
+}
+
+/** The task panel's link editor (`useToggleItemLink` for a task). */
+export function useToggleTaskLink(spaceId: string, taskId: string) {
+  return useToggleItemLink(spaceId, 'task', taskId);
 }

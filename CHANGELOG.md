@@ -1,5 +1,59 @@
 # Changelog
 
+## 2026-12-25 · Web Agenda, Calendar and event card
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web` Agenda (`/s/:spaceId/agenda`, `AgendaPage`): Now / Overdue (≤ 50, "N more") / Today /
+  Tomorrow from `GET …/agenda?tz=<device zone>`; filters People, Scope (projects and areas, "All ›"),
+  Show Tomorrow stored per device and space (`organizer.agenda.<spaceId>`); task rows with the optimistic
+  checkbox, Undo and routine "Ask me"; event rows with the time range, ended ones muted; quick add (due
+  today), "Open Calendar"; re-queries on live updates, at device midnight and at the next timed event
+  start or end of today.
+- Calendar (`/s/:spaceId/calendar`, `CalendarPage`): Week (default) / Month / Day, `?view&date` in the URL,
+  last view per device, week start from the profile (`preferences.weekStart`; Settings → Week starts on);
+  overlap layout side by side (`lib/calendar-layout.ts`), all-day / multi-day band with task chips (done
+  struck through), current-time line. ≥ 768 px: drag to move (15-min snap) and resize, keyboard arrows /
+  Shift+arrows, all-day items moved by days, task chips dragged to another day (PATCH `dueDate`), drag on
+  empty grid opens a new event; recurring moves ask Only this / This and following / All events
+  (`RecurringScopeDialog`, existing occurrence routes; a cross-day move rewrites BYDAY / BYMONTHDAY / the
+  Nth weekday, `lib/rule-shift.ts`, and a split sends the remaining COUNT); moves are serialised per
+  event, checked against the occurrence as drawn ("Updated by …" on a mismatch or 409), optimistic with
+  rollback and Undo (none for This and following). < 768 px: Day and a 7-day list, no drag. Viewers: no
+  drag, no create.
+- `EventPanel` (`…/events/:eventId` under Calendar, Agenda, project and area pages): title, start/end in
+  the device zone, all day, multi-day, repeat (RepeatEditor without completion modes; a start moved to
+  another day rewrites the rule), location, description with links, project/area links, Archive, Delete
+  with Undo, Copy link; per-field autosave with `baseVersion`, 409 and focus-protected live updates,
+  not-found texts. New events: from Calendar, New → Event, project/area "+ Add event"; default next full
+  hour, 1 hour.
+- Step-4 leftovers: repeat preview per mode (From completion counted from today; Ask me shows "You'll pick
+  each next date"); linked-task checkbox on project/area pages ticks at once and rolls back on error.
+- No API or database change (all occurrence scopes existed). Docs: `apps/web/README.md`, `CLAUDE.md`,
+  Web status of NV-13, NV-14, EV-01–EV-11, TK-09 in `docs/user-stories.md`.
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm test`: exit 0 (web 22 files, 253 tests passed; api 198 passed, 229 skipped (database tests, no
+  `DB_TEST_ADMIN_URL`); collab 3 passed, 33 skipped; rules 213, shared 203, auth 26, editor 6 passed).
+- `pnpm --filter @organizer/web e2e`: exit 0, 37 passed (new `e2e/agenda-calendar.spec.ts`).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 18 files, 218 tests passed (new
+  `AgendaCalendar.stories.tsx`, four Theme × Style, axe clean).
+- Strict review approved in round 3.
+
+**Open**
+
+- Event participants (no schema column); event zone note and picker; delete scopes for recurring events;
+  scope choice for recurring edits made in the panel (they edit the whole series).
+- Month "+N more", calendar type filter, project deadlines in the Calendar; timed events across midnight
+  are drawn in the top band.
+- Undo of a cross-day "All events" move does not bring back overrides the server cleared (a version
+  restore would); typing a date in the panel can show the rule refusal toast for an intermediate date.
+- Conflict choice dialog ("Keep theirs / Use mine"): conflicts show the toast.
+
 ## 2026-12-25 · Web task card: details panel, repeat and link editors, task creation
 
 Not committed yet.

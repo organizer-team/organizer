@@ -65,10 +65,56 @@ describe('RepeatEditor', () => {
     const { onDone, preview } = setup();
     await userEvent.click(screen.getByRole('radio', { name: 'Yearly' }));
     await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }));
-    expect(preview()).toEqual(['Jan 18, 2030', 'Jan 18, 2031', 'Jan 18, 2032']);
+    // Ask me: no dates, the caption instead
+    expect(preview()).toEqual([]);
+    expect(screen.getByText('You’ll pick each next date')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(
       expect.objectContaining({ repeatRule: 'FREQ=YEARLY', repeatMode: 'ask' }),
+    );
+  });
+
+  it('preview by mode: schedule dates, as if completed today, Ask me caption', async () => {
+    const { preview } = setup();
+    await userEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    const every = screen.getByLabelText('Every');
+    await userEvent.clear(every);
+    await userEvent.type(every, '3');
+    // By schedule: from the due date (Jan 18)
+    expect(preview()).toEqual(['Jan 18, 2030', 'Jan 21, 2030', 'Jan 24, 2030']);
+    // From completion: counted from today (Jan 1), one step at a time
+    await userEvent.click(screen.getByRole('radio', { name: 'From completion' }));
+    expect(preview()).toEqual(['Jan 4, 2030', 'Jan 7, 2030', 'Jan 10, 2030']);
+    await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }));
+    expect(preview()).toEqual([]);
+    expect(screen.getByText('You’ll pick each next date')).toBeInTheDocument();
+  });
+
+  it('event semantics: no completion modes, a timed end date as a local date-time', async () => {
+    const onDone = vi.fn();
+    render(
+      <RepeatEditor
+        kind="event"
+        timedUntil
+        task={{ repeatRule: null, repeatMode: 'by_schedule', dueDate: '2030-01-18' }}
+        onDone={onDone}
+        onBack={() => undefined}
+        today="2030-01-01"
+      />,
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'Weekly' }));
+    expect(screen.queryByRole('radio', { name: 'Ask me' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Next due date counted' })).toBeNull();
+    expect(
+      within(screen.getByRole('region', { name: 'Next dates' }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['Jan 18, 2030', 'Jan 25, 2030', 'Feb 1, 2030']);
+    await userEvent.click(screen.getByRole('radio', { name: 'On date' }));
+    await userEvent.type(screen.getByLabelText('End date'), '2030-03-01');
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onDone).toHaveBeenCalledWith(
+      expect.objectContaining({ repeatRule: 'FREQ=WEEKLY;BYDAY=FR;UNTIL=20300301T235959' }),
     );
   });
 

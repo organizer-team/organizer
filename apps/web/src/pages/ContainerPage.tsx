@@ -1,5 +1,4 @@
-import { Task, type LinkedItem } from '@organizer/shared';
-import { useQueryClient } from '@tanstack/react-query';
+import type { LinkedItem } from '@organizer/shared';
 import { generateKeyBetween } from 'fractional-indexing';
 import { CalendarDays, FileText, Link2, Plus } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
@@ -22,13 +21,11 @@ import {
   useProjectsList,
   type ContainerKind,
 } from '../api/para.ts';
-import { useApi } from '../api/context.tsx';
-import { entityKey } from '../api/keys.ts';
 import { useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
-import { useToggleTask, type ToggleTask } from '../api/tasks.ts';
+import { useQuickCheck } from '../api/tasks.ts';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
-import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
+import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -83,13 +80,11 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [linking, setLinking] = useState(false);
-  const api = useApi();
-  const qc = useQueryClient();
-  const toggle = useToggleTask(spaceId);
+  const quick = useQuickCheck(spaceId);
   const setStatus = useSetTaskStatus(spaceId);
   const unlink = useUnlinkTask(spaceId, { type: kind, id });
   const panelLink = usePanelLink(base);
-  const [asking, setAsking] = useState<ToggleTask | null>(null);
+  const eventLink = usePanelLink(base, 'event');
 
   if (objectQ.isPending) {
     return (
@@ -117,29 +112,16 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const linkedAreas = projectLinks.data?.areas ?? [];
   const linkedProjects = areaLinks.data?.projects ?? [];
 
-  // The checkbox of a linked task: the same rules as on Tasks; the page's entry has no repeat fields,
-  // so the task is read first (cached for 30 s): a routine completes, "Ask me" picks the date first.
-  const onCheck = async (item: LinkedItem) => {
-    let task: Task;
-    try {
-      task = await qc.fetchQuery({
-        queryKey: entityKey('task', item.id),
-        queryFn: () => api.request('GET', `/api/tasks/${item.id}`, { schema: Task }),
-        staleTime: 30_000,
-      });
-    } catch {
-      showUpdateFailed();
-      return;
-    }
-    const t: ToggleTask = {
-      ...task,
+  // The checkbox of a linked task: the same rules as on Tasks; it ticks at once while the task is read
+  // in the background for its repeat fields (a routine completes, "Ask me" picks the date first).
+  const onCheck = (item: LinkedItem) =>
+    void quick.check({
+      id: item.id,
+      title: item.title,
+      status: item.status ?? 'todo',
       done: item.status === 'done',
-      status: item.status ?? task.status,
-      version: item.version ?? task.version,
-    };
-    if (t.repeatRule && !t.done && t.repeatMode === 'ask') setAsking(t);
-    else toggle.mutate({ task: t });
-  };
+      version: item.version,
+    });
 
   const onMoveTask = (taskId: string, toIndex: number) => {
     const moving = tasks.find((t) => t.id === taskId);
@@ -276,7 +258,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                     className="size-4"
                     checked={t.status === 'done'}
                     aria-label={`Done: ${t.title}`}
-                    onChange={() => void onCheck(t)}
+                    onChange={() => onCheck(t)}
                   />
                 ) : (
                   <span className="sr-only">{t.status === 'done' ? 'Done' : 'Not done'}</span>
@@ -320,7 +302,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           canEdit={canEdit}
           count={docs.length}
         >
-          <SimpleItems spaceId={spaceId} items={docs} path="resources" icon="doc" />
+          <SimpleItems spaceId={spaceId} items={docs} path="resources" />
         </ItemSection>
         <ItemSection
           title="Events"
@@ -329,8 +311,36 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           owner={{ type: kind, id }}
           canEdit={canEdit}
           count={events.length}
+          add={
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })}
+            >
+              <Plus aria-hidden="true" />
+              Add event
+            </Button>
+          }
         >
-          <SimpleItems spaceId={spaceId} items={events} path="calendar" icon="event" />
+          <ul className="flex flex-col divide-y divide-border">
+            {events.map((i) => {
+              const l = eventLink(i.id);
+              return (
+                <li key={i.linkId} className="flex min-h-10 items-center gap-2 py-1 text-sm">
+                  <CalendarDays aria-hidden="true" className="size-4 text-muted" />
+                  <Link
+                    to={l.to}
+                    state={l.state}
+                    replace={l.replace}
+                    data-event-link={i.id}
+                    className="truncate hover:underline"
+                  >
+                    {i.title || 'Untitled'}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
         </ItemSection>
       </div>
 
@@ -348,14 +358,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         onClose={() => setArchiving(false)}
         onArchived={() => void navigate(listPath)}
       />
-      <AskDateDialog
-        task={asking}
-        onClose={() => setAsking(null)}
-        onConfirm={(nextDueDate) => {
-          if (asking) toggle.mutate({ task: asking, nextDueDate });
-          setAsking(null);
-        }}
-      />
+      <AskDateDialog task={quick.asking} onClose={quick.cancel} onConfirm={quick.confirm} />
       <LinkDialog
         open={linking}
         onClose={() => setLinking(false)}
@@ -371,14 +374,12 @@ function SimpleItems({
   spaceId,
   items,
   path,
-  icon,
 }: {
   spaceId: string;
   items: LinkedItem[];
   path: string;
-  icon: 'doc' | 'event';
 }) {
-  const Icon = icon === 'doc' ? FileText : CalendarDays;
+  const Icon = FileText;
   return (
     <ul className="flex flex-col divide-y divide-border">
       {items.map((i) => (

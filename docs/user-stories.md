@@ -316,6 +316,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 43. Placed in Navigation & app shell because, like "Tasks" and "Calendar" (decision 3), it is a space-wide view across tasks, events and project deadlines, not a PARA section. Backend change (items 13, 14, 19): overdue, done today, assignee and link filters, event location and linked project; "Done by" for plain tasks. Decision 50 (active space only). "Done by" for routines comes from `task_completions.completed_by`; for plain tasks it needs backend item 14.
 
+**Web status:** not done: Now, Overdue (50 + "N more"), Today in the server order (all-day and multi-day events and deadlines, then events, done tasks and routine completions by time, then open tasks), Tomorrow, past events dimmed, multi-day "day N of M" / from / until, task checkbox with Undo (routines and "Ask me" as on Tasks), rows open the task and event panels, "Open Calendar", quick add due today, device zone, live updates and the midnight re-query, "Couldn’t load the agenda" with Retry (2026-12-25); open: the end line, the NOW line, "ends in N min" and "Done HH:MM by <name>" texts (the time only), "Ended" label (dimmed only), skeleton, the empty texts of c11.
+
 ### NV-14 Agenda filters
 **As a** member, **I want** to filter the Agenda, **so that** it shows only what matters to me.
 
@@ -331,6 +333,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 43. Filters are per device (client only); filtering by assignee and link needs backend item 13. c6 per decision 50.
+
+**Web status:** not done: People (Everyone / Me / pick members), Scope (whole space or picked projects and areas with "Select all" per list) and Show Tomorrow, stored per device and space, Clear filters (2026-12-25); open: types, done and past toggles, "Unassigned" and former members, "Not linked", search, the dot, c7 and c8.
 
 ### Could
 - NV-10 Favorites / pinned items in the sidebar.
@@ -1106,7 +1110,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 21: routines). Editor per decisions 48 and 54: one editor for events and routines, no backend change; "On the Nth <weekday>" is supported for routines by `@organizer/rules` (`byNthDay`) and `is_valid_rrule`.
 
-**Web status:** not done: the repeat editor inside the panel (None, Daily, Weekly with weekdays, Monthly on day N / on the Nth weekday, Yearly, Custom; By schedule / From completion / Ask me; Never / On date / After N times; the next 3 due dates), applied in one PATCH, Back discards; invalid choices disable Done (2026-12-25); open: Resources › Routines, c9 (an error shows the generic toast and the editor closes).
+**Web status:** not done: the repeat editor inside the panel (None, Daily, Weekly with weekdays, Monthly on day N / on the Nth weekday, Yearly, Custom; By schedule / From completion / Ask me; Never / On date / After N times; the next 3 due dates), applied in one PATCH, Back discards; invalid choices disable Done (2026-12-25); open: Resources › Routines, c9 (an error shows the generic toast and the editor closes). Repeat preview by mode (2026-12-25): By schedule shows the schedule dates, From completion the dates counted as if completed today, Ask me the caption "You’ll pick each next date".
 
 ### TK-10 Complete a routine
 **As an** editor or owner, **I want** completing a routine to schedule the next one, **so that** I don't recreate it by hand.
@@ -1163,6 +1167,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
+**Web status:** not done: New → Event, "New event" on Agenda and Calendar, "Add event" on project and area pages (linked) and Calendar drag or tap open an empty panel with the times (default the next full hour, one hour long; device zone), created on the first title; an end before the start is refused (2026-12-25); open: the time zone picker, the "Event created" toast, c5 and c6 texts (generic toast).
+
 ### EV-02 Event details and editing
 **As a** member, **I want** to open an event and change it, **so that** its details stay correct.
 
@@ -1177,6 +1183,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Editing a recurring event follows EV-06.
 
+**Web status:** not done: the event panel under Calendar, Agenda and project/area pages (`…/events/:id`): title, start/end, all day, multi-day, repeat, location, description (links), linked projects and areas, created / updated, menu Copy link / Archive / Delete, autosave per field with `baseVersion`, 409 toast with the fresh value, viewers read only, not found / no access / in trash texts (2026-12-25); open: the event's own zone note, home breadcrumbs, Move to…, Version history, the conflict choice; participants are not built (no schema).
+
 ### EV-03 All-day and multi-day events
 **As a** member, **I want** all-day and multi-day events, **so that** holidays, trips and deadlines without a time are shown properly.
 
@@ -1188,6 +1196,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** I untick "All day", **when** the form updates, **then** times default to 09:00–10:00 in my time zone.
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** not done: All day and Multi-day in the panel, all-day and multi-day events in the Calendar's top band and the Agenda (2026-12-25); open: a timed event crossing midnight is drawn in the top band, not continued in the next column.
 
 ### EV-04 Time zones
 **As a** member working across time zones, **I want** event times shown correctly for me, **so that** I don't miss meetings.
@@ -1203,6 +1213,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 7): event `timezone` field.
 
+**Web status:** not done: every time is shown and entered in the device zone (instants converted with `@organizer/rules`; a DST week is tested) (2026-12-25); open: the event's zone note and the zone picker.
+
 ### EV-05 Repeat an event
 **As an** editor or owner, **I want** an event to repeat, **so that** I don't create the same meeting again and again.
 
@@ -1215,6 +1227,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 6): rule storage and expansion of occurrences for a date range. The same repeat editor as routines (TK-09, decision 54).
+
+**Web status:** not done: the repeat editor with event semantics (no completion modes, a timed end date as `…T235959`), rule text in the panel (2026-12-25); open: the c4 messages (invalid choices disable Done), c5 conflict choice.
 
 ### EV-06 Edit or delete a recurring event
 **As an** editor or owner, **I want** to choose which occurrences a change applies to, **so that** I can move one meeting without breaking the series.
@@ -1230,6 +1244,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 8. **Given** the first occurrence is chosen with "This and following", **when** saved, **then** it behaves like "All events".
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** not done: moving or resizing a recurring occurrence in the Calendar asks "Only this event / This and following / All events" (Cancel keeps it), the occurrence routes with the scope (2026-12-25); open: field edits in the panel change the whole series without asking, delete scopes, the "modified" mark.
 
 ### EV-07 Calendar month view
 **As a** member, **I want** a month calendar, **so that** I can see what's coming.
@@ -1249,6 +1265,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: calendar shows events, tasks with due dates and project deadlines, each type can be hidden. Archived and trashed entries are not shown. Decided: first day of week is a user setting (Settings epic).
 
+**Web status:** not done: Month view (six weeks, today highlighted, events, task chips with done struck through, chips dragged to another day), Today / ‹ / ›, live updates, "Couldn’t load the calendar" with Retry (2026-12-25); open: "+N more", the type filter, task checkboxes, project deadlines, the empty text.
+
 ### EV-08 Calendar week and day views
 **As a** member, **I want** week and day views, **so that** I can see my schedule hour by hour.
 
@@ -1262,6 +1280,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
+**Web status:** not done: Week and Day views with the time grid (scrolled to 07:00), all-day band with task chips, the current-time line, overlaps side by side, Today / ‹ / ›, view and date in the URL, the last view stored per device; week start from Settings → Week starts on (profile); below 768 px Day and a list by day (2026-12-25); open: project deadlines in the band, swipe (mobile).
+
 ### EV-09 Create an event from the calendar
 **As an** editor or owner, **I want** to create an event by clicking the calendar, **so that** the time is filled in for me.
 
@@ -1273,6 +1293,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** I am a viewer, **when** I click an empty slot, **then** nothing opens.
 
 **Platform:** both (drag-select: web) · **Priority:** Must
+
+**Web status:** not done: a click or tap on empty time in Week / Day opens a one-hour event, a drag opens it with that range; the list view's + opens an all-day event; viewers get nothing (2026-12-25); open: empty days in Month and the all-day strip.
 
 ### EV-10 Delete an event
 **As an** editor or owner, **I want** to delete an event, **so that** cancelled things disappear, with a chance to undo.
@@ -1287,6 +1309,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
+**Web status:** not done: Delete in the panel's menu (to the Trash with Undo); viewers have no Delete (2026-12-25); open: the scope choice for recurring events, c6 text.
+
 ### EV-11 Drag to move or resize events
 **As an** editor or owner on the web, **I want** to drag events in the calendar, **so that** rescheduling is quick.
 
@@ -1299,6 +1323,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** I am a viewer, **when** I try to drag, **then** nothing moves.
 
 **Platform:** web · **Priority:** Should
+
+**Web status:** done (2026-12-25): drag to move (15-minute snap, across days) and resize by the bottom edge, keyboard (arrows 15 min / 1 day, Shift+arrows resize), task chips dragged to another day, recurring scope choice, optimistic with rollback and the toast, "Event moved" / "Due date changed" with Undo (none for "This and following"), all-day and multi-day items moved by days (drag, ←/→), a weekly or monthly rule follows a cross-day "All events" / "This and following" move, a change by someone else since the calendar was drawn rolls back with "Updated by … — your change was not applied", viewers cannot drag.
 
 ### Could
 - EV-12 Location field.

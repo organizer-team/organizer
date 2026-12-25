@@ -78,8 +78,17 @@ export function RepeatEditor({
   onDone,
   onBack,
   today = todayLocal(),
+  kind = 'task',
+  timedUntil = false,
 }: {
   task: { repeatRule: string | null; repeatMode: RepeatMode; dueDate: string | null };
+  /**
+   * `event`: event semantics (EV-05): no completion modes, the preview shows the next occurrences
+   * from the event's start date (`dueDate`).
+   */
+  kind?: 'task' | 'event';
+  /** Events with a time: the end date is written as a local date-time (`…T235959`). */
+  timedUntil?: boolean;
   /** The stored `repeatStart` (kept when only the end of the rule changes). */
   existingStart?: string | null;
   onDone: (r: RepeatResult) => void;
@@ -90,8 +99,10 @@ export function RepeatEditor({
   const anchor = task.dueDate ?? today;
   const [draft, setDraft] = useState<RepeatDraft>(() => draftFromTask(task, anchor));
   const set = (change: Partial<RepeatDraft>) => setDraft((d) => ({ ...d, ...change }));
-  const rule = ruleFromDraft(draft, anchor);
-  const preview = rule ? previewDates(rule, anchor, today) : [];
+  const isEvent = kind === 'event';
+  const mode = isEvent ? 'by_schedule' : draft.mode;
+  const rule = ruleFromDraft(draft, anchor, timedUntil);
+  const preview = rule ? previewDates(rule, anchor, today, 3, mode) : [];
   const monthly = monthlyLabels(anchor);
   const weekly =
     draft.frequency === 'weekly' || (draft.frequency === 'custom' && draft.unit === 'weeks');
@@ -216,20 +227,22 @@ export function RepeatEditor({
 
       {draft.frequency !== 'none' && (
         <>
-          <fieldset className="flex flex-col gap-1 text-sm">
-            <legend className="mb-1 font-medium">Next due date counted</legend>
-            {modes.map((m) => (
-              <label key={m} className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  name={`${id}-mode`}
-                  checked={draft.mode === m}
-                  onChange={() => set({ mode: m })}
-                />
-                {modeLabels[m]}
-              </label>
-            ))}
-          </fieldset>
+          {!isEvent && (
+            <fieldset className="flex flex-col gap-1 text-sm">
+              <legend className="mb-1 font-medium">Next due date counted</legend>
+              {modes.map((m) => (
+                <label key={m} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name={`${id}-mode`}
+                    checked={draft.mode === m}
+                    onChange={() => set({ mode: m })}
+                  />
+                  {modeLabels[m]}
+                </label>
+              ))}
+            </fieldset>
+          )}
 
           <fieldset className="flex flex-col gap-1 text-sm">
             <legend className="mb-1 font-medium">Ends</legend>
@@ -272,9 +285,11 @@ export function RepeatEditor({
             ))}
           </fieldset>
 
-          <section aria-label="Next due dates" className="text-sm">
-            <h3 className="mb-1 font-medium">Next due dates</h3>
-            {preview.length === 0 ? (
+          <section aria-label={isEvent ? 'Next dates' : 'Next due dates'} className="text-sm">
+            <h3 className="mb-1 font-medium">{isEvent ? 'Next dates' : 'Next due dates'}</h3>
+            {mode === 'ask' ? (
+              <p className="text-muted">You’ll pick each next date</p>
+            ) : preview.length === 0 ? (
               <p className="text-muted">No upcoming dates.</p>
             ) : (
               <ol className="flex flex-col gap-0.5 text-ink">

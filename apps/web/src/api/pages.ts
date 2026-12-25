@@ -11,6 +11,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { applyOptimistic } from '../lib/optimistic.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
+import { nextHourRange } from '../lib/time.ts';
 import { useApi } from './context.tsx';
 import { entityKey, entityMutationKey, linksKey, listKey } from './keys.ts';
 import type { ContainerKind } from './para.ts';
@@ -69,7 +70,8 @@ export type QuickAddKind = 'task' | 'document' | 'event';
 
 /**
  * Quick add on a project or area page: the new item is stored in Resources and linked to the page's
- * object (`linkTo`, b.6). Events start today at 09:00–10:00 in the device zone.
+ * object (`linkTo`, b.6). Events are created from the event panel instead (Add event opens it with
+ * the next full hour, one hour long); `event` here starts at the next full hour in the device zone.
  */
 export function useQuickAdd(spaceId: string, owner: { type: ContainerKind; id: string }) {
   const api = useApi();
@@ -80,12 +82,14 @@ export function useQuickAdd(spaceId: string, owner: { type: ContainerKind; id: s
       if (v.kind === 'task') return api.request('POST', '/api/tasks', { body: base, schema: Task });
       if (v.kind === 'document')
         return api.request('POST', '/api/documents', { body: base, schema: DocumentMeta });
+      // the next full hour on the device clock, one hour long
+      const range = nextHourRange(new Date(), v.timezone, v.today);
       return api.request('POST', '/api/events', {
         body: {
           ...base,
           timezone: v.timezone,
-          startLocal: `${v.today}T09:00`,
-          endLocal: `${v.today}T10:00`,
+          startLocal: range.start,
+          endLocal: range.end,
         },
         schema: CalendarEvent,
       });
