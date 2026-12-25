@@ -55,7 +55,7 @@ describe('stateless messages', () => {
   });
 
   it.each([
-    { type: 'checkpoint_done', version: 3 },
+    { type: 'checkpoint_done', version: 3, created: true },
     { type: 'restore_done', version: 5 },
     { type: 'error', code: 'forbidden' },
     { type: 'error', code: 'not_found' },

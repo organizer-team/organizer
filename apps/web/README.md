@@ -20,13 +20,14 @@ Run every command from the repository root (`pnpm` or, on this host, `npx -y pnp
 Vite reads `apps/web/.env`, `.env.local` (never committed) at build time; see `.env.example`. Every
 variable has a dev default for http://localhost:5173:
 
-| Variable                    | Default                                     | Meaning                                                                                           |
-| --------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `VITE_API_URL`              | empty (same origin)                         | API origin, no trailing slash. In dev the Vite server forwards `/api` to `http://localhost:3000`. |
-| `VITE_OIDC_AUTHORITY`       | `https://auth.zettelkast.com/realms/myapps` | Keycloak realm issuer (the API's `OIDC_ISSUER`).                                                  |
-| `VITE_OIDC_CLIENT_ID`       | `organizer`                                 | Public client.                                                                                    |
-| `VITE_OIDC_REDIRECT_URI`    | `<origin>/auth/callback`                    | Must be a valid redirect URI of the client.                                                       |
-| `VITE_OIDC_POST_LOGOUT_URI` | `<origin>/`                                 | Must be a valid post-logout redirect URI.                                                         |
+| Variable                    | Default                                     | Meaning                                                                                                           |
+| --------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_URL`              | empty (same origin)                         | API origin, no trailing slash. In dev the Vite server forwards `/api` to `http://localhost:3000`.                 |
+| `VITE_OIDC_AUTHORITY`       | `https://auth.zettelkast.com/realms/myapps` | Keycloak realm issuer (the API's `OIDC_ISSUER`).                                                                  |
+| `VITE_OIDC_CLIENT_ID`       | `organizer`                                 | Public client.                                                                                                    |
+| `VITE_OIDC_REDIRECT_URI`    | `<origin>/auth/callback`                    | Must be a valid redirect URI of the client.                                                                       |
+| `VITE_COLLAB_URL`           | `ws(s)://<origin>/collab`                   | Co-editing server (Hocuspocus) WebSocket URL. In dev the Vite server forwards `/collab` to `ws://localhost:1234`. |
+| `VITE_OIDC_POST_LOGOUT_URI` | `<origin>/`                                 | Must be a valid post-logout redirect URI.                                                                         |
 
 ## Running against the local API and the shared Keycloak
 
@@ -169,6 +170,38 @@ variable has a dev default for http://localhost:5173:
 - Repeat preview by mode (tasks): By schedule the schedule dates, From completion the dates as if
   completed today, Ask me "You’ll pick each next date".
 
+## Documents, the editor and version history (step 6)
+
+- Route `/s/:spaceId/documents/:id` (`pages/DocumentPage.tsx`), full width; the breadcrumb goes back
+  to where it was opened from (router state `from`, else the space home). Created with "Add document"
+  on a project or area page (Resources, linked) or New → Document (sidebar, shortcut `D`); the new
+  document opens with the cursor in the title.
+- Header: title (saved on blur or Enter, Esc reverts, PATCH with `baseVersion`, a 409 shows a toast and
+  the current title), links (the task link editor), the connection indicator (Connected / Reconnecting
+  / Offline; edits stay in the local Yjs document and sync on reconnect), the avatars of the people in
+  the document (awareness field `organizer`) and the actions menu (Version history, Save version, Copy
+  link, Archive, Delete with Undo). Not found, no access, trash and archived use the ON-05 texts.
+- Editor (`components/document/DocumentEditor.tsx`): BlockNote with the restricted schema of
+  `@organizer/editor/schema` (the same block set the mobile bridge will use) bound to Yjs over
+  Hocuspocus (`collab/session.ts`: token refreshed about 60 s before `exp` and the provider reconnected;
+  a `token_expired` close reconnects with a fresh token; an access-loss close shows the no-access
+  screen). Our own slash menu (`SLASH_MENU_KEYS`); pasting or dropping a file shows "Images are coming
+  later" and inserts nothing. Remote cursors in the member's colour (`collaboratorColors` of
+  `@organizer/tokens`), the name label only on move and hover. Viewers and archived documents: read
+  only, no slash menu, no side handle.
+- Version history (`components/document/HistoryPanel.tsx`): side panel (≥ 1024 px, full width below),
+  newest first, Load more, contributors, a "manual" mark; a revision opens a read-only preview
+  (`GET /api/documents/:id/revisions/:version/content`) with "Back to current" and "Restore this
+  version" (collab `{type:"restore"}`; disabled with "Others are editing — restore when you're alone"
+  while someone else is connected; viewers cannot restore). Save version sends `{type:"checkpoint"}`
+  and shows "Version saved" or, when the reply's `created` is false, "No changes since the last version".
+- Recurring events in the event panel: each change (the title on blur or Enter) and Delete ask "Only
+  this event / This and following / All events" and use the occurrence routes; Undo restores the
+  previous event version, except after "This and following".
+- Tests use a fake provider (`collab/fake-provider.ts`, `fakeCollabConnector`); the documents e2e
+  spec (`e2e/documents.spec.ts`) runs against the mocked API and an in-process Hocuspocus relay
+  (`e2e/collab-relay.ts`, in memory, port 4190; the e2e build sets `VITE_COLLAB_URL` to it).
+
 ## Content Security Policy (production)
 
 No third-party scripts; set on the web server (header), for example:
@@ -180,8 +213,8 @@ Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-<hash of 
   base-uri 'self'; form-action 'self' https://auth.zettelkast.com
 ```
 
-`connect-src`: only the app itself, the API (if on another origin; also SSE and the collab
-`wss://` origin once used) and Keycloak (discovery, token, end-session). `img-src https:` is for
+`connect-src`: only the app itself, the API (if on another origin; also SSE) and the collab
+`wss://` origin (`VITE_COLLAB_URL`, when not same origin) and Keycloak (discovery, token, end-session). `img-src https:` is for
 avatar URLs from the identity provider (`picture`). Recompute the script hash when the inline script
 in `index.html` changes.
 

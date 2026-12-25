@@ -25,12 +25,17 @@ export interface CollabStore {
     plainText: string,
     editedAt: Date,
   ): Promise<void>;
+  /**
+   * collab_create_checkpoint, in one transaction after collab_lock_document_version: `created` is
+   * true when the version moved (a revision was written), false when there was nothing to checkpoint
+   * (or the document is archived); `version` is the version after the call.
+   */
   createCheckpoint(
     docId: string,
     createdBy: string | null,
     contributorIds: string[],
     restoredFromVersion?: number,
-  ): Promise<number>;
+  ): Promise<{ version: number; created: boolean }>;
   /**
    * The content of the document as of `version` (collab_load_content_at); NotFoundError for a
    * version below 1 or above the current one, no content at or before it, or a missing document.
@@ -95,16 +100,24 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
         .catch(mapError);
     },
     async createCheckpoint(docId, createdBy, contributorIds, restoredFromVersion) {
-      const { rows } = await sql<{ version: number }>`
-        select collab_create_checkpoint(${docId}::uuid, ${createdBy}::uuid,
-                                        ${contributorIds}::uuid[],
-                                        ${restoredFromVersion ?? null}::int) as version`
-        .execute(db)
+      return db
+        .transaction()
+        .execute(async (trx) => {
+          const before = await sql<{ version: number }>`
+            select collab_lock_document_version(${docId}::uuid) as version`.execute(trx);
+          const { rows } = await sql<{ version: number }>`
+            select collab_create_checkpoint(${docId}::uuid, ${createdBy}::uuid,
+                                            ${contributorIds}::uuid[],
+                                            ${restoredFromVersion ?? null}::int) as version`.execute(
+            trx,
+          );
+          const version = rows[0]!.version;
+          return { version, created: version !== before.rows[0]!.version };
+        })
         .catch((err: unknown) => {
           if ((err as { code?: unknown }).code === '22023') throw new NotMemberError();
           return mapError(err);
         });
-      return rows[0]!.version;
     },
     async loadContentAt(docId, version) {
       const { rows } = await sql<{ content: unknown[] }>`

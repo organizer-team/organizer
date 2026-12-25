@@ -214,18 +214,19 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
    * any who stop being members before it runs (only a non-member initiator fails, NotMemberError).
    * For an archived document the function writes no revision but keeps the contributors
    * in the database (`unversioned_contributor_ids`) for the checkpoint after the unarchive, so the
-   * swapped-out set is not lost even when the document unloads meanwhile. Returns the version.
+   * swapped-out set is not lost even when the document unloads meanwhile. Returns the version and
+   * whether a revision was created.
    */
   async function checkpointLocked(
     name: string,
     document: Document,
     createdBy: string | null,
     restoredFromVersion?: number,
-  ): Promise<number> {
+  ): Promise<{ version: number; created: boolean }> {
     const docId = docIdOf(name);
     const set = contributors.get(name) ?? new Set<string>();
     contributors.set(name, new Set());
-    let version: number;
+    let result: { version: number; created: boolean };
     let ids: string[] = [];
     try {
       await forceStore(name, document);
@@ -235,18 +236,31 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
         if ((await store.checkAccess(id, docId)) !== null) ids.push(id);
       }
       ids = ids.sort();
-      version = await store.createCheckpoint(docId, createdBy, ids, restoredFromVersion);
+      result = await store.createCheckpoint(docId, createdBy, ids, restoredFromVersion);
     } catch (err) {
       const now = contributors.get(name) ?? new Set<string>();
       for (const id of set) now.add(id);
       contributors.set(name, now);
       throw err;
     }
-    log.info({ docId, version, contributors: ids.length, createdBy }, 'collab: checkpoint');
-    return version;
+    log.info(
+      {
+        docId,
+        version: result.version,
+        created: result.created,
+        contributors: ids.length,
+        createdBy,
+      },
+      'collab: checkpoint',
+    );
+    return result;
   }
 
-  function checkpoint(name: string, document: Document, createdBy: string | null): Promise<number> {
+  function checkpoint(
+    name: string,
+    document: Document,
+    createdBy: string | null,
+  ): Promise<{ version: number; created: boolean }> {
     return withDocLock(name, () => checkpointLocked(name, document, createdBy));
   }
 
@@ -314,7 +328,7 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
         );
         // The replace always changes the Yjs state (new items), so the store sets the flag and the
         // restore revision is written even when the restored content equals the current one.
-        return checkpointLocked(name, document, userId, targetVersion);
+        return (await checkpointLocked(name, document, userId, targetVersion)).version;
       });
       log.info({ docId, userId, version, from: targetVersion }, 'collab: restored');
       reply(connection, { type: 'restore_done', version });
@@ -695,8 +709,8 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       const request = parsed.data;
       if (request.type === 'checkpoint') {
         try {
-          const version = await checkpoint(document.name, document, ctx.userId);
-          reply(connection, { type: 'checkpoint_done', version });
+          const { version, created } = await checkpoint(document.name, document, ctx.userId);
+          reply(connection, { type: 'checkpoint_done', version, created });
         } catch (err) {
           if (err instanceof NotFoundError) return fail(connection, 'not_found');
           if (err instanceof NotMemberError) return fail(connection, 'forbidden');

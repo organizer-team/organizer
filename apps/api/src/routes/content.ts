@@ -42,6 +42,7 @@ import {
   UpdateEventBody,
   UpdateTaskBody,
   type LinkTarget,
+  DocumentRevisionContent,
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
@@ -53,6 +54,7 @@ import {
   historyKey,
   listHistory,
   listRevisions,
+  documentContentAt,
   restoreVersion,
   toHistoryEntry,
   toSummary,
@@ -452,6 +454,18 @@ export function registerContentRoutes(
       });
     });
   }
+
+  // A document's text as of a version (history preview; any member). Read only: the content restore
+  // goes through the co-editing server (ADR-018).
+  app.get('/api/documents/:id/revisions/:version/content', async (request) => {
+    const me = currentUser(request);
+    const { id, version } = parse(RevisionParams, request.params);
+    const content = await tx(me.id, async (trx) => {
+      await getLive(trx, 'document', id);
+      return documentContentAt(trx, id, version);
+    });
+    return DocumentRevisionContent.parse({ version, content });
+  });
 
   // Moves between homes and reorder (b.5) for the item kinds.
   const itemRoutes = [

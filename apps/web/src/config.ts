@@ -6,6 +6,13 @@ const env = import.meta.env;
 
 const origin = typeof window === 'undefined' ? 'http://localhost:5173' : window.location.origin;
 
+/** `ws(s)://<host>/collab` of the page's own origin (dev: the Vite proxy forwards it to collab). */
+function sameOriginCollab(): string {
+  if (typeof window === 'undefined') return 'ws://localhost:5173/collab';
+  const { protocol, host } = window.location;
+  return `${protocol === 'https:' ? 'wss' : 'ws'}://${host}/collab`;
+}
+
 function trimSlash(value: string): string {
   return value.replace(/\/+$/, '');
 }
@@ -17,4 +24,6 @@ export const config = {
   oidcClientId: env.VITE_OIDC_CLIENT_ID || 'organizer',
   oidcRedirectUri: env.VITE_OIDC_REDIRECT_URI || `${origin}/auth/callback`,
   oidcPostLogoutUri: env.VITE_OIDC_POST_LOGOUT_URI || `${origin}/`,
+  /** The co-editing server (Hocuspocus WebSocket); empty: `ws(s)://<this host>/collab`. */
+  collabUrl: trimSlash(env.VITE_COLLAB_URL || sameOriginCollab()),
 } as const;

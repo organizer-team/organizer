@@ -39,6 +39,8 @@ export interface SidebarProps {
   onNewTask?: () => void;
   /** New → Event; undefined: not allowed (viewer). */
   onNewEvent?: () => void;
+  /** New → Document (also the `D` shortcut); undefined: not allowed (viewer). */
+  onNewDocument?: () => void;
 }
 
 const liveText: Record<LiveStatus, string> = {
@@ -69,6 +71,7 @@ export function Sidebar({
   live = 'connected',
   onNewTask,
   onNewEvent,
+  onNewDocument,
 }: SidebarProps) {
   const navigate = useNavigate();
   const current = spaces.find((s) => s.id === spaceId);
@@ -181,6 +184,17 @@ export function Sidebar({
               }}
             >
               Event
+            </Menu.Item>
+            <Menu.Item
+              disabled={!onNewDocument}
+              className="flex cursor-pointer items-center justify-between gap-4 rounded px-2 py-1.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-surface"
+              onSelect={() => {
+                onNavigate?.();
+                onNewDocument?.();
+              }}
+            >
+              Document
+              <kbd className="text-xs text-muted">D</kbd>
             </Menu.Item>
           </Menu.Content>
         </Menu.Portal>

@@ -423,6 +423,55 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     expect(json(inbox)).toMatchObject({ home: 'inbox', folderId: null, version: 5 });
   });
 
+  it('document content at a version (preview) and the manual mark', async () => {
+    const t = await team('hc');
+    const d = await create(t.editor, 'documents', { spaceId: t.space, title: 'Doc' });
+    const url = (v: number | string) => `/api/documents/${d.id}/revisions/${v}/content`;
+    // version 1 exists, never checkpointed: empty
+    expect(json(await call('GET', url(1), t.viewer))).toEqual({ version: 1, content: [] });
+    const store = (text: string) =>
+      q(`select collab_store_document($1, '\\x01'::bytea, $2::jsonb, $3, now())`, [
+        d.id,
+        JSON.stringify([{ type: 'paragraph', content: text }]),
+        text,
+      ]);
+    await store('one');
+    await q(`select collab_create_checkpoint($1, $2, array[$2]::uuid[])`, [d.id, t.editorId]); // v2 manual
+    await q(`update documents set title = 'Renamed' where id = $1`, [d.id]); // v3 metadata
+    await store('two');
+    await q(`select collab_create_checkpoint($1, null, array[$2]::uuid[])`, [d.id, t.editorId]); // v4 automatic
+    const one = [{ type: 'paragraph', content: 'one' }];
+    expect(json(await call('GET', url(2), t.viewer))).toEqual({ version: 2, content: one });
+    expect(json(await call('GET', url(3), t.viewer))).toEqual({ version: 3, content: one });
+    expect(json(await call('GET', url(4), t.viewer))).toEqual({
+      version: 4,
+      content: [{ type: 'paragraph', content: 'two' }],
+    });
+    expect((await call('GET', url(6), t.viewer)).statusCode).toBe(404);
+    expect((await call('GET', url('x'), t.viewer)).statusCode).toBe(400);
+    const outsider = await mint('hc-outsider');
+    expect((await call('GET', url(2), outsider)).statusCode).toBe(404);
+    // a collab content restore (with an initiator: source 'manual', restored_from 2) is not marked
+    await store('one');
+    await q(`select collab_create_checkpoint($1, $2, array[$2]::uuid[], 2)`, [d.id, t.editorId]); // v5
+    // the list marks only the manual checkpoint
+    const list = json(
+      await call('GET', `/api/documents/${d.id}/revisions`, t.viewer),
+    ) as unknown as {
+      items: { version: number; kind: string; manual?: true }[];
+    };
+    expect(list.items.map((r) => [r.version, r.kind, r.manual ?? false])).toEqual([
+      [5, 'restore', false],
+      [4, 'checkpoint', false],
+      [3, 'edit', false],
+      [2, 'checkpoint', true],
+      [1, 'edit', false],
+    ]);
+    // a trashed document: 404
+    expect((await call('DELETE', `/api/documents/${d.id}`, t.editor)).statusCode).toBe(204);
+    expect((await call('GET', url(2), t.viewer)).statusCode).toBe(404);
+  });
+
   it('GET /api/spaces/trash lists only trashed spaces I own', async () => {
     const t = await team('hs');
     const other = await mint('hs-other');

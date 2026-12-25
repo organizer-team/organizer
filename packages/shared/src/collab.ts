@@ -65,8 +65,15 @@ export type CollabErrorCode = z.infer<typeof CollabErrorCode>;
 
 /** A stateless reply of the server, sent only to the requesting connection (JSON string). */
 export const CollabReply = z.discriminatedUnion('type', [
-  /** `version`: the new version, or the current one if nothing changed since the last checkpoint. */
-  z.object({ type: z.literal('checkpoint_done'), version: z.number().int() }),
+  /**
+   * `version`: the new version, or the current one if nothing changed since the last checkpoint;
+   * `created`: whether a revision was written (false: no changes since the last version, or archived).
+   */
+  z.object({
+    type: z.literal('checkpoint_done'),
+    version: z.number().int(),
+    created: z.boolean(),
+  }),
   /** `version`: the version created by the restore. */
   z.object({ type: z.literal('restore_done'), version: z.number().int() }),
   z.object({ type: z.literal('error'), code: CollabErrorCode }),

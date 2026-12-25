@@ -143,7 +143,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on invite stories and NV-07. Universal links (iOS) / App Links (Android) need domain association files on organizer.zettelkast.com (deploy task; answered: para-model.md k).
-**Web status:** not done: the return to the link after sign-in works; open: 1 (no item screens yet), 2–4 (no access, in trash, no longer exists), 5 (the invite screen is a placeholder); 6 is mobile.
+**Web status:** not done: the return to the link after sign-in works; 1–4 for tasks, events and documents (no access, in trash, no longer exists; 2026-12-25); open: other item screens (step 7), 5 (the invite screen is a placeholder); 6 is mobile.
 
 ### ON-06 Session expiry
 **As a** signed-in user, **I want** my session to renew without interrupting me, and to sign in again without losing my work when it cannot, **so that** I don't lose edits.
@@ -158,7 +158,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on Connection & errors and Documents & co-editing (collab re-auth).
-**Web status:** not done: 1 and 2 are covered; 6 is implemented but has no automated test; open: 3 (the screen is restored, but there are no edits to send yet), 4 (different account) and 5 (document editor).
+**Web status:** not done: 1 and 2 are covered; 6 is implemented but has no automated test; open: 3 (the screen is restored, but there are no edits to send yet), 4 (different account) and 5 (the document editor reconnects with a fresh token and syncs local edits, but is not made read only while the dialog shows).
 
 ### Could
 - ON-07 Sign in with email and password or with other providers.
@@ -596,7 +596,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
-**Web status:** done (2026-12-25): breadcrumb, status badge, deadline, area chips with "Link area", Complete/Reopen, Edit, Archive, Delete, Tasks / Documents / Events with quick add into Resources and linked, linked tasks reordered by drag; open: task, document and event rows open placeholders (task details, editor, calendar come later).
+**Web status:** done (2026-12-25): breadcrumb, status badge, deadline, area chips with "Link area", Complete/Reopen, Edit, Archive, Delete, Tasks / Documents / Events with quick add into Resources and linked, linked tasks reordered by drag; document rows open the document page and "Add document" creates a linked document in Resources (2026-12-25).
 
 ### PA-05 Create and edit an area
 **As an** editor or owner, **I want** to create areas of responsibility, **so that** I can group projects and items that never end.
@@ -628,7 +628,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Layout per decision 46.
 
-**Web status:** done (2026-12-25): breadcrumb, "Area · ongoing", actions, Projects block with "Link project", Tasks / Documents / Events (columns on wide screens), items created here stored in Resources and linked (note shown); open: item rows open placeholders.
+**Web status:** done (2026-12-25): breadcrumb, "Area · ongoing", actions, Projects block with "Link project", Tasks / Documents / Events (columns on wide screens), items created here stored in Resources and linked (note shown); task, event and document rows open their panel or page (2026-12-25).
 
 ### PA-07 Link and unlink items, projects and areas
 **As an** editor or owner, **I want** to link an item to several projects and areas, **so that** one note or task can serve several contexts.
@@ -797,6 +797,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** the document is empty, **when** it opens, **then** the editor shows the placeholder "Type '/' for commands" (editors and owners) or "This document is empty" (viewers).
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: the document page (`/s/:spaceId/documents/:id`) with breadcrumb, title, presence avatars, connection indicator and the editor; "Couldn’t open this document" with Retry; the placeholders "Type '/' for commands" / "This document is empty"; the ON-05 screens (2026-12-25); open: the skeleton (the editor waits for the first sync without one), opening from search and the tree (step 7).
 
 ### DC-02 Edit the document title
 **As an** editor or owner, **I want** to change a document's title, **so that** it is easy to find.
@@ -812,6 +813,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** The title is document metadata (versioned, field-level conflicts), not part of the co-edited text.
+**Web status:** not done: title saved on blur or Enter (Esc reverts), empty saved and shown as "Untitled", 200-character limit, viewers read only, "Couldn’t save the title. Try again." (2026-12-25); open: Enter moving into the first block, c5 "Keep theirs / Use mine" (a 409 shows a toast and the current title).
 
 ### DC-03 Block editing
 **As an** editor or owner, **I want** to write with blocks, **so that** I can structure notes with headings, lists and toggles.
@@ -829,6 +831,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: no image/file upload in v1 (images by external URL only). Mobile toolbar details in Mobile specifics.
+**Web status:** not done: slash menu with Paragraph, Heading 1–3, Bullet, Numbered and Check lists, Quote, Code block, Table, Divider; markdown shortcuts, formatting toolbar (bold, italic, strikethrough, inline code, link, text colour), drag handle, own-change undo (Yjs), rich paste (2026-12-25); decided for step 6: no Toggle, no underline, no images (pasting or dropping a file shows "Images are coming later"); open: Toggle, Image by URL, Link to item.
 
 ### DC-04 Real-time co-editing
 **As a** member, **I want** to edit a document together with others at the same time, **so that** we don't overwrite each other.
@@ -841,6 +844,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** someone deletes a block I am typing in, **when** both changes merge, **then** the editor stays usable and my cursor moves to a nearby block.
 
 **Platform:** both · **Priority:** Must
+**Web status:** done (2026-12-25): Yjs over Hocuspocus; two editors against a real local collab server converge (integration test).
 
 ### DC-05 Presence and remote cursors
 **As a** member, **I want** to see who else is in the document and where they are working, **so that** we don't get in each other's way.
@@ -854,6 +858,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** I open the document in two tabs, **when** others look at the header, **then** they see my avatar once.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: avatars (5, then "+N", once per user), carets and selections in the member's colour, the name label on move and hover only (2026-12-25); open: the role in the avatar tooltip.
 
 ### DC-06 View-only mode for viewers
 **As a** viewer, **I want** to read a document and follow live edits, **so that** I stay up to date without being able to change it.
@@ -866,6 +871,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** I toggle a toggle block or a checklist, **when** I click it, **then** toggles open or close for me only; checklists don't change.
 
 **Platform:** both · **Priority:** Must
+**Web status:** done (2026-12-25): "View only" badge, read-only editor without slash menu, toolbar or handle, live updates.
 
 ### DC-07 Save status
 **As an** editor, **I want** to see whether my changes are saved, **so that** I can trust the document and don't lose work.
@@ -880,6 +886,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Offline editing is not a v1 goal; unsent changes live only in the open editor and are lost if the tab is closed.
+**Web status:** not done: the connection indicator (Connected / Reconnecting / Offline after 30 s or no network; edits stay in the local Yjs document and are sent on reconnect) (2026-12-25); open: "Saving…" / "Saved", the leave confirmation.
 
 ### DC-08 Access changes while a document is open
 **As a** member, **I want** the open document to follow changes to my access or to the document itself, **so that** I never edit something I'm no longer allowed to.
@@ -894,6 +901,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on Live updates (access_revoked) and the collab server closing connections on access revoke.
+**Web status:** not done: a viewer downgrade or an archive makes the editor read only; access loss closes the session and shows the no-access screen; a restore by someone else is refused while I am connected (2026-12-25); open: the "Your role changed" texts, the in-trash screen on a live trash (the no-access screen is shown).
 
 ### DC-09 Document menu and "Save version"
 **As a** member, **I want** a menu with the actions for a document, **so that** I can manage it from one place.
@@ -907,6 +915,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Move to… is PA-08; Version history is its own epic.
+**Web status:** not done: menu Version history, Save version, Copy link, Archive, Delete (viewers: Copy link and Version history); "Version saved", "No changes since the last version", "Couldn’t save a version. Try again." (2026-12-25); open: Move to….
 
 ### DC-10 Delete a document
 **As an** editor or owner, **I want** to delete a document, **so that** it goes away, with a chance to undo.
@@ -919,6 +928,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** deletion fails, **when** the server returns an error, **then** I stay in the document and see "Couldn't delete <title>."
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: Delete to the Trash with "Document moved to Trash" and Undo, back to where it was opened from; viewers have no Delete; "Couldn’t delete this document." (2026-12-25); open: the confirmation and the title in the texts.
 
 ### DC-11 Links to other documents and items
 **As an** editor or owner, **I want** to link to other documents, tasks, events and areas inside a document, **so that** related notes are connected.
@@ -936,6 +946,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: Must in v1. Suggestions use the new search route (decision 9). **Backend need:** a way to resolve many item ids to current title / type / status (trashed, purged, no access) in one request; to check against the API.
+**Web status:** not done: open (no link chips or `[[` yet; the document's project and area links use the link editor).
 
 ### Could
 - DC-12 Comments on blocks.
@@ -1245,7 +1256,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
-**Web status:** not done: moving or resizing a recurring occurrence in the Calendar asks "Only this event / This and following / All events" (Cancel keeps it), the occurrence routes with the scope (2026-12-25); open: field edits in the panel change the whole series without asking, delete scopes, the "modified" mark.
+**Web status:** not done: moving or resizing a recurring occurrence in the Calendar asks "Only this event / This and following / All events" (Cancel keeps it), the occurrence routes with the scope (2026-12-25); field edits in the event panel ask the same three choices (the title on blur or Enter; location, repeat and the all-day switch only "This and following" / "All events"), Undo except for "This and following" (2026-12-25); open: the "modified" mark.
 
 ### EV-07 Calendar month view
 **As a** member, **I want** a month calendar, **so that** I can see what's coming.
@@ -1309,7 +1320,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
-**Web status:** not done: Delete in the panel's menu (to the Trash with Undo); viewers have no Delete (2026-12-25); open: the scope choice for recurring events, c6 text.
+**Web status:** not done: Delete in the panel's menu (to the Trash with Undo); viewers have no Delete (2026-12-25); a recurring event asks "Only this event / This and following / All events" (Undo except for "This and following") (2026-12-25); open: c6 text.
 
 ### EV-11 Drag to move or resize events
 **As an** editor or owner on the web, **I want** to drag events in the calendar, **so that** rescheduling is quick.
@@ -1449,6 +1460,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** History is kept forever in v1 and removed only when the item is deleted forever (decision 31).
+**Web status:** not done: documents: the side panel (full width below 1024 px), newest first, time, contributors, a "manual" mark, "Current", Load more, "Couldn’t load version history" with Retry (2026-12-25); open: the other kinds, "Restored from", "(former member)" marks, live update of the open list.
 
 ### VH-02 View a version
 **As a** member, **I want** to open an old version, **so that** I can see what it looked like.
@@ -1460,6 +1472,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 4. **Given** I use the arrow keys (web) or swipe (mobile), **when** a version is open, **then** I move to the previous or next version.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: documents: a revision opens a read-only preview of its text in place of the editor with "Back to current" (2026-12-25); open: the field comparison, arrow keys.
 
 ### VH-03 Restore a version
 **As an** editor or owner, **I want** to restore an old version, **so that** I can undo unwanted changes.
@@ -1474,6 +1487,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 7. **Given** restore fails, **when** the server returns an error, **then** nothing changes and I see "Couldn't restore this version."
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: open for metadata (document text restore: VH-05).
 
 ### VH-04 Document text checkpoints
 **As a** member, **I want** to see saved versions of a document's text, **so that** I can find an earlier state.
@@ -1487,6 +1501,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Checkpoints: when the last person leaves, every 10 minutes, on manual "Save version", on server shutdown; never empty.
+**Web status:** not done: checkpoints listed with contributors and the "manual" mark; read-only preview (2026-12-25); open: the Text / Details tabs, the reason texts, "No saved versions yet".
 
 ### VH-05 Restore document text
 **As an** editor or owner, **I want** to restore an earlier text of a document, **so that** I can recover from a bad edit.
@@ -1501,6 +1516,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided and implemented: restore only with no other users' connections (own tabs ok).
+**Web status:** not done: "Restore this version" through collab, disabled with "Others are editing — restore when you're alone" while another user is connected (own tabs allowed), "Version restored", "Couldn’t restore this version.", viewers have no restore (2026-12-25); open: the confirmation, names in the disabled text, the c4 text.
 
 ### VH-06 Link changes in project and area history
 **As a** member, **I want** to see when items were linked or unlinked, **so that** I can understand and undo changes to a project's scope.
@@ -1639,7 +1655,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
-**Web status:** not done: the sidebar "Live" indicator shows connected / reconnecting / offline; the offline banner is from step 2; open: mobile.
+**Web status:** not done: the sidebar "Live" indicator shows connected / reconnecting / offline; the offline banner is from step 2; the document header has its own connection indicator (c6, 2026-12-25); open: mobile.
 
 ### CE-02 Edits while offline
 **As a** member, **I want** a short connection gap not to lose my edits, **so that** I can keep working through a hiccup.
@@ -1654,6 +1670,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: keep pending field changes in memory and retry on reconnect; nothing is stored on the device (decision 34). Offline mode is not a v1 goal.
+**Web status:** not done: documents keep edits in the local Yjs document while offline and send them on reconnect (2026-12-25); open: the field edits queue and its marks.
 
 ### CE-03 Live updates paused
 **As a** member, **I want** the app to keep me reasonably up to date when the live stream is down, **so that** I don't work on old data.

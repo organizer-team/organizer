@@ -35,7 +35,10 @@ interface Call {
   body: unknown;
 }
 
-function eventServer(initial: CalendarEvent, opts: { conflict?: CalendarEvent } = {}) {
+function eventServer(
+  initial: CalendarEvent,
+  opts: { conflict?: CalendarEvent; concurrent?: number } = {},
+) {
   let ev = initial;
   const calls: Call[] = [];
   server.use(
@@ -93,6 +96,26 @@ function eventServer(initial: CalendarEvent, opts: { conflict?: CalendarEvent } 
     }),
     http.post(`${API}/api/events/:id/restore`, ({ request }) => {
       calls.push({ method: 'POST', path: new URL(request.url).pathname, body: null });
+      return HttpResponse.json(ev);
+    }),
+    http.patch(`${API}/api/events/:id/occurrences/:key`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body });
+      // `concurrent`: versions someone else added since the panel loaded (merged by the server)
+      ev = { ...ev, version: ev.version + (opts.concurrent ?? 0) + 1 };
+      return HttpResponse.json({ event: ev });
+    }),
+    http.delete(`${API}/api/events/:id/occurrences/:key`, ({ request }) => {
+      const u = new URL(request.url);
+      calls.push({ method: 'DELETE', path: `${u.pathname}${u.search}`, body: null });
+      const scope = u.searchParams.get('scope');
+      ev = { ...ev, version: ev.version + (opts.concurrent ?? 0) + 1 };
+      return HttpResponse.json({ event: scope === 'all' ? null : ev });
+    }),
+    http.post(`${API}/api/events/:id/revisions/:version/restore`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      calls.push({ method: 'POST', path: new URL(request.url).pathname, body });
+      ev = { ...ev, version: ev.version + 1 };
       return HttpResponse.json(ev);
     }),
   );
@@ -204,6 +227,7 @@ describe('EventPanel', () => {
     fireEvent.change(await within(p).findByLabelText('Start date'), {
       target: { value: '2030-01-21' },
     });
+    await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
     await waitFor(() =>
       expect(calls[0]?.body).toEqual(
         expect.objectContaining({
@@ -221,10 +245,227 @@ describe('EventPanel', () => {
     fireEvent.change(await within(p).findByLabelText('Start date'), {
       target: { value: '2030-01-31' },
     });
+    await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
     expect(
       await screen.findByText('Couldn’t move: the repeat rule can’t follow this day'),
     ).toBeInTheDocument();
     expect(calls).toEqual([]);
+  });
+
+  describe('recurring events ask the scope', () => {
+    const weekly = () => sampleEvent({ rrule: 'FREQ=WEEKLY;BYDAY=FR' });
+    const KEY = '2030-01-25T09:00';
+    const occPath = (key: string) =>
+      `/api/events/${uuid(5001)}/occurrences/${encodeURIComponent(key)}`;
+    const openOccurrence = async (key = KEY) => {
+      const router = renderAt(`/s/${S}/calendar`);
+      await router.navigate(`/s/${S}/calendar/events/${uuid(5001)}`, {
+        state: { panel: true, occurrence: key },
+      });
+      return panel();
+    };
+
+    it('shows the occurrence it was opened from', async () => {
+      eventServer(weekly());
+      const p = await openOccurrence();
+      expect(await within(p).findByLabelText('Start date')).toHaveValue('2030-01-25');
+    });
+
+    it('title on blur: "Only this event" patches that occurrence; Undo restores the version', async () => {
+      const { calls } = eventServer(weekly());
+      const p = await openOccurrence();
+      const title = await within(p).findByLabelText('Title');
+      await userEvent.clear(title);
+      await userEvent.type(title, 'Moved dentist');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await userEvent.tab();
+      const dialog = await screen.findByRole('dialog', { name: 'Change a repeating event' });
+      expect(
+        within(dialog)
+          .getAllByRole('button')
+          .map((b) => b.textContent),
+      ).toEqual(['Only this event', 'This and following', 'All events', 'Cancel']);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Only this event' }));
+      await waitFor(() =>
+        expect(calls[0]).toEqual({
+          method: 'PATCH',
+          path: occPath(KEY),
+          body: { baseVersion: 3, scope: 'this', title: 'Moved dentist' },
+        }),
+      );
+      await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+      await waitFor(() =>
+        expect(calls[1]).toEqual({
+          method: 'POST',
+          path: `/api/events/${uuid(5001)}/revisions/3/restore`,
+          body: { baseVersion: 4 },
+        }),
+      );
+    });
+
+    it("Undo restores the version before the server's change, not the cached one", async () => {
+      const { calls } = eventServer(weekly(), { concurrent: 2 });
+      const p = await openOccurrence();
+      await userEvent.type(await within(p).findByLabelText('Title'), '!{Enter}');
+      await userEvent.click(await screen.findByRole('button', { name: 'Only this event' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+      // cached 3, the server was at 5 and wrote 6: restore 5
+      await waitFor(() =>
+        expect(calls[1]).toEqual({
+          method: 'POST',
+          path: `/api/events/${uuid(5001)}/revisions/5/restore`,
+          body: { baseVersion: 6 },
+        }),
+      );
+    });
+
+    it('Delete "Only this event" with a newer server version: Undo restores the one before', async () => {
+      const { calls } = eventServer(weekly(), { concurrent: 2 });
+      const p = await openOccurrence();
+      await userEvent.click(await within(p).findByRole('button', { name: 'Actions for Dentist' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Only this event' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+      await waitFor(() =>
+        expect(calls[1]?.path).toBe(`/api/events/${uuid(5001)}/revisions/5/restore`),
+      );
+    });
+
+    it('Delete "This and following" on the first occurrence trashes: Undo restores it', async () => {
+      const { calls } = eventServer(weekly());
+      server.use(
+        http.delete(`${API}/api/events/:id/occurrences/:key`, ({ request }) => {
+          const u = new URL(request.url);
+          calls.push({ method: 'DELETE', path: `${u.pathname}${u.search}`, body: null });
+          return HttpResponse.json({ event: null });
+        }),
+      );
+      const p = await openOccurrence('2030-01-18T09:00');
+      await userEvent.click(await within(p).findByRole('button', { name: 'Actions for Dentist' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'This and following' }));
+      expect(await screen.findByText('Event moved to Trash')).toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(calls[1]?.path).toBe(`/api/events/${uuid(5001)}/restore`));
+    });
+
+    it('title on Enter: "This and following" splits, no Undo', async () => {
+      const { calls } = eventServer(weekly());
+      const p = await openOccurrence();
+      const title = await within(p).findByLabelText('Title');
+      await userEvent.clear(title);
+      await userEvent.type(title, 'New{Enter}');
+      await userEvent.click(await screen.findByRole('button', { name: 'This and following' }));
+      await waitFor(() =>
+        expect(calls[0]?.body).toEqual({ baseVersion: 3, scope: 'following', title: 'New' }),
+      );
+      expect(await screen.findByText('Event changed')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    });
+
+    it('a time change with "All events" shifts the series by the difference', async () => {
+      const { calls } = eventServer(weekly());
+      const p = await openOccurrence();
+      fireEvent.change(await within(p).findByLabelText('Start time'), {
+        target: { value: '11:00' },
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
+      await waitFor(() =>
+        expect(calls[0]).toEqual({
+          method: 'PATCH',
+          path: occPath(KEY),
+          body: {
+            baseVersion: 3,
+            scope: 'all',
+            startLocal: '2030-01-18T11:00',
+            endLocal: '2030-01-18T12:00',
+          },
+        }),
+      );
+    });
+
+    it('Cancel saves nothing and shows the old value again', async () => {
+      const { calls } = eventServer(weekly());
+      const p = await openOccurrence();
+      fireEvent.change(await within(p).findByLabelText('Start time'), {
+        target: { value: '11:00' },
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(within(p).getByLabelText('Start time')).toHaveValue('09:00'));
+      expect(calls).toEqual([]);
+    });
+
+    it('location cannot differ per event: only the two series scopes', async () => {
+      const { calls } = eventServer(weekly());
+      const p = await openOccurrence();
+      await userEvent.type(await within(p).findByLabelText('Location'), 'Clinic{Enter}');
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).queryByRole('button', { name: 'Only this event' })).toBeNull();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'All events' }));
+      await waitFor(() =>
+        expect(calls[0]?.body).toEqual({ baseVersion: 3, scope: 'all', location: 'Clinic' }),
+      );
+    });
+
+    it('the description is saved on blur only, after the question', async () => {
+      const { calls } = eventServer(weekly());
+      const p = await openOccurrence();
+      const box = await within(p).findByLabelText('Description');
+      await userEvent.type(box, 'Bring card');
+      await new Promise((r) => setTimeout(r, 1200));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await userEvent.tab();
+      await userEvent.click(await screen.findByRole('button', { name: 'Only this event' }));
+      await waitFor(() =>
+        expect(calls[0]?.body).toEqual({
+          baseVersion: 3,
+          scope: 'this',
+          description: 'Bring card',
+        }),
+      );
+    });
+
+    it.each([
+      ['Only this event', 'this', 'Event deleted', true],
+      ['This and following', 'following', 'Events deleted', false],
+      ['All events', 'all', 'Event moved to Trash', true],
+    ] as const)('Delete asks: %s', async (label, scope, toast, undo) => {
+      const { calls } = eventServer(weekly());
+      const p = await openOccurrence();
+      await userEvent.click(await within(p).findByRole('button', { name: 'Actions for Dentist' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete a repeating event' });
+      await userEvent.click(within(dialog).getByRole('button', { name: label }));
+      await waitFor(() =>
+        expect(calls[0]).toEqual({
+          method: 'DELETE',
+          path: `${occPath(KEY)}?scope=${scope}&baseVersion=3`,
+          body: null,
+        }),
+      );
+      expect(await screen.findByText(toast)).toBeInTheDocument();
+      if (!undo) {
+        expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+        return;
+      }
+      await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(calls.length).toBe(2));
+      expect(calls[1]!.path).toBe(
+        scope === 'all'
+          ? `/api/events/${uuid(5001)}/restore`
+          : `/api/events/${uuid(5001)}/revisions/3/restore`,
+      );
+    });
+
+    it('a direct link (no occurrence) uses the first occurrence', async () => {
+      const { calls } = eventServer(weekly());
+      renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+      const p = await panel();
+      const title = await within(p).findByLabelText('Title');
+      await userEvent.type(title, '!{Enter}');
+      await userEvent.click(await screen.findByRole('button', { name: 'Only this event' }));
+      await waitFor(() => expect(calls[0]?.path).toBe(occPath('2030-01-18T09:00')));
+    });
   });
 
   it('All day keeps focus on its checkbox (the time fields are not remounted)', async () => {

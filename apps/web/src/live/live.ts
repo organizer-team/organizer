@@ -56,6 +56,15 @@ function clearRevoked() {
   if (state.revoked.size > 0) set({ revoked: new Set() });
 }
 
+/** Listeners of every stream message (screens that react beyond invalidations, e.g. the editor). */
+const messageListeners = new Set<(m: StreamMessage) => void>();
+export function onLiveMessage(l: (m: StreamMessage) => void): () => void {
+  messageListeners.add(l);
+  return () => {
+    messageListeners.delete(l);
+  };
+}
+
 // ------------------------------------------------------------- messages → invalidations
 
 const lists = (spaceId: string, ...names: Parameters<typeof listKey>[1][]): QueryKey[] =>
@@ -181,8 +190,10 @@ export function useLiveUpdates(): LiveStatus | undefined {
   useEffect(() => {
     if (!connector) return;
     const stop = connector({
-      onMessage: (m) =>
-        applyLiveMessage(qc, m, { meId: qc.getQueryData<{ id: string }>(meKey)?.id }),
+      onMessage: (m) => {
+        applyLiveMessage(qc, m, { meId: qc.getQueryData<{ id: string }>(meKey)?.id });
+        for (const l of messageListeners) l(m);
+      },
       onReconnect: () => refetchVisible(qc),
       onPoll: () => refetchVisible(qc),
       onStatus: (status) => set({ status }),

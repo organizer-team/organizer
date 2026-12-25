@@ -8,16 +8,24 @@ const choices: { scope: OccurrenceScope; label: string }[] = [
   { scope: 'all', label: 'All events' },
 ];
 
-/** Moving or resizing one occurrence of a recurring event: which events change (EV-06). */
+/**
+ * A change (move, resize, a field in the event panel) or a delete of one occurrence of a recurring
+ * event: which events (EV-06).
+ */
 export function RecurringScopeDialog({
   open,
   title,
+  mode = 'change',
+  allowThis = true,
   onChoose,
   onCancel,
 }: {
   open: boolean;
   /** The event's title. */
   title: string;
+  mode?: 'change' | 'delete';
+  /** False: "Only this event" is not offered (location, repeat, all day cannot differ per event). */
+  allowThis?: boolean;
   onChoose: (scope: OccurrenceScope) => void;
   onCancel: () => void;
 }) {
@@ -25,19 +33,21 @@ export function RecurringScopeDialog({
     <Modal
       open={open}
       onOpenChange={(o) => !o && onCancel()}
-      title="Change a repeating event"
-      description={`“${title}” repeats. Which events should change?`}
+      title={mode === 'delete' ? 'Delete a repeating event' : 'Change a repeating event'}
+      description={`“${title}” repeats. Which events should ${mode === 'delete' ? 'be deleted' : 'change'}?`}
     >
       <div className="flex flex-col gap-2">
-        {choices.map((c) => (
-          <Button
-            key={c.scope}
-            variant={c.scope === 'this' ? 'default' : 'outline'}
-            onClick={() => onChoose(c.scope)}
-          >
-            {c.label}
-          </Button>
-        ))}
+        {choices
+          .filter((c) => allowThis || c.scope !== 'this')
+          .map((c) => (
+            <Button
+              key={c.scope}
+              variant={c.scope === (allowThis ? 'this' : 'following') ? 'default' : 'outline'}
+              onClick={() => onChoose(c.scope)}
+            >
+              {c.label}
+            </Button>
+          ))}
         <Button variant="ghost" onClick={onCancel}>
           Cancel
         </Button>

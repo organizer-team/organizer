@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import type { Relay } from './collab-relay.ts';
 
 /**
  * A mocked Keycloak (discovery, authorize, token, end-session) and API for the e2e tests: no real
@@ -150,6 +151,12 @@ export interface ApiState {
   links: { id: string; projectId: string; taskId: string }[];
   /** Events (agenda and calendar step), wall clock in UTC (the e2e browser zone). */
   events: E2eEvent[];
+  /** Documents (editor step): metadata; the text is in the collab relay. */
+  documents: Record<string, unknown>[];
+  /** Project → document links. */
+  docLinks: { id: string; projectId: string; docId: string }[];
+  /** The in-process collab relay (revisions, preview content), when the spec started one. */
+  relay?: Relay;
   /** Answer every request with this status (e.g. 401). */
   failWith?: number;
 }
@@ -165,6 +172,8 @@ export async function mockApi(
     projects?: Record<string, unknown>[];
     tasks?: Record<string, unknown>[];
     events?: E2eEvent[];
+    documents?: Record<string, unknown>[];
+    relay?: Relay;
   } = {},
 ): Promise<ApiState> {
   const state: ApiState = {
@@ -193,8 +202,18 @@ export async function mockApi(
     writes: [],
     links: [],
     events: init.events ?? [],
+    documents: init.documents ?? [],
+    docLinks: [],
+    relay: init.relay,
     failWith: init.failWith,
   };
+  if (init.relay)
+    init.relay.bumpVersion = (id) => {
+      const d = state.documents.find((x) => x.id === id);
+      if (!d) return 1;
+      d.version = Number(d.version) + 1;
+      return Number(d.version);
+    };
   const me = () => ({
     id: '00000000-0000-4000-8000-0000000000aa',
     name: 'Alex Morgan',
@@ -530,9 +549,17 @@ async function contentRoute(
       status: 200,
       body: {
         areas: [],
-        items: state.links
-          .filter((l) => l.projectId === projectLinks[1])
-          .map((l) => linkEntry(l, 'task')),
+        items: [
+          ...state.links
+            .filter((l) => l.projectId === projectLinks[1])
+            .map((l) => linkEntry(l, 'task')),
+          ...state.docLinks
+            .filter((l) => l.projectId === projectLinks[1])
+            .map((l) => {
+              const d = state.documents.find((x) => x.id === l.docId)!;
+              return { linkId: l.id, position: 'b0', id: d.id, title: d.title, type: 'document' };
+            }),
+        ],
         hiddenArchivedCount: 0,
       },
     };
@@ -574,6 +601,8 @@ async function contentRoute(
     return { status: 200, body: fullTask(t) };
   }
   const taskRead = (t: Record<string, unknown>) => fullTask(t);
+  const docs = documentRoute(state, method, path, body);
+  if (docs) return docs;
   if (/^\/api\/spaces\/[^/]+\/agenda$/.test(path) && method === 'GET') {
     const today = new Date().toISOString().slice(0, 10);
     const tomorrow = addDaysIso(today, 1);
@@ -683,4 +712,99 @@ export async function pushStream(page: Page, message: unknown): Promise<void> {
 /** How many times the page opened the live stream. */
 export async function streamConnects(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __streamConnects: number }).__streamConnects);
+}
+
+/** A document's metadata as the API returns it. */
+export function e2eDocument(n: number, title: string, spaceId = FAMILY) {
+  return {
+    ...base(`00000000-0000-4000-8000-${String(5000 + n).padStart(12, '0')}`, spaceId),
+    home: 'resources',
+    folderId: null,
+    title,
+    position: `a${n}`,
+  };
+}
+
+/** Document routes (editor step); null when not handled. */
+function documentRoute(
+  state: ApiState,
+  method: string,
+  path: string,
+  body: unknown,
+): { status: number; body: unknown } | null {
+  const notFound = { status: 404, body: { error: 'not_found' } };
+  if (path === '/api/documents' && method === 'POST') {
+    const b = body as { spaceId: string; title: string; linkTo?: { type: string; id: string }[] };
+    const d = e2eDocument(state.documents.length + 1, b.title, b.spaceId);
+    state.documents.push(d);
+    for (const o of b.linkTo ?? [])
+      state.docLinks.push({
+        id: `00000000-0000-4000-8000-${String(9500 + state.docLinks.length + 1).padStart(12, '0')}`,
+        projectId: o.id,
+        docId: d.id,
+      });
+    state.writes.push({ method, path, body });
+    return { status: 201, body: d };
+  }
+  const m = /^\/api\/documents\/([^/]+)(\/.*)?$/.exec(path);
+  if (!m) return null;
+  const d = state.documents.find((x) => x.id === m[1]);
+  if (!d) return notFound;
+  const rest = m[2] ?? '';
+  if (rest === '' && method === 'GET') return { status: 200, body: d };
+  if (rest === '' && method === 'PATCH') {
+    const fields = { ...(body as Record<string, unknown>) };
+    delete fields.baseVersion;
+    Object.assign(d, fields);
+    d.version = Number(d.version) + 1;
+    state.writes.push({ method, path, body });
+    return { status: 200, body: d };
+  }
+  if (rest === '/links' && method === 'GET')
+    return {
+      status: 200,
+      body: {
+        home: { type: 'resources', folderPath: [] },
+        projects: state.docLinks
+          .filter((l) => l.docId === d.id)
+          .map((l) => {
+            const p = state.projects.find((x) => x.id === l.projectId)!;
+            return {
+              linkId: l.id,
+              position: 'a0',
+              id: p.id,
+              title: p.title,
+              type: 'project',
+              status: 'active',
+              archived: false,
+            };
+          }),
+        areas: [],
+      },
+    };
+  const revs = state.relay?.revisions.get(String(d.id)) ?? [];
+  if (rest === '/revisions' && method === 'GET')
+    return {
+      status: 200,
+      body: {
+        items: [...revs].reverse().map((r) => ({
+          version: r.version,
+          authorIds: ['00000000-0000-4000-8000-0000000000aa'],
+          changedFields: ['content'],
+          createdAt: r.createdAt,
+          kind: r.restore ? 'restore' : 'checkpoint',
+          ...(r.manual ? { manual: true } : {}),
+        })),
+        nextCursor: null,
+      },
+    };
+  const content = /^\/revisions\/(\d+)\/content$/.exec(rest);
+  if (content && method === 'GET') {
+    const version = Number(content[1]);
+    return {
+      status: 200,
+      body: { version, content: state.relay?.contentAt(String(d.id), version) ?? [] },
+    };
+  }
+  return null;
 }

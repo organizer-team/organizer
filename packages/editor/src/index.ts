@@ -1,12 +1,6 @@
-import {
-  BlockNoteSchema,
-  type Block,
-  type BlockSchemaFromSpecs,
-  type InlineContentSchemaFromSpecs,
-  type StyleSchemaFromSpecs,
-} from '@blocknote/core';
 import { ServerBlockNoteEditor } from '@blocknote/server-util';
 import type * as Y from 'yjs';
+import { BLOCKNOTE_FRAGMENT, schema, type DocumentBlock } from './schema.js';
 
 /**
  * The BlockNote side of co-edited documents (ADR-004, ADR-018): the block schema, the name of the
@@ -15,21 +9,12 @@ import type * as Y from 'yjs';
  */
 
 /**
- * Name of the Yjs XML fragment holding a document's blocks: `ydoc.getXmlFragment(BLOCKNOTE_FRAGMENT)`
- * on every client and on the server. server-util's own default ("prosemirror") gives an empty document.
+ * `BLOCKNOTE_FRAGMENT` is the name of the Yjs XML fragment holding a document's blocks:
+ * `ydoc.getXmlFragment(BLOCKNOTE_FRAGMENT)` on every client and on the server. server-util's own
+ * default ("prosemirror") gives an empty document. The schema lives in `schema.ts` (browser-safe,
+ * also exported as `@organizer/editor/schema` for the web client, which must not load server-util).
  */
-export const BLOCKNOTE_FRAGMENT = 'blocknote';
-
-/** The block schema of Organizer documents (BlockNote's default blocks, inline content and styles). */
-export const schema = BlockNoteSchema.create();
-
-type Schema = typeof schema;
-/** A block of an Organizer document (`documents.content` is an array of these). */
-export type DocumentBlock = Block<
-  BlockSchemaFromSpecs<Schema['blockSpecs']>,
-  InlineContentSchemaFromSpecs<Schema['inlineContentSpecs']>,
-  StyleSchemaFromSpecs<Schema['styleSpecs']>
->;
+export * from './schema.js';
 
 const createEditor = () => ServerBlockNoteEditor.create({ schema });
 let editor: ReturnType<typeof createEditor> | undefined;
@@ -54,7 +39,10 @@ export function yDocToBlocks(doc: Y.Doc): DocumentBlock[] {
  * inside one `doc.transact` together with the clearing, so clients get a single update.
  */
 export function blocksToYXmlFragment(blocks: unknown[], fragment: Y.XmlFragment): Y.XmlFragment {
-  return serverEditor().blocksToYXmlFragment(blocks as DocumentBlock[], fragment);
+  return serverEditor().blocksToYXmlFragment(
+    blocks as Parameters<ReturnType<typeof createEditor>['blocksToYXmlFragment']>[0],
+    fragment,
+  );
 }
 
 /**

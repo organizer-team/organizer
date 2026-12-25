@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view, the task panel (details, repeat and link editors, quick add), Agenda, Calendar (week, month, day; drag to move and resize), the event panel and live updates (the other content screens are placeholders) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view, the task panel (details, repeat and link editors, quick add), Agenda, Calendar (week, month, day; drag to move and resize), the event panel (recurring scopes), the document page (BlockNote co-editing over collab, version history) and live updates (the other content screens are placeholders) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -454,6 +454,9 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   documents only title, home, folder, position (metadata only: content is restored through collab, ADR-018). Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
   since; if only fields the API does not expose changed, `conflictingFields` is `["version"]`); below: 422; a snapshot folder that differs from the current one must be live (409 `parent_trashed`, 422 `cross_space`); unknown
   version 404, bad `:version` 400; trashed object or a space 404; the current state again: no new version.
+  History items have `manual: true` for a manual checkpoint. `GET /api/documents/:id/revisions/:version/content`
+  (any member) → `{ version, content }` (Zod `DocumentRevisionContent`): the block tree of the latest
+  revision with content at or before that version (`[]` before any; unknown version 404), the web preview.
   An item whose snapshot folder no longer exists for the user (deleted forever, or in a space they cannot
   see: indistinguishable) is restored into the Inbox and the answer adds `movedToInbox: true`; a folder
   whose snapshot parent is gone goes to the Resources root with `movedToRoot: true` (both absent
@@ -702,7 +705,10 @@ Collab reads the root `.env.collab` instead, with the login `organizer_collab_lo
   client leaves, interval, stateless `{type:"checkpoint"}`, shutdown) and restores (stateless
   `{type:"restore", version}`: the content as of that version; `not_found` for a version < 1, above the
   current one or before any content; refused with `others_connected` while another user is connected). The API's
-  document revision restore is metadata only.
+  document revision restore is metadata only. A `{type:"checkpoint"}` answers `{ type: "checkpoint_done",
+version, created }` (`created` false: no changes, no revision); collab reads the version first with
+  `collab_lock_document_version` (security definer, `organizer_collab` only, row locked `for no key update`,
+  P0002 for a missing or trashed document) in the checkpoint's transaction.
 - Env (`dev:collab` and `start:collab` read the root `.env.collab` if it exists): `DATABASE_URL`,
   `KEYCLOAK_ISSUER` (required), `KEYCLOAK_AUDIENCE`, `KEYCLOAK_CLIENT_ID` (default `organizer`),
   `JWT_CLOCK_TOLERANCE_SEC` (30), `COLLAB_PORT` (1234), `STORE_DEBOUNCE_MS` (2000), `STORE_MAX_DEBOUNCE_MS`

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { colorTokenNames, colors, styles, themes } from './colors.ts';
+import { collaboratorColors, colorTokenNames, colors, styles, themes } from './colors.ts';
 import { contrastPairs, contrastRatio } from './contrast.ts';
 import { toCss, toTailwindTheme } from './css.ts';
 
@@ -36,4 +36,19 @@ describe('tokens', () => {
     expect(read('tokens.css')).toBe(toCss());
     expect(read('theme.css')).toBe(toTailwindTheme());
   });
+});
+
+describe('collaborator colours', () => {
+  for (const [style, theme] of combos) {
+    it(`${style} ${theme}: carets 3:1 on surfaces, labels 4.5:1 with white or black text`, () => {
+      const set = colors[style][theme];
+      for (const c of collaboratorColors[theme]) {
+        expect(c).toMatch(/^#[0-9A-F]{6}$/);
+        expect(contrastRatio(c, set.surface)).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(c, set['surface-raised'])).toBeGreaterThanOrEqual(3);
+        const label = Math.max(contrastRatio(c, '#FFFFFF'), contrastRatio(c, '#000000'));
+        expect(label).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
 });

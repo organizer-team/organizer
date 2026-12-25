@@ -428,6 +428,39 @@ describe.skipIf(!adminUrl)(
       await stored(t.doc, 'from A');
     });
 
+    it('web editor presence: a remote cursor and the member field reach the other client', async () => {
+      const { url } = await start();
+      const t = await team();
+      const a = await open(url, t.doc, t.owner.token);
+      const b = await open(url, t.doc, t.viewer.token);
+      write(a.doc, 'cursor here');
+      await waitFor(() => b.text().includes('cursor here'));
+      const awareness = a.provider.awareness!;
+      // what the web client sets: BlockNote's `user` and `cursor` (relative positions), Organizer's
+      // `organizer` (avatars, restore check); moving the caret updates `cursor`
+      const pos = (i: number) =>
+        Y.relativePositionToJSON(
+          Y.createRelativePositionFromTypeIndex(blocknoteFragment(a.doc), i),
+        );
+      awareness.setLocalState({
+        user: { name: 'Owner', color: '#1D5FB8' },
+        organizer: { id: t.owner.id, name: 'Owner', avatarUrl: null, color: '#1D5FB8' },
+        cursor: { anchor: pos(0), head: pos(0) },
+      });
+      const seen = () =>
+        [...b.provider.awareness!.getStates().values()].find(
+          (s) => (s as { organizer?: { id: string } }).organizer?.id === t.owner.id,
+        ) as { cursor?: { anchor: unknown } } | undefined;
+      await waitFor(() => seen()?.cursor !== undefined);
+      expect(seen()!.cursor!.anchor).toEqual(pos(0));
+      // a move
+      awareness.setLocalStateField('cursor', { anchor: pos(1), head: pos(1) });
+      await waitFor(() => JSON.stringify(seen()?.cursor?.anchor) === JSON.stringify(pos(1)));
+      // leaving removes the presence
+      a.close();
+      await waitFor(() => seen() === undefined);
+    });
+
     it('scenario 2: a viewer edit is dropped, absent for others and absent in the database', async () => {
       const { url } = await start();
       const t = await team();
@@ -934,7 +967,7 @@ describe.skipIf(!adminUrl)(
       const v = await open(url, t.doc, t.viewer.token);
       write(e.doc, 'save me');
       e.send({ type: 'checkpoint' });
-      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2 });
+      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       const rev = (await revisions(t.doc))[1]!;
       expect([rev.created_by, rev.source, rev.contributor_ids]).toEqual([
         t.editor.id,
@@ -944,7 +977,7 @@ describe.skipIf(!adminUrl)(
       expect(JSON.stringify(rev.content)).toContain('save me');
       // nothing changed since: no revision, still checkpoint_done with the current version
       e.send({ type: 'checkpoint' });
-      expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 2 });
+      expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 2, created: false });
       expect(await revisions(t.doc)).toHaveLength(2);
       v.send({ type: 'checkpoint' });
       expect(await v.reply()).toEqual({ type: 'error', code: 'forbidden' });
@@ -981,7 +1014,7 @@ describe.skipIf(!adminUrl)(
       const tab1 = await open(url, t.doc, t.editor.token);
       write(tab1.doc, 'old text');
       tab1.send({ type: 'checkpoint' });
-      expect(await tab1.reply()).toEqual({ type: 'checkpoint_done', version: 2 });
+      expect(await tab1.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       const rid = (await revisions(t.doc))[1]!.version;
       write(tab1.doc, 'new text');
       const tab2 = await open(url, t.doc, t.editor.token);
@@ -1039,7 +1072,7 @@ describe.skipIf(!adminUrl)(
       const e = await open(url, t.doc, t.owner.token);
       write(e.doc, 'restored text');
       e.send({ type: 'checkpoint' });
-      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2 });
+      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       const rid = (await revisions(t.doc))[1]!.version;
       write(e.doc, 'text after the target');
       e.send({ type: 'restore', version: rid });
@@ -1077,12 +1110,12 @@ describe.skipIf(!adminUrl)(
       const e = await open(url, t.doc, t.owner.token);
       write(e.doc, 'alpha');
       e.send({ type: 'checkpoint' });
-      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2 });
+      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       // version 3: a rename only (no content in its revision)
       await q(`update documents set title = 'Renamed' where id = $1`, [t.doc]);
       write(e.doc, 'beta');
       e.send({ type: 'checkpoint' });
-      expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 4 });
+      expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 4, created: true });
       const before = await revisions(t.doc);
       expect(before[2]!.content).toBeNull();
 
@@ -1107,7 +1140,7 @@ describe.skipIf(!adminUrl)(
       expect(await e.reply()).toEqual({ type: 'error', code: 'not_found' });
       write(e.doc, 'some text');
       e.send({ type: 'checkpoint' });
-      expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 2 });
+      expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       // above the current version
       e.send({ type: 'restore', version: 3 });
       expect(await e.reply(2)).toEqual({ type: 'error', code: 'not_found' });
@@ -1141,7 +1174,7 @@ describe.skipIf(!adminUrl)(
       const e = await open(url, t.doc, t.editor.token);
       write(e.doc, 'x');
       e.send({ type: 'checkpoint' });
-      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2 });
+      expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       const textBefore = e.text();
       e.send({ type: 'restore', version: 2 });
       expect(await e.reply(1)).toEqual({ type: 'restore_done', version: 3 });
@@ -1237,7 +1270,7 @@ describe.skipIf(!adminUrl)(
         expect(outsiderStream.messages.map((m) => m.type)).toEqual(['ready']);
         // a checkpoint is a normal document.updated with the new version
         e.send({ type: 'checkpoint' });
-        expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2 });
+        expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
         await waitFor(() =>
           viewerStream.messages.some(
             (m) => m.type === 'document.updated' && 'version' in m && m.version === 2,

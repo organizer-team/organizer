@@ -1,0 +1,560 @@
+import { DocumentMeta, type CollabReply } from '@organizer/shared';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft, MoreHorizontal } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
+import { useApi } from '../api/context.tsx';
+import {
+  documentPath,
+  refreshDocument,
+  revisionsKey,
+  useDocument,
+  useDocumentLinks,
+  useRevisions,
+} from '../api/documents.ts';
+import { useMe } from '../api/hooks.ts';
+import { entityKey } from '../api/keys.ts';
+import { conflictOf, itemsOf } from '../api/para.ts';
+import { isNotFound, TITLE_MAX, useResolveItem } from '../api/task.ts';
+import { memberColor } from '../collab/colors.ts';
+import { useCollabPeers, useCollabSession, useCollabState } from '../collab/context.tsx';
+import type { CollabSession, CollabStatus, Peer } from '../collab/session.ts';
+import { Avatar } from '../components/Avatar.tsx';
+import { useUserName } from '../components/ContainerDialogs.tsx';
+import { DocumentEditor } from '../components/document/DocumentEditor.tsx';
+import { HistoryPanel, RevisionPreview } from '../components/document/HistoryPanel.tsx';
+import { LinkEditor } from '../components/task/LinkEditor.tsx';
+import { LinkChips } from '../components/task/TaskPanel.tsx';
+import { Button } from '../components/ui/button.tsx';
+import { Modal } from '../components/ui/dialog.tsx';
+import { useAppearance } from '../lib/appearance.ts';
+import { markPending } from '../lib/optimistic.ts';
+import { setAppStatus } from '../lib/status.ts';
+import { useCanEdit } from '../lib/role.ts';
+import { showToast, showUpdateFailed } from '../lib/toast.ts';
+import { cn } from '../lib/utils.ts';
+import { onLiveMessage } from '../live/live.ts';
+
+// The document page (plan section 5, step 6; DC-01…DC-10, VH-04, VH-05, CE-01): full width, the
+// title (metadata, PATCH with `baseVersion`), links, the connection state, the people in the
+// document, the menu, the co-edited text and the version history beside it.
+
+/** Where the page was opened from (router state): the breadcrumb goes back there. */
+export interface DocumentState {
+  from?: { path: string; label: string };
+  /** A new document: the cursor starts in the title. */
+  focusTitle?: boolean;
+}
+
+export const unavailableText = {
+  no_access: 'You don’t have access to this item',
+  trashed: 'This item is in the trash',
+  gone: 'This item no longer exists',
+} as const;
+
+export const statusLabels: Record<CollabStatus, string> = {
+  connecting: 'Connecting…',
+  connected: 'Connected',
+  reconnecting: 'Reconnecting…',
+  offline: 'Offline',
+};
+
+/** Not found, no access or in the trash (ON-05 texts) with "Go to my spaces". */
+function Unavailable({ id, closed }: { id: string; closed?: boolean }) {
+  const resolve = useResolveItem(id, true);
+  if (resolve.isPending)
+    return (
+      <p aria-busy="true" className="py-8 text-center text-muted">
+        Loading…
+      </p>
+    );
+  // `closed`: collab closed the open document; still visible (ok, archived) means no access to it
+  const s =
+    closed && (resolve.data === 'ok' || resolve.data === 'archived' || resolve.isError)
+      ? 'no_access'
+      : resolve.data;
+  const text =
+    s === 'no_access'
+      ? unavailableText.no_access
+      : s === 'trashed'
+        ? unavailableText.trashed
+        : unavailableText.gone;
+  return (
+    <div className="flex flex-col items-center gap-4 py-12 text-center">
+      <p className="text-lg text-ink">{text}</p>
+      <Button asChild>
+        <Link to="/">Go to my spaces</Link>
+      </Button>
+    </div>
+  );
+}
+
+/** Connected / Reconnecting / Offline (edits kept locally and sent on reconnect). */
+export function ConnectionIndicator({ status }: { status: CollabStatus }) {
+  return (
+    <span
+      role="status"
+      aria-label={`Connection: ${statusLabels[status]}`}
+      className="flex items-center gap-1.5 text-xs text-muted"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'size-2 rounded-full',
+          status === 'connected' ? 'bg-success' : status === 'offline' ? 'bg-danger' : 'bg-accent',
+        )}
+      />
+      {statusLabels[status]}
+      {status === 'offline' && (
+        <span className="sr-only"> — changes are kept and sent when you’re back online</span>
+      )}
+    </span>
+  );
+}
+
+/** The other people in the document: up to 5 avatars, then "+N". */
+export function PresenceAvatars({ peers }: { peers: Peer[] }) {
+  if (peers.length === 0) return null;
+  return (
+    <ul aria-label="People in this document" className="flex items-center -space-x-1">
+      {peers.slice(0, 5).map((p) => (
+        <li key={p.id} title={p.name} className="rounded-full ring-2 ring-surface">
+          <Avatar name={p.name} url={p.avatarUrl} />
+          <span className="sr-only">{p.name}</span>
+        </li>
+      ))}
+      {peers.length > 5 && <li className="pl-2 text-xs text-muted">+{peers.length - 5}</li>}
+    </ul>
+  );
+}
+
+/**
+ * The title: saved on blur or Enter (`PATCH` with the version seen at focus), Esc reverts; may be
+ * empty ("Untitled"); a change by someone else since: the fresh value and the conflict toast.
+ */
+export function DocumentTitle({
+  doc,
+  readOnly,
+  autoFocus,
+  onSave,
+}: {
+  doc: DocumentMeta;
+  readOnly: boolean;
+  autoFocus?: boolean;
+  onSave: (title: string, baseVersion: number) => Promise<unknown>;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(doc.title);
+  const [pending, setPending] = useState<string | null>(null);
+  const at = useRef({ value: doc.title, version: doc.version, skip: false });
+  const shown = focused ? draft : (pending ?? doc.title);
+  return (
+    <>
+      <label htmlFor="document-title" className="sr-only">
+        Title
+      </label>
+      <input
+        id="document-title"
+        value={shown}
+        readOnly={readOnly}
+        maxLength={TITLE_MAX}
+        autoFocus={autoFocus}
+        placeholder="Untitled"
+        onFocus={() => {
+          const value = pending ?? doc.title;
+          setFocused(true);
+          setDraft(value);
+          at.current = { value, version: doc.version, skip: false };
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            at.current.skip = true;
+            setDraft(at.current.value);
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={() => {
+          setFocused(false);
+          if (at.current.skip) {
+            at.current.skip = false;
+            return;
+          }
+          const t = draft.trim();
+          if (readOnly || t === at.current.value) return;
+          setPending(t);
+          void onSave(t, at.current.version).finally(() => setPending(null));
+        }}
+        className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-heading text-3xl font-semibold text-heading placeholder:text-muted hover:border-border focus:border-border-strong focus:outline-none"
+      />
+    </>
+  );
+}
+
+function DocumentMenu({
+  title,
+  canEdit,
+  archived,
+  onHistory,
+  onSaveVersion,
+  onCopy,
+  onArchive,
+  onUnarchive,
+  onDelete,
+}: {
+  title: string;
+  canEdit: boolean;
+  archived: boolean;
+  onHistory: () => void;
+  onSaveVersion: () => void;
+  onCopy: () => void;
+  onArchive: () => void;
+  onUnarchive: () => void;
+  onDelete: () => void;
+}) {
+  const item =
+    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
+  return (
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${title || 'Untitled'}`}>
+          <MoreHorizontal aria-hidden="true" />
+        </Button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content
+          align="end"
+          className="z-50 min-w-40 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
+        >
+          <Menu.Item className={item} onSelect={onHistory}>
+            Version history
+          </Menu.Item>
+          {canEdit && !archived && (
+            <Menu.Item className={item} onSelect={onSaveVersion}>
+              Save version
+            </Menu.Item>
+          )}
+          <Menu.Item className={item} onSelect={onCopy}>
+            Copy link
+          </Menu.Item>
+          {canEdit && (
+            <Menu.Item className={item} onSelect={archived ? onUnarchive : onArchive}>
+              {archived ? 'Unarchive' : 'Archive'}
+            </Menu.Item>
+          )}
+          {canEdit && (
+            <Menu.Item className={cn(item, 'text-danger')} onSelect={onDelete}>
+              Delete
+            </Menu.Item>
+          )}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** The answer of a stateless request, or null when it failed or timed out. */
+async function ask(session: CollabSession, message: Parameters<CollabSession['request']>[0]) {
+  try {
+    return await session.request(message);
+  } catch {
+    return null;
+  }
+}
+
+export function DocumentPage() {
+  const { spaceId = '', id = '' } = useParams();
+  const docQ = useDocument(id);
+  if (docQ.isPending)
+    return (
+      <div aria-busy="true" className="flex flex-col gap-4 py-6">
+        <span className="sr-only">Loading</span>
+        <div className="h-9 w-1/2 rounded-md bg-surface-raised" />
+        <div className="h-64 rounded-md bg-surface-raised" />
+      </div>
+    );
+  if (docQ.isError && isNotFound(docQ.error)) return <Unavailable id={id} />;
+  if (docQ.isError && !docQ.data)
+    return (
+      <div className="flex flex-col items-center gap-3 py-12 text-center">
+        <p>Couldn’t open this document</p>
+        <Button variant="outline" onClick={() => void docQ.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  return <DocumentBody key={id} doc={docQ.data} urlSpaceId={spaceId} />;
+}
+
+function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: string }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const state = (location.state as DocumentState | null) ?? {};
+  const spaceId = doc.spaceId || urlSpaceId;
+  const me = useMe();
+  const { resolvedTheme } = useAppearance();
+  const canEdit = useCanEdit(spaceId);
+  const nameOf = useUserName(spaceId);
+  const links = useDocumentLinks(doc.id);
+  const session = useCollabSession(doc.id);
+  const collab = useCollabState(session);
+  const peers = useCollabPeers(session);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [preview, setPreview] = useState<number | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const revisions = useRevisions(doc.id, historyOpen);
+  const archived = doc.archivedAt !== null;
+  const readOnly = !canEdit || archived || collab.readOnly;
+  const key = entityKey('document', doc.id);
+  const back = state.from ?? { path: `/s/${spaceId}`, label: 'Back' };
+
+  const myId = me.data?.id;
+  const myName = me.data?.displayName;
+  const myAvatar = me.data?.avatarUrl ?? null;
+  const color = myId ? memberColor(myId, resolvedTheme) : memberColor('', resolvedTheme);
+  // no token for collab (signed out): the session-expired sign-in flow, not the no-access screen
+  useEffect(() => {
+    if (collab.signedOut) setAppStatus({ sessionExpired: true });
+  }, [collab.signedOut]);
+  // an archive or unarchive (this document or any folder of the space, which may be above it) makes
+  // collab switch the connection without closing it: reconnect so the new scope arrives
+  useEffect(
+    () =>
+      onLiveMessage((m) => {
+        if (!session || !('spaceId' in m) || m.spaceId !== spaceId) return;
+        const doc_ = m.type === 'document.archived' || m.type === 'document.unarchived';
+        const folder = m.type === 'folder.archived' || m.type === 'folder.unarchived';
+        if ((doc_ && 'id' in m && m.id === doc.id) || folder) session.recheckAccess();
+      }),
+    [session, spaceId, doc.id],
+  );
+  useEffect(() => {
+    if (session && myId && myName !== undefined)
+      session.setMe({ id: myId, name: myName, avatarUrl: myAvatar, color });
+  }, [session, myId, myName, myAvatar, color]);
+
+  if (collab.denied) return <Unavailable id={doc.id} closed />;
+
+  const saveTitle = async (title: string, baseVersion: number) => {
+    const unmark = markPending('document', doc.id);
+    try {
+      const d = await api.request('PATCH', `/api/documents/${doc.id}`, {
+        body: { baseVersion, title },
+        schema: DocumentMeta,
+      });
+      qc.setQueryData(key, d);
+      void refreshDocument(qc, spaceId, '');
+    } catch (e) {
+      const c = conflictOf(e, DocumentMeta);
+      if (c) {
+        qc.setQueryData(key, c.current);
+        showToast(`Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`, {
+          tone: 'error',
+        });
+      } else showToast('Couldn’t save the title. Try again.', { tone: 'error' });
+      void qc.invalidateQueries({ queryKey: key, exact: true });
+    } finally {
+      unmark();
+    }
+  };
+
+  const refresh = () => void refreshDocument(qc, spaceId, doc.id);
+
+  const saveVersion = async () => {
+    if (!session) return;
+    const r: CollabReply | null = await ask(session, { type: 'checkpoint' });
+    if (r?.type === 'checkpoint_done') {
+      showToast(r.created ? 'Version saved' : 'No changes since the last version');
+      void qc.invalidateQueries({ queryKey: revisionsKey(doc.id) });
+    } else showToast('Couldn’t save a version. Try again.', { tone: 'error' });
+  };
+
+  const restore = async (version: number) => {
+    if (!session) return;
+    setRestoring(true);
+    const r = await ask(session, { type: 'restore', version });
+    setRestoring(false);
+    if (r?.type === 'restore_done') {
+      showToast('Version restored');
+      setPreview(null);
+      void qc.invalidateQueries({ queryKey: revisionsKey(doc.id) });
+    } else if (r?.type === 'error' && r.code === 'others_connected')
+      showToast('Others are editing — restore when you’re alone', { tone: 'error' });
+    else showToast('Couldn’t restore this version.', { tone: 'error' });
+  };
+
+  const revisionList = itemsOf(revisions.data);
+  const selected = revisionList.find((r) => r.version === preview);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <nav aria-label="Breadcrumb">
+        <Link
+          to={back.path}
+          className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
+        >
+          <ChevronLeft aria-hidden="true" className="size-4" />
+          {back.label}
+        </Link>
+      </nav>
+      <header className="flex flex-col gap-2">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <DocumentTitle
+              doc={doc}
+              readOnly={!canEdit || archived}
+              autoFocus={state.focusTitle === true && canEdit}
+              onSave={saveTitle}
+            />
+          </div>
+          <DocumentMenu
+            title={doc.title}
+            canEdit={canEdit}
+            archived={archived}
+            onHistory={() => setHistoryOpen(true)}
+            onSaveVersion={() => void saveVersion()}
+            onCopy={() => {
+              const url = `${window.location.origin}${documentPath(spaceId, doc.id)}`;
+              void navigator.clipboard
+                ?.writeText(url)
+                .then(() => showToast('Link copied'))
+                .catch(() => showUpdateFailed());
+            }}
+            onArchive={() => {
+              api
+                .request('POST', `/api/documents/${doc.id}/archive`, {
+                  body: { baseVersion: doc.version },
+                  schema: DocumentMeta,
+                })
+                .then((d) => {
+                  qc.setQueryData(key, d);
+                  showToast('Document archived', {
+                    action: {
+                      label: 'Undo',
+                      onClick: () => {
+                        api
+                          .request('POST', `/api/documents/${doc.id}/unarchive`, {
+                            schema: DocumentMeta,
+                          })
+                          .catch(() => showUpdateFailed())
+                          .finally(refresh);
+                      },
+                    },
+                  });
+                })
+                .catch(() => showUpdateFailed())
+                .finally(refresh);
+            }}
+            onUnarchive={() => {
+              api
+                .request('POST', `/api/documents/${doc.id}/unarchive`, { schema: DocumentMeta })
+                .then((d) => {
+                  qc.setQueryData(key, d);
+                  showToast('Document unarchived');
+                })
+                .catch(() => showUpdateFailed())
+                .finally(refresh);
+            }}
+            onDelete={() => {
+              api
+                .request('DELETE', `/api/documents/${doc.id}`)
+                .then(() => {
+                  void navigate(back.path);
+                  showToast('Document moved to Trash', {
+                    action: {
+                      label: 'Undo',
+                      onClick: () => {
+                        api
+                          .request('POST', `/api/documents/${doc.id}/restore`, {
+                            body: {},
+                            schema: DocumentMeta,
+                          })
+                          .catch(() => showUpdateFailed())
+                          .finally(refresh);
+                      },
+                    },
+                  });
+                })
+                .catch(() => showToast('Couldn’t delete this document.', { tone: 'error' }))
+                .finally(refresh);
+            }}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <ConnectionIndicator status={collab.status} />
+          <PresenceAvatars peers={peers} />
+          {!canEdit && (
+            <span className="rounded-full border border-border-strong px-2 py-0.5 text-xs">
+              View only
+            </span>
+          )}
+          <LinkChips
+            spaceId={spaceId}
+            links={links.data}
+            onEdit={canEdit && !archived ? () => setLinking(true) : undefined}
+          />
+        </div>
+        {archived && (
+          <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-muted">
+            This document is archived and read only.
+          </p>
+        )}
+      </header>
+
+      <div className="flex items-start gap-6">
+        <div className={cn('min-w-0 flex-1', historyOpen && preview === null && 'hidden lg:block')}>
+          {preview !== null ? (
+            <RevisionPreview
+              docId={doc.id}
+              version={preview}
+              createdAt={selected?.createdAt}
+              canRestore={canEdit && !archived}
+              othersConnected={peers.length > 0}
+              restoring={restoring}
+              onBack={() => setPreview(null)}
+              onRestore={() => void restore(preview)}
+            />
+          ) : session ? (
+            <DocumentEditor
+              session={session}
+              user={{ id: myId ?? '', name: myName ?? 'Someone', color }}
+              readOnly={readOnly}
+            />
+          ) : null}
+        </div>
+        {historyOpen && (
+          <div className={cn('w-full lg:w-auto', preview !== null && 'hidden lg:block')}>
+            <HistoryPanel
+              docId={doc.id}
+              spaceId={spaceId}
+              selected={preview}
+              onSelect={(v) => setPreview(v)}
+              onClose={() => {
+                setHistoryOpen(false);
+                setPreview(null);
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      <Modal open={linking} onOpenChange={setLinking} title="Links">
+        <LinkEditor
+          spaceId={spaceId}
+          taskId={doc.id}
+          kind="document"
+          links={links.data}
+          onBack={() => setLinking(false)}
+        />
+      </Modal>
+    </div>
+  );
+}

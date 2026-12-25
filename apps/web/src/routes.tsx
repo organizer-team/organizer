@@ -9,6 +9,7 @@ import {
   useParams,
   type RouteObject,
 } from 'react-router';
+import { documentPath, useCreateDocument } from './api/documents.ts';
 import { useCreateSpace, useMe, useSpaces } from './api/hooks.ts';
 import { saveReturnTo } from './auth/return-to.ts';
 import { useSession } from './auth/session.tsx';
@@ -33,6 +34,7 @@ import { LegalPage } from './pages/LegalPage.tsx';
 import { AgendaPage } from './pages/AgendaPage.tsx';
 import { CalendarPage } from './pages/CalendarPage.tsx';
 import { AreaPage, ProjectPage } from './pages/ContainerPage.tsx';
+import { DocumentPage } from './pages/DocumentPage.tsx';
 import { AreasPage, ProjectsPage } from './pages/ContainersPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
@@ -179,23 +181,40 @@ function ShellLayout() {
     if (!spaceId || !canCreate) return;
     void navigate(newEventPath(location.pathname, spaceId), { state: { panel: true } });
   };
+  const createDocument = useCreateDocument(spaceId);
+  /** New → Document: an empty document in the Inbox, opened with the cursor in the title. */
+  const newDocument = () => {
+    if (!spaceId || !canCreate || createDocument.isPending) return;
+    const from = { path: `${location.pathname}${location.search}`, label: 'Back' };
+    createDocument.mutate(
+      {},
+      {
+        onSuccess: (d) =>
+          void navigate(documentPath(spaceId, d.id), { state: { from, focusTitle: true } }),
+      },
+    );
+  };
   const newTaskRef = useRef(newTask);
+  const newDocumentRef = useRef(newDocument);
   useEffect(() => {
     newTaskRef.current = newTask;
+    newDocumentRef.current = newDocument;
   });
   useEffect(() => {
     if (params.spaceId && known) saveLastSpaceId(params.spaceId);
   }, [params.spaceId, known]);
-  // `N`: Add → Task (not while typing in a field, not with a modifier)
+  // `N`: Add → Task, `D`: Add → Document (not while typing in a field, not with a modifier)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'n' && e.key !== 'N') return;
+      const k = e.key.toLowerCase();
+      if (k !== 'n' && k !== 'd') return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       if (document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
-      newTaskRef.current();
+      if (k === 'n') newTaskRef.current();
+      else newDocumentRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -217,6 +236,7 @@ function ShellLayout() {
         live,
         onNewTask: canCreate ? newTask : undefined,
         onNewEvent: canCreate ? newEvent : undefined,
+        onNewDocument: canCreate ? newDocument : undefined,
         onCreateSpace: () => {
           create.reset();
           setCreating(true);
@@ -280,6 +300,7 @@ export const routes: RouteObject[] = [
               }),
               { path: 'projects/:id', element: <ProjectPage />, children: panelChildren },
               { path: 'areas/:id', element: <AreaPage />, children: panelChildren },
+              { path: 'documents/:id', element: <DocumentPage /> },
               { path: 'settings', element: <PlaceholderPage entry={spaceSettingsEntry} /> },
             ],
           },

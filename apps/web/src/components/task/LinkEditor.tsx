@@ -24,9 +24,9 @@ export function LinkEditor({
   onBack,
 }: {
   spaceId: string;
-  /** The item's id (a task, or an event with `kind="event"`). */
+  /** The item's id (a task, or an event or document with `kind`). */
   taskId: string;
-  kind?: 'task' | 'event';
+  kind?: 'task' | 'event' | 'document';
   links: ItemLinksResponse | undefined;
   onBack: () => void;
 }) {

@@ -1,6 +1,7 @@
 import type { AgendaResponse, CalendarResponse, Occurrence } from '@organizer/shared';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
+import { screen } from 'storybook/test';
 import { EventPanelRoute, TaskPanelRoute } from '../components/task/PanelLayout.tsx';
 import { RecurringScopeDialog } from '../components/event/RecurringScopeDialog.tsx';
 import { sampleMe, sampleSpaces } from '../fixtures.ts';
@@ -319,6 +320,17 @@ const eventViewer: Story = {
 };
 const eventNotFound: Story = { render: eventScreen('missing'), ...wide };
 const scopeDialog: Story = { render: () => <ScopeStory /> };
+/** The event card asks the scope before saving a field of a recurring event (title on blur). */
+const eventScope: Story = {
+  render: eventScreen(recurringEvent),
+  ...wide,
+  play: async ({ canvas, userEvent }) => {
+    const title = await canvas.findByLabelText('Title');
+    await userEvent.type(title, ' (moved)');
+    await userEvent.tab();
+    await screen.findByRole('dialog', { name: 'Change a repeating event' });
+  },
+};
 
 export const AgendaFullLightCalm: Story = {
   ...agendaFull,
@@ -543,4 +555,20 @@ export const ScopeDialogDarkCalm: Story = {
 export const ScopeDialogDarkVivid: Story = {
   ...scopeDialog,
   globals: { ...scopeDialog.globals, ...darkVivid.globals },
+};
+export const EventScopeLightCalm: Story = {
+  ...eventScope,
+  globals: { ...eventScope.globals, ...lightCalm.globals },
+};
+export const EventScopeLightVivid: Story = {
+  ...eventScope,
+  globals: { ...eventScope.globals, ...lightVivid.globals },
+};
+export const EventScopeDarkCalm: Story = {
+  ...eventScope,
+  globals: { ...eventScope.globals, ...darkCalm.globals },
+};
+export const EventScopeDarkVivid: Story = {
+  ...eventScope,
+  globals: { ...eventScope.globals, ...darkVivid.globals },
 };

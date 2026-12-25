@@ -296,7 +296,11 @@ export function useUnlinkTask(spaceId: string, owner: Owner) {
  * The link editor: link (`POST /api/links`) or unlink (`DELETE /api/links/:id`) one project or area,
  * applied at once to the item's chips and rolled back with the toast.
  */
-export function useToggleItemLink(spaceId: string, kind: 'task' | 'event', itemId: string) {
+export function useToggleItemLink(
+  spaceId: string,
+  kind: 'task' | 'event' | 'document',
+  itemId: string,
+) {
   const api = useApi();
   const qc = useQueryClient();
   const key = [...entityKey(kind, itemId), 'links'] as const;
@@ -341,7 +345,9 @@ export function useToggleItemLink(spaceId: string, kind: 'task' | 'event', itemI
           ? refreshTask(qc, spaceId, itemId)
           : Promise.all([
               qc.invalidateQueries(pageLinksFilter(spaceId)),
-              qc.invalidateQueries({ queryKey: listKey(spaceId, 'agenda') }),
+              ...(kind === 'event'
+                ? [qc.invalidateQueries({ queryKey: listKey(spaceId, 'agenda') })]
+                : []),
             ]),
       ]),
   });
