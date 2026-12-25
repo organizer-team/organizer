@@ -1,20 +1,27 @@
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
-import { ArrowDownUp, Repeat } from 'lucide-react';
-import { Fragment, useId, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { ArrowDownUp, MoreHorizontal, Repeat } from 'lucide-react';
+import { Fragment, useState, type ReactNode } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
 import { itemsOf } from '../api/para.ts';
+import { useSetTaskStatus } from '../api/task.ts';
 import { useTasksList, useToggleTask, type TaskFilters, type TaskSort } from '../api/tasks.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { LoadMore } from '../components/SortableList.tsx';
+import { AskDateDialog, statusLabels } from '../components/task/AskDateDialog.tsx';
+import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
+import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { Button } from '../components/ui/button.tsx';
-import { Modal } from '../components/ui/dialog.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { PageTitle } from './PageHeader.tsx';
 
-// Tasks screen (decision 5, TK-07): status groups, sort, quick filters, the optimistic checkbox.
+// Tasks screen (decision 5, TK-07): status groups, sort, quick filters, the optimistic checkbox, the
+// quick add row and the task panel beside the list.
+
+export { AskDateDialog, statusLabels };
 
 export const TASKS_PREFS_KEY = 'organizer.tasksList';
 
@@ -37,12 +44,6 @@ const defaultOrder: Record<TaskSort, SortOrder> = {
   updated: 'desc',
   created: 'desc',
 };
-export const statusLabels: Record<TaskStatus, string> = {
-  todo: 'To do',
-  in_progress: 'In progress',
-  done: 'Done',
-};
-
 interface TasksPrefs {
   sort: TaskSort;
   order: SortOrder;
@@ -76,6 +77,9 @@ export function TasksPage() {
   const [asking, setAsking] = useState<TaskListEntry | null>(null);
   const items = itemsOf<TaskListEntry>(list.data);
   const dir = directionLabels[prefs.sort];
+  const navigate = useNavigate();
+  const base = `/s/${spaceId}/tasks`;
+  const link = usePanelLink(base);
 
   const onCheck = (task: TaskListEntry) => {
     if (task.repeatRule && !task.done && task.repeatMode === 'ask') setAsking(task);
@@ -94,7 +98,7 @@ export function TasksPage() {
   );
 
   return (
-    <>
+    <PanelLayout base={base}>
       <PageTitle>Tasks</PageTitle>
       <div className="mt-6 flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm">
@@ -157,6 +161,19 @@ export function TasksPage() {
         </div>
       </div>
 
+      {canEdit && (
+        <div className="mt-4">
+          <QuickAddTask
+            spaceId={spaceId}
+            defaults={quick.today ? { dueDate: todayLocal() } : {}}
+            onOpen={(t) => {
+              const l = link(t.id);
+              void navigate(l.to, { state: l.state, replace: l.replace });
+            }}
+          />
+        </div>
+      )}
+
       <section aria-label="Tasks" className="mt-4">
         {list.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
@@ -196,7 +213,7 @@ export function TasksPage() {
           setAsking(null);
         }}
       />
-    </>
+    </PanelLayout>
   );
 }
 
@@ -216,6 +233,8 @@ export function TaskGroups({
 }) {
   // Group by the status the server sorted by: an optimistic check changes only `done`, so the row
   // stays in place until the refetch.
+  const link = usePanelLink(`/s/${spaceId}/tasks`);
+  const setStatus = useSetTaskStatus(spaceId);
   const groups: { status: TaskStatus; rows: TaskListEntry[] }[] = [];
   for (const t of items) {
     const last = groups.at(-1);
@@ -243,6 +262,18 @@ export function TaskGroups({
                   canEdit={canEdit}
                   descriptions={descriptions}
                   onCheck={onCheck}
+                  link={link(t.id)}
+                  menu={
+                    canEdit ? (
+                      <TaskRowMenu
+                        title={t.title}
+                        status={t.status}
+                        onStatus={(status) =>
+                          setStatus.mutate({ id: t.id, version: t.version, status })
+                        }
+                      />
+                    ) : null
+                  }
                 />
               ))}
             </ul>
@@ -259,12 +290,16 @@ function TaskRow({
   canEdit,
   descriptions,
   onCheck,
+  link,
+  menu,
 }: {
   spaceId: string;
   task: TaskListEntry;
   canEdit: boolean;
   descriptions: boolean;
   onCheck: (t: TaskListEntry) => void;
+  link: ReturnType<ReturnType<typeof usePanelLink>>;
+  menu: ReactNode;
 }) {
   // The query cache notifies a tick later; the checkbox flips in the click's own event and follows
   // the cached row again as soon as that changes (the optimistic flip, a refetch or a rollback).
@@ -298,7 +333,10 @@ function TaskRow({
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-2">
           <Link
-            to={`/s/${spaceId}/tasks/${task.id}`}
+            to={link.to}
+            state={link.state}
+            replace={link.replace}
+            data-task-link={task.id}
             className={cn(
               'min-w-0 truncate text-sm hover:underline',
               task.done && 'text-muted line-through',
@@ -342,57 +380,59 @@ function TaskRow({
           <Avatar name={task.assignee.name} url={task.assignee.avatarUrl} />
         </span>
       )}
+      {menu}
     </li>
   );
 }
 
-/** Routine mode "Ask me": choose the next due date before completing (TK-10). */
-export function AskDateDialog({
-  task,
-  onClose,
-  onConfirm,
+/**
+ * A task row's menu: the statuses other than the current one (Done is the checkbox, so a done task
+ * offers To do and In progress), and on project and area pages "Remove from project/area".
+ */
+export function TaskRowMenu({
+  title,
+  status,
+  onStatus,
+  onRemove,
+  removeLabel,
 }: {
-  task: Pick<TaskListEntry, 'id' | 'title'> | null;
-  onClose: () => void;
-  onConfirm: (nextDueDate: string | null) => void;
+  title: string;
+  status: TaskStatus;
+  onStatus: (s: TaskStatus) => void;
+  onRemove?: () => void;
+  removeLabel?: string;
 }) {
-  const id = useId();
-  const [date, setDate] = useState('');
-  const close = () => {
-    setDate('');
-    onClose();
-  };
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    onConfirm(date === '' ? null : date);
-    setDate('');
-  };
+  const item =
+    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <Modal
-      open={task !== null}
-      onOpenChange={(o) => !o && close()}
-      title="Next due date"
-      description={`When is “${task?.title ?? ''}” due next? Leave empty for no date.`}
-    >
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <label htmlFor={id} className="text-sm font-medium">
-          Next due date
-        </label>
-        <input
-          id={id}
-          type="date"
-          value={date}
-          min={todayLocal()}
-          onChange={(e) => setDate(e.target.value)}
-          className="rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
-        />
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={close}>
-            Cancel
-          </Button>
-          <Button type="submit">Complete</Button>
-        </div>
-      </form>
-    </Modal>
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
+          <MoreHorizontal aria-hidden="true" />
+        </Button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content
+          align="end"
+          className="z-50 min-w-44 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
+        >
+          {status !== 'todo' && (
+            <Menu.Item className={item} onSelect={() => onStatus('todo')}>
+              Mark as To do
+            </Menu.Item>
+          )}
+          {status !== 'in_progress' && (
+            <Menu.Item className={item} onSelect={() => onStatus('in_progress')}>
+              Mark as In progress
+            </Menu.Item>
+          )}
+          {onRemove && (
+            <Menu.Item className={item} onSelect={onRemove}>
+              {removeLabel}
+            </Menu.Item>
+          )}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }

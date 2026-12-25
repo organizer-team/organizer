@@ -294,6 +294,27 @@ describe('createLiveClient', () => {
     client.stop();
   });
 
+  it('a refresh that never settles times out after 15 s and retries with backoff', async () => {
+    const refresh = vi.fn(() => new Promise<string | null>(() => undefined));
+    const { client, calls, events } = setup({ refresh }, [401, 401]);
+    client.start();
+    await flush();
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    // timed out: a failure, so the backoff (1 s) applies before the next attempt
+    expect(events.at(-1)).toBe('reconnecting');
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(2);
+    // the second refresh hangs too: it times out again and the retries go on
+    await vi.advanceTimersByTimeAsync(15_000 + 2_000);
+    expect(calls).toHaveLength(3);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    client.stop();
+  });
+
   it('stop cancels the stream and no reconnect follows', async () => {
     const { client, calls, events } = setup();
     client.start();

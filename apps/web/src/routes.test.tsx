@@ -118,6 +118,28 @@ describe('routes', () => {
     );
   });
 
+  it('N and sidebar New → Task open an empty task panel (not in a text field, not for viewers)', async () => {
+    mockMatchMedia();
+    const personal = sampleSpaces[0]!.id;
+    const router = renderAt(`/s/${personal}/inbox`);
+    await screen.findByRole('navigation', { name: 'Sidebar' });
+    await userEvent.keyboard('n');
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${personal}/tasks/new`));
+    // typing an n in a field is just text
+    const title = await screen.findByLabelText('Title');
+    await userEvent.type(title, 'n');
+    expect(router.state.location.pathname).toBe(`/s/${personal}/tasks/new`);
+    await act(() => router.navigate(`/s/${personal}/inbox`));
+    await userEvent.click(screen.getAllByRole('button', { name: /^New/ })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Task/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${personal}/tasks/new`));
+    // a viewer cannot create
+    const viewer = sampleSpaces[2]!.id;
+    await act(() => router.navigate(`/s/${viewer}/inbox`));
+    await userEvent.keyboard('n');
+    expect(router.state.location.pathname).toBe(`/s/${viewer}/inbox`);
+  });
+
   it('an unknown space shows Page not found', async () => {
     mockMatchMedia();
     renderAt('/s/00000000-0000-4000-8000-00000000ffff/inbox');

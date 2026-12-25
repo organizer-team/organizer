@@ -4,7 +4,7 @@ import { fakeApi } from '../fixtures.ts';
 /**
  * Storybook's API: the in-memory `fakeApi` plus `request` answered from a route table (the browser
  * stories need no service worker). Keys are `METHOD /path` with `:param` segments; a handler returns
- * the body, `'loading'` (never answers) or `'error'` (400, no retry).
+ * the body, `'loading'` (never answers), `'error'` (400, no retry) or `'not_found'` (404).
  */
 export type Handler = (ctx: { url: URL; body: unknown; params: Record<string, string> }) => unknown;
 
@@ -39,6 +39,7 @@ export function storyApi(routes: Record<string, Handler | unknown>): ApiClient {
             : handler;
         if (value === 'loading') return new Promise<T>(() => {});
         if (value === 'error') throw new ApiError(400, 'invalid_request', null, null);
+        if (value === 'not_found') throw new ApiError(404, 'not_found', null, null);
         return opts.schema ? opts.schema.parse(value) : (value as T);
       }
       throw new ApiError(404, 'not_found', null, null);

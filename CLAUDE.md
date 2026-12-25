@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view and live updates (the other content screens are placeholders) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view, the task panel (details, repeat and link editors, quick add) and live updates (the other content screens are placeholders) and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -435,7 +435,9 @@ toPosition? }` (area only from a project, else 400; `toPosition` = the area's si
   `hiddenArchivedCount`: links hidden because the other end is archived, itself or under an archived
   folder, and not trashed), `GET /api/documents|tasks|events/:id/links` → `{ home: { type, folderPath },
 projects, areas }` (no `hiddenArchivedCount`: an item's chips list archived projects and areas too, with
-  `archived: true`); entries `{ linkId, position, otherPosition?, type, id, title, status? }`. Rules in the
+  `archived: true`); entries `{ linkId, position, otherPosition?, type, id, title, status?, version? }` (`status` a
+  project's; task entries of a project's or area's `items` carry the task's `status` and `version`,
+  read only, 2026-12-25). Rules in the
   database (`t5_link_check`, locks both ends `for key share`): both ends not trashed (404), neither archived
   (409 `archived`; also a batch entry's `{ error: "archived" }`; removing is allowed), same space (422 `cross_space`), a folder links only
   items in Resources not directly in it (422 `invalid_request`), no duplicate (409 `already_linked`);
@@ -568,7 +570,8 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
 - Live update client rules: refetch the visible screens after every (re)connect (`ready`) and on `resync`;
   on `access_revoked` refetch `/api/spaces` and leave that space; on `member.created` for yourself refetch
   `/api/spaces`; while the stream is down, poll the visible screens every 30 s; on `token_expired` (or a 401)
-  reconnect with a fresh token. Polling is client side only; there is no polling endpoint.
+  reconnect with a fresh token (a refresh that does not settle within 15 s counts as failed: backoff and
+  retry, `refreshTimeoutMs` of `createLiveClient`). Polling is client side only; there is no polling endpoint.
 - Errors `{"error": code}` (`apps/api/src/errors.ts`, keyed on SQLSTATE + constraint name; every error body,
   Fastify's own too, never Fastify's `message`): 400 `invalid_request`
   (body/params/query/cursor) / `invalid_position` / `invalid_json` (unparsable or empty JSON body) / `bad_request` (any

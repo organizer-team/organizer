@@ -1,0 +1,963 @@
+import {
+  CompleteTaskResult,
+  Task,
+  type ItemLinksResponse,
+  type TaskStatus,
+} from '@organizer/shared';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft, MoreHorizontal, Repeat, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useApi } from '../../api/context.tsx';
+import { entityKey, listKey } from '../../api/keys.ts';
+import { conflictOf, useMembers } from '../../api/para.ts';
+import {
+  NEW_TASK,
+  TITLE_MAX,
+  isNotFound,
+  refreshTask,
+  useCreateTask,
+  useResolveItem,
+  useTask,
+  useTaskLinks,
+  type Owner,
+} from '../../api/task.ts';
+import { todayLocal } from '../../lib/dates.ts';
+import { markPending } from '../../lib/optimistic.ts';
+import { describeRule } from '../../lib/repeat.ts';
+import { useCanEdit } from '../../lib/role.ts';
+import { showToast, showUpdateFailed } from '../../lib/toast.ts';
+import { cn } from '../../lib/utils.ts';
+import { AskDateDialog, statusLabels } from './AskDateDialog.tsx';
+import { useUserName } from '../ContainerDialogs.tsx';
+import { Button } from '../ui/button.tsx';
+import { LinkEditor } from './LinkEditor.tsx';
+import { Linkified } from './Linkified.tsx';
+import { RepeatEditor, type RepeatResult } from './RepeatEditor.tsx';
+
+// The task card (plan section 5, step 4; TK-01…TK-12, LK-*, LU-01…LU-06): one panel opened over the
+// Tasks, project and area screens. Every field saves on its own (one PATCH with `baseVersion` each).
+
+export const DESCRIPTION_DEBOUNCE_MS = 1000;
+
+const fieldClass =
+  'w-full rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink disabled:opacity-70';
+
+type Patch = Partial<
+  Pick<Task, 'title' | 'description' | 'status' | 'dueDate' | 'assigneeId' | 'repeatRule'>
+> & { repeatMode?: Task['repeatMode']; repeatStart?: string; today?: string };
+
+/**
+ * The saver of one panel: PATCHes go out one after another (so `baseVersion` is the latest known),
+ * each with its own fields; a 409 refetches (the answer's `current`) and shows "Updated by <name> —
+ * your change was not applied"; live events for the task wait while one is in flight.
+ */
+function useTaskSaver(spaceId: string, id: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const nameOf = useUserName(spaceId);
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const key = entityKey('task', id);
+
+  const enqueue = <T,>(job: () => Promise<T>): Promise<T> => {
+    const p = chain.current.then(job, job);
+    chain.current = p.catch(() => undefined);
+    return p;
+  };
+
+  const lists = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'tasks') }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'projects') }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'areas') }),
+      qc.invalidateQueries({
+        predicate: (q) =>
+          (q.queryKey[0] === 'project' || q.queryKey[0] === 'area') &&
+          q.queryKey[2] === 'links' &&
+          q.queryKey[3] === spaceId,
+      }),
+    ]);
+
+  const failed = (e: unknown): null => {
+    const c = conflictOf(e, Task);
+    if (c) {
+      qc.setQueryData(key, c.current);
+      showToast(`Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`, {
+        tone: 'error',
+      });
+    } else showUpdateFailed();
+    void qc.invalidateQueries({ queryKey: key, exact: true });
+    return null;
+  };
+
+  /** Per field: the version our own last save of it produced (never a conflict with ourselves). */
+  const own = useRef<Record<string, number>>({});
+
+  /**
+   * One field change. `baseVersion` (a text field's version at focus) absent: the latest cached
+   * version. It is resolved when the queued job runs: the newer of the given one and the version our
+   * own last save of the same field produced, so back-to-back saves of one field never conflict with
+   * each other, while a change by someone else since the focus still does.
+   */
+  const save = (fields: Patch, baseVersion?: number): Promise<Task | null> =>
+    enqueue(async () => {
+      const current = qc.getQueryData<Task>(key);
+      const names = Object.keys(fields).filter((f) => f !== 'today');
+      const base =
+        baseVersion === undefined
+          ? current?.version
+          : Math.max(baseVersion, ...names.map((f) => own.current[f] ?? 0));
+      const unmark = markPending('task', id);
+      try {
+        const t = await api.request('PATCH', `/api/tasks/${id}`, {
+          body: { baseVersion: base, ...fields },
+          schema: Task,
+        });
+        for (const f of names) own.current[f] = t.version;
+        qc.setQueryData(key, t);
+        void lists();
+        return t;
+      } catch (e) {
+        return failed(e);
+      } finally {
+        unmark();
+      }
+    });
+
+  /** Done on a routine (`POST …/complete`; mode Ask me with the chosen date). */
+  const complete = (nextDueDate?: string | null): Promise<Task | null> =>
+    enqueue(async () => {
+      const current = qc.getQueryData<Task>(key);
+      if (!current) return null;
+      const unmark = markPending('task', id);
+      try {
+        const r = await api.request('POST', `/api/tasks/${id}/complete`, {
+          body: {
+            baseVersion: current.version,
+            completedOn: todayLocal(),
+            ...(current.repeatMode === 'ask' && nextDueDate !== undefined ? { nextDueDate } : {}),
+          },
+          schema: CompleteTaskResult,
+        });
+        qc.setQueryData(key, r.task);
+        void lists();
+        const completion = r.completion;
+        showToast('Task completed', {
+          action: completion
+            ? {
+                label: 'Undo',
+                onClick: () => {
+                  api
+                    .request('POST', `/api/tasks/${id}/completions/${completion.id}/undo`, {
+                      body: { baseVersion: r.task.version },
+                      schema: Task,
+                    })
+                    .catch(() => showUpdateFailed())
+                    .finally(() => void refreshTask(qc, spaceId, id));
+                },
+              }
+            : undefined,
+        });
+        return r.task;
+      } catch (e) {
+        return failed(e);
+      } finally {
+        unmark();
+      }
+    });
+
+  return { save, complete };
+}
+
+/** The "Changed by <name>" hint of a field whose value changed elsewhere while it had focus. */
+function ChangedHint({ text }: { text: string | null }) {
+  if (!text) return null;
+  return <p className="text-xs text-muted">{text}</p>;
+}
+
+/**
+ * Title: saved on blur or Enter, Esc reverts; required, at most 200. While focused, a new value from
+ * the server (live update) does not replace the text; on blur the fresh value is shown with a hint.
+ */
+function TitleField({
+  task,
+  readOnly,
+  onSave,
+  changedBy,
+  autoFocus,
+}: {
+  task: Pick<Task, 'title' | 'version'>;
+  readOnly: boolean;
+  onSave: (title: string, baseVersion: number) => Promise<unknown> | void;
+  changedBy: () => string;
+  autoFocus?: boolean;
+}) {
+  const [focused, setFocused] = useState(false);
+  /** The title on its way to the server: shown until the save settles. */
+  const [pending, setPending] = useState<string | null>(null);
+  const [draft, setDraft] = useState(task.title);
+  const [error, setError] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const at = useRef({ value: task.title, version: task.version, skip: false });
+  const shown = focused ? draft : (pending ?? task.title);
+
+  const commit = () => {
+    setFocused(false);
+    if (at.current.skip) {
+      at.current.skip = false;
+      return;
+    }
+    const t = draft.trim();
+    if (t === '') {
+      setError('A title is required');
+      return;
+    }
+    setError(null);
+    if (t !== at.current.value) {
+      setPending(t);
+      void Promise.resolve(onSave(t, at.current.version)).finally(() => setPending(null));
+    } else if (task.title !== at.current.value) setHint(`Changed by ${changedBy()}`);
+  };
+
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor="task-title" className="sr-only">
+        Title
+      </label>
+      <textarea
+        id="task-title"
+        rows={1}
+        value={shown}
+        readOnly={readOnly}
+        maxLength={TITLE_MAX}
+        autoFocus={autoFocus}
+        placeholder="Task title"
+        aria-invalid={error !== null}
+        onFocus={() => {
+          const value = pending ?? task.title;
+          setFocused(true);
+          setDraft(value);
+          setHint(null);
+          at.current = { value, version: task.version, skip: false };
+        }}
+        onChange={(e) => setDraft(e.target.value.replace(/\n/g, ''))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape' && draft !== task.title) {
+            // something to revert: Esc reverts (a second Esc closes the panel)
+            e.preventDefault();
+            e.stopPropagation();
+            at.current.skip = true;
+            setDraft(task.title);
+            setError(null);
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={commit}
+        className="w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 font-heading text-xl font-semibold text-heading hover:border-border focus:border-border-strong focus:outline-none"
+      />
+      {error && (
+        <p role="alert" className="text-xs text-danger">
+          {error}
+        </p>
+      )}
+      <ChangedHint text={hint} />
+    </div>
+  );
+}
+
+/**
+ * Description: plain text, line breaks kept, URLs shown as links when not editing; saved 1 s after the
+ * last keystroke and on blur, with "Saving…" / "Saved". Focus protects the text like the title.
+ */
+function DescriptionField({
+  task,
+  readOnly,
+  onSave,
+  changedBy,
+  latest,
+}: {
+  task: Pick<Task, 'description' | 'version'>;
+  readOnly: boolean;
+  onSave: (description: string, baseVersion: number) => Promise<Task | null>;
+  changedBy: () => string;
+  /** The task as cached now (after a refused save: the fresh value). */
+  latest: () => Task | undefined;
+}) {
+  const id = useId();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(task.description);
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [hint, setHint] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const at = useRef({ value: task.description, saved: task.description, version: task.version });
+  const ref = useRef<HTMLTextAreaElement>(null);
+  /** The text on its way to the server: shown (not the old value) until the save settles. */
+  const [pending, setPending] = useState<string | null>(null);
+  const draftRef = useRef(draft);
+  const saveRef = useRef(onSave);
+  useEffect(() => {
+    draftRef.current = draft;
+    saveRef.current = onSave;
+  });
+
+  useEffect(() => {
+    if (editing) ref.current?.focus();
+  }, [editing]);
+  // Closing the panel (Esc, Back, another task) unmounts the field without a blur: unsaved text
+  // goes out now (the saver's queue outlives the field).
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      if (draftRef.current !== at.current.saved)
+        void saveRef.current(draftRef.current, at.current.version);
+    },
+    [],
+  );
+
+  const flush = async (text: string) => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    if (text === at.current.saved) return;
+    at.current.saved = text;
+    setState('saving');
+    setPending(text);
+    const t = await onSave(text, at.current.version);
+    setPending(null);
+    if (t) {
+      at.current.version = t.version;
+      setState('saved');
+    } else {
+      // not applied (conflict or error): continue from the fresh value
+      setState('idle');
+      const fresh = latest();
+      const value = fresh?.description ?? at.current.value;
+      at.current = { value, saved: value, version: fresh?.version ?? at.current.version };
+      setDraft(value);
+    }
+  };
+
+  const shownText = pending ?? task.description;
+  const start = () => {
+    if (readOnly) return;
+    setDraft(shownText);
+    setHint(null);
+    at.current = { value: shownText, saved: shownText, version: task.version };
+    setEditing(true);
+  };
+
+  if (readOnly || (!editing && shownText !== '')) {
+    return (
+      <div className="flex flex-col gap-1">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-muted">Description</span>
+          {!readOnly && (
+            <Button variant="ghost" size="sm" onClick={start}>
+              Edit description
+            </Button>
+          )}
+        </div>
+        {shownText === '' ? (
+          <p className="text-sm text-muted">No description.</p>
+        ) : (
+          <p
+            data-testid="task-description"
+            className="text-sm break-words whitespace-pre-wrap text-ink"
+            onClick={(e) => {
+              if (!(e.target instanceof HTMLAnchorElement)) start();
+            }}
+          >
+            <Linkified text={shownText} />
+          </p>
+        )}
+        <SaveState state={state} />
+        <ChangedHint text={hint} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-xs font-medium text-muted">
+        Description
+      </label>
+      <textarea
+        id={id}
+        ref={ref}
+        rows={5}
+        maxLength={10000}
+        value={editing ? draft : shownText}
+        placeholder="Add a description"
+        onFocus={() => {
+          if (!editing) start();
+        }}
+        onChange={(e) => {
+          const text = e.target.value;
+          setDraft(text);
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => void flush(text), DESCRIPTION_DEBOUNCE_MS);
+        }}
+        onBlur={() => {
+          const text = draft;
+          const untouched = text === at.current.value;
+          void flush(text);
+          setEditing(false);
+          if (untouched && task.description !== at.current.value)
+            setHint(`Changed by ${changedBy()}`);
+        }}
+        className={cn(fieldClass, 'resize-y')}
+      />
+      <SaveState state={state} />
+      <ChangedHint text={hint} />
+    </div>
+  );
+}
+
+function SaveState({ state }: { state: 'idle' | 'saving' | 'saved' }) {
+  return (
+    <p aria-live="polite" className="h-4 text-xs text-muted">
+      {state === 'saving' ? 'Saving…' : state === 'saved' ? 'Saved' : ''}
+    </p>
+  );
+}
+
+function Row({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="grid grid-cols-[7rem_1fr] items-center gap-2">
+      {htmlFor ? (
+        <label htmlFor={htmlFor} className="text-xs font-medium text-muted">
+          {label}
+        </label>
+      ) : (
+        <span className="text-xs font-medium text-muted">{label}</span>
+      )}
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+const unavailableText = {
+  no_access: 'You don’t have access to this item',
+  trashed: 'This item is in the trash',
+  gone: 'This item no longer exists',
+} as const;
+
+/** Not found, no access or in Trash (ON-05 texts) instead of the fields. */
+function Unavailable({ id }: { id: string }) {
+  const resolve = useResolveItem(id, true);
+  if (resolve.isPending)
+    return (
+      <p aria-busy="true" className="text-sm text-muted">
+        Loading…
+      </p>
+    );
+  const s = resolve.data;
+  const text =
+    s === 'no_access'
+      ? unavailableText.no_access
+      : s === 'trashed'
+        ? unavailableText.trashed
+        : unavailableText.gone;
+  return <p className="py-6 text-center text-ink">{text}</p>;
+}
+
+function formatStamp(at: string): string {
+  return new Date(at).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export interface TaskPanelProps {
+  spaceId: string;
+  taskId: string;
+  /** Project or area page: a task created from an empty panel is linked to it. */
+  owner?: Owner;
+  /** Narrow layouts: the "‹ Back" button. */
+  onClose: () => void;
+  /** The empty panel created its task. */
+  onCreated?: (id: string) => void;
+  /** The task left the screen (archived, deleted). */
+  onRemoved?: () => void;
+}
+
+/**
+ * The task panel: a region next to the list (≥ 1024 px) or full width with "‹ Back". Esc closes it
+ * (Esc in the title reverts first); focus moves into it on open.
+ */
+export function TaskPanel(props: TaskPanelProps) {
+  const { taskId, onClose } = props;
+  const ref = useRef<HTMLElement>(null);
+  // the editor view belongs to one task: a swap starts on the fields again
+  const [view, setView] = useState<{ id: string; sub: 'main' | 'repeat' | 'links' }>({
+    id: taskId,
+    sub: 'main',
+  });
+  const sub = view.id === taskId ? view.sub : 'main';
+  const setSub = (s: 'main' | 'repeat' | 'links') => setView({ id: taskId, sub: s });
+
+  useEffect(() => {
+    // focus into the panel on open and on a swap (the empty panel focuses its title itself)
+    if (taskId !== NEW_TASK) ref.current?.focus();
+  }, [taskId]);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    // keys from dialogs rendered in a portal (the date picker) are theirs
+    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
+    e.preventDefault();
+    if (sub !== 'main') setSub('main');
+    else onClose();
+  };
+
+  return (
+    <aside
+      ref={ref}
+      tabIndex={-1}
+      aria-label="Task details"
+      onKeyDown={onKeyDown}
+      className="flex w-full flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
+    >
+      <div className="flex items-center justify-between">
+        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
+          <ChevronLeft aria-hidden="true" />
+          Back
+        </Button>
+        <span className="hidden lg:block" />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Close task"
+          className="hidden lg:inline-flex"
+          onClick={onClose}
+        >
+          <X aria-hidden="true" />
+        </Button>
+      </div>
+      {taskId === NEW_TASK ? (
+        <NewTaskBody {...props} />
+      ) : (
+        <TaskBody key={taskId} {...props} sub={sub} setSub={setSub} />
+      )}
+    </aside>
+  );
+}
+
+/** Global Add → Task: an empty panel; the task is created when a title is entered. */
+function NewTaskBody({ spaceId, owner, onCreated }: TaskPanelProps) {
+  const create = useCreateTask(spaceId);
+  // closed while the create was in flight: the task exists, but the panel does not reopen
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return (
+    <div className="flex flex-col gap-3">
+      <TitleField
+        task={{ title: '', version: 1 }}
+        readOnly={create.isPending}
+        autoFocus
+        changedBy={() => ''}
+        onSave={(title) =>
+          create.mutate(
+            { title, ...(owner ? { linkTo: [owner] } : {}) },
+            {
+              onSuccess: (t) => {
+                if (alive.current) onCreated?.(t.id);
+              },
+            },
+          )
+        }
+      />
+      <p className="text-sm text-muted">
+        {create.isPending ? 'Creating…' : 'Enter a title to create the task.'}
+      </p>
+    </div>
+  );
+}
+
+function TaskBody({
+  spaceId: urlSpaceId,
+  taskId,
+  onRemoved,
+  sub,
+  setSub,
+}: TaskPanelProps & {
+  sub: 'main' | 'repeat' | 'links';
+  setSub: (s: 'main' | 'repeat' | 'links') => void;
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const taskQ = useTask(taskId);
+  // the task's own space decides the role and what to refresh (a link may name another space)
+  const spaceId = taskQ.data?.spaceId ?? urlSpaceId;
+  const linksQ = useTaskLinks(taskId, taskQ.data !== undefined);
+  const members = useMembers(spaceId);
+  const canEdit = useCanEdit(spaceId);
+  const nameOf = useUserName(spaceId);
+  const { save, complete } = useTaskSaver(spaceId, taskId);
+  const [asking, setAsking] = useState(false);
+  const ids = { status: useId(), due: useId(), assignee: useId() };
+
+  if (taskQ.isPending)
+    return (
+      <p aria-busy="true" className="text-sm text-muted">
+        Loading…
+      </p>
+    );
+  // also when a copy is cached: trashed or lost meanwhile (a refetch after a live event) is not editable
+  if (taskQ.isError && isNotFound(taskQ.error)) return <Unavailable id={taskId} />;
+  if (taskQ.isError && !taskQ.data) {
+    return (
+      <div className="flex flex-col items-center gap-3 py-6 text-center">
+        <p>Couldn’t load the task.</p>
+        <Button variant="outline" onClick={() => void taskQ.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  const task = taskQ.data;
+  const archived = task.archivedAt !== null;
+  const readOnly = !canEdit || archived;
+  const changedBy = () =>
+    nameOf(qc.getQueryData<Task>(entityKey('task', taskId))?.updatedBy ?? null);
+
+  if (sub === 'repeat')
+    return (
+      <RepeatEditor
+        task={task}
+        existingStart={task.repeatStart}
+        onBack={() => setSub('main')}
+        onDone={(r: RepeatResult) => {
+          setSub('main');
+          if (r.repeatRule === undefined && r.repeatMode === task.repeatMode) return;
+          void save(r.repeatRule === undefined ? r : { ...r, today: todayLocal() });
+        }}
+      />
+    );
+  if (sub === 'links')
+    return (
+      <LinkEditor
+        spaceId={spaceId}
+        taskId={taskId}
+        links={linksQ.data}
+        onBack={() => setSub('main')}
+      />
+    );
+
+  const onStatus = (status: TaskStatus) => {
+    if (status === task.status) return;
+    if (status === 'done' && task.repeatRule) {
+      if (task.repeatMode === 'ask') setAsking(true);
+      else void complete();
+      return;
+    }
+    void save({ status });
+  };
+
+  const memberList = members.data ?? [];
+  const formerAssignee =
+    task.assigneeId !== null && !memberList.some((m) => m.userId === task.assigneeId);
+
+  return (
+    <>
+      {archived && (
+        <p className="rounded-md bg-surface px-3 py-2 text-sm text-muted">
+          This task is archived and read only.
+        </p>
+      )}
+      {!canEdit && (
+        <p className="rounded-md bg-surface px-3 py-2 text-sm text-muted">
+          Viewers can’t make changes in this space.
+        </p>
+      )}
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <TitleField
+            task={task}
+            readOnly={readOnly}
+            changedBy={changedBy}
+            onSave={(title, base) => save({ title }, base)}
+          />
+        </div>
+        <TaskActions
+          title={task.title}
+          canEdit={canEdit}
+          archived={archived}
+          onUnarchive={() => {
+            api
+              .request('POST', `/api/tasks/${task.id}/unarchive`, { schema: Task })
+              .then((t) => {
+                qc.setQueryData(entityKey('task', task.id), t);
+                showToast('Task unarchived');
+              })
+              .catch(() => showUpdateFailed())
+              .finally(() => void refreshTask(qc, spaceId, task.id));
+          }}
+          onCopy={() => {
+            const url = `${window.location.origin}/s/${spaceId}/tasks/${task.id}`;
+            void navigator.clipboard
+              ?.writeText(url)
+              .then(() => showToast('Link copied'))
+              .catch(() => showUpdateFailed());
+          }}
+          onArchive={() => {
+            api
+              .request('POST', `/api/tasks/${task.id}/archive`, {
+                body: { baseVersion: task.version },
+                schema: Task,
+              })
+              .then(() => {
+                onRemoved?.();
+                showToast('Task archived', {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      api
+                        .request('POST', `/api/tasks/${task.id}/unarchive`, { schema: Task })
+                        .catch(() => showUpdateFailed())
+                        .finally(() => void refreshTask(qc, spaceId, task.id));
+                    },
+                  },
+                });
+              })
+              .catch(() => showUpdateFailed())
+              .finally(() => void refreshTask(qc, spaceId, task.id));
+          }}
+          onDelete={() => {
+            api
+              .request('DELETE', `/api/tasks/${task.id}`)
+              .then(() => {
+                onRemoved?.();
+                showToast('Task moved to Trash', {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      api
+                        .request('POST', `/api/tasks/${task.id}/restore`, {
+                          body: {},
+                          schema: Task,
+                        })
+                        .catch(() => showUpdateFailed())
+                        .finally(() => void refreshTask(qc, spaceId, task.id));
+                    },
+                  },
+                });
+              })
+              .catch(() => showUpdateFailed())
+              .finally(() => void refreshTask(qc, spaceId, task.id));
+          }}
+        />
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <Row label="Status" htmlFor={ids.status}>
+          <select
+            id={ids.status}
+            value={task.status}
+            disabled={readOnly}
+            onChange={(e) => onStatus(e.target.value as TaskStatus)}
+            className={fieldClass}
+          >
+            {(['todo', 'in_progress', 'done'] as TaskStatus[]).map((s) => (
+              <option key={s} value={s}>
+                {statusLabels[s]}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row label="Due date" htmlFor={ids.due}>
+          <input
+            id={ids.due}
+            type="date"
+            value={task.dueDate ?? ''}
+            disabled={readOnly}
+            onChange={(e) => {
+              const v = e.target.value;
+              // a typed year passes through 0002, 0020, 0202: save only a complete date
+              if (v === '') void save({ dueDate: null });
+              else if (Number(v.slice(0, 4)) >= 1000) void save({ dueDate: v });
+            }}
+            className={fieldClass}
+          />
+        </Row>
+        <Row label="Assignee" htmlFor={ids.assignee}>
+          <select
+            id={ids.assignee}
+            value={task.assigneeId ?? ''}
+            disabled={readOnly}
+            onChange={(e) =>
+              void save({ assigneeId: e.target.value === '' ? null : e.target.value })
+            }
+            className={fieldClass}
+          >
+            <option value="">Unassigned</option>
+            {formerAssignee && <option value={task.assigneeId ?? ''}>Former member</option>}
+            {memberList.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </Row>
+        <Row label="Repeat">
+          <div className="flex items-center gap-2">
+            {task.repeatRule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
+            {readOnly ? (
+              <span className="text-sm">{describeRule(task.repeatRule)}</span>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={`Repeat: ${describeRule(task.repeatRule)}`}
+                onClick={() => setSub('repeat')}
+              >
+                {describeRule(task.repeatRule)}
+              </Button>
+            )}
+          </div>
+        </Row>
+        <Row label="Links">
+          <LinkChips
+            spaceId={spaceId}
+            links={linksQ.data}
+            onEdit={readOnly ? undefined : () => setSub('links')}
+          />
+        </Row>
+      </div>
+
+      <DescriptionField
+        task={task}
+        readOnly={readOnly}
+        changedBy={changedBy}
+        latest={() => qc.getQueryData<Task>(entityKey('task', taskId))}
+        onSave={(description, base) => save({ description }, base)}
+      />
+
+      <p className="text-xs text-muted">
+        Created {formatStamp(task.createdAt)}
+        {task.createdBy ? ` by ${nameOf(task.createdBy)}` : ''} · Updated{' '}
+        {formatStamp(task.updatedAt)}
+        {task.updatedBy ? ` by ${nameOf(task.updatedBy)}` : ''}
+      </p>
+
+      <AskDateDialog
+        task={asking ? task : null}
+        onClose={() => setAsking(false)}
+        onConfirm={(nextDueDate) => {
+          setAsking(false);
+          void complete(nextDueDate);
+        }}
+      />
+    </>
+  );
+}
+
+function LinkChips({
+  spaceId,
+  links,
+  onEdit,
+}: {
+  spaceId: string;
+  links: ItemLinksResponse | undefined;
+  onEdit?: () => void;
+}) {
+  const all = [...(links?.projects ?? []), ...(links?.areas ?? [])];
+  return (
+    <ul className="flex flex-wrap items-center gap-1.5">
+      {all.map((l) => (
+        <li key={l.linkId}>
+          <Link
+            to={`/s/${spaceId}/${l.type === 'project' ? 'projects' : 'areas'}/${l.id}`}
+            className={cn(
+              'rounded-full border border-border px-2 py-0.5 text-xs hover:border-border-strong',
+              l.archived && 'text-muted',
+            )}
+          >
+            {l.title}
+          </Link>
+        </li>
+      ))}
+      {all.length === 0 && !onEdit && <li className="text-sm text-muted">None</li>}
+      {onEdit && (
+        <li>
+          <Button variant="ghost" size="sm" onClick={onEdit}>
+            {all.length === 0 ? 'Add link' : 'Edit links'}
+          </Button>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/**
+ * The panel's menu: Copy link for everyone; editors and owners also Archive (Unarchive on an archived
+ * task) and Delete.
+ */
+function TaskActions({
+  title,
+  canEdit,
+  archived,
+  onArchive,
+  onUnarchive,
+  onDelete,
+  onCopy,
+}: {
+  title: string;
+  canEdit: boolean;
+  archived: boolean;
+  onArchive: () => void;
+  onUnarchive: () => void;
+  onDelete: () => void;
+  onCopy: () => void;
+}) {
+  const item =
+    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
+  return (
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
+          <MoreHorizontal aria-hidden="true" />
+        </Button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content
+          align="end"
+          className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
+        >
+          <Menu.Item className={item} onSelect={onCopy}>
+            Copy link
+          </Menu.Item>
+          {canEdit && (
+            <Menu.Item className={item} onSelect={archived ? onUnarchive : onArchive}>
+              {archived ? 'Unarchive' : 'Archive'}
+            </Menu.Item>
+          )}
+          {canEdit && (
+            <Menu.Item className={cn(item, 'text-danger')} onSelect={onDelete}>
+              Delete
+            </Menu.Item>
+          )}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}

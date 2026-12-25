@@ -175,6 +175,121 @@ describe('Project page', () => {
     );
   });
 
+  it('linked task checkbox: reads the task, then PATCH done at once (optimistic)', async () => {
+    const { p, calls } = projectApi();
+    const task = fullTask(taskEntry(1, { title: 'task 1' }), { version: 4 });
+    let answered = false;
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: answered ? 'done' : 'todo', version: 4 }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/tasks/${task.id}`, () => HttpResponse.json(task)),
+      http.patch(`${API}/api/tasks/${task.id}`, async ({ request }) => {
+        calls.push({ method: 'PATCH', path: `/api/tasks/${task.id}`, body: await request.json() });
+        answered = true;
+        return HttpResponse.json({ ...task, status: 'done', done: true, version: 5 });
+      }),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const box = await screen.findByRole('checkbox', { name: 'Done: task 1' });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await waitFor(() => expect(box).toBeChecked());
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${task.id}`,
+        body: { baseVersion: 4, status: 'done' },
+      }),
+    );
+    expect(await screen.findByText('Task completed')).toBeInTheDocument();
+  });
+
+  it('linked task: "Remove from project" unlinks at once; Undo links it again', async () => {
+    const { p, calls } = projectApi();
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: 'todo', version: 1 }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.delete(`${API}/api/links/:id`, ({ params }) => {
+        calls.push({ method: 'DELETE', path: `/api/links/${params.id as string}`, body: null });
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post(`${API}/api/links`, async ({ request }) => {
+        calls.push({ method: 'POST', path: '/api/links', body: await request.json() });
+        return HttpResponse.json(
+          {
+            id: uuid(7002),
+            spaceId: personalSpace.id,
+            from: { type: 'project', id: p.id },
+            to: { type: 'task', id: uuid(3001) },
+            position: 'a1',
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for task 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove from project' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'DELETE',
+        path: `/api/links/${uuid(7001)}`,
+        body: null,
+      }),
+    );
+    const toast = await screen.findByText('Removed from project');
+    await userEvent.click(within(toast.parentElement!).getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/links',
+        body: {
+          from: { type: 'project', id: p.id },
+          to: { type: 'task', id: uuid(3001) },
+          position: 'a1',
+        },
+      }),
+    );
+  });
+
+  it('linked task: Mark as In progress from the row menu', async () => {
+    const { p, calls } = projectApi();
+    const task = fullTask(taskEntry(1, { title: 'task 1' }));
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: 'todo', version: 1 }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.patch(`${API}/api/tasks/${task.id}`, async ({ request }) => {
+        calls.push({ method: 'PATCH', path: `/api/tasks/${task.id}`, body: await request.json() });
+        return HttpResponse.json({ ...task, status: 'in_progress', version: 2 });
+      }),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for task 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark as In progress' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${task.id}`,
+        body: { baseVersion: 1, status: 'in_progress' },
+      }),
+    );
+  });
+
   it('Complete sends the base version', async () => {
     const { p, calls } = projectApi();
     renderAt(`/s/${personalSpace.id}/projects/${p.id}`);

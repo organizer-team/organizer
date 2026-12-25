@@ -102,7 +102,7 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
 }
 
 /**
- * The owners whose `[kind, id, 'links']` queries (project and area pages, the edit dialog) a change
+ * The owners whose `linksKey` queries (project and area pages, the edit dialog) a change
  * makes stale: an item appears on, changes or leaves its owners' pages; a project or area is listed
  * on the other side of project ↔ area links.
  */
@@ -114,8 +114,9 @@ export function linkOwnersFor(kind: string): ('project' | 'area')[] {
   return [];
 }
 
-const linksQuery = (owner: string) => (q: { queryKey: readonly unknown[] }) =>
-  q.queryKey[0] === owner && q.queryKey[2] === 'links';
+/** The `linksKey` queries of `owner` pages in `spaceId` (never another space's). */
+const linksQuery = (owner: string, spaceId: string) => (q: { queryKey: readonly unknown[] }) =>
+  q.queryKey[0] === owner && q.queryKey[2] === 'links' && q.queryKey[3] === spaceId;
 
 const versioned = new Set(['project', 'area', 'folder', 'document', 'task', 'event']);
 
@@ -151,7 +152,7 @@ export function applyLiveMessage(
   }
   for (const queryKey of keysFor(kind, m.id, m.spaceId)) void qc.invalidateQueries({ queryKey });
   for (const owner of linkOwnersFor(kind))
-    void qc.invalidateQueries({ predicate: linksQuery(owner) });
+    void qc.invalidateQueries({ predicate: linksQuery(owner, m.spaceId) });
 }
 
 /** Refetch the visible screens (after a reconnect, `resync`, and the polling fallback). */

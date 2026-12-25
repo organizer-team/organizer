@@ -7,7 +7,7 @@ import { AppProviders } from '../App.tsx';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { seededQueryClient } from '../fixtures.ts';
 import { clearToasts, showToast, showUpdateFailed } from '../lib/toast.ts';
-import { AskDateDialog } from '../pages/TasksPage.tsx';
+import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
 import { listRoutes, S, sampleProjects } from './list-data.ts';
 import { storyApi } from './mock-api.ts';
 

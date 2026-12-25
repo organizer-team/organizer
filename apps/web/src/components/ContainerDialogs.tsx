@@ -74,7 +74,7 @@ export function ContainerDialog({
 }) {
   const isProject = kind === 'project';
   const editId = editing?.id ?? null;
-  const links = useProjectLinks(isProject && open ? editId : null);
+  const links = useProjectLinks(spaceId, isProject && open ? editId : null);
   const noun = isProject ? 'project' : 'area';
   const waitingLinks = isProject && editId !== null && !links.data;
   return (

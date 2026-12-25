@@ -1,6 +1,6 @@
 import { ApiError } from '@organizer/shared';
-import { Mail, Settings, SquareCheckBig, Trash2 } from 'lucide-react';
-import { useEffect, useState, type ComponentType } from 'react';
+import { Mail, Settings, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   Navigate,
   Outlet,
@@ -17,6 +17,7 @@ import { ConnectionBanner } from './components/ConnectionBanner.tsx';
 import { CreateSpaceDialog } from './components/CreateSpaceDialog.tsx';
 import { NoAccessScreen } from './components/NoAccessScreen.tsx';
 import { SessionExpiredDialog } from './components/SessionExpiredDialog.tsx';
+import { newTaskPath, TaskPanelRoute } from './components/task/PanelLayout.tsx';
 import { Button } from './components/ui/button.tsx';
 import { pickHomeSpace, readLastSpaceId, saveLastSpaceId } from './lib/last-space.ts';
 import { setAppStatus, useAppStatus, watchOnline } from './lib/status.ts';
@@ -51,13 +52,8 @@ const inviteEntry: NavEntry = {
   empty: 'Invitations open here soon.',
 };
 
-// Task details come in a later step: a placeholder for the row links.
-const taskEntry: NavEntry = {
-  path: 'tasks/:id',
-  title: 'Task',
-  icon: SquareCheckBig,
-  empty: 'Task details are coming soon.',
-};
+/** The task panel nested under a screen route (`…/tasks/:taskId`, decision 1). */
+const panelChildren: RouteObject[] = [{ path: 'tasks/:taskId', element: <TaskPanelRoute /> }];
 
 /** The live stream told us we lost access to this space (removed, or the space was trashed). */
 function SpaceAccessLost() {
@@ -160,9 +156,34 @@ function ShellLayout() {
   const spaceId =
     params.spaceId ?? pickHomeSpace(list, readLastSpaceId())?.id ?? me.data?.personalSpaceId ?? '';
   const known = list.some((s) => s.id === spaceId);
+  const location = useLocation();
+  const role = list.find((s) => s.id === spaceId)?.role;
+  const canCreate = role === 'owner' || role === 'editor';
+  const newTask = () => {
+    if (!spaceId || !canCreate) return;
+    void navigate(newTaskPath(location.pathname, spaceId), { state: { panel: true } });
+  };
+  const newTaskRef = useRef(newTask);
+  useEffect(() => {
+    newTaskRef.current = newTask;
+  });
   useEffect(() => {
     if (params.spaceId && known) saveLastSpaceId(params.spaceId);
   }, [params.spaceId, known]);
+  // `N`: Add → Task (not while typing in a field, not with a modifier)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'n' && e.key !== 'N') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      newTaskRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   if (spaces.isError && !spaces.data)
     return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
   if (params.spaceId && revoked.has(params.spaceId)) return <SpaceAccessLost />;
@@ -178,6 +199,7 @@ function ShellLayout() {
           ? { name: me.data.displayName, email: me.data.email, avatarUrl: me.data.avatarUrl }
           : undefined,
         live,
+        onNewTask: canCreate ? newTask : undefined,
         onCreateSpace: () => {
           create.reset();
           setCreating(true);
@@ -222,14 +244,19 @@ export const routes: RouteObject[] = [
               { index: true, element: <Navigate to="inbox" replace /> },
               ...navEntries.map((entry) => {
                 const Screen = screens[entry.path];
+                if (entry.path === 'tasks')
+                  return {
+                    path: 'tasks',
+                    element: <TasksPage />,
+                    children: [{ path: ':taskId', element: <TaskPanelRoute /> }],
+                  };
                 return {
                   path: entry.path,
                   element: Screen ? <Screen /> : <PlaceholderPage entry={entry} />,
                 };
               }),
-              { path: 'projects/:id', element: <ProjectPage /> },
-              { path: 'areas/:id', element: <AreaPage /> },
-              { path: taskEntry.path, element: <PlaceholderPage entry={taskEntry} /> },
+              { path: 'projects/:id', element: <ProjectPage />, children: panelChildren },
+              { path: 'areas/:id', element: <AreaPage />, children: panelChildren },
               { path: 'settings', element: <PlaceholderPage entry={spaceSettingsEntry} /> },
             ],
           },

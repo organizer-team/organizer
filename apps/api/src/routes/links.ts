@@ -13,6 +13,7 @@ import {
   UpdateLinkBody,
   type LinkBatchResult,
   type ProjectStatus,
+  type TaskStatus,
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type Transaction } from 'kysely';
@@ -45,7 +46,8 @@ interface LinkedRow {
   type: string;
   id: string;
   title: string;
-  status: ProjectStatus | null;
+  status: ProjectStatus | TaskStatus | null;
+  version?: number | null;
 }
 
 const toLinked = (r: LinkedRow) => ({
@@ -56,6 +58,7 @@ const toLinked = (r: LinkedRow) => ({
   id: r.id,
   title: r.title,
   ...(r.status === null ? {} : { status: r.status }),
+  ...(r.version === null || r.version === undefined ? {} : { version: Number(r.version) }),
 });
 
 /** Active items linked by `owner` (`project_id`, `area_id`), in the owner's order. */
@@ -67,7 +70,8 @@ async function linkedItems(
 ): Promise<LinkedRow[]> {
   const part = (kind: ItemKind) => sql`
     select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, t.title,
-           null::text as status
+           ${kind === 'task' ? sql`t.status::text` : sql`null::text`} as status,
+           ${kind === 'task' ? sql`t.version` : sql`null::int`} as version
       from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${activeInList(kind)}`;
   const { rows } = await sql<LinkedRow>`

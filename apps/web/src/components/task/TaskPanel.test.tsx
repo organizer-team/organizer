@@ -1,0 +1,852 @@
+import type { Task, TaskListEntry } from '@organizer/shared';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { delay, http, HttpResponse } from 'msw';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { AppProviders } from '../../App.tsx';
+import { entityKey } from '../../api/keys.ts';
+import {
+  fakeApi,
+  personalSpace,
+  sampleMe,
+  sampleSpaces,
+  seededQueryClient,
+} from '../../fixtures.ts';
+import { todayLocal } from '../../lib/dates.ts';
+import { AreaPage, ProjectPage } from '../../pages/ContainerPage.tsx';
+import { TasksPage } from '../../pages/TasksPage.tsx';
+import { API, server, testApi } from '../../test/msw.ts';
+import { area, fullTask, project, taskEntry, uuid } from '../../test/para-fixtures.ts';
+import { newTaskPath, panelBase, TaskPanelRoute } from './PanelLayout.tsx';
+
+const S = personalSpace.id;
+const OTHER = '00000000-0000-4000-8000-0000000000bb';
+
+interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+/** An in-memory task store behind MSW: GET/PATCH/complete/create, the Tasks list, links, members. */
+function taskServer(initial: Task[], spaceId = S) {
+  const store = new Map(initial.map((t) => [t.id, t]));
+  const calls: Call[] = [];
+  const record = async (request: Request) => {
+    const body = await request
+      .clone()
+      .json()
+      .catch(() => null);
+    calls.push({ method: request.method, path: new URL(request.url).pathname, body });
+    return body as Record<string, unknown>;
+  };
+  const entry = (t: Task): TaskListEntry => ({
+    ...taskEntry(0),
+    id: t.id,
+    title: t.title,
+    status: t.status,
+    done: t.done,
+    dueDate: t.dueDate,
+    repeatRule: t.repeatRule,
+    repeatMode: t.repeatMode,
+    version: t.version,
+  });
+  let created = 0;
+  server.use(
+    http.get(`${API}/api/spaces/${spaceId}/tasks`, () =>
+      HttpResponse.json({ items: [...store.values()].map(entry), nextCursor: null }),
+    ),
+    http.get(`${API}/api/spaces/${spaceId}/members`, () =>
+      HttpResponse.json({
+        members: [
+          {
+            userId: sampleMe.id,
+            name: 'Alex Morgan',
+            email: 'a@x.test',
+            avatarUrl: null,
+            role: 'owner',
+          },
+          { userId: OTHER, name: 'Sam Lee', email: 's@x.test', avatarUrl: null, role: 'editor' },
+        ],
+      }),
+    ),
+    http.get(`${API}/api/tasks/:id/links`, () =>
+      HttpResponse.json({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
+    ),
+    http.get(`${API}/api/tasks/:id`, ({ params }) => {
+      const t = store.get(params.id as string);
+      return t ? HttpResponse.json(t) : HttpResponse.json({ error: 'not_found' }, { status: 404 });
+    }),
+    http.patch(`${API}/api/tasks/:id`, async ({ request, params }) => {
+      const body = await record(request);
+      const t = store.get(params.id as string)!;
+      const fields = { ...body };
+      delete fields.baseVersion;
+      delete fields.today;
+      const next = {
+        ...t,
+        ...fields,
+        done: (fields.status ?? t.status) === 'done',
+        version: t.version + 1,
+      } as Task;
+      store.set(t.id, next);
+      return HttpResponse.json(next);
+    }),
+    http.post(`${API}/api/tasks/:id/complete`, async ({ request, params }) => {
+      await record(request);
+      const t = store.get(params.id as string)!;
+      const next = { ...t, version: t.version + 1 };
+      store.set(t.id, next);
+      return HttpResponse.json({ task: next, completion: null });
+    }),
+    http.post(`${API}/api/tasks`, async ({ request }) => {
+      const body = await record(request);
+      created += 1;
+      const t = fullTask(taskEntry(900 + created, { title: body.title as string }));
+      store.set(t.id, t);
+      return HttpResponse.json(t, { status: 201 });
+    }),
+  );
+  return { store, calls };
+}
+
+function renderAt(path: string) {
+  const fake = fakeApi();
+  const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
+  const qc = seededQueryClient();
+  const panel = [{ path: 'tasks/:taskId', element: <TaskPanelRoute /> }];
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/s/:spaceId/tasks',
+        element: <TasksPage />,
+        children: [{ path: ':taskId', element: <TaskPanelRoute /> }],
+      },
+      { path: '/s/:spaceId/projects/:id', element: <ProjectPage />, children: panel },
+      { path: '/s/:spaceId/areas/:id', element: <AreaPage />, children: panel },
+      { path: '*', element: <p>elsewhere</p> },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <AppProviders api={api} queryClient={qc}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return { router, qc };
+}
+
+const t1 = () => fullTask(taskEntry(1), { description: '' });
+const t2 = () => fullTask(taskEntry(2));
+const panel = () => screen.findByRole('complementary', { name: 'Task details' });
+const titleBox = async () => within(await panel()).findByLabelText('Title');
+
+describe('panel routing', () => {
+  it('helpers: the panel base and where the global Add opens', () => {
+    expect(panelBase(`/s/${S}/tasks/abc`)).toBe(`/s/${S}/tasks`);
+    expect(panelBase(`/s/${S}/projects/p1/tasks/abc`)).toBe(`/s/${S}/projects/p1`);
+    expect(newTaskPath(`/s/${S}/projects/p1`, S)).toBe(`/s/${S}/projects/p1/tasks/new`);
+    expect(newTaskPath(`/s/${S}/tasks/x`, S)).toBe(`/s/${S}/tasks/new`);
+    expect(newTaskPath(`/s/${S}/inbox`, S)).toBe(`/s/${S}/tasks/new`);
+  });
+
+  it('opens from a row, swaps to another task without leaving the list, Back closes', async () => {
+    taskServer([t1(), t2()]);
+    const { router } = renderAt(`/s/${S}/tasks`);
+    await userEvent.click(await screen.findByRole('link', { name: 'Task 1' }));
+    expect(await titleBox()).toHaveValue('Task 1');
+    expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${t1().id}`);
+    // focus moved into the panel
+    await waitFor(() => expect(screen.getByRole('complementary')).toHaveFocus());
+    await userEvent.click(screen.getByRole('link', { name: 'Task 2' }));
+    await waitFor(async () => expect(await titleBox()).toHaveValue('Task 2'));
+    expect(screen.getByRole('region', { name: 'Tasks' })).toBeInTheDocument();
+    // the swap replaced the entry: one Back closes the panel
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    expect(router.state.location.pathname).toBe(`/s/${S}/tasks`);
+  });
+
+  it('a direct link opens the list with the panel; Close goes to the list', async () => {
+    taskServer([t1(), t2()]);
+    const { router } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    expect(await titleBox()).toHaveValue('Task 1');
+    expect(await screen.findByRole('link', { name: 'Task 2' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
+  });
+
+  it('Esc closes the panel and focus returns to the row', async () => {
+    taskServer([t1()]);
+    renderAt(`/s/${S}/tasks`);
+    await userEvent.click(await screen.findByRole('link', { name: 'Task 1' }));
+    await waitFor(async () => expect(await panel()).toHaveFocus());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Task 1' })).toHaveFocus());
+  });
+
+  it.each([
+    ['trashed', 'This item is in the trash'],
+    ['no_access', 'You don’t have access to this item'],
+    ['purged', 'This item no longer exists'],
+  ])('not available (%s): the ON-05 message instead of fields', async (status, text) => {
+    taskServer([]);
+    const missing = uuid(3999);
+    server.use(
+      http.post(`${API}/api/items/resolve`, () =>
+        HttpResponse.json({
+          items: [
+            status === 'trashed'
+              ? { id: missing, status, type: 'task', title: 'Gone', spaceId: S }
+              : { id: missing, status },
+          ],
+        }),
+      ),
+    );
+    renderAt(`/s/${S}/tasks/${missing}`);
+    expect(await within(await panel()).findByText(text)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Title')).toBeNull();
+  });
+});
+
+describe('autosave per field', () => {
+  it('title: Enter saves with the base version; Esc reverts without a request', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Renamed{Enter}');
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${t1().id}`,
+        body: { baseVersion: 1, title: 'Renamed' },
+      }),
+    );
+    await waitFor(() => expect(title).toHaveValue('Renamed'));
+    await userEvent.click(title);
+    await userEvent.type(title, ' more');
+    await userEvent.keyboard('{Escape}');
+    expect(title).toHaveValue('Renamed');
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    // the panel is still open: Esc in the title only reverted
+    expect(screen.getByRole('complementary')).toBeInTheDocument();
+  });
+
+  it('title: an empty title is refused', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    await userEvent.clear(title);
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('A title is required');
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
+  });
+
+  it('description: saved 1 s after the last keystroke, with Saving… / Saved', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const box = await within(await panel()).findByLabelText('Description');
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'Line 1' } });
+    fireEvent.change(box, { target: { value: 'Line 1\nhttps://example.com/x' } });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
+    await waitFor(
+      () =>
+        expect(calls).toContainEqual({
+          method: 'PATCH',
+          path: `/api/tasks/${t1().id}`,
+          body: { baseVersion: 1, description: 'Line 1\nhttps://example.com/x' },
+        }),
+      { timeout: 2000 },
+    );
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    // more typing saves again with the version of our own save (no self-conflict)
+    fireEvent.change(box, { target: { value: 'Line 2' } });
+    fireEvent.blur(box);
+    await waitFor(() =>
+      expect(calls.at(-1)).toEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${t1().id}`,
+        body: { baseVersion: 2, description: 'Line 2' },
+      }),
+    );
+  });
+
+  it('description: blur saves at once; URLs become links, no HTML is rendered', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const box = await within(await panel()).findByLabelText('Description');
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'See https://example.com/a. <b>bold</b>' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1));
+    const link = await screen.findByRole('link', { name: 'https://example.com/a' });
+    expect(link).toHaveAttribute('href', 'https://example.com/a');
+    expect(screen.getByTestId('task-description').querySelector('b')).toBeNull();
+    expect(screen.getByTestId('task-description')).toHaveTextContent('<b>bold</b>');
+  });
+
+  it('status, due date and assignee save at once, each its own PATCH', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const p = await panel();
+    await userEvent.selectOptions(await within(p).findByLabelText('Status'), 'in_progress');
+    await waitFor(() =>
+      expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, status: 'in_progress' }),
+    );
+    fireEvent.change(within(p).getByLabelText('Due date'), { target: { value: '2030-01-02' } });
+    await waitFor(() =>
+      expect(calls.at(-1)?.body).toEqual({ baseVersion: 2, dueDate: '2030-01-02' }),
+    );
+    await within(p).findByRole('option', { name: 'Sam Lee' });
+    await userEvent.selectOptions(within(p).getByLabelText('Assignee'), OTHER);
+    await waitFor(() => expect(calls.at(-1)?.body).toEqual({ baseVersion: 3, assigneeId: OTHER }));
+  });
+
+  it('409 on the same field: the fresh value and "Updated by <name>"', async () => {
+    const { store } = taskServer([t1()]);
+    const current = { ...t1(), title: 'Their title', version: 2, updatedBy: OTHER };
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, () => {
+        store.set(current.id, current);
+        return HttpResponse.json(
+          { error: 'conflict', current, conflictingFields: ['title'] },
+          { status: 409 },
+        );
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine{Enter}');
+    expect(
+      await screen.findByText('Updated by Sam Lee — your change was not applied'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(title).toHaveValue('Their title'));
+  });
+
+  it('a live update does not overwrite a focused field; on blur the fresh value with a hint', async () => {
+    const { store } = taskServer([t1()]);
+    const { qc } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    await userEvent.click(title);
+    store.set(t1().id, { ...t1(), title: 'Remote', version: 2, updatedBy: OTHER });
+    await act(() => qc.invalidateQueries({ queryKey: entityKey('task', t1().id) }));
+    await waitFor(() => expect(qc.getQueryData<Task>(entityKey('task', t1().id))?.version).toBe(2));
+    expect(title).toHaveValue('Task 1');
+    fireEvent.blur(title);
+    await waitFor(() => expect(title).toHaveValue('Remote'));
+    expect(screen.getByText('Changed by Sam Lee')).toBeInTheDocument();
+  });
+
+  it('viewer: read only, the menu has only Copy link', async () => {
+    const viewer = sampleSpaces[2]!;
+    taskServer([{ ...t1(), spaceId: viewer.id, description: 'Read https://x.test' }], viewer.id);
+    renderAt(`/s/${viewer.id}/tasks/${t1().id}`);
+    const title = await titleBox();
+    expect(title).toHaveAttribute('readonly');
+    const p = await panel();
+    expect(within(p).getByLabelText('Status')).toBeDisabled();
+    expect(within(p).getByLabelText('Due date')).toBeDisabled();
+    await userEvent.click(within(p).getByRole('button', { name: /Actions for/ }));
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual([
+      'Copy link',
+    ]);
+    await userEvent.keyboard('{Escape}');
+    expect(within(p).queryByRole('button', { name: 'Edit description' })).toBeNull();
+    expect(within(p).queryByRole('button', { name: /^Repeat/ })).toBeNull();
+    expect(within(p).getByRole('link', { name: 'https://x.test' })).toBeInTheDocument();
+  });
+
+  it('Done on an "Ask me" routine asks for the next date first, then completes', async () => {
+    const routine = fullTask(taskEntry(1, { repeatRule: 'FREQ=DAILY', repeatMode: 'ask' }), {
+      dueDate: '2030-01-01',
+    });
+    const { calls } = taskServer([routine]);
+    renderAt(`/s/${S}/tasks/${routine.id}`);
+    await userEvent.selectOptions(await within(await panel()).findByLabelText('Status'), 'done');
+    const dialog = await screen.findByRole('dialog', { name: 'Next due date' });
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
+    fireEvent.change(within(dialog).getByLabelText('Next due date'), {
+      target: { value: '2030-02-01' },
+    });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Complete' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: `/api/tasks/${routine.id}/complete`,
+        body: { baseVersion: 1, completedOn: todayLocal(), nextDueDate: '2030-02-01' },
+      }),
+    );
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+});
+
+describe('repeat editor in the panel', () => {
+  const due = () => fullTask(taskEntry(1), { dueDate: '2030-01-18' }); // a Friday, the third
+
+  it('Monthly "on the third Friday": Done sends the whole rule in one PATCH', async () => {
+    const { calls } = taskServer([due()]);
+    renderAt(`/s/${S}/tasks/${due().id}`);
+    await userEvent.click(
+      await within(await panel()).findByRole('button', { name: 'Repeat: Does not repeat' }),
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'Monthly' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'On the third Friday' }));
+    const preview = screen.getByRole('region', { name: 'Next due dates' });
+    expect(
+      within(preview)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['Jan 18, 2030', 'Feb 15, 2030', 'Mar 15, 2030']);
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${due().id}`,
+        body: {
+          baseVersion: 1,
+          repeatRule: 'FREQ=MONTHLY;BYDAY=3FR',
+          repeatMode: 'by_schedule',
+          repeatStart: '2030-01-18',
+          today: todayLocal(),
+        },
+      }),
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Repeat: Monthly on the third Fri' }),
+    ).toBeInTheDocument();
+  });
+
+  it('Back without Done discards the draft', async () => {
+    const { calls } = taskServer([due()]);
+    renderAt(`/s/${S}/tasks/${due().id}`);
+    await userEvent.click(
+      await within(await panel()).findByRole('button', { name: 'Repeat: Does not repeat' }),
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'Daily' }));
+    const editor = screen.getByRole('region', { name: 'Repeat' });
+    await userEvent.click(within(editor).getByRole('button', { name: 'Back' }));
+    expect(
+      await screen.findByRole('button', { name: 'Repeat: Does not repeat' }),
+    ).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+
+  it('None on a routine stops repeating', async () => {
+    const routine = fullTask(taskEntry(1, { repeatRule: 'FREQ=WEEKLY;BYDAY=MO' }), {
+      dueDate: '2030-01-07',
+    });
+    const { calls } = taskServer([routine]);
+    renderAt(`/s/${S}/tasks/${routine.id}`);
+    await userEvent.click(
+      await within(await panel()).findByRole('button', { name: 'Repeat: Weekly on Mon' }),
+    );
+    await userEvent.click(screen.getByRole('radio', { name: 'None' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(calls.at(-1)?.body).toEqual({
+        baseVersion: 1,
+        repeatRule: null,
+        repeatMode: 'by_schedule',
+        today: todayLocal(),
+      }),
+    );
+  });
+});
+
+describe('link editor', () => {
+  it('lists projects and areas with search; each checkbox links or unlinks at once', async () => {
+    const { calls } = taskServer([t1()]);
+    const p1 = project(1);
+    const a1 = area(1);
+    let linked = false;
+    server.use(
+      http.get(`${API}/api/tasks/:id/links`, () =>
+        HttpResponse.json({
+          home: { type: 'inbox', folderPath: [] },
+          projects: linked
+            ? [
+                {
+                  linkId: uuid(7001),
+                  position: 'a0',
+                  id: p1.id,
+                  title: p1.title,
+                  type: 'project',
+                  status: 'active',
+                  archived: false,
+                },
+              ]
+            : [],
+          areas: [],
+        }),
+      ),
+      http.get(`${API}/api/spaces/${S}/projects`, () =>
+        HttpResponse.json({ items: [p1], nextCursor: null }),
+      ),
+      http.get(`${API}/api/spaces/${S}/areas`, () =>
+        HttpResponse.json({ items: [a1], nextCursor: null }),
+      ),
+      http.post(`${API}/api/links`, async ({ request }) => {
+        calls.push({ method: 'POST', path: '/api/links', body: await request.json() });
+        linked = true;
+        return HttpResponse.json(
+          {
+            id: uuid(7001),
+            spaceId: S,
+            from: { type: 'project', id: p1.id },
+            to: { type: 'task', id: t1().id },
+            position: 'a0',
+          },
+          { status: 201 },
+        );
+      }),
+      http.delete(`${API}/api/links/:id`, ({ params }) => {
+        calls.push({ method: 'DELETE', path: `/api/links/${params.id as string}`, body: null });
+        linked = false;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    await userEvent.click(await within(await panel()).findByRole('button', { name: 'Add link' }));
+    const box = await screen.findByRole('checkbox', { name: /Project 1/ });
+    expect(screen.getByRole('checkbox', { name: /Area 1/ })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Search projects and areas'), 'area');
+    expect(screen.queryByRole('checkbox', { name: /Project 1/ })).toBeNull();
+    await userEvent.clear(screen.getByLabelText('Search projects and areas'));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Project 1/ }));
+    expect(box).toBeDefined();
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/links',
+        body: { from: { type: 'project', id: p1.id }, to: { type: 'task', id: t1().id } },
+      }),
+    );
+    // now linked: on top, checked; unchecking removes the link
+    const linkedSection = await screen.findByRole('region', { name: 'Linked' });
+    const checked = await within(linkedSection).findByRole('checkbox', { name: /Project 1/ });
+    await waitFor(() => expect(checked).toBeEnabled());
+    expect(checked).toBeChecked();
+    await userEvent.click(checked);
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'DELETE',
+        path: `/api/links/${uuid(7001)}`,
+        body: null,
+      }),
+    );
+  });
+});
+
+describe('quick add', () => {
+  it('Enter creates, clears the row and shows the task at once', async () => {
+    const { calls } = taskServer([t1()]);
+    server.use(
+      http.post(`${API}/api/tasks`, async ({ request }) => {
+        calls.push({ method: 'POST', path: '/api/tasks', body: await request.json() });
+        await delay(200);
+        return HttpResponse.json(fullTask(taskEntry(50, { title: 'Buy milk' })), { status: 201 });
+      }),
+    );
+    renderAt(`/s/${S}/tasks`);
+    await screen.findByRole('link', { name: 'Task 1' });
+    const input = screen.getByLabelText('Add task');
+    await userEvent.type(input, 'Buy milk{Enter}');
+    expect(input).toHaveValue('');
+    expect(await screen.findByText('Buy milk')).toBeInTheDocument();
+    expect(calls).toContainEqual({
+      method: 'POST',
+      path: '/api/tasks',
+      body: { spaceId: S, title: 'Buy milk' },
+    });
+  });
+
+  it('Shift+Enter creates and opens the panel', async () => {
+    taskServer([t1()]);
+    const { router } = renderAt(`/s/${S}/tasks`);
+    await screen.findByRole('link', { name: 'Task 1' });
+    await userEvent.type(screen.getByLabelText('Add task'), 'Plan trip{Shift>}{Enter}{/Shift}');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${taskEntry(901).id}`),
+    );
+    expect(await titleBox()).toHaveValue('Plan trip');
+  });
+
+  it('with the Today filter the task is due today', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Today' }));
+    await userEvent.type(screen.getByLabelText('Add task'), 'Call{Enter}');
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/tasks',
+        body: { spaceId: S, title: 'Call', dueDate: todayLocal() },
+      }),
+    );
+  });
+
+  it('on a project page the task is linked (stored in Resources)', async () => {
+    const { calls } = taskServer([]);
+    const p = project(1);
+    server.use(
+      http.get(`${API}/api/projects/${p.id}`, () => HttpResponse.json(p)),
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({ areas: [], items: [], hiddenArchivedCount: 0 }),
+      ),
+    );
+    renderAt(`/s/${S}/projects/${p.id}`);
+    const tasks = await screen.findByRole('region', { name: 'Tasks' });
+    await userEvent.type(within(tasks).getByLabelText('Add task'), 'Book{Enter}');
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/tasks',
+        body: { spaceId: S, title: 'Book', linkTo: [{ type: 'project', id: p.id }] },
+      }),
+    );
+  });
+
+  it('an error rolls the row back with the toast and gives the text back', async () => {
+    taskServer([t1()]);
+    server.use(
+      http.post(`${API}/api/tasks`, async () => {
+        await delay(100);
+        return HttpResponse.json({ error: 'internal_error' }, { status: 500 });
+      }),
+    );
+    renderAt(`/s/${S}/tasks`);
+    await screen.findByRole('link', { name: 'Task 1' });
+    const input = screen.getByLabelText('Add task');
+    await userEvent.type(input, 'Oops{Enter}');
+    expect(await screen.findByText('Oops')).toBeInTheDocument();
+    expect(await screen.findByText('Couldn’t update. Try again')).toBeInTheDocument();
+    await waitFor(() => expect(input).toHaveValue('Oops'));
+    expect(screen.queryByRole('link', { name: 'Oops' })).toBeNull();
+  });
+});
+
+describe('global Add → Task', () => {
+  it('an empty panel closed without a title creates nothing', async () => {
+    const { calls } = taskServer([t1()]);
+    const { router } = renderAt(`/s/${S}/tasks`);
+    await screen.findByRole('link', { name: 'Task 1' });
+    await act(() => router.navigate(`/s/${S}/tasks/new`, { state: { panel: true } }));
+    const title = await titleBox();
+    await waitFor(() => expect(title).toHaveFocus());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('entering a title creates the task and shows it in the panel', async () => {
+    const { calls } = taskServer([]);
+    const { router } = renderAt(`/s/${S}/tasks/new`);
+    await userEvent.type(await titleBox(), 'Fresh{Enter}');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${taskEntry(901).id}`),
+    );
+    expect(calls).toContainEqual({
+      method: 'POST',
+      path: '/api/tasks',
+      body: { spaceId: S, title: 'Fresh' },
+    });
+  });
+});
+
+describe('row menu', () => {
+  it('Mark as In progress sends the status', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Task 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark as In progress' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${t1().id}`,
+        body: { baseVersion: 1, status: 'in_progress' },
+      }),
+    );
+  });
+});
+
+/** PATCH that answers after `ms` and refuses a stale `baseVersion` like the API (409). */
+function strictSlowPatch(store: Map<string, Task>, calls: Call[], ms = 300) {
+  server.use(
+    http.patch(`${API}/api/tasks/:id`, async ({ request, params }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body });
+      await delay(ms);
+      const t = store.get(params.id as string)!;
+      if ((body.baseVersion as number) < t.version)
+        return HttpResponse.json(
+          { error: 'conflict', current: t, conflictingFields: ['x'] },
+          { status: 409 },
+        );
+      const fields = { ...body };
+      delete fields.baseVersion;
+      delete fields.today;
+      const next = { ...t, ...fields, version: t.version + 1 } as Task;
+      store.set(t.id, next);
+      return HttpResponse.json(next);
+    }),
+  );
+}
+
+describe('review fixes', () => {
+  it('description: a second save while the first is in flight uses our new version', async () => {
+    const { store, calls } = taskServer([t1()]);
+    strictSlowPatch(store, calls, 400);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const box = await within(await panel()).findByLabelText('Description');
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'First' } });
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1), {
+      timeout: 2000,
+    });
+    // save #1 is in flight: type more and leave the field
+    fireEvent.change(box, { target: { value: 'First and second' } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(store.get(t1().id)?.description).toBe('First and second'), {
+      timeout: 3000,
+    });
+    expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
+      { baseVersion: 1, description: 'First' },
+      { baseVersion: 2, description: 'First and second' },
+    ]);
+    expect(screen.queryByText(/your change was not applied/)).toBeNull();
+  });
+
+  it('title: Enter, refocus during the save, Enter again: no conflict; the draft stays shown', async () => {
+    const { store, calls } = taskServer([t1()]);
+    strictSlowPatch(store, calls, 300);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    await userEvent.clear(title);
+    await userEvent.type(title, 'One{Enter}');
+    // while the PATCH is in flight the new title is shown, not the old one
+    expect(title).toHaveValue('One');
+    await userEvent.click(title);
+    await userEvent.type(title, ' two{Enter}');
+    await waitFor(() => expect(store.get(t1().id)?.title).toBe('One two'), { timeout: 3000 });
+    expect(calls.map((c) => c.body)).toEqual([
+      { baseVersion: 1, title: 'One' },
+      { baseVersion: 2, title: 'One two' },
+    ]);
+    expect(screen.queryByText(/your change was not applied/)).toBeNull();
+  });
+
+  it('description typed just before Esc closes the panel is still saved', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const box = await within(await panel()).findByLabelText('Description');
+    await userEvent.click(box);
+    await userEvent.type(box, 'Quick note');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${t1().id}`,
+        body: { baseVersion: 1, description: 'Quick note' },
+      }),
+    );
+  });
+
+  it('due date: a partly typed year is not saved', async () => {
+    const { calls } = taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const due = await within(await panel()).findByLabelText('Due date');
+    fireEvent.change(due, { target: { value: '0002-01-05' } });
+    fireEvent.change(due, { target: { value: '0020-01-05' } });
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
+    fireEvent.change(due, { target: { value: '2030-01-05' } });
+    await waitFor(() =>
+      expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, dueDate: '2030-01-05' }),
+    );
+  });
+
+  it("the task's own space decides the role, not the URL's", async () => {
+    const viewer = sampleSpaces[2]!;
+    taskServer([t1()], viewer.id);
+    server.use(
+      http.get(`${API}/api/spaces/${S}/members`, () => HttpResponse.json({ members: [] })),
+    );
+    renderAt(`/s/${viewer.id}/tasks/${t1().id}`);
+    const title = await titleBox();
+    expect(title).not.toHaveAttribute('readonly');
+  });
+
+  it('a task trashed elsewhere while open shows "in the trash" instead of fields', async () => {
+    const { store } = taskServer([t1()]);
+    server.use(
+      http.post(`${API}/api/items/resolve`, () =>
+        HttpResponse.json({
+          items: [{ id: t1().id, status: 'trashed', type: 'task', title: 'Task 1', spaceId: S }],
+        }),
+      ),
+    );
+    const { qc } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    await titleBox();
+    store.delete(t1().id);
+    await act(() => qc.invalidateQueries({ queryKey: entityKey('task', t1().id) }));
+    expect(await screen.findByText('This item is in the trash')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Title')).toBeNull();
+  });
+
+  it('archived task: the menu offers Unarchive', async () => {
+    const archived = { ...t1(), archivedAt: '2026-12-02T10:00:00.000Z', archivedBy: sampleMe.id };
+    const { calls, store } = taskServer([archived]);
+    server.use(
+      http.post(`${API}/api/tasks/:id/unarchive`, ({ request }) => {
+        calls.push({ method: 'POST', path: new URL(request.url).pathname, body: null });
+        const next = { ...archived, archivedAt: null, archivedBy: null, version: 2 };
+        store.set(next.id, next);
+        return HttpResponse.json(next);
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${archived.id}`);
+    expect(await screen.findByText('This task is archived and read only.')).toBeInTheDocument();
+    await userEvent.click(
+      within(await panel()).getByRole('button', { name: 'Actions for Task 1' }),
+    );
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Unarchive' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: `/api/tasks/${archived.id}/unarchive`,
+        body: null,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('This task is archived and read only.')).toBeNull(),
+    );
+  });
+
+  it('closing the empty panel while the create is in flight does not reopen it', async () => {
+    taskServer([t1()]);
+    let created = false;
+    server.use(
+      http.post(`${API}/api/tasks`, async () => {
+        await delay(300);
+        created = true;
+        return HttpResponse.json(fullTask(taskEntry(60, { title: 'Late' })), { status: 201 });
+      }),
+    );
+    const { router } = renderAt(`/s/${S}/tasks`);
+    await screen.findByRole('link', { name: 'Task 1' });
+    await act(() => router.navigate(`/s/${S}/tasks/new`, { state: { panel: true } }));
+    await userEvent.type(await titleBox(), 'Late{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
+    await waitFor(() => expect(created).toBe(true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(router.state.location.pathname).toBe(`/s/${S}/tasks`);
+    expect(screen.queryByRole('complementary')).toBeNull();
+  });
+});
