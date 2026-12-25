@@ -102,7 +102,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: API returns `403 missing_email` (today generic `403 forbidden`). Manual check before deploy: how Keycloak itself behaves when a Google/GitHub account has no email (it may stop the flow before Organizer).
-**Web status:** not done: c6 shows "Your Organizer account was deleted." with "Delete sign-in account" and "Sign out" (2026-12-25, step 7); open: the other conditions are not checked against this story yet.
+**Web status:** not done: c3 ("Sign-in failed. Please try again.") and c4 (the offline message) are covered; c6 shows "Your Organizer account was deleted." with "Delete sign-in account" and "Sign out" (2026-12-25, step 7); open: c1 (a cancel shows "Sign-in failed"), c2 (403 `missing_email` ends in "Couldn't load spaces" with a Retry that never succeeds and no sign-out: before deploy) and the c5 text (2026-12-25, `docs/web-gaps.md`).
 
 ### ON-03 First sign-in creates my personal space
 **As a** new user, **I want** to land in my own space right after my first sign-in, **so that** I can start working at once.
@@ -116,6 +116,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** The personal space is created on the backend; the client only shows the result.
+**Web status:** not done: 1, 3 and 5 are covered (the backend creates the space; the switcher marks it "Personal"); open: 2 (the empty state with the five "New …" actions and the PARA line) and 4 ("We couldn't set up your account": a failed load shows "Couldn't load spaces" with Retry) (2026-12-25, `docs/web-gaps.md`).
 
 ### ON-04 Returning user lands in the last space
 **As a** returning user, **I want** to land in the space I used last, **so that** I can continue where I left off.
@@ -186,6 +187,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** web · **Priority:** Must
 **Notes:** Decided: viewers see the trash, read only. Layout per decision 42; narrow windows in NV-09.
+**Web status:** not done: 1, 3, 4 and 7 are covered, 2 except the Inbox count badge (2026-12-25, `docs/web-gaps.md`); open: the badge, 5 (skeleton; "Loading…" text) and the c6 tooltip (the "New" entries are disabled for viewers).
 
 ### NV-02 Space switcher
 **As a** member of several spaces, **I want** to switch the active space, **so that** I can work in one context at a time.
@@ -220,6 +222,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** an item is moved by someone else, **when** the live update arrives, **then** the breadcrumbs update and the URL stays valid.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: 1, 5 and Copy link with "Link copied" (4) are covered; breadcrumbs on documents, folders, projects and areas (2026-12-25, `docs/web-gaps.md`); open: home breadcrumbs in the task and event panels (2), the "…" collapse (3), 6 not checked; the share sheet (4) is mobile.
 
 ### NV-05 Global search
 **As a** user, **I want** to search across all my spaces, **so that** I can find anything quickly.
@@ -251,6 +254,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** creation fails, **when** the server returns an error, **then** I see "Couldn't create <type>. Try again." and no ghost item stays in the tree.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: "New" in the sidebar offers Task, Event and Document (disabled for viewers) (2026-12-25, `docs/web-gaps.md`); open: Project, Area and Folder in "New" (1; on their own screens), 2 for "New" (it creates in the Inbox; the quick add rows use their screen), 3 not checked, the c4 tooltip, c5 and c6 texts; the Add tab (4) is mobile.
 
 ### NV-07 Not found, no access and in-trash screens
 **As a** user, **I want** a clear screen when an item can't be shown, **so that** I understand why and know what to do next.
@@ -295,6 +299,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** web · **Priority:** Should
 **Notes:** Decision 42.
+**Web status:** done (2026-12-25, `docs/web-gaps.md`): 1–4 (`lib/sidebar.ts`, `components/AppShell.tsx`).
 
 ### NV-13 Agenda
 **As a** member, **I want** one screen with what is overdue, today and tomorrow, **so that** I know what to do now without opening Tasks and Calendar.
@@ -408,7 +413,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 53: no sidebar or Home chip entry.
-**Web status:** not done: `/s/:spaceId/settings` with Name, Members, Invites (owners), Leave or delete; editors and viewers read only; personal space: "Personal spaces can’t be shared. Create a new space to work with others." (2026-12-25, step 7); open: the entry in the switcher menu (the URL only), "New space" button in c3, c4 live role switch without refetch, c5 "Couldn’t load settings" with Retry (per-section messages).
+**Web status:** not done: `/s/:spaceId/settings` with Name, Members, Invites (owners), Leave or delete, opened from "Space settings" in the switcher menu; editors and viewers read only; personal space: "Personal spaces can’t be shared. Create a new space to work with others." (2026-12-25, step 7; the switcher entry checked 2026-12-25, `docs/web-gaps.md`); open: "New space" button in c3, c4 live role switch without refetch, c5 "Couldn’t load settings" with Retry (per-section messages).
 
 ### SP-05 Members list
 **As a** member, **I want** to see who is in the space and their role, **so that** I know who can see and change content.
@@ -560,7 +565,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Replaces NV-03 (area tree). Section order per decision 42. Web sidebar entries only open their screen; the folder tree (expanded state stored per device) and its drag-and-drop live on the Resources screen (decision 53).
 
-**Web status:** not done: the Projects and Areas entries open their real screens (2026-12-25); Inbox, Resources, Archive and Trash open their screens; Search opens the palette (2026-12-25, step 7).
+**Web status:** not done: the Projects and Areas entries open their real screens (2026-12-25); Inbox, Resources, Archive and Trash open their screens; Search opens the palette (2026-12-25, step 7); open: the Inbox count (1, 5), totals over 100 ("100+ active"), the nested expandable tree (4) (2026-12-25, `docs/web-gaps.md`).
 
 ### PA-02 Inbox
 **As a** member, **I want** an Inbox where new, unsorted items wait, **so that** I can capture quickly and sort later.
@@ -662,6 +667,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Links are many-to-many; link changes are recorded in the link history (`link_log`), not in the project/area version (decisions 21, 40). Completed projects are not offered in the picker, but existing links to them stay (shown in "Linked"). Picker per decision 48.
+**Web status:** not done: the link editor in the task and event panels: search, "Linked" on top, active projects and areas, ticks saved at once, viewers and archived items read only (2, 5, 6, 8) (2026-12-25, `docs/web-gaps.md`); open: the item menu entry and the c1 text, 3 not checked, c4, c7 and c9 texts, entries beyond the first 100 projects or areas.
 
 ### PA-08 Resources and folders
 **As an** editor or owner, **I want** to keep reference material in Resources with nested folders, **so that** every item has a clear home.
@@ -692,6 +698,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** links change elsewhere, **when** the live update arrives, **then** the chips update.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: chips for linked projects and areas open them, archived chips dimmed, live updates (2, 5) (2026-12-25, `docs/web-gaps.md`); open: home breadcrumbs in the panels (1), the completed check mark (3), the "Archived" label (4).
 
 ### PA-10 Complete and reopen a project
 **As an** editor or owner, **I want** to mark a project completed, **so that** it leaves my active list before I decide to archive it.
@@ -752,6 +759,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 27 (assumption).
+**Web status:** not done: Delete of projects, areas and folders to the Trash with Undo; restore brings the links back (3) (2026-12-25, `docs/web-gaps.md`); open: the c1 and c2 confirmations (deleted at once with Undo), c4 (others see "Couldn't load this project"), c5 not checked, c6 text.
 
 ### PA-17 Projects list: sort and views
 **As a** member, **I want** to sort the Projects list and choose how much it shows, **so that** I can scan projects the way I need.
@@ -1166,6 +1174,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 3. **Given** someone completes the routine, **when** the live update arrives, **then** the new entry appears.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: open: 1–3 (no completion history in the panel; the API route `GET /api/tasks/:id/completions` exists) (2026-12-25, `docs/web-gaps.md`).
 
 ### Could
 - TK-12 Subtasks.
@@ -1396,6 +1405,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 4. **Given** the item is restored by someone else while I view it, **when** the live update arrives, **then** the banner disappears and it opens normally.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: open: 1–4 (Trash rows do not open; `GET /api/trash/<kind>/:id` exists) (2026-12-25, `docs/web-gaps.md`).
 
 ### TR-03 Restore from trash
 **As an** editor or owner, **I want** to restore deleted things, **so that** mistakes can be undone within 30 days.
@@ -1429,6 +1439,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Needs a route listing deleted spaces for their owners (was a leftover in the backend plan). Delete forever: decision 39, backend change (`POST /api/spaces/:id/delete-forever`, para-model.md d.3).
+**Web status:** not done: "Deleted spaces" in the switcher opens `/spaces/deleted` with the purge date and Restore, owners only (2, 3) (2026-12-25, `docs/web-gaps.md`); open: the list inside the switcher with "(N)" (1), c4 and c5 texts, Delete forever (6–9).
 
 ### TR-05 Automatic purge after 30 days
 **As a** member, **I want** to know when deleted things disappear for good, **so that** nothing vanishes by surprise.
@@ -1441,6 +1452,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Purge job is queued in plan item 7 (Deploy).
+**Web status:** not done: Trash shows "N days left" (2026-12-25, `docs/web-gaps.md`); open: the highlight at 3 days or less (1), 3, 4; 2 needs the scheduled `purge_trash` on the server (deploy).
 
 ### TR-06 Delete forever and empty trash
 **As an** owner, **I want** to delete things permanently right away, **so that** sensitive content doesn't stay for 30 days.
@@ -1550,6 +1562,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: version restore does not touch links (decision 32). Backend: link changes must be recorded in history.
+**Web status:** not done: 4 is covered by the API (version restore never touches links); open: 1–3 (no project or area history screen yet) (2026-12-25, `docs/web-gaps.md`).
 
 ### Could
 - VH-07 Highlight differences in document text between a checkpoint and the current text.
@@ -1717,6 +1730,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** a request fails with a validation error (400) the UI should have prevented, **when** it happens, **then** I see "Couldn't save: <short reason>" and my input stays.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: open: 1–5 (generic error toasts; no maintenance screen) (2026-12-25, `docs/web-gaps.md`).
 
 ### CE-05 Slow network
 **As a** member, **I want** honest feedback on slow requests, **so that** I know the app is still working.
@@ -1728,6 +1742,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 4. **Given** a save is in progress, **when** I click the same button again, **then** no duplicate request is sent.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: open: 1–3 (no delayed indicator or timeout message); 4 not audited (many buttons are disabled while pending) (2026-12-25, `docs/web-gaps.md`).
 
 ### CE-06 Unexpected app error
 **As a** member, **I want** the app to recover from a crash in one part, **so that** I can keep working.
@@ -1738,6 +1753,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 3. **Given** I reload after a crash, **when** the app starts, **then** I return to the same URL.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: open: 1–3 (no error boundaries; the router's default error page) (2026-12-25, `docs/web-gaps.md`).
 
 ### CE-07 New app version
 **As a** member, **I want** to know when a new version is needed, **so that** the app keeps working with the server.
@@ -1749,6 +1765,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Should
 **Notes:** Needs a way for the API to report the minimum supported client version (backend change, small).
+**Web status:** not done: open: 1 (no new-version notice); 2 and 3 are mobile (2026-12-25, `docs/web-gaps.md`).
 
 ### Could
 - CE-08 Error reporting (e.g. Sentry) with user consent.
@@ -1955,6 +1972,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Privacy policy is required for store publishing. Sergey writes the policy texts.
+**Web status:** not done: `/privacy` and `/terms` exist as placeholders, linked from the sign-in page (2026-12-25, `docs/web-gaps.md`); open: the About screen (1) and the policy texts (2); the build number is mobile.
 
 ### ST-11 Style
 **As a** user, **I want** to choose between a calm and a vivid look, **so that** the app matches my taste independently of light or dark mode.

@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-12-25 · Docs: audit of open web user-story conditions before deployment
+
+Not committed yet.
+
+**Changes**
+
+- New `docs/web-gaps.md`: every open web condition of every story checked against `apps/web` and
+  classified (149 rows: Before deploy 10, Later 118, Mobile only 8, Already done 13), with size, API/DB
+  flag, a proposed order in two PRs and proposed story wording changes (not applied).
+- Before deploy (B1–B9): Inbox "Link to…" only links plus a new "Link & file" (Shift+L) (PA-02 c4);
+  `home` in `GET /api/search` results for the place filter (NV-05, API change); leave confirmation while
+  document edits are unsent (DC-07); keep a typed task/event description when its save fails or conflicts
+  (TK-06 c6, EV-02); tick the Keycloak client checklist; publish `/privacy` and `/terms` (ST-07 c2);
+  schedule `purge_trash('30 days')` (TR-05 c2); invite screen "Decline" (SP-11); a screen for 403
+  `missing_email` with sign-out (ON-02 c2).
+- `docs/user-stories.md`, Web status lines only: ON-02, PA-01, SP-04 corrected; lines added for ON-03,
+  NV-01, NV-04, NV-06, NV-09 (done), PA-07, PA-09, PA-13, TK-11, TR-02, TR-04, TR-05, VH-06, CE-04,
+  CE-05, CE-06, CE-07, ST-07. No code, test or schema changes.
+
+**Verified**
+
+- `prettier --check CHANGELOG.md docs/web-gaps.md docs/user-stories.md`: exit 0. No test suite applies (docs only).
+- Strict review against the code (citations of B1–B9, the corrected status lines, the user-stories diff
+  touches only status lines).
+
+**Open**
+
+- B1–B9 themselves (PR 1: B2, B1, B3, B4, B8, B9; PR 2: B5, B7, B6). Rows marked "not checked" (NV-06 c3,
+  PA-07 c3, PA-13 c5, CE-05 c4, NV-04 c6) were classified Later without a deep check.
+
 ## 2026-12-25 · Web: Inbox, Resources, Archive, Trash, search, spaces, members and invites, settings (step 7)
 
 Not committed yet.
