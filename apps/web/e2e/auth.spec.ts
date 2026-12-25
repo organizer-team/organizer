@@ -60,6 +60,8 @@ test('invite link while signed out comes back after sign-in', async ({ page }) =
   await mockOidc(page);
   await mockApi(page);
   await page.goto('/invite/tok_abc');
+  await expect(page.getByRole('heading', { name: 'You’ve been invited' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByRole('button', { name: 'Continue with Google' }).click();
   await expect(page).toHaveURL(/\/invite\/tok_abc$/);
 });

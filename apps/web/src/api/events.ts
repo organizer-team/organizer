@@ -328,6 +328,38 @@ export function restoreEventVersion(api: ApiClient, id: string, before: number, 
   });
 }
 
+/** The toast of an Undo refused because someone changed the event after this user's change. */
+export const cantUndoText = (name: string) => `Changed by ${name} since — can’t undo`;
+
+/**
+ * Undo of this user's change that took the event from version `before` to `after`: the event is read
+ * first; if its version is no longer `after` (someone changed it since) nothing is restored and the
+ * toast says who ("Changed by <name> since — can't undo"); else the previous version is restored with
+ * `baseVersion: after` (a 409 there, a change that raced the check, gets the same toast). Resolves
+ * with the restored event, or null when nothing was restored.
+ */
+export async function undoEventChange(
+  api: ApiClient,
+  id: string,
+  before: number,
+  after: number,
+  nameOf: (userId: string | null) => string,
+): Promise<CalendarEvent | null> {
+  try {
+    const current = await api.request('GET', `/api/events/${id}`, { schema: CalendarEvent });
+    if (current.version !== after) {
+      showToast(cantUndoText(nameOf(current.updatedBy)), { tone: 'error' });
+      return null;
+    }
+    return await restoreEventVersion(api, id, before, after);
+  } catch (err) {
+    const c = conflictOf(err, CalendarEvent);
+    if (c) showToast(cantUndoText(nameOf(c.current.updatedBy)), { tone: 'error' });
+    else showUpdateFailed();
+    return null;
+  }
+}
+
 const sameTarget = (a: MoveTarget, b: MoveTarget) =>
   a.allDay && b.allDay
     ? a.startDate === b.startDate && a.endDate === b.endDate
@@ -471,15 +503,27 @@ export function useMoveOccurrence(spaceId: string) {
                 ...(before.rrule && saved.rrule !== before.rrule ? { rrule: before.rrule } : {}),
               };
         // "Only this event": the occurrence keeps its key; "All events": the series PATCH (the old key
-        // may no longer be an occurrence of the moved rule)
-        patchEvent(
-          api,
-          saved,
-          v.occurrence.key,
-          before.rrule && v.scope === 'this' ? 'this' : undefined,
-          fields,
-        )
-          .catch(() => showUpdateFailed())
+        // may no longer be an occurrence of the moved rule). Someone changed it since: no undo.
+        api
+          .request('GET', `/api/events/${saved.id}`, { schema: CalendarEvent })
+          .then((current) => {
+            if (current.version !== saved.version) {
+              showToast(cantUndoText(nameOf(current.updatedBy)), { tone: 'error' });
+              return null;
+            }
+            return patchEvent(
+              api,
+              current,
+              v.occurrence.key,
+              before.rrule && v.scope === 'this' ? 'this' : undefined,
+              fields,
+            );
+          })
+          .catch((err: unknown) => {
+            const c = conflictOf(err, CalendarEvent);
+            if (c) showToast(cantUndoText(nameOf(c.current.updatedBy)), { tone: 'error' });
+            else showUpdateFailed();
+          })
           .finally(() => void refreshEvent(qc, spaceId, saved.id));
       };
       showToast('Event moved', { action: { label: 'Undo', onClick: undo } });

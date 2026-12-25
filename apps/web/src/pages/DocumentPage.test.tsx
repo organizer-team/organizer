@@ -245,6 +245,13 @@ describe('DocumentPage', () => {
     renderPage();
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Go to my spaces' })).toBeInTheDocument();
+    // ON-05 c3: editors and owners also get "Open in trash"
+    if (resolve === 'trashed')
+      expect(await screen.findByRole('link', { name: 'Open in trash' })).toHaveAttribute(
+        'href',
+        `/s/${S}/trash`,
+      );
+    else expect(screen.queryByRole('link', { name: 'Open in trash' })).toBeNull();
   });
 
   it('a load error offers Retry', async () => {
@@ -283,6 +290,17 @@ describe('DocumentPage', () => {
     await userEvent.type(t, ' oops{Escape}');
     expect(t).toHaveValue('Trip');
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2);
+  });
+
+  it('save indicator: Saving… while the editor has unconfirmed changes, then Saved', async () => {
+    docServer(sampleDoc());
+    const { provider } = renderPage();
+    await screen.findByRole('status', { name: 'Connection: Connected' });
+    expect(await screen.findByText('Saved')).toBeVisible();
+    act(() => provider().unsynced(2));
+    expect(screen.getByText('Saving…')).toBeVisible();
+    act(() => provider().unsynced(0));
+    expect(screen.getByText('Saved')).toBeVisible();
   });
 
   it('title: a 409 shows the fresh title and the conflict toast', async () => {
@@ -478,6 +496,18 @@ describe('DocumentPage', () => {
       const restore = within(preview).getByRole('button', { name: 'Restore this version' });
       expect(restore).toBeEnabled();
       await userEvent.click(restore);
+      // the confirmation first; Cancel sends nothing
+      const ask = await screen.findByRole('dialog', { name: 'Restore this version?' });
+      expect(within(ask).getByText('The current text is kept as a version.')).toBeVisible();
+      await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+      expect(provider().sent).toEqual([]);
+      await userEvent.click(within(preview).getByRole('button', { name: 'Restore this version' }));
+      await userEvent.click(
+        within(await screen.findByRole('dialog', { name: 'Restore this version?' })).getByRole(
+          'button',
+          { name: 'Restore' },
+        ),
+      );
       expect(await screen.findByText('Version restored')).toBeVisible();
       expect(provider().sent).toEqual([{ type: 'restore', version: 2 }]);
       // back to the editor

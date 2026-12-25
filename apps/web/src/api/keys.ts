@@ -11,7 +11,12 @@ export type ListName =
   | 'documents'
   | 'events'
   | 'agenda'
-  | 'calendar';
+  | 'calendar'
+  | 'inbox'
+  | 'resources'
+  | 'folders'
+  | 'archive'
+  | 'trash';
 
 export const spaceKey = (spaceId: string) => ['space', spaceId] as const;
 export const listKey = (spaceId: string, list: ListName) => ['space', spaceId, list] as const;

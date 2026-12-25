@@ -20,7 +20,14 @@ export interface AppShellProps {
   /** Spaces, user and create action for the sidebar. */
   data?: Pick<
     SidebarProps,
-    'spaces' | 'user' | 'onCreateSpace' | 'live' | 'onNewTask' | 'onNewEvent' | 'onNewDocument'
+    | 'spaces'
+    | 'user'
+    | 'onCreateSpace'
+    | 'live'
+    | 'onNewTask'
+    | 'onNewEvent'
+    | 'onNewDocument'
+    | 'onSearch'
   >;
   /** Shown above the main area (the connection banner). */
   banner?: ReactNode;

@@ -72,6 +72,7 @@ describe('collab session', () => {
       synced: true,
       denied: false,
       signedOut: false,
+      unsynced: 0,
     });
     provider.drop();
     expect(session.getState().status).toBe('reconnecting');
@@ -163,6 +164,22 @@ describe('collab session', () => {
     expect(session.getState()).toMatchObject({ signedOut: true, denied: false, status: 'offline' });
     await flush();
     expect(provider.connects).toBe(0);
+  });
+
+  it('a connect-path refresh that never settles gives up after 15 s and sends the old token', async () => {
+    const soon = jwt((1_000_000 + 30_000) / 1000);
+    const refresh = vi.fn(() => new Promise<string | null>(() => undefined));
+    const { provider, advance } = setup({ getToken: () => Promise.resolve(soon), refresh });
+    let sent: string | null = null;
+    void provider.config.token().then((t) => (sent = t));
+    await flush();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    advance(REFRESH_TIMEOUT_MS - 1);
+    await flush();
+    expect(sent).toBeNull();
+    advance(1);
+    await flush();
+    expect(sent).toBe(soon);
   });
 
   it('a refresh that never settles fails after 15 s and is retried with backoff', async () => {

@@ -49,6 +49,10 @@ export class FakeProvider implements ProviderLike {
     this.config.onAuthenticated({ scope });
     this.config.onSynced({ state: true });
   }
+  /** Plays the provider's count of local changes the server has not confirmed. */
+  unsynced(number: number): void {
+    this.config.onUnsyncedChanges({ number });
+  }
   drop(): void {
     this.config.onStatus({ status: 'disconnected' });
   }

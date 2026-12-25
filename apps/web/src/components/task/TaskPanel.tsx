@@ -31,6 +31,7 @@ import { showToast, showUpdateFailed } from '../../lib/toast.ts';
 import { cn } from '../../lib/utils.ts';
 import { AskDateDialog, statusLabels } from './AskDateDialog.tsx';
 import { useUserName } from '../ContainerDialogs.tsx';
+import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { Button } from '../ui/button.tsx';
 import { LinkEditor } from './LinkEditor.tsx';
 import { Linkified } from './Linkified.tsx';
@@ -478,7 +479,17 @@ export function Unavailable({ id }: { id: string }) {
       : s === 'trashed'
         ? unavailableText.trashed
         : unavailableText.gone;
-  return <p className="py-6 text-center text-ink">{text}</p>;
+  return (
+    <div className="flex flex-col items-center gap-3 py-6 text-center">
+      <p className="text-ink">{text}</p>
+      <div className="flex flex-wrap justify-center gap-2">
+        {s === 'trashed' && <OpenInTrash id={id} />}
+        <Button asChild>
+          <Link to="/">Go to my spaces</Link>
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export function formatStamp(at: string): string {

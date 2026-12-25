@@ -63,6 +63,10 @@ export function fakeApi(overrides: Partial<ApiClient> = {}): ApiClient {
     getMe: async () => me,
     updateMe: async (body) => {
       me = { ...me, preferences: { ...me.preferences, ...body.preferences } };
+      if (body.displayName !== undefined) {
+        const shown = body.displayName ?? 'Alex Morgan';
+        me = { ...me, customName: body.displayName, name: shown, displayName: shown };
+      }
       return me;
     },
     getSpaces: async () => spaces,
@@ -88,6 +92,7 @@ export function fakeSession(overrides: Partial<Session> = {}): Session {
     signIn: async () => {},
     signOut: async () => {},
     completeSignIn: async () => true,
+    deleteAccount: async () => {},
     ...overrides,
   };
 }

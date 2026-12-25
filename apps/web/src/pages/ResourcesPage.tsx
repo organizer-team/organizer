@@ -1,0 +1,573 @@
+import type { ResourceEntry, TypedItem } from '@organizer/shared';
+import { ApiError } from '@organizer/shared';
+import { ArrowDownUp, ChevronRight, FolderPlus, Link2, Library } from 'lucide-react';
+import { useState, type DragEvent, type ReactNode } from 'react';
+import { Link, useParams } from 'react-router';
+import { documentPath } from '../api/documents.ts';
+import { listKey } from '../api/keys.ts';
+import { itemsOf } from '../api/para.ts';
+import {
+  folderPath,
+  refOf,
+  titleOf,
+  useDropItem,
+  useFolderActions,
+  useFolders,
+  useItemActions,
+  useResources,
+  type ItemRef,
+} from '../api/storage.ts';
+import { LoadMore } from '../components/SortableList.tsx';
+import {
+  FolderPickerDialog,
+  KindIcon,
+  NameDialog,
+  RowMenu,
+} from '../components/storage/pickers.tsx';
+import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
+import { Button } from '../components/ui/button.tsx';
+import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
+import { useCanEdit } from '../lib/role.ts';
+import { cn } from '../lib/utils.ts';
+import { PageTitle } from './PageHeader.tsx';
+
+// Resources (RS-*, plan section 5, step 7): the folder tree with a breadcrumb, subfolders first, then
+// items and links; folders created, renamed, deleted and moved; items and folders dragged between
+// folders (the API's depth, cycle, trash and archive refusals shown as toasts) or moved with "Move to…".
+
+export const RESOURCES_PREFS_KEY = 'organizer.resourcesList';
+
+export type ResourceSort = 'manual' | 'title' | 'updated' | 'created';
+const sorts: ResourceSort[] = ['manual', 'title', 'updated', 'created'];
+const sortLabels: Record<ResourceSort, string> = {
+  manual: 'Manual',
+  title: 'Title',
+  updated: 'Recently updated',
+  created: 'Date created',
+};
+const directionLabels: Record<Exclude<ResourceSort, 'manual'>, Record<SortOrder, string>> = {
+  title: { asc: 'A–Z', desc: 'Z–A' },
+  updated: { desc: 'Newest', asc: 'Oldest' },
+  created: { desc: 'Newest', asc: 'Oldest' },
+};
+const defaultOrder: Record<ResourceSort, SortOrder> = {
+  manual: 'asc',
+  title: 'asc',
+  updated: 'desc',
+  created: 'desc',
+};
+
+interface ResourcesPrefs {
+  sort: ResourceSort;
+  order: SortOrder;
+}
+
+function parsePrefs(raw: unknown): ResourcesPrefs {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  return {
+    sort: sorts.includes(r.sort as ResourceSort) ? (r.sort as ResourceSort) : 'manual',
+    order: r.order === 'asc' || r.order === 'desc' ? r.order : 'asc',
+  };
+}
+
+type FolderEntry = Extract<ResourceEntry, { entry: 'folder' }>;
+type ItemEntry = Extract<ResourceEntry, { entry: 'item' }>;
+type LinkEntry = Extract<ResourceEntry, { entry: 'link' }>;
+
+/** The fields a sort reads: a link entry sorts by its item. */
+const sortFields = (e: ResourceEntry) =>
+  e.entry === 'link'
+    ? { title: e.item.title, updatedAt: e.item.updatedAt, createdAt: e.item.createdAt }
+    : e;
+
+/** Subfolders first, then items and links; inside each group the chosen sort (manual: the API order). */
+export function sortEntries(entries: ResourceEntry[], prefs: ResourcesPrefs): ResourceEntry[] {
+  const folders = entries.filter((e) => e.entry === 'folder');
+  const rest = entries.filter((e) => e.entry !== 'folder');
+  if (prefs.sort === 'manual') return [...folders, ...rest];
+  const dir = prefs.order === 'asc' ? 1 : -1;
+  const cmp = (a: ResourceEntry, b: ResourceEntry) => {
+    const x = sortFields(a);
+    const y = sortFields(b);
+    const key =
+      prefs.sort === 'title'
+        ? x.title.toLowerCase().localeCompare(y.title.toLowerCase())
+        : prefs.sort === 'updated'
+          ? x.updatedAt.localeCompare(y.updatedAt)
+          : x.createdAt.localeCompare(y.createdAt);
+    return key * dir;
+  };
+  return [...folders.sort(cmp), ...rest.sort(cmp)];
+}
+
+/** What is being dragged (kept in state: `dataTransfer` cannot be read during dragover). */
+type Dragged =
+  | { kind: 'folder'; id: string; title: string; parentId: string | null; position: string }
+  | { kind: 'item'; item: ItemRef };
+
+export function ResourcesPage() {
+  const { spaceId = '', folderId } = useParams();
+  const base = folderId ? `/s/${spaceId}/resources/f/${folderId}` : `/s/${spaceId}/resources`;
+  return (
+    <PanelLayout base={base}>
+      <ResourcesContent
+        key={folderId ?? 'root'}
+        spaceId={spaceId}
+        folderId={folderId ?? null}
+        base={base}
+      />
+    </PanelLayout>
+  );
+}
+
+function ResourcesContent({
+  spaceId,
+  folderId,
+  base,
+}: {
+  spaceId: string;
+  folderId: string | null;
+  base: string;
+}) {
+  const list = useResources(spaceId, folderId);
+  const folders = useFolders(spaceId);
+  const canEdit = useCanEdit(spaceId);
+  const [prefs, setPrefs] = useListPrefs(RESOURCES_PREFS_KEY, parsePrefs);
+  const folderActions = useFolderActions(spaceId);
+  const drop = useDropItem(spaceId);
+  const itemActions = useItemActions(spaceId, [
+    ...listKey(spaceId, 'resources'),
+    folderId ?? 'root',
+  ]);
+  const [dragged, setDragged] = useState<Dragged | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState<FolderEntry | null>(null);
+  const [moving, setMoving] = useState<
+    { kind: 'folder'; folder: FolderEntry } | { kind: 'item'; item: ItemRef } | null
+  >(null);
+
+  const path = folderPath(folders.data ?? [], folderId);
+  const current = path.at(-1);
+  const title = folderId ? (current?.title ?? 'Folder') : 'Resources';
+  const entries = sortEntries(itemsOf<ResourceEntry>(list.data), prefs);
+  const notFound = list.isError && list.error instanceof ApiError && list.error.status === 404;
+
+  /** Drops onto a folder (`null`: the Resources root). */
+  const dropOn = (target: string | null, targetTitle: string) => {
+    const d = dragged;
+    setDragged(null);
+    if (!d || !canEdit) return;
+    if (d.kind === 'folder') {
+      // onto itself or its current parent: nothing to move
+      if (d.id === target || d.parentId === target) return;
+      folderActions.move.mutate({
+        id: d.id,
+        title: d.title,
+        parentId: target,
+        parentTitle: targetTitle,
+        fromParentId: d.parentId,
+        fromPosition: d.position,
+      });
+      return;
+    }
+    if (d.item.home === 'resources' && d.item.folderId === target) return;
+    drop.mutate({ item: d.item, folderId: target, folderTitle: targetTitle });
+  };
+  const dropProps = (target: string | null, targetTitle: string) =>
+    canEdit
+      ? {
+          onDragOver: (e: DragEvent) => {
+            if (!dragged) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+          },
+          onDrop: (e: DragEvent) => {
+            e.preventDefault();
+            dropOn(target, targetTitle);
+          },
+        }
+      : {};
+
+  const dir = prefs.sort === 'manual' ? null : directionLabels[prefs.sort];
+
+  return (
+    <>
+      <nav
+        aria-label="Breadcrumb"
+        className="mb-2 flex flex-wrap items-center gap-1 text-sm text-muted"
+      >
+        <Link
+          to={`/s/${spaceId}/resources`}
+          className="rounded px-1 hover:text-ink"
+          {...dropProps(null, 'Resources')}
+        >
+          Resources
+        </Link>
+        {path.slice(0, -1).map((f) => (
+          <span key={f.id} className="flex items-center gap-1">
+            <ChevronRight aria-hidden="true" className="size-3" />
+            <Link
+              to={`/s/${spaceId}/resources/f/${f.id}`}
+              className="rounded px-1 hover:text-ink"
+              {...dropProps(f.id, f.title)}
+            >
+              {f.title}
+            </Link>
+          </span>
+        ))}
+        {folderId && current && (
+          <span className="flex items-center gap-1">
+            <ChevronRight aria-hidden="true" className="size-3" />
+            <span aria-current="page" className="px-1 text-ink">
+              {current.title}
+            </span>
+          </span>
+        )}
+      </nav>
+      <PageTitle>{title}</PageTitle>
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-muted">Sort</span>
+          <select
+            aria-label="Sort"
+            value={prefs.sort}
+            onChange={(e) => {
+              const sort = e.target.value as ResourceSort;
+              setPrefs({ sort, order: defaultOrder[sort] });
+            }}
+            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+          >
+            {sorts.map((s) => (
+              <option key={s} value={s}>
+                {sortLabels[s]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {dir && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Direction: ${dir[prefs.order]}`}
+            onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
+          >
+            <ArrowDownUp aria-hidden="true" />
+            {dir[prefs.order]}
+          </Button>
+        )}
+        {canEdit && !notFound && (
+          <Button
+            className="ml-auto"
+            size="sm"
+            variant="secondary"
+            onClick={() => setCreating(true)}
+          >
+            <FolderPlus aria-hidden="true" />
+            New folder
+          </Button>
+        )}
+      </div>
+
+      <section aria-label="Folder contents" className="mt-4">
+        {list.isPending ? (
+          <p aria-busy="true" className="py-8 text-center text-muted">
+            Loading…
+          </p>
+        ) : notFound ? (
+          <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <p>This folder no longer exists, or it is archived or in the Trash.</p>
+            <Button asChild variant="outline">
+              <Link to={`/s/${spaceId}/resources`}>Go to Resources</Link>
+            </Button>
+          </div>
+        ) : list.isError && !list.data ? (
+          <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <p>Couldn’t load this folder.</p>
+            <Button variant="outline" onClick={() => void list.refetch()}>
+              Retry
+            </Button>
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-surface-raised px-6 py-16 text-center">
+            <Library aria-hidden="true" className="size-8 text-accent" />
+            <p className="text-muted">{folderId ? 'This folder is empty.' : 'No resources yet.'}</p>
+          </div>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+            {entries.map((e) =>
+              e.entry === 'folder' ? (
+                <FolderRow
+                  key={e.id}
+                  folder={e}
+                  spaceId={spaceId}
+                  canEdit={canEdit}
+                  dropTarget={
+                    dragged !== null && !(dragged.kind === 'folder' && dragged.id === e.id)
+                  }
+                  dropProps={dropProps(e.id, e.title)}
+                  onDragStart={() =>
+                    setDragged({
+                      kind: 'folder',
+                      id: e.id,
+                      title: e.title,
+                      parentId: e.parentId,
+                      position: e.position,
+                    })
+                  }
+                  onDragEnd={() => setDragged(null)}
+                  onRename={() => setRenaming(e)}
+                  onMove={() => setMoving({ kind: 'folder', folder: e })}
+                  onDelete={() => folderActions.remove.mutate({ id: e.id, title: e.title })}
+                />
+              ) : e.entry === 'item' ? (
+                <ItemRow
+                  key={e.id}
+                  item={e}
+                  spaceId={spaceId}
+                  base={base}
+                  canEdit={canEdit}
+                  onDragStart={() => setDragged({ kind: 'item', item: refOf(e as TypedItem) })}
+                  onDragEnd={() => setDragged(null)}
+                  onMove={() => setMoving({ kind: 'item', item: refOf(e as TypedItem) })}
+                  onArchive={() =>
+                    itemActions.mutate({
+                      items: [refOf(e as TypedItem)],
+                      action: { kind: 'archive' },
+                    })
+                  }
+                />
+              ) : (
+                <LinkRow key={e.linkId} entry={e} spaceId={spaceId} base={base} />
+              ),
+            )}
+          </ul>
+        )}
+        <LoadMore
+          hasMore={list.hasNextPage}
+          loading={list.isFetchingNextPage}
+          onLoad={() => void list.fetchNextPage()}
+        />
+      </section>
+
+      <NameDialog
+        open={creating}
+        title="New folder"
+        label="Folder name"
+        submitLabel="Create"
+        onClose={() => setCreating(false)}
+        onSubmit={(name) => {
+          setCreating(false);
+          folderActions.create.mutate({ parentId: folderId, title: name });
+        }}
+      />
+      <NameDialog
+        open={renaming !== null}
+        title="Rename folder"
+        label="Folder name"
+        initial={renaming?.title ?? ''}
+        submitLabel="Rename"
+        onClose={() => setRenaming(null)}
+        onSubmit={(name) => {
+          const f = renaming;
+          setRenaming(null);
+          if (f && name !== f.title)
+            folderActions.rename.mutate({ id: f.id, title: name, baseVersion: f.version });
+        }}
+      />
+      <FolderPickerDialog
+        open={moving !== null}
+        spaceId={spaceId}
+        what={
+          moving?.kind === 'folder'
+            ? `“${moving.folder.title}”`
+            : moving
+              ? `“${titleOf(moving.item.title, moving.item.type)}”`
+              : ''
+        }
+        exclude={moving?.kind === 'folder' ? [moving.folder.id] : []}
+        current={folderId}
+        onClose={() => setMoving(null)}
+        onPick={(target, targetTitle) => {
+          const m = moving;
+          setMoving(null);
+          if (!m) return;
+          if (m.kind === 'folder') {
+            if (m.folder.parentId === target) return;
+            folderActions.move.mutate({
+              id: m.folder.id,
+              title: m.folder.title,
+              parentId: target,
+              parentTitle: targetTitle,
+              fromParentId: m.folder.parentId,
+              fromPosition: m.folder.position,
+            });
+          } else
+            itemActions.mutate({
+              items: [m.item],
+              action: { kind: 'move', folderId: target, folderTitle: targetTitle },
+            });
+        }}
+      />
+    </>
+  );
+}
+
+const rowClass = 'group flex min-h-11 items-center gap-3 px-3 py-1.5';
+const titleClass =
+  'min-w-0 flex-1 truncate text-sm text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+
+function FolderRow({
+  folder,
+  spaceId,
+  canEdit,
+  dropTarget,
+  dropProps,
+  onDragStart,
+  onDragEnd,
+  onRename,
+  onMove,
+  onDelete,
+}: {
+  folder: FolderEntry;
+  spaceId: string;
+  canEdit: boolean;
+  dropTarget: boolean;
+  dropProps: object;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onRename: () => void;
+  onMove: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <li
+      data-folder={folder.id}
+      draggable={canEdit}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', folder.title);
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+      className={cn(rowClass, dropTarget && 'hover:bg-surface')}
+      {...dropProps}
+    >
+      <KindIcon kind="folder" />
+      <Link to={`/s/${spaceId}/resources/f/${folder.id}`} className={titleClass}>
+        {folder.title}
+      </Link>
+      <span className="text-xs text-muted">Folder</span>
+      {canEdit && (
+        <RowMenu
+          title={folder.title}
+          actions={[
+            { label: 'Rename', onSelect: onRename },
+            { label: 'Move to…', onSelect: onMove },
+            { label: 'Delete', onSelect: onDelete },
+          ]}
+        />
+      )}
+    </li>
+  );
+}
+
+function ItemTitle({
+  item,
+  spaceId,
+  base,
+  children,
+}: {
+  item: TypedItem;
+  spaceId: string;
+  base: string;
+  children?: ReactNode;
+}) {
+  const taskLink = usePanelLink(base);
+  const eventLink = usePanelLink(base, 'event');
+  const label = titleOf(item.title, item.type);
+  if (item.type === 'document')
+    return (
+      <Link
+        to={documentPath(spaceId, item.id)}
+        state={{ from: { path: base, label: 'Resources' } }}
+        className={titleClass}
+      >
+        {label}
+        {children}
+      </Link>
+    );
+  const l = item.type === 'task' ? taskLink(item.id) : eventLink(item.id);
+  return (
+    <Link
+      to={l.to}
+      state={l.state}
+      replace={l.replace}
+      {...(item.type === 'task' ? { 'data-task-link': item.id } : { 'data-event-link': item.id })}
+      className={titleClass}
+    >
+      {label}
+      {children}
+    </Link>
+  );
+}
+
+function ItemRow({
+  item,
+  spaceId,
+  base,
+  canEdit,
+  onDragStart,
+  onDragEnd,
+  onMove,
+  onArchive,
+}: {
+  item: ItemEntry;
+  spaceId: string;
+  base: string;
+  canEdit: boolean;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onMove: () => void;
+  onArchive: () => void;
+}) {
+  const typed = item as TypedItem;
+  return (
+    <li
+      data-item={item.id}
+      draggable={canEdit}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', item.title);
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+      className={rowClass}
+    >
+      <KindIcon kind={item.type} />
+      <ItemTitle item={typed} spaceId={spaceId} base={base} />
+      {canEdit && (
+        <RowMenu
+          title={titleOf(item.title, item.type)}
+          actions={[
+            { label: 'Move to…', onSelect: onMove },
+            { label: 'Archive', onSelect: onArchive },
+          ]}
+        />
+      )}
+    </li>
+  );
+}
+
+/** An item stored elsewhere in Resources and linked to this folder: marked as a link. */
+function LinkRow({ entry, spaceId, base }: { entry: LinkEntry; spaceId: string; base: string }) {
+  return (
+    <li data-link={entry.linkId} className={rowClass}>
+      <KindIcon kind={entry.item.type} />
+      <ItemTitle item={entry.item} spaceId={spaceId} base={base} />
+      <span className="flex items-center gap-1 rounded-full border border-border-strong px-2 py-0.5 text-xs text-muted">
+        <Link2 aria-hidden="true" className="size-3" />
+        Link
+      </span>
+    </li>
+  );
+}

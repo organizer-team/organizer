@@ -1,0 +1,386 @@
+import { ApiError } from '@organizer/shared';
+import { storageErrorText } from '../api/storage.ts';
+import type { TypedItem } from '@organizer/shared';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { createMemoryRouter, RouterProvider, useParams } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { AppProviders } from '../App.tsx';
+import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
+import { API, server, testApi } from '../test/msw.ts';
+import { area, project, uuid } from '../test/para-fixtures.ts';
+import { docItem, eventItem, folderNode, taskItem } from '../test/storage-fixtures.ts';
+import { InboxPage, isTyping } from './InboxPage.tsx';
+
+const S = personalSpace.id;
+const VIEWER = sampleSpaces[2]!.id;
+
+interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+/** A stateful Inbox: moves and archives take items out, Undo brings them back. */
+function inboxServer(
+  initial: TypedItem[],
+  opts: { archiveError?: string; failRemove?: boolean } = {},
+) {
+  let items = [...initial];
+  const calls: Call[] = [];
+  const record = async (request: Request) => {
+    const text = await request.text();
+    const call = {
+      method: request.method,
+      path: new URL(request.url).pathname,
+      body: text ? (JSON.parse(text) as unknown) : null,
+    };
+    calls.push(call);
+    return call;
+  };
+  const find = (id: string) => initial.find((i) => i.id === id)!;
+  server.use(
+    http.get(`${API}/api/spaces/:id/inbox`, () => HttpResponse.json({ items, nextCursor: null })),
+    http.get(`${API}/api/spaces/:id/members`, () => HttpResponse.json({ members: [] })),
+    http.get(`${API}/api/spaces/:id/folders`, () =>
+      HttpResponse.json({ folders: [folderNode(1), folderNode(2, 1, 'Recipes')] }),
+    ),
+    http.get(`${API}/api/spaces/:id/projects`, () =>
+      HttpResponse.json({ items: [project(1, { title: 'Holiday' })], nextCursor: null }),
+    ),
+    http.get(`${API}/api/spaces/:id/areas`, () =>
+      HttpResponse.json({ items: [area(1, { title: 'Health' })], nextCursor: null }),
+    ),
+    http.post(`${API}/api/:kind/:id/move`, async ({ request, params }) => {
+      const c = await record(request);
+      const body = c.body as { home?: string };
+      const id = params.id as string;
+      if (body.home === 'inbox') items = [find(id), ...items.filter((i) => i.id !== id)];
+      else items = items.filter((i) => i.id !== id);
+      return HttpResponse.json(find(id));
+    }),
+    http.post(`${API}/api/:kind/:id/archive`, async ({ request, params }) => {
+      await record(request);
+      if (opts.archiveError)
+        return HttpResponse.json({ error: opts.archiveError }, { status: 409 });
+      items = items.filter((i) => i.id !== params.id);
+      return HttpResponse.json(find(params.id as string));
+    }),
+    http.post(`${API}/api/:kind/:id/unarchive`, async ({ request, params }) => {
+      await record(request);
+      items = [find(params.id as string), ...items];
+      return HttpResponse.json(find(params.id as string));
+    }),
+    http.post(`${API}/api/links/batch`, async ({ request }) => {
+      const c = await record(request);
+      const body = c.body as { add?: { from: unknown; to: unknown }[]; remove?: string[] };
+      return HttpResponse.json({
+        results: [
+          ...(body.add ?? []).map((a, i) => ({
+            ok: true,
+            link: {
+              id: uuid(9800 + i),
+              spaceId: S,
+              from: a.from,
+              to: a.to,
+              position: 'a0',
+            },
+          })),
+          ...(body.remove ?? []).map(() =>
+            opts.failRemove ? { error: 'not_found' } : { ok: true },
+          ),
+        ],
+      });
+    }),
+    http.post(`${API}/api/tasks`, async ({ request }) => {
+      const c = await record(request);
+      const t = taskItem(50, { title: (c.body as { title: string }).title });
+      items = [t, ...items];
+      return HttpResponse.json(t, { status: 201 });
+    }),
+    http.post(`${API}/api/documents`, async ({ request }) => {
+      const c = await record(request);
+      const d = docItem(50, { title: (c.body as { title: string }).title });
+      items = [d, ...items];
+      return HttpResponse.json(d, { status: 201 });
+    }),
+  );
+  return { calls };
+}
+
+function Panel({ kind }: { kind: string }) {
+  const params = useParams();
+  return (
+    <aside aria-label="Panel">
+      <p>{`${kind} panel ${params.taskId ?? params.eventId ?? params.id}`}</p>
+      <label>
+        Panel field
+        <textarea />
+      </label>
+      <button type="button">Panel button</button>
+    </aside>
+  );
+}
+
+function renderInbox(spaceId = S) {
+  const fake = fakeApi();
+  const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/s/:spaceId/inbox',
+        element: <InboxPage />,
+        children: [
+          { path: 'tasks/:taskId', element: <Panel kind="task" /> },
+          { path: 'events/:eventId', element: <Panel kind="event" /> },
+        ],
+      },
+      { path: '/s/:spaceId/documents/:id', element: <Panel kind="document" /> },
+    ],
+    { initialEntries: [`/s/${spaceId}/inbox`] },
+  );
+  render(
+    <AppProviders api={api} queryClient={seededQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return { router };
+}
+
+const three = () => [taskItem(1), docItem(2), eventItem(3)];
+const rows = async () => {
+  const list = await screen.findByRole('region', { name: 'Inbox items' });
+  return within(list).findAllByRole('listitem');
+};
+
+describe('Inbox', () => {
+  it('lists tasks, documents and events in the API order', async () => {
+    inboxServer(three());
+    renderInbox();
+    const r = await rows();
+    expect(r.map((x) => within(x).getByRole('link').textContent)).toEqual([
+      'Task 1',
+      'Doc 2',
+      'Event 3',
+    ]);
+    expect(within(r[1]!).getByRole('link')).toHaveAttribute(
+      'href',
+      `/s/${S}/documents/${uuid(8002)}`,
+    );
+  });
+
+  it('empty: "Inbox is empty — nice"', async () => {
+    inboxServer([]);
+    renderInbox();
+    expect(await screen.findByText('Inbox is empty — nice')).toBeVisible();
+  });
+
+  it('Archive on a row: gone at once, one toast; Undo unarchives', async () => {
+    const { calls } = inboxServer(three());
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Archive' }));
+    expect(await screen.findByText('Archived “Task 1”')).toBeVisible();
+    expect(calls[0]).toEqual({
+      method: 'POST',
+      path: `/api/tasks/${uuid(3001)}/archive`,
+      body: { baseVersion: 1 },
+    });
+    await waitFor(async () => expect(await rows()).toHaveLength(2));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.at(-1)).toMatchObject({ path: `/api/tasks/${uuid(3001)}/unarchive` }),
+    );
+    await waitFor(async () => expect(await rows()).toHaveLength(3));
+  });
+
+  it('a refused archive brings the row back with the reason', async () => {
+    inboxServer(three(), { archiveError: 'archived' });
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Archive' }));
+    expect(await screen.findByText('That folder is archived and read only')).toBeVisible();
+    await waitFor(async () => expect(await rows()).toHaveLength(3));
+  });
+
+  it('multi-select with Shift+click, Move to… a folder: one toast, one Undo for all', async () => {
+    const { calls } = inboxServer(three());
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Task 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Event 3' }), { shiftKey: true });
+    expect(screen.getByText('3 selected')).toBeVisible();
+    const bar = screen.getByRole('toolbar', { name: 'Selection' });
+    await userEvent.click(within(bar).getByRole('button', { name: 'Move to…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move 3 items to…' });
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Recipes' }));
+    expect(await screen.findByText('Moved 3 items to Recipes')).toBeVisible();
+    expect(calls.map((c) => c.body)).toEqual([
+      { folderId: uuid(7002) },
+      { folderId: uuid(7002) },
+      { folderId: uuid(7002) },
+    ]);
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls).toHaveLength(6));
+    expect(calls.slice(3).map((c) => c.body)).toEqual([
+      { home: 'inbox' },
+      { home: 'inbox' },
+      { home: 'inbox' },
+    ]);
+  });
+
+  it('Select all, then Link to… a project: to Resources and linked; Undo unlinks and returns', async () => {
+    const { calls } = inboxServer([taskItem(1), docItem(2)]);
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+    expect(screen.getByText('2 selected')).toBeVisible();
+    const bar = screen.getByRole('toolbar', { name: 'Selection' });
+    await userEvent.click(within(bar).getByRole('button', { name: 'Link to…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link 2 items to…' });
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
+    expect(await screen.findByText('Linked 2 items to Holiday')).toBeVisible();
+    expect(calls.find((c) => c.path.includes(uuid(3001)))).toEqual({
+      method: 'POST',
+      path: `/api/tasks/${uuid(3001)}/move`,
+      body: { home: 'resources' },
+    });
+    // the moves first, then ONE batch with both links
+    const batches = calls.filter((c) => c.path === '/api/links/batch');
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.body).toMatchObject({
+      add: [
+        { from: { type: 'project', id: uuid(1001) }, to: { type: 'task', id: uuid(3001) } },
+        { from: { type: 'project', id: uuid(1001) }, to: { type: 'document', id: uuid(8002) } },
+      ],
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.filter((c) => (c.body as { remove?: unknown })?.remove)).toEqual([
+        expect.objectContaining({ body: { remove: [uuid(9800), uuid(9801)] } }),
+      ]),
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => (c.body as { home?: string })?.home === 'inbox')).toHaveLength(2),
+    );
+  });
+
+  it('Undo of Link to…: an item whose link could not be removed is not moved back', async () => {
+    const { calls } = inboxServer([taskItem(1)], { failRemove: true });
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Link to…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link “Task 1” to…' });
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Couldn’t undo 1 item. Try again')).toBeVisible();
+    expect(calls.filter((c) => (c.body as { home?: string })?.home === 'inbox')).toHaveLength(0);
+  });
+
+  it('keys inside the open task panel are not Inbox shortcuts', async () => {
+    const { calls } = inboxServer(three());
+    renderInbox();
+    await rows();
+    await userEvent.keyboard('j');
+    await userEvent.keyboard('{Enter}');
+    const field = await screen.findByLabelText('Panel field');
+    field.focus();
+    await userEvent.keyboard('e');
+    await userEvent.click(screen.getByRole('button', { name: 'Panel button' }));
+    await userEvent.keyboard('ex');
+    expect(calls).toHaveLength(0);
+    expect(screen.queryByText(/selected/)).toBeNull();
+  });
+
+  it('keyboard: J/K move, X selects, E archives the selection, Esc clears', async () => {
+    const { calls } = inboxServer(three());
+    renderInbox();
+    await rows();
+    await userEvent.keyboard('j');
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Task 1' })).toHaveFocus());
+    await userEvent.keyboard('x');
+    await userEvent.keyboard('j');
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Doc 2' })).toHaveFocus());
+    await userEvent.keyboard('x');
+    expect(screen.getByText('2 selected')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByText('2 selected')).toBeNull();
+    await userEvent.keyboard('x');
+    await userEvent.keyboard('k');
+    await userEvent.keyboard('x');
+    await userEvent.keyboard('e');
+    expect(await screen.findByText('Archived 2 items')).toBeVisible();
+    expect(calls.map((c) => c.path).sort()).toEqual(
+      [`/api/documents/${uuid(8002)}/archive`, `/api/tasks/${uuid(3001)}/archive`].sort(),
+    );
+  });
+
+  it('keyboard: L and M open the pickers for the current row; Enter opens it', async () => {
+    inboxServer(three());
+    const { router } = renderInbox();
+    await rows();
+    await userEvent.keyboard('j');
+    await userEvent.keyboard('l');
+    expect(await screen.findByRole('dialog', { name: 'Link “Task 1” to…' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.keyboard('m');
+    expect(await screen.findByRole('dialog', { name: 'Move “Task 1” to…' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    act(() => document.body.focus());
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByText(`task panel ${uuid(3001)}`)).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/s/${S}/inbox/tasks/${uuid(3001)}`);
+  });
+
+  it('shortcuts are ignored while typing in the add row', async () => {
+    const { calls } = inboxServer(three());
+    renderInbox();
+    await rows();
+    await userEvent.type(screen.getByLabelText('Add to Inbox'), 'jxe');
+    expect(screen.queryByText(/selected/)).toBeNull();
+    expect(calls).toHaveLength(0);
+    expect(isTyping(screen.getByLabelText('Add to Inbox'))).toBe(true);
+    expect(isTyping(screen.getByRole('checkbox', { name: 'Select Task 1' }))).toBe(false);
+  });
+
+  it('quick add: Enter adds a task, "/doc " a document, "/event" opens the event panel', async () => {
+    const { calls } = inboxServer([]);
+    const { router } = renderInbox();
+    const input = await screen.findByLabelText('Add to Inbox');
+    await userEvent.type(input, 'Buy milk{Enter}');
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        path: '/api/tasks',
+        body: { spaceId: S, title: 'Buy milk' },
+      }),
+    );
+    await userEvent.type(input, '/doc Packing list{Enter}');
+    await waitFor(() =>
+      expect(calls[1]).toMatchObject({ path: '/api/documents', body: { title: 'Packing list' } }),
+    );
+    await userEvent.type(input, '/event{Enter}');
+    expect(await screen.findByText('event panel new')).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/s/${S}/inbox/events/new`);
+  });
+
+  it('viewer: no add row, no checkboxes, no actions', async () => {
+    inboxServer(three());
+    renderInbox(VIEWER);
+    const r = await rows();
+    expect(within(r[0]!).queryByRole('checkbox')).toBeNull();
+    expect(within(r[0]!).queryByRole('button')).toBeNull();
+    expect(screen.queryByLabelText('Add to Inbox')).toBeNull();
+  });
+});
+
+describe('storageErrorText', () => {
+  it('a 409 conflict asks for a refresh', () => {
+    expect(storageErrorText(new ApiError(409, 'conflict', null, null))).toBe(
+      'Changed by someone since — refresh',
+    );
+  });
+});

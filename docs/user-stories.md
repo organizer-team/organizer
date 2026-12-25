@@ -102,6 +102,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: API returns `403 missing_email` (today generic `403 forbidden`). Manual check before deploy: how Keycloak itself behaves when a Google/GitHub account has no email (it may stop the flow before Organizer).
+**Web status:** not done: c6 shows "Your Organizer account was deleted." with "Delete sign-in account" and "Sign out" (2026-12-25, step 7); open: the other conditions are not checked against this story yet.
 
 ### ON-03 First sign-in creates my personal space
 **As a** new user, **I want** to land in my own space right after my first sign-in, **so that** I can start working at once.
@@ -143,7 +144,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on invite stories and NV-07. Universal links (iOS) / App Links (Android) need domain association files on organizer.zettelkast.com (deploy task; answered: para-model.md k).
-**Web status:** not done: the return to the link after sign-in works; 1–4 for tasks, events and documents (no access, in trash, no longer exists; 2026-12-25); open: other item screens (step 7), 5 (the invite screen is a placeholder); 6 is mobile.
+**Web status:** not done: the return to the link after sign-in works; 1–4 for tasks, events and documents (no access, in trash, no longer exists; 2026-12-25); "Open in trash" for editors and owners (2026-12-25, step 7); open: projects, areas and folders; 5: the invite screen keeps the link through sign-in (2026-12-25, step 7); 6 is mobile.
 
 ### ON-06 Session expiry
 **As a** signed-in user, **I want** my session to renew without interrupting me, and to sign in again without losing my work when it cannot, **so that** I don't lose edits.
@@ -202,7 +203,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on Live updates (access_revoked).
-**Web status:** not done: 1, 3 (the entry is labelled "Create space") and 9 are covered; open: 2 (the URL and the last space change, the content screens are placeholders), 4 (more than 100 spaces), 5–7 (live updates) and 8 (load error in the switcher).
+**Web status:** not done: 1, 2 (switching keeps the current section when it exists, else the Inbox; 2026-12-25, step 7), 3 (the entry is labelled "Create space") and 9 are covered; open: 4 (more than 100 spaces), 5–7 (live updates) and 8 (load error in the switcher).
 
 ### NV-03 Area tree
 *Replaced by PA-01 (sections in the sidebar) and PA-08 (Resources and folders).*
@@ -236,6 +237,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: new search route. Decided: results include everything the user can open, regardless of role.
+**Web status:** not done: Cmd/Ctrl+K palette (recent items, commands, up to 8 results of the current space with the match highlighted, arrows + Enter, Esc) and the results page `/s/:spaceId/search` (type and place filters, "All spaces" with the space name, snippets with the match, Load more, the "Type 3+ characters to search document text" hint) (2026-12-25, step 7); open: results from all spaces in the palette (current space only, as the step-7 plan asks), grouping by type, switching the active space when opening a result of another space (the item opens by its own URL under the current space), the c4 and c5 texts ("No matches in this space.", "Couldn’t search. Try again." without Retry), the 300 ms debounce in the palette (200 ms).
 
 ### NV-06 Quick create
 **As an** editor or owner, **I want** to create a new item from wherever I am, **so that** I can capture things fast.
@@ -261,6 +263,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** I lose access to the space while an item is open, **when** the live update arrives, **then** the item closes and I see the "no access" screen.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: tasks, events and documents show the three texts; "Open in trash" for editors and owners on the in-trash screen (2026-12-25, step 7); open: projects, areas and folders, c5 for every screen.
 
 ### NV-08 Mobile navigation
 **As a** mobile user, **I want** navigation that feels native, **so that** the app is easy to use with one hand.
@@ -362,6 +365,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Limit 200 characters after trimming, same as the API (`SpaceName`). Duplicate names are allowed.
+**Web status:** not done: the Create space dialog from the switcher creates the space and switches to it (step 2); open: c3 counter, c5 "Invite people" in the empty state, c6 text.
 
 ### SP-02 Rename a space
 **As an** owner (or the user of a personal space), **I want** to rename a space, **so that** its name stays meaningful.
@@ -375,6 +379,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** the save fails, **when** the server returns an error, **then** the field shows my unsaved name and "Couldn't save. Try again."
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: the name in space settings (owners; others read only), Rename with `baseVersion`, "Space renamed" (2026-12-25, step 7); open: c3 text (the button is disabled), c4 conflict choice (a toast with the API reason), c5, c6 texts.
 
 ### SP-03 Delete a space
 **As an** owner, **I want** to delete a space I no longer need, **so that** it stops cluttering everyone's list, with a 30-day chance to undo.
@@ -389,6 +394,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Where a deleted space can be restored from (it no longer appears in the switcher) is decided in the Trash epic.
+**Web status:** not done: "Delete space" for owners with the name typed exactly, moved to the personal space with "<name> moved to Trash"; personal space: "can’t be deleted" note; restore from `/spaces/deleted` (2026-12-25, step 7); open: Undo in the toast, c5 (live: other members), c6 text (the API reason as a message).
 
 ### SP-04 Space settings screen
 **As a** member, **I want** one place for a space's name, members and invites, **so that** I can see and (as owner) manage who has access.
@@ -402,6 +408,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 53: no sidebar or Home chip entry.
+**Web status:** not done: `/s/:spaceId/settings` with Name, Members, Invites (owners), Leave or delete; editors and viewers read only; personal space: "Personal spaces can’t be shared. Create a new space to work with others." (2026-12-25, step 7); open: the entry in the switcher menu (the URL only), "New space" button in c3, c4 live role switch without refetch, c5 "Couldn’t load settings" with Retry (per-section messages).
 
 ### SP-05 Members list
 **As a** member, **I want** to see who is in the space and their role, **so that** I know who can see and change content.
@@ -415,6 +422,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: editors and viewers can see the member list, including emails.
+**Web status:** not done: avatar, name, email, role, "(you)"; former members on demand (2026-12-25, step 7); open: ordering by role, paging over 100 (the API returns all), c4 live refresh beyond the members list refetch.
 
 ### SP-06 Change a member's role
 **As an** owner, **I want** to change a member's role, **so that** people have the right level of access.
@@ -429,6 +437,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 7. **Given** the change fails, **when** the server returns an error, **then** the row keeps the old role and shows "Couldn't change the role."
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: role select for owners, "<name> is now <role>" toast, API refusals (`last_owner`) as toasts (2026-12-25, step 7); open: c3 disabled options and hint, c4 self-demotion warning, c6 conflict, c7 text.
 
 ### SP-07 Remove a member
 **As an** owner, **I want** to remove a member, **so that** they no longer have access.
@@ -442,6 +451,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** removal fails, **when** the server returns an error, **then** the member stays and I see "Couldn't remove <name>."
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: Remove with a confirmation (owners), the row disappears (2026-12-25, step 7); open: c1 exact text, c3 disabled for the only owner (the API refuses), c4 texts, c5 "Leave" on my own row (Leave space is in its own section), c6 text.
 
 ### SP-08 Leave a space
 **As a** member, **I want** to leave a space, **so that** it no longer appears in my list.
@@ -454,6 +464,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** leaving fails, **when** the server returns an error, **then** I stay in the space and see "Couldn't leave the space."
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: Leave space with a confirmation, to the personal space with "You left <space>"; `last_owner` shown in the dialog; hidden in a personal space (2026-12-25, step 7); open: the c3 actions "Manage members" / "Delete space", c5 text.
 
 ### SP-09 Create an invite
 **As an** owner, **I want** to create an invite link for a specific email and role, **so that** I can bring a person into the space.
@@ -470,6 +481,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** The app sends no emails in v1; the owner shares the link.
+**Web status:** not done: email + role (Editor default, Viewer) → the link shown once with "Copy link" and "The link works once, for that email, for 7 days"; hidden in a personal space (2026-12-25, step 7); open: c2 text ("Enter a valid email address."), c3 and c4 (the API has no such checks), c8 text, a dialog instead of the inline form.
 
 ### SP-10 Invites list and revoke
 **As an** owner, **I want** to see invites and revoke unused ones, **so that** I control who can still join.
@@ -484,6 +496,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: all invites listed, newest first, paged by 100; a "Pending only" filter is on by default. Backend change: revoke keeps the row (`revoked_at`) and the list route returns all statuses.
+**Web status:** not done: invites with email, role, status (Pending / Accepted / Expired / Revoked), expiry or created date, Revoke on pending ones; "No invites yet." (2026-12-25, step 7); open: created by, who accepted, the revoke confirmation, the "Pending only" filter, c4 live (refetch on the invite events only through list refresh), c6 text, paging over 100.
 
 ### SP-11 Accept an invite
 **As an** invited person, **I want** to open the link and join the space, **so that** I can start working with the others.
@@ -497,6 +510,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: "Decline" only navigates away. Backend change: the invite screen needs `GET /api/invites/:token` (today there is no way to read an invite before accepting).
+**Web status:** not done: signed out a prompt with "Sign in" (the link is the return target), then the space, inviter and role with "Join <space>", "You joined <space> as <role>" and the space opens; the button is disabled while joining (2026-12-25, step 7); open: "Decline".
 
 ### SP-12 Invite errors
 **As an** invited person, **I want** a clear explanation when an invite can't be used, **so that** I know what to do.
@@ -514,6 +528,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: today accept returns 410 `invite_invalid` for unknown, used, revoked, wrong email, trashed and purged space alike, and checks email verification before the invite. The new `GET /api/invites/:token` must return a distinct code per case and check the invite first. With `revoked_at` (decision 17) revoked invites can be told apart; invites of a purged space are deleted with it and show "This invite link is invalid".
+**Web status:** not done: an own screen for every code (expired, used, revoked, invalid, another email with the masked address, email not verified, already a member with "Open the space", space deleted, personal space) (2026-12-25, step 7); open: the exact texts of c1–c8, "Sign in with another account" (c5), "Try again" (c6), c7 opening the space directly, c9 Retry.
 
 ### Could
 - SP-13 Space icon or colour.
@@ -545,7 +560,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Replaces NV-03 (area tree). Section order per decision 42. Web sidebar entries only open their screen; the folder tree (expanded state stored per device) and its drag-and-drop live on the Resources screen (decision 53).
 
-**Web status:** not done: the Projects and Areas entries open their real screens (2026-12-25); open: the rest of the sidebar sections are placeholders (Inbox, Resources, Archive, Trash).
+**Web status:** not done: the Projects and Areas entries open their real screens (2026-12-25); Inbox, Resources, Archive and Trash open their screens; Search opens the palette (2026-12-25, step 7).
 
 ### PA-02 Inbox
 **As a** member, **I want** an Inbox where new, unsorted items wait, **so that** I can capture quickly and sort later.
@@ -562,6 +577,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 23). Items created without a chosen place go here (NV-06, TK-01).
+**Web status:** not done: the Inbox screen: items newest first with type icon and title (tasks: due date), hover actions (the "⋯" menu below 768 px) Link to… (moves to the Resources root and links), Move to… (folder picker), Archive, multi-select (checkboxes, Shift ranges, Select all) with one Undo toast, keyboard J/K/X/L/M/E/Enter/Esc, quick add (Enter task, "/doc " document, "/event" event panel), live updates, viewers without actions, refused actions restore the rows with the reason (2026-12-25, step 7); open: created by / when, status and assignee in the row, Delete and Done in the row actions, Move to Inbox, c4 ("Link to…" moves to Resources as the step-7 plan asks; linking without moving is in the item's link editor), c5 text ("Inbox is empty — nice" per the step-7 plan, no create buttons), the count in the sidebar, c8 texts.
 
 ### PA-03 Create and edit a project
 **As an** editor or owner, **I want** to create projects with a deadline and status, **so that** I can track outcomes with an end.
@@ -663,6 +679,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Replaces the former area stories (create, rename, move, order). Backend change: folders only in Resources; positions on items, folders and links (decision 26). Folder nesting is limited to 20 levels (answered: para-model.md k).
+**Web status:** not done: folders and root items (subfolders first), breadcrumb, link entries marked "Link", New folder, Rename (`baseVersion`), Delete (Undo), Move to… (itself and its subfolders excluded), drag of items and folders onto folders and breadcrumb links with the API's refusals as toasts, "This folder is empty", sorts Manual / Title / Recently updated / Date created, viewers read only (2026-12-25, step 7); open: reordering by drag inside a list, a folder tree beside the list, "Add link here", Inbox as a Move to… target, the conflict choice of c3 (a toast), the c7 text (the API reason is shown).
 
 ### PA-09 An item's home and links
 **As a** member, **I want** to see where an item lives and what it is linked to, **so that** I understand its context.
@@ -706,7 +723,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 22). Archive has no expiry; archived items are not purged.
 
-**Web status:** not done: archive with the linked-items choice (keep, archive too, Inbox) and Undo for 5 s; open: the Archive screen (unarchive from there).
+**Web status:** not done: archive with the linked-items choice (keep, archive too, Inbox) and Undo for 5 s; Archive on Inbox and Resources items with Undo; the Archive screen with Unarchive (back to its place, or the Inbox / the Resources root with a toast saying so) (2026-12-25, step 7); open: the "Archived on <date> by <name>" banner with Unarchive on the item screens, the c8 text.
 
 ### PA-12 Archive section
 **As a** member, **I want** to browse the archive, **so that** I can find and restore old work.
@@ -720,6 +737,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** the list is long, **when** I scroll, **then** the next 100 load.
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: the Archive screen grouped by kind (Projects, Areas, Folders, Documents, Tasks, Events), newest first, archived date, Unarchive with "restored to Inbox" / "restored to Resources" when the place is gone, archived objects open read only, "Nothing archived.", Load more (2026-12-25, step 7); open: the section tabs (grouped by kind instead), search, archived by whom, multi-select and Delete.
 
 ### PA-13 Delete a project, area or folder
 **As an** editor or owner, **I want** to delete a project, area or folder, **so that** mistakes and clutter go away, with a chance to undo.
@@ -886,7 +904,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Offline editing is not a v1 goal; unsent changes live only in the open editor and are lost if the tab is closed.
-**Web status:** not done: the connection indicator (Connected / Reconnecting / Offline after 30 s or no network; edits stay in the local Yjs document and are sent on reconnect) (2026-12-25); open: "Saving…" / "Saved", the leave confirmation.
+**Web status:** not done: the connection indicator (Connected / Reconnecting / Offline after 30 s or no network; edits stay in the local Yjs document and are sent on reconnect) (2026-12-25); "Saving…" / "Saved" in the header (a title save or edits the server has not confirmed) (2026-12-25, step 7); open: the leave confirmation.
 
 ### DC-08 Access changes while a document is open
 **As a** member, **I want** the open document to follow changes to my access or to the document itself, **so that** I never edit something I'm no longer allowed to.
@@ -1256,7 +1274,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
-**Web status:** not done: moving or resizing a recurring occurrence in the Calendar asks "Only this event / This and following / All events" (Cancel keeps it), the occurrence routes with the scope (2026-12-25); field edits in the event panel ask the same three choices (the title on blur or Enter; location, repeat and the all-day switch only "This and following" / "All events"), Undo except for "This and following" (2026-12-25); open: the "modified" mark.
+**Web status:** not done: moving or resizing a recurring occurrence in the Calendar asks "Only this event / This and following / All events" (Cancel keeps it), the occurrence routes with the scope (2026-12-25); field edits in the event panel ask the same three choices (the title on blur or Enter; location, repeat and the all-day switch only "This and following" / "All events"), Undo except for "This and following" (2026-12-25); an Undo after someone else changed the event restores nothing and says "Changed by <name> since — can’t undo" (2026-12-25, step 7); open: the "modified" mark.
 
 ### EV-07 Calendar month view
 **As a** member, **I want** a month calendar, **so that** I can see what's coming.
@@ -1366,6 +1384,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: viewers see the trash read only.
+**Web status:** not done: the Trash screen newest first with type icon, "Deleted by <name> · <when> · N days left", folders with "N items inside", viewers read only, "Trash is empty.", "Couldn’t load the Trash" with Retry, live updates, Load more (2026-12-25, step 7); open: the section tabs, search, opening a folder's contents, the c5 text.
 
 ### TR-02 Preview a deleted item
 **As a** member, **I want** to open a deleted item, **so that** I can check it before restoring.
@@ -1392,6 +1411,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Restore creates a new version (Version history).
+**Web status:** not done: Restore with "<title> restored"; an item under a trashed folder asks to restore it to the Inbox (`toInbox`) and says "restored to Inbox"; a folder under a trashed folder says to restore that folder first (2026-12-25, step 7); open: "Restore folder too", "Open" in the toast, the c6 texts.
 
 ### TR-04 Deleted spaces
 **As an** owner, **I want** to restore a space I deleted, **so that** a mistaken deletion is not final for 30 days.
@@ -1435,6 +1455,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** **Backend change:** manual permanent delete, owner only (decision 30). Version history of a permanently deleted item is removed with it (decision 31).
+**Web status:** not done: Delete forever (owners) with "Delete <title> forever?" / "This can’t be undone.", Empty trash (owners) confirmed, entries restored meanwhile reported (2026-12-25, step 7); open: the N in the Empty trash question, the c5 per-entry text.
 
 ### Could
 - TR-07 Restore several selected entries at once.
@@ -1516,7 +1537,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided and implemented: restore only with no other users' connections (own tabs ok).
-**Web status:** not done: "Restore this version" through collab, disabled with "Others are editing — restore when you're alone" while another user is connected (own tabs allowed), "Version restored", "Couldn’t restore this version.", viewers have no restore (2026-12-25); open: the confirmation, names in the disabled text, the c4 text.
+**Web status:** not done: "Restore this version" through collab, disabled with "Others are editing — restore when you're alone" while another user is connected (own tabs allowed), "Version restored", "Couldn’t restore this version.", viewers have no restore (2026-12-25); the confirmation "Restore this version? The current text is kept as a version." (2026-12-25, step 7); open: names in the disabled text, the c4 text.
 
 ### VH-06 Link changes in project and area history
 **As a** member, **I want** to see when items were linked or unlinked, **so that** I can understand and undo changes to a project's scope.
@@ -1853,6 +1874,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Renamed from "Settings" (decision 49).
+**Web status:** not done: Profile, Appearance (Theme, Style, Week starts on), Account (2026-12-25, step 7); open: About, c2 "Couldn’t load settings" with Retry.
 
 ### ST-02 Profile and display name
 **As a** user, **I want** to set the name others see, **so that** colleagues recognise me.
@@ -1866,6 +1888,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 10): display name stored in Organizer. Display name 1–100 characters, trimmed (decided 2026-12-12).
+**Web status:** not done: avatar and email read only, display name autosaved (trimmed; empty uses the sign-in name) (2026-12-25, step 7); open: "Managed by Google/GitHub", c3 (an empty name clears the custom name instead of being refused), c5 text.
 
 ### ST-03 Theme
 **As a** user, **I want** to choose light or dark mode, **so that** the app is comfortable to look at.
@@ -1877,6 +1900,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Stored per account (backend: user preferences). Stored per account (decided 2026-12-12).
+**Web status:** done (2026-12-24): Light, Dark, System, saved per account.
 
 ### ST-04 First day of week
 **As a** user, **I want** to choose the first day of the week, **so that** calendars match my habits.
@@ -1888,6 +1912,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 29. Stored per account.
+**Web status:** done (2026-12-25): Monday, Sunday, Saturday in Settings; Calendar follows.
 
 ### ST-05 Sign out
 **As a** user, **I want** to sign out, **so that** nobody else uses my account on this device.
@@ -1900,6 +1925,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** sign-out can't reach the server, **when** it fails, **then** I am still signed out locally (tokens removed).
 
 **Platform:** both · **Priority:** Must
+**Web status:** not done: "Sign out everywhere" ends the Keycloak session (end-session), every tab follows; tokens removed first (2026-12-25, step 7); open: c2 unsaved-changes question.
 
 ### ST-06 Delete account
 **As a** user, **I want** to delete my account, **so that** my personal data is removed.
@@ -1918,6 +1944,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decisions 10, 37, 38). Required by the App Store for apps with sign-up. The Keycloak user is deleted too, by the user on Keycloak's own page (`kc_action=delete_account`); the API holds no Keycloak admin secret (decision 38; para-model.md i.8).
+**Web status:** not done: explanation, blocking spaces from `GET /api/me/deletion-check` (Delete disabled), the email typed, `DELETE /api/me` (`email_mismatch`, `sole_owner` messages), own tokens dropped and `kc_action=delete_account`; the return with `cancelled` / `error` shows "Your sign-in account was not deleted" with "Delete sign-in account" / "Try again" (2026-12-25, step 7); open: "Manage members" / "Delete space" per blocking space, c7 warning text about other apps, c6 exact text.
 
 ### ST-07 About
 **As a** user, **I want** to see the app version and legal links, **so that** I can report problems and read the policies.
@@ -1940,6 +1967,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decision 49. Stored per account in `users.settings`, like Theme. Backend change (item 17): `style: calm|vivid` in the preferences schemas, no migration.
+**Web status:** done (2026-12-24): Calm and Vivid, saved per account.
 
 ### Could
 - ST-08 Export all my data.

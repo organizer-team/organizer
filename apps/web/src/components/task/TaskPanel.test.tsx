@@ -208,6 +208,11 @@ describe('panel routing', () => {
     renderAt(`/s/${S}/tasks/${missing}`);
     expect(await within(await panel()).findByText(text)).toBeInTheDocument();
     expect(screen.queryByLabelText('Title')).toBeNull();
+    if (status === 'trashed')
+      expect(await screen.findByRole('link', { name: 'Open in trash' })).toHaveAttribute(
+        'href',
+        `/s/${S}/trash`,
+      );
   });
 });
 

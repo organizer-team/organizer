@@ -1,0 +1,671 @@
+import {
+  ApiError,
+  ArchivePage,
+  CalendarEvent,
+  DocumentMeta,
+  EmptyTrashResult,
+  Folder,
+  FoldersResponse,
+  InboxPage,
+  LinkBatchResponse,
+  ResourcesPage,
+  Task,
+  TrashPage,
+  type ApiClient,
+  type ArchiveEntry,
+  type FolderNode,
+  type ItemType,
+  type ResourceEntry,
+  type TrashItem,
+  type TypedItem,
+} from '@organizer/shared';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
+import { applyOptimistic, updateListItems } from '../lib/optimistic.ts';
+import { showToast, showUpdateFailed } from '../lib/toast.ts';
+import { useApi } from './context.tsx';
+import { listKey, spaceKey } from './keys.ts';
+import { PAGE_LIMIT } from './para.ts';
+
+// Storage screens (plan section 5, step 7; IN-*, RS-*, AR-*, TR-*): the Inbox, Resources and the
+// folder tree, the item actions (link, move, archive) with one Undo, the Archive and the Trash.
+
+export const itemPlural: Record<ItemType, string> = {
+  document: 'documents',
+  task: 'tasks',
+  event: 'events',
+};
+export const kindPlural = {
+  ...itemPlural,
+  project: 'projects',
+  area: 'areas',
+  folder: 'folders',
+} as const;
+export type StorageKind = keyof typeof kindPlural;
+
+/** What the item actions need of an item (Inbox row, Resources entry). */
+export interface ItemRef {
+  type: ItemType;
+  id: string;
+  title: string;
+  version: number;
+  home: 'inbox' | 'resources';
+  folderId: string | null;
+}
+
+export const refOf = (i: TypedItem): ItemRef => ({
+  type: i.type,
+  id: i.id,
+  title: i.title,
+  version: i.version,
+  home: i.home,
+  folderId: i.folderId,
+});
+
+/** A shown title (documents may have an empty one). */
+export const titleOf = (title: string, type?: string) =>
+  title.trim() !== '' ? title : type === 'document' ? 'Untitled document' : 'Untitled';
+
+/** `?limit=100&cursor=…` plus the list's own parameters. */
+const pageQuery = (cursor: string | null, extra: Record<string, string> = {}) => {
+  const q = new URLSearchParams({ limit: String(PAGE_LIMIT), ...extra });
+  if (cursor) q.set('cursor', cursor);
+  return q.toString();
+};
+
+// ------------------------------------------------------------------------------------ lists
+
+/** `GET /api/spaces/:id/inbox`: tasks, documents and events, newest arrival first. */
+export function useInbox(spaceId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: listKey(spaceId, 'inbox'),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api.request('GET', `/api/spaces/${spaceId}/inbox?${pageQuery(pageParam)}`, {
+        schema: InboxPage,
+      }),
+    getNextPageParam: (last) => last.nextCursor,
+  });
+}
+
+/** `GET /api/spaces/:id/resources?folderId=`: subfolders, items and links of a folder (or the root). */
+export function useResources(spaceId: string, folderId: string | null) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: [...listKey(spaceId, 'resources'), folderId ?? 'root'],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api.request(
+        'GET',
+        `/api/spaces/${spaceId}/resources?${pageQuery(pageParam, folderId ? { folderId } : {})}`,
+        { schema: ResourcesPage },
+      ),
+    getNextPageParam: (last) => last.nextCursor,
+    retry: (n, err) => !(err instanceof ApiError && err.status === 404) && n < 2,
+  });
+}
+
+/** `GET /api/spaces/:id/folders`: the whole active folder tree (flat). */
+export function useFolders(spaceId: string, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    enabled,
+    queryKey: listKey(spaceId, 'folders'),
+    queryFn: async () =>
+      (await api.request('GET', `/api/spaces/${spaceId}/folders`, { schema: FoldersResponse }))
+        .folders,
+  });
+}
+
+/** The folders from the root down to `id` (empty for the root or an unknown folder). */
+export function folderPath(folders: FolderNode[], id: string | null): FolderNode[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const path: FolderNode[] = [];
+  let at = id ? byId.get(id) : undefined;
+  while (at && path.length <= 20) {
+    path.unshift(at);
+    at = at.parentId ? byId.get(at.parentId) : undefined;
+  }
+  return path;
+}
+
+/** The tree in display order (depth first, by position): each folder with its depth. */
+export function flattenTree(folders: FolderNode[]): { folder: FolderNode; depth: number }[] {
+  const children = new Map<string | null, FolderNode[]>();
+  for (const f of folders) {
+    const list = children.get(f.parentId) ?? [];
+    list.push(f);
+    children.set(f.parentId, list);
+  }
+  for (const list of children.values())
+    list.sort((a, b) =>
+      a.position < b.position ? -1 : a.position > b.position ? 1 : a.id.localeCompare(b.id),
+    );
+  const out: { folder: FolderNode; depth: number }[] = [];
+  const walk = (parent: string | null, depth: number) => {
+    for (const f of children.get(parent) ?? []) {
+      out.push({ folder: f, depth });
+      walk(f.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+
+/** `GET /api/spaces/:id/archive`: archived objects, newest first. */
+export function useArchive(spaceId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: listKey(spaceId, 'archive'),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api.request('GET', `/api/spaces/${spaceId}/archive?${pageQuery(pageParam)}`, {
+        schema: ArchivePage,
+      }),
+    getNextPageParam: (last) => last.nextCursor,
+  });
+}
+
+/** `GET /api/spaces/:id/trash`: entries in the trash, newest first. */
+export function useTrash(spaceId: string) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: listKey(spaceId, 'trash'),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api.request('GET', `/api/spaces/${spaceId}/trash?${pageQuery(pageParam)}`, {
+        schema: TrashPage,
+      }),
+    getNextPageParam: (last) => last.nextCursor,
+  });
+}
+
+/** Every storage list and count of the space (after a change that moves things between them). */
+export async function refreshStorage(qc: QueryClient, spaceId: string): Promise<void> {
+  await qc.invalidateQueries({ queryKey: spaceKey(spaceId) });
+}
+
+// ------------------------------------------------------------------------------ item actions
+
+export type MoveDestination = { home: 'inbox' } | { folderId: string | null };
+
+function moveBody(to: MoveDestination) {
+  if ('home' in to) return { home: 'inbox' };
+  return to.folderId ? { folderId: to.folderId } : { home: 'resources' };
+}
+
+/** `POST /api/<items>/:id/move` to the Inbox, a folder or the Resources root (appended). */
+export function moveItem(api: ApiClient, item: Pick<ItemRef, 'type' | 'id'>, to: MoveDestination) {
+  const path = `/api/${itemPlural[item.type]}/${item.id}/move`;
+  const body = moveBody(to);
+  if (item.type === 'document') return api.request('POST', path, { body, schema: DocumentMeta });
+  if (item.type === 'task') return api.request('POST', path, { body, schema: Task });
+  return api.request('POST', path, { body, schema: CalendarEvent });
+}
+
+/** Where an item was before a move (its Undo). */
+export const placeOf = (i: ItemRef): MoveDestination =>
+  i.home === 'inbox' ? { home: 'inbox' } : { folderId: i.folderId };
+
+export type LinkTarget = { type: 'project' | 'area'; id: string; title: string };
+
+export type ItemAction =
+  | { kind: 'archive' }
+  | { kind: 'move'; folderId: string | null; folderTitle: string }
+  | { kind: 'link'; target: LinkTarget };
+
+/** The toast text of a finished action on `n` items (`one`: the item's title when n = 1). */
+export function actionText(action: ItemAction, n: number, one: string): string {
+  const what = n === 1 ? `“${one}”` : `${n} items`;
+  if (action.kind === 'archive') return `Archived ${what}`;
+  if (action.kind === 'move') return `Moved ${what} to ${action.folderTitle}`;
+  return `Linked ${what} to ${action.target.title}`;
+}
+
+/** The API error codes of a move or link, as the user reads them. */
+export function storageErrorText(err: unknown): string {
+  const code = err instanceof ApiError ? err.code : '';
+  switch (code) {
+    case 'cycle':
+      return 'A folder can’t go inside itself or its subfolders';
+    case 'folder_too_deep':
+      return 'Folders can be at most 20 levels deep';
+    case 'parent_trashed':
+      return 'That folder is in the Trash';
+    case 'archived':
+      return 'That folder is archived and read only';
+    case 'cross_space':
+      return 'That folder belongs to another space';
+    case 'already_linked':
+      return 'It is already linked there';
+    case 'forbidden':
+      return 'Viewers can’t make changes in this space';
+    case 'not_found':
+      return 'It no longer exists';
+    case 'conflict':
+      return 'Changed by someone since — refresh';
+    default:
+      return 'Couldn’t update. Try again';
+  }
+}
+
+interface Done {
+  item: ItemRef;
+  /** Links the action added (its Undo removes them). */
+  linkIds: string[];
+}
+
+const batchError = (code: string) => new ApiError(409, code, { error: code }, null);
+
+/** The API's limit of one `POST /api/links/batch`. */
+export const LINK_BATCH_MAX = 100;
+
+/**
+ * `POST /api/links/batch` in chunks of at most 100 entries; the results in the input order (a chunk
+ * that failed as a whole gives an error for each of its entries).
+ */
+export async function linkBatch(
+  api: ApiClient,
+  kind: 'add' | 'remove',
+  entries: unknown[],
+): Promise<LinkBatchResponse['results']> {
+  const out: LinkBatchResponse['results'] = [];
+  for (let i = 0; i < entries.length; i += LINK_BATCH_MAX) {
+    const chunk = entries.slice(i, i + LINK_BATCH_MAX);
+    try {
+      const r = await api.request('POST', '/api/links/batch', {
+        body: { [kind]: chunk },
+        schema: LinkBatchResponse,
+      });
+      out.push(...chunk.map((_e, j) => r.results[j] ?? { error: 'internal_error' }));
+    } catch (err) {
+      const error = err instanceof ApiError ? err.code : 'internal_error';
+      out.push(...chunk.map(() => ({ error })));
+    }
+  }
+  return out;
+}
+
+/** Runs an action on every item: `done` the items it changed, `errors` the reasons of the others. */
+async function runAll(
+  api: ApiClient,
+  items: ItemRef[],
+  action: ItemAction,
+): Promise<{ done: Done[]; errors: unknown[] }> {
+  const done: Done[] = [];
+  const errors: unknown[] = [];
+  if (action.kind !== 'link') {
+    const rs = await Promise.allSettled(
+      items.map((item) =>
+        action.kind === 'archive'
+          ? api.request('POST', `/api/${itemPlural[item.type]}/${item.id}/archive`, {
+              body: { baseVersion: item.version },
+            })
+          : moveItem(api, item, { folderId: action.folderId }),
+      ),
+    );
+    rs.forEach((r, i) => {
+      if (r.status === 'fulfilled') done.push({ item: items[i]!, linkIds: [] });
+      else errors.push(r.reason);
+    });
+    return { done, errors };
+  }
+  // Link to…: Inbox items go to the Resources root first, then ONE batch adds every link
+  const moved = await Promise.allSettled(
+    items.map((item) =>
+      item.home === 'inbox' ? moveItem(api, item, { folderId: null }) : Promise.resolve(null),
+    ),
+  );
+  const ready: ItemRef[] = [];
+  moved.forEach((r, i) => {
+    if (r.status === 'fulfilled') ready.push(items[i]!);
+    else errors.push(r.reason);
+  });
+  if (ready.length === 0) return { done, errors };
+  const results = await linkBatch(
+    api,
+    'add',
+    ready.map((item) => ({
+      from: { type: action.target.type, id: action.target.id },
+      to: { type: item.type, id: item.id },
+    })),
+  );
+  const back: ItemRef[] = [];
+  ready.forEach((item, i) => {
+    const r = results[i];
+    if (r && !('error' in r)) done.push({ item, linkIds: r.link ? [r.link.id] : [] });
+    else {
+      errors.push(batchError(r && 'error' in r ? r.error : 'internal_error'));
+      back.push(item);
+    }
+  });
+  // not linked: put the Inbox ones back where they were
+  await Promise.allSettled(
+    back.filter((i) => i.home === 'inbox').map((i) => moveItem(api, i, { home: 'inbox' })),
+  );
+  return { done, errors };
+}
+
+/** Undo of `runAll`; resolves with the number of items that could not be reverted. */
+async function undoAll(api: ApiClient, done: Done[], action: ItemAction): Promise<number> {
+  if (action.kind === 'archive') {
+    const rs = await Promise.allSettled(
+      done.map(({ item }) =>
+        api.request('POST', `/api/${itemPlural[item.type]}/${item.id}/unarchive`),
+      ),
+    );
+    return rs.filter((r) => r.status === 'rejected').length;
+  }
+  let failed = 0;
+  let revert = done;
+  const linkIds = done.flatMap((d) => d.linkIds);
+  if (linkIds.length > 0) {
+    const results = await linkBatch(api, 'remove', linkIds);
+    const removed = new Set(linkIds.filter((_id, i) => results[i] && !('error' in results[i]!)));
+    // an item whose link could not be removed stays where it is
+    revert = done.filter((d) => d.linkIds.every((id) => removed.has(id)));
+    failed += done.length - revert.length;
+  }
+  const rs = await Promise.allSettled(revert.map((d) => moveItem(api, d.item, placeOf(d.item))));
+  return failed + rs.filter((r) => r.status === 'rejected').length;
+}
+
+/**
+ * Link to…, Move to… and Archive of one or many items (IN-02…IN-05): the rows leave the shown list at
+ * once (`source`: the list's query key prefix), the requests run, then ONE toast with Undo reverts every
+ * item that succeeded. Items that failed come back with an error toast naming the reason.
+ */
+export function useItemActions(spaceId: string, source: QueryKey) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { items: ItemRef[]; action: ItemAction }) => {
+      return runAll(api, v.items, v.action);
+    },
+    onMutate: async (v) => {
+      const ids = new Set(v.items.map((i) => i.id));
+      const rollback = await applyOptimistic(qc, [source], () =>
+        updateListItems<{ id?: string }>(qc, source, (items) =>
+          items.filter((x) => !(x.id && ids.has(x.id))),
+        ),
+      );
+      return { rollback };
+    },
+    onSuccess: ({ done, errors }, v, ctx) => {
+      if (done.length === 0) {
+        ctx?.rollback();
+        showToast(storageErrorText(errors[0]), { tone: 'error' });
+        return;
+      }
+      const first = done[0]!.item;
+      showToast(actionText(v.action, done.length, titleOf(first.title, first.type)), {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void undoAll(api, done, v.action).then((failed) => {
+              if (failed > 0)
+                showToast(`Couldn’t undo ${failed} ${failed === 1 ? 'item' : 'items'}. Try again`, {
+                  tone: 'error',
+                });
+              void refreshStorage(qc, spaceId);
+            });
+          },
+        },
+      });
+      if (errors.length > 0)
+        showToast(
+          `${errors.length} ${errors.length === 1 ? 'item' : 'items'} not changed: ${storageErrorText(errors[0])}`,
+          { tone: 'error' },
+        );
+    },
+    onError: (_e, _v, ctx) => {
+      ctx?.rollback();
+      showUpdateFailed();
+    },
+    onSettled: () => refreshStorage(qc, spaceId),
+  });
+}
+
+// ----------------------------------------------------------------------------------- folders
+
+/** Create, rename, delete and move folders (RS-*); errors show the API's reason. */
+export function useFolderActions(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const refresh = () => refreshStorage(qc, spaceId);
+  const create = useMutation({
+    mutationFn: (v: { parentId: string | null; title: string }) =>
+      api.request('POST', '/api/folders', {
+        body: { spaceId, title: v.title, ...(v.parentId ? { parentId: v.parentId } : {}) },
+        schema: Folder,
+      }),
+    onError: (e) => showToast(storageErrorText(e), { tone: 'error' }),
+    onSettled: refresh,
+  });
+  const rename = useMutation({
+    mutationFn: (v: { id: string; title: string; baseVersion: number }) =>
+      api.request('PATCH', `/api/folders/${v.id}`, {
+        body: { baseVersion: v.baseVersion, title: v.title },
+        schema: Folder,
+      }),
+    onError: (e) =>
+      showToast(
+        e instanceof ApiError && e.code === 'conflict'
+          ? 'Someone renamed it meanwhile — your change was not applied'
+          : storageErrorText(e),
+        { tone: 'error' },
+      ),
+    onSettled: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (v: { id: string; title: string }) => api.request('DELETE', `/api/folders/${v.id}`),
+    onSuccess: (_r, v) =>
+      showToast(`Folder “${v.title}” moved to Trash`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            api
+              .request('POST', `/api/folders/${v.id}/restore`, { body: {} })
+              .catch(() => showUpdateFailed())
+              .finally(() => void refresh());
+          },
+        },
+      }),
+    onError: (e) => showToast(storageErrorText(e), { tone: 'error' }),
+    onSettled: refresh,
+  });
+  const move = useMutation({
+    mutationFn: (v: {
+      id: string;
+      title: string;
+      parentId: string | null;
+      parentTitle: string;
+      /** Where it was (its Undo). */
+      fromParentId: string | null;
+      fromPosition?: string;
+    }) =>
+      api.request('POST', `/api/folders/${v.id}/move`, {
+        body: { parentId: v.parentId },
+        schema: Folder,
+      }),
+    onSuccess: (_r, v) =>
+      showToast(`Moved “${v.title}” to ${v.parentTitle}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            api
+              .request('POST', `/api/folders/${v.id}/move`, {
+                body: {
+                  parentId: v.fromParentId,
+                  ...(v.fromPosition ? { position: v.fromPosition } : {}),
+                },
+              })
+              .catch((e: unknown) => showToast(storageErrorText(e), { tone: 'error' }))
+              .finally(() => void refresh());
+          },
+        },
+      }),
+    onError: (e) => showToast(storageErrorText(e), { tone: 'error' }),
+    onSettled: refresh,
+  });
+  return { create, rename, remove, move };
+}
+
+/** Dropping an item onto a folder (or the root): the move with Undo; errors name the reason. */
+export function useDropItem(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { item: ItemRef; folderId: string | null; folderTitle: string }) =>
+      moveItem(api, v.item, { folderId: v.folderId }),
+    onSuccess: (_r, v) =>
+      showToast(`Moved “${titleOf(v.item.title, v.item.type)}” to ${v.folderTitle}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            moveItem(api, v.item, placeOf(v.item))
+              .catch(() => showUpdateFailed())
+              .finally(() => void refreshStorage(qc, spaceId));
+          },
+        },
+      }),
+    onError: (e) => showToast(storageErrorText(e), { tone: 'error' }),
+    onSettled: () => refreshStorage(qc, spaceId),
+  });
+}
+
+// ------------------------------------------------------------------------------------ archive
+
+/** The place fields of an unarchive answer (`Unarchived<Kind>` in `@organizer/shared`). */
+export interface UnarchiveResult {
+  movedToInbox?: true;
+  movedToRoot?: true;
+}
+
+/** The toast after an unarchive: where it went when its old place was gone (AR-*). */
+export function unarchiveText(title: string, r: UnarchiveResult): string {
+  if (r.movedToInbox) return `“${title}” restored to Inbox`;
+  if (r.movedToRoot) return `“${title}” restored to Resources`;
+  return `“${title}” unarchived`;
+}
+
+/** `POST /api/<kind>/:id/unarchive`. */
+export function useUnarchive(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (e: Pick<ArchiveEntry, 'type' | 'id' | 'title'>) =>
+      api.request<UnarchiveResult>('POST', `/api/${kindPlural[e.type]}/${e.id}/unarchive`),
+    onSuccess: (r, e) => showToast(unarchiveText(titleOf(e.title, e.type), r)),
+    onError: (err) =>
+      showToast(
+        err instanceof ApiError && err.status === 404
+          ? 'It is no longer archived'
+          : 'Couldn’t unarchive. Try again',
+        { tone: 'error' },
+      ),
+    onSettled: () => refreshStorage(qc, spaceId),
+  });
+}
+
+// -------------------------------------------------------------------------------------- trash
+
+/** The 409 `parent_trashed` of a restore: the topmost trashed folder above the item, if known. */
+export class ParentTrashed extends Error {
+  constructor(readonly folderTitle: string | null) {
+    super('parent_trashed');
+  }
+}
+
+/** `POST /api/<kind>/:id/restore` (`toInbox`: items only, into the Inbox whatever the folder chain). */
+export function useRestore(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: {
+      entry: Pick<TrashItem, 'type' | 'id' | 'title'>;
+      toInbox?: boolean;
+    }) => {
+      try {
+        await api.request('POST', `/api/${kindPlural[v.entry.type]}/${v.entry.id}/restore`, {
+          body: v.toInbox ? { toInbox: true } : {},
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'parent_trashed') {
+          const body = err.body as { folderTitle?: unknown } | null;
+          throw new ParentTrashed(typeof body?.folderTitle === 'string' ? body.folderTitle : null);
+        }
+        throw err;
+      }
+    },
+    onSuccess: (_r, v) =>
+      showToast(
+        v.toInbox
+          ? `“${titleOf(v.entry.title, v.entry.type)}” restored to Inbox`
+          : `“${titleOf(v.entry.title, v.entry.type)}” restored`,
+      ),
+    onError: (err) => {
+      if (err instanceof ParentTrashed) return; // the screen asks what to do
+      showToast(
+        err instanceof ApiError && err.status === 404
+          ? 'It is no longer in the trash'
+          : 'Couldn’t restore. Try again',
+        { tone: 'error' },
+      );
+    },
+    onSettled: () => refreshStorage(qc, spaceId),
+  });
+}
+
+/** `DELETE /api/trash/<kind>/:id` (owner only, not undoable). */
+export function useDeleteForever(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (e: Pick<TrashItem, 'type' | 'id' | 'title'>) =>
+      api.request('DELETE', `/api/trash/${kindPlural[e.type]}/${e.id}`),
+    onSuccess: (_r, e) => showToast(`“${titleOf(e.title, e.type)}” deleted forever`),
+    onError: (err) =>
+      showToast(
+        err instanceof ApiError && err.code === 'not_in_trash'
+          ? 'It is no longer in the trash'
+          : err instanceof ApiError && err.status === 403
+            ? 'Only owners can delete forever'
+            : 'Couldn’t delete. Try again',
+        { tone: 'error' },
+      ),
+    onSettled: () => refreshStorage(qc, spaceId),
+  });
+}
+
+/** `POST /api/spaces/:id/trash/empty` (owner only). */
+export function useEmptyTrash(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.request('POST', `/api/spaces/${spaceId}/trash/empty`, { schema: EmptyTrashResult }),
+    onSuccess: (r) =>
+      showToast(
+        r.skipped.length > 0
+          ? `Trash emptied — ${r.skipped.length} restored meanwhile ${r.skipped.length === 1 ? 'was' : 'were'} kept`
+          : 'Trash emptied',
+      ),
+    onError: () => showToast('Couldn’t empty the trash. Try again', { tone: 'error' }),
+    onSettled: () => refreshStorage(qc, spaceId),
+  });
+}
+
+/** Whole days until `purgeAt` (never below 0). */
+export function daysLeft(purgeAt: string, now = Date.now()): number {
+  return Math.max(0, Math.ceil((Date.parse(purgeAt) - now) / 86_400_000));
+}
+
+export type { ResourceEntry, TypedItem };

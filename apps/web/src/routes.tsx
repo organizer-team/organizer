@@ -1,5 +1,4 @@
 import { ApiError } from '@organizer/shared';
-import { Mail, Settings, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   Navigate,
@@ -18,6 +17,8 @@ import { ConnectionBanner } from './components/ConnectionBanner.tsx';
 import { CreateSpaceDialog } from './components/CreateSpaceDialog.tsx';
 import { NoAccessScreen } from './components/NoAccessScreen.tsx';
 import { SessionExpiredDialog } from './components/SessionExpiredDialog.tsx';
+import { AccountDeletedScreen, isAccountDeleted } from './components/AccountDeletedScreen.tsx';
+import { SearchPalette, type PaletteCommand } from './components/search/SearchPalette.tsx';
 import {
   EventPanelRoute,
   newEventPath,
@@ -28,7 +29,7 @@ import { Button } from './components/ui/button.tsx';
 import { pickHomeSpace, readLastSpaceId, saveLastSpaceId } from './lib/last-space.ts';
 import { setAppStatus, useAppStatus, watchOnline } from './lib/status.ts';
 import { useLiveState, useLiveUpdates } from './live/live.ts';
-import { navEntries, type NavEntry } from './nav.ts';
+import { navEntries } from './nav.ts';
 import { CallbackPage } from './pages/CallbackPage.tsx';
 import { LegalPage } from './pages/LegalPage.tsx';
 import { AgendaPage } from './pages/AgendaPage.tsx';
@@ -37,29 +38,18 @@ import { AreaPage, ProjectPage } from './pages/ContainerPage.tsx';
 import { DocumentPage } from './pages/DocumentPage.tsx';
 import { AreasPage, ProjectsPage } from './pages/ContainersPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
+import { ArchivePage } from './pages/ArchivePage.tsx';
+import { InboxPage } from './pages/InboxPage.tsx';
+import { ResourcesPage } from './pages/ResourcesPage.tsx';
+import { TrashPage } from './pages/TrashPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
 import { PlaceholderPage } from './pages/PlaceholderPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
+import { DeletedSpacesPage } from './pages/DeletedSpacesPage.tsx';
+import { InvitePage, InviteSignInPrompt } from './pages/InvitePage.tsx';
+import { SearchPage } from './pages/SearchPage.tsx';
+import { SpaceSettingsPage } from './pages/SpaceSettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
-
-const spaceSettingsEntry: NavEntry = {
-  path: 'settings',
-  title: 'Space settings',
-  icon: Settings,
-  empty: 'Space settings are coming soon.',
-};
-const deletedSpacesEntry: NavEntry = {
-  path: 'spaces/deleted',
-  title: 'Deleted spaces',
-  icon: Trash2,
-  empty: 'No deleted spaces.',
-};
-const inviteEntry: NavEntry = {
-  path: 'invite',
-  title: 'Invitation',
-  icon: Mail,
-  empty: 'Invitations open here soon.',
-};
 
 /** The task and event panels nested under a screen route (`…/tasks/:taskId`, `…/events/:eventId`). */
 const panelChildren: RouteObject[] = [
@@ -86,6 +76,10 @@ const screens: Record<string, ComponentType> = {
   tasks: TasksPage,
   agenda: AgendaPage,
   calendar: CalendarPage,
+  inbox: InboxPage,
+  resources: ResourcesPage,
+  archive: ArchivePage,
+  trash: TrashPage,
 };
 
 function Loading() {
@@ -104,6 +98,13 @@ function RedirectToSignIn() {
   return <Navigate to="/signin" replace />;
 }
 
+/** ON-02 c6: a deleted account (403 `account_deleted` from `/api/me`) sees one screen on every protected route. */
+function AccountGate() {
+  const me = useMe();
+  if (isAccountDeleted(me.error)) return <AccountDeletedScreen />;
+  return <Outlet />;
+}
+
 /** Every protected route: signed out → `/signin`; no access, session expired and connection states. */
 function RequireAuth() {
   const session = useSession();
@@ -112,13 +113,14 @@ function RequireAuth() {
   const navigate = useNavigate();
   useEffect(() => watchOnline(), []);
   if (session.isLoading) return <Loading />;
-  if (!session.signedIn) return <RedirectToSignIn />;
+  if (!session.signedIn)
+    return location.pathname.startsWith('/invite/') ? <InviteSignInPrompt /> : <RedirectToSignIn />;
   if (status.noAccess) {
     return <NoAccessScreen onSignOut={() => void session.signOut()} />;
   }
   return (
     <>
-      <Outlet />
+      <AccountGate />
       <SessionExpiredDialog
         open={status.sessionExpired}
         onSignIn={() => {
@@ -203,6 +205,42 @@ function ShellLayout() {
   useEffect(() => {
     if (params.spaceId && known) saveLastSpaceId(params.spaceId);
   }, [params.spaceId, known]);
+  const [searching, setSearching] = useState(false);
+  // Cmd/Ctrl+K: the search palette (not inside the editor, whose own Ctrl+K adds a link)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)
+        return;
+      const t = e.target as HTMLElement | null;
+      if (t?.isContentEditable) return;
+      e.preventDefault();
+      setSearching(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const go = (to: string) => () => void navigate(to);
+  const commands: PaletteCommand[] = [
+    ...(canCreate
+      ? [
+          { id: 'new-task', label: 'New task', run: newTask },
+          { id: 'new-document', label: 'New document', run: newDocument },
+          { id: 'new-event', label: 'New event', run: newEvent },
+        ]
+      : []),
+    ...(['agenda', 'tasks', 'projects', 'areas', 'inbox', 'calendar'] as const).map((s) => ({
+      id: `go-${s}`,
+      label: `Go to ${s[0]!.toUpperCase()}${s.slice(1)}`,
+      run: go(`/s/${spaceId}/${s}`),
+    })),
+    ...list
+      .filter((s) => s.id !== spaceId)
+      .map((s) => ({
+        id: `space-${s.id}`,
+        label: `Switch to ${s.name}`,
+        run: go(`/s/${s.id}/inbox`),
+      })),
+  ];
   // `N`: Add → Task, `D`: Add → Document (not while typing in a field, not with a modifier)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -219,6 +257,7 @@ function ShellLayout() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  if (isAccountDeleted(me.error) || isAccountDeleted(spaces.error)) return <AccountDeletedScreen />;
   if (spaces.isError && !spaces.data)
     return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
   if (params.spaceId && revoked.has(params.spaceId)) return <SpaceAccessLost />;
@@ -237,6 +276,7 @@ function ShellLayout() {
         onNewTask: canCreate ? newTask : undefined,
         onNewEvent: canCreate ? newEvent : undefined,
         onNewDocument: canCreate ? newDocument : undefined,
+        onSearch: () => setSearching(true),
         onCreateSpace: () => {
           create.reset();
           setCreating(true);
@@ -244,6 +284,12 @@ function ShellLayout() {
       }}
     >
       <Outlet />
+      <SearchPalette
+        open={searching}
+        onOpenChange={setSearching}
+        spaceId={spaceId}
+        commands={commands}
+      />
       <CreateSpaceDialog
         open={creating}
         onOpenChange={setCreating}
@@ -287,7 +333,13 @@ export const routes: RouteObject[] = [
                     element: <TasksPage />,
                     children: [{ path: ':taskId', element: <TaskPanelRoute /> }],
                   };
-                if (entry.path === 'agenda' || entry.path === 'calendar')
+                if (
+                  entry.path === 'agenda' ||
+                  entry.path === 'calendar' ||
+                  entry.path === 'inbox' ||
+                  entry.path === 'resources' ||
+                  entry.path === 'archive'
+                )
                   return {
                     path: entry.path,
                     element: Screen ? <Screen /> : null,
@@ -298,17 +350,23 @@ export const routes: RouteObject[] = [
                   element: Screen ? <Screen /> : <PlaceholderPage entry={entry} />,
                 };
               }),
+              {
+                path: 'resources/f/:folderId',
+                element: <ResourcesPage />,
+                children: panelChildren,
+              },
               { path: 'projects/:id', element: <ProjectPage />, children: panelChildren },
               { path: 'areas/:id', element: <AreaPage />, children: panelChildren },
               { path: 'documents/:id', element: <DocumentPage /> },
-              { path: 'settings', element: <PlaceholderPage entry={spaceSettingsEntry} /> },
+              { path: 'search', element: <SearchPage /> },
+              { path: 'settings', element: <SpaceSettingsPage /> },
             ],
           },
           { path: '/settings', element: <SettingsPage /> },
-          { path: '/spaces/deleted', element: <PlaceholderPage entry={deletedSpacesEntry} /> },
-          { path: '/invite/:token', element: <PlaceholderPage entry={inviteEntry} /> },
+          { path: '/spaces/deleted', element: <DeletedSpacesPage /> },
         ],
       },
+      { path: '/invite/:token', element: <InvitePage /> },
     ],
   },
   { path: '*', element: <NotFoundPage /> },

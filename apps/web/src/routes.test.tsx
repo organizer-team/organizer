@@ -30,10 +30,87 @@ afterEach(() => {
 describe('routes', () => {
   it('signed out: a protected deep link goes to /signin and is remembered', async () => {
     mockMatchMedia();
-    const router = renderAt('/invite/abc?x=1#h', fakeSession({ signedIn: false }));
+    const router = renderAt('/settings?x=1#h', fakeSession({ signedIn: false }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
-    expect(takeReturnTo()).toBe('/invite/abc?x=1#h');
+    expect(takeReturnTo()).toBe('/settings?x=1#h');
     expect(screen.getByRole('heading', { name: 'organizer' })).toBeInTheDocument();
+  });
+
+  it('signed out: an invite link shows a sign-in prompt that remembers the link', async () => {
+    mockMatchMedia();
+    window.history.replaceState(null, '', '/invite/abc');
+    const router = renderAt('/invite/abc', fakeSession({ signedIn: false }));
+    expect(await screen.findByRole('heading', { name: 'You’ve been invited' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
+    expect(takeReturnTo()).toBe('/invite/abc');
+    window.history.replaceState(null, '', '/');
+  });
+
+  it.each(['/', '/invite/tok123', '/settings', '/spaces/deleted'])(
+    '403 account_deleted on %s shows the deleted-account screen',
+    async (path) => {
+      mockMatchMedia();
+      const { ApiError } = await import('@organizer/shared');
+      const deleted = () =>
+        Promise.reject(new ApiError(403, 'account_deleted', { error: 'account_deleted' }, null));
+      const { QueryClient } = await import('@tanstack/react-query');
+      const router = createMemoryRouter(routes, { initialEntries: [path] });
+      render(
+        <AppProviders
+          api={fakeApi({ getMe: deleted, getSpaces: deleted })}
+          session={fakeSession()}
+          queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <RouterProvider router={router} />
+        </AppProviders>,
+      );
+      // the screen may be re-mounted while the queries settle: wait until it stays
+      await waitFor(() =>
+        expect(
+          screen.getByRole('heading', { name: 'Your Organizer account was deleted.' }),
+        ).toBeInTheDocument(),
+      );
+    },
+  );
+
+  it('403 account_deleted from /api/me shows the deleted-account screen', async () => {
+    mockMatchMedia();
+    const { ApiError } = await import('@organizer/shared');
+    const api = fakeApi({
+      getMe: () =>
+        Promise.reject(new ApiError(403, 'account_deleted', { error: 'account_deleted' }, null)),
+    });
+    renderAt(`/s/${sampleSpaces[1]!.id}/inbox`, fakeSession(), api);
+    expect(
+      await screen.findByRole('heading', { name: 'Your Organizer account was deleted.' }),
+    ).toBeInTheDocument();
+  });
+
+  it('Cmd/Ctrl+K opens the search palette; Esc closes it', async () => {
+    mockMatchMedia({ width: 1440 });
+    const user = userEvent.setup();
+    renderAt(`/s/${sampleSpaces[1]!.id}/inbox`);
+    await screen.findByRole('button', { name: /^Space: ?Family/ });
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Search' });
+    expect(within(dialog).getByRole('group', { name: 'Commands' })).toHaveTextContent(
+      'Go to Agenda',
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+  });
+
+  it('the switcher keeps the current section', async () => {
+    mockMatchMedia({ width: 1440 });
+    const user = userEvent.setup();
+    const router = renderAt(`/s/${sampleSpaces[1]!.id}/calendar`);
+    await user.click(await screen.findByRole('button', { name: /^Space: ?Family/ }));
+    const menu = await screen.findByRole('menu');
+    await user.click(within(menu).getAllByRole('menuitemradio')[3]!);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${sampleSpaces[3]!.id}/calendar`),
+    );
   });
 
   it('sign-in buttons start the flow with the provider hint', async () => {

@@ -10,7 +10,7 @@ import {
   occurrenceDeviceTimes,
   patchOccurrence,
   refreshEvent,
-  restoreEventVersion,
+  undoEventChange,
   scopedTimeFields,
   useCreateEvent,
   useEvent,
@@ -159,9 +159,10 @@ function useEventSaver(spaceId: string, id: string) {
                 action: {
                   label: 'Undo',
                   onClick: () => {
-                    restoreEventVersion(api, id, before, r.event.version)
-                      .then((e) => qc.setQueryData(key, e))
-                      .catch(() => showUpdateFailed())
+                    void undoEventChange(api, id, before, r.event.version, nameOf)
+                      .then((e) => {
+                        if (e) qc.setQueryData(key, e);
+                      })
                       .finally(() => void refreshEvent(qc, spaceId, id));
                   },
                 },
@@ -722,9 +723,7 @@ function EventBody({
           action: {
             label: 'Undo',
             onClick: () => {
-              restoreEventVersion(api, event.id, before, after)
-                .catch(() => showUpdateFailed())
-                .finally(refresh);
+              void undoEventChange(api, event.id, before, after, nameOf).finally(refresh);
             },
           },
         });

@@ -2426,8 +2426,8 @@ begin
   return (select version from documents where id = p_doc);
 end $$;
 
--- The current version of document p_doc, locked FOR UPDATE until the caller's transaction ends (P0002 for
--- a missing or trashed document). collab calls it in the transaction of every checkpoint (manual,
+-- The current version of document p_doc, locked FOR NO KEY UPDATE until the caller's transaction ends
+-- (P0002 for a missing or trashed document). collab calls it in the transaction of every checkpoint (manual,
 -- interval, all-left, shutdown, restore), before collab_create_checkpoint, so it can tell whether a
 -- revision was created (the version moved) or nothing changed since the last checkpoint (same
 -- version); the lock (FOR NO KEY UPDATE, so foreign-key checks are not blocked) keeps an API change

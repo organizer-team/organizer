@@ -1,4 +1,5 @@
 import { User, UserManager, WebStorageStateStore } from 'oidc-client-ts';
+import { clearRecent } from '../lib/recent.ts';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { config } from '../config.ts';
@@ -222,10 +223,18 @@ function SessionBridge({ children }: { children: ReactNode }) {
         // removes the stored user and tells the other tabs first (also if the redirect then fails),
         // then end-session with id_token_hint
         const user = await userManager.getUser();
+        clearRecent();
         await userManager.removeUser();
         received = null;
         channel?.post({ type: 'signed_out' });
         await userManager.signoutRedirect({ id_token_hint: user?.id_token });
+      },
+      deleteAccount: async () => {
+        clearRecent();
+        await userManager.removeUser();
+        received = null;
+        channel?.post({ type: 'signed_out' });
+        await userManager.signinRedirect({ extraQueryParams: { kc_action: 'delete_account' } });
       },
       completeSignIn: (url: string) => {
         let p = callbacks.get(url);
