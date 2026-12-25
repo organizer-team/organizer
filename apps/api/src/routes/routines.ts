@@ -28,13 +28,18 @@ import { currentUser } from './me.js';
  * `complete_task` / `undo_task_completion`. Live: both change the task through the normal triggers, so
  * members get `task.updated`.
  */
-export function registerRoutineRoutes(app: FastifyInstance, db: Kysely<DB>): void {
+/** `now`: the server's clock for the `completedOn` check (default `Date.now`). */
+export function registerRoutineRoutes(
+  app: FastifyInstance,
+  db: Kysely<DB>,
+  now: () => number = () => Date.now(),
+): void {
   app.post('/api/tasks/:id/complete', async (request) => {
     const me = currentUser(request);
     const { id } = parse(EntityParams, request.params);
     const body = parse(CompleteTaskBody, request.body);
     const { row, completion } = await withUserTx(db, me.id, (trx) =>
-      completeTask(trx, id, body, toTask),
+      completeTask(trx, id, body, toTask, now()),
     );
     return CompleteTaskResult.parse({
       task: toTask(row),

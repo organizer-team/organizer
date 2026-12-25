@@ -324,7 +324,7 @@ to + 1 day` and `recurrence_end_at` null or `> from - 1 day` (`events_range_idx`
 &assignees=&links=&notLinked=&showDone=&showPast=&showTomorrow=` (any member; non-member 404; the path space
   only) → `{ now, overdue, overdueTotal, today, tomorrow, truncated: { today, tomorrow } }`, not paginated.
   `tz` required (IANA, unknown 400); every day boundary is local midnight in `tz` (`@organizer/rules`
-  zone code; the clock is `Date.now()`). Items by `kind`: `task` `{ id, title, status, done, dueDate,
+  zone code; the clock is `buildApp({ now })`, default `Date.now()`). Items by `kind`: `task` `{ id, title, status, done, dueDate,
 completedAt, completedBy, isRoutine, assignee: { id, name, avatarUrl, former } | null, version }`,
   `routine_completion` `{ id (the completion), taskId, title, done, isRoutine, completedAt, completedBy,
 dueDate }`, `event` (the calendar Occurrence with `id` = event id, plus `location`, `ended`, `dayIndex`,
@@ -335,9 +335,10 @@ kind: project|area }]` (direct links to active projects and areas; a deadline: i
   (date, deadlines first, id), ≤ 50, `overdueTotal` all; `today`: occurrences covering today (`ended`),
   deadlines of today (both statuses), tasks due today or completed today (done included; a routine's last
   completion logged today shows only as its completion), routine completions of today
-  (`task_completions`); order: all-day and multi-day occurrences (by start) and deadlines (title byte
-  order), then one chronological sequence of timed occurrences (start), done tasks and completions
-  (completion time; ties event < task < completion, id), then open tasks (due date, title byte order, id);
+  (`task_completions`); order (total): all-day and multi-day occurrences and deadlines by local start in `tz` (all-day
+  `startDate` 00:00, timed its local start, a deadline its date 00:00), then event before deadline, title byte order, id, key; then
+  one chronological sequence of timed occurrences (start), done tasks and completions (completion time;
+  ties event < task < completion, id, key), then open tasks (due date, title byte order, id);
   ≤ 200 then `truncated.today`;
   `tomorrow` the same without completions. A multi-day occurrence (more than one local day; an end at
   local midnight belongs to the day before) is on each covered day with `dayIndex` / `dayCount`; never in

@@ -123,7 +123,12 @@ async function setProjectStatus(
   return rows[0];
 }
 
-export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
+/** `now`: the clock of the list cards' local day (`include`, `tz`; default `Date.now`). */
+export function registerParaRoutes(
+  app: FastifyInstance,
+  db: Kysely<DB>,
+  now: () => number = () => Date.now(),
+): void {
   const tx = <T>(userId: string, fn: (trx: Transaction<DB>) => Promise<T>) =>
     withUserTx(db, userId, fn);
 
@@ -517,13 +522,13 @@ export function registerParaRoutes(app: FastifyInstance, db: Kysely<DB>): void {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
     const q = parse(ProjectsQuery, request.query);
-    return ProjectsPage.parse(await tx(me.id, (trx) => listProjects(trx, id, q)));
+    return ProjectsPage.parse(await tx(me.id, (trx) => listProjects(trx, id, q, now())));
   });
 
   app.get('/api/spaces/:id/areas', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
     const q = parse(AreasQuery, request.query);
-    return AreasPage.parse(await tx(me.id, (trx) => listAreas(trx, id, q)));
+    return AreasPage.parse(await tx(me.id, (trx) => listAreas(trx, id, q, now())));
   });
 }

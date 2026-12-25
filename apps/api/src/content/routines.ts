@@ -87,9 +87,9 @@ export function ruleSetup(opts: {
 }
 
 /** The `today` of a create or PATCH body: checked against the server's date; default the server's. */
-export function todayOf(body: { today?: string }): string {
-  if (body.today === undefined) return serverToday();
-  checkClientDate(body.today);
+export function todayOf(body: { today?: string }, now = Date.now()): string {
+  if (body.today === undefined) return serverToday(now);
+  checkClientDate(body.today, now);
   return body.today;
 }
 
@@ -175,8 +175,9 @@ export async function completeTask(
   id: string,
   body: CompleteTaskBody,
   toApi: (row: TaskRow) => unknown,
+  now = Date.now(),
 ): Promise<{ row: TaskRow; completion: CompletionRow | null }> {
-  checkClientDate(body.completedOn);
+  checkClientDate(body.completedOn, now);
   const row = await lockLive(trx, 'task', id);
   await requireNotArchived(trx, id);
   if (body.baseVersion > row.version) throw new ApiError(422, 'invalid_request');
@@ -209,7 +210,7 @@ export async function completeTask(
     throw editConflict(toApi(row), await changedSince(trx, id, body.baseVersion));
   }
   if (body.nextDueDate !== undefined && row.repeat_mode !== 'ask') throw invalidRequest();
-  checkRoutineDate(body.nextDueDate, serverToday());
+  checkRoutineDate(body.nextDueDate, serverToday(now));
   const { next, ended } = nextDue(row, body.completedOn, body.nextDueDate);
   const { rows } = await sql<{ id: string }>`
     select complete_task(${id}::uuid, ${body.baseVersion}::int, ${next}::date, ${ended}) as id`.execute(

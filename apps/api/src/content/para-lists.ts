@@ -231,8 +231,9 @@ export async function listProjects(
   trx: Transaction<DB>,
   spaceId: string,
   q: ProjectsQuery,
+  nowMs: number = Date.now(),
 ): Promise<{ items: ProjectListEntry[]; nextCursor: string | null }> {
-  const day = q.include === undefined || q.tz === undefined ? undefined : localDay(q.tz);
+  const day = q.include === undefined || q.tz === undefined ? undefined : localDay(q.tz, nowMs);
   let rows: Keyed<RowOf['project']>[];
   let sortKey: (r: Keyed<RowOf['project']>) => unknown[];
   if (q.status === 'active') {
@@ -286,8 +287,9 @@ export async function listAreas(
   trx: Transaction<DB>,
   spaceId: string,
   q: AreasQuery,
+  nowMs: number = Date.now(),
 ): Promise<{ items: AreaListEntry[]; nextCursor: string | null }> {
-  const day = q.include === undefined || q.tz === undefined ? undefined : localDay(q.tz);
+  const day = q.include === undefined || q.tz === undefined ? undefined : localDay(q.tz, nowMs);
   const order: Order = q.sort === 'manual' ? 'asc' : q.order;
   const rows = await listOwners(trx, 'area', spaceId, q, sql`true`);
   const cards =
