@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-25 · Developer and reviewer subagents pinned to Opus 5.5
+
+Not committed yet.
+
+**Changes**
+
+- `.claude/agents/developer.md`: `model: opus` (alias, resolves to the latest Opus) replaced by
+  `model: claude-opus-5-5`; the description no longer says the manager may pass model `opus`.
+- `.claude/commands/team.md` step 3: the instruction to pass `model: opus` to the developer is removed, so
+  the developer always runs on its frontmatter model.
+- `.claude/agents/strict-reviewer.md`: `model: opus` replaced by `model: claude-opus-5-5`; its description
+  and `team.md` never passed a model to it.
+
+**Verified**
+
+- `grep -i model` over `team.md` and both agent files finds only the two `model: claude-opus-5-5` lines.
+  No test suites run (configuration only).
+
+**Open**
+
+- None.
+
 ## 2026-12-24 · Web sign-in polish: refresh check, tab sync, preference rollback, return target
 
 Not committed yet.

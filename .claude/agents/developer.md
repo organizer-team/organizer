@@ -1,8 +1,8 @@
 ---
 name: developer
-description: Implements a task from a written spec, including tests. Use for any code change that has a clear spec; give it the full spec, the files involved and the test command. The manager may pass model opus for the database schema, SQL functions, triggers, Row Level Security, revision history, access control and real-time co-editing.
+description: Implements a task from a written spec, including tests. Use for any code change that has a clear spec; give it the full spec, the files involved and the test command.
 tools: Read, Write, Edit, Grep, Glob, Bash
-model: opus
+model: claude-opus-5-5
 effort: low
 ---
 
