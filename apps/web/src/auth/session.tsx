@@ -18,6 +18,11 @@ export interface Session {
   signOut: () => Promise<void>;
   /** Finishes the redirect at `/auth/callback`; resolves true when a user is signed in afterwards. */
   completeSignIn: (url: string) => Promise<boolean>;
+  /**
+   * After `DELETE /api/me` (ADR-025): drops only our own tokens (no end-session) and starts an auth
+   * request with `kc_action=delete_account`, so Keycloak deletes the sign-in account.
+   */
+  deleteAccount: () => Promise<void>;
 }
 
 export const SessionContext = createContext<Session | null>(null);

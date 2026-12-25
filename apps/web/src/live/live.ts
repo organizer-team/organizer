@@ -70,18 +70,21 @@ export function onLiveMessage(l: (m: StreamMessage) => void): () => void {
 const lists = (spaceId: string, ...names: Parameters<typeof listKey>[1][]): QueryKey[] =>
   names.map((n) => listKey(spaceId, n));
 
+/** The storage screens an item change can touch (Inbox, Resources, Archive, Trash). */
+const storage = ['inbox', 'resources', 'archive', 'trash'] as const;
+
 /** The queries a change makes stale (lists, pages, counts). */
 export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
   switch (kind) {
     case 'project':
     case 'area':
       return [
-        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda', 'calendar'),
+        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda', 'calendar', 'archive', 'trash'),
         entityKey(kind, id),
       ];
     case 'task':
       return [
-        ...lists(spaceId, 'tasks', 'projects', 'areas', 'counts', 'agenda', 'calendar'),
+        ...lists(spaceId, 'tasks', 'projects', 'areas', 'counts', 'agenda', 'calendar', ...storage),
         entityKey('task', id),
       ];
     case 'document':
@@ -92,6 +95,7 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
           'projects',
           'areas',
           'counts',
+          ...storage,
           ...(kind === 'document'
             ? (['documents'] as const)
             : (['events', 'agenda', 'calendar'] as const)),
@@ -101,7 +105,7 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
     case 'link':
       // a link id says nothing about its ends: every list and page that shows links
       return [
-        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda'),
+        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda', 'resources'),
         ['project'],
         ['area'],
         ['task'],
@@ -109,8 +113,7 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
       ];
     case 'folder':
       return [
-        ['space', spaceId, 'folders'],
-        ['space', spaceId, 'resources'],
+        ...lists(spaceId, 'folders', 'resources', 'archive', 'trash'),
         entityKey('folder', id),
       ];
     case 'space':

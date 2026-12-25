@@ -117,6 +117,9 @@ test('Save version and restore it when alone', async ({ browser }) => {
   const preview = page.getByRole('region', { name: 'Version preview' });
   await expect(preview).toContainText('first');
   await preview.getByRole('button', { name: 'Restore this version' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Restore this version?' });
+  await expect(confirm).toContainText('The current text is kept as a version.');
+  await confirm.getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByText('Version restored')).toBeVisible();
   await expect(editor(page)).toContainText('first');
   await expect(editor(page)).not.toContainText('second');

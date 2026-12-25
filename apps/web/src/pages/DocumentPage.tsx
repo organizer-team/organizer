@@ -30,9 +30,12 @@ import { Button } from '../components/ui/button.tsx';
 import { Modal } from '../components/ui/dialog.tsx';
 import { useAppearance } from '../lib/appearance.ts';
 import { markPending } from '../lib/optimistic.ts';
+import { pushRecent } from '../lib/recent.ts';
 import { setAppStatus } from '../lib/status.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
+import { OpenInTrash } from '../components/storage/OpenInTrash.tsx';
+import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { cn } from '../lib/utils.ts';
 import { onLiveMessage } from '../live/live.ts';
 
@@ -83,9 +86,12 @@ function Unavailable({ id, closed }: { id: string; closed?: boolean }) {
   return (
     <div className="flex flex-col items-center gap-4 py-12 text-center">
       <p className="text-lg text-ink">{text}</p>
-      <Button asChild>
-        <Link to="/">Go to my spaces</Link>
-      </Button>
+      <div className="flex flex-wrap justify-center gap-2">
+        {s === 'trashed' && <OpenInTrash id={id} />}
+        <Button asChild>
+          <Link to="/">Go to my spaces</Link>
+        </Button>
+      </div>
     </div>
   );
 }
@@ -111,6 +117,15 @@ export function ConnectionIndicator({ status }: { status: CollabStatus }) {
       )}
     </span>
   );
+}
+
+/**
+ * The header's save state: "Saving…" while a title change is on its way or the editor has local
+ * changes the co-editing server has not confirmed, else "Saved" (after the first sync).
+ */
+export function SaveIndicator({ saving, ready }: { saving: boolean; ready: boolean }) {
+  if (!saving && !ready) return null;
+  return <span className="text-xs text-muted">{saving ? 'Saving…' : 'Saved'}</span>;
 }
 
 /** The other people in the document: up to 5 avatars, then "+N". */
@@ -310,6 +325,8 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
   const [preview, setPreview] = useState<number | null>(null);
   const [linking, setLinking] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [confirmRestore, setConfirmRestore] = useState<number | null>(null);
+  const [titleSaves, setTitleSaves] = useState(0);
   const revisions = useRevisions(doc.id, historyOpen);
   const archived = doc.archivedAt !== null;
   const readOnly = !canEdit || archived || collab.readOnly;
@@ -324,6 +341,10 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
   useEffect(() => {
     if (collab.signedOut) setAppStatus({ sessionExpired: true });
   }, [collab.signedOut]);
+  // the search palette's recent items (this device)
+  useEffect(() => {
+    pushRecent({ type: 'document', id: doc.id, title: doc.title, spaceId });
+  }, [doc.id, doc.title, spaceId]);
   // an archive or unarchive (this document or any folder of the space, which may be above it) makes
   // collab switch the connection without closing it: reconnect so the new scope arrives
   useEffect(
@@ -345,6 +366,7 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
 
   const saveTitle = async (title: string, baseVersion: number) => {
     const unmark = markPending('document', doc.id);
+    setTitleSaves((n) => n + 1);
     try {
       const d = await api.request('PATCH', `/api/documents/${doc.id}`, {
         body: { baseVersion, title },
@@ -362,6 +384,7 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
       } else showToast('Couldn’t save the title. Try again.', { tone: 'error' });
       void qc.invalidateQueries({ queryKey: key, exact: true });
     } finally {
+      setTitleSaves((n) => n - 1);
       unmark();
     }
   };
@@ -490,6 +513,12 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <ConnectionIndicator status={collab.status} />
+          {canEdit && !archived && (
+            <SaveIndicator
+              saving={titleSaves > 0 || collab.unsynced > 0}
+              ready={collab.synced || titleSaves > 0}
+            />
+          )}
           <PresenceAvatars peers={peers} />
           {!canEdit && (
             <span className="rounded-full border border-border-strong px-2 py-0.5 text-xs">
@@ -520,7 +549,7 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
               othersConnected={peers.length > 0}
               restoring={restoring}
               onBack={() => setPreview(null)}
-              onRestore={() => void restore(preview)}
+              onRestore={() => setConfirmRestore(preview)}
             />
           ) : session ? (
             <DocumentEditor
@@ -555,6 +584,18 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
           onBack={() => setLinking(false)}
         />
       </Modal>
+      <ConfirmDialog
+        open={confirmRestore !== null}
+        title="Restore this version?"
+        description="The current text is kept as a version."
+        confirmLabel="Restore"
+        onCancel={() => setConfirmRestore(null)}
+        onConfirm={() => {
+          const v = confirmRestore;
+          setConfirmRestore(null);
+          if (v !== null) void restore(v);
+        }}
+      />
     </div>
   );
 }

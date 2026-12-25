@@ -228,6 +228,20 @@ const restoreDisabled: Story = {
   },
 };
 
+const restoreConfirm: Story = {
+  render: page({}),
+  ...wide,
+  play: async (ctx) => {
+    await openHistory(ctx);
+    const rows = await ctx.canvas.findAllByRole('button', { name: /2026/ });
+    await ctx.userEvent.click(rows[2]!);
+    await ctx.userEvent.click(
+      await ctx.canvas.findByRole('button', { name: 'Restore this version' }),
+    );
+    await screen.findByRole('dialog', { name: 'Restore this version?' });
+  },
+};
+
 const combos = { lightCalm, lightVivid, darkCalm, darkVivid };
 const variant = (story: Story, combo: keyof typeof combos): Story => ({
   ...story,
@@ -266,3 +280,7 @@ export const RestoreDisabledLightCalm = variant(restoreDisabled, 'lightCalm');
 export const RestoreDisabledLightVivid = variant(restoreDisabled, 'lightVivid');
 export const RestoreDisabledDarkCalm = variant(restoreDisabled, 'darkCalm');
 export const RestoreDisabledDarkVivid = variant(restoreDisabled, 'darkVivid');
+export const RestoreConfirmLightCalm = variant(restoreConfirm, 'lightCalm');
+export const RestoreConfirmLightVivid = variant(restoreConfirm, 'lightVivid');
+export const RestoreConfirmDarkCalm = variant(restoreConfirm, 'darkCalm');
+export const RestoreConfirmDarkVivid = variant(restoreConfirm, 'darkVivid');

@@ -119,7 +119,11 @@ function eventServer(
       return HttpResponse.json(ev);
     }),
   );
-  return { calls };
+  /** Someone else (Sam Lee) changes the event on the server. */
+  const touch = () => {
+    ev = { ...ev, version: ev.version + 1, updatedBy: uuid(77) };
+  };
+  return { calls, touch };
 }
 
 function Screen() {
@@ -329,6 +333,31 @@ describe('EventPanel', () => {
       await waitFor(() =>
         expect(calls[1]?.path).toBe(`/api/events/${uuid(5001)}/revisions/5/restore`),
       );
+    });
+
+    it('Undo after someone else changed the event: nothing restored, "Changed by <name> since"', async () => {
+      const { calls, touch } = eventServer(weekly());
+      const p = await openOccurrence();
+      await userEvent.type(await within(p).findByLabelText('Title'), '!{Enter}');
+      await userEvent.click(await screen.findByRole('button', { name: 'Only this event' }));
+      const undo = await screen.findByRole('button', { name: 'Undo' });
+      touch();
+      await userEvent.click(undo);
+      expect(await screen.findByText('Changed by Sam Lee since — can’t undo')).toBeVisible();
+      expect(calls.some((c) => c.path.includes('/revisions/'))).toBe(false);
+    });
+
+    it('Undo of a cancelled occurrence after someone else changed it: no restore', async () => {
+      const { calls, touch } = eventServer(weekly());
+      const p = await openOccurrence();
+      await userEvent.click(await within(p).findByRole('button', { name: 'Actions for Dentist' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Only this event' }));
+      const undo = await screen.findByRole('button', { name: 'Undo' });
+      touch();
+      await userEvent.click(undo);
+      expect(await screen.findByText('Changed by Sam Lee since — can’t undo')).toBeVisible();
+      expect(calls.some((c) => c.path.includes('/revisions/'))).toBe(false);
     });
 
     it('Delete "This and following" on the first occurrence trashes: Undo restores it', async () => {

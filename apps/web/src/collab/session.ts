@@ -35,6 +35,8 @@ export interface CollabState {
   denied: boolean;
   /** No token (signed out): the page starts the sign-in flow instead of the no-access screen. */
   signedOut: boolean;
+  /** Local edits the server has not confirmed yet (0: everything is saved on the server). */
+  unsynced: number;
 }
 
 /** A person in the document (awareness field `organizer`). */
@@ -66,6 +68,8 @@ export interface ProviderConfig {
   onClose: (data: { event: { code: number; reason: string } }) => void;
   onStateless: (data: { payload: string }) => void;
   onSynced: (data: { state: boolean }) => void;
+  /** The number of local changes not yet confirmed by the server. */
+  onUnsyncedChanges: (data: { number: number }) => void;
 }
 
 export type ProviderFactory = (config: ProviderConfig) => ProviderLike;
@@ -136,6 +140,7 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
     synced: false,
     denied: false,
     signedOut: false,
+    unsynced: 0,
   };
   const listeners = new Set<() => void>();
   let connectedOnce = false;
@@ -158,7 +163,8 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
       next.readOnly === state.readOnly &&
       next.synced === state.synced &&
       next.denied === state.denied &&
-      next.signedOut === state.signedOut
+      next.signedOut === state.signedOut &&
+      next.unsynced === state.unsynced
     )
       return;
     state = next;
@@ -250,7 +256,23 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
     let t = await opts.getToken();
     const exp = tokenExpiry(t);
     if (t !== null && exp !== null && exp - TOKEN_LEAD_MS <= now()) {
-      t = (await opts.refresh(t).catch(() => null)) ?? t;
+      // a refresh that does not settle within 15 s: connect with the current token (the server's
+      // answer or the scheduled refresh takes it from there)
+      const stale = t;
+      t =
+        (await new Promise<string | null>((resolve) => {
+          const timer = setTimer(() => resolve(null), REFRESH_TIMEOUT_MS);
+          opts.refresh(stale).then(
+            (fresh) => {
+              clearTimer(timer);
+              resolve(fresh);
+            },
+            () => {
+              clearTimer(timer);
+              resolve(null);
+            },
+          );
+        })) ?? t;
     }
     lastToken = t;
     scheduleRefresh(t);
@@ -319,6 +341,7 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
     onSynced: ({ state: synced }) => {
       if (synced) set({ synced: true });
     },
+    onUnsyncedChanges: ({ number }) => set({ unsynced: Math.max(0, number) }),
   });
 
   const awareness = provider.awareness ?? new Awareness(doc);

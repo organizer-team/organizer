@@ -5,8 +5,9 @@ Query). Step 1: the app shell, design tokens, Theme and Style, Storybook. Step 2
 (Authorization Code + PKCE with Keycloak), the API client and the real user and spaces; the content
 screens (Inbox, Projects, …), Search and New are still placeholders. Step 3: Projects, Areas, the
 project and area pages, the Tasks view and live updates. Step 4: the task panel (details, repeat and
-link editors, quick add, global Add → Task). Step 5: Agenda, Calendar and the event panel. Inbox,
-Resources, Archive, Trash, Search and the document editor are still placeholders.
+link editors, quick add, global Add → Task). Step 5: Agenda, Calendar and the event panel. Step 6:
+the document editor and version history. Step 7, phase 1: Inbox, Resources, Archive and Trash. Search,
+space settings, members and invites, and the account screens are still placeholders.
 
 Run every command from the repository root (`pnpm` or, on this host, `npx -y pnpm@12.28.0`).
 
@@ -201,6 +202,85 @@ variable has a dev default for http://localhost:5173:
 - Tests use a fake provider (`collab/fake-provider.ts`, `fakeCollabConnector`); the documents e2e
   spec (`e2e/documents.spec.ts`) runs against the mocked API and an in-process Hocuspocus relay
   (`e2e/collab-relay.ts`, in memory, port 4190; the e2e build sets `VITE_COLLAB_URL` to it).
+
+## Inbox, Resources, Archive and Trash (step 7, phase 1)
+
+- Data and actions in `api/storage.ts` (keys `['space', id, 'inbox' | 'resources' | 'folders' |
+'archive' | 'trash']`, refreshed by live updates of items, folders, projects and areas).
+- Inbox `/s/:spaceId/inbox` (`pages/InboxPage.tsx`): `GET …/inbox`, newest first; the add row (Enter: a
+  task; `/doc Title`: a document; `/event`: the new event panel; Shift+Enter adds and opens). Row actions
+  on hover (the "⋯" menu below 768 px): Link to… (an active project or an area: moved to the Resources
+  root, then `POST /api/links/batch`), Move to… (folder picker, `POST …/move`), Archive (`POST
+…/archive` with `baseVersion`). Checkboxes, Shift+click ranges and Select all act on the selection;
+  every action shows ONE toast with Undo for all items (unarchive; links removed and moved back).
+  Keyboard (not in text fields, not while a dialog is open): J/K, X, L, M, E, Enter, Esc. Tasks and
+  events open in their panels over the Inbox, documents on their page.
+- Resources `/s/:spaceId/resources`, `/s/:spaceId/resources/f/:folderId` (`pages/ResourcesPage.tsx`):
+  breadcrumb from the folder tree (`GET …/folders`), subfolders first, then items and links ("Link"
+  badge); sorts Manual (the API's position order), Title, Recently updated, Date created (client side,
+  per device, `organizer.resourcesList`; the sorts other than Manual order only the pages loaded so far,
+  100 entries each, as the API sorts by position only); New folder, Rename (`baseVersion`), Delete (Undo restores),
+  Move to… (a folder cannot be moved into itself or below; a folder move has a toast with Undo, a drop
+  onto its current parent sends nothing), HTML drag and drop of items and folders
+  onto folder rows and breadcrumb links; refusals (`cycle`, `folder_too_deep`, `parent_trashed`,
+  `archived`) are shown as toasts.
+- Archive `/s/:spaceId/archive` (`pages/ArchivePage.tsx`): grouped Projects, Areas, Folders, Documents,
+  Tasks, Events, newest first; Unarchive says where it went (`movedToInbox`: "restored to Inbox",
+  `movedToRoot`: "restored to Resources"); archived objects open read only (folders have no page).
+- Trash `/s/:spaceId/trash` (`pages/TrashPage.tsx`): "Deleted by · when · N days left" (folders: items
+  inside); Restore (409 `parent_trashed` on an item: "Restore to Inbox" with `{ toInbox: true }`);
+  owners: Delete forever (dialog naming it, "This can't be undone") and Empty trash (confirmed).
+  "Open in trash" on the ON-05 "in the trash" screens (task panel, document page) for editors and
+  owners.
+- Document page: "Restore this version?" confirmation ("The current text is kept as a version."), and a
+  "Saving… / Saved" indicator (a title save in flight or local edits the co-editing server has not
+  confirmed, the provider's unsynced count). Undo of an event change or a cancelled occurrence first
+  reads the event: if someone changed it since, nothing is restored ("Changed by <name> since — can't
+  undo").
+- Stories `Storage/Screens` (every screen, dialog, empty and error state, four Theme × Style); e2e
+  `e2e/storage.spec.ts` with `e2e/storage-mock.ts`.
+
+## Search, spaces, members, invites and the account (step 7, phase 2)
+
+- Data in `api/people.ts`; recent items in `lib/recent.ts` (localStorage `organizer.recent`, at most 10,
+  recorded when an item is opened from the palette or the results page and when a document loads).
+- Search palette (`components/search/SearchPalette.tsx`): Cmd/Ctrl+K anywhere in the shell (not
+  inside the document editor, which keeps its own shortcuts) or the sidebar Search button; Esc closes.
+  Empty: recent items of the current space and commands (New task / document / event for editors,
+  Go to Agenda / Tasks / Projects / Areas / Inbox / Calendar, Switch to <space>). Typing (2+ characters,
+  200 ms debounce, NFC-normalised): `GET /api/search?spaceId=` and at most 8 results of the current
+  space with the match highlighted; "See all results" opens `/s/:spaceId/search?q=`. Arrow keys and
+  Enter work without the mouse.
+- Results page `/s/:spaceId/search` (`pages/SearchPage.tsx`): type filters (Tasks, Documents, Events,
+  Projects, Areas), place filters (Inbox, Resources, Archive), "All spaces" (the space name per row),
+  snippets of document text, Load more; `textSearched: false` shows "Type 3+ characters to search
+  document text". The filters are applied to the loaded pages: the API has no type or place filter and
+  the result has no `home`, so "Inbox" means an item with an empty `homePath` (an item at the Resources
+  root counts as Inbox; known limitation, no API change). When the filters hide every loaded result,
+  up to 5 pages load by themselves, then "No results on the pages loaded so far." with Load more.
+- Space switcher: switching keeps the current section (Inbox, Agenda, Projects, Areas, Resources,
+  Tasks, Calendar, Archive, Trash, Search, Settings), else opens the Inbox.
+- Space settings `/s/:spaceId/settings` (`pages/SpaceSettingsPage.tsx`): name (owners; `baseVersion`),
+  members with roles (owners change roles and remove after a confirmation), former members on demand,
+  invites (owners: email + role → the link shown once with Copy; list with Pending / Accepted / Expired
+  / Revoked; Revoke), Leave space and Delete space (owners, the name typed exactly) with the API's
+  messages (`last_owner`, …). A personal space shows only its name.
+- Deleted spaces `/spaces/deleted` (`pages/DeletedSpacesPage.tsx`): `GET /api/spaces/trash` with Restore.
+- Invite `/invite/:token` (`pages/InvitePage.tsx`, outside the shell): signed out a prompt whose
+  "Sign in" keeps the link as the return target; signed in the space, inviter and role from
+  `GET /api/invites/:token` and "Join <space>" (`POST /api/invites/accept`). Every error code has its
+  own screen (`invite_not_found`, `invite_expired`, `invite_revoked`, `invite_used`, `space_deleted`,
+  `invite_email_mismatch` with the masked email, `email_not_verified`, `already_member` with a link to
+  the space, `personal_space`).
+- Profile & settings `/settings`: display name autosaved (600 ms after typing and on blur; empty =
+  the sign-in name, `displayName: null`), avatar and email from the sign-in account; Sign out
+  everywhere (Keycloak end-session); Delete account: explanation, the spaces from
+  `GET /api/me/deletion-check` block it, the email typed (case-insensitive), `DELETE /api/me`, then
+  `Session.deleteAccount()` drops our tokens only and starts an auth request with
+  `kc_action=delete_account`. The callback with `kc_action_status=cancelled|error` shows "Your sign-in
+  account was not deleted" ("Delete sign-in account" / "Try again", "Back to sign-in"); a 403
+  `account_deleted` from `/api/me` or `/api/spaces` shows "Your Organizer account was deleted." ("Delete sign-in account", "Sign out").
+- Stories `People/Screens`; e2e `e2e/people.spec.ts`.
 
 ## Content Security Policy (production)
 

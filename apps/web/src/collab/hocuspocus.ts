@@ -17,6 +17,7 @@ export const hocuspocusProvider: ProviderFactory = (c) =>
     onClose: ({ event }) => c.onClose({ event: { code: event.code, reason: event.reason } }),
     onStateless: c.onStateless,
     onSynced: c.onSynced,
+    onUnsyncedChanges: c.onUnsyncedChanges,
   });
 
 /** The browser's co-editing sessions: tokens from oidc-client-ts, `config.collabUrl`. */

@@ -103,6 +103,7 @@ const idle: CollabState = {
   synced: false,
   denied: false,
   signedOut: false,
+  unsynced: 0,
 };
 const noPeers: Peer[] = [];
 const noop = () => () => undefined;

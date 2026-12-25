@@ -1,5 +1,66 @@
 # Changelog
 
+## 2026-12-25 · Web: Inbox, Resources, Archive, Trash, search, spaces, members and invites, settings (step 7)
+
+Not committed yet.
+
+**Changes**
+
+- Phase 1, storage (`apps/web`): Inbox `/s/:spaceId/inbox` (`pages/InboxPage.tsx`: mixed list, quick add
+  with `/doc ` and `/event `, row actions Link to… / Move to… / Archive, row "⋯" menu below 768 px,
+  multi-select with Shift ranges and select all, one Undo toast, J/K/X/L/M/E/Enter/Esc shortcuts ignored in
+  inputs, dialogs and the open panel; Link to… moves to the Resources root, then one `links/batch` in chunks
+  of ≤ 100); Resources `/s/:spaceId/resources[/f/:folderId]` (breadcrumb, folders first, create / rename /
+  delete folder, HTML5 drag onto folders and breadcrumb with the API's errors, Move to…, link entries
+  marked, sorts Manual / Title / Recently updated / Date created (non-manual sorts order the loaded pages
+  only), folder-move Undo to the old parent and position); Archive `/s/:spaceId/archive` (grouped by kind,
+  Unarchive with "restored to Inbox / Resources"); Trash `/s/:spaceId/trash` (deleted by · when · days
+  left, Restore with the `parent_trashed` → Inbox choice, Delete forever and Empty trash for owners with
+  confirmation). "Open in trash" and "Go to my spaces" on the task, event and document unavailable screens.
+  New `api/storage.ts`, `components/storage/`, `components/ui/confirm.tsx`.
+- Step-6 leftovers: version restore confirmation ("Restore this version? The current text is kept as a
+  version."); event Undo (panel and Calendar drag) re-reads the event and restores nothing if its version
+  moved on ("Changed by <name> since — can't undo"); "Saving… / Saved" in the document header (title save
+  and unsynced editor changes); `VITE_COLLAB_URL` in `apps/web/.env.example`; 15 s timeout for the
+  collab provider's connect-path token refresh; `db/schema.sql` comment of `collab_lock_document_version`
+  says `FOR NO KEY UPDATE` (comment only).
+- Phase 2: search palette (Cmd/Ctrl+K, not inside the editor; recent items per device ≤ 10, commands,
+  ≤ 8 current-space results with highlight) and results page `/s/:spaceId/search` (type and place filters,
+  All spaces, Load more with auto-load of up to 5 pages, the `textSearched` hint, NFC query); space
+  switcher keeps the section; space settings `/s/:spaceId/settings` (rename, members and roles, remove,
+  former members, invites create / copy once / status list / revoke, leave, delete with the name typed;
+  personal space: name only); `/spaces/deleted` with Restore; `/invite/:token` (sign-in prompt, then
+  details and "Join <space>", a message per error code); `/settings` (display name autosave, avatar and
+  email read only, Week starts on, Sign out everywhere, Delete account: blocking spaces, email typed,
+  `DELETE /api/me`, own tokens dropped, `kc_action=delete_account`; return page for cancelled / error);
+  the account-deleted screen on every protected route (`AccountGate` in `RequireAuth`). Recent items
+  cleared on sign-out and account deletion.
+- Tests: Vitest + MSW for every screen above; Storybook `Storage.stories.tsx`, `People.stories.tsx`;
+  Playwright `e2e/storage.spec.ts`, `e2e/people.spec.ts`; `e2e/documents.spec.ts` and `e2e/auth.spec.ts`
+  follow the new restore confirmation and invite prompt.
+- Docs: `apps/web/README.md`, `CLAUDE.md` (web screens), Web status lines in `docs/user-stories.md`.
+  No API change.
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm test`: exit 0 (web 404 passed; api 198 passed, 240 skipped; collab 3 passed, 34 skipped; the
+  database tests skipped without `DB_TEST_ADMIN_URL`; packages all passed), 70 s for the four.
+- `pnpm --filter @organizer/web e2e`: exit 0, 49 passed. `pnpm --filter @organizer/web test-storybook`:
+  exit 0, 430 passed (43 s for both).
+- strict-reviewer: Phase 1 approved in round 2, Phase 2 approved in round 2.
+
+**Open**
+
+- `pnpm db:test` and the database tests not run (no `DB_TEST_ADMIN_URL`; the schema change is a comment).
+- Search place filter: an item at the Resources root counts as Inbox (`SearchItem` has no `home`).
+- Invites need an email (the API requires one); no Decline on the invite screen; Inbox Delete / Done row
+  actions, Archive and Trash section tabs and search, Trash preview (TR-02), "Open in trash" for
+  projects, areas and folders; drag reordering inside Resources.
+- Review minors left: search auto-load retries while the next page keeps failing; the display-name
+  "already sent" memory is not reset after a save; Cmd/Ctrl+K also opens from plain text inputs.
+- Web stories still open: see the Web status lines in `docs/user-stories.md`.
+
 ## 2026-12-25 · Web: document editor, version history, recurring-event scopes in the event card
 
 Not committed yet.

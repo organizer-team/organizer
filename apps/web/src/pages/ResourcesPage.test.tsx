@@ -1,0 +1,308 @@
+import type { ResourceEntry } from '@organizer/shared';
+import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { AppProviders } from '../App.tsx';
+import { fakeApi, personalSpace, seededQueryClient } from '../fixtures.ts';
+import { API, server, testApi } from '../test/msw.ts';
+import { uuid } from '../test/para-fixtures.ts';
+import {
+  docItem,
+  folderEntry,
+  folderNode,
+  itemEntry,
+  linkEntry,
+  taskItem,
+} from '../test/storage-fixtures.ts';
+import { ResourcesPage, sortEntries } from './ResourcesPage.tsx';
+
+const S = personalSpace.id;
+const F1 = uuid(7001);
+const F2 = uuid(7002);
+
+interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+const tree = [
+  folderNode(1, null, 'Travel'),
+  folderNode(2, 1, 'Japan'),
+  folderNode(3, null, 'Home'),
+];
+
+function resourcesServer(
+  byFolder: Record<string, ResourceEntry[]>,
+  errors: { folderMove?: string; itemMove?: string } = {},
+) {
+  const calls: Call[] = [];
+  const record = async (request: Request) => {
+    const text = await request.text();
+    const c = {
+      method: request.method,
+      path: new URL(request.url).pathname,
+      body: text ? (JSON.parse(text) as unknown) : null,
+    };
+    calls.push(c);
+    return c;
+  };
+  server.use(
+    http.get(`${API}/api/spaces/:id/resources`, ({ request }) => {
+      const key = new URL(request.url).searchParams.get('folderId') ?? 'root';
+      const items = byFolder[key];
+      if (!items) return HttpResponse.json({ error: 'not_found' }, { status: 404 });
+      return HttpResponse.json({ items, nextCursor: null });
+    }),
+    http.get(`${API}/api/spaces/:id/folders`, () => HttpResponse.json({ folders: tree })),
+    http.post(`${API}/api/folders`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json(folderEntry(folderNode(9, null, 'New')), { status: 201 });
+    }),
+    http.patch(`${API}/api/folders/:id`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json(folderEntry(folderNode(3, null, 'Renamed')));
+    }),
+    http.delete(`${API}/api/folders/:id`, async ({ request }) => {
+      await record(request);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post(`${API}/api/folders/:id/restore`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json(folderEntry(folderNode(3, null, 'Home')));
+    }),
+    http.post(`${API}/api/folders/:id/move`, async ({ request }) => {
+      await record(request);
+      if (errors.folderMove)
+        return HttpResponse.json({ error: errors.folderMove }, { status: 422 });
+      return HttpResponse.json(folderEntry(folderNode(3, 1, 'Home')));
+    }),
+    http.post(`${API}/api/:kind/:id/move`, async ({ request }) => {
+      await record(request);
+      if (errors.itemMove) return HttpResponse.json({ error: errors.itemMove }, { status: 409 });
+      return HttpResponse.json(taskItem(1, { home: 'resources', folderId: F1 }));
+    }),
+  );
+  return { calls };
+}
+
+function renderAt(path: string) {
+  const fake = fakeApi();
+  const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
+  const router = createMemoryRouter(
+    [
+      { path: '/s/:spaceId/resources', element: <ResourcesPage /> },
+      { path: '/s/:spaceId/resources/f/:folderId', element: <ResourcesPage /> },
+      { path: '*', element: <p>elsewhere</p> },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <AppProviders api={api} queryClient={seededQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return { router };
+}
+
+const root = (): ResourceEntry[] => [
+  itemEntry(docItem(1, { title: 'Packing' })),
+  folderEntry(tree[0]!),
+  itemEntry(taskItem(2, { title: 'Book flights' })),
+  folderEntry(tree[2]!),
+];
+
+const contents = async () => {
+  const region = await screen.findByRole('region', { name: 'Folder contents' });
+  return within(region).findAllByRole('listitem');
+};
+
+/** HTML drag and drop in jsdom (a DataTransfer stand-in). */
+function drag(from: HTMLElement, to: HTMLElement) {
+  const dataTransfer = { setData: () => undefined, effectAllowed: '', dropEffect: '' };
+  fireEvent.dragStart(from, { dataTransfer });
+  const over = createEvent.dragOver(to, { dataTransfer });
+  fireEvent(to, over);
+  fireEvent.drop(to, { dataTransfer });
+  fireEvent.dragEnd(from, { dataTransfer });
+}
+
+describe('Resources', () => {
+  it('root: subfolders first, then items, in the API order (Manual)', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    const rows = await contents();
+    expect(rows.map((r) => within(r).getAllByRole('link')[0]!.textContent)).toEqual([
+      'Travel',
+      'Home',
+      'Packing',
+      'Book flights',
+    ]);
+    expect(screen.getByRole('heading', { name: 'Resources' })).toBeVisible();
+  });
+
+  it('a folder: breadcrumb from the tree, links marked as links', async () => {
+    resourcesServer({
+      [F2]: [
+        itemEntry(docItem(3, { title: 'Tokyo' }), F2),
+        linkEntry(docItem(4, { title: 'Visa' }), 1),
+      ],
+    });
+    renderAt(`/s/${S}/resources/f/${F2}`);
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    await waitFor(() =>
+      expect(within(crumbs).getByRole('link', { name: 'Travel' })).toHaveAttribute(
+        'href',
+        `/s/${S}/resources/f/${F1}`,
+      ),
+    );
+    expect(within(crumbs).getByText('Japan')).toHaveAttribute('aria-current', 'page');
+    const rows = await contents();
+    expect(within(rows[1]!).getByText('Link')).toBeVisible();
+    expect(within(rows[0]!).queryByText('Link')).toBeNull();
+  });
+
+  it('opening a folder navigates into it', async () => {
+    resourcesServer({ root: root(), [F1]: [] });
+    const { router } = renderAt(`/s/${S}/resources`);
+    await userEvent.click(await screen.findByRole('link', { name: 'Travel' }));
+    expect(router.state.location.pathname).toBe(`/s/${S}/resources/f/${F1}`);
+    expect(await screen.findByText('This folder is empty.')).toBeVisible();
+  });
+
+  it('a folder that is gone: the message and the way back', async () => {
+    resourcesServer({ root: [] });
+    renderAt(`/s/${S}/resources/f/${uuid(7999)}`);
+    expect(
+      await screen.findByText('This folder no longer exists, or it is archived or in the Trash.'),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to Resources' })).toBeVisible();
+  });
+
+  it('New folder creates it in the current folder', async () => {
+    const { calls } = resourcesServer({ [F1]: [] });
+    renderAt(`/s/${S}/resources/f/${F1}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'New folder' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New folder' });
+    await userEvent.type(within(dialog).getByLabelText('Folder name'), 'Kyoto{Enter}');
+    await waitFor(() =>
+      expect(calls[0]).toEqual({
+        method: 'POST',
+        path: '/api/folders',
+        body: { spaceId: S, title: 'Kyoto', parentId: F1 },
+      }),
+    );
+  });
+
+  it('Rename sends the base version; Delete moves it to Trash with Undo', async () => {
+    const { calls } = resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    await contents();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Home' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename folder' });
+    const input = within(dialog).getByLabelText('Folder name');
+    expect(input).toHaveValue('Home');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'House{Enter}');
+    await waitFor(() =>
+      expect(calls[0]).toEqual({
+        method: 'PATCH',
+        path: `/api/folders/${uuid(7003)}`,
+        body: { baseVersion: 1, title: 'House' },
+      }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Home' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByText('Folder “Home” moved to Trash')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.at(-1)).toMatchObject({ path: `/api/folders/${uuid(7003)}/restore` }),
+    );
+  });
+
+  it('drag an item onto a folder moves it there, with Undo', async () => {
+    const { calls } = resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    const rows = await contents();
+    drag(rows[3]!, rows[0]!); // Book flights → Travel
+    expect(await screen.findByText('Moved “Book flights” to Travel')).toBeVisible();
+    expect(calls[0]).toEqual({
+      method: 'POST',
+      path: `/api/tasks/${uuid(3002)}/move`,
+      body: { folderId: F1 },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls[1]?.body).toEqual({ home: 'resources' }));
+  });
+
+  it('drag a folder onto a folder: moved with a toast; Undo moves it back; onto its parent: nothing', async () => {
+    const { calls } = resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    const rows = await contents();
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    drag(rows[1]!, within(crumbs).getByRole('link', { name: 'Resources' })); // already at the root
+    drag(rows[1]!, rows[0]!); // Home → Travel
+    expect(await screen.findByText('Moved “Home” to Travel')).toBeVisible();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toEqual({ parentId: F1 });
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls[1]?.body).toEqual({ parentId: null, position: 'a3' }));
+  });
+
+  it.each([
+    ['cycle', 'A folder can’t go inside itself or its subfolders'],
+    ['folder_too_deep', 'Folders can be at most 20 levels deep'],
+  ])(
+    'drag a folder onto a folder: the API refuses (%s) and the reason is shown',
+    async (code, text) => {
+      const { calls } = resourcesServer({ root: root() }, { folderMove: code });
+      renderAt(`/s/${S}/resources`);
+      const rows = await contents();
+      drag(rows[1]!, rows[0]!); // Home → Travel
+      expect(await screen.findByText(text)).toBeVisible();
+      expect(calls[0]).toEqual({
+        method: 'POST',
+        path: `/api/folders/${uuid(7003)}/move`,
+        body: { parentId: F1 },
+      });
+    },
+  );
+
+  it('drag an item onto the breadcrumb root; a refused move shows the reason', async () => {
+    const { calls } = resourcesServer(
+      { [F1]: [itemEntry(docItem(5, { title: 'Map' }), F1)] },
+      { itemMove: 'parent_trashed' },
+    );
+    renderAt(`/s/${S}/resources/f/${F1}`);
+    const rows = await contents();
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    drag(rows[0]!, within(crumbs).getByRole('link', { name: 'Resources' }));
+    expect(await screen.findByText('That folder is in the Trash')).toBeVisible();
+    expect(calls[0]?.body).toEqual({ home: 'resources' });
+  });
+
+  it('Move to… on a folder offers neither itself nor its subfolders', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    await contents();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Travel' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move “Travel” to…' });
+    await within(dialog).findByRole('button', { name: 'Home' });
+    expect(within(dialog).queryByRole('button', { name: 'Travel' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Japan' })).toBeNull();
+  });
+
+  it('sorts: Title A–Z keeps folders first', () => {
+    const sorted = sortEntries(root(), { sort: 'title', order: 'asc' });
+    expect(sorted.map((e) => (e.entry === 'link' ? e.item.title : e.title))).toEqual([
+      'Home',
+      'Travel',
+      'Book flights',
+      'Packing',
+    ]);
+  });
+});

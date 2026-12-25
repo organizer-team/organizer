@@ -337,6 +337,21 @@ describe('Calendar interactions', () => {
     );
   });
 
+  it('Undo of a move after someone else changed the event: nothing sent, "Changed by … since"', async () => {
+    const { calls, rows } = calendarServer({
+      events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')],
+    });
+    renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    drag(ev, [250, 100], [350, 124]);
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    const row = rows.get(uuid(5001))!;
+    rows.set(uuid(5001), { ...row, version: row.version + 1, title: 'Renamed' });
+    await userEvent.click(undo);
+    expect(await screen.findByText(/since — can’t undo$/)).toBeVisible();
+    expect(calls).toHaveLength(1);
+  });
+
   it('drag the bottom edge to resize', async () => {
     const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
     const { view } = renderAt(WEEK);

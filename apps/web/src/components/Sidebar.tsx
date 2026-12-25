@@ -2,7 +2,7 @@ import type { LiveStatus, SpaceListEntry } from '@organizer/shared';
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import type { ReactNode } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { navSections } from '../nav.ts';
 import { cn } from '../lib/utils.ts';
 import { Avatar, initialsOf } from './Avatar.tsx';
@@ -41,6 +41,29 @@ export interface SidebarProps {
   onNewEvent?: () => void;
   /** New → Document (also the `D` shortcut); undefined: not allowed (viewer). */
   onNewDocument?: () => void;
+  /** Opens the search palette (also Cmd/Ctrl+K). */
+  onSearch?: () => void;
+}
+
+/** Sections a space switch keeps (the same screen in the other space); others go to its Inbox. */
+const keptSections = new Set([
+  'inbox',
+  'agenda',
+  'projects',
+  'areas',
+  'resources',
+  'tasks',
+  'calendar',
+  'archive',
+  'trash',
+  'search',
+  'settings',
+]);
+
+/** The path in space `id` for the current location `pathname` (NV-02: the section is kept). */
+export function switchTarget(pathname: string, id: string): string {
+  const section = /^\/s\/[^/]+\/([^/?#]+)/.exec(pathname)?.[1];
+  return `/s/${id}/${section && keptSections.has(section) ? section : 'inbox'}`;
 }
 
 const liveText: Record<LiveStatus, string> = {
@@ -72,8 +95,10 @@ export function Sidebar({
   onNewTask,
   onNewEvent,
   onNewDocument,
+  onSearch,
 }: SidebarProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const current = spaces.find((s) => s.id === spaceId);
   const go = (to: string) => {
     onNavigate?.();
@@ -127,7 +152,7 @@ export function Sidebar({
             current={current}
             rail={rail}
             triggerClassName={cn(row, !rail && 'w-full border border-sidebar-muted py-2')}
-            onSelect={(id) => go(`/s/${id}/inbox`)}
+            onSelect={(id) => go(switchTarget(location.pathname, id))}
             onCreate={() => onCreateSpace?.()}
             onSettings={() => go(`/s/${spaceId}/settings`)}
             onDeleted={() => go('/spaces/deleted')}
@@ -137,7 +162,16 @@ export function Sidebar({
 
       {item(
         'Search (⌘K)',
-        <button type="button" aria-label={rail ? 'Search' : undefined} className={row}>
+        <button
+          type="button"
+          aria-label={rail ? 'Search' : undefined}
+          aria-keyshortcuts="Meta+K Control+K"
+          className={row}
+          onClick={() => {
+            onNavigate?.();
+            onSearch?.();
+          }}
+        >
           <Search aria-hidden="true" className="size-4" />
           {!rail && (
             <>

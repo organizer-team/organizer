@@ -50,10 +50,8 @@ export function useTaskLinks(id: string, enabled = true) {
   });
 }
 
-/** Why a task cannot be shown (ON-05): `POST /api/items/resolve` after a 404. */
-export function useResolveItem(id: string, enabled: boolean) {
-  const api = useApi();
-  return useQuery({
+function resolveQuery(api: ReturnType<typeof useApi>, id: string, enabled: boolean) {
+  return {
     queryKey: ['resolve', id],
     enabled,
     queryFn: async () => {
@@ -61,8 +59,23 @@ export function useResolveItem(id: string, enabled: boolean) {
         body: { ids: [id] },
         schema: ResolveResult,
       });
-      return r.items[0]?.status ?? 'purged';
+      return r.items[0] ?? { id, status: 'purged' as const };
     },
+  };
+}
+
+/** Why a task cannot be shown (ON-05): `POST /api/items/resolve` after a 404. */
+export function useResolveItem(id: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({ ...resolveQuery(api, id, enabled), select: (e) => e.status });
+}
+
+/** The space of an item that cannot be shown (known for `ok`, `archived`, `trashed`), else null. */
+export function useResolvedSpace(id: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    ...resolveQuery(api, id, enabled),
+    select: (e) => ('spaceId' in e ? e.spaceId : null),
   });
 }
 

@@ -1,0 +1,123 @@
+import type { ArchiveEntry } from '@organizer/shared';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { AppProviders } from '../App.tsx';
+import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
+import { API, server, testApi } from '../test/msw.ts';
+import { uuid } from '../test/para-fixtures.ts';
+import { archiveEntry } from '../test/storage-fixtures.ts';
+import { ArchivePage } from './ArchivePage.tsx';
+
+const S = personalSpace.id;
+
+function archiveServer(entries: ArchiveEntry[], answer: Record<string, unknown> = {}) {
+  const calls: string[] = [];
+  server.use(
+    http.get(`${API}/api/spaces/:id/archive`, () =>
+      HttpResponse.json({ items: entries, nextCursor: null }),
+    ),
+    http.post(`${API}/api/:kind/:id/unarchive`, ({ request, params }) => {
+      calls.push(new URL(request.url).pathname);
+      return HttpResponse.json({ id: params.id, ...answer });
+    }),
+  );
+  return { calls };
+}
+
+function renderArchive(spaceId = S) {
+  const fake = fakeApi();
+  const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/s/:spaceId/archive',
+        element: <ArchivePage />,
+        children: [{ path: 'tasks/:taskId', element: <p>task panel</p> }],
+      },
+      { path: '*', element: <p>elsewhere</p> },
+    ],
+    { initialEntries: [`/s/${spaceId}/archive`] },
+  );
+  render(
+    <AppProviders api={api} queryClient={seededQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return { router };
+}
+
+const sample = () => [
+  archiveEntry('task', 5),
+  archiveEntry('project', 4),
+  archiveEntry('document', 3),
+  archiveEntry('folder', 2),
+  archiveEntry('project', 1),
+];
+
+describe('Archive', () => {
+  it('grouped by kind (Projects, Areas, Folders, Documents, Tasks, Events), newest first', async () => {
+    archiveServer(sample());
+    renderArchive();
+    const projects = await screen.findByRole('region', { name: 'Projects' });
+    expect(
+      within(projects)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([expect.stringContaining('Project 4'), expect.stringContaining('Project 1')]);
+    const names = screen
+      .getAllByRole('heading', { level: 2 })
+      .map((h) => h.textContent?.replace(/\d+$/, '').trim());
+    expect(names).toEqual(['Projects', 'Folders', 'Documents', 'Tasks']);
+    expect(within(projects).getByRole('link', { name: 'Project 4' })).toHaveAttribute(
+      'href',
+      `/s/${S}/projects/${uuid(6004)}`,
+    );
+    // a folder has no page of its own
+    const folders = screen.getByRole('region', { name: 'Folders' });
+    expect(within(folders).queryByRole('link')).toBeNull();
+  });
+
+  it('empty: "Nothing archived."', async () => {
+    archiveServer([]);
+    renderArchive();
+    expect(await screen.findByText('Nothing archived.')).toBeVisible();
+  });
+
+  it.each([
+    [{}, '“Task 5” unarchived'],
+    [{ movedToInbox: true }, '“Task 5” restored to Inbox'],
+  ])('Unarchive an item (%o): %s', async (answer, toast) => {
+    const { calls } = archiveServer(sample(), answer);
+    renderArchive();
+    await userEvent.click(await screen.findByRole('button', { name: 'Unarchive Task 5' }));
+    expect(await screen.findByText(toast)).toBeVisible();
+    expect(calls).toEqual([`/api/tasks/${uuid(6005)}/unarchive`]);
+  });
+
+  it('Unarchive a folder whose parent is still archived: restored to Resources', async () => {
+    const { calls } = archiveServer(sample(), { movedToRoot: true });
+    renderArchive();
+    await userEvent.click(await screen.findByRole('button', { name: 'Unarchive Folder 2' }));
+    expect(await screen.findByText('“Folder 2” restored to Resources')).toBeVisible();
+    expect(calls).toEqual([`/api/folders/${uuid(6002)}/unarchive`]);
+  });
+
+  it('an archived task opens in its panel (read only there)', async () => {
+    archiveServer(sample());
+    const { router } = renderArchive();
+    await userEvent.click(await screen.findByRole('link', { name: 'Task 5' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/archive/tasks/${uuid(6005)}`),
+    );
+  });
+
+  it('viewer: no Unarchive', async () => {
+    archiveServer(sample());
+    renderArchive(sampleSpaces[2]!.id);
+    await screen.findByRole('region', { name: 'Projects' });
+    expect(screen.queryByRole('button', { name: /Unarchive/ })).toBeNull();
+  });
+});
