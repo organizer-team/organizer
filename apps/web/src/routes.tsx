@@ -1,6 +1,6 @@
 import { ApiError } from '@organizer/shared';
-import { Mail, Settings, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Mail, Settings, SquareCheckBig, Trash2 } from 'lucide-react';
+import { useEffect, useState, type ComponentType } from 'react';
 import {
   Navigate,
   Outlet,
@@ -20,9 +20,13 @@ import { SessionExpiredDialog } from './components/SessionExpiredDialog.tsx';
 import { Button } from './components/ui/button.tsx';
 import { pickHomeSpace, readLastSpaceId, saveLastSpaceId } from './lib/last-space.ts';
 import { setAppStatus, useAppStatus, watchOnline } from './lib/status.ts';
+import { useLiveState, useLiveUpdates } from './live/live.ts';
 import { navEntries, type NavEntry } from './nav.ts';
 import { CallbackPage } from './pages/CallbackPage.tsx';
 import { LegalPage } from './pages/LegalPage.tsx';
+import { AreaPage, ProjectPage } from './pages/ContainerPage.tsx';
+import { AreasPage, ProjectsPage } from './pages/ContainersPage.tsx';
+import { TasksPage } from './pages/TasksPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
 import { PlaceholderPage } from './pages/PlaceholderPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
@@ -45,6 +49,33 @@ const inviteEntry: NavEntry = {
   title: 'Invitation',
   icon: Mail,
   empty: 'Invitations open here soon.',
+};
+
+// Task details come in a later step: a placeholder for the row links.
+const taskEntry: NavEntry = {
+  path: 'tasks/:id',
+  title: 'Task',
+  icon: SquareCheckBig,
+  empty: 'Task details are coming soon.',
+};
+
+/** The live stream told us we lost access to this space (removed, or the space was trashed). */
+function SpaceAccessLost() {
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-surface px-6 text-center text-ink">
+      <h1 className="font-heading text-3xl font-semibold text-heading">No access to this space</h1>
+      <p className="max-w-md text-muted">You were removed from this space or it was deleted.</p>
+      <Button asChild size="lg">
+        <a href="/">Go to my spaces</a>
+      </Button>
+    </main>
+  );
+}
+
+const screens: Record<string, ComponentType> = {
+  projects: ProjectsPage,
+  areas: AreasPage,
+  tasks: TasksPage,
 };
 
 function Loading() {
@@ -123,6 +154,8 @@ function ShellLayout() {
   const spaces = useSpaces();
   const create = useCreateSpace();
   const [creating, setCreating] = useState(false);
+  const live = useLiveUpdates();
+  const { revoked } = useLiveState();
   const list = spaces.data ?? [];
   const spaceId =
     params.spaceId ?? pickHomeSpace(list, readLastSpaceId())?.id ?? me.data?.personalSpaceId ?? '';
@@ -132,6 +165,7 @@ function ShellLayout() {
   }, [params.spaceId, known]);
   if (spaces.isError && !spaces.data)
     return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
+  if (params.spaceId && revoked.has(params.spaceId)) return <SpaceAccessLost />;
   // NV-07: a space that is not mine (unknown, no access, deleted) shows the not-found screen
   if (params.spaceId && spaces.data && !known) return <NotFoundPage />;
   return (
@@ -143,6 +177,7 @@ function ShellLayout() {
         user: me.data
           ? { name: me.data.displayName, email: me.data.email, avatarUrl: me.data.avatarUrl }
           : undefined,
+        live,
         onCreateSpace: () => {
           create.reset();
           setCreating(true);
@@ -185,10 +220,16 @@ export const routes: RouteObject[] = [
             path: '/s/:spaceId',
             children: [
               { index: true, element: <Navigate to="inbox" replace /> },
-              ...navEntries.map((entry) => ({
-                path: entry.path,
-                element: <PlaceholderPage entry={entry} />,
-              })),
+              ...navEntries.map((entry) => {
+                const Screen = screens[entry.path];
+                return {
+                  path: entry.path,
+                  element: Screen ? <Screen /> : <PlaceholderPage entry={entry} />,
+                };
+              }),
+              { path: 'projects/:id', element: <ProjectPage /> },
+              { path: 'areas/:id', element: <AreaPage /> },
+              { path: taskEntry.path, element: <PlaceholderPage entry={taskEntry} /> },
               { path: 'settings', element: <PlaceholderPage entry={spaceSettingsEntry} /> },
             ],
           },

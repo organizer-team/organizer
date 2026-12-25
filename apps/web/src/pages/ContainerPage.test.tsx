@@ -1,0 +1,267 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { generateKeyBetween } from 'fractional-indexing';
+import { http, HttpResponse } from 'msw';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { AppProviders } from '../App.tsx';
+import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
+import { API, server, testApi } from '../test/msw.ts';
+import {
+  area,
+  fullTask,
+  plainArea,
+  plainProject,
+  project,
+  taskEntry,
+  uuid,
+} from '../test/para-fixtures.ts';
+import { AreaPage, ProjectPage } from './ContainerPage.tsx';
+
+const linked = (n: number, type: 'task' | 'document' | 'event', position: string) => ({
+  linkId: uuid(7000 + n),
+  position,
+  id: uuid(3000 + n),
+  title: `${type} ${n}`,
+  type,
+});
+
+function renderAt(path: string) {
+  const fake = fakeApi();
+  const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
+  const router = createMemoryRouter(
+    [
+      { path: '/s/:spaceId/projects/:id', element: <ProjectPage /> },
+      { path: '/s/:spaceId/areas/:id', element: <AreaPage /> },
+      { path: '*', element: <p>elsewhere</p> },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <AppProviders api={api} queryClient={seededQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return router;
+}
+
+function projectApi(spaceId = personalSpace.id) {
+  const p = plainProject(
+    project(1, { spaceId, description: 'Plan it', deadline: '2030-06-01', version: 3 }),
+  );
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  const record = async (request: Request) => {
+    calls.push({
+      method: request.method,
+      path: new URL(request.url).pathname,
+      body: request.method === 'GET' ? null : await request.json().catch(() => null),
+    });
+  };
+  server.use(
+    http.get(`${API}/api/projects/${p.id}`, () => HttpResponse.json(p)),
+    http.get(`${API}/api/projects/${p.id}/links`, () =>
+      HttpResponse.json({
+        areas: [
+          { linkId: uuid(7100), position: 'a0', id: area(1).id, title: 'Health', type: 'area' },
+        ],
+        items: [
+          linked(1, 'task', 'a1'),
+          linked(2, 'document', 'a2'),
+          linked(3, 'task', 'a3'),
+          linked(4, 'event', 'a4'),
+          linked(5, 'task', 'a5'),
+        ],
+        hiddenArchivedCount: 0,
+      }),
+    ),
+    http.post(`${API}/api/tasks`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json({}, { status: 201 });
+    }),
+    http.patch(`${API}/api/links/:id`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json({
+        id: uuid(7001),
+        spaceId,
+        from: { type: 'project', id: p.id },
+        to: { type: 'task', id: uuid(3001) },
+        position: 'a4',
+      });
+    }),
+    http.post(`${API}/api/projects/${p.id}/complete`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json({ ...p, status: 'completed', completedAt: p.updatedAt, version: 4 });
+    }),
+  );
+  return { p, calls };
+}
+
+describe('Project page', () => {
+  it('shows breadcrumb, badges, area chips and the three sections', async () => {
+    const { p } = projectApi();
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Project 1' })).toBeInTheDocument();
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByRole('link', { name: 'Projects' })).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Plan it')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Health' })).toBeInTheDocument();
+    const tasks = screen.getByRole('region', { name: 'Tasks' });
+    expect(
+      within(tasks)
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['task 1', 'task 3', 'task 5']);
+    expect(
+      within(screen.getByRole('region', { name: 'Documents' })).getByText('document 2'),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Events' })).getByText('event 4'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/stored in Resources and linked to this project/)).toBeInTheDocument();
+  });
+
+  it('quick add: POST /api/tasks with linkTo the project', async () => {
+    const { p, calls } = projectApi();
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const tasks = await screen.findByRole('region', { name: 'Tasks' });
+    await userEvent.type(within(tasks).getByLabelText('Add task'), 'Buy tickets{Enter}');
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: '/api/tasks',
+        body: {
+          spaceId: personalSpace.id,
+          title: 'Buy tickets',
+          linkTo: [{ type: 'project', id: p.id }],
+        },
+      }),
+    );
+  });
+
+  it('quick add: a failure keeps the text, a success clears it', async () => {
+    const { p } = projectApi();
+    let fail = true;
+    server.use(
+      http.post(`${API}/api/tasks`, () =>
+        fail
+          ? HttpResponse.json({ error: 'internal_error' }, { status: 500 })
+          : HttpResponse.json(fullTask(taskEntry(1)), { status: 201 }),
+      ),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const tasks = await screen.findByRole('region', { name: 'Tasks' });
+    const input = within(tasks).getByLabelText('Add task');
+    await userEvent.type(input, 'Buy tickets{Enter}');
+    expect(await screen.findByText('Couldn’t update. Try again')).toBeInTheDocument();
+    expect(input).toHaveValue('Buy tickets');
+    fail = false;
+    await userEvent.type(input, '{Enter}');
+    await waitFor(() => expect(input).toHaveValue(''));
+  });
+
+  it('linked tasks reorder by keyboard: PATCH /api/links/:id with a position between neighbours', async () => {
+    const { p, calls } = projectApi();
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const handle = await screen.findByRole('button', { name: 'Reorder task 1' });
+    handle.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/links/${uuid(7001)}`,
+        body: { position: generateKeyBetween('a3', 'a5') },
+      }),
+    );
+  });
+
+  it('Complete sends the base version', async () => {
+    const { p, calls } = projectApi();
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Complete' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: `/api/projects/${p.id}/complete`,
+        body: { baseVersion: 3 },
+      }),
+    );
+  });
+
+  it('viewer: no actions, quick add or drag handles', async () => {
+    const viewer = sampleSpaces[2]!;
+    const { p } = projectApi(viewer.id);
+    renderAt(`/s/${viewer.id}/projects/${p.id}`);
+    await screen.findByRole('heading', { level: 1, name: 'Project 1' });
+    await screen.findByText('task 1');
+    expect(screen.queryByRole('button', { name: 'Complete' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Actions for/ })).toBeNull();
+    expect(screen.queryByLabelText('Add task')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Link area' })).toBeNull();
+  });
+});
+
+describe('Area page', () => {
+  it('shows the ongoing badge, linked projects and links a project', async () => {
+    const a = plainArea(area(1, { description: 'Body and mind' }));
+    let linkBody: unknown = null;
+    server.use(
+      http.get(`${API}/api/areas/${a.id}`, () => HttpResponse.json(a)),
+      http.get(`${API}/api/areas/${a.id}/links`, () =>
+        HttpResponse.json({
+          projects: [
+            {
+              linkId: uuid(7200),
+              position: 'a0',
+              id: project(1).id,
+              title: 'Run',
+              type: 'project',
+              status: 'active',
+            },
+          ],
+          items: [],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/projects`, () =>
+        HttpResponse.json({
+          items: [project(1, { title: 'Run' }), project(2, { title: 'Swim' })],
+          nextCursor: null,
+        }),
+      ),
+      http.post(`${API}/api/links`, async ({ request }) => {
+        linkBody = await request.json();
+        return HttpResponse.json(
+          {
+            id: uuid(7300),
+            spaceId: personalSpace.id,
+            from: { type: 'project', id: project(2).id },
+            to: { type: 'area', id: a.id },
+            position: 'a1',
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    renderAt(`/s/${personalSpace.id}/areas/${a.id}`);
+    expect(await screen.findByText('Area · ongoing')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Run' })).toBeInTheDocument();
+    expect(screen.getByText(/linked to this area/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Link project' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link project' });
+    const select = await within(dialog).findByLabelText('Project');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Swim']);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Link' }));
+    await waitFor(() =>
+      expect(linkBody).toEqual({
+        from: { type: 'project', id: project(2).id },
+        to: { type: 'area', id: a.id },
+      }),
+    );
+  });
+});

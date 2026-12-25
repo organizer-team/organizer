@@ -3,8 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { ApiContext } from './api/context.tsx';
 import { SessionContext, type Session } from './auth/session.tsx';
+import { Toaster } from './components/Toaster.tsx';
 import { TooltipProvider } from './components/ui/tooltip.tsx';
 import { useApplyAppearance } from './lib/appearance.ts';
+import { LiveContext, type LiveConnector } from './live/live.ts';
 
 /** Retries only what may pass later: no answer, 5xx (503 `auth_unavailable` after `Retry-After`). */
 export function shouldRetry(failureCount: number, error: unknown): boolean {
@@ -29,25 +31,31 @@ export function createQueryClient(): QueryClient {
 
 /**
  * Providers around every screen (also used by tests and Storybook): TanStack Query, tooltips, and
- * when given the API client and the session.
+ * when given the API client, the session and the live-update connector; the toasts.
  */
 export function AppProviders({
   children,
   api,
   session,
   queryClient: given,
+  live,
 }: {
   children: ReactNode;
   api?: ApiClient;
   session?: Session;
   queryClient?: QueryClient;
+  live?: LiveConnector;
 }) {
   const [queryClient] = useState(() => given ?? createQueryClient());
   let tree = (
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
+      <TooltipProvider delayDuration={300}>
+        {children}
+        <Toaster />
+      </TooltipProvider>
     </QueryClientProvider>
   );
+  if (live) tree = <LiveContext.Provider value={live}>{tree}</LiveContext.Provider>;
   if (api) tree = <ApiContext.Provider value={api}>{tree}</ApiContext.Provider>;
   if (session) tree = <SessionContext.Provider value={session}>{tree}</SessionContext.Provider>;
   return tree;

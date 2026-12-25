@@ -1,0 +1,100 @@
+import { expect, test } from '@playwright/test';
+import {
+  e2eProject,
+  e2eTask,
+  FAMILY,
+  mockApi,
+  mockOidc,
+  pushStream,
+  signedIn,
+  streamConnects,
+} from './mock.ts';
+
+// The lists step (Projects, Tasks, live updates) against the mocked API and a mocked stream.
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test.beforeEach(async ({ page }) => {
+  await signedIn(page);
+  await mockOidc(page);
+});
+
+const heads = (page: import('@playwright/test').Page) =>
+  page.getByRole('list', { name: 'Active projects' }).getByRole('heading', { level: 2 });
+
+test('create a project', async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto(`/s/${FAMILY}/projects`);
+  await expect(page.getByText('No active projects.')).toBeVisible();
+  await page.getByRole('button', { name: 'New project' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New project' });
+  await dialog.getByLabel('Title').fill('Garden shed');
+  await dialog.getByRole('button', { name: 'Create project' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(heads(page)).toHaveText(['Garden shed']);
+  expect(api.writes[0]).toMatchObject({ path: '/api/projects', body: { title: 'Garden shed' } });
+});
+
+test('reorder by drag', async ({ page }) => {
+  const api = await mockApi(page, {
+    projects: [e2eProject(1, 'First'), e2eProject(2, 'Second'), e2eProject(3, 'Third')],
+  });
+  await page.goto(`/s/${FAMILY}/projects`);
+  await expect(heads(page)).toHaveText(['First', 'Second', 'Third']);
+  const rows = page.getByRole('list', { name: 'Active projects' }).locator(':scope > li');
+  await rows.nth(2).dragTo(rows.nth(0));
+  await expect(heads(page)).toHaveText(['Third', 'First', 'Second']);
+  expect(api.writes.some((w) => w.path.endsWith('/move'))).toBe(true);
+});
+
+test('complete a task with Undo', async ({ page }) => {
+  const api = await mockApi(page, { tasks: [e2eTask(1, 'Water the plants')] });
+  await page.goto(`/s/${FAMILY}/tasks`);
+  await page.getByRole('checkbox', { name: 'Done: Water the plants' }).check();
+  await expect(page.getByText('Task completed')).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('checkbox', { name: 'Done: Water the plants' })).not.toBeChecked();
+  expect(api.writes.map((w) => (w.body as { status: string }).status)).toEqual(['done', 'todo']);
+});
+
+test('change sort and reload: persisted', async ({ page }) => {
+  await mockApi(page, { projects: [e2eProject(1, 'Bravo'), e2eProject(2, 'Alpha')] });
+  await page.goto(`/s/${FAMILY}/projects`);
+  await expect(heads(page)).toHaveText(['Bravo', 'Alpha']);
+  await page.getByRole('combobox', { name: 'Sort' }).selectOption('title');
+  await expect(heads(page)).toHaveText(['Alpha', 'Bravo']);
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Sort' })).toHaveValue('title');
+  await expect(heads(page)).toHaveText(['Alpha', 'Bravo']);
+});
+
+test('a live update appears without a reload', async ({ page }) => {
+  const api = await mockApi(page, { projects: [e2eProject(1, 'First')] });
+  await page.goto(`/s/${FAMILY}/projects`);
+  await expect(heads(page)).toHaveText(['First']);
+  await expect(page.getByRole('status', { name: 'Live updates: connected' })).toBeVisible();
+  const added = e2eProject(2, 'Added elsewhere');
+  api.projects.push(added);
+  await pushStream(page, { type: 'project.created', id: added.id, spaceId: FAMILY, version: 1 });
+  await expect(heads(page)).toHaveText(['First', 'Added elsewhere']);
+  // the event path, not a reconnect refetch: the stream was opened once
+  expect(await streamConnects(page)).toBe(1);
+});
+
+test('a viewer sees no edit controls', async ({ page }) => {
+  await mockApi(page, {
+    familyRole: 'viewer',
+    projects: [e2eProject(1, 'First')],
+    tasks: [e2eTask(1, 'Water the plants')],
+  });
+  await page.goto(`/s/${FAMILY}/projects`);
+  await expect(heads(page)).toHaveText(['First']);
+  await expect(page.getByRole('button', { name: /Reorder/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Actions for/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'New project' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await page.goto(`/s/${FAMILY}/tasks`);
+  await expect(page.getByText('Water the plants')).toBeVisible();
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+});

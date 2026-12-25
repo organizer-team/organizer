@@ -94,11 +94,18 @@ describe('content request schemas', () => {
       assignee: { id: space, name: 'Ann', avatarUrl: null, former: true },
       repeatRule: 'FREQ=DAILY',
       repeatMode: 'ask',
+      description: 'Line one',
+      links: [{ id: space, title: 'P', kind: 'project' }],
       version: 1,
       createdAt: '2027-01-01T00:00:00.000Z',
       updatedAt: '2027-01-01T00:00:00.000Z',
     };
     expect(TaskListEntry.parse(entry)).toEqual(entry);
+    expect(
+      TaskListEntry.safeParse({ ...entry, links: [{ id: space, title: 'F', kind: 'folder' }] })
+        .success,
+    ).toBe(false);
+    expect(TaskListEntry.safeParse({ ...entry, description: undefined }).success).toBe(false);
     expect(TaskListEntry.safeParse({ ...entry, assignee: null, dueDate: null }).success).toBe(true);
     expect(TaskListEntry.safeParse({ ...entry, dueDate: '2027-01-31T00:00:00Z' }).success).toBe(
       false,

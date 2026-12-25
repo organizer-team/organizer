@@ -1,0 +1,154 @@
+import {
+  Area,
+  CalendarEvent,
+  DocumentMeta,
+  Link,
+  Project,
+  Task,
+  type AreaLinksResponse,
+  type ProjectLinksResponse,
+} from '@organizer/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { applyOptimistic } from '../lib/optimistic.ts';
+import { showUpdateFailed } from '../lib/toast.ts';
+import { useApi } from './context.tsx';
+import { entityKey, entityMutationKey, listKey } from './keys.ts';
+import type { ContainerKind } from './para.ts';
+
+// Project page (decision 3) and area page (decision 2): the object, its links, quick add, link,
+// complete / reopen, manual order of linked tasks.
+
+const plural = { project: 'projects', area: 'areas' } as const;
+
+export function useProject(id: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: entityKey('project', id),
+    enabled: id !== '',
+    queryFn: () => api.request('GET', `/api/projects/${id}`, { schema: Project }),
+  });
+}
+
+export function useArea(id: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: entityKey('area', id),
+    enabled: id !== '',
+    queryFn: () => api.request('GET', `/api/areas/${id}`, { schema: Area }),
+  });
+}
+
+function useRefresh(spaceId: string, kind: ContainerKind, id: string) {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: entityKey(kind, id) }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'projects') }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'areas') }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'tasks') }),
+    ]);
+}
+
+/** `POST /api/projects/:id/complete|reopen { baseVersion }`. */
+export function useProjectStatus(spaceId: string, id: string) {
+  const api = useApi();
+  const refresh = useRefresh(spaceId, 'project', id);
+  return useMutation({
+    mutationKey: entityMutationKey('project', id),
+    mutationFn: (v: { action: 'complete' | 'reopen'; baseVersion: number }) =>
+      api.request('POST', `/api/projects/${id}/${v.action}`, {
+        body: { baseVersion: v.baseVersion },
+        schema: Project,
+      }),
+    onError: () => showUpdateFailed(),
+    onSettled: refresh,
+  });
+}
+
+export type QuickAddKind = 'task' | 'document' | 'event';
+
+/**
+ * Quick add on a project or area page: the new item is stored in Resources and linked to the page's
+ * object (`linkTo`, b.6). Events start today at 09:00–10:00 in the device zone.
+ */
+export function useQuickAdd(spaceId: string, owner: { type: ContainerKind; id: string }) {
+  const api = useApi();
+  const refresh = useRefresh(spaceId, owner.type, owner.id);
+  return useMutation({
+    mutationFn: (v: { kind: QuickAddKind; title: string; today: string; timezone: string }) => {
+      const base = { spaceId, title: v.title, linkTo: [owner] };
+      if (v.kind === 'task') return api.request('POST', '/api/tasks', { body: base, schema: Task });
+      if (v.kind === 'document')
+        return api.request('POST', '/api/documents', { body: base, schema: DocumentMeta });
+      return api.request('POST', '/api/events', {
+        body: {
+          ...base,
+          timezone: v.timezone,
+          startLocal: `${v.today}T09:00`,
+          endLocal: `${v.today}T10:00`,
+        },
+        schema: CalendarEvent,
+      });
+    },
+    onError: () => showUpdateFailed(),
+    onSettled: refresh,
+  });
+}
+
+/** `POST /api/links` project → area (from either page). */
+export function useLinkProjectArea(spaceId: string, page: { type: ContainerKind; id: string }) {
+  const api = useApi();
+  const refresh = useRefresh(spaceId, page.type, page.id);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { projectId: string; areaId: string }) =>
+      api.request('POST', '/api/links', {
+        body: { from: { type: 'project', id: v.projectId }, to: { type: 'area', id: v.areaId } },
+        schema: Link,
+      }),
+    onError: () => showUpdateFailed(),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: [...entityKey(page.type, page.id), 'links'] });
+      await refresh();
+    },
+  });
+}
+
+type LinksData = ProjectLinksResponse | AreaLinksResponse;
+
+/**
+ * Manual order of linked tasks: `PATCH /api/links/:id { position }` (last write wins), applied at
+ * once; an error rolls back with the toast.
+ */
+export function useReorderLink(owner: { type: ContainerKind; id: string }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const key = [...entityKey(owner.type, owner.id), 'links'];
+  return useMutation({
+    mutationFn: (v: { linkId: string; position: string }) =>
+      api.request('PATCH', `/api/links/${v.linkId}`, {
+        body: { position: v.position },
+        schema: Link,
+      }),
+    onMutate: (v) =>
+      applyOptimistic(qc, [key], () =>
+        qc.setQueryData<LinksData>(key, (old) =>
+          old
+            ? {
+                ...old,
+                items: old.items
+                  .map((i) => (i.linkId === v.linkId ? { ...i, position: v.position } : i))
+                  .sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : 0)),
+              }
+            : old,
+        ),
+      ),
+    onError: (_e, _v, rollback) => {
+      rollback?.();
+      showUpdateFailed();
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+  });
+}
+
+export { plural as containerPlural };

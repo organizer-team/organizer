@@ -1,0 +1,525 @@
+import type { AreaListEntry, ProjectListEntry } from '@organizer/shared';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { generateKeyBetween } from 'fractional-indexing';
+import { http, HttpResponse } from 'msw';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { AppProviders } from '../App.tsx';
+import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
+import { API, server, testApi } from '../test/msw.ts';
+import { area, plainArea, plainProject, project, uuid } from '../test/para-fixtures.ts';
+import { AREAS_PREFS_KEY, AreasPage, PROJECTS_PREFS_KEY, ProjectsPage } from './ContainersPage.tsx';
+
+const viewerSpace = sampleSpaces[2]!;
+
+function renderScreen(screenName: 'projects' | 'areas', spaceId = personalSpace.id) {
+  const fake = fakeApi();
+  const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
+  const router = createMemoryRouter(
+    [
+      { path: '/s/:spaceId/projects', element: <ProjectsPage /> },
+      { path: '/s/:spaceId/areas', element: <AreasPage /> },
+      { path: '*', element: <p>elsewhere</p> },
+    ],
+    { initialEntries: [`/s/${spaceId}/${screenName}`] },
+  );
+  const result = render(
+    <AppProviders api={api} queryClient={seededQueryClient()}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  return { ...result, router };
+}
+
+interface Seen {
+  url: URL;
+  method: string;
+  body: unknown;
+}
+
+/** Projects list handlers: active and completed pages by cursor; every request recorded. */
+function projectsApi(
+  active: ProjectListEntry[][],
+  completed: ProjectListEntry[] = [],
+  spaceId = personalSpace.id,
+) {
+  const seen: Seen[] = [];
+  server.use(
+    http.get(`${API}/api/spaces/${spaceId}/projects`, ({ request }) => {
+      const url = new URL(request.url);
+      seen.push({ url, method: 'GET', body: null });
+      if (url.searchParams.get('status') === 'completed')
+        return HttpResponse.json({ items: completed, nextCursor: null });
+      const index = Number(url.searchParams.get('cursor') ?? '0');
+      return HttpResponse.json({
+        items: active[index] ?? [],
+        nextCursor: index + 1 < active.length ? String(index + 1) : null,
+      });
+    }),
+  );
+  return seen;
+}
+
+const activeRequests = (seen: Seen[]) =>
+  seen.filter((s) => s.url.searchParams.get('status') === 'active');
+
+describe('Projects screen', () => {
+  it('shows counts, detailed cards and the Completed group collapsed', async () => {
+    projectsApi(
+      [
+        [
+          project(1, {
+            description: 'First one',
+            deadline: '2020-01-01',
+            openTasks: [
+              {
+                id: uuid(9001),
+                title: 'Overdue task',
+                dueDate: '2020-02-02',
+                overdue: true,
+                isRoutine: false,
+              },
+              {
+                id: uuid(9002),
+                title: 'Later task',
+                dueDate: null,
+                overdue: false,
+                isRoutine: true,
+              },
+            ],
+            openTaskCount: 14,
+            docCount: 3,
+            upcomingEventCount: 1,
+            areas: [{ id: uuid(2001), title: 'Health' }],
+          }),
+          project(2),
+        ],
+      ],
+      [project(3, { status: 'completed', completedAt: '2026-12-02T10:00:00.000Z' })],
+    );
+    renderScreen('projects');
+    expect(await screen.findByText('2 active · 1 completed')).toBeInTheDocument();
+    const card = screen.getAllByRole('article')[0]!;
+    expect(within(card).getByText('Project 1')).toBeInTheDocument();
+    expect(within(card).getByText('Overdue · Jan 1, 2020')).toHaveClass('text-danger');
+    expect(within(card).getByText('Overdue task')).toBeInTheDocument();
+    expect(within(card).getByText('+12 more open tasks')).toBeInTheDocument();
+    expect(within(card).getByText('Health')).toBeInTheDocument();
+    expect(within(card).getByText('3 docs')).toBeInTheDocument();
+    expect(within(card).getByText('1 event')).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    // Completed: collapsed by default
+    const toggle = screen.getByRole('button', { name: /Completed \(1\)/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Project 3')).toBeNull();
+    await userEvent.click(toggle);
+    expect(screen.getByText('Project 3')).toBeInTheDocument();
+  });
+
+  it('asks for card data with the device zone, 100 per page, and loads the next cursor page', async () => {
+    const seen = projectsApi([[project(1)], [project(2)]]);
+    renderScreen('projects');
+    await screen.findByText('Project 1');
+    const first = activeRequests(seen)[0]!.url.searchParams;
+    expect(first.get('include')).toBe('openTasks');
+    expect(first.get('tz')).toBeTruthy();
+    expect(first.get('limit')).toBe('100');
+    expect(first.get('sort')).toBe('manual');
+    expect(first.get('cursor')).toBeNull();
+    expect(screen.getByText('1+ active · 0 completed')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Project 2')).toBeInTheDocument();
+    expect(activeRequests(seen)[1]!.url.searchParams.get('cursor')).toBe('1');
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(screen.getByText('2 active · 0 completed')).toBeInTheDocument();
+  });
+
+  it('sort, direction and view are stored per device and used after a reload', async () => {
+    const seen = projectsApi([[project(1)]]);
+    const first = renderScreen('projects');
+    await screen.findByText('Project 1');
+    // Manual: no direction toggle, drag handles
+    expect(screen.queryByRole('button', { name: /Direction/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reorder Project 1' })).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'title');
+    expect(screen.getByRole('button', { name: 'Direction: A–Z' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reorder Project 1' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Direction: A–Z' }));
+    expect(screen.getByRole('button', { name: 'Direction: Z–A' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Compact' }));
+    await waitFor(() =>
+      expect(
+        activeRequests(seen).some(
+          (s) =>
+            s.url.searchParams.get('sort') === 'title' &&
+            s.url.searchParams.get('order') === 'desc',
+        ),
+      ).toBe(true),
+    );
+    expect(JSON.parse(localStorage.getItem(PROJECTS_PREFS_KEY)!)).toEqual({
+      sort: 'title',
+      order: 'desc',
+      view: 'compact',
+    });
+    first.unmount();
+    seen.length = 0;
+    renderScreen('projects');
+    await screen.findByText('Project 1');
+    expect(screen.getByRole('combobox', { name: 'Sort' })).toHaveValue('title');
+    expect(screen.getByRole('button', { name: 'Direction: Z–A' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Compact' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(activeRequests(seen)[0]!.url.searchParams.get('order')).toBe('desc');
+  });
+
+  it('the recency sorts start with Newest; a bad stored value falls back to the defaults', async () => {
+    localStorage.setItem(PROJECTS_PREFS_KEY, '{"sort":"nope","order":"x","view":1}');
+    projectsApi([[project(1)]]);
+    renderScreen('projects');
+    await screen.findByText('Project 1');
+    expect(screen.getByRole('combobox', { name: 'Sort' })).toHaveValue('manual');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'updated');
+    expect(screen.getByRole('button', { name: 'Direction: Newest' })).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'deadline');
+    expect(screen.getByRole('button', { name: 'Direction: Soonest' })).toBeInTheDocument();
+  });
+
+  it('keyboard reorder: the handle with ArrowDown moves the project and sends the position', async () => {
+    projectsApi([[project(1), project(2), project(3)]]);
+    const moves: { id: string; body: unknown }[] = [];
+    server.use(
+      http.post(`${API}/api/projects/:id/move`, async ({ request, params }) => {
+        moves.push({ id: String(params.id), body: await request.json() });
+        return HttpResponse.json(plainProject(project(1)));
+      }),
+    );
+    renderScreen('projects');
+    const handle = await screen.findByRole('button', { name: 'Reorder Project 1' });
+    handle.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    const list = screen.getByRole('list', { name: 'Active projects' });
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getAllByRole('heading')
+          .map((h) => h.textContent),
+      ).toEqual(['Project 2', 'Project 1', 'Project 3']),
+    );
+    expect(moves).toEqual([
+      { id: project(1).id, body: { position: generateKeyBetween('a2', 'a3') } },
+    ]);
+    expect(screen.getByRole('button', { name: 'Reorder Project 1' })).toHaveFocus();
+    expect(screen.getByText('Moved Project 1 to position 2 of 3')).toBeInTheDocument();
+  });
+
+  it('drag and drop reorder; a failed move rolls back with the toast', async () => {
+    projectsApi([[project(1), project(2), project(3)]]);
+    const moves: unknown[] = [];
+    server.use(
+      http.post(`${API}/api/projects/:id/move`, async ({ request }) => {
+        moves.push(await request.json());
+        return HttpResponse.json({ error: 'internal_error' }, { status: 500 });
+      }),
+    );
+    renderScreen('projects');
+    const list = await screen.findByRole('list', { name: 'Active projects' });
+    const rows = within(list)
+      .getAllByRole('listitem')
+      .filter((li) => li.parentElement === list);
+    fireEvent.dragStart(rows[2]!);
+    fireEvent.dragOver(rows[0]!);
+    fireEvent.drop(rows[0]!);
+    expect(await screen.findByText('Couldn’t update. Try again')).toBeInTheDocument();
+    expect(moves).toEqual([{ position: generateKeyBetween(null, 'a1') }]);
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getAllByRole('heading')
+          .map((h) => h.textContent),
+      ).toEqual(['Project 1', 'Project 2', 'Project 3']),
+    );
+  });
+
+  it('creates a project with title, deadline and areas', async () => {
+    projectsApi([[]]);
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/areas`, () =>
+        HttpResponse.json({ items: [area(1, { title: 'Health' })], nextCursor: null }),
+      ),
+    );
+    let created: unknown = null;
+    server.use(
+      http.post(`${API}/api/projects`, async ({ request }) => {
+        created = await request.json();
+        return HttpResponse.json(project(9, { title: 'Trip' }), { status: 201 });
+      }),
+    );
+    renderScreen('projects');
+    expect(await screen.findByText('No active projects.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'New project' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New project' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'Enter a title of 1 to 200 characters.',
+    );
+    await userEvent.type(within(dialog).getByLabelText('Title'), '  Trip ');
+    fireEvent.change(within(dialog).getByLabelText('Deadline'), {
+      target: { value: '2027-05-01' },
+    });
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Health' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(created).toEqual({
+      spaceId: personalSpace.id,
+      title: 'Trip',
+      description: '',
+      deadline: '2027-05-01',
+      areaIds: [area(1).id],
+    });
+  });
+
+  it('edit conflict: the toast names who changed it and the dialog keeps the fresh values', async () => {
+    const p = project(1, { version: 3, areas: [] });
+    projectsApi([[p]]);
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/areas`, () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({ areas: [], items: [], hiddenArchivedCount: 0 }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/members`, () =>
+        HttpResponse.json({
+          members: [
+            {
+              userId: uuid(77),
+              name: 'Sam Lee',
+              email: 'sam@example.com',
+              avatarUrl: null,
+              role: 'editor',
+            },
+          ],
+        }),
+      ),
+    );
+    const patches: unknown[] = [];
+    server.use(
+      http.patch(`${API}/api/projects/${p.id}`, async ({ request }) => {
+        patches.push(await request.json());
+        const plain = plainProject(p);
+        return HttpResponse.json(
+          {
+            error: 'conflict',
+            current: { ...plain, version: 4, title: 'Renamed by Sam', updatedBy: uuid(77) },
+            conflictingFields: ['title'],
+          },
+          { status: 409 },
+        );
+      }),
+    );
+    renderScreen('projects');
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Project 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
+    const title = within(dialog).getByLabelText('Title');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled());
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText('Updated by Sam Lee — your change was not applied'),
+    ).toBeInTheDocument();
+    expect(patches).toEqual([{ baseVersion: 3, title: 'Mine' }]);
+    expect(screen.getByRole('dialog', { name: 'Edit project' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Title')).toHaveValue('Renamed by Sam');
+  });
+
+  it('edit: fields saved but the area links failed: separate message, the next save uses the new version', async () => {
+    const p = project(1, { version: 3, areas: [] });
+    projectsApi([[p]]);
+    const patches: unknown[] = [];
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/areas`, () =>
+        HttpResponse.json({ items: [area(1, { title: 'Health' })], nextCursor: null }),
+      ),
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({ areas: [], items: [], hiddenArchivedCount: 0 }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/members`, () =>
+        HttpResponse.json({ members: [] }),
+      ),
+      http.patch(`${API}/api/projects/${p.id}`, async ({ request }) => {
+        const body = (await request.json()) as { baseVersion: number; title?: string };
+        patches.push(body);
+        return HttpResponse.json({
+          ...plainProject(p),
+          title: body.title ?? p.title,
+          version: body.baseVersion + 1,
+        });
+      }),
+      http.post(`${API}/api/links/batch`, () =>
+        HttpResponse.json({ results: [{ error: 'archived' }] }),
+      ),
+    );
+    renderScreen('projects');
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Project 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit project' });
+    const title = await within(dialog).findByLabelText('Title');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Renamed');
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Health' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Saved, but the areas couldn’t be updated. Try again.',
+    );
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Again');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches).toEqual([
+      { baseVersion: 3, title: 'Renamed' },
+      { baseVersion: 4, title: 'Again' },
+    ]);
+  });
+
+  it('delete: gone at once, the toast offers Undo (restore)', async () => {
+    projectsApi([[project(1), project(2)]]);
+    let restored = false;
+    server.use(
+      http.delete(
+        `${API}/api/projects/${project(1).id}`,
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+      http.post(`${API}/api/projects/${project(1).id}/restore`, () => {
+        restored = true;
+        return HttpResponse.json(project(1));
+      }),
+    );
+    renderScreen('projects');
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Project 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Project 1' })).toBeNull());
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(restored).toBe(true));
+  });
+
+  it('archive: unique linked items offer keep / archive / Inbox', async () => {
+    projectsApi([[project(1, { version: 2 })]]);
+    let body: unknown = null;
+    server.use(
+      http.get(`${API}/api/projects/${project(1).id}/archive-preview`, () =>
+        HttpResponse.json({ unique: 2, shared: 1 }),
+      ),
+      http.post(`${API}/api/projects/${project(1).id}/archive`, async ({ request }) => {
+        body = await request.json();
+        const plain = plainProject(project(1));
+        return HttpResponse.json({ object: plain, affected: 2, shared: 1 });
+      }),
+    );
+    renderScreen('projects');
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Project 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Archive project?' });
+    expect(
+      await within(dialog).findByText('2 linked items are not linked anywhere else.'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: 'Keep them in Resources' })).toBeChecked();
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Move them to the Inbox' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    await waitFor(() => expect(body).toEqual({ baseVersion: 2, linkedItems: 'inbox' }));
+    expect(await screen.findByText('Project archived')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
+  it('viewer: no drag handles or actions, "New project" disabled with a tooltip', async () => {
+    projectsApi([[project(1, { spaceId: viewerSpace.id })]], [], viewerSpace.id);
+    renderScreen('projects', viewerSpace.id);
+    await screen.findByText('Project 1');
+    expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Actions for/ })).toBeNull();
+    const create = screen.getByRole('button', { name: 'New project' });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(create);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => create.focus());
+    expect(
+      (await screen.findAllByText('Viewers can’t make changes in this space')).length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe('Areas screen', () => {
+  function areasApi(items: AreaListEntry[]) {
+    const seen: URL[] = [];
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/areas`, ({ request }) => {
+        seen.push(new URL(request.url));
+        return HttpResponse.json({ items, nextCursor: null });
+      }),
+    );
+    return seen;
+  }
+
+  it('cards show project chips with deadlines; no Deadline sort; compact shows the project count', async () => {
+    const seen = areasApi([
+      area(1, {
+        description: 'Body and mind',
+        projects: [
+          { id: uuid(1001), title: 'Run a 10k', deadline: '2027-04-10' },
+          { id: uuid(1002), title: 'Sleep', deadline: null },
+        ],
+      }),
+    ]);
+    renderScreen('areas');
+    expect(await screen.findByText('Body and mind')).toBeInTheDocument();
+    expect(screen.getByText('1 area')).toBeInTheDocument();
+    const chips = screen.getByRole('list', { name: 'Projects' });
+    expect(within(chips).getByText('Run a 10k')).toBeInTheDocument();
+    expect(within(chips).getByText(/Apr 10/)).toBeInTheDocument();
+    const options = within(screen.getByRole('combobox', { name: 'Sort' }))
+      .getAllByRole('option')
+      .map((o) => o.textContent);
+    expect(options).toEqual(['Manual', 'Title', 'Recently updated', 'Date created']);
+    expect(seen[0]!.searchParams.get('status')).toBeNull();
+    expect(seen[0]!.searchParams.get('include')).toBe('openTasks');
+    await userEvent.click(screen.getByRole('button', { name: 'Compact' }));
+    expect(screen.getByText('2 projects')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(AREAS_PREFS_KEY)!).view).toBe('compact');
+    // the Projects setting is separate
+    expect(localStorage.getItem(PROJECTS_PREFS_KEY)).toBeNull();
+  });
+
+  it('a stored Deadline sort is not used on Areas', async () => {
+    localStorage.setItem(
+      AREAS_PREFS_KEY,
+      JSON.stringify({ sort: 'deadline', order: 'asc', view: 'detailed' }),
+    );
+    const seen = areasApi([area(1)]);
+    renderScreen('areas');
+    await screen.findByText('Area 1');
+    expect(seen[0]!.searchParams.get('sort')).toBe('manual');
+  });
+
+  it('creates an area (no deadline, no area links)', async () => {
+    areasApi([]);
+    let created: unknown = null;
+    server.use(
+      http.post(`${API}/api/areas`, async ({ request }) => {
+        created = await request.json();
+        const plain = plainArea(area(5, { title: 'Home' }));
+        return HttpResponse.json(plain, { status: 201 });
+      }),
+    );
+    renderScreen('areas');
+    await userEvent.click(await screen.findByRole('button', { name: 'New area' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New area' });
+    expect(within(dialog).queryByLabelText('Deadline')).toBeNull();
+    await userEvent.type(within(dialog).getByLabelText('Title'), 'Home');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create area' }));
+    await waitFor(() =>
+      expect(created).toEqual({ spaceId: personalSpace.id, title: 'Home', description: '' }),
+    );
+  });
+});

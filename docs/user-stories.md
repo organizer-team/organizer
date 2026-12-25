@@ -541,6 +541,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Replaces NV-03 (area tree). Section order per decision 42. Web sidebar entries only open their screen; the folder tree (expanded state stored per device) and its drag-and-drop live on the Resources screen (decision 53).
 
+**Web status:** not done: the Projects and Areas entries open their real screens (2026-12-25); open: the rest of the sidebar sections are placeholders (Inbox, Resources, Archive, Trash).
+
 ### PA-02 Inbox
 **As a** member, **I want** an Inbox where new, unsorted items wait, **so that** I can capture quickly and sort later.
 
@@ -572,6 +574,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 21). Project deadline is independent of linked tasks/events.
 
+**Web status:** done (2026-12-25): create and edit dialog (title, description, deadline, linked areas), edit with `baseVersion` and the conflict toast.
+
 ### PA-04 Project page
 **As a** member, **I want** a page that shows everything linked to a project, **so that** I can work on it in one place.
 
@@ -588,6 +592,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
+**Web status:** done (2026-12-25): breadcrumb, status badge, deadline, area chips with "Link area", Complete/Reopen, Edit, Archive, Delete, Tasks / Documents / Events with quick add into Resources and linked, linked tasks reordered by drag; open: task, document and event rows open placeholders (task details, editor, calendar come later).
+
 ### PA-05 Create and edit an area
 **As an** editor or owner, **I want** to create areas of responsibility, **so that** I can group projects and items that never end.
 
@@ -599,6 +605,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** saving fails, **when** the server returns an error, **then** my input stays and I see "Couldn't save. Try again."
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** done (2026-12-25): create and edit dialog (title, description) with the conflict toast.
 
 ### PA-06 Area page
 **As a** member, **I want** an area page with its projects and items, **so that** I can see everything I am responsible for.
@@ -615,6 +623,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Layout per decision 46.
+
+**Web status:** done (2026-12-25): breadcrumb, "Area · ongoing", actions, Projects block with "Link project", Tasks / Documents / Events (columns on wide screens), items created here stored in Resources and linked (note shown); open: item rows open placeholders.
 
 ### PA-07 Link and unlink items, projects and areas
 **As an** editor or owner, **I want** to link an item to several projects and areas, **so that** one note or task can serve several contexts.
@@ -674,6 +684,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
+**Web status:** done (2026-12-25): Complete / Reopen on the project page; the Completed group on Projects.
+
 ### PA-11 Archive and unarchive
 **As an** editor or owner, **I want** to archive things at the end of their life, **so that** they leave my working views but stay available.
 
@@ -689,6 +701,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 22). Archive has no expiry; archived items are not purged.
+
+**Web status:** not done: archive with the linked-items choice (keep, archive too, Inbox) and Undo for 5 s; open: the Archive screen (unarchive from there).
 
 ### PA-12 Archive section
 **As a** member, **I want** to browse the archive, **so that** I can find and restore old work.
@@ -735,6 +749,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Decisions 44, 45. Preferences are per device (client only). Backend change (items 15, 16, 20): sort parameters, open tasks and counts per row, `activity_at`. Decision 52.
 
+**Web status:** done (2026-12-25): sort, direction, Compact/Detailed stored per device, manual order by drag (keyboard too), cards with open tasks and counts, Completed group, cursor loading; open: the header counts are counted from the loaded pages ("100+"): the API has no total count.
+
 ### PA-18 Areas list: sort and views
 **As a** member, **I want** to sort the Areas list and choose how much it shows, **so that** I can see my areas of responsibility at a glance.
 
@@ -749,6 +765,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decisions 44, 45, 52. Backend change (items 15, 16, 20).
+
+**Web status:** done (2026-12-25): as PA-17 without the Deadline sort; cards with project chips; open: the same total-count gap.
 
 ### Could
 - PA-14 Starter structure template for new spaces (example projects/areas/folders).
@@ -948,6 +966,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** NV-06 "New → Task" opens the same input; placement follows NV-06 criterion 2.
 
+**Web status:** not done: quick add on the project and area pages (stored in Resources, linked); open: quick add in the Inbox and the global "New".
+
 ### TK-02 Task details
 **As a** member, **I want** to open a task and see all its details, **so that** I can understand and update it.
 
@@ -976,6 +996,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 8. **Given** I am a viewer, **when** I click the checkbox, **then** nothing changes.
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** not done: the checkbox (done / not done, optimistic, Undo 5 s); open: setting In progress (task details panel).
 
 ### TK-04 Assign a task
 **As an** editor or owner, **I want** to assign a task to a member or leave it unassigned, **so that** it is clear who does it.
@@ -1043,6 +1065,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Filters and sorting must be supported by the tasks list API (check: filter by status, assignee, due range, area subtree; sort; cursor pagination). Decisions 47, 51: no Manual sort (decision 20; manual order lives in folders, projects and areas). Backend change (items 15, 18): `sort=updated`, status as the first sort key and in the cursor.
 
+**Web status:** not done: status groups (also across pages), sort and direction, Overdue / Today / Assigned to me, Hide done, Compact / With descriptions; rows show the linked project and area chips (the home only when none) and "With descriptions" up to 2 lines of the description (2026-12-25: `description` and `links` added to the list entry); open: setting In progress and the task details panel.
+
 ### TK-08 Delete a task
 **As an** editor or owner, **I want** to delete a task, **so that** lists stay clean, with a chance to undo.
 
@@ -1072,6 +1096,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 21: routines). Editor per decisions 48 and 54: one editor for events and routines, no backend change; "On the Nth <weekday>" is supported for routines by `@organizer/rules` (`byNthDay`) and `is_valid_rrule`.
 
+**Web status:** not done: open: the repeat editor (task details, a later step).
+
 ### TK-10 Complete a routine
 **As an** editor or owner, **I want** completing a routine to schedule the next one, **so that** I don't recreate it by hand.
 
@@ -1085,6 +1111,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 7. **Given** completion fails, **when** the server returns an error, **then** nothing changes and I see "Couldn't complete the task."
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** done (2026-12-25): the checkbox completes a routine at once (By schedule, From completion) or after the date picker ("Ask me"); Undo undoes the completion.
 
 ### TK-11 Routine completion history
 **As a** member, **I want** to see when a routine was done, **so that** I can check consistency.
@@ -1476,6 +1504,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Implemented: one SSE stream per user, notification-only messages, client refetch; 30 s polling fallback (Connection & errors).
 
+**Web status:** done (2026-12-25): SSE over fetch with the Bearer header, events refresh lists, pages and counts; own edits do not flicker.
+
 ### LU-02 Changes to different fields merge
 **As a** member, **I want** edits to different fields to be combined, **so that** we don't block each other.
 
@@ -1486,6 +1516,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 4. **Given** two people reorder the same list, **when** both are saved, **then** both moves apply and everyone sees the same final order (no dialog).
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** done (2026-12-25): edits send only the changed fields with `baseVersion`; the server merges.
 
 ### LU-03 Conflict on the same field
 **As a** member, **I want** to choose what to keep when someone changed the same field as me, **so that** nobody's work is silently overwritten.
@@ -1503,6 +1535,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Implemented: PATCH with baseVersion, 409 on overlapping fields. Decided: warn while editing, not only on save (decision 33).
 
+**Web status:** done (2026-12-25): "Updated by <name> — your change was not applied", the dialog stays open with the fresh values.
+
 ### LU-04 The item is removed while I edit it
 **As a** member, **I want** to keep my unsaved text if the item disappears, **so that** I don't lose work.
 
@@ -1514,6 +1548,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** I have no unsaved edits, **when** the item is trashed or archived, **then** I simply see the NV-07 / archived screen.
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** not done: lists drop removed objects on the event; open: an open edit dialog of a removed object is not closed or flagged.
 
 ### LU-05 Access changes while I work
 **As a** member, **I want** my screens to follow my current role at once, **so that** I never act on something I may no longer change.
@@ -1527,6 +1563,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Summary of NV-02, SP-06, SP-07, DC-08 for one place in tests.
 
+**Web status:** done (2026-12-25): `access_revoked` for the current space shows a no-access screen and refetches the spaces; `member.created` for me refetches them.
+
 ### LU-06 Catching up after reconnecting
 **As a** member, **I want** the app to catch up after a connection gap, **so that** I don't work on stale data.
 
@@ -1538,6 +1576,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Implemented: no replay of missed events; client refetches on reconnect.
+
+**Web status:** done (2026-12-25): visible screens are refetched after every reconnect and on `resync`; polling every 30 s while the stream is down.
 
 ### Could
 - LU-07 Presence on tasks and events ("Anna is editing this task").
@@ -1563,6 +1603,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
+**Web status:** not done: the sidebar "Live" indicator shows connected / reconnecting / offline; the offline banner is from step 2; open: mobile.
+
 ### CE-02 Edits while offline
 **As a** member, **I want** a short connection gap not to lose my edits, **so that** I can keep working through a hiccup.
 
@@ -1587,6 +1629,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Implemented: 30 s client polling fallback.
+
+**Web status:** done (2026-12-25): reconnect with backoff, 45 s heartbeat timeout, 30 s polling fallback, reconnect with a fresh token.
 
 ### CE-04 Server errors
 **As a** member, **I want** clear messages when the server fails, **so that** I know whether to retry.

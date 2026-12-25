@@ -1,5 +1,5 @@
 import type { DB } from '@organizer/db';
-import { TaskListEntry, type TasksListQuery } from '@organizer/shared';
+import { TaskListEntry, type TaskListLink, type TasksListQuery } from '@organizer/shared';
 import { sql, type RawBuilder, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { invalidRequest, notFound } from '../errors.js';
@@ -10,7 +10,9 @@ import { activeInList, getActive, liveFoldersCte, requireLiveSpace } from './sto
  * The space-wide Tasks view, `GET /api/spaces/:id/tasks` (para-model i.5, TK-07). Only active tasks
  * (`activeInList`: not trashed, not archived, no trashed or archived folder above; the space is
  * checked by `requireLiveSpace`). One query per page: the filters, keyset paging on the sort key and
- * the folder paths of the page's tasks (one recursive CTE over the page's folders, not per row).
+ * the folder paths of the page's tasks (one recursive CTE over the page's folders, not per row); one
+ * more for the page's `links` (direct links to active projects and areas, by each link's position in
+ * its owner's list, then the owner id).
  *
  * The status is always the first key (todo, in progress, done: the enum order, whatever `order`);
  * then the sort (ties by id, in the same direction as the sort):
@@ -24,6 +26,7 @@ import { activeInList, getActive, liveFoldersCte, requireLiveSpace } from './sto
 interface ListRow {
   id: string;
   title: string;
+  description: string;
   status: 'todo' | 'in_progress' | 'done';
   due_date: string | null;
   home: 'inbox' | 'resources';
@@ -198,7 +201,7 @@ export async function listTasks(
   const { rows } = await sql<ListRow>`
     ${liveFoldersCte(spaceId)}${subtree},
     page as (
-      select t.id, t.title, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
+      select t.id, t.title, t.description, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
              t.updated_at, to_json(t.created_at) #>> '{}' as created_key,
              to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
@@ -223,7 +226,44 @@ export async function listTasks(
       from page p
      order by ${orderBy(q, 'p')}`.execute(trx);
 
-  return toPage(rows, q.limit, toEntry, (r) => sortKey(q, r));
+  const links = await linksOf(
+    trx,
+    spaceId,
+    rows.map((r) => r.id),
+  );
+  return toPage(
+    rows,
+    q.limit,
+    (r) => toEntry(r, links.get(r.id) ?? []),
+    (r) => sortKey(q, r),
+  );
+}
+
+/** The direct links of the tasks to active projects and areas (link position, then owner id). */
+async function linksOf(
+  trx: Transaction<DB>,
+  spaceId: string,
+  taskIds: string[],
+): Promise<Map<string, TaskListLink[]>> {
+  const out = new Map<string, TaskListLink[]>();
+  if (taskIds.length === 0) return out;
+  const { rows } = await sql<{ task_id: string } & TaskListLink>`
+    with owners (id, title, kind) as (
+      select t.id, t.title, 'project' from projects t
+       where t.space_id = ${spaceId} and ${activeInList('project')}
+      union all
+      select t.id, t.title, 'area' from areas t
+       where t.space_id = ${spaceId} and ${activeInList('area')})
+    select l.task_id, o.id, o.title, o.kind
+      from item_links l join owners o on o.id = coalesce(l.project_id, l.area_id)
+     where l.task_id = any(${taskIds}::uuid[])
+     order by l.task_id, l.position collate "C", o.id`.execute(trx);
+  for (const r of rows) {
+    const list = out.get(r.task_id) ?? [];
+    list.push({ id: r.id, title: r.title, kind: r.kind });
+    out.set(r.task_id, list);
+  }
+  return out;
 }
 
 const iso = (v: Date | string) => new Date(v).toISOString();
@@ -235,10 +275,11 @@ function assigneeName(r: ListRow): string {
   return r.assignee_name;
 }
 
-function toEntry(r: ListRow): TaskListEntry {
+function toEntry(r: ListRow, links: TaskListLink[]): TaskListEntry {
   return TaskListEntry.parse({
     id: r.id,
     title: r.title,
+    description: r.description,
     status: r.status,
     done: r.status === 'done',
     dueDate: r.due_date,
@@ -256,6 +297,7 @@ function toEntry(r: ListRow): TaskListEntry {
           },
     repeatRule: r.repeat_rule,
     repeatMode: r.repeat_mode,
+    links,
     version: r.version,
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),

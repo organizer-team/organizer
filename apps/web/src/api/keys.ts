@@ -1,0 +1,12 @@
+/**
+ * TanStack Query keys of the content screens. Space-scoped lists start with `['space', spaceId, <list>]`
+ * so a live update can invalidate a whole list family; single objects are `[<kind>, id]`.
+ */
+export type ListName =
+  'projects' | 'areas' | 'tasks' | 'counts' | 'members' | 'documents' | 'events';
+
+export const spaceKey = (spaceId: string) => ['space', spaceId] as const;
+export const listKey = (spaceId: string, list: ListName) => ['space', spaceId, list] as const;
+export const entityKey = (kind: string, id: string) => [kind, id] as const;
+/** Mutation key of a change to one entity: a live event for it is not applied while one is pending. */
+export const entityMutationKey = (kind: string, id: string) => ['entity', kind, id] as const;

@@ -186,6 +186,8 @@ describe.skipIf(!adminUrl)(
       folderId: string | null;
       homePath: { id: string; title: string }[];
       assignee: { id: string; name: string; former: boolean } | null;
+      description: string;
+      links: { id: string; title: string; kind: string }[];
       version: number;
       createdAt: string;
       updatedAt: string;
@@ -879,6 +881,8 @@ describe.skipIf(!adminUrl)(
             'home',
             'homePath',
             'id',
+            'description',
+            'links',
             'repeatMode',
             'repeatRule',
             'status',
@@ -887,6 +891,77 @@ describe.skipIf(!adminUrl)(
             'version',
           ].sort(),
         );
+      });
+
+      it('entries: description and the direct links to active projects and areas', async () => {
+        const all = await list(t.viewer, t.space);
+        const get = (k: string) => all.find((e) => e.id === tk[k]!.id)!;
+        expect(get('t1').links).toEqual([{ id: project.id, title: 'P', kind: 'project' }]);
+        expect(get('t2').links).toEqual([{ id: area.id, title: 'R', kind: 'area' }]);
+        // t6's link was removed
+        expect(get('t6').links).toEqual([]);
+        expect(get('t1').description).toBe('');
+        // a description; a second link in link order; an archived project is not listed
+        const res = await call('PATCH', `/api/tasks/${tk.t3!.id}`, t.editor, {
+          baseVersion: 1,
+          description: 'line one\nline two',
+        });
+        expect(res.statusCode).toBe(200);
+        const area2 = await create(t.editor, 'areas', { spaceId: t.space, title: 'R2' });
+        const p2 = await create(t.editor, 'projects', { spaceId: t.space, title: 'P2' });
+        const area3 = await create(t.editor, 'areas', { spaceId: t.space, title: 'R3 trashed' });
+        for (const from of [
+          { type: 'area', id: area2.id },
+          { type: 'project', id: p2.id },
+          { type: 'area', id: area3.id },
+        ])
+          expect(
+            (
+              await call('POST', '/api/links', t.editor, {
+                from,
+                to: { type: 'task', id: tk.t3!.id },
+              })
+            ).statusCode,
+          ).toBe(201);
+        // excluded: an archived project, a trashed area, a folder link (t6 from folder A)
+        expect(
+          (await call('POST', `/api/projects/${p2.id}/archive`, t.editor, { baseVersion: 1 }))
+            .statusCode,
+        ).toBe(200);
+        expect((await call('DELETE', `/api/areas/${area3.id}`, t.editor)).statusCode).toBe(204);
+        expect(
+          (
+            await call('POST', '/api/links', t.editor, {
+              from: { type: 'folder', id: fo.A!.id },
+              to: { type: 'task', id: tk.t6!.id },
+            })
+          ).statusCode,
+        ).toBe(201);
+        const again = await list(t.viewer, t.space);
+        const t3 = again.find((e) => e.id === tk.t3!.id)!;
+        expect(t3.description).toBe('line one\nline two');
+        expect(again.find((e) => e.id === tk.t6!.id)!.links).toEqual([]);
+        // the order is defined: each link's position in its owner's list, then the owner id
+        const pos = async (owner: string, id: string) => {
+          const body = (await call('GET', `/api/${owner}/${id}/links`, t.viewer)).json() as {
+            items: { id: string; position: string }[];
+          };
+          return body.items.find((i) => i.id === tk.t3!.id)!.position;
+        };
+        const expected = [
+          {
+            id: project.id,
+            title: 'P',
+            kind: 'project',
+            position: await pos('projects', project.id),
+          },
+          { id: area2.id, title: 'R2', kind: 'area', position: await pos('areas', area2.id) },
+        ]
+          .sort((a, b) =>
+            a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : 1,
+          )
+          .map(({ id, title, kind }) => ({ id, title, kind }));
+        expect(t3.links).toEqual(expected);
       });
 
       it('a trashed space or a non-member: 404', async () => {
