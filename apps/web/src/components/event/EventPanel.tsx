@@ -5,11 +5,18 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useApi } from '../../api/context.tsx';
 import {
   NEW_EVENT,
+  deleteOccurrence,
+  firstOccurrenceKey,
+  occurrenceDeviceTimes,
+  patchOccurrence,
   refreshEvent,
+  restoreEventVersion,
+  scopedTimeFields,
   useCreateEvent,
   useEvent,
   useEventLinks,
   type EventTimes,
+  type OccurrenceScope,
 } from '../../api/events.ts';
 import { entityKey } from '../../api/keys.ts';
 import { conflictOf } from '../../api/para.ts';
@@ -41,10 +48,12 @@ import {
   Unavailable,
 } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
+import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
 
 // The event card (plan section 5, step 5; EV-01…EV-11, LU-01…LU-06): the same panel pattern as the
-// task card. Every field saves on its own (one PATCH with `baseVersion` each); a recurring event's
-// panel edits the whole series (an occurrence's own move is the Calendar's scope dialog).
+// task card. Every field saves on its own (one PATCH with `baseVersion` each). A recurring event asks
+// "Only this event / This and following / All events" before each change and before Delete (EV-06,
+// the occurrence routes); the panel shows the occurrence it was opened from (else the first one).
 
 const fieldClass =
   'rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink disabled:opacity-70';
@@ -112,7 +121,79 @@ function useEventSaver(spaceId: string, id: string) {
     chain.current = p.catch(() => undefined);
     return p;
   };
-  return { save };
+
+  /**
+   * A change of a recurring event with its scope (`PATCH …/occurrences/:key`). "Only this event" and
+   * "All events" show "Event changed" with Undo (the previous version restored); "This and
+   * following" splits the series and has no Undo.
+   */
+  const saveScoped = (
+    scope: OccurrenceScope,
+    occurrence: string,
+    fields: Record<string, unknown>,
+    baseVersion?: number,
+  ): Promise<CalendarEvent | null> => {
+    const job = async () => {
+      const current = qc.getQueryData<CalendarEvent>(key);
+      if (!current) return null;
+      const unmark = markPending('event', id);
+      try {
+        const r = await patchOccurrence(
+          api,
+          current,
+          occurrence,
+          scope,
+          fields,
+          baseVersion ?? current.version,
+        );
+        qc.setQueryData(key, r.event);
+        void refreshEvent(qc, spaceId, '');
+        // the version the server changed (it may be newer than the cached one): every scoped write
+        // adds exactly one version, so Undo never reverts someone else's change
+        const before = r.event.version - 1;
+        showToast(
+          'Event changed',
+          scope === 'following'
+            ? {}
+            : {
+                action: {
+                  label: 'Undo',
+                  onClick: () => {
+                    restoreEventVersion(api, id, before, r.event.version)
+                      .then((e) => qc.setQueryData(key, e))
+                      .catch(() => showUpdateFailed())
+                      .finally(() => void refreshEvent(qc, spaceId, id));
+                  },
+                },
+              },
+        );
+        return r.event;
+      } catch (err) {
+        const c = conflictOf(err, CalendarEvent);
+        if (c) {
+          qc.setQueryData(key, c.current);
+          showToast(`Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`, {
+            tone: 'error',
+          });
+        } else showUpdateFailed();
+        void qc.invalidateQueries({ queryKey: key, exact: true });
+        return null;
+      } finally {
+        unmark();
+      }
+    };
+    const p = chain.current.then(job, job);
+    chain.current = p.catch(() => undefined);
+    return p;
+  };
+  return { save, saveScoped };
+}
+
+/** The open scope question of a recurring event: resolves with the choice, or null (Cancel). */
+interface ScopeQuestion {
+  mode: 'change' | 'delete';
+  allowThis: boolean;
+  resolve: (scope: OccurrenceScope | null) => void;
 }
 
 export interface EventPanelProps {
@@ -122,6 +203,8 @@ export interface EventPanelProps {
   owner?: Owner;
   /** A new event's times (default: the next full hour, one hour long). */
   prefill?: EventPrefill;
+  /** The occurrence the panel was opened from (Calendar, Agenda); default the first one. */
+  occurrenceKey?: string;
   onClose: () => void;
   onCreated?: (id: string) => void;
   onRemoved?: () => void;
@@ -499,6 +582,7 @@ function LocationField({
 function EventBody({
   spaceId: urlSpaceId,
   eventId,
+  occurrenceKey,
   onRemoved,
   sub,
   setSub,
@@ -513,7 +597,14 @@ function EventBody({
   const linksQ = useEventLinks(eventId, eventQ.data !== undefined);
   const canEdit = useCanEdit(spaceId);
   const nameOf = useUserName(spaceId);
-  const { save } = useEventSaver(spaceId, eventId);
+  const { save, saveScoped } = useEventSaver(spaceId, eventId);
+  const [question, setQuestion] = useState<ScopeQuestion | null>(null);
+  // a question still open when the panel goes away answers Cancel
+  const questionRef = useRef<ScopeQuestion | null>(null);
+  useEffect(() => {
+    questionRef.current = question;
+  });
+  useEffect(() => () => questionRef.current?.resolve(null), []);
   /** Times being edited but not valid yet (end before start): shown, not saved. */
   const [draftTimes, setDraftTimes] = useState<EventTimes | null>(null);
   /** The version when focus entered the time fields (a change by someone else since: 409). */
@@ -540,7 +631,36 @@ function EventBody({
   const readOnly = !canEdit || archived;
   const changedBy = () =>
     nameOf(qc.getQueryData<CalendarEvent>(entityKey('event', eventId))?.updatedBy ?? null);
-  const times = draftTimes ?? timesOf(event);
+  // a recurring event: the occurrence it was opened from, else the first one
+  const occKey = event.rrule ? (occurrenceKey ?? firstOccurrenceKey(event)) : null;
+  const shownTimes = occKey ? occurrenceDeviceTimes(event, occKey) : timesOf(event);
+  const times = draftTimes ?? shownTimes;
+  const ask = (mode: ScopeQuestion['mode'], allowThis = true) =>
+    new Promise<OccurrenceScope | null>((resolve) =>
+      setQuestion({
+        mode,
+        allowThis,
+        resolve: (scope) => {
+          setQuestion(null);
+          resolve(scope);
+        },
+      }),
+    );
+  /**
+   * Saves a field change: a single event at once; a recurring one after the scope question (Cancel:
+   * nothing is saved). `allowThis`: false for fields an occurrence cannot override (location,
+   * repeat, all day).
+   */
+  const saveField = async (
+    fields: Patch,
+    base?: number,
+    allowThis = true,
+  ): Promise<CalendarEvent | null> => {
+    if (!occKey) return save(fields, base);
+    const scope = await ask('change', allowThis);
+    if (!scope) return null;
+    return saveScoped(scope, occKey, fields, base);
+  };
   const startDate = times.allDay ? times.startDate : times.start.slice(0, 10);
 
   if (sub === 'repeat')
@@ -554,7 +674,7 @@ function EventBody({
         onDone={(r) => {
           setSub('main');
           if (r.repeatRule === undefined) return;
-          void save({ rrule: r.repeatRule });
+          void saveField({ rrule: r.repeatRule }, undefined, false);
         }}
       />
     );
@@ -570,6 +690,57 @@ function EventBody({
     );
 
   const refresh = () => void refreshEvent(qc, spaceId, event.id);
+
+  /** Delete of a recurring event: the scope first (Cancel: nothing happens). */
+  const deleteScoped = async (key: string) => {
+    const scope = await ask('delete');
+    if (!scope) return;
+    try {
+      const r = await deleteOccurrence(api, event, key, scope);
+      onRemoved?.();
+      // the first occurrence's "This and following" trashes the series (`event: null`)
+      if (r.event === null)
+        showToast('Event moved to Trash', {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              api
+                .request('POST', `/api/events/${event.id}/restore`, {
+                  body: {},
+                  schema: CalendarEvent,
+                })
+                .catch(() => showUpdateFailed())
+                .finally(refresh);
+            },
+          },
+        });
+      else if (scope === 'following') showToast('Events deleted');
+      else {
+        const after = r.event.version;
+        const before = after - 1;
+        showToast('Event deleted', {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              restoreEventVersion(api, event.id, before, after)
+                .catch(() => showUpdateFailed())
+                .finally(refresh);
+            },
+          },
+        });
+      }
+    } catch (err) {
+      const c = conflictOf(err, CalendarEvent);
+      if (c) {
+        qc.setQueryData(entityKey('event', c.current.id), c.current);
+        showToast(`Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`, {
+          tone: 'error',
+        });
+      } else showUpdateFailed();
+    } finally {
+      refresh();
+    }
+  };
 
   return (
     <>
@@ -590,7 +761,7 @@ function EventBody({
             readOnly={readOnly}
             placeholder="Event title"
             changedBy={changedBy}
-            onSave={(title, base) => save({ title }, base)}
+            onSave={(title, base) => saveField({ title }, base)}
           />
         </div>
         <TaskActions
@@ -651,6 +822,10 @@ function EventBody({
               .finally(refresh);
           }}
           onDelete={() => {
+            if (occKey) {
+              void deleteScoped(occKey);
+              return;
+            }
             api
               .request('DELETE', `/api/events/${event.id}`)
               .then(() => {
@@ -688,6 +863,25 @@ function EventBody({
               setDraftTimes(t);
               return;
             }
+            if (occKey) {
+              // recurring: the scope first, then that scope's fields (Cancel: the old times)
+              setDraftTimes(t);
+              const switched = t.allDay !== shownTimes.allDay;
+              void ask('change', !switched)
+                .then((scope) => {
+                  if (!scope) return null;
+                  const fields = scopedTimeFields(event, occKey, scope, shownTimes, t);
+                  return saveScoped(scope, occKey, fields, timesBase.current ?? undefined);
+                })
+                .catch((err: unknown) => {
+                  if (!(err instanceof RuleShiftRefused)) throw err;
+                  showToast('Couldn’t move: the repeat rule can’t follow this day', {
+                    tone: 'error',
+                  });
+                })
+                .finally(() => setDraftTimes(null));
+              return;
+            }
             let patch: Patch;
             try {
               patch = timePatch(event, t);
@@ -721,7 +915,7 @@ function EventBody({
           event={event}
           readOnly={readOnly}
           changedBy={changedBy}
-          onSave={(location, base) => save({ location }, base)}
+          onSave={(location, base) => saveField({ location }, base, false)}
         />
         <Row label="Links">
           <LinkChips
@@ -736,8 +930,18 @@ function EventBody({
         task={event}
         readOnly={readOnly}
         changedBy={changedBy}
+        // recurring: one question per change, so the description is saved on blur only
+        debounce={occKey === null}
         latest={() => qc.getQueryData<CalendarEvent>(entityKey('event', eventId))}
-        onSave={(description, base) => save({ description }, base)}
+        onSave={(description, base) => saveField({ description }, base)}
+      />
+      <RecurringScopeDialog
+        open={question !== null}
+        title={event.title}
+        mode={question?.mode ?? 'change'}
+        allowThis={question?.allowThis ?? true}
+        onChoose={(scope) => question?.resolve(scope)}
+        onCancel={() => question?.resolve(null)}
       />
 
       <p className="text-xs text-muted">

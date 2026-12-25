@@ -153,7 +153,7 @@ function CalendarContent({ base }: { base: string }) {
     );
   };
   const openEvent = (o: Occurrence) => {
-    const l = eventLink(o.eventId);
+    const l = eventLink(o.eventId, o.recurring ? o.key : undefined);
     void navigate(l.to, { state: l.state, replace: l.replace });
   };
 

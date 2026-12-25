@@ -616,8 +616,20 @@ export const RevisionSummary = z.object({
   changedFields: z.array(z.string()),
   createdAt: Timestamp,
   kind: RevisionKind,
+  /** A document's "Save version" (a manual checkpoint); absent for every other revision. */
+  manual: z.literal(true).optional(),
 });
 export type RevisionSummary = z.infer<typeof RevisionSummary>;
+
+/**
+ * `GET /api/documents/:id/revisions/:version/content`: the document's block tree as of that version
+ * (the latest content at or before it; `[]` before the first checkpoint). Read only, any member.
+ */
+export const DocumentRevisionContent = z.object({
+  version: z.number().int().min(1),
+  content: z.array(z.unknown()),
+});
+export type DocumentRevisionContent = z.infer<typeof DocumentRevisionContent>;
 
 export const RevisionsPage = page(RevisionSummary);
 export type RevisionsPage = z.infer<typeof RevisionsPage>;

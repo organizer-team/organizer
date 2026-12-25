@@ -127,7 +127,30 @@ export function toSummary(kind: Kind, r: RevisionRow) {
     changedFields: apiFields(kind, r.changed_fields),
     createdAt: new Date(r.created_at).toISOString(),
     kind: revisionKind(r.restored_from, r.source),
+    // a "Save version" (manual checkpoint) is marked; absent for every other revision (a collab
+    // content restore is also written with an initiator, source 'manual', but has restored_from)
+    ...(r.source === 'manual' && r.restored_from === null ? { manual: true as const } : {}),
   };
+}
+
+/**
+ * The text of document `id` as of `version` (the version preview of the history panel): the content
+ * of the latest revision at or before it that has content, `[]` if there is none (never
+ * checkpointed). The revision `version` itself must exist (404). RLS: any member.
+ */
+export async function documentContentAt(
+  trx: Transaction<DB>,
+  id: string,
+  version: number,
+): Promise<unknown[]> {
+  await getRevision(trx, 'document', id, version);
+  const { rows } = await sql<{ content: unknown[] }>`
+    select content from revisions
+     where entity_type = 'document' and entity_id = ${id} and version <= ${version}
+       and content is not null
+     order by version desc
+     limit 1`.execute(trx);
+  return rows[0]?.content ?? [];
 }
 
 /** Revisions of an object, newest first, below version `before` (if given). RLS: any member. */

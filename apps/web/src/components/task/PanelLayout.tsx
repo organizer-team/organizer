@@ -20,6 +20,8 @@ interface PanelState {
   panel?: boolean;
   /** A new event's times (Calendar drag or tap). */
   prefill?: EventPrefill;
+  /** The occurrence an event panel was opened from (Calendar, Agenda): its key. */
+  occurrence?: string;
 }
 
 interface PanelContext {
@@ -74,13 +76,16 @@ export function usePanelLink(base: string, kind: 'task' | 'event' = 'task') {
   const { taskId, eventId } = useParams();
   const location = useLocation();
   const open = taskId !== undefined || eventId !== undefined;
-  return (id: string): { to: To; state: PanelState; replace: boolean } => ({
+  return (id: string, occurrence?: string): { to: To; state: PanelState; replace: boolean } => ({
     // the screen's query (Calendar: view and date) stays while the panel is open
     to: {
       pathname: kind === 'task' ? panelUrl(base, id) : eventPanelUrl(base, id),
       search: location.search,
     },
-    state: open ? { panel: (location.state as PanelState | null)?.panel } : { panel: true },
+    state: {
+      panel: open ? (location.state as PanelState | null)?.panel : true,
+      ...(occurrence !== undefined ? { occurrence } : {}),
+    },
     replace: open,
   });
 }
@@ -188,6 +193,7 @@ export function EventPanelRoute() {
       eventId={eventId}
       owner={owner}
       prefill={state?.prefill}
+      occurrenceKey={state?.occurrence}
       onClose={close}
       onRemoved={close}
       onCreated={(id) => {

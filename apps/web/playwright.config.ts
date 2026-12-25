@@ -24,6 +24,8 @@ export default defineConfig({
       VITE_API_URL: 'https://api.e2e.test',
       VITE_OIDC_AUTHORITY: 'https://auth.e2e.test/realms/myapps',
       VITE_OIDC_CLIENT_ID: 'organizer',
+      // the in-process collab relay of e2e/documents.spec.ts (e2e/collab-relay.ts, RELAY_PORT)
+      VITE_COLLAB_URL: 'ws://127.0.0.1:4190',
     },
   },
 });

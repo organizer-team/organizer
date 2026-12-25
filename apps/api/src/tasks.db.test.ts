@@ -838,7 +838,7 @@ describe.skipIf(!adminUrl)(
             { error: 'invalid_request' },
           ]);
         }
-      });
+      }, 30_000);
 
       it('entries: homePath, home, assignee with former flag', async () => {
         const all = await list(t.viewer, t.space);

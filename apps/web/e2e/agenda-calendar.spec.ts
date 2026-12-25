@@ -143,3 +143,19 @@ test('a live event change appears in the Calendar', async ({ page }) => {
   });
   await expect(page.getByRole('button', { name: /^Gym class\s*,\s*6:00 PM/ })).toBeVisible();
 });
+
+test('edit one occurrence from the card: "Only this event"', async ({ page }) => {
+  const d = today();
+  const api = await mockApi(page, {
+    events: [e2eEvent(1, 'Standup', `${d}T09:00`, `${d}T10:00`, 'FREQ=WEEKLY')],
+  });
+  await page.goto(`/s/${FAMILY}/calendar?view=week&date=${d}`);
+  await page.getByRole('button', { name: /^Standup\s*,\s*9:00 AM/ }).click();
+  const title = page.getByRole('complementary', { name: 'Event details' }).getByLabel('Title');
+  await title.fill('Standup (demo)');
+  await title.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Change a repeating event' });
+  await dialog.getByRole('button', { name: 'Only this event' }).click();
+  await expect.poll(() => api.writes.at(-1)?.path).toContain(`/occurrences/${d}T09%3A00`);
+  expect(api.writes.at(-1)?.body).toMatchObject({ scope: 'this', title: 'Standup (demo)' });
+});

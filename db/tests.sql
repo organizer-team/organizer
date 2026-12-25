@@ -3199,14 +3199,15 @@ begin
   perform test.check((select bool_and(has_function_privilege('organizer_collab', p.oid, 'execute'))
                         from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%')
                      and (select count(*) from pg_proc p
-                           where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%') = 6,
-                     'organizer_collab can execute the six collab_* functions');
+                           where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%') = 7,
+                     'organizer_collab can execute the seven collab_* functions');
   perform test.check((select bool_and(p.prosecdef and p.proconfig::text like '%search_path=%')
                         from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%'),
                      'collab_* functions are security definer with a pinned search_path');
   perform test.check(not has_function_privilege('organizer_app', 'collab_store_document(uuid, bytea, jsonb, text, timestamptz)', 'execute')
                      and not has_function_privilege('organizer_auth', 'collab_check_access(uuid, uuid)', 'execute')
-                     and not has_function_privilege('organizer_app', 'collab_create_checkpoint(uuid, uuid, uuid[], int)', 'execute'),
+                     and not has_function_privilege('organizer_app', 'collab_create_checkpoint(uuid, uuid, uuid[], int)', 'execute')
+                     and not has_function_privilege('organizer_app', 'collab_lock_document_version(uuid)', 'execute'),
                      'only organizer_collab can execute the collab_* functions');
   perform test.check(not has_function_privilege('organizer_collab', 'purge_trash(interval)', 'execute'),
                      'organizer_collab cannot run purge_trash');
@@ -3354,6 +3355,10 @@ begin
                      'collab_load_content_at: no content at or before the version (never checkpointed)', 'P0002');
   perform test.fails(format('select collab_load_content_at(%L, 1)', gen_random_uuid()),
                      'collab_load_content_at: an unknown document', 'P0002');
+  perform test.check(collab_lock_document_version(d) = 4,
+                     'collab_lock_document_version gives the current version');
+  perform test.fails(format('select collab_lock_document_version(%L)', gen_random_uuid()),
+                     'collab_lock_document_version: an unknown document', 'P0002');
   perform test.check(collab_load_content_at(d, 3) = '[{"type":"paragraph","content":"one"}]'::jsonb,
                      'collab_load_content_at of a content version gives its content');
   perform test.fails(format('select collab_create_checkpoint(%L, %L, ''{}'')', d, test.id('b')),
@@ -3397,6 +3402,18 @@ begin
   perform test.check(collab_load_content_at(d, 6) = '[{"type":"paragraph","content":"one"}]'::jsonb,
                      'collab_load_content_at of a metadata-only version gives the content valid at that version');
   reset role;
+end $$;
+
+-- collab_lock_document_version: a trashed document is P0002 like a missing one (admin creates it)
+do $$
+declare d uuid;
+begin
+  insert into documents (space_id, title, deleted_at) values (test.id('collab_space'), 'Trashed lock', now())
+    returning id into d;
+  execute 'set local role organizer_collab';
+  perform test.fails(format('select collab_lock_document_version(%L)', d),
+                     'collab_lock_document_version: a trashed document', 'P0002');
+  execute 'reset role';
 end $$;
 
 -- collab_create_checkpoint drops null and non-member contributors (2026-12-17); b is not a member here

@@ -1,0 +1,547 @@
+import { BlockNoteEditor } from '@blocknote/core';
+import { BLOCKNOTE_FRAGMENT, schema } from '@organizer/editor/schema';
+import type { DocumentMeta, RevisionSummary } from '@organizer/shared';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StreamMessage } from '@organizer/shared';
+import { AppProviders } from '../App.tsx';
+import { getAppStatus, resetAppStatus } from '../lib/status.ts';
+import { useLiveUpdates, type LiveHandlers } from '../live/live.ts';
+import { fakeCollabConnector } from '../collab/fake-provider.ts';
+import { IMAGES_LATER, slashItemTitles } from '../components/document/DocumentEditor.tsx';
+import { OTHERS_EDITING } from '../components/document/HistoryPanel.tsx';
+import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } from '../fixtures.ts';
+import { mockMatchMedia } from '../test-media.ts';
+import { API, server, testApi } from '../test/msw.ts';
+import { uuid } from '../test/para-fixtures.ts';
+import { DocumentPage } from './DocumentPage.tsx';
+
+const S = personalSpace.id;
+const VIEWER_SPACE = sampleSpaces[2]!.id; // Book club: viewer
+const DOC = uuid(8001);
+const ts = '2026-12-01T10:00:00.000Z';
+
+function sampleDoc(over: Partial<DocumentMeta> = {}): DocumentMeta {
+  return {
+    id: DOC,
+    spaceId: S,
+    version: 3,
+    createdAt: ts,
+    updatedAt: ts,
+    createdBy: sampleMe.id,
+    updatedBy: sampleMe.id,
+    archivedAt: null,
+    archivedBy: null,
+    home: 'resources',
+    folderId: null,
+    title: 'Trip notes',
+    position: 'a0',
+    ...over,
+  };
+}
+
+const rev = (version: number, over: Partial<RevisionSummary> = {}): RevisionSummary => ({
+  version,
+  authorIds: [sampleMe.id],
+  changedFields: ['content'],
+  createdAt: `2026-12-0${Math.min(version, 9)}T10:00:00.000Z`,
+  kind: 'checkpoint',
+  ...over,
+});
+
+interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+function docServer(
+  initial: DocumentMeta | null,
+  opts: {
+    status?: number;
+    resolve?: string;
+    conflict?: DocumentMeta;
+    pages?: { items: RevisionSummary[]; nextCursor: string | null }[];
+  } = {},
+) {
+  let doc = initial;
+  const calls: Call[] = [];
+  server.use(
+    http.get(`${API}/api/documents/:id`, () =>
+      doc
+        ? HttpResponse.json(doc)
+        : HttpResponse.json({ error: 'not_found' }, { status: opts.status ?? 404 }),
+    ),
+    http.get(`${API}/api/documents/:id/links`, () =>
+      HttpResponse.json({ home: { type: 'resources', folderPath: [] }, projects: [], areas: [] }),
+    ),
+    http.patch(`${API}/api/documents/:id`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body });
+      if (opts.conflict) {
+        doc = opts.conflict;
+        return HttpResponse.json(
+          { error: 'conflict', current: opts.conflict, conflictingFields: ['title'] },
+          { status: 409 },
+        );
+      }
+      doc = { ...doc!, title: body.title as string, version: doc!.version + 1 };
+      return HttpResponse.json(doc);
+    }),
+    http.post(`${API}/api/items/resolve`, () =>
+      HttpResponse.json({
+        items: [
+          opts.resolve === 'trashed'
+            ? { id: DOC, status: 'trashed', type: 'document', title: 'Trip notes', spaceId: S }
+            : { id: DOC, status: opts.resolve ?? 'purged' },
+        ],
+      }),
+    ),
+    http.get(`${API}/api/spaces/:id/members`, ({ request }) =>
+      new URL(request.url).searchParams.get('former') === 'true'
+        ? HttpResponse.json({
+            members: [
+              {
+                userId: uuid(78),
+                name: 'Old Friend',
+                email: null,
+                avatarUrl: null,
+                leftAt: ts,
+              },
+            ],
+          })
+        : HttpResponse.json({
+            members: [
+              {
+                userId: sampleMe.id,
+                name: 'Alex Morgan',
+                email: 'a@x.test',
+                avatarUrl: null,
+                role: 'owner',
+              },
+              {
+                userId: uuid(77),
+                name: 'Sam Lee',
+                email: 's@x.test',
+                avatarUrl: null,
+                role: 'editor',
+              },
+            ],
+          }),
+    ),
+    http.get(`${API}/api/documents/:id/revisions`, ({ request }) => {
+      const cursor = new URL(request.url).searchParams.get('cursor');
+      calls.push({ method: 'GET', path: `revisions?cursor=${cursor ?? ''}`, body: null });
+      const pages = opts.pages ?? [
+        {
+          items: [
+            rev(4, { manual: true, authorIds: [uuid(77)] }),
+            rev(3, { kind: 'edit', changedFields: ['title'], authorIds: [uuid(78)] }),
+            rev(2, { authorIds: [uuid(99)] }),
+          ],
+          nextCursor: 'c1',
+        },
+        { items: [rev(1, { kind: 'edit', changedFields: [] })], nextCursor: null },
+      ];
+      return HttpResponse.json(cursor ? pages[1] : pages[0]);
+    }),
+    http.get(`${API}/api/documents/:id/revisions/:version/content`, ({ params }) =>
+      HttpResponse.json({
+        version: Number(params.version),
+        content: [
+          {
+            id: 'b1',
+            type: 'paragraph',
+            props: {},
+            content: [{ type: 'text', text: `Old text ${String(params.version)}`, styles: {} }],
+            children: [],
+          },
+        ],
+      }),
+    ),
+  );
+  return { calls };
+}
+
+function Live() {
+  useLiveUpdates();
+  return null;
+}
+
+function renderPage(spaceId = S, opts: { open?: boolean; scope?: 'read-write' | 'readonly' } = {}) {
+  const live: { h: LiveHandlers | null } = { h: null };
+  const liveConnector = (h: LiveHandlers) => {
+    live.h = h;
+    return () => undefined;
+  };
+  const fake = fakeApi();
+  const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
+  const { connector, providers } = fakeCollabConnector({
+    onCreate: (p) => {
+      if (opts.open !== false) void p.open(opts.scope ?? 'read-write');
+    },
+  });
+  const router = createMemoryRouter(
+    [
+      { path: '/s/:spaceId/documents/:id', element: <DocumentPage /> },
+      { path: '*', element: <p>elsewhere</p> },
+    ],
+    {
+      initialEntries: [
+        {
+          pathname: `/s/${spaceId}/documents/${DOC}`,
+          state: { from: { path: `/s/${spaceId}/projects/p1`, label: 'Holiday' } },
+        },
+      ],
+    },
+  );
+  render(
+    <AppProviders
+      api={api}
+      queryClient={seededQueryClient()}
+      collab={connector}
+      live={liveConnector}
+    >
+      <Live />
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  const push = (m: StreamMessage) => act(() => live.h?.onMessage(m));
+  return { router, providers, provider: () => providers.at(-1)!, push };
+}
+
+const title = () => screen.findByLabelText('Title');
+const editable = () =>
+  screen
+    .getByTestId('document-editor')
+    .querySelector('[contenteditable]')
+    ?.getAttribute('contenteditable');
+
+beforeEach(() => mockMatchMedia());
+
+describe('DocumentPage', () => {
+  it('loads: title, breadcrumb back to where it was opened, connected editor', async () => {
+    docServer(sampleDoc());
+    renderPage();
+    expect(screen.getByText('Loading')).toBeInTheDocument();
+    expect(await title()).toHaveValue('Trip notes');
+    expect(screen.getByRole('link', { name: 'Holiday' })).toHaveAttribute(
+      'href',
+      `/s/${S}/projects/p1`,
+    );
+    expect(await screen.findByRole('status', { name: 'Connection: Connected' })).toBeVisible();
+    await waitFor(() => expect(editable()).toBe('true'));
+  });
+
+  it.each([
+    ['purged', 'This item no longer exists'],
+    ['no_access', 'You don’t have access to this item'],
+    ['trashed', 'This item is in the trash'],
+  ])('not found (%s): the ON-05 text', async (resolve, text) => {
+    docServer(null, { resolve });
+    renderPage();
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Go to my spaces' })).toBeInTheDocument();
+  });
+
+  it('a load error offers Retry', async () => {
+    docServer(null, { status: 500 });
+    renderPage();
+    expect(
+      await screen.findByText('Couldn’t open this document', {}, { timeout: 8000 }),
+    ).toBeVisible();
+  }, 15000);
+
+  it('archived: the notice and a read-only editor', async () => {
+    docServer(sampleDoc({ archivedAt: ts, archivedBy: sampleMe.id }));
+    renderPage();
+    expect(await screen.findByText('This document is archived and read only.')).toBeVisible();
+    await waitFor(() => expect(editable()).toBe('false'));
+    expect(await title()).toHaveAttribute('readonly');
+  });
+
+  it('title: saved on blur with the base version; Enter saves; Esc reverts', async () => {
+    const { calls } = docServer(sampleDoc());
+    renderPage();
+    const t = await title();
+    await userEvent.clear(t);
+    await userEvent.type(t, 'Trip plan');
+    await userEvent.tab();
+    await waitFor(() =>
+      expect(calls[0]).toEqual({
+        method: 'PATCH',
+        path: `/api/documents/${DOC}`,
+        body: { baseVersion: 3, title: 'Trip plan' },
+      }),
+    );
+    await userEvent.clear(t);
+    await userEvent.type(t, 'Trip{Enter}');
+    await waitFor(() => expect(calls[1]?.body).toEqual({ baseVersion: 4, title: 'Trip' }));
+    await userEvent.type(t, ' oops{Escape}');
+    expect(t).toHaveValue('Trip');
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(2);
+  });
+
+  it('title: a 409 shows the fresh title and the conflict toast', async () => {
+    docServer(sampleDoc(), {
+      conflict: sampleDoc({ title: 'Their title', version: 4, updatedBy: uuid(77) }),
+    });
+    renderPage();
+    const t = await title();
+    await userEvent.type(t, '!{Enter}');
+    expect(
+      await screen.findByText('Updated by Sam Lee — your change was not applied'),
+    ).toBeVisible();
+    await waitFor(() => expect(t).toHaveValue('Their title'));
+  });
+
+  it('connection indicator: Connecting → Connected → Reconnecting', async () => {
+    docServer(sampleDoc());
+    const { provider } = renderPage(S, { open: false });
+    expect(await screen.findByRole('status', { name: 'Connection: Connecting…' })).toBeVisible();
+    await act(() => provider().open());
+    expect(screen.getByRole('status', { name: 'Connection: Connected' })).toBeVisible();
+    act(() => provider().drop());
+    expect(screen.getByRole('status', { name: 'Connection: Reconnecting…' })).toBeVisible();
+  });
+
+  it('access revoked: the connection closed and refused → the no-access screen', async () => {
+    docServer(sampleDoc(), { resolve: 'no_access' });
+    const { provider } = renderPage();
+    await screen.findByRole('status', { name: 'Connection: Connected' });
+    act(() => provider().close(4403, 'access_revoked'));
+    act(() => provider().reject('forbidden'));
+    expect(await screen.findByText('You don’t have access to this item')).toBeVisible();
+  });
+
+  it('trashed while open: the connection refused → the in-trash text', async () => {
+    docServer(sampleDoc(), { resolve: 'trashed' });
+    const { provider } = renderPage();
+    await screen.findByRole('status', { name: 'Connection: Connected' });
+    act(() => provider().close(4403, 'access_revoked'));
+    act(() => provider().reject('forbidden'));
+    expect(await screen.findByText('This item is in the trash')).toBeVisible();
+  });
+
+  it('missing token: the sign-in flow (session expired), not the no-access screen', async () => {
+    resetAppStatus();
+    docServer(sampleDoc());
+    const { provider, providers } = renderPage(S, { open: false });
+    await waitFor(() => expect(providers.length).toBeGreaterThan(0));
+    act(() => provider().reject('missing_token'));
+    await waitFor(() => expect(getAppStatus().sessionExpired).toBe(true));
+    expect(screen.queryByText('You don’t have access to this item')).toBeNull();
+    resetAppStatus();
+  });
+
+  it('archived through a folder while open: reconnects and becomes read only', async () => {
+    docServer(sampleDoc());
+    const { provider, push } = renderPage();
+    await waitFor(() => expect(editable()).toBe('true'));
+    const first = provider();
+    const before = first.connects;
+    push({ type: 'folder.archived', id: uuid(42), spaceId: S, version: 2 });
+    expect(first.connects).toBe(before + 1);
+    await act(() => first.open('readonly'));
+    await waitFor(() => expect(editable()).toBe('false'));
+    // another space's folder: nothing
+    push({ type: 'folder.unarchived', id: uuid(43), spaceId: uuid(999), version: 3 });
+    expect(first.connects).toBe(before + 1);
+  });
+
+  it('viewer: View only, read-only editor without side handle, no Save version', async () => {
+    docServer(sampleDoc({ spaceId: VIEWER_SPACE }));
+    renderPage(VIEWER_SPACE, { scope: 'readonly' });
+    expect(await screen.findByText('View only')).toBeVisible();
+    await waitFor(() => expect(editable()).toBe('false'));
+    expect(screen.getByTestId('document-editor')).toHaveAttribute('data-readonly', 'true');
+    expect(document.querySelector('.bn-side-menu')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Document text' })).toBeInTheDocument();
+    expect(await title()).toHaveAttribute('readonly');
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Trip notes' }));
+    expect(await screen.findByRole('menuitem', { name: 'Version history' })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: 'Save version' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull();
+  });
+
+  it('the editable text has an accessible name (a combobox for the slash menu)', async () => {
+    docServer(sampleDoc());
+    renderPage();
+    await waitFor(() => expect(editable()).toBe('true'));
+    const text = screen.getByRole('combobox', { name: 'Document text' });
+    expect(text).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('a pasted image is refused with "Images are coming later" and inserts nothing', async () => {
+    docServer(sampleDoc());
+    const { providers } = renderPage();
+    await waitFor(() => expect(editable()).toBe('true'));
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    const target = screen.getByTestId('document-editor').querySelector('[contenteditable]')!;
+    fireEvent.paste(target, {
+      clipboardData: { files: [file], items: [{ kind: 'file', type: 'image/png' }], types: [] },
+    });
+    expect(await screen.findByText(IMAGES_LATER)).toBeVisible();
+    const fragment = providers[0]!.config.document.getXmlFragment(BLOCKNOTE_FRAGMENT);
+    expect(fragment.toString()).not.toContain('image');
+    fireEvent.drop(target, {
+      dataTransfer: { files: [file], items: [{ kind: 'file', type: 'image/png' }], types: [] },
+    });
+    expect(screen.getAllByText(IMAGES_LATER).length).toBeGreaterThan(0);
+  });
+
+  it('rich text with an image rendition (text/html present) is pasted, not refused', async () => {
+    docServer(sampleDoc());
+    renderPage();
+    await waitFor(() => expect(editable()).toBe('true'));
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    const target = screen.getByTestId('document-editor').querySelector('[contenteditable]')!;
+    // jsdom has no ClipboardEvent (ProseMirror builds one when it pastes the HTML)
+    vi.stubGlobal(
+      'ClipboardEvent',
+      class extends Event {
+        clipboardData = null;
+      },
+    );
+    fireEvent.paste(target, {
+      clipboardData: {
+        files: [file],
+        items: [{ kind: 'file', type: 'image/png' }],
+        types: ['text/html', 'Files'],
+        getData: (t: string) => (t === 'text/html' ? '<p>Copied</p>' : ''),
+      },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(IMAGES_LATER)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('the slash menu offers exactly the block set', () => {
+    const editor = BlockNoteEditor.create({ schema });
+    expect(slashItemTitles(editor as unknown as Parameters<typeof slashItemTitles>[0])).toEqual([
+      'Paragraph',
+      'Heading 1',
+      'Heading 2',
+      'Heading 3',
+      'Bullet List',
+      'Numbered List',
+      'Check List',
+      'Quote',
+      'Code Block',
+      'Table',
+      'Divider',
+    ]);
+  });
+
+  describe('version history', () => {
+    const openHistory = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Actions for Trip notes' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Version history' }));
+      return screen.findByRole('complementary', { name: 'Version history' });
+    };
+
+    it('lists revisions newest first with contributors, the manual mark and Load more', async () => {
+      const { calls } = docServer(sampleDoc());
+      renderPage();
+      const panel = await openHistory();
+      const rows = await within(panel).findAllByRole('button', { name: /2026/ });
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toHaveTextContent('manual');
+      expect(rows[0]).toHaveTextContent('Saved manually');
+      expect(rows[0]).toHaveTextContent('Sam Lee');
+      expect(rows[1]).toHaveTextContent('Title');
+      expect(rows[1]).toHaveTextContent('Old Friend');
+      expect(rows[2]).toHaveTextContent('Auto-saved');
+      expect(rows[2]).toHaveTextContent('Deleted user');
+      await userEvent.click(within(panel).getByRole('button', { name: 'Load more' }));
+      await waitFor(() =>
+        expect(within(panel).getAllByRole('button', { name: /2026/ })).toHaveLength(4),
+      );
+      expect(calls.map((c) => c.path)).toContain('revisions?cursor=c1');
+    });
+
+    it('preview: the version read only with Back to current; restore when alone', async () => {
+      docServer(sampleDoc());
+      const { provider } = renderPage();
+      const panel = await openHistory();
+      provider().autoReply = (r) =>
+        r.type === 'restore'
+          ? { type: 'restore_done', version: 5 }
+          : { type: 'checkpoint_done', version: 4, created: true };
+      const rows = await within(panel).findAllByRole('button', { name: /2026/ });
+      await userEvent.click(rows[2]!);
+      const preview = await screen.findByRole('region', { name: 'Version preview' });
+      expect(await within(preview).findByText('Old text 2')).toBeInTheDocument();
+      const restore = within(preview).getByRole('button', { name: 'Restore this version' });
+      expect(restore).toBeEnabled();
+      await userEvent.click(restore);
+      expect(await screen.findByText('Version restored')).toBeVisible();
+      expect(provider().sent).toEqual([{ type: 'restore', version: 2 }]);
+      // back to the editor
+      await waitFor(() =>
+        expect(screen.queryByRole('region', { name: 'Version preview' })).toBeNull(),
+      );
+    });
+
+    it('restore is disabled while someone else is in the document', async () => {
+      docServer(sampleDoc());
+      const { provider } = renderPage();
+      const panel = await openHistory();
+      act(() => provider().addPeer(42, { id: uuid(77), name: 'Sam Lee' }));
+      expect(await screen.findByRole('list', { name: 'People in this document' })).toBeVisible();
+      const rows = await within(panel).findAllByRole('button', { name: /2026/ });
+      await userEvent.click(rows[1]!);
+      const preview = await screen.findByRole('region', { name: 'Version preview' });
+      expect(within(preview).getByRole('button', { name: 'Restore this version' })).toBeDisabled();
+      expect(within(preview).getByText(OTHERS_EDITING)).toBeVisible();
+      await userEvent.click(within(preview).getByRole('button', { name: 'Back to current' }));
+      expect(screen.queryByRole('region', { name: 'Version preview' })).toBeNull();
+    });
+
+    it('a viewer can preview but not restore', async () => {
+      docServer(sampleDoc({ spaceId: VIEWER_SPACE }));
+      renderPage(VIEWER_SPACE, { scope: 'readonly' });
+      const panel = await openHistory();
+      const rows = await within(panel).findAllByRole('button', { name: /2026/ });
+      await userEvent.click(rows[0]!);
+      const preview = await screen.findByRole('region', { name: 'Version preview' });
+      expect(within(preview).queryByRole('button', { name: 'Restore this version' })).toBeNull();
+    });
+  });
+
+  it.each([
+    [true, 'Version saved'],
+    [false, 'No changes since the last version'],
+  ])('Save version (created %s): %s', async (created, toast) => {
+    docServer(sampleDoc());
+    const { provider } = renderPage();
+    await screen.findByRole('status', { name: 'Connection: Connected' });
+    provider().autoReply = () => ({ type: 'checkpoint_done', version: 4, created });
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Trip notes' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Save version' }));
+    expect(await screen.findByText(toast)).toBeVisible();
+    expect(provider().sent).toEqual([{ type: 'checkpoint' }]);
+  });
+
+  it('Delete goes back with Undo', async () => {
+    const restored: string[] = [];
+    docServer(sampleDoc());
+    server.use(
+      http.delete(`${API}/api/documents/:id`, () => new HttpResponse(null, { status: 204 })),
+      http.post(`${API}/api/documents/:id/restore`, ({ params }) => {
+        restored.push(String(params.id));
+        return HttpResponse.json(sampleDoc());
+      }),
+    );
+    const { router } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Trip notes' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByText('Document moved to Trash')).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/s/${S}/projects/p1`);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(restored).toEqual([DOC]));
+  });
+});

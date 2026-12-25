@@ -343,7 +343,7 @@ export function eventTimeText(e: AgendaEvent): string {
 }
 
 function EventRow({ event, eventLink }: RowProps & { event: AgendaEvent }) {
-  const l = eventLink(event.id);
+  const l = eventLink(event.id, event.recurring ? event.key : undefined);
   return (
     <li
       className={cn('flex min-h-11 items-center gap-3 px-3 py-2', event.ended && 'text-muted')}

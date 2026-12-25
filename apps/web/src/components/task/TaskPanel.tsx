@@ -285,6 +285,7 @@ export function DescriptionField({
   onSave,
   changedBy,
   latest,
+  debounce = true,
 }: {
   task: Pick<Task, 'description' | 'version'>;
   readOnly: boolean;
@@ -292,6 +293,8 @@ export function DescriptionField({
   changedBy: () => string;
   /** The object as cached now (after a refused save: the fresh value). */
   latest: () => (Versioned & { description: string }) | undefined;
+  /** False: saved on blur only (no save 1 s after the last keystroke). */
+  debounce?: boolean;
 }) {
   const id = useId();
   const [editing, setEditing] = useState(false);
@@ -404,7 +407,7 @@ export function DescriptionField({
           const text = e.target.value;
           setDraft(text);
           if (timer.current) clearTimeout(timer.current);
-          timer.current = setTimeout(() => void flush(text), DESCRIPTION_DEBOUNCE_MS);
+          if (debounce) timer.current = setTimeout(() => void flush(text), DESCRIPTION_DEBOUNCE_MS);
         }}
         onBlur={() => {
           const text = draft;

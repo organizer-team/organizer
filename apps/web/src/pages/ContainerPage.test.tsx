@@ -33,6 +33,7 @@ function renderAt(path: string) {
     [
       { path: '/s/:spaceId/projects/:id', element: <ProjectPage /> },
       { path: '/s/:spaceId/areas/:id', element: <AreaPage /> },
+      { path: '/s/:spaceId/documents/:id', element: <p>document page</p> },
       { path: '*', element: <p>elsewhere</p> },
     ],
     { initialEntries: [path] },
@@ -137,6 +138,51 @@ describe('Project page', () => {
         },
       }),
     );
+  });
+
+  it('documents: a row opens the document page; "+ Add document" creates it linked and opens it', async () => {
+    const { p } = projectApi();
+    const created: unknown[] = [];
+    server.use(
+      http.post(`${API}/api/documents`, async ({ request }) => {
+        created.push(await request.json());
+        return HttpResponse.json(
+          {
+            id: uuid(3999),
+            spaceId: personalSpace.id,
+            version: 1,
+            createdAt: p.createdAt,
+            updatedAt: p.createdAt,
+            createdBy: null,
+            updatedBy: null,
+            archivedAt: null,
+            archivedBy: null,
+            home: 'resources',
+            folderId: null,
+            title: '',
+            position: 'a0',
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    const router = renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const docs = await screen.findByRole('region', { name: 'Documents' });
+    expect(within(docs).getByRole('link', { name: 'document 2' })).toHaveAttribute(
+      'href',
+      `/s/${personalSpace.id}/documents/${uuid(3002)}`,
+    );
+    await userEvent.click(within(docs).getByRole('button', { name: 'Add document' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${personalSpace.id}/documents/${uuid(3999)}`),
+    );
+    expect(created).toEqual([
+      { spaceId: personalSpace.id, title: '', linkTo: [{ type: 'project', id: p.id }] },
+    ]);
+    expect(router.state.location.state).toEqual({
+      from: { path: `/s/${personalSpace.id}/projects/${p.id}`, label: 'Project 1' },
+      focusTitle: true,
+    });
   });
 
   it('quick add: a failure keeps the text, a success clears it', async () => {

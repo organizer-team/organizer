@@ -140,6 +140,63 @@ describe('routes', () => {
     expect(router.state.location.pathname).toBe(`/s/${viewer}/inbox`);
   });
 
+  it('D and sidebar New → Document create a document and open it with the cursor in the title', async () => {
+    mockMatchMedia();
+    const personal = sampleSpaces[0]!.id;
+    const created: unknown[] = [];
+    let n = 0;
+    const doc = (id: string) => ({
+      id,
+      spaceId: personal,
+      version: 1,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-01T10:00:00.000Z',
+      createdBy: null,
+      updatedBy: null,
+      archivedAt: null,
+      archivedBy: null,
+      home: 'inbox',
+      folderId: null,
+      title: '',
+      position: 'a0',
+    });
+    const api = fakeApi({
+      request: (async (method: string, path: string, opts?: { body?: unknown }) => {
+        if (method === 'POST' && path === '/api/documents') {
+          created.push(opts?.body);
+          n += 1;
+          return doc(`00000000-0000-4000-8000-00000000d00${n}`);
+        }
+        const m = /^\/api\/documents\/([^/]+)$/.exec(path);
+        if (method === 'GET' && m) return doc(m[1]!);
+        throw new Error('not implemented');
+      }) as never,
+    });
+    const router = renderAt(`/s/${personal}/inbox`, fakeSession(), api);
+    await screen.findByRole('navigation', { name: 'Sidebar' });
+    await userEvent.keyboard('d');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        `/s/${personal}/documents/00000000-0000-4000-8000-00000000d001`,
+      ),
+    );
+    expect(created).toEqual([{ spaceId: personal, title: '' }]);
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveFocus());
+    await act(() => router.navigate(`/s/${personal}/inbox`));
+    await userEvent.click(screen.getAllByRole('button', { name: /^New/ })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Document/ }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        `/s/${personal}/documents/00000000-0000-4000-8000-00000000d002`,
+      ),
+    );
+    // a viewer cannot create
+    const viewer = sampleSpaces[2]!.id;
+    await act(() => router.navigate(`/s/${viewer}/inbox`));
+    await userEvent.keyboard('d');
+    expect(created).toHaveLength(2);
+  });
+
   it('an unknown space shows Page not found', async () => {
     mockMatchMedia();
     renderAt('/s/00000000-0000-4000-8000-00000000ffff/inbox');

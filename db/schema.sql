@@ -2426,6 +2426,25 @@ begin
   return (select version from documents where id = p_doc);
 end $$;
 
+-- The current version of document p_doc, locked FOR UPDATE until the caller's transaction ends (P0002 for
+-- a missing or trashed document). collab calls it in the transaction of every checkpoint (manual,
+-- interval, all-left, shutdown, restore), before collab_create_checkpoint, so it can tell whether a
+-- revision was created (the version moved) or nothing changed since the last checkpoint (same
+-- version); the lock (FOR NO KEY UPDATE, so foreign-key checks are not blocked) keeps an API change
+-- out between the two reads.
+create function collab_lock_document_version(p_doc uuid) returns int
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_version int;
+begin
+  select d.version into v_version from documents d
+   where d.id = p_doc and d.deleted_at is null for no key update;
+  if v_version is null then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  return v_version;
+end $$;
+
 -- Content restore: the content of document p_doc as of version p_version (document_content_at: the
 -- latest revision content at or before that version; a metadata-only version gives the content valid
 -- then). P0002 if the document is missing or trashed, p_version is below 1 or above the current
@@ -3748,12 +3767,14 @@ revoke execute on function trash_remove_entry(entity_type, uuid), document_archi
   from organizer_app, organizer_auth;
 revoke execute on function purge_trash(interval), collab_resolve_user(text), collab_check_access(uuid, uuid),
   collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text, timestamptz),
-  collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int)
+  collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int),
+  collab_lock_document_version(uuid)
   from organizer_app, organizer_auth;
 
 -- organizer_collab: schema usage and the collab_* functions only (no table privileges).
 grant usage on schema public to organizer_collab;
 grant execute on function collab_resolve_user(text), collab_check_access(uuid, uuid),
   collab_load_document(uuid), collab_store_document(uuid, bytea, jsonb, text, timestamptz),
-  collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int)
+  collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int),
+  collab_lock_document_version(uuid)
   to organizer_collab;

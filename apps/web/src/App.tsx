@@ -6,6 +6,7 @@ import { SessionContext, type Session } from './auth/session.tsx';
 import { Toaster } from './components/Toaster.tsx';
 import { TooltipProvider } from './components/ui/tooltip.tsx';
 import { useApplyAppearance } from './lib/appearance.ts';
+import { CollabContext, type CollabConnector } from './collab/context.tsx';
 import { LiveContext, type LiveConnector } from './live/live.ts';
 
 /** Retries only what may pass later: no answer, 5xx (503 `auth_unavailable` after `Retry-After`). */
@@ -39,12 +40,15 @@ export function AppProviders({
   session,
   queryClient: given,
   live,
+  collab,
 }: {
   children: ReactNode;
   api?: ApiClient;
   session?: Session;
   queryClient?: QueryClient;
   live?: LiveConnector;
+  /** The co-editing sessions of documents (Hocuspocus in the app, fakes in tests and stories). */
+  collab?: CollabConnector;
 }) {
   const [queryClient] = useState(() => given ?? createQueryClient());
   let tree = (
@@ -56,6 +60,7 @@ export function AppProviders({
     </QueryClientProvider>
   );
   if (live) tree = <LiveContext.Provider value={live}>{tree}</LiveContext.Provider>;
+  if (collab) tree = <CollabContext.Provider value={collab}>{tree}</CollabContext.Provider>;
   if (api) tree = <ApiContext.Provider value={api}>{tree}</ApiContext.Provider>;
   if (session) tree = <SessionContext.Provider value={session}>{tree}</SessionContext.Provider>;
   return tree;

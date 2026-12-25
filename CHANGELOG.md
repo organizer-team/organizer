@@ -1,5 +1,76 @@
 # Changelog
 
+## 2026-12-25 · Web: document editor, version history, recurring-event scopes in the event card
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web` document page `/s/:spaceId/documents/:id` (`pages/DocumentPage.tsx`): breadcrumb back to
+  where it was opened, title autosave (blur/Enter, Esc reverts, `baseVersion`, 409 toast with the current
+  title), link chips (link editor), connection indicator (Connected / Reconnecting / Offline after 30 s or
+  no network), avatars of people in the document, actions (Version history, Save version, Copy link,
+  Archive, Delete with Undo); ON-05 screens for not found, no access, trash, archived (read only). "+ Add
+  document" on project/area pages (Resources, linked) and New → Document (shortcut `D`), focus in the title.
+- Editor (`components/document/DocumentEditor.tsx`, `collab/`): BlockNote on Yjs over Hocuspocus
+  (`VITE_COLLAB_URL`, default same-origin `/collab`, Vite dev proxy to `ws://localhost:1234`), token
+  refresh ~60 s before `exp` and after a 4401 close (15 s timeout, backoff 1 s → 30 s), access loss →
+  the item's ON-05 screen, `missing_token` → sign-in; reconnect on `document.archived|unarchived` and
+  `folder.archived|unarchived` of the space so a newly archived chain turns the editor read only.
+  Paragraph, H1–H3, bulleted/numbered/check lists, quote, code, table, divider; bold, italic, strike,
+  inline code, link, text colour; own slash menu ("Insert block" listbox), side handle; a paste or drop of
+  files only shows "Images are coming later"; remote carets in the member's colour (from the user id in
+  the viewer's theme, `collaboratorColors` in `packages/tokens`), label on move and hover; viewers and
+  archived documents read only, no menu or handle. Editable editor is a combobox named "Document text".
+- Version history panel (`components/document/HistoryPanel.tsx`): revisions newest first with "Load
+  more", authors, "manual" mark; read-only preview with "Back to current" / "Restore this version"
+  (collab `{type:"restore"}`, disabled with "Others are editing — restore when you're alone" when anyone
+  else is present); "Save version" (collab `{type:"checkpoint"}`, "No changes since the last version");
+  viewers view only.
+- `EventPanel`: edits and delete of a recurring event ask "Only this event / This and following / All
+  events" (occurrence routes; location, repeat and all-day offer only the last two); Undo through the
+  revision restore of the version before the own write (`r.event.version - 1`), trash restore for a
+  series delete; no Undo for "This and following".
+- `packages/editor`: restricted block schema in `schema.ts` (`@organizer/editor/schema`, browser safe;
+  `SLASH_MENU_KEYS`, `allowedSlashItems`); it drops toggles, H4–H6 and underline (existing dev documents
+  lose those nodes in conversion; no production data).
+- `apps/collab`: `{type:"checkpoint"}` replies `{type:"checkpoint_done", version, created}` (`created`
+  false when nothing changed), compared under `collab_lock_document_version` (new security definer,
+  `organizer_collab` only, `for no key update`, P0002 for a missing or trashed document; checks in
+  `db/tests.sql`). `CollabReply` in `@organizer/shared` has `created`.
+- `apps/api`: history items carry `manual: true` for manual checkpoints (not restores);
+  `GET /api/documents/:id/revisions/:version/content` → `{ version, content }` (Zod
+  `DocumentRevisionContent`, any member, 404 unknown version or trashed document).
+- e2e: `e2e/documents.spec.ts` against the mocked API plus an in-memory Hocuspocus relay
+  (`e2e/collab-relay.ts`, port 4190); occurrence "Only this event" in `agenda-calendar.spec.ts`. Stories
+  `Documents.stories.tsx` and the scope dialog in the event card (four Theme × Style).
+- `apps/api/src/tasks.db.test.ts`: one heavy Tasks-view test gets a 30 s timeout (it exceeded 5 s under
+  full-suite load; passes alone; a workaround, not a speed fix).
+- Docs: `apps/web/README.md`, CLAUDE.md, Web status lines in `docs/user-stories.md`.
+
+**Verified**
+
+- `pnpm test` with `DB_TEST_ADMIN_URL` (scratch postgres:16): exit 0, 48 s; tokens 99, editor 11, auth 26,
+  rules 213, shared 203, api 438 (31 files), web 315 (26 files), collab 37 (2 files); none failed or skipped.
+- `sh db/run.sh` (in the scratch container): exit 0, ALL TESTS PASSED.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 19 files, 254 passed.
+- `pnpm --filter @organizer/web e2e`: exit 0, 42 passed, 0 skipped, 19 s.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Strict review approved (round 2).
+
+**Open**
+
+- Review minors: the first line of the `collab_lock_document_version` comment still says `FOR UPDATE`;
+  the provider's connect-path `token()` refresh has no 15 s timeout; Undo after deleting an already
+  cancelled occurrence (no version change) would restore someone else's version.
+- A remote selection highlight uses the sender's colour (BlockNote 0.57 cannot override it).
+- The documents e2e runs against the relay, not the real collab server (real-server convergence and
+  presence are in `apps/collab` tests).
+- Story items marked open in `docs/user-stories.md`: "Saving…/Saved", leave confirmation, editor skeleton,
+  Toggle and Image blocks, Link to item, "Keep theirs / Use mine", Text/Details history tabs, restore
+  confirmation, Move to….
+- `VITE_COLLAB_URL` is documented in `apps/web/README.md` only (`.env.example` not edited).
+
 ## 2026-12-25 · Fix: total order of Agenda ties and a fixed clock in the API db tests
 
 Not committed yet.

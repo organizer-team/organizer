@@ -141,3 +141,13 @@ export const colors: Record<Style, Record<Theme, ColorSet>> = {
     },
   },
 };
+
+/**
+ * Colours of co-editors' carets, selections and name labels in documents (`#RRGGBB`: the editor
+ * needs hex), per Theme; a member gets one by a hash of the user id. Each passes 3:1 against
+ * `surface` and `surface-raised` of both Styles, and 4.5:1 with white or black label text.
+ */
+export const collaboratorColors: Record<Theme, readonly string[]> = {
+  light: ['#B42318', '#1D5FB8', '#2E7D32', '#9A5B00', '#7A3E9D', '#00796B'],
+  dark: ['#FF8A80', '#8AB4F8', '#7DD3A0', '#F6B860', '#D3A6F2', '#5FD3C4'],
+};

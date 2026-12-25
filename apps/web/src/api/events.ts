@@ -2,6 +2,7 @@ import {
   CalendarEvent,
   CalendarResponse,
   ItemLinksResponse,
+  OccurrenceDeleteResult,
   OccurrenceResult,
   Task,
   type Occurrence,
@@ -234,6 +235,99 @@ export function occurrenceTimes(event: CalendarEvent, key: string): MoveTarget {
   };
 }
 
+/**
+ * The PATCH fields of a change of one occurrence's times from `from` to `to` (both device-local):
+ * scope "All events" shifts the series by the same difference (event zone), the others send the new
+ * times; for "All events" and "This and following" a move to another day rewrites the rule's weekday
+ * or day of the month (`rrule`, the split's remaining COUNT first; throws `RuleShiftRefused`). A
+ * switch between timed and all-day adds `allDay` (not allowed with "Only this event").
+ */
+export function scopedTimeFields(
+  event: CalendarEvent,
+  key: string,
+  scope: OccurrenceScope | undefined,
+  fromDevice: MoveTarget,
+  toDevice: MoveTarget,
+): TimeFields & { rrule?: string; allDay?: boolean } {
+  const zone = event.timezone;
+  const from = inZone(fromDevice, zone);
+  const to = inZone(toDevice, zone);
+  let fields: TimeFields & { rrule?: string; allDay?: boolean } =
+    scope === 'all' ? shiftedSeries(event, fromDevice, toDevice) : fieldsOf(toDevice, zone);
+  if (from.allDay !== to.allDay) fields = { ...fields, allDay: to.allDay };
+  if (event.rrule && from.allDay === to.allDay && (scope === 'all' || scope === 'following')) {
+    // a split's new series counts only the remaining occurrences of a COUNT rule
+    const base =
+      scope === 'following' && /(^|;)COUNT=/.test(event.rrule)
+        ? (splitSeries(event, key).tail.rrule ?? event.rrule)
+        : event.rrule;
+    const rule = shiftRule(base, startDay(from), startDay(to));
+    if (rule) fields = { ...fields, rrule: rule };
+  }
+  return fields;
+}
+
+/** The first occurrence's key of a recurring event (its own start, event zone). */
+export function firstOccurrenceKey(event: CalendarEvent): string {
+  return (event.allDay ? event.startDate : event.startLocal) ?? '';
+}
+
+/** One occurrence's times as the device shows them (timed: converted from the event's zone). */
+export function occurrenceDeviceTimes(
+  event: CalendarEvent,
+  key: string,
+  zone = deviceTimeZone(),
+): EventTimes {
+  const t = occurrenceTimes(event, key);
+  if (t.allDay) return t;
+  return {
+    allDay: false,
+    start: convertLocal(t.start, event.timezone, zone),
+    end: convertLocal(t.end, event.timezone, zone),
+  };
+}
+
+/** `PATCH /api/events/:id/occurrences/:key` with a scope (any field of that scope's body). */
+export function patchOccurrence(
+  api: ApiClient,
+  event: CalendarEvent,
+  key: string,
+  scope: OccurrenceScope,
+  fields: Record<string, unknown>,
+  baseVersion = event.version,
+) {
+  return api.request('PATCH', `/api/events/${event.id}/occurrences/${encodeURIComponent(key)}`, {
+    body: { baseVersion, scope, ...fields },
+    schema: OccurrenceResult,
+  });
+}
+
+/** `DELETE /api/events/:id/occurrences/:key?scope=&baseVersion=` (`event` null: trashed). */
+export function deleteOccurrence(
+  api: ApiClient,
+  event: CalendarEvent,
+  key: string,
+  scope: OccurrenceScope,
+) {
+  const q = new URLSearchParams({ scope, baseVersion: String(event.version) });
+  return api.request(
+    'DELETE',
+    `/api/events/${event.id}/occurrences/${encodeURIComponent(key)}?${q}`,
+    { schema: OccurrenceDeleteResult },
+  );
+}
+
+/**
+ * Undo of a change made at version `before` (now `after`): the previous version restored as a new
+ * one (`POST …/revisions/:before/restore`, exceptions included).
+ */
+export function restoreEventVersion(api: ApiClient, id: string, before: number, after: number) {
+  return api.request('POST', `/api/events/${id}/revisions/${before}/restore`, {
+    body: { baseVersion: after },
+    schema: CalendarEvent,
+  });
+}
+
 const sameTarget = (a: MoveTarget, b: MoveTarget) =>
   a.allDay && b.allDay
     ? a.startDate === b.startDate && a.endDate === b.endDate
@@ -304,22 +398,11 @@ export function useMoveOccurrence(spaceId: string) {
         });
         const zone = event.timezone;
         const from = inZone(v.from, zone);
-        const to = inZone(v.to, zone);
         if (!sameTarget(occurrenceTimes(event, v.occurrence.key), from))
           throw new MoveConflict(event);
         const recurring = event.rrule !== null;
         const scope = recurring ? v.scope : undefined;
-        let fields: TimeFields & { rrule?: string } =
-          scope === 'all' ? shiftedSeries(event, v.from, v.to) : fieldsOf(v.to, zone);
-        if (event.rrule && (scope === 'all' || scope === 'following')) {
-          // a split's new series counts only the remaining occurrences of a COUNT rule
-          const base =
-            scope === 'following' && /(^|;)COUNT=/.test(event.rrule)
-              ? (splitSeries(event, v.occurrence.key).tail.rrule ?? event.rrule)
-              : event.rrule;
-          const rule = shiftRule(base, startDay(from), startDay(to));
-          if (rule) fields = { ...fields, rrule: rule };
-        }
+        const fields = scopedTimeFields(event, v.occurrence.key, scope, v.from, v.to);
         const saved = await patchEvent(api, event, v.occurrence.key, scope, fields);
         return { before: event, saved };
       }),

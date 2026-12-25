@@ -21,6 +21,7 @@ import {
   useProjectsList,
   type ContainerKind,
 } from '../api/para.ts';
+import { documentPath, useCreateDocument } from '../api/documents.ts';
 import { useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
 import { useQuickCheck } from '../api/tasks.ts';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
@@ -85,6 +86,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const unlink = useUnlinkTask(spaceId, { type: kind, id });
   const panelLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
+  const createDocument = useCreateDocument(spaceId);
 
   if (objectQ.isPending) {
     return (
@@ -301,8 +303,34 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           owner={{ type: kind, id }}
           canEdit={canEdit}
           count={docs.length}
+          add={
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={createDocument.isPending}
+              onClick={() =>
+                // stored in Resources and linked; opened with the cursor in the title
+                createDocument.mutate(
+                  { linkTo: [{ type: kind, id }] },
+                  {
+                    onSuccess: (d) =>
+                      void navigate(documentPath(spaceId, d.id), {
+                        state: { from: { path: base, label: object.title }, focusTitle: true },
+                      }),
+                  },
+                )
+              }
+            >
+              <Plus aria-hidden="true" />
+              Add document
+            </Button>
+          }
         >
-          <SimpleItems spaceId={spaceId} items={docs} path="resources" />
+          <DocumentItems
+            spaceId={spaceId}
+            items={docs}
+            from={{ path: base, label: object.title }}
+          />
         </ItemSection>
         <ItemSection
           title="Events"
@@ -370,22 +398,26 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   );
 }
 
-function SimpleItems({
+/** Linked documents: each opens the document page (the breadcrumb comes back to this page). */
+function DocumentItems({
   spaceId,
   items,
-  path,
+  from,
 }: {
   spaceId: string;
   items: LinkedItem[];
-  path: string;
+  from: { path: string; label: string };
 }) {
-  const Icon = FileText;
   return (
     <ul className="flex flex-col divide-y divide-border">
       {items.map((i) => (
         <li key={i.linkId} className="flex min-h-10 items-center gap-2 py-1 text-sm">
-          <Icon aria-hidden="true" className="size-4 text-muted" />
-          <Link to={`/s/${spaceId}/${path}`} className="truncate hover:underline">
+          <FileText aria-hidden="true" className="size-4 text-muted" />
+          <Link
+            to={documentPath(spaceId, i.id)}
+            state={{ from }}
+            className={cn('truncate hover:underline', !i.title && 'text-muted')}
+          >
             {i.title || 'Untitled'}
           </Link>
         </li>
