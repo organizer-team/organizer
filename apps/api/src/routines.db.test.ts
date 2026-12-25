@@ -51,6 +51,9 @@ interface Space {
   isPersonal: boolean;
 }
 
+/** The server's clock in these tests (`buildApp({ now })`): 12:00 UTC on 10 June 2026. */
+const NOW = Date.parse('2026-06-10T12:00:00Z');
+
 describe.skipIf(!adminUrl)(
   'routines: repeating tasks, complete, completions, undo (real database)',
   () => {
@@ -156,6 +159,7 @@ describe.skipIf(!adminUrl)(
         config,
         keySet: createLocalJWKSet({ keys: [jwk] }),
         db: createDb(appUrl),
+        now: () => NOW,
       });
     });
 
@@ -188,8 +192,12 @@ describe.skipIf(!adminUrl)(
     }
     const json = (res: { json: () => unknown }) => res.json() as Obj;
 
-    /** Today (UTC, the server's date) plus `n` days, `YYYY-MM-DD`. */
-    const day = (n = 0) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    /**
+     * Today (UTC, the server's date at the fixed clock `NOW`, `buildApp({ now })`) plus `n` days,
+     * `YYYY-MM-DD`; never the wall clock.
+     */
+    const BASE = NOW;
+    const day = (n = 0) => new Date(BASE + n * 86_400_000).toISOString().slice(0, 10);
     const T = day();
     const compact = (d: string) => d.replaceAll('-', '');
     const WD = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];

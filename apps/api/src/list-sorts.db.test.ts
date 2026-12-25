@@ -11,7 +11,7 @@ import {
   type JWTPayload,
 } from 'jose';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { KyselyPlugin } from 'kysely';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
@@ -160,11 +160,13 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       config,
       keySet: createLocalJWKSet({ keys: [jwk] }),
       db: createDb(appUrl),
+      now: () => clock,
     });
     countingApp = await buildApp({
       config,
       keySet: createLocalJWKSet({ keys: [jwk] }),
       db: createDb(appUrl).withPlugin(counter),
+      now: () => clock,
     });
   });
 
@@ -224,7 +226,13 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
   };
   const dayOffset = (base: string, days: number) =>
     new Date(Date.parse(`${base}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-  const today = new Date().toISOString().slice(0, 10);
+  /**
+   * The list cards' clock (`buildApp({ now })`): a fixed time, never the wall clock, so `today`
+   * cannot change during the run. A test that moves it restores it.
+   */
+  const NOW = Date.parse('2026-06-10T15:00:00Z');
+  let clock = NOW;
+  const today = new Date(NOW).toISOString().slice(0, 10);
   const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   /** Expected ids by a key, ties by id, in a direction; null keys last in both directions. */
   function expectedOrder<T extends { id: string }>(
@@ -661,21 +669,29 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
     });
 
     it('tz: overdue follows the date in tz; without include the shape is unchanged; bad values 400', async () => {
-      // a zone whose date is tomorrow (UTC+14 from 10:00 UTC) or yesterday (UTC-12 before 12:00 UTC)
-      const hour = new Date().getUTCHours();
-      const [tz, local] =
-        hour >= 10
-          ? ['Pacific/Kiritimati', dayOffset(today, 1)]
-          : ['Etc/GMT%2B12', dayOffset(today, -1)];
-      const c1 = (await cards('projects', `&tz=${tz}`)).find((p) => p.id === p1.id)!;
-      expect(c1.openTasks.filter((o) => o.overdue).map((o) => o.title)).toEqual(
-        ['overdue -3', 'overdue -1', 'today'].filter((title) => {
-          const due = { 'overdue -3': dayOffset(today, -3), 'overdue -1': dayOffset(today, -1) }[
-            title
-          ];
-          return (due ?? today) < local;
-        }),
-      );
+      // a zone whose date is tomorrow (UTC+14 at 15:00 UTC) or yesterday (UTC-12 at 05:00 UTC)
+      const cases = [
+        [Date.parse(`${today}T15:00:00Z`), 'Pacific/Kiritimati', dayOffset(today, 1)],
+        [Date.parse(`${today}T05:00:00Z`), 'Etc/GMT%2B12', dayOffset(today, -1)],
+      ] as const;
+      try {
+        for (const [at, tz, local] of cases) {
+          clock = at;
+          const c1 = (await cards('projects', `&tz=${tz}`)).find((p) => p.id === p1.id)!;
+          expect([tz, c1.openTasks.filter((o) => o.overdue).map((o) => o.title)]).toEqual([
+            tz,
+            ['overdue -3', 'overdue -1', 'today'].filter((title) => {
+              const due = {
+                'overdue -3': dayOffset(today, -3),
+                'overdue -1': dayOffset(today, -1),
+              }[title];
+              return (due ?? today) < local;
+            }),
+          ]);
+        }
+      } finally {
+        clock = NOW;
+      }
       for (const path of ['projects', 'areas']) {
         const res = await call('GET', `/api/spaces/${t.space}/${path}`, t.viewer);
         const item = (res.json() as { items: Record<string, unknown>[] }).items[0]!;
@@ -708,8 +724,7 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
 
     it('tz: upcomingEventCount counts from local midnight in tz', async () => {
       // 10:00 UTC on 15 January 2030: Amsterdam (UTC+1) midnight is 14 January 23:00 UTC
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date('2030-01-15T10:00:00Z'));
+      clock = Date.parse('2030-01-15T10:00:00Z');
       try {
         const u = await team('cards-tz');
         const p = await create(u.editor, 'projects', { spaceId: u.space, title: 'P' });
@@ -735,7 +750,7 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
         expect(await countIn('Europe%2FAmsterdam')).toBe(1);
         expect(await countIn('UTC')).toBe(0);
       } finally {
-        vi.useRealTimers();
+        clock = NOW;
       }
     });
 

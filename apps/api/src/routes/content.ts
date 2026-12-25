@@ -190,9 +190,13 @@ export const FIELD_COLUMNS = {
  * `repeatStart: null` is 400, and a new `dueDate` must lie in the routine window (`checkRoutineDate`).
  * `repeatStart` without any rule is stored as given.
  */
-function routinePatch(cur: RowOf['task'], body: UpdateTaskBody): Record<string, unknown> {
+function routinePatch(
+  cur: RowOf['task'],
+  body: UpdateTaskBody,
+  nowMs: number,
+): Record<string, unknown> {
   const set: Record<string, unknown> = {};
-  const today = todayOf(body);
+  const today = todayOf(body, nowMs);
   const rule = body.repeatRule !== undefined ? body.repeatRule : cur.repeat_rule;
   const ruleSet = body.repeatRule != null && body.repeatRule !== cur.repeat_rule;
   if (rule === null) {
@@ -339,7 +343,12 @@ export async function moveItem<K extends ItemKind>(
  * Visibility and write permission come from RLS;
  * trash, conflict and position rules are described in CLAUDE.md (Auth) and content/store.ts.
  */
-export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): void {
+/** `now`: the server's clock for the `today` check and default of tasks (default `Date.now`). */
+export function registerContentRoutes(
+  app: FastifyInstance,
+  db: Kysely<DB>,
+  now: () => number = () => Date.now(),
+): void {
   const tx = <T>(userId: string, fn: (trx: Transaction<DB>) => Promise<T>) =>
     withUserTx(db, userId, fn);
 
@@ -534,7 +543,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     const body = parse(CreateTaskBody, request.body);
     checkPosition(body.position);
     // routine (TK-09 c3): with a rule and no due date, the first date of the rule from `today`
-    const today = todayOf(body);
+    const today = todayOf(body, now());
     if (body.repeatRule != null && body.repeatStart === null) throw invalidRequest();
     const rule =
       body.repeatRule == null
@@ -599,7 +608,7 @@ export function registerContentRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           if (body.assigneeId !== undefined) set.assignee_id = body.assigneeId;
           if (body.priority !== undefined) set.priority = body.priority;
           if (body.repeatMode !== undefined) set.repeat_mode = body.repeatMode;
-          Object.assign(set, routinePatch(cur, body));
+          Object.assign(set, routinePatch(cur, body, now()));
           return set;
         },
         (cur) => routineImplied(cur, body),

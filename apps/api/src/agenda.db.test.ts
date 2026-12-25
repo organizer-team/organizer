@@ -11,9 +11,9 @@ import {
   type JWTPayload,
 } from 'jose';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { KyselyPlugin } from 'kysely';
-import { instantToLocal } from '@organizer/rules';
+import { localToInstant } from '@organizer/rules';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { dbTestAdminUrl } from '@organizer/db/test-gate';
@@ -61,6 +61,13 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
   });
   let privateKey: CryptoKey;
   let app: FastifyInstance;
+  /**
+   * The Agenda's clock (`buildApp({ now })`): a fixed reference time, never the wall clock. Default
+   * 12:30 on 10 June 2026 in Berlin; a test that moves it restores it.
+   */
+  const NOW = Date.parse('2026-06-10T10:30:00Z');
+  let clock = NOW;
+  const atClock = () => clock;
   /** The same API over a Kysely that counts every query it runs (no N+1 check). */
   let countingApp: FastifyInstance;
   let queries = 0;
@@ -161,11 +168,13 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       config,
       keySet: createLocalJWKSet({ keys: [jwk] }),
       db: createDb(appUrl),
+      now: atClock,
     });
     countingApp = await buildApp({
       config,
       keySet: createLocalJWKSet({ keys: [jwk] }),
       db: createDb(appUrl).withPlugin(counter),
+      now: atClock,
     });
   });
 
@@ -214,18 +223,19 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
 
   const dayOffset = (base: string, days: number) =>
     new Date(Date.parse(`${base}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-  /**
-   * A fixed-offset zone where it is now between 12:00 and 13:00, so "today" there does not change
-   * while the tests run (the database's own clock stamps completions).
-   */
-  function noonZone(): string {
-    const offset = 12 - new Date().getUTCHours(); // -11 … +12
-    if (offset === 0) return 'Etc/GMT';
-    return `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-  }
-  const ZONE = noonZone();
+  /** The test zone and the dates of the fixed clock (`NOW`) there. */
+  const ZONE = 'Europe/Berlin';
   const Q = encodeURIComponent(ZONE);
-  const TODAY = instantToLocal(new Date(), ZONE).slice(0, 10);
+  const TODAY = '2026-06-10';
+  /** Sets `completed_at` (the database's clock wrote it) as superuser, without triggers. */
+  async function stamp(table: 'tasks' | 'task_completions', id: string, at: string) {
+    await admin(urlFor(adminUrl!, DB_NAME), async (c) => {
+      await c.query(`set session_replication_role = replica`);
+      await c.query(`update ${table} set completed_at = $2 where id = $1`, [id, at]);
+    });
+  }
+  /** The instant of a Berlin wall-clock time `YYYY-MM-DDTHH:mm`, as ISO. */
+  const berlin = (local: string) => localToInstant(local, ZONE).toISOString();
   const TOMORROW = dayOffset(TODAY, 1);
 
   async function agenda(token: string, space: string, query = ''): Promise<Agenda> {
@@ -234,7 +244,6 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
     return res.json() as Agenda;
   }
   const titles = (xs: Item[]) => xs.map((x) => x.title);
-  const sortedTitles = (xs: Item[]) => titles(xs).sort();
 
   describe('content, order and filters', () => {
     let t: Awaited<ReturnType<typeof team>>;
@@ -258,7 +267,9 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       | 'future'
       | 'multi'
       | 'next'
-      | 'allDay';
+      | 'twin'
+      | 'allDay'
+      | 'allDayB';
     const o = {} as Record<Name, Obj>;
 
     beforeAll(async () => {
@@ -322,6 +333,10 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       });
       expect(done.statusCode).toBe(200);
       o.completion = (done.json() as { completion: Obj }).completion;
+      // completion times inside the fixed today (the database stamped its own now())
+      await stamp('tasks', o.done.id, berlin(`${TODAY}T12:10`));
+      await stamp('tasks', o.early.id, berlin(`${TODAY}T12:15`));
+      await stamp('task_completions', o.completion.id, berlin(`${TODAY}T12:20`));
 
       // excluded: archived, trashed, under a trashed folder, another space
       const arch = await task('x archived', { dueDate: TODAY });
@@ -371,11 +386,21 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       });
       o.past = await ev('e past', `${TODAY}T08:00`, `${TODAY}T09:00`);
       o.future = await ev('e future', `${TODAY}T15:00`, `${TODAY}T16:00`);
+      o.twin = await ev('e twin', `${TODAY}T15:00`, `${TODAY}T16:00`);
       o.multi = await ev('e multi', `${dayOffset(TODAY, -1)}T18:00`, `${TOMORROW}T12:00`);
       o.next = await ev('e tomorrow', `${TOMORROW}T09:00`, `${TOMORROW}T10:00`);
       o.allDay = await create(t.editor, 'events', {
         spaceId: t.space,
         title: 'e all day',
+        timezone: ZONE,
+        allDay: true,
+        startDate: TODAY,
+        endDate: TOMORROW,
+      });
+      // the same start as 'e all day': ordered by title in byte order ('B' < 'a' < 'd')
+      o.allDayB = await create(t.editor, 'events', {
+        spaceId: t.space,
+        title: 'e all Day',
         timezone: ZONE,
         allDay: true,
         startDate: TODAY,
@@ -400,25 +425,25 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       ]);
       expect(a.overdue[0]).toMatchObject({ dueDate: dayOffset(TODAY, -3), isRoutine: true });
       expect(a.overdueTotal).toBe(3);
-      // all-day and multi-day events (by start) and deadlines; then timed events, done tasks and
-      // routine completions in one chronological sequence (08:00, 11:00, completed during setup at
-      // 12:xx in order t2, t3, routine; 15:00); then open tasks by due date and title
-      const first = (x: Item) => (x.kind === 'event' ? x.startsAt : x.completedAt) as string;
-      expect(sortedTitles(a.today.slice(0, 2))).toEqual(['e all day', 'e multi']);
-      expect(Date.parse(first(a.today[0]!))).toBeLessThan(Date.parse(first(a.today[1]!)));
-      expect(a.today.slice(2).map((x) => [x.kind, x.title])).toEqual([
+      // one group by local start in tz: 'e multi' (yesterday 18:00), then today 00:00: the all-day
+      // events (title byte order) before the deadline (kind);
+      // then timed events, done tasks and routine completions in one chronological sequence (08:00,
+      // 11:00, 12:10, 12:15, 12:20, 15:00 twice: by id); then open tasks by due date and title
+      const twins = [o.future, o.twin].sort((x, y) => (x.id < y.id ? -1 : 1)).map((x) => x.title);
+      expect(a.today.map((x) => [x.kind, x.title])).toEqual([
+        ['event', 'e multi'],
+        ['event', 'e all Day'],
+        ['event', 'e all day'],
         ['project_deadline', 'Q due'],
         ['event', 'e past'],
         ['event', 'e running'],
         ['task', 't2 done'],
         ['task', 't3 done early'],
         ['routine_completion', 'routine weekly'],
-        ['event', 'e future'],
+        ...twins.map((x) => ['event', x]),
         ['task', 't1 open'],
         ['task', 't4 former'],
       ]);
-      const seq = a.today.slice(3, 9).map(first);
-      expect(seq).toEqual([...seq].sort((x, y) => Date.parse(x) - Date.parse(y)));
       const byTitle = (xs: Item[], title: string) => xs.find((x) => x.title === title)!;
       expect(byTitle(a.today, 'e past').ended).toBe(true);
       expect(byTitle(a.today, 'e future').ended).toBe(false);
@@ -436,14 +461,18 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
         title: 'routine weekly',
         done: true,
         isRoutine: true,
-        completedAt: o.completion.completedAt,
+        completedAt: berlin(`${TODAY}T12:20`),
         completedBy: t.editorId,
         dueDate: TODAY,
         links: [],
       });
-      expect(a.tomorrow.map((x) => x.title).sort()).toEqual(
-        ['e all day', 'e multi', 'e tomorrow', 'tomorrow task'].sort(),
-      );
+      expect(titles(a.tomorrow)).toEqual([
+        'e multi',
+        'e all Day',
+        'e all day',
+        'e tomorrow',
+        'tomorrow task',
+      ]);
       expect(a.truncated).toEqual({ today: false, tomorrow: false });
       for (const x of [...a.overdue, ...a.today, ...a.tomorrow]) {
         expect(x.title.startsWith('x ')).toBe(false);
@@ -508,7 +537,7 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
           .map((x) => x.title);
       let a = await agenda(t.editor, t.space, '&assignees=me');
       expect(people(a)).toEqual(['routine weekly', 't1 open']);
-      expect(a.today.filter((x) => x.kind === 'event')).toHaveLength(5);
+      expect(a.today.filter((x) => x.kind === 'event')).toHaveLength(7);
       expect(titles(a.overdue)).toEqual(['P late']);
       a = await agenda(t.viewer, t.space, `&assignees=${leaverId}`);
       expect(people(a)).toEqual(['t4 former']);
@@ -538,6 +567,7 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       expect(a.today.some((x) => x.title === 't2 done')).toBe(true);
       a = await agenda(t.viewer, t.space, `&links=${o.area.id}&notLinked=true`);
       expect(titles(a.tomorrow).sort()).toEqual([
+        'e all Day',
         'e all day',
         'e multi',
         'e tomorrow',
@@ -591,6 +621,11 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       completedOn: TODAY,
     });
     expect(res.statusCode).toBe(200);
+    // the final completion and the task's completed_at (equal) at 12:00 of the fixed today
+    const at = berlin(`${TODAY}T12:00`);
+    const cid = (res.json() as { completion: { id: string } }).completion.id;
+    await stamp('task_completions', cid, at);
+    await stamp('tasks', r.id, at);
     let a = await agenda(t.viewer, t.space);
     expect(a.today.map((x) => [x.kind, x.title])).toEqual([['routine_completion', 'last one']]);
     // move the final completion (and the task's completed_at with it) to yesterday
@@ -611,8 +646,7 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
 
   it('time zone: the day boundaries are local midnight in tz', async () => {
     // 23:30 UTC on 14 January 2030 is 00:30 on 15 January in Amsterdam
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2030-01-14T23:30:00Z'));
+    clock = Date.parse('2030-01-14T23:30:00Z');
     try {
       const t = await team('ag-tz');
       await create(t.editor, 'tasks', {
@@ -647,8 +681,90 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       // Tokyo (UTC+9): 08:15–08:45 on the 15th, still running
       expect(titles((await get('Asia%2FTokyo')).now)).toEqual(['late call']);
     } finally {
-      vi.useRealTimers();
+      clock = NOW;
     }
+  });
+
+  describe('the same scenario at several times of day and on DST days (Berlin)', () => {
+    // 10 June (summer time), 29 March (clocks go forward at 02:00) and 25 October (back at 03:00)
+    const DAYS = ['2026-06-10', '2026-03-29', '2026-10-25'];
+    const spaces = new Map<string, { owner: string; space: string; twins: string[] }>();
+
+    beforeAll(async () => {
+      for (const day of DAYS) {
+        const owner = await mint(`ag-dst-${day}`);
+        const space = await newSpace(owner, `DST ${day}`);
+        const next = dayOffset(day, 1);
+        const mk = (path: string, body: object) => create(owner, path, { spaceId: space, ...body });
+        const timed = (title: string, start: string, end: string) =>
+          mk('events', { title, startLocal: start, endLocal: end, timezone: ZONE });
+        await mk('tasks', { title: 'task today', dueDate: day });
+        await mk('tasks', { title: 'task tomorrow', dueDate: next });
+        await mk('projects', { title: 'deadline', deadline: day });
+        for (const title of ['all-day b', 'all-day B']) {
+          await mk('events', {
+            title,
+            timezone: ZONE,
+            allDay: true,
+            startDate: day,
+            endDate: day,
+          });
+        }
+        const twins = [
+          await timed('twin', `${day}T10:00`, `${day}T11:00`),
+          await timed('twin', `${day}T10:00`, `${day}T11:00`),
+        ];
+        await timed('early', `${day}T00:01`, `${day}T00:03`);
+        await timed('late', `${day}T23:30`, `${day}T23:50`);
+        await timed('next', `${next}T00:30`, `${next}T01:00`);
+        spaces.set(day, { owner, space, twins: twins.map((x) => x.id).sort() });
+      }
+    });
+
+    afterAll(() => {
+      clock = NOW;
+    });
+
+    for (const day of DAYS) {
+      for (const time of ['00:05', '12:00', '23:55']) {
+        it(`${day} at ${time}: today and tomorrow, in a total order`, async () => {
+          const { owner, space, twins } = spaces.get(day)!;
+          clock = localToInstant(`${day}T${time}`, ZONE).getTime();
+          const a = await agenda(owner, space);
+          // all-day events and the deadline share the local start 00:00: events first (title byte
+          // order: 'B' < 'b'), then the deadline; the twins by id
+          expect(a.today.map((x) => [x.kind, x.title])).toEqual([
+            ['event', 'all-day B'],
+            ['event', 'all-day b'],
+            ['project_deadline', 'deadline'],
+            ['event', 'early'],
+            ['event', 'twin'],
+            ['event', 'twin'],
+            ['event', 'late'],
+            ['task', 'task today'],
+          ]);
+          expect(ids(a.today.slice(4, 6))).toEqual(twins);
+          expect(a.today.find((x) => x.title === 'early')!.ended).toBe(true);
+          expect(a.today.find((x) => x.title === 'late')!.ended).toBe(time === '23:55');
+          expect(titles(a.tomorrow)).toEqual(['next', 'task tomorrow']);
+          expect(a.now).toEqual([]);
+          expect(a.overdue).toEqual([]);
+        });
+      }
+    }
+
+    it('in UTC too: the all-day events, then the deadline', async () => {
+      const { owner, space } = spaces.get(DAYS[0]!)!;
+      clock = Date.parse(`${DAYS[0]}T12:00:00Z`);
+      const res = await call('GET', `/api/spaces/${space}/agenda?tz=UTC`, owner);
+      expect(res.statusCode).toBe(200);
+      const a = res.json() as Agenda;
+      expect(a.today.slice(0, 3).map((x) => [x.kind, x.title])).toEqual([
+        ['event', 'all-day B'],
+        ['event', 'all-day b'],
+        ['project_deadline', 'deadline'],
+      ]);
+    });
   });
 
   describe('caps and query count', () => {

@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-12-25 · Fix: total order of Agenda ties and a fixed clock in the API db tests
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api` Agenda (`content/agenda.ts`): each day's all-day group (all-day and multi-day occurrences,
+  project deadlines) is one sorted list: local start in `tz` (all-day `startDate` 00:00, timed multi-day
+  its local start, a deadline its date 00:00), then event before deadline, title in byte order, id,
+  occurrence key; the chronological sequence also ends with the key. Before, all-day events and deadlines
+  were two blocks and equal starts had no defined order (the CI failure at `agenda.db.test.ts:408`).
+  Documented in the route comment and the CLAUDE.md Agenda bullet.
+- `buildApp({ now })` (default `Date.now`): the clock of the Agenda, the project/area list cards, and the
+  `today` / `completedOn` checks of task create, PATCH and routine completion; production unchanged.
+- Tests: `agenda.db.test.ts` built on a fixed clock (2026-06-10 12:30 Europe/Berlin, `completed_at`
+  stamped explicitly), full expected order with ties (equal all-day starts by byte order, equal timed
+  starts by id, kind before title), the scenario at 00:05 / 12:00 / 23:55 on 2026-06-10, 2026-03-29 and
+  2026-10-25; `list-sorts.db.test.ts` and `routines.db.test.ts` on a fixed clock (both tz cases always
+  run). `spaces.db.test.ts` invite expiry (±1 min) and the token `iat`/`exp` judged safe.
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm test` with `DB_TEST_ADMIN_URL` (scratch container): exit 0; api 31 files, 437 passed; web 22,
+  253; collab 2, 36; rules 213; shared 203; tokens 95; auth 26; editor 6; none failed or skipped.
+- Strict review approved (round 1).
+
+**Open**
+
+- Review minors: duplicated JSDoc blocks before `registerContentRoutes`, `registerRoutineRoutes`,
+  `registerParaRoutes` (merge with `@param now`); `startOf` computes Luxon keys inside the comparator
+  (precompute); the DST scenario titles do not separate kind from title order on their own (the main
+  test does); `BASE = NOW` alias in `routines.db.test.ts`.
+- Other db tests (archive, events, history, para, tasks, content) still use the real clock; no ordering
+  or day-boundary dependence found.
+
 ## 2026-12-25 · Web Agenda, Calendar and event card
 
 Not committed yet.

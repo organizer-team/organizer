@@ -33,11 +33,15 @@ import { formerExpr } from './tasks-list.js';
  * of its start to that of its end, an end at exactly local midnight belonging to the day before; all-
  * day: `startDate` to `endDate`); the Now block takes only timed single-day ones. A done task whose
  * completion is a routine's last one (a `task_completions` row with the same `completed_at`, logged
- * today) is shown as that routine completion only. Order inside a day: first all-day and multi-day
- * occurrences (start, event id, key) and project deadlines (title in byte order, id); then one
- * chronological sequence of timed single-day occurrences (by start) and done tasks and routine
- * completions (by completion time), ties event < task < routine completion, then id; then open tasks
- * (due date, title in byte order, id). Tasks are fetched done first by completion time, then open in
+ * today) is shown as that routine completion only. Order inside a day (a total order, so the
+ * result never depends on input order or on when it runs): first one group of all-day and multi-day
+ * occurrences and project deadlines by local wall-clock start in `tz` (`YYYY-MM-DDTHH:mm`: an all-day
+ * occurrence `startDate` 00:00, a timed one its local start, a deadline its date 00:00), then kind (event before
+ * deadline), title in byte order, id, occurrence key; then one chronological sequence of timed
+ * single-day occurrences (by start) and done tasks and routine completions (by completion time), ties
+ * event < task < routine completion, then id, then occurrence key; then open tasks (due date, title in
+ * byte order, id). Now: by start, event id, key (the calendar's order); overdue: date, deadlines
+ * first, id. Tasks are fetched done first by completion time, then open in
  * that order, so the capped fetch is a prefix of the final list.
  */
 
@@ -364,6 +368,7 @@ export async function loadAgenda(
   const totalIn = (rows: readonly { bucket: string; total: string }[], bucket: string) =>
     Number(rows.find((r) => r.bucket === bucket)?.total ?? 0);
 
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   // overdue: each part is sorted and capped, so the first 50 of the merge are exact
   const rank = (i: AgendaTask | AgendaDeadline) => (i.kind === 'project_deadline' ? 0 : 1);
   const dateOf = (i: AgendaTask | AgendaDeadline) =>
@@ -373,7 +378,7 @@ export async function loadAgenda(
       (a, b) =>
         (dateOf(a) < dateOf(b) ? -1 : dateOf(a) > dateOf(b) ? 1 : 0) ||
         rank(a) - rank(b) ||
-        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        cmp(a.id, b.id),
     )
     .slice(0, AGENDA_OVERDUE_MAX);
   const overdueTotal = totalIn(taskRows, 'overdue') + totalIn(deadlineRows, 'overdue');
@@ -393,6 +398,9 @@ export async function loadAgenda(
   const KIND_RANK = { event: 0, task: 1, routine_completion: 2, project_deadline: 3 } as const;
   const timeOf = (i: AgendaItem): string =>
     i.kind === 'event' ? i.startsAt : i.kind === 'project_deadline' ? '' : (i.completedAt ?? '');
+  /** Byte order of the UTF-8 encoding, like `collate "C"`. */
+  const bytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
+  const keyOf = (i: AgendaItem) => (i.kind === 'event' ? i.key : '');
   /** One day: all-day/multi-day events and deadlines, the chronological sequence, open tasks. */
   const dayList = (which: 'today' | 'tomorrow', extra: AgendaRoutineCompletion[]): AgendaItem[] => {
     const tasks = tasksIn(which);
@@ -401,14 +409,27 @@ export async function loadAgenda(
       (a, b) =>
         Date.parse(timeOf(a)) - Date.parse(timeOf(b)) ||
         KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
-        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        cmp(a.id, b.id) ||
+        cmp(keyOf(a), keyOf(b)),
     );
-    return [
-      ...eventsOf[which],
-      ...deadlinesIn(which),
-      ...sequence,
-      ...tasks.filter((x) => !x.done),
-    ];
+    /** Local wall-clock start in tz: all-day `startDate`T00:00, timed its local start, deadline 00:00. */
+    const startOf = (i: AgendaItem): string =>
+      i.kind === 'event'
+        ? i.allDay
+          ? `${i.startDate}T00:00`
+          : instantToLocal(new Date(i.startsAt), q.tz).slice(0, 16)
+        : i.kind === 'project_deadline'
+          ? `${i.deadline}T00:00`
+          : '';
+    const allDay: AgendaItem[] = [...eventsOf[which], ...deadlinesIn(which)].sort(
+      (a, b) =>
+        cmp(startOf(a), startOf(b)) ||
+        KIND_RANK[a.kind] - KIND_RANK[b.kind] ||
+        bytes(a.title, b.title) ||
+        cmp(a.id, b.id) ||
+        cmp(keyOf(a), keyOf(b)),
+    );
+    return [...allDay, ...sequence, ...tasks.filter((x) => !x.done)];
   };
   const todayAll = dayList('today', completions);
   const tomorrowAll: AgendaItem[] = q.showTomorrow === false ? [] : dayList('tomorrow', []);

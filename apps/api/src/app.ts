@@ -49,6 +49,12 @@ export interface BuildAppOptions {
   resolveUser?: (authUser: AuthUser) => Promise<CurrentUser>;
   /** Live updates (`GET /api/stream`). */
   live?: LiveOptions;
+  /**
+   * The server's clock in ms since the epoch (default `Date.now`): the viewer's local day (Agenda,
+   * list cards) and the server date of tasks and routines (`today`, `completedOn`); tests pass a
+   * fixed time.
+   */
+  now?: () => number;
 }
 
 export interface LiveOptions {
@@ -107,6 +113,7 @@ export async function buildApp({
   logger = false,
   resolveUser: resolve = (authUser) => resolveUser(db, authUser),
   live = {},
+  now = () => Date.now(),
 }: BuildAppOptions): Promise<FastifyInstance> {
   const loggerOptions: FastifyServerOptions['logger'] =
     logger === false || logger === undefined
@@ -231,14 +238,14 @@ export async function buildApp({
   app.get('/api/client-config', { config: { public: true } }, async () => clientConfig);
   registerMeRoutes(app, db);
   registerSpaceRoutes(app, db, config);
-  registerContentRoutes(app, db);
-  registerParaRoutes(app, db);
-  registerRoutineRoutes(app, db);
+  registerContentRoutes(app, db, now);
+  registerParaRoutes(app, db, now);
+  registerRoutineRoutes(app, db, now);
   registerLinkRoutes(app, db);
   registerArchiveRoutes(app, db);
   registerTrashRoutes(app, db);
   registerCalendarRoutes(app, db);
-  registerAgendaRoutes(app, db);
+  registerAgendaRoutes(app, db, now);
   registerSearchRoutes(app, db);
   registerStreamRoutes(app, registry, {
     heartbeatMs: live.heartbeatMs,
