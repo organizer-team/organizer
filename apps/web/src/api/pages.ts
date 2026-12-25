@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { applyOptimistic } from '../lib/optimistic.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
-import { entityKey, entityMutationKey, listKey } from './keys.ts';
+import { entityKey, entityMutationKey, linksKey, listKey } from './keys.ts';
 import type { ContainerKind } from './para.ts';
 
 // Project page (decision 3) and area page (decision 2): the object, its links, quick add, link,
@@ -120,10 +120,10 @@ type LinksData = ProjectLinksResponse | AreaLinksResponse;
  * Manual order of linked tasks: `PATCH /api/links/:id { position }` (last write wins), applied at
  * once; an error rolls back with the toast.
  */
-export function useReorderLink(owner: { type: ContainerKind; id: string }) {
+export function useReorderLink(spaceId: string, owner: { type: ContainerKind; id: string }) {
   const api = useApi();
   const qc = useQueryClient();
-  const key = [...entityKey(owner.type, owner.id), 'links'];
+  const key = linksKey(owner.type, owner.id, spaceId);
   return useMutation({
     mutationFn: (v: { linkId: string; position: string }) =>
       api.request('PATCH', `/api/links/${v.linkId}`, {

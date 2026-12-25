@@ -1,5 +1,52 @@
 # Changelog
 
+## 2026-12-25 · Web task card: details panel, repeat and link editors, task creation
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web`: `TaskPanel` (right-hand panel ≥ 1024 px, full width with "‹ Back" below; own URL
+  `…/tasks/:taskId` nested under Tasks, project and area routes; browser Back, Esc and Close close it, focus
+  returns to the row; ON-05 texts for not found / no access / trash through `POST /api/items/resolve`);
+  autosave per field (title on blur/Enter with Esc revert, description 1 s debounce and on blur, also on
+  close, with "Saving…"/"Saved"; each change a PATCH with `baseVersion`, queued, base resolved when sent;
+  409 → refetch and "Updated by <name>" toast; focused fields keep their text on live updates, "Changed by"
+  hint); status incl. In progress, due date, assignee, actions menu (Archive/Unarchive, Delete with Undo,
+  Copy link), viewer read-only; routine Done with the "Ask me" date picker. Repeat editor (None, Daily,
+  Weekly weekdays, Monthly day N / Nth weekday, Yearly, Custom; By schedule / From completion / Ask me;
+  Never / On date / After N; preview of 3 dates with `@organizer/rules`; one PATCH on Done). Link editor
+  (projects and areas, link/unlink immediately). `QuickAddTask` (Enter, Shift+Enter/Open opens the panel;
+  project/area pages link it, Today filter sets due today; optimistic with rollback); global New → Task and
+  `N` open an empty panel (nothing created when closed empty). Project and area pages: checkboxes on linked
+  tasks, row menu with status and "Remove from project/area" with Undo (re-link at the old position).
+  Live: link lists invalidated only for the event's own space.
+- `packages/shared`: `createLiveClient` treats a token refresh unsettled after 15 s as a failure
+  (`refreshTimeoutMs`); `LinkedItem` gains optional `status`, `version`.
+- `apps/api`: `GET /api/projects/:id/links` and `/api/areas/:id/links` task entries carry `status` and
+  `version` (read only, additive), with DB tests.
+- Tests: Vitest + MSW (TaskPanel, RepeatEditor, repeat lib, routes, ContainerPage, live), Storybook
+  `TaskCard.stories.tsx` (four Theme × Style), Playwright `e2e/task-card.spec.ts`. `@organizer/rules` added to web.
+- Docs: `apps/web/README.md`, `CLAUDE.md`, "Web status" lines in `docs/user-stories.md` (TK-01–TK-09, CE-03).
+
+**Verified**
+
+- `pnpm test` (with `DB_TEST_ADMIN_URL`, scratch container): exit 0, 45 s; tokens 95, editor 6, auth 26,
+  rules 213, shared 203, web 179, api 427, collab 36 passed, 0 failed, 0 skipped.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 18 s; 17 files, 162 passed.
+- `pnpm --filter @organizer/web e2e`: exit 0, 17 s; 32 passed.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0 (developer run).
+- Strict review: approved in round 2 (round 1: two autosave data-loss blockers, fixed).
+
+**Open**
+
+- Due time: the API stores a date only; no time on due dates.
+- ON-05 actions ("Open in trash", "Go to my spaces") missing; no Trash screen yet.
+- Link editor searches only the first 100 projects and areas.
+- Optimistic quick-add row shows briefly in Tasks lists whose filters it does not match.
+- Linked-task checkbox on project/area pages fetches the task first (routine rules), so the tick shows after that read.
+- Repeat preview uses the schedule for every mode; LK-* stories do not exist in `docs/user-stories.md`; LU-01–LU-06 web status unchanged.
+
 ## 2026-12-25 · Web lists: Projects, Areas, Tasks, project and area pages, live updates
 
 Not committed yet.

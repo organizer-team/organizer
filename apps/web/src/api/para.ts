@@ -26,7 +26,7 @@ import { deviceTimeZone } from '../lib/dates.ts';
 import { applyOptimistic, removeFromLists, updateListItems, type Page } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
-import { entityKey, entityMutationKey, listKey } from './keys.ts';
+import { entityKey, entityMutationKey, linksKey, listKey } from './keys.ts';
 
 // Projects and areas (PA-17, PA-18, decisions 1, 2, 4, 6): lists, create/edit, move, archive, delete.
 
@@ -138,10 +138,10 @@ export function useCreateContainer(spaceId: string, kind: ContainerKind) {
 }
 
 /** `GET /api/projects/:id/links` (the linked areas with their link ids, for the edit dialog). */
-export function useProjectLinks(projectId: string | null) {
+export function useProjectLinks(spaceId: string, projectId: string | null) {
   const api = useApi();
   return useQuery({
-    queryKey: [...entityKey('project', projectId ?? ''), 'links'],
+    queryKey: linksKey('project', projectId ?? '', spaceId),
     enabled: projectId !== null,
     queryFn: () =>
       api.request('GET', `/api/projects/${projectId}/links`, { schema: ProjectLinksResponse }),
@@ -149,10 +149,10 @@ export function useProjectLinks(projectId: string | null) {
 }
 
 /** `GET /api/areas/:id/links`. */
-export function useAreaLinks(areaId: string | null) {
+export function useAreaLinks(spaceId: string, areaId: string | null) {
   const api = useApi();
   return useQuery({
-    queryKey: [...entityKey('area', areaId ?? ''), 'links'],
+    queryKey: linksKey('area', areaId ?? '', spaceId),
     enabled: areaId !== null,
     queryFn: () => api.request('GET', `/api/areas/${areaId}/links`, { schema: AreaLinksResponse }),
   });

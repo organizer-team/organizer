@@ -4,8 +4,9 @@ The React + Vite web client (Tailwind v4, shadcn/ui-style components, React Rout
 Query). Step 1: the app shell, design tokens, Theme and Style, Storybook. Step 2: sign-in
 (Authorization Code + PKCE with Keycloak), the API client and the real user and spaces; the content
 screens (Inbox, Projects, …), Search and New are still placeholders. Step 3: Projects, Areas, the
-project and area pages, the Tasks view and live updates; Inbox, Resources, Agenda, Calendar, Archive,
-Trash, Search, task details and the document editor are still placeholders.
+project and area pages, the Tasks view and live updates. Step 4: the task panel (details, repeat and
+link editors, quick add, global Add → Task). Inbox, Resources, Agenda, Calendar, Archive, Trash,
+Search and the document editor are still placeholders.
 
 Run every command from the repository root (`pnpm` or, on this host, `npx -y pnpm@12.28.0`).
 
@@ -60,7 +61,8 @@ variable has a dev default for http://localhost:5173:
 ## Lists, pages and live updates (step 3)
 
 - Screens: `/s/:spaceId/projects` and `/areas` (`src/pages/ContainersPage.tsx`), `/projects/:id` and
-  `/areas/:id` (`ContainerPage.tsx`), `/tasks` (`TasksPage.tsx`); task, document and event rows open
+  `/areas/:id` (`ContainerPage.tsx`), `/tasks` (`TasksPage.tsx`); task rows open the task panel (step 4),
+  document and event rows open
   placeholders. Data hooks: `src/api/para.ts`, `pages.ts`, `tasks.ts`; query keys `src/api/keys.ts`
   (`['space', id, <list>]`, `[<kind>, id]`).
 - Per-device settings (localStorage, `src/lib/list-prefs.ts`): `organizer.projectsList`,
@@ -84,6 +86,42 @@ variable has a dev default for http://localhost:5173:
   started by `src/live/connector.ts`; `src/live/live.ts` turns events into query invalidations (skipped
   for an entity with a pending change or an already cached version), shows the sidebar "Live" state and
   a no-access screen on `access_revoked` for the current space.
+
+## Task panel (step 4)
+
+- One `TaskPanel` (`src/components/task/`), nested under the screen's route: `/s/:spaceId/tasks/:taskId`,
+  `/s/:spaceId/projects/:id/tasks/:taskId`, `/s/:spaceId/areas/:id/tasks/:taskId` (`PanelLayout`,
+  `TaskPanelRoute`). At 1024 px and wider it sits beside the list (the list stays usable, another row
+  swaps the content: the history entry is replaced); narrower it replaces the list with "‹ Back". Opening
+  from a row pushes one entry, so browser Back closes it; a direct link opens the list with the panel. Esc
+  closes (Esc in the title reverts first); focus moves into the panel and back to the row.
+- Not found, no access, in Trash: `POST /api/items/resolve` after the 404 picks the ON-05 text.
+- Autosave per field, each its own `PATCH` with `baseVersion`, one after another: status, due date
+  (date only), assignee, repeat at once; the title on blur or Enter (required, ≤ 200; Esc reverts); the
+  description 1 s after the last keystroke and on blur ("Saving…" / "Saved"; plain text, `http(s)://`
+  URLs shown as links, never HTML). A focused text field keeps its `baseVersion` from the focus, so a
+  change by someone else meanwhile answers 409: the fresh value and "Updated by <name> — your change was
+  not applied". A live update never overwrites a focused field; on blur the fresh value shows with
+  "Changed by <name>". Viewers and archived tasks: read only. Done on a routine follows the checkbox
+  rules (Ask me: the date picker first). Actions: Copy link, Archive, Delete (Undo 5 s).
+- Repeat editor (inside the panel): None, Daily, Weekly (weekdays), Monthly (on day N / on the Nth
+  weekday, from the due date), Yearly, Custom (every N days/weeks/months/years); By schedule / From
+  completion / Ask me; ends Never / On date / After N times; the next 3 due dates from
+  `@organizer/rules` (device's local date; `src/lib/repeat.ts`). Done sends `repeatRule`, `repeatMode`,
+  `repeatStart` (the due date, else today) and `today` in one PATCH; Back discards.
+- Link editor: the space's active projects and areas with a search, current links on top; each checkbox
+  links (`POST /api/links`) or unlinks (`DELETE /api/links/:id`) at once.
+- `QuickAddTask` ("+ Add task", reusable): Enter creates and clears, Shift+Enter or "Open" creates and
+  opens the panel; on a project/area page the task is linked (`linkTo`, stored in Resources), on Tasks
+  with Today it is due today, else the API's default (Inbox). Optimistic, rolled back with the toast.
+- Global Add → Task: sidebar New → Task or `N` (not in a text field, editors and owners) opens an empty
+  panel over the current screen (Tasks, project or area page; elsewhere Tasks); the task is created when
+  a title is entered; closing it empty creates nothing.
+- Project and area pages: linked tasks have the checkbox (the task is read first for its repeat fields)
+  and a row menu (To do / In progress, "Remove from project/area" with Undo = link again at the old
+  position). Tasks rows have the same status menu.
+- Live: the link lists of project and area pages are keyed by space (`linksKey`), an event invalidates
+  only its own space's.
 
 ## Content Security Policy (production)
 

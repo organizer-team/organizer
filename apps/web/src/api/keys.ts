@@ -8,5 +8,11 @@ export type ListName =
 export const spaceKey = (spaceId: string) => ['space', spaceId] as const;
 export const listKey = (spaceId: string, list: ListName) => ['space', spaceId, list] as const;
 export const entityKey = (kind: string, id: string) => [kind, id] as const;
+/**
+ * The link list of a project or area page (`GET /api/projects|areas/:id/links`); the space is part
+ * of the key so a live event invalidates only the lists of its own space.
+ */
+export const linksKey = (kind: 'project' | 'area', id: string, spaceId: string) =>
+  [kind, id, 'links', spaceId] as const;
 /** Mutation key of a change to one entity: a live event for it is not applied while one is pending. */
 export const entityMutationKey = (kind: string, id: string) => ['entity', kind, id] as const;

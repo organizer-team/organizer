@@ -4,6 +4,7 @@ import { todayLocal } from '../lib/dates.ts';
 import { markPending, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
+import { pageLinksFilter, updateLinkedItems } from './task.ts';
 import { listKey } from './keys.ts';
 import { PAGE_LIMIT } from './para.ts';
 
@@ -81,6 +82,9 @@ const lists = (spaceId: string) => [
   listKey(spaceId, 'areas'),
 ];
 
+/** The fields of a project/area page's linked task the checkbox needs (fetched on demand). */
+export type ToggleTask = ToggleInput['task'];
+
 /**
  * The checkbox: applied at once (the row shows done / not done), rolled back with the toast on error.
  * A task that does not repeat: `PATCH { status }`; Undo patches the old status back. A routine:
@@ -91,12 +95,24 @@ export function useToggleTask(spaceId: string) {
   const api = useApi();
   const qc = useQueryClient();
   const refresh = () =>
-    Promise.all(lists(spaceId).map((queryKey) => qc.invalidateQueries({ queryKey })));
-  // only `done` changes at once: the row keeps its status group until the refetch
-  const setDone = (id: string, done: boolean) =>
+    Promise.all([
+      ...lists(spaceId).map((queryKey) => qc.invalidateQueries({ queryKey })),
+      qc.invalidateQueries(pageLinksFilter(spaceId)),
+    ]);
+  // only `done` changes at once: the row keeps its status group until the refetch; the linked tasks
+  // of project and area pages (no `done` there) show the status
+  const setDone = (task: ToggleInput['task'], done: boolean) => {
     updateListItems<TaskListEntry>(qc, listKey(spaceId, 'tasks'), (items) =>
-      items.map((i) => (i.id === id ? { ...i, done } : i)),
+      items.map((i) => (i.id === task.id ? { ...i, done } : i)),
     );
+    updateLinkedItems(qc, spaceId, (items) =>
+      items.map((i) =>
+        i.id === task.id
+          ? { ...i, status: done ? 'done' : task.status === 'done' ? 'todo' : task.status }
+          : i,
+      ),
+    );
+  };
   const mutation = useMutation({
     mutationFn: async ({ task, nextDueDate }: ToggleInput & { flip: Flip }) => {
       const completing = !task.done;
@@ -165,8 +181,11 @@ export function useToggleTask(spaceId: string) {
     mutate: (input: ToggleInput) => {
       const unmark = markPending('task', input.task.id);
       const key = listKey(spaceId, 'tasks');
-      const snapshot = qc.getQueriesData({ queryKey: key });
-      setDone(input.task.id, !input.task.done);
+      const snapshot = [
+        ...qc.getQueriesData({ queryKey: key }),
+        ...qc.getQueriesData(pageLinksFilter(spaceId)),
+      ];
+      setDone(input.task, !input.task.done);
       const rollback = () => {
         for (const [k, data] of snapshot) qc.setQueryData(k, data);
       };

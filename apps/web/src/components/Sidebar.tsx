@@ -1,5 +1,6 @@
 import type { LiveStatus, SpaceListEntry } from '@organizer/shared';
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
 import type { ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router';
 import { navSections } from '../nav.ts';
@@ -34,6 +35,8 @@ export interface SidebarProps {
   onCreateSpace?: () => void;
   /** The live-update stream's state (decision 7); undefined: shown as connected. */
   live?: LiveStatus;
+  /** New → Task (the global Add, also the `N` shortcut); undefined: not allowed (viewer). */
+  onNewTask?: () => void;
 }
 
 const liveText: Record<LiveStatus, string> = {
@@ -62,6 +65,7 @@ export function Sidebar({
   user,
   onCreateSpace,
   live = 'connected',
+  onNewTask,
 }: SidebarProps) {
   const navigate = useNavigate();
   const current = spaces.find((s) => s.id === spaceId);
@@ -138,13 +142,36 @@ export function Sidebar({
         </button>,
       )}
 
-      {item(
-        'New',
-        <button type="button" aria-label={rail ? 'New' : undefined} className={row}>
-          <Plus aria-hidden="true" className="size-4" />
-          {!rail && <span>New</span>}
-        </button>,
-      )}
+      <Menu.Root>
+        {item(
+          'New',
+          <Menu.Trigger asChild>
+            <button type="button" aria-label={rail ? 'New' : undefined} className={row}>
+              <Plus aria-hidden="true" className="size-4" />
+              {!rail && <span>New</span>}
+            </button>
+          </Menu.Trigger>,
+        )}
+        <Menu.Portal>
+          <Menu.Content
+            side={rail ? 'right' : 'bottom'}
+            align="start"
+            className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
+          >
+            <Menu.Item
+              disabled={!onNewTask}
+              className="flex cursor-pointer items-center justify-between gap-4 rounded px-2 py-1.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-surface"
+              onSelect={() => {
+                onNavigate?.();
+                onNewTask?.();
+              }}
+            >
+              Task
+              <kbd className="text-xs text-muted">N</kbd>
+            </Menu.Item>
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu.Root>
 
       <div
         className={cn('flex flex-1 flex-col gap-3 overflow-y-auto pt-3', rail && 'items-center')}

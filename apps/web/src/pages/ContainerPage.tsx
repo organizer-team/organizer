@@ -1,4 +1,5 @@
-import type { LinkedItem } from '@organizer/shared';
+import { Task, type LinkedItem } from '@organizer/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { generateKeyBetween } from 'fractional-indexing';
 import { CalendarDays, FileText, Link2, Plus } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
@@ -21,15 +22,24 @@ import {
   useProjectsList,
   type ContainerKind,
 } from '../api/para.ts';
+import { useApi } from '../api/context.tsx';
+import { entityKey } from '../api/keys.ts';
+import { useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
+import { useToggleTask, type ToggleTask } from '../api/tasks.ts';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
+import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
+import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
+import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { SortableList } from '../components/SortableList.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Modal } from '../components/ui/dialog.tsx';
 import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
+import { cn } from '../lib/utils.ts';
 import { DeadlineBadge, EntryMenu } from './ContainersPage.tsx';
 import { PageTitle } from './PageHeader.tsx';
+import { TaskRowMenu } from './TasksPage.tsx';
 
 // The project page (decision 3) and the area page (decision 2).
 
@@ -46,6 +56,16 @@ const chip =
 
 function ContainerPage({ kind }: { kind: ContainerKind }) {
   const { spaceId = '', id = '' } = useParams();
+  const base = `/s/${spaceId}/${kind === 'project' ? 'projects' : 'areas'}/${id}`;
+  return (
+    <PanelLayout base={base} owner={{ type: kind, id }}>
+      <ContainerContent kind={kind} base={base} />
+    </PanelLayout>
+  );
+}
+
+function ContainerContent({ kind, base }: { kind: ContainerKind; base: string }) {
+  const { spaceId = '', id = '' } = useParams();
   const navigate = useNavigate();
   const isProject = kind === 'project';
   const noun = isProject ? 'project' : 'area';
@@ -53,16 +73,23 @@ function ContainerPage({ kind }: { kind: ContainerKind }) {
   const projectQ = useProject(isProject ? id : '');
   const areaQ = useArea(isProject ? '' : id);
   const objectQ = isProject ? projectQ : areaQ;
-  const projectLinks = useProjectLinks(isProject ? id : null);
-  const areaLinks = useAreaLinks(isProject ? null : id);
+  const projectLinks = useProjectLinks(spaceId, isProject ? id : null);
+  const areaLinks = useAreaLinks(spaceId, isProject ? null : id);
   const links = isProject ? projectLinks : areaLinks;
   const canEdit = useCanEdit(spaceId);
   const status = useProjectStatus(spaceId, id);
   const remove = useDeleteContainer(spaceId, kind);
-  const reorder = useReorderLink({ type: kind, id });
+  const reorder = useReorderLink(spaceId, { type: kind, id });
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [linking, setLinking] = useState(false);
+  const api = useApi();
+  const qc = useQueryClient();
+  const toggle = useToggleTask(spaceId);
+  const setStatus = useSetTaskStatus(spaceId);
+  const unlink = useUnlinkTask(spaceId, { type: kind, id });
+  const panelLink = usePanelLink(base);
+  const [asking, setAsking] = useState<ToggleTask | null>(null);
 
   if (objectQ.isPending) {
     return (
@@ -89,6 +116,30 @@ function ContainerPage({ kind }: { kind: ContainerKind }) {
   const events = items.filter((i) => i.type === 'event');
   const linkedAreas = projectLinks.data?.areas ?? [];
   const linkedProjects = areaLinks.data?.projects ?? [];
+
+  // The checkbox of a linked task: the same rules as on Tasks; the page's entry has no repeat fields,
+  // so the task is read first (cached for 30 s): a routine completes, "Ask me" picks the date first.
+  const onCheck = async (item: LinkedItem) => {
+    let task: Task;
+    try {
+      task = await qc.fetchQuery({
+        queryKey: entityKey('task', item.id),
+        queryFn: () => api.request('GET', `/api/tasks/${item.id}`, { schema: Task }),
+        staleTime: 30_000,
+      });
+    } catch {
+      showUpdateFailed();
+      return;
+    }
+    const t: ToggleTask = {
+      ...task,
+      done: item.status === 'done',
+      status: item.status ?? task.status,
+      version: item.version ?? task.version,
+    };
+    if (t.repeatRule && !t.done && t.repeatMode === 'ask') setAsking(t);
+    else toggle.mutate({ task: t });
+  };
 
   const onMoveTask = (taskId: string, toIndex: number) => {
     const moving = tasks.find((t) => t.id === taskId);
@@ -197,6 +248,16 @@ function ContainerPage({ kind }: { kind: ContainerKind }) {
           owner={{ type: kind, id }}
           canEdit={canEdit}
           count={tasks.length}
+          add={
+            <QuickAddTask
+              spaceId={spaceId}
+              defaults={{ linkTo: [{ type: kind, id }] }}
+              onOpen={(task) => {
+                const l = panelLink(task.id);
+                void navigate(l.to, { state: l.state, replace: l.replace });
+              }}
+            />
+          }
         >
           <SortableList
             aria-label="Linked tasks"
@@ -209,12 +270,44 @@ function ContainerPage({ kind }: { kind: ContainerKind }) {
             renderItem={(t, handle) => (
               <div className="flex min-h-10 items-center gap-2 py-1">
                 {handle}
+                {canEdit ? (
+                  <input
+                    type="checkbox"
+                    className="size-4"
+                    checked={t.status === 'done'}
+                    aria-label={`Done: ${t.title}`}
+                    onChange={() => void onCheck(t)}
+                  />
+                ) : (
+                  <span className="sr-only">{t.status === 'done' ? 'Done' : 'Not done'}</span>
+                )}
                 <Link
-                  to={`/s/${spaceId}/tasks/${t.id}`}
-                  className="truncate text-sm hover:underline"
+                  {...(() => {
+                    const l = panelLink(t.id);
+                    return { to: l.to, state: l.state, replace: l.replace };
+                  })()}
+                  data-task-link={t.id}
+                  className={cn(
+                    'min-w-0 flex-1 truncate text-sm hover:underline',
+                    t.status === 'done' && 'text-muted line-through',
+                  )}
                 >
                   {t.title}
                 </Link>
+                {t.status === 'in_progress' && (
+                  <span className="shrink-0 text-xs text-muted">In progress</span>
+                )}
+                {canEdit && t.status !== undefined && t.version !== undefined && (
+                  <TaskRowMenu
+                    title={t.title}
+                    status={t.status}
+                    onStatus={(status) =>
+                      setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
+                    }
+                    removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
+                    onRemove={() => unlink.mutate(t)}
+                  />
+                )}
               </div>
             )}
           />
@@ -254,6 +347,14 @@ function ContainerPage({ kind }: { kind: ContainerKind }) {
         target={archiving ? object : null}
         onClose={() => setArchiving(false)}
         onArchived={() => void navigate(listPath)}
+      />
+      <AskDateDialog
+        task={asking}
+        onClose={() => setAsking(null)}
+        onConfirm={(nextDueDate) => {
+          if (asking) toggle.mutate({ task: asking, nextDueDate });
+          setAsking(null);
+        }}
       />
       <LinkDialog
         open={linking}
@@ -300,6 +401,7 @@ function ItemSection({
   canEdit,
   count,
   children,
+  add: addRow,
 }: {
   title: string;
   kind: QuickAddKind;
@@ -308,6 +410,8 @@ function ItemSection({
   canEdit: boolean;
   count: number;
   children: React.ReactNode;
+  /** Replaces the plain quick add row (tasks: the shared `QuickAddTask`). */
+  add?: React.ReactNode;
 }) {
   const id = useId();
   const add = useQuickAdd(spaceId, owner);
@@ -330,7 +434,8 @@ function ItemSection({
       </h2>
       {count === 0 && <p className="text-sm text-muted">Nothing linked yet.</p>}
       {children}
-      {canEdit && (
+      {canEdit && addRow && <div className="mt-2">{addRow}</div>}
+      {canEdit && !addRow && (
         <form onSubmit={submit} className="mt-2 flex gap-2">
           <label htmlFor={id} className="sr-only">
             {label}

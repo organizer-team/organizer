@@ -3,7 +3,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createQueryClient } from '../App.tsx';
 import { spacesKey } from '../api/hooks.ts';
-import { entityKey, entityMutationKey, listKey } from '../api/keys.ts';
+import { entityKey, entityMutationKey, linksKey, listKey } from '../api/keys.ts';
 import {
   fakeApi,
   fakeSession,
@@ -104,8 +104,8 @@ describe('applyLiveMessage', () => {
 
   it('an item change refreshes the link lists of project and area pages', () => {
     const qc = createQueryClient();
-    const projectLinks = [...entityKey('project', P), 'links'];
-    const areaLinks = [...entityKey('area', P), 'links'];
+    const projectLinks = linksKey('project', P, S);
+    const areaLinks = linksKey('area', P, S);
     qc.setQueryData(projectLinks, { areas: [], items: [], hiddenArchivedCount: 0 });
     qc.setQueryData(areaLinks, { projects: [], items: [], hiddenArchivedCount: 0 });
     applyLiveMessage(
@@ -117,10 +117,26 @@ describe('applyLiveMessage', () => {
     expect(stale(qc, areaLinks)).toBe(true);
   });
 
+  it('an item change refreshes link lists of its own space only', () => {
+    const qc = createQueryClient();
+    const other = sampleSpaces[1]!.id;
+    const own = linksKey('project', P, S);
+    const foreign = linksKey('project', project(3).id, other);
+    qc.setQueryData(own, { areas: [], items: [], hiddenArchivedCount: 0 });
+    qc.setQueryData(foreign, { areas: [], items: [], hiddenArchivedCount: 0 });
+    applyLiveMessage(
+      qc,
+      { type: 'task.updated', id: project(9).id, spaceId: S, version: 3 },
+      { meId: undefined },
+    );
+    expect(stale(qc, own)).toBe(true);
+    expect(stale(qc, foreign)).toBe(false);
+  });
+
   it('a project change refreshes area link lists; an area change project link lists', () => {
     const qc = createQueryClient();
-    const projectLinks = [...entityKey('project', project(2).id), 'links'];
-    const areaLinks = [...entityKey('area', P), 'links'];
+    const projectLinks = linksKey('project', project(2).id, S);
+    const areaLinks = linksKey('area', P, S);
     qc.setQueryData(projectLinks, { areas: [], items: [], hiddenArchivedCount: 0 });
     qc.setQueryData(areaLinks, { projects: [], items: [], hiddenArchivedCount: 0 });
     applyLiveMessage(

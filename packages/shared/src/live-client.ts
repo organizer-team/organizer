@@ -8,7 +8,8 @@ import { StreamMessage } from './live.js';
  * - Each connect asks `getToken()`; a 401 or a `token_expired` message calls `refresh(token)` and
  *   reconnects at once with the new token (no backoff, no failure, the status unchanged); at most one
  *   such immediate retry until the next `ready`, then the normal backoff. The end of the stream after
- *   `token_expired` is not a failure.
+ *   `token_expired` is not a failure. A refresh that does not settle within `refreshTimeoutMs`
+ *   (default 15 s) counts as failed: the normal backoff and retries go on.
  * - `data:` lines are parsed into `StreamMessage` (unknown messages are ignored) and given to
  *   `onMessage`; comment lines (`: ping`) only count as a sign of life.
  * - `ready` → status `connected`; every `ready` after the first one and every `resync` call
@@ -53,6 +54,8 @@ export interface LiveClientOptions {
   onPoll?: () => void;
   onStatus?: (status: LiveStatus) => void;
   heartbeatTimeoutMs?: number;
+  /** A token refresh that has not settled after this long counts as failed (default 15 s). */
+  refreshTimeoutMs?: number;
   pollIntervalMs?: number;
   backoffMs?: number;
   maxBackoffMs?: number;
@@ -100,6 +103,7 @@ export function parseSseChunk(buffer: string): { data: string[]; rest: string } 
 export function createLiveClient(opts: LiveClientOptions): LiveClient {
   const heartbeatTimeout = opts.heartbeatTimeoutMs ?? 45_000;
   const pollInterval = opts.pollIntervalMs ?? 30_000;
+  const refreshTimeout = opts.refreshTimeoutMs ?? 15_000;
   const baseBackoff = opts.backoffMs ?? 1_000;
   const maxBackoff = opts.maxBackoffMs ?? 30_000;
   const offlineAfter = opts.offlineAfterFailures ?? 3;
@@ -174,10 +178,17 @@ export function createLiveClient(opts: LiveClientOptions): LiveClient {
   async function refreshAndReconnect(gen: number, token: string | null) {
     refreshingGen = gen;
     let fresh: string | null = null;
+    let timer: Timer | null = null;
     try {
-      fresh = await opts.refresh(token);
+      // a refresh that never settles must not leave the stream down forever
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), refreshTimeout);
+      });
+      fresh = await Promise.race([opts.refresh(token), timeout]);
     } catch {
       fresh = null;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
     if (gen !== generation || !running) return;
     if (fresh && !immediateUsed) {

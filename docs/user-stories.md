@@ -966,7 +966,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** NV-06 "New → Task" opens the same input; placement follows NV-06 criterion 2.
 
-**Web status:** not done: quick add on the project and area pages (stored in Resources, linked); open: quick add in the Inbox and the global "New".
+**Web status:** not done: the shared "+ Add task" row on Tasks and the project and area pages (Enter creates and keeps the row, Shift+Enter or "Open" opens the panel, optimistic with rollback; project/area: Resources and linked; Tasks with Today: due today) and New → Task / `N` (empty panel, created on the first title) (2026-12-25); open: the Inbox and folders, c3 with one project or area filter (no such filter yet), c6 "Assigned to me", c7 and c8 texts (the generic "Couldn’t update. Try again"), a new task is shown at the top until the refetch.
 
 ### TK-02 Task details
 **As a** member, **I want** to open a task and see all its details, **so that** I can understand and update it.
@@ -981,6 +981,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 7. **Given** the panel is open on the web, **when** I press Esc or the close button, **then** it closes and the list keeps its scroll position.
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** not done: the panel beside the list (≥ 1024 px; full width with "‹ Back" below), own URL under Tasks / project / area, direct link, Esc and close, title, status, assignee, due date, repeat, description, linked projects and areas, created / updated, menu Copy link / Archive / Delete, viewers read only, live updates that spare a focused field, not found / no access / in trash texts (2026-12-25); open: home breadcrumbs, Move to…, Version history, relative "Updated" time.
 
 ### TK-03 Change task status
 **As an** editor or owner, **I want** to change a task's status quickly, **so that** everyone sees progress.
@@ -997,7 +999,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 
-**Web status:** not done: the checkbox (done / not done, optimistic, Undo 5 s); open: setting In progress (task details panel).
+**Web status:** not done: the checkbox (done / not done, optimistic, Undo 5 s), also on linked tasks of project and area pages; In progress from the panel's status menu and the row menu (2026-12-25); open: the half-filled In progress icon, c4 (3 s stay with Hide done), c6 conflict choice (a 409 shows the toast instead).
 
 ### TK-04 Assign a task
 **As an** editor or owner, **I want** to assign a task to a member or leave it unassigned, **so that** it is clear who does it.
@@ -1013,6 +1015,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 8. **Given** I am a viewer, **when** I look at the assignee, **then** I can't open the picker.
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** not done: assignee select in the panel (Unassigned and the members; a former member shown as "Former member") (2026-12-25); open: "Me" first, avatars and search, c6 text.
 
 ### TK-05 Due date
 **As an** editor or owner, **I want** to give a task a due date, **so that** I know what's urgent.
@@ -1030,6 +1034,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: due date is a date only, no time. Overdue starts the day after the due date in the viewer's time zone. To verify: the backend stores a date (not a timestamp).
 
+**Web status:** not done: a date field in the panel, saved at once, empty clears (2026-12-25); open: the shortcuts (Today, Tomorrow, Next week) and the Today highlight in the panel.
+
 ### TK-06 Edit task title and description
 **As an** editor or owner, **I want** to edit a task's title and description, **so that** the task says exactly what to do.
 
@@ -1044,6 +1050,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** The description is not co-edited in real time (only documents are). Description: plain text, at most 10 000 characters (answered: para-model.md b.2).
+
+**Web status:** not done: title saved on blur or Enter (Esc reverts, empty refused with "A title is required"), description autosaved 1 s after typing and on blur with "Saving…" / "Saved", URLs clickable, placeholder "Add a description" (2026-12-25); open: double-click edit in lists, c6 "Keep theirs / Use mine" (the panel applies theirs with the toast "Updated by <name> — your change was not applied").
 
 ### TK-07 Space-wide "Tasks" view
 **As a** member, **I want** to see all tasks of the space in one list with filters, **so that** I can plan my work across areas.
@@ -1065,7 +1073,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Filters and sorting must be supported by the tasks list API (check: filter by status, assignee, due range, area subtree; sort; cursor pagination). Decisions 47, 51: no Manual sort (decision 20; manual order lives in folders, projects and areas). Backend change (items 15, 18): `sort=updated`, status as the first sort key and in the cursor.
 
-**Web status:** not done: status groups (also across pages), sort and direction, Overdue / Today / Assigned to me, Hide done, Compact / With descriptions; rows show the linked project and area chips (the home only when none) and "With descriptions" up to 2 lines of the description (2026-12-25: `description` and `links` added to the list entry); open: setting In progress and the task details panel.
+**Web status:** not done: status groups (also across pages), sort and direction, Overdue / Today / Assigned to me, Hide done, Compact / With descriptions; rows show the linked project and area chips (the home only when none) and "With descriptions" up to 2 lines of the description (2026-12-25: `description` and `links` added to the list entry); rows open the task panel and have the To do / In progress menu (2026-12-25); open: the Filters panel (c3), c7–c8 texts.
 
 ### TK-08 Delete a task
 **As an** editor or owner, **I want** to delete a task, **so that** lists stay clean, with a chance to undo.
@@ -1078,6 +1086,8 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** deletion fails, **when** the server returns an error, **then** the task stays and I see "Couldn't delete the task."
 
 **Platform:** both · **Priority:** Must
+
+**Web status:** not done: Delete in the panel's menu (to the Trash, "Task moved to Trash" with Undo) (2026-12-25); open: Delete/Backspace on a selected row, c5 text.
 
 ### TK-09 Create a routine (repeating task)
 **As an** editor or owner, **I want** to give a task a repeat rule, **so that** recurring work comes back by itself.
@@ -1096,7 +1106,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 21: routines). Editor per decisions 48 and 54: one editor for events and routines, no backend change; "On the Nth <weekday>" is supported for routines by `@organizer/rules` (`byNthDay`) and `is_valid_rrule`.
 
-**Web status:** not done: open: the repeat editor (task details, a later step).
+**Web status:** not done: the repeat editor inside the panel (None, Daily, Weekly with weekdays, Monthly on day N / on the Nth weekday, Yearly, Custom; By schedule / From completion / Ask me; Never / On date / After N times; the next 3 due dates), applied in one PATCH, Back discards; invalid choices disable Done (2026-12-25); open: Resources › Routines, c9 (an error shows the generic toast and the editor closes).
 
 ### TK-10 Complete a routine
 **As an** editor or owner, **I want** completing a routine to schedule the next one, **so that** I don't recreate it by hand.
@@ -1630,7 +1640,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Implemented: 30 s client polling fallback.
 
-**Web status:** done (2026-12-25): reconnect with backoff, 45 s heartbeat timeout, 30 s polling fallback, reconnect with a fresh token.
+**Web status:** done (2026-12-25): reconnect with backoff, 45 s heartbeat timeout, 30 s polling fallback, reconnect with a fresh token; a token refresh that never settles counts as failed after 15 s (backoff and retry go on).
 
 ### CE-04 Server errors
 **As a** member, **I want** clear messages when the server fails, **so that** I know whether to retry.

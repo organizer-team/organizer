@@ -146,6 +146,8 @@ export interface ApiState {
   tasks: Record<string, unknown>[];
   /** `POST /api/projects|…/move` and task PATCH bodies, in order. */
   writes: { method: string; path: string; body: unknown }[];
+  /** Project → task links (task card step). */
+  links: { id: string; projectId: string; taskId: string }[];
   /** Answer every request with this status (e.g. 401). */
   failWith?: number;
 }
@@ -186,6 +188,7 @@ export async function mockApi(
     projects: init.projects ?? [],
     tasks: init.tasks ?? [],
     writes: [],
+    links: [],
     failWith: init.failWith,
   };
   const me = () => ({
@@ -352,38 +355,128 @@ async function contentRoute(
     state.writes.push({ method, path, body });
     return { status: 200, body: p };
   }
-  const task = /^\/api\/tasks\/([^/]+)$/.exec(path);
-  if (task && method === 'PATCH') {
-    const t = state.tasks.find((x) => x.id === task[1]);
-    if (!t) return { status: 404, body: { error: 'not_found' } };
-    const b = body as { status: string };
-    t.status = b.status;
-    t.done = b.status === 'done';
-    t.version = Number(t.version) + 1;
+  const fullTask = (t: Record<string, unknown>) => ({
+    ...base(String(t.id), FAMILY),
+    version: t.version,
+    home: t.home ?? 'inbox',
+    folderId: null,
+    title: t.title,
+    description: t.description ?? '',
+    status: t.status,
+    done: t.status === 'done',
+    completedAt: null,
+    completedBy: null,
+    dueDate: t.dueDate ?? null,
+    assigneeId: null,
+    priority: 0,
+    position: 'a0',
+    repeatRule: t.repeatRule ?? null,
+    repeatStart: t.repeatStart ?? null,
+    repeatMode: t.repeatMode ?? 'by_schedule',
+    repeatCount: 0,
+  });
+  const linkEntry = (l: ApiState['links'][number], other: 'project' | 'task') => {
+    if (other === 'project') {
+      const p = state.projects.find((x) => x.id === l.projectId)!;
+      return {
+        linkId: l.id,
+        position: 'a0',
+        id: p.id,
+        title: p.title,
+        type: 'project',
+        status: 'active',
+        archived: false,
+      };
+    }
+    const t = state.tasks.find((x) => x.id === l.taskId)!;
+    return {
+      linkId: l.id,
+      position: 'a0',
+      id: t.id,
+      title: t.title,
+      type: 'task',
+      status: t.status,
+      version: t.version,
+    };
+  };
+  if (path === '/api/tasks' && method === 'POST') {
+    const b = body as { title: string; dueDate?: string; linkTo?: { type: string; id: string }[] };
+    const t = { ...e2eTask(state.tasks.length + 100, b.title), dueDate: b.dueDate ?? null };
+    state.tasks.unshift(t);
+    for (const o of b.linkTo ?? [])
+      state.links.push({
+        id: `00000000-0000-4000-8000-${String(9000 + state.links.length + 1).padStart(12, '0')}`,
+        projectId: o.id,
+        taskId: t.id,
+      });
     state.writes.push({ method, path, body });
+    return { status: 201, body: fullTask(t) };
+  }
+  const taskLinks = /^\/api\/tasks\/([^/]+)\/links$/.exec(path);
+  if (taskLinks && method === 'GET')
     return {
       status: 200,
       body: {
-        ...base(String(t.id), FAMILY),
-        version: t.version,
-        home: 'inbox',
-        folderId: null,
-        title: t.title,
-        description: '',
-        status: t.status,
-        done: t.done,
-        completedAt: null,
-        completedBy: null,
-        dueDate: null,
-        assigneeId: null,
-        priority: 0,
-        position: 'a0',
-        repeatRule: null,
-        repeatStart: null,
-        repeatMode: 'by_schedule',
-        repeatCount: 0,
+        home: { type: 'inbox', folderPath: [] },
+        projects: state.links
+          .filter((l) => l.taskId === taskLinks[1])
+          .map((l) => linkEntry(l, 'project')),
+        areas: [],
       },
     };
+  const projectGet = /^\/api\/projects\/([^/]+)$/.exec(path);
+  if (projectGet && method === 'GET') {
+    const p = state.projects.find((x) => x.id === projectGet[1]);
+    return p ? { status: 200, body: p } : { status: 404, body: { error: 'not_found' } };
+  }
+  const projectLinks = /^\/api\/projects\/([^/]+)\/links$/.exec(path);
+  if (projectLinks && method === 'GET')
+    return {
+      status: 200,
+      body: {
+        areas: [],
+        items: state.links
+          .filter((l) => l.projectId === projectLinks[1])
+          .map((l) => linkEntry(l, 'task')),
+        hiddenArchivedCount: 0,
+      },
+    };
+  if (path === '/api/links' && method === 'POST') {
+    const b = body as { from: { id: string }; to: { id: string } };
+    const l = {
+      id: `00000000-0000-4000-8000-${String(9000 + state.links.length + 1).padStart(12, '0')}`,
+      projectId: b.from.id,
+      taskId: b.to.id,
+    };
+    state.links.push(l);
+    state.writes.push({ method, path, body });
+    return {
+      status: 201,
+      body: {
+        id: '00000000-0000-4000-8000-00000000a001',
+        spaceId: FAMILY,
+        from: { type: 'project', id: l.projectId },
+        to: { type: 'task', id: l.taskId },
+        position: 'a0',
+      },
+    };
+  }
+  const task = /^\/api\/tasks\/([^/]+)$/.exec(path);
+  if (task && method === 'GET') {
+    const t = state.tasks.find((x) => x.id === task[1]);
+    return t ? { status: 200, body: fullTask(t) } : { status: 404, body: { error: 'not_found' } };
+  }
+  if (task && method === 'PATCH') {
+    const t = state.tasks.find((x) => x.id === task[1]);
+    if (!t) return { status: 404, body: { error: 'not_found' } };
+    const fields = { ...(body as Record<string, unknown>) };
+    delete fields.baseVersion;
+    delete fields.today;
+    Object.assign(t, fields);
+    t.done = t.status === 'done';
+    t.version = Number(t.version) + 1;
+    state.writes.push({ method, path, body });
+    return { status: 200, body: fullTask(t) };
   }
   return null;
 }

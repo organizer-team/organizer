@@ -635,6 +635,14 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       ['task', 'T'],
       ['document', 'D'],
     ]);
+    // task entries carry the task's status and version (read only); other items do not
+    expect(pl.items[0]).toMatchObject({
+      type: 'task',
+      status: 'todo',
+      version: expect.any(Number),
+    });
+    expect(pl.items[1]).not.toHaveProperty('status');
+    expect(pl.items[1]).not.toHaveProperty('version');
 
     const al = (await call('GET', `/api/areas/${w.a1.id}/links`, w.viewer)).json() as {
       projects: Record<string, unknown>[];
@@ -645,6 +653,8 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       ['P2', 'active'],
     ]);
     expect(al.items.map((i) => i.title)).toEqual(['Deep', 'E']);
+    expect(al.items[0]).toMatchObject({ status: 'todo', version: deep.version });
+    expect(al.items[1]).not.toHaveProperty('version');
 
     const il = (await call('GET', `/api/tasks/${deep.id}/links`, w.viewer)).json() as {
       home: unknown;

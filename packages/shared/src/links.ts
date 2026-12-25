@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ItemHome, page, Position, RevisionSummary } from './content.js';
+import { ItemHome, page, Position, RevisionSummary, TaskStatus } from './content.js';
 import { ItemType, ProjectStatus } from './para.js';
 
 // Links (ADR-020, para-model.md b.4, g, i.1, i.2): project ↔ area, project/area/folder → item. A link
@@ -110,7 +110,13 @@ export const LinkedProject = z.object({
 export type LinkedProject = z.infer<typeof LinkedProject>;
 export const LinkedArea = z.object({ ...Linked, type: z.literal('area') });
 export type LinkedArea = z.infer<typeof LinkedArea>;
-export const LinkedItem = z.object({ ...Linked, type: ItemType });
+/** A linked item; task entries also carry the task's `status` and `version` (read only). */
+export const LinkedItem = z.object({
+  ...Linked,
+  type: ItemType,
+  status: TaskStatus.optional(),
+  version: z.number().int().positive().optional(),
+});
 export type LinkedItem = z.infer<typeof LinkedItem>;
 
 /**
