@@ -4,6 +4,8 @@ const port = 4173;
 
 export default defineConfig({
   testDir: 'e2e',
+  // visual snapshots (e2e/visual.spec.ts): one name for every platform, generated on Linux Chromium (CI)
+  snapshotPathTemplate: '{testDir}/__screenshots__/{testFilePath}/{arg}{ext}',
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? 'github' : 'list',

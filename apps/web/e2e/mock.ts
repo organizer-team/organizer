@@ -157,8 +157,16 @@ export interface ApiState {
   docLinks: { id: string; projectId: string; docId: string }[];
   /** The in-process collab relay (revisions, preview content), when the spec started one. */
   relay?: Relay;
+  /** Inbox items (API shape, `e2eInbox`), areas, archive, trash and Resources root entries. */
+  inbox: Record<string, unknown>[];
+  areas: Record<string, unknown>[];
+  archive: Record<string, unknown>[];
+  trash: Record<string, unknown>[];
+  resources: Record<string, unknown>[];
   /** Answer every request with this status (e.g. 401). */
   failWith?: number;
+  /** The mock's clock (ISO instant) for the agenda's today; default the real time (visual snapshots freeze it). */
+  now?: string;
 }
 
 export async function mockApi(
@@ -174,6 +182,12 @@ export async function mockApi(
     events?: E2eEvent[];
     documents?: Record<string, unknown>[];
     relay?: Relay;
+    inbox?: Record<string, unknown>[];
+    areas?: Record<string, unknown>[];
+    archive?: Record<string, unknown>[];
+    trash?: Record<string, unknown>[];
+    resources?: Record<string, unknown>[];
+    now?: string;
   } = {},
 ): Promise<ApiState> {
   const state: ApiState = {
@@ -205,7 +219,13 @@ export async function mockApi(
     documents: init.documents ?? [],
     docLinks: [],
     relay: init.relay,
+    inbox: init.inbox ?? [],
+    areas: init.areas ?? [],
+    archive: init.archive ?? [],
+    trash: init.trash ?? [],
+    resources: init.resources ?? [],
     failWith: init.failWith,
+    now: init.now,
   };
   if (init.relay)
     init.relay.bumpVersion = (id) => {
@@ -442,8 +462,34 @@ async function contentRoute(
     if (url.searchParams.get('order') === 'desc' && sort !== 'manual') items.reverse();
     return page(items.map((p) => ({ ...p, ...card })));
   }
-  if (/^\/api\/spaces\/[^/]+\/(areas|tasks)$/.test(path) && method === 'GET')
-    return page(path.endsWith('tasks') ? state.tasks : []);
+  if (/^\/api\/spaces\/[^/]+\/areas$/.test(path) && method === 'GET')
+    return page(
+      state.areas.map((a) => ({
+        ...a,
+        openTasks: [],
+        openTaskCount: 0,
+        docCount: 0,
+        upcomingEventCount: 0,
+        projects: [],
+      })),
+    );
+  if (/^\/api\/spaces\/[^/]+\/tasks$/.test(path) && method === 'GET') return page(state.tasks);
+  if (/^\/api\/spaces\/[^/]+\/inbox$/.test(path) && method === 'GET') return page(state.inbox);
+  if (/^\/api\/spaces\/[^/]+\/counts$/.test(path) && method === 'GET')
+    return { status: 200, body: { inbox: state.inbox.length } };
+  if (/^\/api\/spaces\/[^/]+\/archive$/.test(path) && method === 'GET') return page(state.archive);
+  if (/^\/api\/spaces\/[^/]+\/trash$/.test(path) && method === 'GET') return page(state.trash);
+  if (/^\/api\/spaces\/[^/]+\/resources$/.test(path) && method === 'GET')
+    return page(state.resources);
+  if (/^\/api\/spaces\/[^/]+\/folders$/.test(path) && method === 'GET')
+    return {
+      status: 200,
+      body: {
+        folders: state.resources
+          .filter((e) => e.entry === 'folder')
+          .map((f) => ({ id: f.id, parentId: null, title: f.title, position: f.position })),
+      },
+    };
   if (/^\/api\/spaces\/[^/]+\/members$/.test(path)) return { status: 200, body: { members: [] } };
   if (path === '/api/projects' && method === 'POST') {
     const b = body as {
@@ -543,6 +589,24 @@ async function contentRoute(
     const p = state.projects.find((x) => x.id === projectGet[1]);
     return p ? { status: 200, body: p } : { status: 404, body: { error: 'not_found' } };
   }
+  const areaGet = /^\/api\/areas\/([^/]+)$/.exec(path);
+  if (areaGet && method === 'GET') {
+    const a = state.areas.find((x) => x.id === areaGet[1]);
+    return a ? { status: 200, body: a } : { status: 404, body: { error: 'not_found' } };
+  }
+  // an area's linked tasks reuse `links` (owner id in `projectId`)
+  const areaLinks = /^\/api\/areas\/([^/]+)\/links$/.exec(path);
+  if (areaLinks && method === 'GET')
+    return {
+      status: 200,
+      body: {
+        projects: [],
+        items: state.links
+          .filter((l) => l.projectId === areaLinks[1])
+          .map((l) => linkEntry(l, 'task')),
+        hiddenArchivedCount: 0,
+      },
+    };
   const projectLinks = /^\/api\/projects\/([^/]+)\/links$/.exec(path);
   if (projectLinks && method === 'GET')
     return {
@@ -604,9 +668,9 @@ async function contentRoute(
   const docs = documentRoute(state, method, path, body);
   if (docs) return docs;
   if (/^\/api\/spaces\/[^/]+\/agenda$/.test(path) && method === 'GET') {
-    const today = new Date().toISOString().slice(0, 10);
+    const nowIso = new Date(state.now ?? Date.now()).toISOString();
+    const today = nowIso.slice(0, 10);
     const tomorrow = addDaysIso(today, 1);
-    const nowIso = new Date().toISOString();
     const agendaTask = (t: Record<string, unknown>) => ({
       kind: 'task',
       id: t.id,
@@ -807,4 +871,63 @@ function documentRoute(
     };
   }
   return null;
+}
+
+/** An area as the API returns it. */
+export function e2eArea(n: number, title: string, spaceId = FAMILY) {
+  return {
+    ...base(`00000000-0000-4000-8000-${String(2000 + n).padStart(12, '0')}`, spaceId),
+    title,
+    description: '',
+    position: `a${n}`,
+    activityAt: TS,
+  };
+}
+
+/** Realistic Inbox items of a space (sample names only): two tasks, a document and an event. */
+export function e2eInbox(spaceId = FAMILY): Record<string, unknown>[] {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(7000 + n).padStart(12, '0')}`;
+  const item = { home: 'inbox', folderId: null, position: 'a0', links: [] };
+  const task = (n: number, title: string, dueDate: string | null) => ({
+    ...base(id(n), spaceId),
+    ...item,
+    type: 'task',
+    title,
+    description: '',
+    status: 'todo',
+    done: false,
+    completedAt: null,
+    completedBy: null,
+    dueDate,
+    assigneeId: null,
+    priority: 0,
+    repeatRule: null,
+    repeatStart: null,
+    repeatMode: 'by_schedule',
+    repeatCount: 0,
+  });
+  return [
+    task(1, 'Renew bike insurance', null),
+    { ...base(id(2), spaceId), ...item, type: 'document', title: 'Ideas for the kitchen shelves' },
+    {
+      ...base(id(3), spaceId),
+      ...item,
+      type: 'event',
+      title: 'Dentist — Maya',
+      description: '',
+      allDay: false,
+      startLocal: '2027-01-08T15:30',
+      endLocal: '2027-01-08T16:00',
+      startDate: null,
+      endDate: null,
+      timezone: 'UTC',
+      rrule: null,
+      exceptions: {},
+      startsAt: '2027-01-08T15:30:00.000Z',
+      endsAt: '2027-01-08T16:00:00.000Z',
+      recurrenceEndsAt: '2027-01-08T16:00:00.000Z',
+      location: null,
+    },
+    task(4, 'Ask landlord about the radiator', '2026-12-22'),
+  ];
 }
