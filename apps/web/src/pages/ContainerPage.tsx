@@ -22,10 +22,11 @@ import {
   type ContainerKind,
 } from '../api/para.ts';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
-import { useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
+import { isNotFound, useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
 import { useQuickCheck } from '../api/tasks.ts';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
+import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { SortableList } from '../components/SortableList.tsx';
@@ -95,6 +96,14 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
       </p>
     );
   }
+  if (objectQ.isError && isNotFound(objectQ.error))
+    return (
+      <ContainerUnavailable
+        id={id}
+        noun={noun}
+        back={{ to: listPath, label: isProject ? 'Go to Projects' : 'Go to Areas' }}
+      />
+    );
   if (objectQ.isError || !objectQ.data) {
     return (
       <div className="flex flex-col items-center gap-3 py-8 text-center">

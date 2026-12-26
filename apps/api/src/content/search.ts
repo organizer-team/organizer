@@ -3,6 +3,7 @@ import {
   SearchItemType,
   hasTextRun,
   type ResolvedItem,
+  type SearchHome,
   type SearchItem,
   type SearchPage,
   type SearchQuery,
@@ -55,6 +56,8 @@ interface SearchRow {
   space_name: string;
   title: string;
   state: string | null;
+  home: SearchHome;
+  folder_id: string | null;
   home_path: { id: string; title: string }[];
   /** The snippet window (code points), the match's offset in it (code points), or nulls. */
   snippet_text: string | null;
@@ -132,9 +135,11 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
   const ids = page.map((c) => c.id);
   const W = sql.lit(SNIPPET_LENGTH);
   const L = sql.lit(Array.from(q.q).length);
-  const part = (type: SearchItemType, table: string, folder: string | null) => sql`
+  // `home`: an item's own home column; a folder lives in Resources; a project or area is its kind.
+  const part = (type: SearchItemType, table: string, folder: string | null, home: string) => sql`
     select ${type}::text as type, t.id, t.space_id, t.title,
-           ${folder === null ? sql`null::uuid` : sql.ref(`t.${folder}`)} as folder_id
+           ${folder === null ? sql`null::uuid` : sql.ref(`t.${folder}`)} as folder_id,
+           ${home === 'column' ? sql`t.home::text` : sql`${home}::text`} as home
       from ${sql.table(table)} t where t.id = any(${ids}::uuid[])`;
   const { rows } = await sql<SearchRow>`
     with recursive page (ord, type, id) as (
@@ -142,14 +147,15 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
                            ${ids}::uuid[])
     ),
     hits as materialized (
-      select p.ord, x.type, x.id, x.space_id, x.title, x.folder_id,
+      select p.ord, x.type, x.id, x.space_id, x.title, x.folder_id, x.home,
              entity_state(x.type::entity_type, x.id) as state
         from page p
-        join (${part('project', 'projects', null)} union all ${part('area', 'areas', null)}
-              union all ${part('folder', 'folders', 'parent_id')}
-              union all ${part('document', 'documents', 'folder_id')}
-              union all ${part('task', 'tasks', 'folder_id')}
-              union all ${part('event', 'events', 'folder_id')}) x
+        join (${part('project', 'projects', null, 'project')}
+              union all ${part('area', 'areas', null, 'area')}
+              union all ${part('folder', 'folders', 'parent_id', 'resources')}
+              union all ${part('document', 'documents', 'folder_id', 'column')}
+              union all ${part('task', 'tasks', 'folder_id', 'column')}
+              union all ${part('event', 'events', 'folder_id', 'column')}) x
           on x.id = p.id and x.type = p.type
     ),
     up (start_id, id, parent_id, title, depth) as (
@@ -175,6 +181,7 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
          and substr(d.plain_text, x.pos, ${L}) ilike ${pattern} escape '\\'
     )
     select h.ord, h.type, h.id, h.space_id, s.title as space_name, h.title, h.state,
+           h.home, h.folder_id,
            coalesce((select json_agg(json_build_object('id', up.id, 'title', up.title)
                                      order by up.depth desc)
                        from up where up.start_id = h.folder_id), '[]'::json) as home_path,
@@ -206,6 +213,8 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
       spaceId: r.space_id,
       spaceName: r.space_name,
       title: r.title,
+      home: r.home,
+      folderId: r.folder_id,
       homePath: r.home_path,
       archived: r.state === 'archived',
       ...(snippet === undefined ? {} : { snippet }),

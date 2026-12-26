@@ -174,11 +174,49 @@ describe('Resources', () => {
 
   it('a folder that is gone: the message and the way back', async () => {
     resourcesServer({ root: [] });
+    server.use(
+      http.post(`${API}/api/items/resolve`, () =>
+        HttpResponse.json({ items: [{ id: uuid(7999), status: 'purged' }] }),
+      ),
+    );
     renderAt(`/s/${S}/resources/f/${uuid(7999)}`);
-    expect(
-      await screen.findByText('This folder no longer exists, or it is archived or in the Trash.'),
-    ).toBeVisible();
+    expect(await screen.findByText('This folder no longer exists')).toBeVisible();
     expect(screen.getByRole('link', { name: 'Go to Resources' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('a folder in the trash offers "Open in trash"', async () => {
+    resourcesServer({ root: [] });
+    server.use(
+      http.post(`${API}/api/items/resolve`, () =>
+        HttpResponse.json({
+          items: [{ id: uuid(7999), status: 'trashed', type: 'folder', title: 'Old', spaceId: S }],
+        }),
+      ),
+    );
+    renderAt(`/s/${S}/resources/f/${uuid(7999)}`);
+    expect(await screen.findByText('This folder is in the trash')).toBeVisible();
+    expect(await screen.findByRole('link', { name: 'Open in trash' })).toHaveAttribute(
+      'href',
+      `/s/${S}/trash`,
+    );
+  });
+
+  it('an archived folder: "This folder is archived" with Open Archive', async () => {
+    resourcesServer({ root: [] });
+    server.use(
+      http.post(`${API}/api/items/resolve`, () =>
+        HttpResponse.json({
+          items: [{ id: uuid(7998), status: 'archived', type: 'folder', title: 'Old', spaceId: S }],
+        }),
+      ),
+    );
+    renderAt(`/s/${S}/resources/f/${uuid(7998)}`);
+    expect(await screen.findByText('This folder is archived')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open Archive' })).toHaveAttribute(
+      'href',
+      `/s/${S}/archive`,
+    );
   });
 
   it('New folder creates it in the current folder', async () => {

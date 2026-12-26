@@ -298,6 +298,7 @@ const inviteAt = () =>
   renderAt('/invite/tok123', [
     { path: '/invite/:token', element: <InvitePage /> },
     { path: '/s/:spaceId/inbox', element: <p>space inbox</p> },
+    { path: '/', element: <p>my spaces</p> },
   ]);
 
 describe('Invite accept screen', () => {
@@ -321,6 +322,24 @@ describe('Invite accept screen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Join Garden club' }));
     expect(await screen.findByText('space inbox')).toBeInTheDocument();
     expect(calls[0]).toMatchObject({ body: { token: 'tok123' } });
+  });
+
+  it('Not now goes to my spaces and sends nothing (the invite stays pending); no Decline', async () => {
+    calls.length = 0;
+    let accepted = 0;
+    server.use(
+      http.get(`${API}/api/invites/:token`, () => HttpResponse.json(info)),
+      http.post(`${API}/api/invites/accept`, () => {
+        accepted += 1;
+        return HttpResponse.json({}, { status: 500 });
+      }),
+    );
+    inviteAt();
+    await screen.findByText('Sam Lee invited you as editor.');
+    expect(screen.queryByRole('button', { name: /Decline/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    expect(await screen.findByText('my spaces')).toBeInTheDocument();
+    expect(accepted).toBe(0);
   });
 
   const cases: [string, number, Record<string, unknown>, RegExp][] = [

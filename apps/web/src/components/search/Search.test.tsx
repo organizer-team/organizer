@@ -24,6 +24,8 @@ const hit = (n: number, over: Partial<SearchItem> = {}): SearchItem => ({
   spaceId: S,
   spaceName: 'Personal',
   title: `Buy milk ${n}`,
+  home: 'inbox',
+  folderId: null,
   homePath: [],
   archived: false,
   ...over,
@@ -140,8 +142,20 @@ describe('Search palette', () => {
 describe('Search results page', () => {
   const items = [
     hit(1, { title: 'Milk run' }),
-    hit(2, { type: 'document', title: 'Milk notes', homePath: [{ id: id(50), title: 'Food' }] }),
-    hit(3, { type: 'project', title: 'Milk project', spaceId: FAMILY, spaceName: 'Family' }),
+    hit(2, {
+      type: 'document',
+      title: 'Milk notes',
+      home: 'resources',
+      folderId: id(50),
+      homePath: [{ id: id(50), title: 'Food' }],
+    }),
+    hit(3, {
+      type: 'project',
+      title: 'Milk project',
+      spaceId: FAMILY,
+      spaceName: 'Family',
+      home: 'project',
+    }),
     hit(4, { type: 'event', title: 'Milk day', archived: true }),
   ];
 
@@ -206,6 +220,53 @@ describe('Search results page', () => {
       spaceId: S,
     });
     expect(f.map((i) => i.id)).toEqual([id(4)]);
+    // an item at the Resources root (empty homePath) is Resources, not Inbox (home)
+    const rootItem = hit(5, { home: 'resources', folderId: null });
+    expect(placeOf(rootItem)).toBe('resources');
+    const opts = { types: new Set<never>(), allSpaces: true, spaceId: S };
+    expect(
+      filterResults([items[0]!, rootItem], { ...opts, places: new Set(['inbox']) }).map(
+        (i) => i.id,
+      ),
+    ).toEqual([id(1)]);
+    expect(
+      filterResults([items[0]!, rootItem], { ...opts, places: new Set(['resources']) }).map(
+        (i) => i.id,
+      ),
+    ).toEqual([id(5)]);
+  });
+
+  it('a failed next page stops auto-loading and offers "Couldn’t load more" with Retry', async () => {
+    let n = 0;
+    let fail = true;
+    server.use(
+      http.get(`${API}/api/search`, ({ request }) => {
+        n += 1;
+        if (!new URL(request.url).searchParams.get('cursor'))
+          return HttpResponse.json({
+            items: [hit(1, { spaceId: FAMILY, spaceName: 'Family' })],
+            nextCursor: 'c1',
+            textSearched: true,
+          });
+        if (fail) return HttpResponse.json({ error: 'invalid_request' }, { status: 400 });
+        return HttpResponse.json({
+          items: [hit(2, { title: 'Milk here' })],
+          nextCursor: null,
+          textSearched: true,
+        });
+      }),
+    );
+    renderWith(`/s/${S}/search?q=milk`, <SearchPage />, '/s/:spaceId/search');
+    expect(
+      await screen.findByText('Couldn’t load more', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    const after = n;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(n).toBe(after);
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const list = screen.getByRole('region', { name: 'Search results' });
+    expect(await within(list).findByText('here')).toBeInTheDocument();
   });
 
   it('the query is NFC-normalised', async () => {

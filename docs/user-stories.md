@@ -102,7 +102,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: API returns `403 missing_email` (today generic `403 forbidden`). Manual check before deploy: how Keycloak itself behaves when a Google/GitHub account has no email (it may stop the flow before Organizer).
-**Web status:** not done: c3 ("Sign-in failed. Please try again.") and c4 (the offline message) are covered; c6 shows "Your Organizer account was deleted." with "Delete sign-in account" and "Sign out" (2026-12-25, step 7); open: c1 (a cancel shows "Sign-in failed"), c2 (403 `missing_email` ends in "Couldn't load spaces" with a Retry that never succeeds and no sign-out: before deploy) and the c5 text (2026-12-25, `docs/web-gaps.md`).
+**Web status:** not done: c3 ("Sign-in failed. Please try again.") and c4 (the offline message) are covered; c6 shows "Your Organizer account was deleted." with "Delete sign-in account" and "Sign out" (2026-12-25, step 7); c2: 403 `missing_email` shows "Your account has no email address. Organizer needs an email to sign you in." with the account console link, "Try another account" and "Sign out" (2026-12-25, B9); open: c1 (a cancel shows "Sign-in failed") and the c5 text (2026-12-25, `docs/web-gaps.md`).
 
 ### ON-03 First sign-in creates my personal space
 **As a** new user, **I want** to land in my own space right after my first sign-in, **so that** I can start working at once.
@@ -145,7 +145,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Depends on invite stories and NV-07. Universal links (iOS) / App Links (Android) need domain association files on organizer.zettelkast.com (deploy task; answered: para-model.md k).
-**Web status:** not done: the return to the link after sign-in works; 1–4 for tasks, events and documents (no access, in trash, no longer exists; 2026-12-25); "Open in trash" for editors and owners (2026-12-25, step 7); open: projects, areas and folders; 5: the invite screen keeps the link through sign-in (2026-12-25, step 7); 6 is mobile.
+**Web status:** not done: the return to the link after sign-in works; 1–4 for tasks, events and documents (no access, in trash, no longer exists; 2026-12-25); "Open in trash" for editors and owners (2026-12-25, step 7); projects, areas and folders (2026-12-25, `fix/web-predeploy`); 5: the invite screen keeps the link through sign-in (2026-12-25, step 7); 6 is mobile.
 
 ### ON-06 Session expiry
 **As a** signed-in user, **I want** my session to renew without interrupting me, and to sign in again without losing my work when it cannot, **so that** I don't lose edits.
@@ -240,7 +240,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: new search route. Decided: results include everything the user can open, regardless of role.
-**Web status:** not done: Cmd/Ctrl+K palette (recent items, commands, up to 8 results of the current space with the match highlighted, arrows + Enter, Esc) and the results page `/s/:spaceId/search` (type and place filters, "All spaces" with the space name, snippets with the match, Load more, the "Type 3+ characters to search document text" hint) (2026-12-25, step 7); open: results from all spaces in the palette (current space only, as the step-7 plan asks), grouping by type, switching the active space when opening a result of another space (the item opens by its own URL under the current space), the c4 and c5 texts ("No matches in this space.", "Couldn’t search. Try again." without Retry), the 300 ms debounce in the palette (200 ms).
+**Web status:** not done: Cmd/Ctrl+K palette (recent items, commands, up to 8 results of the current space with the match highlighted, arrows + Enter, Esc) and the results page `/s/:spaceId/search` (type and place filters, "All spaces" with the space name, snippets with the match, Load more, the "Type 3+ characters to search document text" hint) (2026-12-25, step 7); open: results from all spaces in the palette (current space only, as the step-7 plan asks), grouping by type, switching the active space when opening a result of another space (the item opens by its own URL under the current space), the c4 and c5 texts ("No matches in this space.", "Couldn’t search. Try again." without Retry), the 300 ms debounce in the palette (200 ms). The place filter uses the result's `home` (an item at the Resources root counts as Resources); a failed page stops the automatic loading ("Couldn’t load more" with Retry); Cmd/Ctrl+K is ignored in text fields (2026-12-25, B2).
 
 ### NV-06 Quick create
 **As an** editor or owner, **I want** to create a new item from wherever I am, **so that** I can capture things fast.
@@ -267,7 +267,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 5. **Given** I lose access to the space while an item is open, **when** the live update arrives, **then** the item closes and I see the "no access" screen.
 
 **Platform:** both · **Priority:** Must
-**Web status:** not done: tasks, events and documents show the three texts; "Open in trash" for editors and owners on the in-trash screen (2026-12-25, step 7); open: projects, areas and folders, c5 for every screen.
+**Web status:** not done: tasks, events and documents show the three texts; "Open in trash" for editors and owners on the in-trash screen (2026-12-25, step 7); projects, areas and folders too (an archived folder: "Open Archive") (2026-12-25, `fix/web-predeploy`); open: c5 for every screen.
 
 ### NV-08 Mobile navigation
 **As a** mobile user, **I want** navigation that feels native, **so that** the app is easy to use with one hand.
@@ -515,7 +515,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Decided: "Decline" only navigates away. Backend change: the invite screen needs `GET /api/invites/:token` (today there is no way to read an invite before accepting).
-**Web status:** not done: signed out a prompt with "Sign in" (the link is the return target), then the space, inviter and role with "Join <space>", "You joined <space> as <role>" and the space opens; the button is disabled while joining (2026-12-25, step 7); open: "Decline".
+**Web status:** not done: signed out a prompt with "Sign in" (the link is the return target), then the space, inviter and role with "Join <space>", "You joined <space> as <role>" and the space opens; the button is disabled while joining (2026-12-25, step 7); "Not now" goes to my spaces and leaves the invite pending (2026-12-25, B8); open: "Decline" (the API has no decline route).
 
 ### SP-12 Invite errors
 **As an** invited person, **I want** a clear explanation when an invite can't be used, **so that** I know what to do.
@@ -582,7 +582,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 23). Items created without a chosen place go here (NV-06, TK-01).
-**Web status:** not done: the Inbox screen: items newest first with type icon and title (tasks: due date), hover actions (the "⋯" menu below 768 px) Link to… (moves to the Resources root and links), Move to… (folder picker), Archive, multi-select (checkboxes, Shift ranges, Select all) with one Undo toast, keyboard J/K/X/L/M/E/Enter/Esc, quick add (Enter task, "/doc " document, "/event" event panel), live updates, viewers without actions, refused actions restore the rows with the reason (2026-12-25, step 7); open: created by / when, status and assignee in the row, Delete and Done in the row actions, Move to Inbox, c4 ("Link to…" moves to Resources as the step-7 plan asks; linking without moving is in the item's link editor), c5 text ("Inbox is empty — nice" per the step-7 plan, no create buttons), the count in the sidebar, c8 texts.
+**Web status:** not done: the Inbox screen: items newest first with type icon and title (tasks: due date), hover actions (the "⋯" menu below 768 px) Link to… (only links; the row stays and shows the project/area chip), Link & file (Shift+L, also in the selection bar: links and moves to the Resources root, one Undo for both), Move to… (folder picker), Archive, multi-select (checkboxes, Shift ranges, Select all) with one Undo toast, keyboard J/K/X/L/Shift+L/M/E/Enter/Esc, quick add (Enter task, "/doc " document, "/event" event panel), live updates, viewers without actions, refused actions restore the rows with the reason (2026-12-25, step 7); open: created by / when, status and assignee in the row, Delete and Done in the row actions, Move to Inbox, c5 text ("Inbox is empty — nice" per the step-7 plan, no create buttons), the count in the sidebar, c8 texts.
 
 ### PA-03 Create and edit a project
 **As an** editor or owner, **I want** to create projects with a deadline and status, **so that** I can track outcomes with an end.
@@ -912,7 +912,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Offline editing is not a v1 goal; unsent changes live only in the open editor and are lost if the tab is closed.
-**Web status:** not done: the connection indicator (Connected / Reconnecting / Offline after 30 s or no network; edits stay in the local Yjs document and are sent on reconnect) (2026-12-25); "Saving…" / "Saved" in the header (a title save or edits the server has not confirmed) (2026-12-25, step 7); open: the leave confirmation.
+**Web status:** not done: the connection indicator (Connected / Reconnecting / Offline after 30 s or no network; edits stay in the local Yjs document and are sent on reconnect) (2026-12-25); "Saving…" / "Saved" in the header (a title save or edits the server has not confirmed) (2026-12-25, step 7); the leave confirmation ("You have unsent changes. Leave anyway?" inside the app, `beforeunload` for the tab) while a title save or editor changes are unconfirmed (2026-12-25, B3).
 
 ### DC-08 Access changes while a document is open
 **As a** member, **I want** the open document to follow changes to my access or to the document itself, **so that** I never edit something I'm no longer allowed to.
@@ -1092,7 +1092,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** The description is not co-edited in real time (only documents are). Description: plain text, at most 10 000 characters (answered: para-model.md b.2).
 
-**Web status:** not done: title saved on blur or Enter (Esc reverts, empty refused with "A title is required"), description autosaved 1 s after typing and on blur with "Saving…" / "Saved", URLs clickable, placeholder "Add a description" (2026-12-25); open: double-click edit in lists, c6 "Keep theirs / Use mine" (the panel applies theirs with the toast "Updated by <name> — your change was not applied").
+**Web status:** not done: title saved on blur or Enter (Esc reverts, empty refused with "A title is required"), description autosaved 1 s after typing and on blur with "Saving…" / "Saved", URLs clickable, placeholder "Add a description" (2026-12-25); a failed or conflicting title or description save keeps the typed text with "Not saved — Retry" and "Use theirs" (2026-12-25, B4); open: double-click edit in lists, the full c6 "Keep theirs / Use mine" dialog.
 
 ### TK-07 Space-wide "Tasks" view
 **As a** member, **I want** to see all tasks of the space in one list with filters, **so that** I can plan my work across areas.
@@ -1221,7 +1221,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Platform:** both · **Priority:** Must
 **Notes:** Editing a recurring event follows EV-06.
 
-**Web status:** not done: the event panel under Calendar, Agenda and project/area pages (`…/events/:id`): title, start/end, all day, multi-day, repeat, location, description (links), linked projects and areas, created / updated, menu Copy link / Archive / Delete, autosave per field with `baseVersion`, 409 toast with the fresh value, viewers read only, not found / no access / in trash texts (2026-12-25); open: the event's own zone note, home breadcrumbs, Move to…, Version history, the conflict choice; participants are not built (no schema).
+**Web status:** not done: the event panel under Calendar, Agenda and project/area pages (`…/events/:id`): title, start/end, all day, multi-day, repeat, location, description (links), linked projects and areas, created / updated, menu Copy link / Archive / Delete, autosave per field with `baseVersion`, a failed or conflicting title, description or location save keeps the typed text with "Not saved — Retry" and "Use theirs" (2026-12-25, B4), viewers read only, not found / no access / in trash texts (2026-12-25); open: the event's own zone note, home breadcrumbs, Move to…, Version history, the conflict choice; participants are not built (no schema).
 
 ### EV-03 All-day and multi-day events
 **As a** member, **I want** all-day and multi-day events, **so that** holidays, trips and deadlines without a time are shown properly.
@@ -1753,7 +1753,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 3. **Given** I reload after a crash, **when** the app starts, **then** I return to the same URL.
 
 **Platform:** both · **Priority:** Must
-**Web status:** not done: open: 1–3 (no error boundaries; the router's default error page) (2026-12-25, `docs/web-gaps.md`).
+**Web status:** not done: every route has an error boundary ("Something went wrong" with "Reload", the error logged to the console) (2026-12-25, `fix/web-predeploy`); open: the texts of 1–3 and "Copy error details".
 
 ### CE-07 New app version
 **As a** member, **I want** to know when a new version is needed, **so that** the app keeps working with the server.

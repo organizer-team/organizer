@@ -22,6 +22,7 @@ import {
   UpdateFolderBody,
   UpdateProjectBody,
   type ItemType,
+  type TaskListLink,
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
@@ -366,13 +367,25 @@ export function registerParaRoutes(
         }
         order by x.at desc, x.id
         limit ${q.limit + 1}`.execute(trx);
-      return { rows, loaded: await loadTyped(trx, rows.slice(0, q.limit)) };
+      const shown = rows.slice(0, q.limit);
+      return {
+        rows,
+        loaded: await loadTyped(trx, shown),
+        links: await inboxLinksOf(
+          trx,
+          id,
+          shown.map((r) => r.id),
+        ),
+      };
     });
     return InboxPage.parse(
       toPage(
         result.rows,
         q.limit,
-        (r) => result.loaded.get(r.id),
+        (r) => {
+          const item = result.loaded.get(r.id);
+          return item && { ...item, links: result.links.get(r.id) ?? [] };
+        },
         (r) => [r.at_text, r.id],
       ),
     );
@@ -531,4 +544,35 @@ export function registerParaRoutes(
     const q = parse(AreasQuery, request.query);
     return AreasPage.parse(await tx(me.id, (trx) => listAreas(trx, id, q, now())));
   });
+}
+
+/**
+ * The direct links of Inbox items to active projects and areas (the row chips), one query per page:
+ * like the Tasks view's `links` (link position, then owner id).
+ */
+async function inboxLinksOf(
+  trx: Transaction<DB>,
+  spaceId: string,
+  itemIds: string[],
+): Promise<Map<string, TaskListLink[]>> {
+  const out = new Map<string, TaskListLink[]>();
+  if (itemIds.length === 0) return out;
+  const { rows } = await sql<{ item_id: string } & TaskListLink>`
+    with owners (id, title, kind) as (
+      select t.id, t.title, 'project' from projects t
+       where t.space_id = ${spaceId} and ${activeInList('project')}
+      union all
+      select t.id, t.title, 'area' from areas t
+       where t.space_id = ${spaceId} and ${activeInList('area')})
+    select coalesce(l.document_id, l.task_id, l.event_id) as item_id, o.id, o.title, o.kind
+      from item_links l join owners o on o.id = coalesce(l.project_id, l.area_id)
+     where l.document_id = any(${itemIds}::uuid[]) or l.task_id = any(${itemIds}::uuid[])
+        or l.event_id = any(${itemIds}::uuid[])
+     order by item_id, l.position collate "C", o.id`.execute(trx);
+  for (const r of rows) {
+    const list = out.get(r.item_id) ?? [];
+    list.push({ id: r.id, title: r.title, kind: r.kind });
+    out.set(r.item_id, list);
+  }
+  return out;
 }

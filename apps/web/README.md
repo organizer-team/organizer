@@ -102,8 +102,10 @@ variable has a dev default for http://localhost:5173:
   (date only), assignee, repeat at once; the title on blur or Enter (required, ≤ 200; Esc reverts); the
   description 1 s after the last keystroke and on blur ("Saving…" / "Saved"; plain text, `http(s)://`
   URLs shown as links, never HTML). A focused text field keeps its `baseVersion` from the focus, so a
-  change by someone else meanwhile answers 409: the fresh value and "Updated by <name> — your change was
-  not applied". A live update never overwrites a focused field; on blur the fresh value shows with
+  change by someone else meanwhile answers 409 with the toast "Updated by <name> — your change was not
+  applied". A refused title, description (or, in the event panel, location) save keeps the typed text
+  with "Not saved — Retry" (saved again over the latest version) and "Use theirs" (the server's value);
+  after a refused description save the automatic saves wait for Retry. A live update never overwrites a focused field; on blur the fresh value shows with
   "Changed by <name>". Viewers and archived tasks: read only. Done on a routine follows the checkbox
   rules (Ask me: the date picker first). Actions: Copy link, Archive, Delete (Undo 5 s).
 - Repeat editor (inside the panel): None, Daily, Weekly (weekdays), Monthly (on day N / on the Nth
@@ -209,11 +211,13 @@ variable has a dev default for http://localhost:5173:
 'archive' | 'trash']`, refreshed by live updates of items, folders, projects and areas).
 - Inbox `/s/:spaceId/inbox` (`pages/InboxPage.tsx`): `GET …/inbox`, newest first; the add row (Enter: a
   task; `/doc Title`: a document; `/event`: the new event panel; Shift+Enter adds and opens). Row actions
-  on hover (the "⋯" menu below 768 px): Link to… (an active project or an area: moved to the Resources
-  root, then `POST /api/links/batch`), Move to… (folder picker, `POST …/move`), Archive (`POST
+  on hover (the "⋯" menu below 768 px): Link to… (an active project or an area: only
+  `POST /api/links/batch`; the row stays and shows its project and area chips from the
+  list's `links`, refetched after an action and on every `link.*` live event), Link & file (the same, after a move to the Resources root), Move to… (folder picker, `POST …/move`), Archive (`POST
 …/archive` with `baseVersion`). Checkboxes, Shift+click ranges and Select all act on the selection;
-  every action shows ONE toast with Undo for all items (unarchive; links removed and moved back).
-  Keyboard (not in text fields, not while a dialog is open): J/K, X, L, M, E, Enter, Esc. Tasks and
+  every action shows ONE toast with Undo for all items (unarchive; Link to…: links removed; Link & file:
+  links removed and moved back). Keyboard (not in text fields, not while a dialog is open): J/K, X, L,
+  Shift+L (Link & file), M, E, Enter, Esc. Tasks and
   events open in their panels over the Inbox, documents on their page.
 - Resources `/s/:spaceId/resources`, `/s/:spaceId/resources/f/:folderId` (`pages/ResourcesPage.tsx`):
   breadcrumb from the folder tree (`GET …/folders`), subfolders first, then items and links ("Link"
@@ -234,7 +238,9 @@ variable has a dev default for http://localhost:5173:
   owners.
 - Document page: "Restore this version?" confirmation ("The current text is kept as a version."), and a
   "Saving… / Saved" indicator (a title save in flight or local edits the co-editing server has not
-  confirmed, the provider's unsynced count). Undo of an event change or a cancelled occurrence first
+  confirmed, the provider's unsynced count). While either is pending, in-app navigation asks "You have
+  unsent changes. Leave anyway?" (router blocker, `lib/leave-guard.tsx`) and closing or reloading the
+  tab triggers `beforeunload`; nothing is asked once everything is synced. Undo of an event change or a cancelled occurrence first
   reads the event: if someone changed it since, nothing is restored ("Changed by <name> since — can't
   undo").
 - Stories `Storage/Screens` (every screen, dialog, empty and error state, four Theme × Style); e2e
@@ -244,7 +250,8 @@ variable has a dev default for http://localhost:5173:
 
 - Data in `api/people.ts`; recent items in `lib/recent.ts` (localStorage `organizer.recent`, at most 10,
   recorded when an item is opened from the palette or the results page and when a document loads).
-- Search palette (`components/search/SearchPalette.tsx`): Cmd/Ctrl+K anywhere in the shell (not
+- Search palette (`components/search/SearchPalette.tsx`): Cmd/Ctrl+K anywhere in the shell (not in a
+  text input or textarea, not
   inside the document editor, which keeps its own shortcuts) or the sidebar Search button; Esc closes.
   Empty: recent items of the current space and commands (New task / document / event for editors,
   Go to Agenda / Tasks / Projects / Areas / Inbox / Calendar, Switch to <space>). Typing (2+ characters,
@@ -254,10 +261,11 @@ variable has a dev default for http://localhost:5173:
 - Results page `/s/:spaceId/search` (`pages/SearchPage.tsx`): type filters (Tasks, Documents, Events,
   Projects, Areas), place filters (Inbox, Resources, Archive), "All spaces" (the space name per row),
   snippets of document text, Load more; `textSearched: false` shows "Type 3+ characters to search
-  document text". The filters are applied to the loaded pages: the API has no type or place filter and
-  the result has no `home`, so "Inbox" means an item with an empty `homePath` (an item at the Resources
-  root counts as Inbox; known limitation, no API change). When the filters hide every loaded result,
-  up to 5 pages load by themselves, then "No results on the pages loaded so far." with Load more.
+  document text". The filters are applied to the loaded pages (the API has no type or place filter);
+  the place comes from the result's `home` (`inbox`, `resources`; archived rows: Archive). When the
+  filters hide every loaded result, up to 5 pages load by themselves, then "No results on the pages
+  loaded so far." with Load more. A failed page stops every automatic load and shows "Couldn’t load
+  more" with Retry (no request loop).
 - Space switcher: switching keeps the current section (Inbox, Agenda, Projects, Areas, Resources,
   Tasks, Calendar, Archive, Trash, Search, Settings), else opens the Inbox.
 - Space settings `/s/:spaceId/settings` (`pages/SpaceSettingsPage.tsx`): name (owners; `baseVersion`),
@@ -268,7 +276,8 @@ variable has a dev default for http://localhost:5173:
 - Deleted spaces `/spaces/deleted` (`pages/DeletedSpacesPage.tsx`): `GET /api/spaces/trash` with Restore.
 - Invite `/invite/:token` (`pages/InvitePage.tsx`, outside the shell): signed out a prompt whose
   "Sign in" keeps the link as the return target; signed in the space, inviter and role from
-  `GET /api/invites/:token` and "Join <space>" (`POST /api/invites/accept`). Every error code has its
+  `GET /api/invites/:token`, "Join <space>" (`POST /api/invites/accept`) and "Not now" (to `/`,
+  nothing sent, the invite stays pending; the API has no decline route). Every error code has its
   own screen (`invite_not_found`, `invite_expired`, `invite_revoked`, `invite_used`, `space_deleted`,
   `invite_email_mismatch` with the masked email, `email_not_verified`, `already_member` with a link to
   the space, `personal_space`).
@@ -280,7 +289,23 @@ variable has a dev default for http://localhost:5173:
   `kc_action=delete_account`. The callback with `kc_action_status=cancelled|error` shows "Your sign-in
   account was not deleted" ("Delete sign-in account" / "Try again", "Back to sign-in"); a 403
   `account_deleted` from `/api/me` or `/api/spaces` shows "Your Organizer account was deleted." ("Delete sign-in account", "Sign out").
+  A 403 `missing_email` shows "Your account has no email address." (`components/MissingEmailScreen.tsx`,
+  ON-02 c2) with a link to the Keycloak account console (`<authority>/account`), "Try another account"
+  (`Session.switchAccount()`: our tokens dropped, sign-in again with `prompt=login`) and "Sign out"; no
+  Retry.
 - Stories `People/Screens`; e2e `e2e/people.spec.ts`.
+
+## Safety screens (2026-12-25)
+
+- Every route has an error boundary (`components/RouteError.tsx`, `withErrorBoundaries` in
+  `routes.tsx`): "Something went wrong" with "Reload", the error logged with `console.error`; the
+  nearest boundary catches, so the shell stays around a broken screen.
+- A project, area or folder that answers 404 (`components/storage/Unavailable.tsx`): `POST
+/api/items/resolve` picks "This <kind> no longer exists", "You don’t have access to this <kind>" or
+  "This <kind> is in the trash" (with "Open in trash" for editors and owners; an archived folder: "This
+  folder is archived" with "Open Archive") and a way back; no Retry.
+- Cmd/Ctrl+K does not open the palette from a text input or textarea (the palette's own field excepted).
+- Stories `Safety/Screens`; e2e `e2e/predeploy.spec.ts`.
 
 ## Content Security Policy (production)
 

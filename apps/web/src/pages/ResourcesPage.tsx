@@ -24,6 +24,7 @@ import {
   NameDialog,
   RowMenu,
 } from '../components/storage/pickers.tsx';
+import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
@@ -274,12 +275,12 @@ function ResourcesContent({
             Loading…
           </p>
         ) : notFound ? (
-          <div className="flex flex-col items-center gap-3 py-8 text-center">
-            <p>This folder no longer exists, or it is archived or in the Trash.</p>
-            <Button asChild variant="outline">
-              <Link to={`/s/${spaceId}/resources`}>Go to Resources</Link>
-            </Button>
-          </div>
+          <ContainerUnavailable
+            id={folderId ?? ''}
+            noun="folder"
+            back={{ to: `/s/${spaceId}/resources`, label: 'Go to Resources' }}
+            archiveTo={`/s/${spaceId}/archive`}
+          />
         ) : list.isError && !list.data ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t load this folder.</p>

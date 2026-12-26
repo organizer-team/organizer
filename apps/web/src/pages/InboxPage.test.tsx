@@ -40,8 +40,25 @@ function inboxServer(
     return call;
   };
   const find = (id: string) => initial.find((i) => i.id === id)!;
+  // the links each item has (its chips): link id → { item id, owner }
+  const links = new Map<string, { to: string; from: { type: string; id: string } }>();
+  const titles: Record<string, string> = { [uuid(1001)]: 'Holiday', [uuid(2001)]: 'Health' };
   server.use(
-    http.get(`${API}/api/spaces/:id/inbox`, () => HttpResponse.json({ items, nextCursor: null })),
+    http.get(`${API}/api/spaces/:id/inbox`, () =>
+      HttpResponse.json({
+        items: items.map((i) => ({
+          ...i,
+          links: [...links.values()]
+            .filter((l) => l.to === i.id)
+            .map((l) => ({
+              id: l.from.id,
+              title: titles[l.from.id] ?? 'X',
+              kind: l.from.type,
+            })),
+        })),
+        nextCursor: null,
+      }),
+    ),
     http.get(`${API}/api/spaces/:id/members`, () => HttpResponse.json({ members: [] })),
     http.get(`${API}/api/spaces/:id/folders`, () =>
       HttpResponse.json({ folders: [folderNode(1), folderNode(2, 1, 'Recipes')] }),
@@ -74,7 +91,12 @@ function inboxServer(
     }),
     http.post(`${API}/api/links/batch`, async ({ request }) => {
       const c = await record(request);
-      const body = c.body as { add?: { from: unknown; to: unknown }[]; remove?: string[] };
+      const body = c.body as {
+        add?: { from: { type: string; id: string }; to: { id: string } }[];
+        remove?: string[];
+      };
+      (body.add ?? []).forEach((a, i) => links.set(uuid(9800 + i), { to: a.to.id, from: a.from }));
+      if (!opts.failRemove) for (const id of body.remove ?? []) links.delete(id);
       return HttpResponse.json({
         results: [
           ...(body.add ?? []).map((a, i) => ({
@@ -231,22 +253,45 @@ describe('Inbox', () => {
     ]);
   });
 
-  it('Select all, then Link to… a project: to Resources and linked; Undo unlinks and returns', async () => {
+  it('Link to… only links: the item stays in the Inbox with the chip; Undo removes the link', async () => {
+    const { calls } = inboxServer([taskItem(1), docItem(2)]);
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Link to…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link “Task 1” to…' });
+    expect(within(dialog).getByText(/stays where it is/)).toBeInTheDocument();
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
+    expect(await screen.findByText('Linked “Task 1” to Holiday')).toBeVisible();
+    expect(calls.filter((c) => c.path.endsWith('/move'))).toEqual([]);
+    expect(screen.getByRole('link', { name: 'Task 1' })).toBeVisible();
+    const chips = await screen.findByRole('list', { name: 'Links of Task 1' });
+    expect(chips).toHaveTextContent('Holiday');
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Links of Task 1' })).toBeNull());
+    expect(calls.filter((c) => (c.body as { remove?: unknown })?.remove)).toEqual([
+      expect.objectContaining({ body: { remove: [uuid(9800)] } }),
+    ]);
+    expect(calls.filter((c) => c.path.endsWith('/move'))).toEqual([]);
+    expect(screen.getByRole('link', { name: 'Task 1' })).toBeVisible();
+  });
+
+  it('Select all, then Link & file: to Resources and linked; one Undo unlinks and returns', async () => {
     const { calls } = inboxServer([taskItem(1), docItem(2)]);
     renderInbox();
     await rows();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
     expect(screen.getByText('2 selected')).toBeVisible();
     const bar = screen.getByRole('toolbar', { name: 'Selection' });
-    await userEvent.click(within(bar).getByRole('button', { name: 'Link to…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Link 2 items to…' });
+    await userEvent.click(within(bar).getByRole('button', { name: 'Link & file' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link & file 2 items' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
-    expect(await screen.findByText('Linked 2 items to Holiday')).toBeVisible();
+    expect(await screen.findByText('Linked and filed 2 items (Holiday)')).toBeVisible();
     expect(calls.find((c) => c.path.includes(uuid(3001)))).toEqual({
       method: 'POST',
       path: `/api/tasks/${uuid(3001)}/move`,
       body: { home: 'resources' },
     });
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Task 1' })).toBeNull());
     // the moves first, then ONE batch with both links
     const batches = calls.filter((c) => c.path === '/api/links/batch');
     expect(batches).toHaveLength(1);
@@ -265,14 +310,15 @@ describe('Inbox', () => {
     await waitFor(() =>
       expect(calls.filter((c) => (c.body as { home?: string })?.home === 'inbox')).toHaveLength(2),
     );
+    expect(await screen.findByRole('link', { name: 'Task 1' })).toBeVisible();
   });
 
-  it('Undo of Link to…: an item whose link could not be removed is not moved back', async () => {
+  it('Undo of Link & file: an item whose link could not be removed is not moved back', async () => {
     const { calls } = inboxServer([taskItem(1)], { failRemove: true });
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Link to…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Link “Task 1” to…' });
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Link & file' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link & file “Task 1”' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Couldn’t undo 1 item. Try again')).toBeVisible();
@@ -317,13 +363,17 @@ describe('Inbox', () => {
     );
   });
 
-  it('keyboard: L and M open the pickers for the current row; Enter opens it', async () => {
+  it('keyboard: L, Shift+L and M open the pickers for the current row; Enter opens it', async () => {
     inboxServer(three());
     const { router } = renderInbox();
     await rows();
     await userEvent.keyboard('j');
     await userEvent.keyboard('l');
     expect(await screen.findByRole('dialog', { name: 'Link “Task 1” to…' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.keyboard('{Shift>}L{/Shift}');
+    expect(await screen.findByRole('dialog', { name: 'Link & file “Task 1”' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await userEvent.keyboard('m');

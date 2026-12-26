@@ -267,11 +267,26 @@ describe('lists', () => {
     ).toMatchObject({ entry: 'link', linkId: id });
   });
 
-  it('inbox items carry their type', () => {
+  it('inbox items carry their type and links', () => {
+    const link = { id, title: 'Trip', kind: 'project' };
     expect(
-      InboxPage.parse({ items: [{ ...doc, home: 'inbox', type: 'document' }], nextCursor: null })
-        .items[0],
-    ).toMatchObject({ type: 'document' });
+      InboxPage.parse({
+        items: [{ ...doc, home: 'inbox', type: 'document', links: [link] }],
+        nextCursor: null,
+      }).items[0],
+    ).toMatchObject({ type: 'document', links: [link] });
     expect(InboxPage.safeParse({ items: [doc], nextCursor: null }).success).toBe(false);
+    expect(
+      InboxPage.safeParse({
+        items: [{ ...doc, home: 'inbox', type: 'document' }],
+        nextCursor: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      InboxPage.safeParse({
+        items: [{ ...doc, home: 'inbox', type: 'document', links: [{ ...link, kind: 'folder' }] }],
+        nextCursor: null,
+      }).success,
+    ).toBe(false);
   });
 });

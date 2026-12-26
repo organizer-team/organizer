@@ -1,6 +1,6 @@
-import type { TypedItem } from '@organizer/shared';
+import type { InboxItem } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { Archive, FolderInput, Inbox, Link2, Plus } from 'lucide-react';
+import { Archive, FolderCheck, FolderInput, Inbox, Link2, Plus } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
@@ -31,9 +31,10 @@ import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { PageTitle } from './PageHeader.tsx';
 
-// Inbox (IN-01…IN-06, plan section 5, step 7): everything new lands here; triage with Link to…,
-// Move to… and Archive, one row or a selection, with the mouse or the keyboard (J/K, X, L, M, E,
-// Enter, Esc); one Undo toast per action.
+// Inbox (IN-01…IN-06, plan section 5, step 7): everything new lands here; triage with Link to…
+// (links only, the item stays with a chip; PA-02 c4), Link & file (links and moves to the Resources
+// root), Move to… and Archive, one row or a selection, with the mouse or the keyboard (J/K, X, L,
+// Shift+L, M, E, Enter, Esc); one Undo toast per action.
 
 /** Whether a key press belongs to a text field (shortcuts stay off there; checkboxes are fine). */
 export function isTyping(target: EventTarget | null): boolean {
@@ -44,7 +45,7 @@ export function isTyping(target: EventTarget | null): boolean {
   return t.tagName === 'TEXTAREA' || t.tagName === 'SELECT';
 }
 
-type Dialog = { kind: 'link' | 'move'; items: ItemRef[] } | null;
+type Dialog = { kind: 'link' | 'linkFile' | 'move'; items: ItemRef[] } | null;
 
 const whatOf = (items: ItemRef[]) =>
   items.length === 1 ? `“${titleOf(items[0]!.title, items[0]!.type)}”` : `${items.length} items`;
@@ -61,7 +62,7 @@ export function InboxPage() {
 
 function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const list = useInbox(spaceId);
-  const items = itemsOf<TypedItem>(list.data);
+  const items = itemsOf<InboxItem>(list.data);
   const canEdit = useCanEdit(spaceId);
   const actions = useItemActions(spaceId, listKey(spaceId, 'inbox'));
   const navigate = useNavigate();
@@ -80,7 +81,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   if ([...selected].some((id) => !shown.has(id)))
     setSelected(new Set([...selected].filter((id) => shown.has(id))));
 
-  const open = (item: TypedItem) => {
+  const open = (item: InboxItem) => {
     if (item.type === 'document') {
       void navigate(documentPath(spaceId, item.id), {
         state: { from: { path: base, label: 'Inbox' } },
@@ -98,7 +99,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   };
 
   /** The rows an action applies to: the selection, else the given (or the cursor's) row. */
-  const targetsFor = (row?: TypedItem): ItemRef[] => {
+  const targetsFor = (row?: InboxItem): ItemRef[] => {
     if (row && !selected.has(row.id)) return [refOf(row)];
     if (selection.length > 0) return selection.map(refOf);
     const at = items.find((i) => i.id === cursor);
@@ -186,7 +187,8 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       if (targets.length === 0) return;
       e.preventDefault();
       if (k === 'e') h.run(targets, { kind: 'archive' });
-      else setDialog({ kind: k === 'l' ? 'link' : 'move', items: targets });
+      else if (k === 'l') setDialog({ kind: e.shiftKey ? 'linkFile' : 'link', items: targets });
+      else setDialog({ kind: 'move', items: targets });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -233,6 +235,14 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
               >
                 <Link2 aria-hidden="true" />
                 Link to…
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDialog({ kind: 'linkFile', items: selection.map(refOf) })}
+              >
+                <FolderCheck aria-hidden="true" />
+                Link &amp; file
               </Button>
               <Button
                 size="sm"
@@ -292,6 +302,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 onToggle={(shift) => toggle(item.id, shift)}
                 onFocus={() => setCursor(item.id)}
                 onLink={() => setDialog({ kind: 'link', items: targetsFor(item) })}
+                onLinkFile={() => setDialog({ kind: 'linkFile', items: targetsFor(item) })}
                 onMove={() => setDialog({ kind: 'move', items: targetsFor(item) })}
                 onArchive={() => run(targetsFor(item), { kind: 'archive' })}
               />
@@ -306,17 +317,20 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       </section>
       {canEdit && (
         <p className="mt-4 hidden text-xs text-muted md:block">
-          Keys: J/K next/previous · X select · L link · M move · E archive · Enter open · Esc clear
+          Keys: J/K next/previous · X select · L link · Shift+L link &amp; file · M move · E archive
+          · Enter open · Esc clear
         </p>
       )}
 
       <LinkToDialog
-        open={dialog?.kind === 'link'}
+        open={dialog?.kind === 'link' || dialog?.kind === 'linkFile'}
+        file={dialog?.kind === 'linkFile'}
         spaceId={spaceId}
         what={dialog ? whatOf(dialog.items) : ''}
         onClose={() => setDialog(null)}
         onPick={(target) => {
-          if (dialog) run(dialog.items, { kind: 'link', target });
+          if (dialog?.kind === 'link' || dialog?.kind === 'linkFile')
+            run(dialog.items, { kind: dialog.kind, target });
         }}
       />
       <FolderPickerDialog
@@ -342,10 +356,11 @@ function InboxRow({
   onToggle,
   onFocus,
   onLink,
+  onLinkFile,
   onMove,
   onArchive,
 }: {
-  item: TypedItem;
+  item: InboxItem;
   spaceId: string;
   base: string;
   canEdit: boolean;
@@ -354,9 +369,11 @@ function InboxRow({
   onToggle: (shift: boolean) => void;
   onFocus: () => void;
   onLink: () => void;
+  onLinkFile: () => void;
   onMove: () => void;
   onArchive: () => void;
 }) {
+  const chips = item.links;
   const title = titleOf(item.title, item.type);
   const taskLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
@@ -398,6 +415,18 @@ function InboxRow({
       >
         {title}
       </Link>
+      {chips.length > 0 && (
+        <ul aria-label={`Links of ${title}`} className="flex shrink-0 flex-wrap gap-1">
+          {chips.map((c) => (
+            <li
+              key={`${c.kind}:${c.id}`}
+              className="max-w-40 truncate rounded-full border border-border bg-surface px-2 text-xs text-muted"
+            >
+              {c.title}
+            </li>
+          ))}
+        </ul>
+      )}
       <span className="hidden text-xs text-muted sm:inline">
         {kindLabels[item.type]}
         {item.type === 'task' && item.dueDate ? ` · due ${formatDate(item.dueDate)}` : ''}
@@ -413,6 +442,15 @@ function InboxRow({
               onClick={onLink}
             >
               <Link2 aria-hidden="true" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Link & file"
+              title="Link & file (Shift+L)"
+              onClick={onLinkFile}
+            >
+              <FolderCheck aria-hidden="true" />
             </Button>
             <Button
               size="icon"
@@ -438,6 +476,7 @@ function InboxRow({
             className="md:hidden"
             actions={[
               { label: 'Link to…', onSelect: onLink },
+              { label: 'Link & file', onSelect: onLinkFile },
               { label: 'Move to…', onSelect: onMove },
               { label: 'Archive', onSelect: onArchive },
             ]}

@@ -11,12 +11,14 @@ test.beforeEach(async ({ page }) => {
   await mockOidc(page);
 });
 
-test('triage three Inbox items with the keyboard (link, move, archive) and Undo', async ({
+test('triage three Inbox items with the keyboard (link & file, move, archive) and Undo', async ({
   page,
 }) => {
-  await mockApi(page, { projects: [e2eProject(1, 'Garden')] });
+  const garden = e2eProject(1, 'Garden');
+  await mockApi(page, { projects: [garden] });
   const travel = storageFolder(1, 'Travel');
   const api = await mockStorage(page, {
+    titles: { [garden.id]: 'Garden' },
     items: [
       storageTask(1, 'Buy seeds'),
       storageTask(2, 'Book hotel'),
@@ -28,15 +30,15 @@ test('triage three Inbox items with the keyboard (link, move, archive) and Undo'
   const list = page.getByRole('region', { name: 'Inbox items' });
   await expect(list.getByRole('listitem')).toHaveCount(3);
 
-  // 1. Link "Buy seeds" to the Garden project
+  // 1. Link & file "Buy seeds" with the Garden project (Shift+L): linked and moved to Resources
   await page.keyboard.press('j');
   await expect(list.getByRole('link', { name: 'Buy seeds' })).toBeFocused();
-  await page.keyboard.press('l');
+  await page.keyboard.press('Shift+L');
   await page
-    .getByRole('dialog', { name: 'Link “Buy seeds” to…' })
+    .getByRole('dialog', { name: 'Link & file “Buy seeds”' })
     .getByRole('button', { name: 'Garden' })
     .click();
-  await expect(page.getByText('Linked “Buy seeds” to Garden')).toBeVisible();
+  await expect(page.getByText('Linked and filed “Buy seeds” (Garden)')).toBeVisible();
   await expect(list.getByRole('listitem')).toHaveCount(2);
 
   // 2. Move "Book hotel" to the Travel folder
@@ -67,6 +69,68 @@ test('triage three Inbox items with the keyboard (link, move, archive) and Undo'
   expect(api.links).toHaveLength(1);
   expect(api.items.find((i) => i.title === 'Book hotel')).toMatchObject({ folderId: travel.id });
   expect(api.items.find((i) => i.title === 'Old receipt')).toMatchObject({ archivedAt: null });
+});
+
+test('Link to… keeps the item in the Inbox with its chip; Undo removes the link', async ({
+  page,
+}) => {
+  const garden = e2eProject(1, 'Garden');
+  await mockApi(page, { projects: [garden] });
+  const api = await mockStorage(page, {
+    titles: { [garden.id]: 'Garden' },
+    items: [storageTask(1, 'Buy seeds')],
+  });
+  await page.goto(`/s/${FAMILY}/inbox`);
+  const list = page.getByRole('region', { name: 'Inbox items' });
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  await page.keyboard.press('j');
+  await expect(list.getByRole('link', { name: 'Buy seeds' })).toBeFocused();
+  await page.keyboard.press('l');
+  await page
+    .getByRole('dialog', { name: 'Link “Buy seeds” to…' })
+    .getByRole('button', { name: 'Garden' })
+    .click();
+  await expect(page.getByText('Linked “Buy seeds” to Garden')).toBeVisible();
+  await expect(list.getByRole('link', { name: 'Buy seeds' })).toBeVisible();
+  await expect(list.getByRole('list', { name: 'Links of Buy seeds' })).toHaveText('Garden');
+  expect(api.items[0]).toMatchObject({ home: 'inbox' });
+  await page
+    .locator('[data-tone="info"]')
+    .filter({ hasText: 'Linked “Buy seeds” to Garden' })
+    .getByRole('button', { name: 'Undo' })
+    .click();
+  await expect(list.getByRole('list', { name: 'Links of Buy seeds' })).toHaveCount(0);
+  await expect(list.getByRole('link', { name: 'Buy seeds' })).toBeVisible();
+  expect(api.links).toHaveLength(0);
+});
+
+test('Link & file moves the item to Resources; one Undo unlinks it and brings it back', async ({
+  page,
+}) => {
+  const garden = e2eProject(1, 'Garden');
+  await mockApi(page, { projects: [garden] });
+  const api = await mockStorage(page, {
+    titles: { [garden.id]: 'Garden' },
+    items: [storageTask(1, 'Buy seeds')],
+  });
+  await page.goto(`/s/${FAMILY}/inbox`);
+  const list = page.getByRole('region', { name: 'Inbox items' });
+  await list.getByRole('button', { name: 'Link & file' }).click({ force: true });
+  await page
+    .getByRole('dialog', { name: 'Link & file “Buy seeds”' })
+    .getByRole('button', { name: 'Garden' })
+    .click();
+  await expect(page.getByText('Inbox is empty — nice')).toBeVisible();
+  expect(api.items[0]).toMatchObject({ home: 'resources', folderId: null });
+  expect(api.links).toHaveLength(1);
+  await page
+    .locator('[data-tone="info"]')
+    .filter({ hasText: 'Linked and filed' })
+    .getByRole('button', { name: 'Undo' })
+    .click();
+  await expect(list.getByRole('link', { name: 'Buy seeds' })).toBeVisible();
+  await expect.poll(() => api.links.length).toBe(0);
+  expect(api.items[0]).toMatchObject({ home: 'inbox' });
 });
 
 test('move a document between folders', async ({ page }) => {

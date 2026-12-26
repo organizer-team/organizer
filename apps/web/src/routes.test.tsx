@@ -87,6 +87,68 @@ describe('routes', () => {
     ).toBeInTheDocument();
   });
 
+  it('403 missing_email shows the missing-email screen (no Retry), Try another account, Sign out', async () => {
+    mockMatchMedia();
+    const { ApiError } = await import('@organizer/shared');
+    const missing = () =>
+      Promise.reject(new ApiError(403, 'missing_email', { error: 'missing_email' }, null));
+    const switchAccount = vi.fn(async () => {});
+    const signOut = vi.fn(async () => {});
+    const api = fakeApi({ getMe: missing, getSpaces: missing });
+    const router = createMemoryRouter(routes, { initialEntries: ['/'] });
+    const { createQueryClient } = await import('./App.tsx');
+    render(
+      <AppProviders
+        api={api}
+        session={fakeSession({ switchAccount, signOut })}
+        queryClient={createQueryClient()}
+      >
+        <RouterProvider router={router} />
+      </AppProviders>,
+    );
+    await screen.findByRole('heading', { name: 'Your account has no email address.' });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Your account has no email address.' }),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Organizer needs an email to sign you in/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'account console' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/account$/),
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Try another account' }));
+    expect(switchAccount).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(signOut).toHaveBeenCalled();
+  });
+
+  it('missing_email: a failed "Try another account" shows the sign-in failure message', async () => {
+    mockMatchMedia();
+    const { ApiError } = await import('@organizer/shared');
+    const missing = () =>
+      Promise.reject(new ApiError(403, 'missing_email', { error: 'missing_email' }, null));
+    const switchAccount = vi.fn(() => Promise.reject(new Error('redirect failed')));
+    const api = fakeApi({ getMe: missing, getSpaces: missing });
+    const router = createMemoryRouter(routes, { initialEntries: ['/'] });
+    const { createQueryClient } = await import('./App.tsx');
+    render(
+      <AppProviders
+        api={api}
+        session={fakeSession({ switchAccount })}
+        queryClient={createQueryClient()}
+      >
+        <RouterProvider router={router} />
+      </AppProviders>,
+    );
+    // both /api/me and /api/spaces fail: wait until the screen is the final one
+    await waitFor(() => expect(router.state.navigation.state).toBe('idle'));
+    await new Promise((r) => setTimeout(r, 300));
+    await userEvent.click(screen.getByRole('button', { name: 'Try another account' }));
+    expect(await screen.findByText('Sign-in failed. Please try again.')).toBeInTheDocument();
+  });
+
   it('Cmd/Ctrl+K opens the search palette; Esc closes it', async () => {
     mockMatchMedia({ width: 1440 });
     const user = userEvent.setup();
@@ -99,6 +161,22 @@ describe('routes', () => {
     );
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
+  });
+
+  it('Cmd/Ctrl+K does nothing while typing in a text input or textarea', async () => {
+    mockMatchMedia({ width: 1440 });
+    const user = userEvent.setup();
+    renderAt(`/s/${sampleSpaces[1]!.id}/inbox`);
+    await screen.findByRole('button', { name: /^Space: ?Family/ });
+    for (const tag of ['input', 'textarea'] as const) {
+      const field = document.createElement(tag);
+      document.body.appendChild(field);
+      field.focus();
+      await user.keyboard('{Control>}k{/Control}');
+      await user.keyboard('{Meta>}k{/Meta}');
+      expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
+      field.remove();
+    }
   });
 
   it('the switcher keeps the current section', async () => {

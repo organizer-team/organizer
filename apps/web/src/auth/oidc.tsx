@@ -236,6 +236,13 @@ function SessionBridge({ children }: { children: ReactNode }) {
         channel?.post({ type: 'signed_out' });
         await userManager.signinRedirect({ extraQueryParams: { kc_action: 'delete_account' } });
       },
+      switchAccount: async () => {
+        clearRecent();
+        await userManager.removeUser();
+        received = null;
+        channel?.post({ type: 'signed_out' });
+        await userManager.signinRedirect({ prompt: 'login' });
+      },
       completeSignIn: (url: string) => {
         let p = callbacks.get(url);
         if (!p) {

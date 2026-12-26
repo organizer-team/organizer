@@ -303,6 +303,45 @@ describe('DocumentPage', () => {
     expect(screen.getByText('Saved')).toBeVisible();
   });
 
+  it('leave confirmation (DC-07): unsent edits ask before leaving and register beforeunload', async () => {
+    docServer(sampleDoc());
+    const { provider, router } = renderPage();
+    await screen.findByRole('status', { name: 'Connection: Connected' });
+    const unload = () => {
+      const e = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    // synced: no prompt, no beforeunload
+    expect(unload()).toBe(false);
+    act(() => provider().unsynced(1));
+    expect(unload()).toBe(true);
+    await act(() => router.navigate('/elsewhere'));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'You have unsent changes. Leave anyway?',
+    });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(router.state.location.pathname).toBe(`/s/${S}/documents/${DOC}`);
+    await act(() => router.navigate('/elsewhere'));
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Leave' }),
+    );
+    expect(await screen.findByText('elsewhere')).toBeVisible();
+    expect(unload()).toBe(false);
+  });
+
+  it('leave confirmation: nothing asked once everything is synced', async () => {
+    docServer(sampleDoc());
+    const { provider, router } = renderPage();
+    await screen.findByRole('status', { name: 'Connection: Connected' });
+    act(() => provider().unsynced(2));
+    act(() => provider().unsynced(0));
+    await act(() => router.navigate('/elsewhere'));
+    expect(await screen.findByText('elsewhere')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('title: a 409 shows the fresh title and the conflict toast', async () => {
     docServer(sampleDoc(), {
       conflict: sampleDoc({ title: 'Their title', version: 4, updatedBy: uuid(77) }),

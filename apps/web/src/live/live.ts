@@ -105,11 +105,12 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
     case 'link':
       // a link id says nothing about its ends: every list and page that shows links
       return [
-        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda', 'resources'),
+        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda', 'resources', 'inbox'),
         ['project'],
         ['area'],
         ['task'],
         ['event'],
+        ['document'],
       ];
     case 'folder':
       return [

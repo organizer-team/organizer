@@ -18,6 +18,8 @@ import { CreateSpaceDialog } from './components/CreateSpaceDialog.tsx';
 import { NoAccessScreen } from './components/NoAccessScreen.tsx';
 import { SessionExpiredDialog } from './components/SessionExpiredDialog.tsx';
 import { AccountDeletedScreen, isAccountDeleted } from './components/AccountDeletedScreen.tsx';
+import { isMissingEmail, MissingEmailScreen } from './components/MissingEmailScreen.tsx';
+import { RouteError } from './components/RouteError.tsx';
 import { SearchPalette, type PaletteCommand } from './components/search/SearchPalette.tsx';
 import {
   EventPanelRoute,
@@ -98,10 +100,11 @@ function RedirectToSignIn() {
   return <Navigate to="/signin" replace />;
 }
 
-/** ON-02 c6: a deleted account (403 `account_deleted` from `/api/me`) sees one screen on every protected route. */
+/** ON-02 c2 and c6: a token without email or a deleted account (403 `account_deleted` from `/api/me`) sees one screen on every protected route. */
 function AccountGate() {
   const me = useMe();
   if (isAccountDeleted(me.error)) return <AccountDeletedScreen />;
+  if (isMissingEmail(me.error)) return <MissingEmailScreen />;
   return <Outlet />;
 }
 
@@ -146,6 +149,7 @@ function LoadError({ what, onRetry }: { what: string; onRetry: () => void }) {
 function HomeRedirect() {
   const spaces = useSpaces();
   if (spaces.isPending) return <Loading />;
+  if (isMissingEmail(spaces.error)) return <MissingEmailScreen />;
   if (spaces.isError) return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
   const home = pickHomeSpace(spaces.data, readLastSpaceId());
   if (!home) return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
@@ -206,13 +210,16 @@ function ShellLayout() {
     if (params.spaceId && known) saveLastSpaceId(params.spaceId);
   }, [params.spaceId, known]);
   const [searching, setSearching] = useState(false);
-  // Cmd/Ctrl+K: the search palette (not inside the editor, whose own Ctrl+K adds a link)
+  // Cmd/Ctrl+K: the search palette (not inside the editor, whose own Ctrl+K adds a link, nor in a
+  // text field; the palette's own field is fine)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)
         return;
       const t = e.target as HTMLElement | null;
       if (t?.isContentEditable) return;
+      if (t && /^(INPUT|TEXTAREA)$/.test(t.tagName) && !t.hasAttribute('data-palette-input'))
+        return;
       e.preventDefault();
       setSearching(true);
     };
@@ -258,6 +265,7 @@ function ShellLayout() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   if (isAccountDeleted(me.error) || isAccountDeleted(spaces.error)) return <AccountDeletedScreen />;
+  if (isMissingEmail(me.error) || isMissingEmail(spaces.error)) return <MissingEmailScreen />;
   if (spaces.isError && !spaces.data)
     return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
   if (params.spaceId && revoked.has(params.spaceId)) return <SpaceAccessLost />;
@@ -308,8 +316,20 @@ function ShellLayout() {
   );
 }
 
+/** Every route gets the error boundary (the nearest one catches, so the shell stays around a screen). */
+export function withErrorBoundaries(list: RouteObject[]): RouteObject[] {
+  return list.map(
+    (r) =>
+      ({
+        ...r,
+        errorElement: r.errorElement ?? <RouteError />,
+        ...(r.children ? { children: withErrorBoundaries(r.children) } : {}),
+      }) as RouteObject,
+  );
+}
+
 /** The app's routes; shared by the browser router, tests and Storybook's memory router. */
-export const routes: RouteObject[] = [
+export const routes: RouteObject[] = withErrorBoundaries([
   { path: '/signin', element: <SignInPage /> },
   { path: '/auth/callback', element: <CallbackPage /> },
   { path: '/terms', element: <LegalPage title="Terms" /> },
@@ -370,4 +390,4 @@ export const routes: RouteObject[] = [
     ],
   },
   { path: '*', element: <NotFoundPage /> },
-];
+]);

@@ -401,7 +401,8 @@ position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder
   folder: reorder in place; `folderId: null` without `home`: 400), `POST /api/folders/:id/move` `{ parentId? (null = root), position? }` (422
   `cycle` / `folder_too_deep`, 409 `parent_trashed`), `POST /api/projects|areas/:id/move` `{ position }`
   (completed project: 422 `invalid_request`); a new home without `position` appends (Resources: folders and
-  items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type`, `home_changed_at desc, id`),
+  items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type` and `links: [{ id, title, kind: project|area }]`
+  (direct links to active projects and areas, one more query per page), `home_changed_at desc, id`),
   `…/resources?folderId=` (`{ entry: "folder" | "item", … }`, and for a folder `{ entry: "link", linkId,
 position, item }` while the item is active, in Resources and not directly in that folder, all by `position, id`; folder not active: 404),
   `…/projects?status=active|completed&sort=&order=&include=&tz=` (PA-17; active: `sort=manual|deadline|
@@ -486,7 +487,9 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
 - Search routes (`apps/api/src/routes/search.ts`, helpers `content/search.ts`, shapes in `@organizer/shared`
   `search.ts`; para-model i.6, i.7): `GET /api/search?q=&spaceId=&limit=&cursor=` (`q` 2–200 characters,
   code points, not trimmed, else 400; `spaceId` a uuid: that space's matches come first, no filter) →
-  paginated `SearchItem` `{ type, id, spaceId, spaceName, title, homePath, archived, snippet? }`
+  paginated `SearchItem` `{ type, id, spaceId, spaceName, title, home, folderId, homePath, archived, snippet? }`
+  (`home`: `inbox` | `resources` for items, `resources` for folders, `project` | `area`; `folderId` the
+  item's folder or the folder's parent, null otherwise; an archived row keeps its home with `archived: true`)
   (`homePath`: the folders above it, root first, `[]` for the Inbox, the Resources root, projects and
   areas); the page also has `textSearched` (2026-12-16: document text is searched only when `q` has a
   run of 3 letters or digits, `hasTextRun` in `@organizer/shared`; else titles only and `false`, so the
