@@ -32,9 +32,9 @@ export function Logo({ size = 28 }: { size?: number }) {
 /** Logo and the lowercase wordmark "organizer" (Brygada 1918). */
 export function Wordmark() {
   return (
-    <span className="flex items-center gap-2">
+    <span className="flex items-center gap-2.5">
       <Logo />
-      <span className="font-heading text-xl font-semibold text-sidebar-ink">organizer</span>
+      <span className="font-heading text-[21px] font-semibold text-sidebar-ink">organizer</span>
     </span>
   );
 }

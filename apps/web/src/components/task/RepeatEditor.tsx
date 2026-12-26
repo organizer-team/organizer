@@ -65,7 +65,7 @@ export function repeatChange(
   return { repeatRule: rule, repeatMode: mode, repeatStart: anchor };
 }
 
-const field = 'rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink';
+const field = 'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink';
 
 /**
  * The repeat editor inside the task panel (TK-09–TK-11): frequency, the next due counted By schedule /

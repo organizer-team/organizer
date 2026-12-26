@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { takeReturnTo } from '../auth/return-to.ts';
 import { useSession, type IdentityProvider } from '../auth/session.tsx';
 import { Logo } from '../components/Logo.tsx';
+import { cn } from '../lib/utils.ts';
 import { Button } from '../components/ui/button.tsx';
 
 export interface SignInScreenProps {
@@ -20,11 +21,11 @@ export function SignInScreen({ onSignIn, pending = null, message = null }: SignI
     { idp: 'github', label: 'Continue with GitHub' },
   ];
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-surface px-6 text-ink">
-      <div className="flex w-full max-w-sm flex-col items-center gap-6 text-center">
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-sidebar px-6 text-ink">
+      <div className="flex w-full max-w-[420px] flex-col items-center gap-5 rounded-[20px] bg-surface-raised px-10 py-11 text-center shadow-[0_20px_50px_color-mix(in_srgb,var(--ink)_12%,transparent)]">
         <Logo size={56} />
         <h1 className="font-heading text-4xl font-semibold text-heading">organizer</h1>
-        <p className="text-muted">
+        <p className="text-[15px] text-muted">
           Notes, tasks and events — for you and the people you share with.
         </p>
         {message && (
@@ -38,7 +39,11 @@ export function SignInScreen({ onSignIn, pending = null, message = null }: SignI
               key={idp}
               size="lg"
               variant="outline"
-              className="w-full"
+              className={cn(
+                'h-12 w-full rounded-xl text-[15px] font-semibold',
+                idp === 'github' &&
+                  'border-transparent bg-ink text-surface hover:bg-ink hover:opacity-90',
+              )}
               disabled={pending !== null}
               onClick={() => onSignIn(idp)}
             >
@@ -46,7 +51,7 @@ export function SignInScreen({ onSignIn, pending = null, message = null }: SignI
             </Button>
           ))}
         </div>
-        <p className="flex gap-4 text-sm text-muted">
+        <p className="flex gap-4 text-[13px] text-muted">
           <Link className="underline underline-offset-4 hover:text-ink" to="/terms">
             Terms
           </Link>

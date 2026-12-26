@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { cn } from '../lib/utils.ts';
 
 /** Up to two initials of a name ("Ann Smith" → "AS"). */
 export function initialsOf(name: string): string {
@@ -10,8 +11,19 @@ export function initialsOf(name: string): string {
     .toUpperCase();
 }
 
-/** The avatar image (the token's `picture`), or the initials when there is none or it fails. */
-export function Avatar({ name, url }: { name: string; url: string | null }) {
+/**
+ * The avatar image (the token's `picture`), or the initials when there is none or it fails.
+ * `className` adds to (and overrides) both: size, colours.
+ */
+export function Avatar({
+  name,
+  url,
+  className,
+}: {
+  name: string;
+  url: string | null;
+  className?: string;
+}) {
   const [failed, setFailed] = useState(false);
   if (url && !failed) {
     return (
@@ -20,14 +32,17 @@ export function Avatar({ name, url }: { name: string; url: string | null }) {
         alt=""
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
-        className="size-7 shrink-0 rounded-full object-cover"
+        className={cn('size-7 shrink-0 rounded-full object-cover', className)}
       />
     );
   }
   return (
     <span
       aria-hidden="true"
-      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-sidebar-active-bg text-xs font-semibold text-sidebar-active-ink"
+      className={cn(
+        'flex size-7 shrink-0 items-center justify-center rounded-full bg-sidebar-active-bg text-xs font-semibold text-sidebar-active-ink',
+        className,
+      )}
     >
       {initialsOf(name)}
     </span>

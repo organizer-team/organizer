@@ -53,7 +53,7 @@ import {
   type WeekStart,
 } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // The Calendar (plan section 5, step 5; EV-07…EV-11): Week (default), Month and Day, view and date
 // in the URL, the last view per device; timed events in the grid (overlaps side by side), all-day and
@@ -173,16 +173,18 @@ function CalendarContent({ base }: { base: string }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageTitle>Calendar</PageTitle>
-        {canEdit && (
-          <Button variant="secondary" onClick={() => onCreate()}>
-            <Plus aria-hidden="true" />
-            New event
-          </Button>
-        )}
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <PageHeader
+        title="Calendar"
+        actions={
+          canEdit && (
+            <Button onClick={() => onCreate()}>
+              <Plus aria-hidden="true" />
+              New event
+            </Button>
+          )
+        }
+      />
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={() => go({ date: today })}>
           Today
         </Button>
@@ -198,17 +200,26 @@ function CalendarContent({ base }: { base: string }) {
         >
           {title}
         </h2>
-        <div role="group" aria-label="View" className="flex gap-1">
+        <div
+          role="group"
+          aria-label="View"
+          className="flex overflow-hidden rounded-[10px] border border-border-card bg-surface-raised"
+        >
           {views.map((v) => (
-            <Button
+            <button
               key={v}
-              size="sm"
-              variant={v === view ? 'default' : 'outline'}
+              type="button"
               aria-pressed={v === view}
               onClick={() => go({ view: v })}
+              className={cn(
+                'h-[38px] px-3.5 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
+                v === view
+                  ? 'bg-primary-soft font-semibold text-on-primary-soft'
+                  : 'text-ink hover:bg-plum-soft',
+              )}
             >
               {viewLabel[v]}
-            </Button>
+            </button>
           ))}
         </div>
       </div>
@@ -318,7 +329,7 @@ function TaskChip({
         e.dataTransfer.effectAllowed = 'move';
       }}
       className={cn(
-        'block truncate rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-ink hover:border-border-strong',
+        'block truncate rounded-md bg-plum-soft px-1.5 py-0.5 text-xs font-medium text-on-plum-soft hover:underline',
         task.done && 'text-muted line-through',
       )}
     >
@@ -660,13 +671,15 @@ function TimeGrid({
             : {}),
         }}
         className={cn(
-          'absolute overflow-hidden rounded-md border border-border-strong bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink hover:z-10 focus:z-10',
-          past && 'text-muted',
+          'absolute overflow-hidden rounded-md border px-1.5 py-0.5 text-left text-xs hover:z-10 focus:z-10',
+          past
+            ? 'border-border-card bg-surface-raised text-muted'
+            : 'border-transparent bg-primary-soft text-on-primary-soft',
           pv && 'z-20 opacity-80 shadow-lg',
           canDrag && 'cursor-grab touch-none',
         )}
       >
-        <span className="flex items-center gap-1 font-medium">
+        <span className="flex items-center gap-1 font-semibold">
           {o.recurring && <Repeat aria-hidden="true" className="size-3 shrink-0" />}
           <span className="truncate">
             {o.title}
@@ -691,7 +704,7 @@ function TimeGrid({
   const template = { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` };
 
   return (
-    <div data-calendar-grid className="rounded-lg border border-border bg-surface">
+    <div data-calendar-grid className="rounded-xl border border-border-card bg-surface-raised">
       {canDrag && (
         <p id="calendar-drag-help" className="sr-only">
           Arrow keys move by 15 minutes or one day; Shift with up or down changes the length.
@@ -868,7 +881,7 @@ function MonthGrid({
   const band = bandItems(data.events, days);
   const timed = timedSegments(data.events, days);
   return (
-    <div className="grid grid-cols-7 overflow-hidden rounded-lg border border-border bg-surface">
+    <div className="grid grid-cols-7 overflow-hidden rounded-xl border border-border-card bg-surface-raised">
       {days.slice(0, 7).map((d) => (
         <div
           key={`h-${d}`}
@@ -977,7 +990,7 @@ function ListView({
             {empty ? (
               <p className="text-sm text-muted">Nothing planned.</p>
             ) : (
-              <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+              <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
                 {allDay.map((b) => (
                   <li key={b.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
                     <span className="w-24 shrink-0 text-xs text-muted">All day</span>

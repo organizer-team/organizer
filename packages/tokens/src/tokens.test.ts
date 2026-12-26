@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { collaboratorColors, colorTokenNames, colors, styles, themes } from './colors.ts';
-import { contrastPairs, contrastRatio } from './contrast.ts';
+import { contrastPairs, contrastRatio, decorativeTokens } from './contrast.ts';
 import { toCss, toTailwindTheme } from './css.ts';
 
 const combos = styles.flatMap((style) => themes.map((theme) => [style, theme] as const));
@@ -15,6 +15,12 @@ describe('contrast', () => {
       });
     }
   }
+
+  it('checks every colour token, except the decorative borders', () => {
+    const checked = new Set(contrastPairs.flatMap((p) => [p.fg, p.bg]));
+    const unchecked = colorTokenNames.filter((n) => !checked.has(n));
+    expect(unchecked.sort()).toEqual([...decorativeTokens].sort());
+  });
 
   it('computes WCAG ratios', () => {
     expect(contrastRatio('#000000', '#FFFFFF')).toBeCloseTo(21, 5);

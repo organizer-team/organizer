@@ -63,14 +63,18 @@ export function SpaceSwitcher({
         <Trigger aria-label={rail ? `Space: ${name}` : undefined} className={triggerClassName}>
           <span
             aria-hidden="true"
-            className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sidebar-active-bg font-semibold text-sidebar-active-ink"
+            className={
+              rail
+                ? 'flex size-9 shrink-0 items-center justify-center rounded-[9px] bg-primary text-sm font-semibold text-on-primary'
+                : 'flex size-[26px] shrink-0 items-center justify-center rounded-[7px] bg-primary text-[13px] font-semibold text-on-primary'
+            }
           >
             {name.charAt(0).toUpperCase()}
           </span>
           {!rail && (
             <>
-              <span className="flex min-w-0 flex-1 flex-col text-left">
-                <span className="truncate font-medium">
+              <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+                <span className="truncate text-sm font-semibold">
                   <span className="sr-only">Space: </span>
                   {name}
                 </span>
@@ -85,7 +89,7 @@ export function SpaceSwitcher({
         <Menu.Content
           align="start"
           sideOffset={6}
-          className="z-50 flex max-h-[70dvh] w-72 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1.5 text-ink shadow-xl"
+          className="z-50 flex max-h-[70dvh] w-72 flex-col gap-0.5 overflow-y-auto rounded-xl border border-border-card bg-surface-raised p-1.5 text-ink shadow-xl"
         >
           <Menu.Label className="px-3 pt-1 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
             Spaces

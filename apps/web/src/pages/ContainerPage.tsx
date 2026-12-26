@@ -37,7 +37,7 @@ import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { DeadlineBadge, EntryMenu } from './ContainersPage.tsx';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 import { TaskRowMenu } from './TasksPage.tsx';
 
 // The project page (decision 3) and the area page (decision 2).
@@ -151,55 +151,58 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
 
   return (
     <>
-      <nav aria-label="Breadcrumb" className="mb-2 text-sm text-muted">
-        <Link to={listPath} className="hover:underline">
-          {isProject ? 'Projects' : 'Areas'}
-        </Link>
-        <span aria-hidden="true"> / </span>
-        <span aria-current="page">{object.title}</span>
-      </nav>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-col gap-2">
-          <PageTitle>{object.title}</PageTitle>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full bg-surface-raised px-2 py-0.5 text-ink">
-              {project ? (project.status === 'active' ? 'Active' : 'Completed') : 'Area · ongoing'}
-            </span>
-            {project && <DeadlineBadge deadline={project.deadline} />}
-          </div>
+      <PageHeader
+        title={object.title}
+        before={
+          <nav aria-label="Breadcrumb" className="mb-2 text-sm text-muted">
+            <Link to={listPath} className="hover:underline">
+              {isProject ? 'Projects' : 'Areas'}
+            </Link>
+            <span aria-hidden="true"> / </span>
+            <span aria-current="page">{object.title}</span>
+          </nav>
+        }
+        actions={
+          canEdit && (
+            <div className="flex items-center gap-2">
+              {project && (
+                <Button
+                  variant="outline"
+                  disabled={status.isPending}
+                  onClick={() =>
+                    status.mutate({
+                      action: project.status === 'active' ? 'complete' : 'reopen',
+                      baseVersion: project.version,
+                    })
+                  }
+                >
+                  {project.status === 'active' ? 'Complete' : 'Reopen'}
+                </Button>
+              )}
+              <EntryMenu
+                title={object.title}
+                onEdit={() => setEditing(true)}
+                onArchive={() => setArchiving(true)}
+                onDelete={() => {
+                  remove.mutate(object.id);
+                  void navigate(listPath);
+                }}
+              />
+            </div>
+          )
+        }
+      >
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
+          <span className="rounded-full bg-plum-soft px-2.5 py-1 text-[13px] text-on-plum-soft">
+            {project ? (project.status === 'active' ? 'Active' : 'Completed') : 'Area · ongoing'}
+          </span>
+          {project && <DeadlineBadge deadline={project.deadline} />}
         </div>
-        {canEdit && (
-          <div className="flex items-center gap-2">
-            {project && (
-              <Button
-                variant="outline"
-                disabled={status.isPending}
-                onClick={() =>
-                  status.mutate({
-                    action: project.status === 'active' ? 'complete' : 'reopen',
-                    baseVersion: project.version,
-                  })
-                }
-              >
-                {project.status === 'active' ? 'Complete' : 'Reopen'}
-              </Button>
-            )}
-            <EntryMenu
-              title={object.title}
-              onEdit={() => setEditing(true)}
-              onArchive={() => setArchiving(true)}
-              onDelete={() => {
-                remove.mutate(object.id);
-                void navigate(listPath);
-              }}
-            />
-          </div>
-        )}
-      </div>
-      {object.description && <p className="mt-3 max-w-prose text-muted">{object.description}</p>}
+        {object.description && <p className="mt-2 max-w-prose text-muted">{object.description}</p>}
+      </PageHeader>
 
-      <section aria-label={isProject ? 'Areas' : 'Projects'} className="mt-6">
-        <h2 className="mb-2 text-sm font-semibold text-heading">
+      <section aria-label={isProject ? 'Areas' : 'Projects'}>
+        <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
           {isProject ? 'Areas' : 'Projects'}
         </h2>
         <ul className="flex flex-wrap items-center gap-1.5">
@@ -470,31 +473,36 @@ function ItemSection({
     );
   };
   return (
-    <section aria-label={title} className="rounded-lg border border-border bg-surface-raised p-4">
-      <h2 className="mb-2 text-sm font-semibold text-heading">
+    <section
+      aria-label={title}
+      className="overflow-hidden rounded-xl border border-border-card bg-surface-raised"
+    >
+      <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold text-ink">
         {title} <span className="font-normal text-muted">{count}</span>
       </h2>
-      {count === 0 && <p className="text-sm text-muted">Nothing linked yet.</p>}
-      {children}
-      {canEdit && addRow && <div className="mt-2">{addRow}</div>}
-      {canEdit && !addRow && (
-        <form onSubmit={submit} className="mt-2 flex gap-2">
-          <label htmlFor={id} className="sr-only">
-            {label}
-          </label>
-          <input
-            id={id}
-            value={text}
-            placeholder={`+ ${label}`}
-            maxLength={200}
-            onChange={(e) => setText(e.target.value)}
-            className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
-          />
-          <Button type="submit" size="sm" variant="secondary" aria-label={`Add to ${title}`}>
-            <Plus aria-hidden="true" />
-          </Button>
-        </form>
-      )}
+      <div className="px-4 py-3">
+        {count === 0 && <p className="text-sm text-muted">Nothing linked yet.</p>}
+        {children}
+        {canEdit && addRow && <div className="mt-2">{addRow}</div>}
+        {canEdit && !addRow && (
+          <form onSubmit={submit} className="mt-2 flex gap-2">
+            <label htmlFor={id} className="sr-only">
+              {label}
+            </label>
+            <input
+              id={id}
+              value={text}
+              placeholder={`+ ${label}`}
+              maxLength={200}
+              onChange={(e) => setText(e.target.value)}
+              className="min-w-0 flex-1 h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
+            />
+            <Button type="submit" size="sm" variant="secondary" aria-label={`Add to ${title}`}>
+              <Plus aria-hidden="true" />
+            </Button>
+          </form>
+        )}
+      </div>
     </section>
   );
 }
@@ -554,7 +562,7 @@ function LinkDialog({
               id={id}
               value={choice || options[0]?.id}
               onChange={(e) => setChoice(e.target.value)}
-              className="rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+              className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
             >
               {options.map((o) => (
                 <option key={o.id} value={o.id}>

@@ -7,7 +7,7 @@ export function PlaceholderPage({ entry }: { entry: NavEntry }) {
   return (
     <>
       <PageTitle>{entry.title}</PageTitle>
-      <div className="mt-8 flex flex-col items-center gap-3 rounded-lg border border-border bg-surface-raised px-6 py-16 text-center">
+      <div className="mt-8 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
         <Icon aria-hidden="true" className="size-8 text-accent" />
         <p className="text-muted">{entry.empty}</p>
       </div>

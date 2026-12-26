@@ -58,7 +58,7 @@ import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
 // the occurrence routes); the panel shows the occurrence it was opened from (else the first one).
 
 const fieldClass =
-  'rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink disabled:opacity-70';
+  'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink disabled:opacity-70';
 
 /** The times a new event opens with (Calendar drag or tap): device-local. */
 export type EventPrefill = EventTimes;
@@ -243,7 +243,7 @@ export function EventPanel(props: EventPanelProps) {
       tabIndex={-1}
       aria-label="Event details"
       onKeyDown={onKeyDown}
-      className="flex w-full flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
+      className="flex w-full flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
     >
       <div className="flex items-center justify-between">
         <Button variant="ghost" size="sm" className="lg:hidden" onClick={requestClose}>

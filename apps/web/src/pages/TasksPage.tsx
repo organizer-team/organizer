@@ -11,12 +11,12 @@ import { LoadMore } from '../components/SortableList.tsx';
 import { AskDateDialog, statusLabels } from '../components/task/AskDateDialog.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, pillClass, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Tasks screen (decision 5, TK-07): status groups, sort, quick filters, the optimistic checkbox, the
 // quick add row and the task panel beside the list.
@@ -87,20 +87,20 @@ export function TasksPage() {
   };
 
   const chip = (label: string, key: keyof typeof quick) => (
-    <Button
-      variant={quick[key] ? 'secondary' : 'ghost'}
-      size="sm"
+    <button
+      type="button"
+      className={pillClass(quick[key])}
       aria-pressed={quick[key]}
       onClick={() => setQuick((q) => ({ ...q, [key]: !q[key] }))}
     >
       {label}
-    </Button>
+    </button>
   );
 
   return (
     <PanelLayout base={base}>
-      <PageTitle>Tasks</PageTitle>
-      <div className="mt-6 flex flex-wrap items-center gap-3">
+      <PageHeader title="Tasks" />
+      <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm">
           <span className="text-muted">Sort</span>
           <select
@@ -110,7 +110,7 @@ export function TasksPage() {
               const sort = e.target.value as TaskSort;
               setPrefs({ sort, order: defaultOrder[sort] });
             }}
-            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+            className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
           >
             {sorts.map((s) => (
               <option key={s} value={s}>
@@ -128,36 +128,36 @@ export function TasksPage() {
           <ArrowDownUp aria-hidden="true" />
           {dir[prefs.order]}
         </Button>
-        <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-1">
+        <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-2">
           {chip('Overdue', 'overdue')}
           {chip('Today', 'today')}
           {chip('Assigned to me', 'mine')}
-          <Button
-            variant={prefs.hideDone ? 'secondary' : 'ghost'}
-            size="sm"
+          <button
+            type="button"
+            className={pillClass(prefs.hideDone)}
             aria-pressed={prefs.hideDone}
             onClick={() => setPrefs({ hideDone: !prefs.hideDone })}
           >
             Hide done
-          </Button>
+          </button>
         </div>
-        <div role="group" aria-label="View" className="ml-auto flex gap-1">
-          <Button
-            variant={prefs.view === 'compact' ? 'secondary' : 'ghost'}
-            size="sm"
+        <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
+          <button
+            type="button"
+            className={segmentedItem(prefs.view === 'compact')}
             aria-pressed={prefs.view === 'compact'}
             onClick={() => setPrefs({ view: 'compact' })}
           >
             Compact
-          </Button>
-          <Button
-            variant={prefs.view === 'descriptions' ? 'secondary' : 'ghost'}
-            size="sm"
+          </button>
+          <button
+            type="button"
+            className={segmentedItem(prefs.view === 'descriptions')}
             aria-pressed={prefs.view === 'descriptions'}
             onClick={() => setPrefs({ view: 'descriptions' })}
           >
             With descriptions
-          </Button>
+          </button>
         </div>
       </div>
 
@@ -187,7 +187,7 @@ export function TasksPage() {
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <p className="rounded-lg border border-border bg-surface-raised px-6 py-12 text-center text-muted">
+          <p className="rounded-xl border border-border-card bg-surface-raised px-6 py-12 text-center text-muted">
             No tasks here.
           </p>
         ) : (
@@ -246,13 +246,12 @@ export function TaskGroups({
       {groups.map((g, i) => (
         <Fragment key={`${g.status}-${i}`}>
           <div>
-            <h2 className="mb-2 text-sm font-semibold text-heading">
-              {statusLabels[g.status]}{' '}
-              <span className="font-normal text-muted">{g.rows.length}</span>
+            <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
+              {statusLabels[g.status]} <span className="font-normal">{g.rows.length}</span>
             </h2>
             <ul
               aria-label={statusLabels[g.status]}
-              className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised"
+              className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
             >
               {g.rows.map((t) => (
                 <TaskRow
@@ -314,7 +313,7 @@ function TaskRow({
         ? 'Inbox'
         : 'Resources';
   return (
-    <li className="flex min-h-11 items-start gap-3 px-3 py-2">
+    <li className="flex min-h-[52px] items-start gap-3 px-4 py-2.5">
       {canEdit ? (
         <input
           type="checkbox"
@@ -338,7 +337,7 @@ function TaskRow({
             replace={link.replace}
             data-task-link={task.id}
             className={cn(
-              'min-w-0 truncate text-sm hover:underline',
+              'min-w-0 truncate text-[15px] hover:underline',
               task.done && 'text-muted line-through',
             )}
           >
@@ -352,24 +351,29 @@ function TaskRow({
               <Link
                 key={l.id}
                 to={`/s/${spaceId}/${l.kind === 'project' ? 'projects' : 'areas'}/${l.id}`}
-                className="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-ink hover:border-border-strong"
+                className="shrink-0 rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft hover:underline"
               >
                 {l.title}
               </Link>
             ))
           ) : (
-            <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-xs text-muted">
+            <span className="shrink-0 rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft">
               {place}
             </span>
           )}
         </div>
         {descriptions && task.description !== '' && (
-          <p className="line-clamp-2 text-xs whitespace-pre-line text-muted">{task.description}</p>
+          <p className="line-clamp-2 text-[13px] whitespace-pre-line text-muted">
+            {task.description}
+          </p>
         )}
       </div>
       {task.dueDate && (
         <span
-          className={cn('shrink-0 text-xs', overdue ? 'font-medium text-danger' : 'text-muted')}
+          className={cn(
+            'shrink-0 text-[13px]',
+            overdue ? 'font-semibold text-danger' : 'text-muted',
+          )}
         >
           {overdue ? 'Overdue · ' : ''}
           {formatDate(task.dueDate)}

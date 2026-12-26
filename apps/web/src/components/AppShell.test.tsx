@@ -42,6 +42,22 @@ describe('AppShell', () => {
     expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('gives every entry a one-row class string; only the current one is active', () => {
+    mockMatchMedia({ width: 1440 });
+    renderApp();
+    const inbox = screen.getByRole('link', { name: 'Inbox' });
+    const agenda = screen.getByRole('link', { name: 'Agenda' });
+    // regression: the tooltip trigger once stringified NavLink's className function into the DOM
+    for (const link of [inbox, agenda]) {
+      expect(link.className).not.toContain('=>');
+      expect(link.classList).toContain('flex');
+      expect(link.classList).toContain('items-center');
+    }
+    expect(inbox.classList).toContain('bg-sidebar-active-bg');
+    expect(agenda.classList).not.toContain('bg-sidebar-active-bg');
+    expect(agenda.classList).not.toContain('font-semibold');
+  });
+
   it('collapses by the button and remembers it after a reload', async () => {
     mockMatchMedia({ width: 1440 });
     const user = userEvent.setup();
