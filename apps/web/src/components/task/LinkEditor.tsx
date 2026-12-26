@@ -100,7 +100,7 @@ export function LinkEditor({
         value={q}
         placeholder="Search projects and areas"
         onChange={(e) => setQ(e.target.value)}
-        className="rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+        className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
       />
       {current.length > 0 && (
         <section aria-label="Linked">

@@ -8,7 +8,7 @@ import { LoadMore } from '../components/SortableList.tsx';
 import { KindIcon } from '../components/storage/pickers.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { pushRecent } from '../lib/recent.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Search results (SR-*, NV-05): the query in the URL (`?q=`), type and place filters, "All spaces",
 // cursor loading and the hint when document text was not searched.
@@ -120,8 +120,8 @@ export function SearchPage() {
 
   return (
     <>
-      <PageTitle>Search</PageTitle>
-      <label className="mt-6 flex max-w-xl flex-col gap-1 text-sm">
+      <PageHeader title="Search" />
+      <label className="flex max-w-xl flex-col gap-1 text-sm">
         <span className="sr-only">Search</span>
         <input
           type="search"
@@ -165,15 +165,15 @@ export function SearchPage() {
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <p className="rounded-lg border border-border bg-surface-raised px-6 py-12 text-center text-muted">
+          <p className="rounded-xl border border-border-card bg-surface-raised px-6 py-12 text-center text-muted">
             {search.hasNextPage ? 'No results on the pages loaded so far.' : 'No results.'}
           </p>
         ) : (
-          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+          <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
             {items.map((r) => (
-              <li key={`${r.type}:${r.id}`} className="flex items-start gap-3 px-3 py-2">
-                <span className="pt-0.5">
-                  <KindIcon kind={r.type} />
+              <li key={`${r.type}:${r.id}`} className="flex items-start gap-3 px-4 py-2.5">
+                <span>
+                  <KindIcon kind={r.type} tile />
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col">
                   <Link
@@ -181,7 +181,7 @@ export function SearchPage() {
                     onClick={() =>
                       pushRecent({ type: r.type, id: r.id, title: r.title, spaceId: r.spaceId })
                     }
-                    className="truncate text-sm text-ink hover:underline"
+                    className="truncate text-[15px] text-ink hover:underline"
                   >
                     <Highlight text={r.title || 'Untitled'} q={q} />
                   </Link>

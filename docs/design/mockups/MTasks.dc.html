@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile Agenda</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative; overflow: hidden">
+  <div style="flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px">
+    <button style="display: flex; align-items: center; gap: 8px; min-height: 44px; border: none; background: none; font: inherit; color: inherit; padding: 0">
+      <span style="width: 28px; height: 28px; border-radius: 8px; background: #3550C0; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">F</span>
+      <span style="font-size: 17px; font-weight: 600">Family</span><span style="color: #6B5C7A">▾</span>
+    </button>
+  </div>
+  <div style="flex: none; display: flex; gap: 8px; padding: 6px 16px 10px; overflow: hidden; white-space: nowrap">
+    <a href="MInbox.dc.html" style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Inbox 4</a>
+    <span style="padding: 8px 14px; border-radius: 999px; background: #3550C0; color: #FFFFFF; font-size: 14px; font-weight: 600">Agenda</span>
+    <a href="MProjects.dc.html" style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Projects</a>
+    <a href="MAreas.dc.html" style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Areas</a>
+    <span style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px">Resources</span>
+    <span style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px"><a href="MTasksList.dc.html" style="color: inherit; text-decoration: none">Tasks</a></span>
+  </div>
+  <div style="flex: none; display: flex; align-items: center; margin: 4px 16px 8px">
+    <h1 style="flex: 1; margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Agenda</h1>
+    <button aria-label="Filters" style="width: 44px; height: 44px; border: none; background: none; color: #3550C0"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"></path></svg></button>
+  </div>
+  <div style="flex: 1; min-height: 0; overflow: hidden"><div style="display: flex; flex-direction: column; gap: 12px; padding: 0 16px 104px; transform: translateY(-{{scroll}}px)">
+    <sc-if value="{{late}}" hint-placeholder-val="{{false}}">
+      <section aria-label="Now" style="flex: none">
+        <h2 style="margin: 0 0 6px; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.05em; color: #C4567A"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C4567A"></span>NOW · 15:30</h2>
+        <div style="display: flex; gap: 12px; padding: 14px; border-radius: 14px; background: #FBEAF0; border: 1px solid #F2C9D8">
+          <span style="width: 4px; border-radius: 2px; background: #C4567A"></span>
+          <span style="flex: 1; display: flex; flex-direction: column; gap: 4px">
+            <span style="font-size: 16px; font-weight: 600">Viewing: Hillevliet 14</span>
+            <span style="font-size: 13px; color: #6B4A5C">15:00–16:00 · ends in 30 min</span>
+            <span style="font-size: 12px; color: #6B4A5C">Move to Rotterdam-Zuid · Hillevliet 14, Rotterdam</span>
+          </span>
+        </div>
+      </section>
+    </sc-if>
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+      <section style="flex: none">
+        <h2 style="margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: {{g.ink}}">{{g.label}}</h2>
+        <ul style="list-style: none; margin: 0; padding: 0; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+            <sc-if value="{{r.isNow}}" hint-placeholder-val="{{false}}">
+              <li aria-label="Now" style="display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 14px; background: #FFFFFF"><span style="font-size: 11px; font-weight: 700; color: #C4567A">{{nowLabel}}</span><span style="flex: 1; height: 2px; background: #C4567A"></span></li>
+            </sc-if>
+            <sc-if value="{{r.isItem}}" hint-placeholder-val="{{true}}">
+              <li style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; opacity: {{r.op}}">
+                <sc-if value="{{r.isTask}}" hint-placeholder-val="{{true}}">
+                  <span style="width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid {{r.box}}; background: {{r.fill}}; color: #FFFFFF; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none">{{r.mark}}</span>
+                </sc-if>
+                <sc-if value="{{r.isEvent}}" hint-placeholder-val="{{false}}">
+                  <span style="width: 22px; display: flex; justify-content: center; flex: none"><span style="width: 4px; height: 30px; border-radius: 2px; background: {{r.bar}}"></span></span>
+                </sc-if>
+                <sc-if value="{{r.isDeadline}}" hint-placeholder-val="{{false}}">
+                  <span style="width: 22px; text-align: center; color: #B07A2A; flex: none">⚑</span>
+                </sc-if>
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 15px; color: {{r.ink}}; text-decoration: {{r.deco}}">{{r.title}}</span><span style="font-size: 12px; color: #6B5C7A">{{r.meta}}</span></span>
+                <span style="font-size: 12px; color: {{r.timeInk}}; font-weight: 500; text-align: right">{{r.time}}</span>
+              </li>
+            </sc-if>
+          </sc-for>
+        </ul>
+      </section>
+    </sc-for>
+    <div style="flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0 4px; text-align: center">
+      <span style="font-size: 13px; color: #6B5C7A">That’s everything up to tomorrow.</span>
+      <a href="MCalendar.dc.html" style="display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #E3D8E8; background: #FFFFFF; font-size: 14px; color: #3550C0; text-decoration: none">Open Calendar</a>
+    </div>
+  </div></div>
+  <sc-if value="{{filters}}" hint-placeholder-val="{{false}}">
+    <div style="position: absolute; inset: 0; background: rgba(46,31,63,0.28)"></div>
+    <div role="dialog" aria-label="Filter agenda" style="position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 34px; border-radius: 20px 20px 0 0; background: #FFFFFF; box-shadow: 0 -8px 24px rgba(46,31,63,0.15); display: flex; flex-direction: column; gap: 16px">
+      <div style="width: 36px; height: 5px; border-radius: 3px; background: #E3D8E8; margin: 0 auto -4px"></div>
+      <sc-if value="{{pgMain}}" hint-placeholder-val="{{true}}">
+      <div style="display: flex; align-items: center">
+        <button style="min-height: 40px; border: none; background: none; font: inherit; font-size: 15px; color: #3550C0; padding: 0">Reset</button>
+        <h2 style="flex: 1; margin: 0; text-align: center; font-size: 17px; font-weight: 600">Filter agenda</h2>
+        <button style="min-height: 40px; border: none; background: none; font: inherit; font-size: 15px; font-weight: 600; color: #3550C0; padding: 0">Done</button>
+      </div>
+      <section>
+        <h3 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Show</h3>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <button aria-pressed="true" style="min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid #3550C0; background: #E8ECFA; color: #26399A; font: inherit; font-size: 14px; font-weight: 600">✓ Tasks</button>
+          <button aria-pressed="true" style="min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid #3550C0; background: #E8ECFA; color: #26399A; font: inherit; font-size: 14px; font-weight: 600">✓ Events</button>
+          <button aria-pressed="false" style="min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; color: #2E1F3F; font: inherit; font-size: 14px">Project deadlines</button>
+        </div>
+      </section>
+      <section>
+        <h3 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Tasks assigned to</h3>
+        <div role="radiogroup" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 12px; background: #F1E9F5">
+          <button role="radio" aria-checked="false" style="min-height: 38px; border: none; border-radius: 10px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F">Anyone</button>
+          <button role="radio" aria-checked="true" style="min-height: 38px; border: none; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px; font-weight: 600; color: #2E1F3F">Me</button>
+          <button role="radio" aria-checked="false" style="min-height: 38px; border: none; border-radius: 10px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F">Pick…</button>
+        </div>
+      </section>
+      <div style="border-radius: 12px; border: 1px solid #EEE6F0; overflow: hidden">
+        <div style="display: flex; align-items: center; min-height: 50px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px"><span style="flex: 1">Projects &amp; areas</span><span style="color: #3550C0">All ›</span></div>
+        <label style="display: flex; align-items: center; min-height: 50px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px"><span style="flex: 1">Show done tasks</span><span aria-hidden="true" style="width: 46px; height: 28px; border-radius: 14px; background: #3550C0; position: relative"><span style="position: absolute; right: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #FFFFFF"></span></span><input type="checkbox" checked style="position: absolute; opacity: 0; width: 1px; height: 1px"></label>
+        <label style="display: flex; align-items: center; min-height: 50px; padding: 0 14px; font-size: 15px"><span style="flex: 1">Show past events</span><span aria-hidden="true" style="width: 46px; height: 28px; border-radius: 14px; background: #3550C0; position: relative"><span style="position: absolute; right: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #FFFFFF"></span></span><input type="checkbox" checked style="position: absolute; opacity: 0; width: 1px; height: 1px"></label>
+        <label style="display: flex; align-items: center; min-height: 50px; padding: 0 14px; border-top: 1px solid #F3EDF5; font-size: 15px"><span style="flex: 1">Show tomorrow</span><span aria-hidden="true" style="width: 46px; height: 28px; border-radius: 14px; background: #3550C0; position: relative"><span style="position: absolute; right: 3px; top: 3px; width: 22px; height: 22px; border-radius: 50%; background: #FFFFFF"></span></span><input type="checkbox" checked style="position: absolute; opacity: 0; width: 1px; height: 1px"></label>
+      </div>
+      <p style="margin: 0; font-size: 12px; color: #6B5C7A; line-height: 1.45">Filters are saved on this device. While any filter is on, the filter icon shows a dot.</p>
+      </sc-if>
+      <sc-if value="{{pgPeople}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; align-items: center">
+          <button style="min-height: 40px; border: none; background: none; font: inherit; font-size: 15px; color: #3550C0; padding: 0; width: 70px; text-align: left">‹ Filters</button>
+          <h2 style="flex: 1; margin: 0; text-align: center; font-size: 17px; font-weight: 600">Assigned to</h2>
+          <button style="min-height: 40px; border: none; background: none; font: inherit; font-size: 15px; font-weight: 600; color: #3550C0; padding: 0; width: 70px; text-align: right">Done</button>
+        </div>
+        <div style="border-radius: 12px; border: 1px solid #EEE6F0; overflow: hidden">
+          <sc-for list="{{people}}" as="p" hint-placeholder-count="5">
+            <label style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px; color: {{p.ink}}">
+              <span style="width: 30px; height: 30px; border-radius: 50%; background: {{p.bg}}; color: {{p.avInk}}; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{p.av}}</span>
+              <span style="flex: 1; display: flex; flex-direction: column"><span>{{p.name}}</span><span style="font-size: 12px; color: #6B5C7A">{{p.note}}</span></span>
+              <span aria-hidden="true" style="width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid {{p.box}}; background: {{p.fill}}; color: #FFFFFF; font-size: 13px; display: flex; align-items: center; justify-content: center">{{p.mark}}</span>
+              <input type="checkbox" checked="{{p.on}}" style="position: absolute; opacity: 0; width: 1px; height: 1px">
+            </label>
+          </sc-for>
+        </div>
+        <p style="margin: 0; font-size: 12px; color: #6B5C7A; line-height: 1.45">Agenda shows tasks of the people you tick. Events are not filtered by person.</p>
+      </sc-if>
+      <sc-if value="{{pgScope}}" hint-placeholder-val="{{false}}">
+        <div style="display: flex; align-items: center">
+          <button style="min-height: 40px; border: none; background: none; font: inherit; font-size: 15px; color: #3550C0; padding: 0; width: 70px; text-align: left">‹ Filters</button>
+          <h2 style="flex: 1; margin: 0; text-align: center; font-size: 17px; font-weight: 600">Projects &amp; areas</h2>
+          <button style="min-height: 40px; border: none; background: none; font: inherit; font-size: 15px; font-weight: 600; color: #3550C0; padding: 0; width: 70px; text-align: right">Done</button>
+        </div>
+        <label style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: #F6F2F8; font-size: 15px; color: #6B5C7A"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input placeholder="Search projects and areas" style="flex: 1; border: none; outline: none; background: transparent; font: inherit; color: #2E1F3F"></label>
+        <div style="display: flex; align-items: center; font-size: 14px"><span style="flex: 1; color: #6B5C7A">3 of 9 selected</span><button style="border: none; background: none; font: inherit; color: #3550C0; padding: 0">Select all</button></div>
+        <sc-for list="{{scope}}" as="g" hint-placeholder-count="2">
+          <section>
+            <h3 style="margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">{{g.label}}</h3>
+            <div style="border-radius: 12px; border: 1px solid #EEE6F0; overflow: hidden">
+              <sc-for list="{{g.items}}" as="it" hint-placeholder-count="3">
+                <label style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px">
+                  <span style="flex: 1">{{it.name}}</span>
+                  <span aria-hidden="true" style="width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid {{it.box}}; background: {{it.fill}}; color: #FFFFFF; font-size: 13px; display: flex; align-items: center; justify-content: center">{{it.mark}}</span>
+                  <input type="checkbox" checked="{{it.on}}" style="position: absolute; opacity: 0; width: 1px; height: 1px">
+                </label>
+              </sc-for>
+            </div>
+          </section>
+        </sc-for>
+        <p style="margin: 0; font-size: 12px; color: #6B5C7A; line-height: 1.45">Items linked to a ticked project or area are shown. Items in Inbox or only in Resources show when “Not linked” is ticked.</p>
+      </sc-if>
+    </div>
+  </sc-if>
+  <sc-if value="{{noFilters}}" hint-placeholder-val="{{true}}">
+    <div style="position: absolute; left: 16px; bottom: 24px"><dc-import name="TabBar" active="home" hint-size="358px,64px"></dc-import></div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"filters":{"editor":"boolean","default":false},"page":{"editor":"enum","options":["main","people","scope"],"default":"main"},"scroll":{"editor":"int","min":0,"max":600,"default":0},"at":{"editor":"enum","options":["14:20","15:30"],"default":"14:20"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const r = (kind, title, meta, time, o) => {
+      o = o || {};
+      return { isItem: true, isNow: false, title, meta, time,
+        isTask: kind === 't', isEvent: kind === 'e', isDeadline: kind === 'd',
+        op: o.past ? '0.6' : '1',
+        box: o.done ? '#3550C0' : '#B9AAC4', fill: o.done ? '#3550C0' : '#FFFFFF', mark: o.done ? '✓' : '',
+        deco: o.done ? 'line-through' : 'none', ink: o.done ? '#6B5C7A' : '#2E1F3F',
+        bar: o.past ? '#C9BBD0' : '#8B6BB0',
+        timeInk: o.late ? '#A8436A' : '#6B5C7A' };
+    };
+    const late = this.props.at === '15:30';
+    const now = { isNow: true, isItem: false };
+    const pg = this.props.page || 'main';
+    const box = (on) => ({ on, box: on ? '#3550C0' : '#B9AAC4', fill: on ? '#3550C0' : '#FFFFFF', mark: on ? '✓' : '' });
+    const person = (av, name, note, bg, on, former) => ({ av, name, note, bg, avInk: former ? '#6B5C7A' : '#FFFFFF', ink: former ? '#6B5C7A' : '#2E1F3F', ...box(on) });
+    const item = (name, on) => ({ name, ...box(on) });
+    return { pgMain: pg === 'main', pgPeople: pg === 'people', pgScope: pg === 'scope',
+      people: [
+        person('AL', 'Me', 'Alex Z.', '#C4567A', true),
+        person('AN', 'Anna', 'Editor', '#3550C0', true),
+        person('MK', 'Mark', 'Viewer', '#5B3F7A', false),
+        person('—', 'Unassigned', 'Tasks with no assignee', '#D9D0DF', false, true),
+        person('JD', 'Jan de Vries', 'Former member', '#ECE1F1', false, true)
+      ],
+      scope: [
+        { label: 'Projects', items: [item('Move to Rotterdam-Zuid', true), item('Tax return 2026', true), item('Maya’s birthday party', false), item('Learn Dutch A2', false)] },
+        { label: 'Areas', items: [item('Home', true), item('Finances', false), item('Family', false), item('Personal', false), item('Not linked (Inbox, Resources)', false)] }
+      ],
+      filters: this.props.filters ?? false, noFilters: !(this.props.filters ?? false), scroll: this.props.scroll ?? 0, late, nowLabel: late ? 'NOW 15:30' : 'NOW 14:20', groups: [
+      { label: 'Overdue', ink: '#A8436A', rows: [
+        r('t', 'Shortlist three flats', 'Move to Rotterdam-Zuid', '18 Dec', { late: true }),
+        r('d', 'Tax return 2026', 'Project deadline', '20 Dec', { late: true })
+      ]},
+      { label: 'Today · Tue 22 Dec', ink: '#2E1F3F', rows: [
+        r('e', 'Stand-up ↻', 'Ended · Work', '09:00–09:30', { past: true }),
+        r('t', 'Water the plants ↻', 'Done 08:40 by you · Routine', '', { done: true }),
+        r('t', 'Call the bike shop', 'Done 11:15 by Anna · Inbox', '', { done: true }),
+        r('e', 'Lunch with Anna', 'Ended · Family', '12:30–13:30', { past: true }),
+        ...(late ? [r('e', 'Viewing: Hillevliet 14', 'Now · Move to Rotterdam-Zuid', '15:00–16:00'), now] : [now, r('e', 'Viewing: Hillevliet 14', 'Move to Rotterdam-Zuid', '15:00–16:00')]),
+        r('t', 'Draft holiday packing list', 'Resources', 'Today')
+      ]},
+      { label: 'Tomorrow · Wed 23 Dec', ink: '#6B5C7A', rows: [
+        r('e', 'Maya swimming ↻', 'Family', '16:00'),
+        r('t', 'Book viewing at Hillevliet', 'Move to Rotterdam-Zuid', '')
+      ]}
+    ]};
+  }
+}
+</script>
+</body>
+</html>

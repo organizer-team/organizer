@@ -22,3 +22,6 @@ test-results
 .vscode/*
 !.vscode/extensions.json
 .idea
+
+# Design comparison screenshots (mockup / app pairs; reviewed locally, not committed)
+docs/design/compare/

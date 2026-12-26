@@ -26,7 +26,7 @@ import { useListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { formatTime, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // The Agenda (plan section 5, step 5; NV-13, NV-14): Now, Overdue, Today, Tomorrow from the agenda
 // API in the device zone, the People / Scope / Show Tomorrow filters (per device), task checkboxes
@@ -96,32 +96,33 @@ function AgendaContent({ base }: { base: string }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <PageTitle>Agenda</PageTitle>
-          <p className="mt-1 text-sm text-muted">{formatDate(today)}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" asChild>
-            <Link to={`/s/${spaceId}/calendar`}>
-              <CalendarDays aria-hidden="true" />
-              Open Calendar
-            </Link>
-          </Button>
-          {canEdit && (
-            <Button
-              variant="secondary"
-              onClick={() => void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })}
-            >
-              <Plus aria-hidden="true" />
-              New event
+      <PageHeader
+        title="Agenda"
+        subtitle={formatDate(today)}
+        actions={
+          <>
+            <Button variant="outline" asChild>
+              <Link to={`/s/${spaceId}/calendar`}>
+                <CalendarDays aria-hidden="true" />
+                Open Calendar
+              </Link>
             </Button>
-          )}
-        </div>
-      </div>
+            {canEdit && (
+              <Button
+                onClick={() =>
+                  void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
+                }
+              >
+                <Plus aria-hidden="true" />
+                New event
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {canEdit && (
-        <div className="mt-4 max-w-2xl">
+        <div className="max-w-2xl">
           <QuickAddTask
             spaceId={spaceId}
             label="Add task for today"
@@ -229,13 +230,13 @@ function Section({
 }) {
   return (
     <section aria-label={title}>
-      <h2 className="mb-2 text-sm font-semibold text-heading">
+      <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
         {title} {count !== undefined && <span className="font-normal text-muted">{count}</span>}
       </h2>
       {children.length === 0 ? (
         <p className="text-sm text-muted">{emptyText}</p>
       ) : (
-        <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+        <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
           {children}
         </ul>
       )}
@@ -287,7 +288,7 @@ function TaskRow({ task, canEdit, taskLink, onCheck, overdue }: RowProps & { tas
   if (local !== null && local.row !== task) setLocal(null);
   const checked = local !== null && local.row === task ? local.done : task.done;
   return (
-    <li className="flex min-h-11 items-center gap-3 px-3 py-2">
+    <li className="flex min-h-[50px] items-center gap-3 px-4 py-2">
       {canEdit ? (
         <input
           type="checkbox"
@@ -314,7 +315,7 @@ function TaskRow({ task, canEdit, taskLink, onCheck, overdue }: RowProps & { tas
         replace={l.replace}
         data-task-link={task.id}
         className={cn(
-          'min-w-0 flex-1 truncate text-sm hover:underline',
+          'min-w-0 flex-1 truncate text-[15px] hover:underline',
           task.done && 'text-muted line-through',
         )}
       >
@@ -353,17 +354,17 @@ function EventRow({ event, eventLink }: RowProps & { event: AgendaEvent }) {
   const l = eventLink(event.id, event.recurring ? event.key : undefined);
   return (
     <li
-      className={cn('flex min-h-11 items-center gap-3 px-3 py-2', event.ended && 'text-muted')}
+      className={cn('flex min-h-[50px] items-center gap-3 px-4 py-2', event.ended && 'text-muted')}
       data-ended={event.ended ? 'true' : undefined}
     >
       <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-muted" />
-      <span className="w-40 shrink-0 text-xs tabular-nums">{eventTimeText(event)}</span>
+      <span className="w-40 shrink-0 text-[13px] tabular-nums">{eventTimeText(event)}</span>
       <Link
         to={l.to}
         state={l.state}
         replace={l.replace}
         data-event-link={event.id}
-        className="min-w-0 flex-1 truncate text-sm hover:underline"
+        className="min-w-0 flex-1 truncate text-[15px] hover:underline"
       >
         {event.title}
       </Link>
@@ -386,13 +387,13 @@ function CompletionRow({
 }: RowProps & { completion: AgendaRoutineCompletion }) {
   const l = taskLink(completion.taskId);
   return (
-    <li className="flex min-h-11 items-center gap-3 px-3 py-2 text-muted">
+    <li className="flex min-h-[50px] items-center gap-3 px-4 py-2 text-muted">
       <Check role="img" aria-label="Completed" className="size-4 shrink-0" />
       <Link
         to={l.to}
         state={l.state}
         replace={l.replace}
-        className="min-w-0 flex-1 truncate text-sm line-through hover:underline"
+        className="min-w-0 flex-1 truncate text-[15px] line-through hover:underline"
       >
         {completion.title}
       </Link>
@@ -406,7 +407,7 @@ function CompletionRow({
 function DeadlineRow({ deadline, overdue }: RowProps & { deadline: AgendaDeadline }) {
   const { spaceId = '' } = useParams();
   return (
-    <li className="flex min-h-11 items-center gap-3 px-3 py-2">
+    <li className="flex min-h-[50px] items-center gap-3 px-4 py-2">
       <Flag
         aria-hidden="true"
         className={cn('size-4 shrink-0', overdue ? 'text-danger' : 'text-muted')}
@@ -414,7 +415,7 @@ function DeadlineRow({ deadline, overdue }: RowProps & { deadline: AgendaDeadlin
       <Link
         to={`/s/${spaceId}/projects/${deadline.id}`}
         className={cn(
-          'min-w-0 flex-1 truncate text-sm hover:underline',
+          'min-w-0 flex-1 truncate text-[15px] hover:underline',
           deadline.status === 'completed' && 'text-muted line-through',
         )}
       >
@@ -544,7 +545,7 @@ function AgendaFilterBar({
       {open === 'people' && (
         <fieldset
           id={`${id}-people`}
-          className="flex max-w-md flex-col gap-1 rounded-lg border border-border bg-surface-raised p-3 text-sm"
+          className="flex max-w-md flex-col gap-1 rounded-xl border border-border-card bg-surface-raised p-3 text-sm"
         >
           <legend className="sr-only">People</legend>
           {(['everyone', 'me'] as const).map((k) => (
@@ -581,7 +582,7 @@ function AgendaFilterBar({
       {open === 'scope' && (
         <div
           id={`${id}-scope`}
-          className="flex max-w-md flex-col gap-3 rounded-lg border border-border bg-surface-raised p-3"
+          className="flex max-w-md flex-col gap-3 rounded-xl border border-border-card bg-surface-raised p-3"
         >
           <label className="flex items-center gap-2 text-sm">
             <input

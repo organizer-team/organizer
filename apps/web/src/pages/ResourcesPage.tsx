@@ -30,7 +30,7 @@ import { Button } from '../components/ui/button.tsx';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Resources (RS-*, plan section 5, step 7): the folder tree with a breadcrumb, subfolders first, then
 // items and links; folders created, renamed, deleted and moved; items and folders dragged between
@@ -193,40 +193,44 @@ function ResourcesContent({
 
   return (
     <>
-      <nav
-        aria-label="Breadcrumb"
-        className="mb-2 flex flex-wrap items-center gap-1 text-sm text-muted"
-      >
-        <Link
-          to={`/s/${spaceId}/resources`}
-          className="rounded px-1 hover:text-ink"
-          {...dropProps(null, 'Resources')}
-        >
-          Resources
-        </Link>
-        {path.slice(0, -1).map((f) => (
-          <span key={f.id} className="flex items-center gap-1">
-            <ChevronRight aria-hidden="true" className="size-3" />
+      <PageHeader
+        title={title}
+        before={
+          <nav
+            aria-label="Breadcrumb"
+            className="mb-2 flex flex-wrap items-center gap-1 text-sm text-muted"
+          >
             <Link
-              to={`/s/${spaceId}/resources/f/${f.id}`}
+              to={`/s/${spaceId}/resources`}
               className="rounded px-1 hover:text-ink"
-              {...dropProps(f.id, f.title)}
+              {...dropProps(null, 'Resources')}
             >
-              {f.title}
+              Resources
             </Link>
-          </span>
-        ))}
-        {folderId && current && (
-          <span className="flex items-center gap-1">
-            <ChevronRight aria-hidden="true" className="size-3" />
-            <span aria-current="page" className="px-1 text-ink">
-              {current.title}
-            </span>
-          </span>
-        )}
-      </nav>
-      <PageTitle>{title}</PageTitle>
-      <div className="mt-6 flex flex-wrap items-center gap-3">
+            {path.slice(0, -1).map((f) => (
+              <span key={f.id} className="flex items-center gap-1">
+                <ChevronRight aria-hidden="true" className="size-3" />
+                <Link
+                  to={`/s/${spaceId}/resources/f/${f.id}`}
+                  className="rounded px-1 hover:text-ink"
+                  {...dropProps(f.id, f.title)}
+                >
+                  {f.title}
+                </Link>
+              </span>
+            ))}
+            {folderId && current && (
+              <span className="flex items-center gap-1">
+                <ChevronRight aria-hidden="true" className="size-3" />
+                <span aria-current="page" className="px-1 text-ink">
+                  {current.title}
+                </span>
+              </span>
+            )}
+          </nav>
+        }
+      />
+      <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-sm">
           <span className="text-muted">Sort</span>
           <select
@@ -236,7 +240,7 @@ function ResourcesContent({
               const sort = e.target.value as ResourceSort;
               setPrefs({ sort, order: defaultOrder[sort] });
             }}
-            className="rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+            className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
           >
             {sorts.map((s) => (
               <option key={s} value={s}>
@@ -289,12 +293,12 @@ function ResourcesContent({
             </Button>
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-surface-raised px-6 py-16 text-center">
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
             <Library aria-hidden="true" className="size-8 text-accent" />
             <p className="text-muted">{folderId ? 'This folder is empty.' : 'No resources yet.'}</p>
           </div>
         ) : (
-          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+          <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
             {entries.map((e) =>
               e.entry === 'folder' ? (
                 <FolderRow
@@ -413,9 +417,9 @@ function ResourcesContent({
   );
 }
 
-const rowClass = 'group flex min-h-11 items-center gap-3 px-3 py-1.5';
+const rowClass = 'group flex min-h-[52px] items-center gap-3 px-4 py-1.5';
 const titleClass =
-  'min-w-0 flex-1 truncate text-sm text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+  'min-w-0 flex-1 truncate text-[15px] text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
 
 function FolderRow({
   folder,
@@ -453,7 +457,7 @@ function FolderRow({
       className={cn(rowClass, dropTarget && 'hover:bg-surface')}
       {...dropProps}
     >
-      <KindIcon kind="folder" />
+      <KindIcon kind="folder" tile />
       <Link to={`/s/${spaceId}/resources/f/${folder.id}`} className={titleClass}>
         {folder.title}
       </Link>
@@ -544,7 +548,7 @@ function ItemRow({
       onDragEnd={onDragEnd}
       className={rowClass}
     >
-      <KindIcon kind={item.type} />
+      <KindIcon kind={item.type} tile />
       <ItemTitle item={typed} spaceId={spaceId} base={base} />
       {canEdit && (
         <RowMenu
@@ -563,7 +567,7 @@ function ItemRow({
 function LinkRow({ entry, spaceId, base }: { entry: LinkEntry; spaceId: string; base: string }) {
   return (
     <li data-link={entry.linkId} className={rowClass}>
-      <KindIcon kind={entry.item.type} />
+      <KindIcon kind={entry.item.type} tile />
       <ItemTitle item={entry.item} spaceId={spaceId} base={base} />
       <span className="flex items-center gap-1 rounded-full border border-border-strong px-2 py-0.5 text-xs text-muted">
         <Link2 aria-hidden="true" className="size-3" />

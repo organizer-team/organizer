@@ -24,7 +24,7 @@ export function DeletedSpacesPage() {
       ) : (
         <ul
           aria-label="Deleted spaces"
-          className="mt-6 flex max-w-2xl flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised"
+          className="mt-6 flex max-w-2xl flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
         >
           {trashed.data.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-3 px-3 py-2">

@@ -44,7 +44,7 @@ function SlashMenu({
       role="listbox"
       aria-label="Insert block"
       tabIndex={0}
-      className="max-h-80 w-64 overflow-y-auto rounded-lg border border-border bg-surface-raised p-1 text-ink shadow-lg"
+      className="max-h-80 w-64 overflow-y-auto rounded-xl border border-border-card bg-surface-raised p-1 text-ink shadow-lg"
     >
       {items.length === 0 && (
         <div className="px-2 py-1.5 text-sm text-muted">No matching blocks</div>

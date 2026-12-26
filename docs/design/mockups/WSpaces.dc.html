@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Space switcher</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; position: relative; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <dc-import name="Main" hint-size="100%,900px"></dc-import>
+  <div role="menu" aria-label="Switch space" style="position: absolute; top: 104px; left: 12px; width: 300px; padding: 6px; border-radius: 14px; background: #FFFFFF; border: 1px solid #E3D8E8; box-shadow: 0 16px 40px rgba(46,31,63,0.18)">
+    <sc-for list="{{spaces}}" as="s" hint-placeholder-count="4">
+      <div role="menuitemradio" aria-checked="{{s.on}}" style="display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 10px; border-radius: 9px; background: {{s.bg}}">
+        <span style="width: 28px; height: 28px; border-radius: 7px; background: {{s.color}}; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{s.letter}}</span>
+        <span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 500">{{s.name}}</span><span style="font-size: 12px; color: #6B5C7A">{{s.meta}}</span></span>
+        <span style="color: #3550C0; font-weight: 700">{{s.mark}}</span>
+      </div>
+    </sc-for>
+    <div style="height: 1px; background: #F3EDF5; margin: 6px 4px"></div>
+    <div role="menuitem" style="display: flex; align-items: center; min-height: 36px; padding: 0 10px; font-size: 14px; color: #3550C0">＋ Create space</div>
+    <div role="menuitem" style="display: flex; align-items: center; min-height: 36px; padding: 0 10px; font-size: 14px">Space settings</div>
+    <div role="menuitem" style="display: flex; align-items: center; min-height: 36px; padding: 0 10px; font-size: 14px"><span style="flex: 1">Deleted spaces</span><span style="font-size: 12px; color: #6B5C7A">1</span></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = (letter, name, meta, color, on) => ({ letter, name, meta, color, on: !!on, mark: on ? '✓' : '', bg: on ? '#F4F6FD' : 'transparent' });
+    return { spaces: [
+      s('S', 'Alex (personal)', 'Only you', '#C4567A'),
+      s('F', 'Family', 'Owner · 4 members', '#3550C0', true),
+      s('B', 'Book club', 'Editor · 6 members', '#5B3F7A'),
+      s('V', 'Volunteer team', 'Viewer · 3 members', '#2F7A55')
+    ]};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Style and theme comparison</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; padding: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; background: #FFFFFF; font-family: Inter, system-ui, sans-serif">
+  <sc-for list="{{variants}}" as="v" hint-placeholder-count="4">
+    <figure style="margin: 0; display: flex; flex-direction: column; gap: 8px">
+      <figcaption style="font-size: 14px; font-weight: 600; color: #2E1F3F">{{v.name}}</figcaption>
+      <div style="flex: 1; display: flex; border-radius: 12px; overflow: hidden; border: 1px solid #E3D8E8; background: {{v.surface}}; color: {{v.ink}}">
+        <div style="width: 180px; padding: 14px 10px; background: {{v.sidebar}}; color: {{v.sideInk}}; display: flex; flex-direction: column; gap: 4px">
+          <span style="font-family: 'Brygada 1918', serif; font-size: 17px; font-weight: 600; padding: 0 8px 10px">organizer</span>
+          <span style="padding: 7px 8px; border-radius: 7px; font-size: 13px">Inbox</span>
+          <span style="padding: 7px 8px; border-radius: 7px; font-size: 13px">Projects</span>
+          <span style="padding: 7px 8px; border-radius: 7px; font-size: 13px; background: {{v.activeBg}}; color: {{v.activeInk}}; font-weight: 600">Tasks</span>
+          <span style="padding: 7px 8px; border-radius: 7px; font-size: 13px">Calendar</span>
+        </div>
+        <div style="flex: 1; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; align-items: center">
+            <span style="flex: 1; font-family: 'Brygada 1918', serif; font-size: 24px; font-weight: 600; color: {{v.heading}}">Tasks</span>
+            <span style="padding: 7px 12px; border-radius: 8px; background: {{v.primary}}; color: {{v.onPrimary}}; font-size: 13px; font-weight: 600">+ New task</span>
+          </div>
+          <div style="display: flex; gap: 6px">
+            <span style="padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: {{v.dangerBg}}; color: {{v.danger}}">Overdue · 2</span>
+            <span style="padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid {{v.border}}; color: {{v.muted}}">Today · 3</span>
+          </div>
+          <div style="border: 1px solid {{v.border}}; border-radius: 10px; background: {{v.card}}">
+            <sc-for list="{{v.rows}}" as="r" hint-placeholder-count="4">
+              <div style="display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 12px; border-bottom: 1px solid {{v.border}}; font-size: 13px">
+                <span style="width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid {{r.box}}; background: {{r.fill}}"></span>
+                <span style="flex: 1; text-decoration: {{r.deco}}; color: {{r.ink}}">{{r.title}}</span>
+                <span style="font-size: 12px; color: {{r.dueInk}}; font-weight: {{r.dueW}}">{{r.due}}</span>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </div>
+    </figure>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const V = [
+      { name: 'Calm · Light (default)', surface: '#FDFBF8', card: '#FFFFFF', ink: '#2E1F3F', muted: '#6B5C7A', heading: '#2E1F3F', border: '#EEE6F0', sidebar: '#F3ECF6', sideInk: '#2E1F3F', activeBg: '#FFFFFF', activeInk: '#3550C0', primary: '#3550C0', onPrimary: '#FFFFFF', danger: '#8E3459', dangerBg: '#FBEAF0' },
+      { name: 'Vivid · Light', surface: '#FFF5E6', card: '#FFFFFF', ink: '#2E1F3F', muted: '#6B5C7A', heading: '#A8436A', border: '#EBDCCB', sidebar: '#2E1F3F', sideInk: '#F1E9F5', activeBg: '#C4567A', activeInk: '#FFFFFF', primary: '#B04A6F', onPrimary: '#FFFFFF', danger: '#8E3459', dangerBg: '#FBE1EA' },
+      { name: 'Calm · Dark', surface: '#1C1526', card: '#241B30', ink: '#F1E9F5', muted: '#B8A9C6', heading: '#F1E9F5', border: '#3A2E48', sidebar: '#211929', sideInk: '#E4D9EC', activeBg: '#2F2540', activeInk: '#A9B6F5', primary: '#8EA0F0', onPrimary: '#14102A', danger: '#F2A3BE', dangerBg: '#3D2232' },
+      { name: 'Vivid · Dark', surface: '#22131E', card: '#2C1A27', ink: '#FBEFF4', muted: '#D2B7C5', heading: '#F0A0BC', border: '#45293A', sidebar: '#3A1E33', sideInk: '#FBEFF4', activeBg: '#C4567A', activeInk: '#FFFFFF', primary: '#E07FA0', onPrimary: '#2A0F1E', danger: '#FFB3C9', dangerBg: '#4A2335' }
+    ];
+    return { variants: V.map((v) => ({ ...v, rows: [
+      ['Ask landlord about the radiator', 'Overdue', 'o'], ['Water the plants', 'Today', ''],
+      ['Shortlist three flats', 'Overdue', 'o'], ['Compare moving companies', 'Done', 'd']
+    ].map(([title, due, s]) => ({
+      title, due,
+      box: s === 'd' ? v.primary : v.muted, fill: s === 'd' ? v.primary : 'transparent',
+      deco: s === 'd' ? 'line-through' : 'none', ink: s === 'd' ? v.muted : v.ink,
+      dueInk: s === 'o' ? v.danger : v.muted, dueW: s === 'o' ? '600' : '400'
+    })) })) };
+  }
+}
+</script>
+</body>
+</html>

@@ -20,7 +20,7 @@ import { Button } from '../components/ui/button.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { useCanEdit } from '../lib/role.ts';
 import { showToast } from '../lib/toast.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Trash (TR-*, ADR-024, plan section 5, step 7): entries newest first with who deleted them, when and
 // the days left before the 30-day purge; Restore (a trashed folder above an item: restore it into the
@@ -88,23 +88,22 @@ export function TrashPage() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <PageTitle>Trash</PageTitle>
-        {isOwner && (
-          <Button
-            className="ml-auto"
-            variant="outline"
-            disabled={entries.length === 0 || empty.isPending}
-            onClick={() => setAsking({ kind: 'empty' })}
-          >
-            Empty trash
-          </Button>
-        )}
-      </div>
-      <p className="mt-2 text-sm text-muted">
-        Items in the trash are deleted forever after 30 days.
-      </p>
-      <section aria-label="Trash entries" className="mt-6">
+      <PageHeader
+        title="Trash"
+        subtitle="Items in the trash are deleted forever after 30 days."
+        actions={
+          isOwner && (
+            <Button
+              variant="outline"
+              disabled={entries.length === 0 || empty.isPending}
+              onClick={() => setAsking({ kind: 'empty' })}
+            >
+              Empty trash
+            </Button>
+          )
+        }
+      />
+      <section aria-label="Trash entries">
         {list.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
             Loading…
@@ -117,23 +116,23 @@ export function TrashPage() {
             </Button>
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-surface-raised px-6 py-16 text-center">
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
             <Trash2 aria-hidden="true" className="size-8 text-accent" />
             <p className="text-muted">Trash is empty.</p>
           </div>
         ) : (
-          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+          <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
             {entries.map((e) => {
               const title = titleOf(e.title, e.type);
               return (
                 <li
                   key={`${e.type}:${e.id}`}
-                  className="flex flex-wrap items-center gap-3 px-3 py-2"
+                  className="flex min-h-[54px] flex-wrap items-center gap-3 px-4 py-1.5"
                 >
-                  <KindIcon kind={e.type} />
+                  <KindIcon kind={e.type} tile />
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-sm text-ink">{title}</span>
-                    <span className="text-xs text-muted">
+                    <span className="truncate text-[15px] text-ink">{title}</span>
+                    <span className="text-[13px] text-muted">
                       {kindLabels[e.type]} · {trashMeta(e, nameOf(e.deletedBy))}
                     </span>
                   </div>

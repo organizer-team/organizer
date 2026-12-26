@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Profile and settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <dc-import name="Sidebar" active="none" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="padding: 28px 48px 18px; border-bottom: 1px solid #EEE6F0">
+      <h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Profile &amp; settings</h1>
+    </header>
+    <div style="display: flex; flex-wrap: wrap; gap: 32px; padding: 24px 48px 40px; align-items: flex-start">
+      <nav aria-label="Settings sections" style="flex: 0 0 180px; display: flex; flex-direction: column; gap: 2px; font-size: 14px">
+        <a href="#profile" style="padding: 8px 10px; border-radius: 8px; background: #FFFFFF; color: #3550C0; font-weight: 600; text-decoration: none; box-shadow: 0 1px 2px rgba(46,31,63,0.08)">Profile</a>
+        <a href="#appearance" style="padding: 8px 10px; border-radius: 8px; color: #2E1F3F; text-decoration: none">Appearance</a>
+        <a href="#calendar" style="padding: 8px 10px; border-radius: 8px; color: #2E1F3F; text-decoration: none">Calendar</a>
+        <a href="#account" style="padding: 8px 10px; border-radius: 8px; color: #2E1F3F; text-decoration: none">Account</a>
+        <a href="#about" style="padding: 8px 10px; border-radius: 8px; color: #2E1F3F; text-decoration: none">About</a>
+      </nav>
+      <div style="flex: 999 1 480px; min-width: 0; max-width: 720px; display: flex; flex-direction: column; gap: 20px">
+        <section id="profile" style="padding: 20px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; display: flex; flex-direction: column; gap: 14px">
+          <h2 style="margin: 0; font-size: 16px; font-weight: 600">Profile</h2>
+          <div style="display: flex; align-items: center; gap: 14px">
+            <span style="width: 56px; height: 56px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 20px; font-weight: 600; display: flex; align-items: center; justify-content: center">AL</span>
+            <div style="display: flex; flex-direction: column; gap: 2px; font-size: 14px"><span style="font-weight: 600">alex@example.com</span><span style="color: #6B5C7A">Signed in with Google · photo and email come from your sign-in provider</span></div>
+          </div>
+          <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #6B5C7A">Display name in Organizer
+            <input value="Alex Z." style="min-height: 40px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 8px; font: inherit; font-size: 15px; color: #2E1F3F; max-width: 360px">
+          </label>
+        </section>
+        <section id="appearance" style="padding: 20px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; display: flex; flex-direction: column; gap: 16px">
+          <h2 style="margin: 0; font-size: 16px; font-weight: 600">Appearance</h2>
+          <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap"><span style="width: 120px; font-size: 14px; color: #6B5C7A">Theme</span>
+            <div role="radiogroup" style="display: flex; padding: 3px; border-radius: 10px; background: #F1E9F5; font-size: 14px">
+              <button role="radio" aria-checked="false" style="min-height: 34px; padding: 0 14px; border: none; border-radius: 8px; background: transparent; font: inherit">Light</button>
+              <button role="radio" aria-checked="false" style="min-height: 34px; padding: 0 14px; border: none; border-radius: 8px; background: transparent; font: inherit">Dark</button>
+              <button role="radio" aria-checked="true" style="min-height: 34px; padding: 0 14px; border: none; border-radius: 8px; background: #FFFFFF; font: inherit; font-weight: 600">System</button>
+            </div>
+          </div>
+          <div style="display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap"><span style="width: 120px; font-size: 14px; color: #6B5C7A; padding-top: 8px">Style</span>
+            <div role="radiogroup" style="display: flex; gap: 12px">
+              <button role="radio" aria-checked="true" style="width: 150px; padding: 8px; border-radius: 12px; border: 2px solid #3550C0; background: #FFFFFF; font: inherit; text-align: left; display: flex; flex-direction: column; gap: 8px">
+                <span style="display: flex; height: 56px; border-radius: 8px; overflow: hidden; border: 1px solid #EEE6F0"><span style="width: 34%; background: #F3ECF6"></span><span style="flex: 1; background: #FDFBF8; display: flex; align-items: flex-start; justify-content: flex-end; padding: 6px"><span style="width: 28px; height: 8px; border-radius: 3px; background: #3550C0"></span></span></span>
+                <span style="font-size: 14px; font-weight: 600">Calm <span style="font-weight: 400; color: #6B5C7A">· default</span></span>
+              </button>
+              <button role="radio" aria-checked="false" style="width: 150px; padding: 8px; border-radius: 12px; border: 1px solid #E3D8E8; background: #FFFFFF; font: inherit; text-align: left; display: flex; flex-direction: column; gap: 8px">
+                <span style="display: flex; height: 56px; border-radius: 8px; overflow: hidden; border: 1px solid #EEE6F0"><span style="width: 34%; background: #2E1F3F"></span><span style="flex: 1; background: #FFF5E6; display: flex; align-items: flex-start; justify-content: flex-end; padding: 6px"><span style="width: 28px; height: 8px; border-radius: 3px; background: #B04A6F"></span></span></span>
+                <span style="font-size: 14px">Vivid</span>
+              </button>
+            </div>
+          </div>
+        </section>
+        <section id="calendar" style="padding: 20px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; display: flex; align-items: center; gap: 16px; flex-wrap: wrap">
+          <h2 style="margin: 0; flex: 1; font-size: 16px; font-weight: 600">Calendar</h2>
+          <label style="display: flex; align-items: center; gap: 10px; font-size: 14px; color: #6B5C7A">First day of week
+            <select style="min-height: 36px; padding: 0 10px; border: 1px solid #E3D8E8; border-radius: 8px; font: inherit; color: #2E1F3F; background: #FFFFFF"><option>Monday</option><option>Sunday</option></select>
+          </label>
+        </section>
+        <section id="account" style="padding: 20px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; display: flex; flex-direction: column; gap: 14px">
+          <h2 style="margin: 0; font-size: 16px; font-weight: 600">Account</h2>
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap"><span style="flex: 1; font-size: 14px">Sign out on this device</span><button style="min-height: 36px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 14px">Sign out</button></div>
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid #F3EDF5">
+            <span style="flex: 1; display: flex; flex-direction: column; gap: 3px; font-size: 14px"><span style="font-weight: 600; color: #8E3459">Delete account</span><span style="font-size: 13px; color: #6B5C7A">You are the last owner of “Family”. Hand over ownership or delete that space first.</span></span>
+            <button disabled style="min-height: 36px; padding: 0 14px; border: 1px solid #E8C6D4; border-radius: 8px; background: #FBEAF0; font: inherit; font-size: 14px; color: #8E3459; opacity: 0.6">Delete account…</button>
+          </div>
+        </section>
+        <section id="about" style="font-size: 13px; color: #6B5C7A; padding: 0 4px">Organizer 1.0.0 · <a href="#">Privacy</a> · <a href="#">Terms</a></section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

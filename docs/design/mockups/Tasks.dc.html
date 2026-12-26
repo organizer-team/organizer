@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tasks view</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}a:hover{color:#26399A}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative">
+  <sc-if value="{{inlineSide}}" hint-placeholder-val="{{true}}">
+    <dc-import name="Sidebar" active="tasks" collapsed="{{rail}}" hint-size="248px,900px"></dc-import>
+  </sc-if>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <sc-if value="{{drawer}}" hint-placeholder-val="{{false}}">
+      <div style="display: flex; align-items: center; gap: 10px; padding: 10px 24px; border-bottom: 1px solid #EEE6F0; background: #FBF8FC">
+        <button aria-label="Open menu" style="width: 40px; height: 40px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font-size: 18px">☰</button>
+        <span style="font-family: 'Brygada 1918', serif; font-weight: 600; font-size: 18px">organizer</span>
+        <span style="font-size: 13px; color: #6B5C7A">· Family</span>
+      </div>
+    </sc-if>
+    <header style="padding: 28px 48px 16px; display: flex; flex-direction: column; gap: 16px; border-bottom: 1px solid #EEE6F0">
+      <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+        <h1 style="flex: 1; margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Tasks</h1>
+        <button style="min-height: 40px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px">Sort: Due date ▾</button>
+        <button aria-label="Ascending order" style="min-height: 40px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px">↑ Soonest</button>
+        <button style="min-height: 40px; padding: 0 16px; border: none; border-radius: 10px; background: #3550C0; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 600">+ New task</button>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+        <button aria-pressed="true" style="min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid #A8436A; background: #FBEAF0; color: #8E3459; font: inherit; font-size: 13px; font-weight: 600">Overdue · 2</button>
+        <button style="min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; font: inherit; font-size: 13px">Today · 3</button>
+        <button style="min-height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; font: inherit; font-size: 13px">Assigned to me</button>
+        <span style="width: 1px; height: 22px; background: #E3D8E8; margin: 0 4px"></span>
+        <button style="min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #E3D8E8; background: #FFFFFF; font: inherit; font-size: 13px; color: #6B5C7A">Status ▾</button>
+        <button style="min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #E3D8E8; background: #FFFFFF; font: inherit; font-size: 13px; color: #6B5C7A">Assignee ▾</button>
+        <button style="min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #E3D8E8; background: #FFFFFF; font: inherit; font-size: 13px; color: #6B5C7A">Project ▾</button>
+        <div role="group" aria-label="Layout" style="display: flex; padding: 3px; border-radius: 9px; background: #F1E9F5; margin-left: auto">
+          <button aria-pressed="{{isCompact}}" onClick="{{setCompact}}" style="display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: none; border-radius: 7px; background: {{compactBg}}; font: inherit; font-size: 13px; color: #2E1F3F"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>Compact</button>
+          <button aria-pressed="{{showDesc}}" onClick="{{setDetailed}}" style="display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: none; border-radius: 7px; background: {{detailedBg}}; font: inherit; font-size: 13px; color: #2E1F3F"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v7H4zM4 14h16v6H4z"></path></svg>With descriptions</button>
+        </div>
+        <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: #6B5C7A"><input type="checkbox"> Hide done</label>
+      </div>
+    </header>
+    <div style="padding: 16px 48px 32px; display: flex; flex-direction: column; gap: 20px">
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+        <section>
+          <h2 style="margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #6B5C7A; text-transform: uppercase; letter-spacing: 0.05em">{{g.label}} <span style="font-weight: 500">· {{g.count}}</span></h2>
+          <ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF">
+            <sc-for list="{{g.rows}}" as="t" hint-placeholder-count="3">
+              <li style="display: flex; align-items: center; gap: 12px; min-height: {{rowH}}; padding: 0 16px; border-bottom: 1px solid #F3EDF5; background: {{t.bg}}">
+                
+                <span style="width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid {{t.box}}; background: {{t.fill}}; color: #FFFFFF; font-size: 12px; display: flex; align-items: center; justify-content: center">{{t.mark}}</span>
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: {{rowPad}}">
+                  <span style="font-size: 14px; color: {{t.ink}}; text-decoration: {{t.deco}}">{{t.title}}</span>
+                  <sc-if value="{{t.hasDesc}}" hint-placeholder-val="{{false}}"><span style="font-size: 13px; line-height: 1.4; color: #6B5C7A; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden">{{t.desc}}</span></sc-if>
+                </span>
+                <span style="font-size: 12px; color: #5B3F7A; background: #F1E9F5; padding: 2px 8px; border-radius: 6px">{{t.where}}</span>
+                <span style="width: 110px; text-align: right; font-size: 12px; color: {{t.dueInk}}; font-weight: {{t.dueW}}">{{t.due}}</span>
+                <span style="width: 26px; height: 26px; border-radius: 50%; background: {{t.whoBg}}; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{t.who}}</span>
+              </li>
+            </sc-for>
+          </ul>
+        </section>
+      </sc-for>
+    </div>
+  </main>
+  <sc-if value="{{drawerOpen}}" hint-placeholder-val="{{false}}">
+    <div style="position: absolute; inset: 0; background: rgba(46,31,63,0.28); z-index: 4"></div>
+    <div style="position: absolute; top: 0; left: 0; bottom: 0; z-index: 5; box-shadow: 12px 0 32px rgba(46,31,63,0.18)">
+      <dc-import name="Sidebar" active="tasks" hint-size="248px,900px"></dc-import>
+    </div>
+  </sc-if>
+  <sc-if value="{{showPanel}}" hint-placeholder-val="{{false}}">
+    <div style="position: absolute; inset: 0; background: rgba(46,31,63,0.18)"></div>
+    <aside aria-label="Task details" style="position: absolute; top: 0; right: 0; bottom: 0; width: 460px; background: #FFFFFF; border-left: 1px solid #E3D8E8; box-shadow: -12px 0 32px rgba(46,31,63,0.12); display: flex; flex-direction: column">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 14px 20px; border-bottom: 1px solid #F3EDF5; font-size: 13px; color: #6B5C7A">
+        <span style="flex: 1">Family / Resources</span>
+        <button style="min-height: 32px; padding: 0 10px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px; color: #2E1F3F">History</button>
+        <button aria-label="More actions" style="width: 32px; height: 32px; border: none; background: none; color: #6B5C7A">⋯</button>
+        <button aria-label="Close" style="width: 32px; height: 32px; border: none; background: none; color: #6B5C7A; font-size: 18px">×</button>
+      </div>
+      <div style="padding: 20px; display: flex; flex-direction: column; gap: 18px; overflow: auto">
+        <h2 style="margin: 0; font-size: 22px; font-weight: 600; line-height: 1.3">Shortlist three flats</h2>
+        <div style="display: grid; grid-template-columns: 110px 1fr; row-gap: 12px; align-items: center; font-size: 14px">
+          <span style="color: #6B5C7A">Status</span><span><span style="padding: 4px 10px; border-radius: 8px; background: #E8ECFA; color: #26399A; font-weight: 500">In progress ▾</span></span>
+          <span style="color: #6B5C7A">Due</span><span style="color: #A8436A; font-weight: 600">Thu 18 Dec · overdue</span>
+          <span style="color: #6B5C7A">Assignee</span><span style="display: flex; align-items: center; gap: 8px"><span style="width: 24px; height: 24px; border-radius: 50%; background: #FBEAF0; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">AL</span>Alex Z.</span>
+          <span style="color: #6B5C7A">Repeat</span><span><button style="padding: 4px 10px; border-radius: 8px; border: 1px solid {{repBorder}}; background: {{repBg}}; font: inherit; font-size: 14px; color: #2E1F3F">{{repLabel}} ▾</button></span>
+          <span style="color: #6B5C7A">Linked to</span><span style="display: flex; gap: 6px; flex-wrap: wrap"><span style="padding: 3px 8px; border-radius: 6px; background: #E8ECFA; color: #26399A; font-size: 13px">▸ Move to Rotterdam-Zuid</span><sc-if value="{{showLink}}" hint-placeholder-val="{{false}}"><span style="padding: 3px 8px; border-radius: 6px; background: #F1E9F5; color: #5B3F7A; font-size: 13px">◆ Home</span></sc-if><button style="padding: 3px 8px; border-radius: 6px; border: 1px dashed {{linkBorder}}; background: {{linkBg}}; color: #3550C0; font: inherit; font-size: 13px">+ Link</button></span>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <span style="font-size: 13px; color: #6B5C7A">Description</span>
+          <div style="min-height: 120px; padding: 12px; border: 1px solid #E3D8E8; border-radius: 10px; font-size: 14px; line-height: 1.55">Max €1,450/month, 3 rooms, close to tram 25. Check Funda and Pararius every morning.</div>
+        </div>
+        <div style="padding: 10px 12px; border-radius: 10px; background: #FFF5E6; font-size: 13px; line-height: 1.5; color: #6B4A1F">Anna changed <b>Due date</b> while you were editing. <a href="#">Review</a></div>
+        <p style="margin: 0; font-size: 12px; color: #6B5C7A">Created 12 Dec by Anna · edited 5 min ago</p>
+      </div>
+      <sc-if value="{{showLink}}" hint-placeholder-val="{{false}}">
+        <div role="dialog" aria-label="Link to project or area" style="position: absolute; top: 330px; left: 60px; width: 380px; padding: 14px; border-radius: 14px; background: #FFFFFF; border: 1px solid #E3D8E8; box-shadow: 0 16px 40px rgba(46,31,63,0.18); display: flex; flex-direction: column; gap: 10px; z-index: 3">
+          <label style="display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px; border: 1px solid #3550C0; border-radius: 8px; font-size: 14px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6B5C7A" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input placeholder="Link to project or area…" style="flex: 1; border: none; outline: none; font: inherit; color: #2E1F3F"></label>
+          <sc-for list="{{linkGroups}}" as="g" hint-placeholder-count="3">
+            <div>
+              <div style="font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A; padding: 4px 6px">{{g.label}}</div>
+              <sc-for list="{{g.items}}" as="it" hint-placeholder-count="2">
+                <div style="display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 6px; border-radius: 8px; font-size: 14px; background: {{it.bg}}">
+                  <span aria-hidden="true" style="width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid {{it.box}}; background: {{it.fill}}; color: #FFFFFF; font-size: 12px; display: flex; align-items: center; justify-content: center">{{it.mark}}</span>
+                  <span style="color: {{it.kindInk}}">{{it.icon}}</span><span style="flex: 1">{{it.name}}</span><span style="font-size: 12px; color: #6B5C7A">{{it.note}}</span>
+                </div>
+              </sc-for>
+            </div>
+          </sc-for>
+          <p style="margin: 0; padding: 8px 6px 0; border-top: 1px solid #F3EDF5; font-size: 12px; color: #6B5C7A; line-height: 1.4">Links don’t move the task: it stays where it is stored. Unlinking never deletes it.</p>
+        </div>
+      </sc-if>
+      <sc-if value="{{showRepeat}}" hint-placeholder-val="{{false}}">
+        <div role="dialog" aria-label="Repeat" style="position: absolute; top: 272px; left: 60px; width: 380px; padding: 16px; border-radius: 14px; background: #FFFFFF; border: 1px solid #E3D8E8; box-shadow: 0 16px 40px rgba(46,31,63,0.18); display: flex; flex-direction: column; gap: 14px; z-index: 3">
+          <h3 style="margin: 0; font-size: 15px; font-weight: 600">Repeat</h3>
+          <div role="radiogroup" aria-label="Frequency" style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 3px; border-radius: 10px; background: #F1E9F5; font-size: 12px">
+            <button role="radio" aria-checked="false" style="min-height: 30px; border: none; border-radius: 8px; background: transparent; font: inherit">None</button>
+            <button role="radio" aria-checked="false" style="min-height: 30px; border: none; border-radius: 8px; background: transparent; font: inherit">Daily</button>
+            <button role="radio" aria-checked="true" style="min-height: 30px; border: none; border-radius: 8px; background: #FFFFFF; font: inherit; font-weight: 600">Weekly</button>
+            <button role="radio" aria-checked="false" style="min-height: 30px; border: none; border-radius: 8px; background: transparent; font: inherit">Monthly</button>
+            <button role="radio" aria-checked="false" style="min-height: 30px; border: none; border-radius: 8px; background: transparent; font: inherit">Yearly</button>
+            <button role="radio" aria-checked="false" style="min-height: 30px; border: none; border-radius: 8px; background: transparent; font: inherit">Custom</button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 13px"><span style="width: 48px; color: #6B5C7A">On</span>
+            <span style="width: 32px; height: 32px; border-radius: 50%; background: #ECE1F1; border: 1px solid #8B6BB0; display: flex; align-items: center; justify-content: center; font-weight: 600">M</span>
+            <span style="width: 32px; height: 32px; border-radius: 50%; border: 1px solid #E3D8E8; display: flex; align-items: center; justify-content: center; color: #6B5C7A">T</span>
+            <span style="width: 32px; height: 32px; border-radius: 50%; border: 1px solid #E3D8E8; display: flex; align-items: center; justify-content: center; color: #6B5C7A">W</span>
+            <span style="width: 32px; height: 32px; border-radius: 50%; background: #ECE1F1; border: 1px solid #8B6BB0; display: flex; align-items: center; justify-content: center; font-weight: 600">T</span>
+            <span style="width: 32px; height: 32px; border-radius: 50%; border: 1px solid #E3D8E8; display: flex; align-items: center; justify-content: center; color: #6B5C7A">F</span>
+            <span style="width: 32px; height: 32px; border-radius: 50%; border: 1px solid #E3D8E8; display: flex; align-items: center; justify-content: center; color: #6B5C7A">S</span>
+            <span style="width: 32px; height: 32px; border-radius: 50%; border: 1px solid #E3D8E8; display: flex; align-items: center; justify-content: center; color: #6B5C7A">S</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; font-size: 13px"><span style="width: 48px; color: #6B5C7A">Ends</span>
+            <label style="display: flex; gap: 5px; align-items: center"><input type="radio" name="ends" checked> Never</label>
+            <label style="display: flex; gap: 5px; align-items: center"><input type="radio" name="ends"> On date</label>
+            <label style="display: flex; gap: 5px; align-items: center"><input type="radio" name="ends"> After N times</label>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 6px; font-size: 13px"><span style="color: #6B5C7A">After you mark it Done, next due date</span>
+            <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 10px; background: #F1E9F5">
+              <button style="min-height: 30px; border: none; border-radius: 8px; background: #FFFFFF; font: inherit; font-weight: 600">By schedule</button>
+              <button style="min-height: 30px; border: none; border-radius: 8px; background: transparent; font: inherit">From completion</button>
+              <button style="min-height: 30px; border: none; border-radius: 8px; background: transparent; font: inherit">Ask me</button>
+            </div>
+          </div>
+          <div style="padding: 10px 12px; border-radius: 10px; background: #E8ECFA; color: #26399A; font-size: 13px"><b>Every week on Mon and Thu</b> · next due Thu 24 Dec</div>
+          <div style="display: flex; justify-content: flex-end; gap: 8px">
+            <button style="min-height: 36px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 14px">Cancel</button>
+            <button style="min-height: 36px; padding: 0 14px; border: none; border-radius: 8px; background: #3550C0; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 600">Save</button>
+          </div>
+        </div>
+      </sc-if>
+    </aside>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"showPanel":{"editor":"boolean","default":false},"showDesc":{"editor":"boolean","default":true},"showRepeat":{"editor":"boolean","default":false},"showLink":{"editor":"boolean","default":false},"collapsed":{"editor":"boolean","default":false},"drawer":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const sel = this.props.showPanel ?? false;
+    const showDesc = (this.state && this.state.desc !== undefined) ? this.state.desc : (this.props.showDesc ?? true);
+    const D = {
+      'Ask landlord about the radiator': 'Bedroom radiator stays cold at night. Ask if they can send the plumber before the holidays.',
+      'Order moving boxes': '20 large + 10 small. Check if the moving company includes them.',
+      'Water the plants': 'Monstera and the balcony herbs. Less water in winter.',
+      'Shortlist three flats': 'Max €1,450/month, 3 rooms, close to tram 25. Check Funda and Pararius every morning.',
+      'Draft holiday packing list': 'Use last year’s list as a start; add Maya’s swimming things.'
+    };
+    const t = (title, where, due, who, state, picked) => ({
+      desc: D[title] || '', hasDesc: showDesc && !!D[title],
+      title, where, due, who,
+      bg: picked && sel ? '#F4F6FD' : '#FFFFFF',
+      box: state === 'done' ? '#3550C0' : '#B9AAC4',
+      fill: state === 'done' ? '#3550C0' : '#FFFFFF',
+      mark: state === 'done' ? '✓' : '',
+      ink: state === 'done' ? '#6B5C7A' : '#2E1F3F',
+      deco: state === 'done' ? 'line-through' : 'none',
+      dueInk: state === 'overdue' ? '#A8436A' : '#6B5C7A',
+      dueW: state === 'overdue' ? '600' : '400',
+      whoBg: who === 'AN' ? '#E8ECFA' : '#FBEAF0'
+    });
+    return {
+      showPanel: sel,
+      showDesc, isCompact: !showDesc,
+      compactBg: showDesc ? 'transparent' : '#FFFFFF', detailedBg: showDesc ? '#FFFFFF' : 'transparent',
+      rowH: showDesc ? '52px' : '40px', rowPad: showDesc ? '8px 0' : '0',
+      setCompact: () => this.setState({ desc: false }), setDetailed: () => this.setState({ desc: true }),
+      rail: this.props.collapsed ?? false,
+      drawer: this.props.drawer ?? false,
+      drawerOpen: this.props.drawer ?? false,
+      inlineSide: !(this.props.drawer ?? false),
+      showRepeat: this.props.showRepeat ?? false,
+      showLink: this.props.showLink ?? false,
+      linkBg: (this.props.showLink ?? false) ? '#E8ECFA' : 'transparent',
+      linkBorder: (this.props.showLink ?? false) ? '#3550C0' : '#C9BBD0',
+      linkGroups: (() => {
+        const it = (name, kind, on, note) => ({ name, note: note || '', icon: kind === 'p' ? '▸' : '◆', kindInk: kind === 'p' ? '#3550C0' : '#8B6BB0',
+          box: on ? '#3550C0' : '#B9AAC4', fill: on ? '#3550C0' : '#FFFFFF', mark: on ? '✓' : '', bg: on ? '#F4F6FD' : 'transparent' });
+        return [
+          { label: 'Linked', items: [it('Move to Rotterdam-Zuid', 'p', true, 'Project'), it('Home', 'a', true, 'Area')] },
+          { label: 'Projects', items: [it('Tax return 2026', 'p', false, 'Overdue'), it('Maya’s birthday party', 'p', false, 'Due 14 Mar'), it('Learn Dutch A2', 'p', false)] },
+          { label: 'Areas', items: [it('Finances', 'a', false), it('Family', 'a', false), it('Personal', 'a', false)] }
+        ];
+      })(),
+      repLabel: (this.props.showRepeat ?? false) ? 'Weekly · Mon, Thu' : 'Doesn\u2019t repeat',
+      repBg: (this.props.showRepeat ?? false) ? '#E8ECFA' : '#FFFFFF',
+      repBorder: (this.props.showRepeat ?? false) ? '#3550C0' : '#E3D8E8',
+      groups: [
+        { label: 'To do', count: 4, rows: [
+          t('Ask landlord about the radiator', 'Inbox', 'Overdue · 19 Dec', 'AL', 'overdue'),
+          t('Order moving boxes', 'Move to Zuid', 'Fri 9 Jan', 'AL', ''),
+          t('Water the plants', 'Routine · Home', 'Today', 'AN', ''),
+          t('Pay school trip', 'Finances', 'Mon 12 Jan', 'AN', '')
+        ]},
+        { label: 'In progress', count: 2, rows: [
+          t('Shortlist three flats', 'Move to Zuid', 'Overdue · 18 Dec', 'AL', 'overdue', true),
+          t('Draft holiday packing list', 'Resources', 'Today', 'AN', '')
+        ]},
+        { label: 'Done', count: 2, rows: [
+          t('Compare moving companies', 'Move to Zuid', '16 Dec', 'AN', 'done'),
+          t('Renew passport photos', 'Personal', '14 Dec', 'AL', 'done')
+        ]}
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

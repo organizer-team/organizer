@@ -1,5 +1,50 @@
 # Changelog
 
+## 2026-12-26 · Web: visual pass against the design mockups
+
+Not committed yet.
+
+**Changes**
+
+- Mockup sources added (`docs/design/mockups/`) with reference PNGs (`docs/design/mockups/png/`, 63) from a
+  dev-only renderer `tools/mockups/render.mjs` (static: no state or events, `{{…}}` literals and paths
+  only, `hint-*` ignored, Google fonts need network; see `tools/mockups/README.md`).
+- Sidebar bug: the Tooltip's Slot stringified NavLink's function `className` into the DOM (icon above
+  label, every entry styled active); `SidebarLink` resolves it first; regression test in
+  `AppShell.test.tsx`. Shell and sidebar restyled to `Sidebar`/`WSideCollapsed`/`WSideNarrow`/
+  `WSideDrawer` (one-row 36 px items, 11 px group labels, Search + square New in one row, space card,
+  user footer); touch targets stay 44 px in the rail and drawer.
+- Tokens: calm light `sidebar-muted` → `#6B5C7A`; new `sidebar-border`, `sidebar-field`, `sidebar-card`,
+  `accent-solid`/`on-accent`, `border-card` (decorative, mockup `#E3D8E8`), `primary-soft`, `accent-soft`,
+  `plum-soft` pairs (derived for Vivid and Dark); a test requires every colour token in the contrast pairs
+  or the decorative list.
+- Screens: shared `PageHeader`; Inbox, Agenda, Projects, Areas, project/area page, Tasks, task panel,
+  Calendar, Resources, Archive, Trash, Search, Settings, space settings, Add menu, Sign-in restyled
+  (cards, row heights, type sizes, segmented switches, pills, tinted tiles). Behaviour and texts unchanged.
+- E2E: `e2e/mock.ts` gains Inbox, counts, archive, trash, resources, folders, areas routes and a fixed
+  `now`; new `e2e/visual.spec.ts` (17 `toHaveScreenshot`, Calm × Light, frozen clock, `maxDiffPixels: 200`,
+  snapshots in `e2e/__screenshots__/`, platform-free names via `snapshotPathTemplate`).
+- `.gitignore`: `docs/design/compare/` (mockup/app PNG pairs for review).
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. `pnpm test` (with `DB_TEST_ADMIN_URL`):
+  exit 0, 1 546 tests passed. Storybook a11y: exit 0, 458 passed. `pnpm --filter @organizer/web e2e`:
+  exit 0, 74 passed.
+
+**Open**
+
+- The "red bar along the top" seen on production was not reproduced locally (no such element in any
+  theme or width); needs a production screenshot or the element's HTML.
+- Snapshots were generated on a Linux dev host; the first CI run confirms them.
+- Mockup contrast exceptions kept at passing values: Vivid active nav `#B85277` (mockup `#C4567A`), rose
+  avatar `#B85277`, Live `#2F7A4F`.
+- Structural/behavioural mockup differences not done: Agenda filter panel and NOW card, task panel as an
+  overlay sheet, repeat/link popovers, Settings section nav, Resources folder cards, Add menu with six
+  entries and shortcuts, Tasks dropdown filters, Inbox Select/Move, two-column project page, Editor
+  breadcrumb bar; task title 20 px (mockup 24 px) for an existing click test; ink-based shadows are a
+  light tint in dark themes.
+
 ## 2026-12-26 · Deploy: encrypted backups for the laptop pull
 
 Not committed yet.

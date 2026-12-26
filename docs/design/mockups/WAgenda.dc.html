@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agenda</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <dc-import name="Sidebar" active="agenda" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 28px 48px 18px; border-bottom: 1px solid #EEE6F0">
+      <h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Agenda</h1>
+      <span style="font-size: 14px; color: #6B5C7A">Tuesday 22 December</span>
+      <span style="flex: 1"></span>
+      <a href="Calendar.dc.html" style="display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font-size: 14px; text-decoration: none">Open Calendar</a>
+    </header>
+    <div style="display: flex; flex-wrap: wrap; gap: 32px; padding: 24px 48px 40px; align-items: flex-start">
+      <div style="flex: 999 1 520px; min-width: 0; max-width: 760px; display: flex; flex-direction: column; gap: 18px">
+        <section aria-label="Now">
+          <h2 style="margin: 0 0 8px; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.05em; color: #C4567A"><span style="width: 8px; height: 8px; border-radius: 50%; background: #C4567A"></span>NOW · 15:30</h2>
+          <div style="display: flex; gap: 14px; padding: 16px 18px; border-radius: 14px; background: #FBEAF0; border: 1px solid #F2C9D8">
+            <span style="width: 4px; border-radius: 2px; background: #C4567A"></span>
+            <span style="flex: 1; display: flex; flex-direction: column; gap: 4px">
+              <span style="font-size: 17px; font-weight: 600">Viewing: Hillevliet 14</span>
+              <span style="font-size: 14px; color: #6B4A5C">15:00–16:00 · ends in 30 min · Hillevliet 14, Rotterdam</span>
+            </span>
+            <span style="align-self: center; font-size: 13px; color: #6B4A5C">Move to Rotterdam-Zuid</span>
+          </div>
+        </section>
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+          <section>
+            <h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: {{g.ink}}">{{g.label}}</h2>
+            <ul style="list-style: none; margin: 0; padding: 0; border-radius: 12px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+              <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+                <sc-if value="{{r.isNow}}" hint-placeholder-val="{{false}}">
+                  <li aria-label="Now" style="display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 16px"><span style="font-size: 11px; font-weight: 700; color: #C4567A">NOW 15:30</span><span style="flex: 1; height: 2px; background: #C4567A"></span></li>
+                </sc-if>
+                <sc-if value="{{r.isItem}}" hint-placeholder-val="{{true}}">
+                  <li style="display: flex; align-items: center; gap: 14px; min-height: 50px; padding: 0 16px; border-bottom: 1px solid #F3EDF5; opacity: {{r.op}}">
+                    <span style="width: 92px; font-size: 13px; color: {{r.timeInk}}; font-weight: 500">{{r.time}}</span>
+                    <sc-if value="{{r.isTask}}" hint-placeholder-val="{{true}}"><span style="width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid {{r.box}}; background: {{r.fill}}; color: #FFFFFF; font-size: 12px; display: flex; align-items: center; justify-content: center; flex: none">{{r.mark}}</span></sc-if>
+                    <sc-if value="{{r.isEvent}}" hint-placeholder-val="{{false}}"><span style="width: 18px; display: flex; justify-content: center; flex: none"><span style="width: 4px; height: 26px; border-radius: 2px; background: {{r.bar}}"></span></span></sc-if>
+                    <sc-if value="{{r.isDeadline}}" hint-placeholder-val="{{false}}"><span style="width: 18px; text-align: center; color: #B07A2A; flex: none">⚑</span></sc-if>
+                    <span style="flex: 1; min-width: 0; font-size: 15px; color: {{r.ink}}; text-decoration: {{r.deco}}">{{r.title}}</span>
+                    <span style="font-size: 13px; color: #6B5C7A; text-align: right">{{r.meta}}</span>
+                  </li>
+                </sc-if>
+              </sc-for>
+            </ul>
+          </section>
+        </sc-for>
+        <p style="margin: 0; font-size: 13px; color: #6B5C7A; text-align: center">That’s everything up to tomorrow. <a href="Calendar.dc.html">Open Calendar</a></p>
+      </div>
+
+      <aside aria-label="Filters" style="flex: 1 1 260px; max-width: 300px; display: flex; flex-direction: column; gap: 18px; padding: 18px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0">
+        <div style="display: flex; align-items: center"><h2 style="flex: 1; margin: 0; font-size: 15px; font-weight: 600">Filters</h2><button style="border: none; background: none; font: inherit; font-size: 13px; color: #3550C0; padding: 0">Reset</button></div>
+        <section>
+          <h3 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Show</h3>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <span style="padding: 6px 10px; border-radius: 999px; border: 1px solid #3550C0; background: #E8ECFA; color: #26399A; font-size: 13px; font-weight: 600">✓ Tasks</span>
+            <span style="padding: 6px 10px; border-radius: 999px; border: 1px solid #3550C0; background: #E8ECFA; color: #26399A; font-size: 13px; font-weight: 600">✓ Events</span>
+            <span style="padding: 6px 10px; border-radius: 999px; border: 1px solid #3550C0; background: #E8ECFA; color: #26399A; font-size: 13px; font-weight: 600">✓ Project deadlines</span>
+          </div>
+        </section>
+        <section>
+          <h3 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Tasks assigned to</h3>
+          <div style="display: flex; flex-direction: column; gap: 6px; font-size: 14px">
+            <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked> Me</label>
+            <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked> Anna</label>
+            <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked> Mark</label>
+            <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked> Unassigned</label>
+            <label style="display: flex; gap: 8px; align-items: center; color: #6B5C7A"><input type="checkbox" checked> Jan de Vries · former</label>
+          </div>
+        </section>
+        <section>
+          <h3 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Projects &amp; areas</h3>
+          <button style="display: flex; width: 100%; align-items: center; min-height: 36px; padding: 0 10px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 14px; color: #2E1F3F">All <span style="margin-left: auto; color: #6B5C7A">▾</span></button>
+        </section>
+        <div style="display: flex; flex-direction: column; gap: 8px; font-size: 14px">
+          <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked> Show done tasks</label>
+          <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked> Show past events</label>
+          <label style="display: flex; gap: 8px; align-items: center"><input type="checkbox" checked> Show tomorrow</label>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const r = (kind, title, meta, time, o) => {
+      o = o || {};
+      return { isItem: true, isNow: false, title, meta, time,
+        isTask: kind === 't', isEvent: kind === 'e', isDeadline: kind === 'd',
+        op: o.past ? '0.6' : '1',
+        box: o.done ? '#3550C0' : '#B9AAC4', fill: o.done ? '#3550C0' : '#FFFFFF', mark: o.done ? '✓' : '',
+        deco: o.done ? 'line-through' : 'none', ink: o.done ? '#6B5C7A' : '#2E1F3F',
+        bar: o.past ? '#C9BBD0' : (o.now ? '#C4567A' : '#8B6BB0'), timeInk: o.late ? '#A8436A' : '#6B5C7A' };
+    };
+    const now = { isNow: true, isItem: false };
+    return { groups: [
+      { label: 'Overdue', ink: '#A8436A', rows: [
+        r('t', 'Shortlist three flats', 'Move to Rotterdam-Zuid', '18 Dec', { late: true }),
+        r('d', 'Tax return 2026', 'Project deadline', '20 Dec', { late: true })
+      ]},
+      { label: 'Today · Tue 22 Dec', ink: '#2E1F3F', rows: [
+        r('e', 'Stand-up ↻', 'Ended · Work', '09:00–09:30', { past: true }),
+        r('t', 'Water the plants ↻', 'Done 08:40 by you · Home', '', { done: true }),
+        r('t', 'Call the bike shop', 'Done 11:15 by Anna · Inbox', '', { done: true }),
+        r('e', 'Lunch with Anna', 'Ended · Family', '12:30–13:30', { past: true }),
+        r('e', 'Viewing: Hillevliet 14', 'Now · Move to Rotterdam-Zuid', '15:00–16:00', { now: true }),
+        now,
+        r('t', 'Draft holiday packing list', 'Resources', 'Today')
+      ]},
+      { label: 'Tomorrow · Wed 23 Dec', ink: '#6B5C7A', rows: [
+        r('e', 'Maya swimming ↻', 'Family', '16:00–17:00'),
+        r('t', 'Book viewing at Hillevliet', 'Move to Rotterdam-Zuid', '')
+      ]}
+    ]};
+  }
+}
+</script>
+</body>
+</html>

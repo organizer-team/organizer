@@ -1,7 +1,7 @@
 import type { LiveStatus, SpaceListEntry } from '@organizer/shared';
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { navSections } from '../nav.ts';
 import { cn } from '../lib/utils.ts';
@@ -82,6 +82,28 @@ const liveShort: Record<LiveStatus, string> = {
 const focusRing =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-focus-ring';
 
+/** The active entry (mockup: white card, cobalt text, light shadow). */
+const activeClass =
+  'bg-sidebar-active-bg font-semibold text-sidebar-active-ink shadow-[0_1px_2px_color-mix(in_srgb,var(--ink)_8%,transparent)] hover:bg-sidebar-active-bg';
+
+/**
+ * A NavLink whose className is a plain string. The Tooltip trigger (Radix `asChild`) merges
+ * className as strings, so NavLink's function form would be stringified into the DOM: every entry
+ * then lost its row layout and looked active.
+ */
+function SidebarLink({
+  className,
+  activeClassName,
+  ...props
+}: Omit<ComponentProps<typeof NavLink>, 'className'> & {
+  className: string;
+  activeClassName: string;
+}) {
+  return (
+    <NavLink {...props} className={({ isActive }) => cn(className, isActive && activeClassName)} />
+  );
+}
+
 export function Sidebar({
   spaceId,
   collapsed = false,
@@ -105,11 +127,18 @@ export function Sidebar({
     void navigate(to);
   };
   const rail = collapsed && !inDrawer;
+  /** An entry row: one line, icon and label (mockup `Sidebar`: 36 px, 14 px, radius 8). */
   const row = cn(
-    'flex items-center gap-3 rounded-md text-sm text-sidebar-ink hover:bg-sidebar-active-bg/60',
+    'flex items-center gap-2.5 rounded-md px-2.5 text-sm text-sidebar-ink hover:bg-sidebar-active-bg/60',
     focusRing,
-    inDrawer ? 'min-h-11 px-3' : 'min-h-9 px-3',
-    rail && 'size-11 min-h-11 justify-center px-0',
+    inDrawer ? 'min-h-11' : 'min-h-9',
+    rail && 'size-11 min-h-11 justify-center rounded-[10px] px-0',
+  );
+  /** A square icon button of the rail and the header. */
+  const iconButton = cn(
+    'flex shrink-0 items-center justify-center text-sidebar-muted hover:bg-sidebar-active-bg/60',
+    focusRing,
+    rail ? 'size-11 rounded-[10px]' : 'size-8 rounded-md',
   );
 
   const item = (label: string, node: ReactNode) => (
@@ -118,17 +147,28 @@ export function Sidebar({
     </Tooltip>
   );
 
+  const newClass = cn(
+    'flex shrink-0 items-center justify-center rounded-[10px] bg-primary text-on-primary hover:opacity-90',
+    inDrawer || rail ? 'size-11' : 'size-10',
+    focusRing,
+  );
+
   return (
     <nav
       aria-label="Sidebar"
       data-collapsed={rail ? 'true' : 'false'}
       className={cn(
-        'flex h-full flex-col gap-1 bg-sidebar text-sidebar-ink',
-        rail ? 'w-16 items-center px-2 py-3' : 'w-64 px-3 py-3',
+        'flex h-full flex-col gap-1.5 border-r border-sidebar-border bg-sidebar text-sidebar-ink',
+        rail ? 'w-16 items-center py-3.5' : 'w-[248px] px-3 py-4',
       )}
     >
-      <div className={cn('flex items-center', rail ? 'flex-col gap-2' : 'justify-between pb-2')}>
-        {rail ? <Logo /> : <Wordmark />}
+      <div className={cn('flex items-center', rail ? 'flex-col' : 'gap-2.5 px-2 pt-1 pb-3')}>
+        {!rail && (
+          <span className="flex-1">
+            <Wordmark />
+          </span>
+        )}
+        {rail && !onToggleCollapse && <Logo />}
         {onToggleCollapse &&
           item(
             rail ? 'Expand sidebar' : 'Collapse sidebar',
@@ -137,9 +177,13 @@ export function Sidebar({
               onClick={onToggleCollapse}
               aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
               aria-keyshortcuts="Meta+Backslash Control+Backslash"
-              className={cn(row, 'size-9 min-h-9 justify-center px-0')}
+              className={iconButton}
             >
-              {rail ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+              {rail ? (
+                <PanelLeftOpen aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+              ) : (
+                <PanelLeftClose aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
+              )}
             </button>,
           )}
       </div>
@@ -151,7 +195,13 @@ export function Sidebar({
             spaces={spaces}
             current={current}
             rail={rail}
-            triggerClassName={cn(row, !rail && 'w-full border border-sidebar-muted py-2')}
+            triggerClassName={cn(
+              'flex items-center text-sidebar-ink',
+              focusRing,
+              rail
+                ? 'size-11 justify-center rounded-[10px]'
+                : 'min-h-11 w-full gap-2.5 rounded-[10px] border border-sidebar-border bg-sidebar-card px-2.5 py-1.5',
+            )}
             onSelect={(id) => go(switchTarget(location.pathname, id))}
             onCreate={() => onCreateSpace?.()}
             onSettings={() => go(`/s/${spaceId}/settings`)}
@@ -160,47 +210,57 @@ export function Sidebar({
         </span>,
       )}
 
-      {item(
-        'Search (⌘K)',
-        <button
-          type="button"
-          aria-label={rail ? 'Search' : undefined}
-          aria-keyshortcuts="Meta+K Control+K"
-          className={row}
-          onClick={() => {
-            onNavigate?.();
-            onSearch?.();
-          }}
-        >
-          <Search aria-hidden="true" className="size-4" />
-          {!rail && (
-            <>
-              <span className="flex-1 text-left">Search</span>
-              <kbd className="text-xs text-sidebar-muted">⌘K</kbd>
-            </>
-          )}
-        </button>,
-      )}
-
       <Menu.Root>
-        {item(
-          'New',
-          <Menu.Trigger asChild>
-            <button type="button" aria-label={rail ? 'New' : undefined} className={row}>
-              <Plus aria-hidden="true" className="size-4" />
-              {!rail && <span>New</span>}
-            </button>
-          </Menu.Trigger>,
-        )}
+        <div className={cn('flex', rail ? 'flex-col items-center gap-1.5' : 'mt-1.5 mb-2.5 gap-2')}>
+          {item(
+            'Search (⌘K)',
+            <button
+              type="button"
+              aria-label={rail ? 'Search' : undefined}
+              aria-keyshortcuts="Meta+K Control+K"
+              className={
+                rail
+                  ? iconButton
+                  : cn(
+                      inDrawer ? 'min-h-11' : 'min-h-10',
+                      'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-sidebar-border bg-sidebar-field px-2.5 text-[13px] text-sidebar-muted',
+                      focusRing,
+                    )
+              }
+              onClick={() => {
+                onNavigate?.();
+                onSearch?.();
+              }}
+            >
+              <Search aria-hidden="true" className={rail ? 'size-[18px]' : 'size-4'} />
+              {!rail && (
+                <>
+                  <span className="flex-1 text-left">Search</span>
+                  <kbd className="rounded-[5px] border border-sidebar-border px-1.5 py-px font-sans text-[11px]">
+                    ⌘K
+                  </kbd>
+                </>
+              )}
+            </button>,
+          )}
+          {item(
+            'New',
+            <Menu.Trigger asChild>
+              <button type="button" aria-label="New" className={cn(newClass, rail && 'mb-1.5')}>
+                <Plus aria-hidden="true" className="size-[18px]" strokeWidth={2.2} />
+              </button>
+            </Menu.Trigger>,
+          )}
+        </div>
         <Menu.Portal>
           <Menu.Content
             side={rail ? 'right' : 'bottom'}
             align="start"
-            className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
+            className="z-50 min-w-72 rounded-xl border border-border-card bg-surface-raised p-1.5 text-ink shadow-[0_16px_40px_color-mix(in_srgb,var(--ink)_18%,transparent)]"
           >
             <Menu.Item
               disabled={!onNewTask}
-              className="flex cursor-pointer items-center justify-between gap-4 rounded px-2 py-1.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-surface"
+              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-sm font-medium outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft"
               onSelect={() => {
                 onNavigate?.();
                 onNewTask?.();
@@ -211,7 +271,7 @@ export function Sidebar({
             </Menu.Item>
             <Menu.Item
               disabled={!onNewEvent}
-              className="flex cursor-pointer items-center justify-between gap-4 rounded px-2 py-1.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-surface"
+              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-sm font-medium outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft"
               onSelect={() => {
                 onNavigate?.();
                 onNewEvent?.();
@@ -221,7 +281,7 @@ export function Sidebar({
             </Menu.Item>
             <Menu.Item
               disabled={!onNewDocument}
-              className="flex cursor-pointer items-center justify-between gap-4 rounded px-2 py-1.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-surface"
+              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-sm font-medium outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft"
               onSelect={() => {
                 onNavigate?.();
                 onNewDocument?.();
@@ -235,16 +295,20 @@ export function Sidebar({
       </Menu.Root>
 
       <div
-        className={cn('flex flex-1 flex-col gap-3 overflow-y-auto pt-3', rail && 'items-center')}
+        className={cn(
+          'flex min-h-0 flex-1 flex-col overflow-y-auto',
+          rail ? 'items-center gap-1.5' : 'gap-2.5',
+        )}
       >
         {navSections.map((section) => (
-          <div key={section.label} className={cn('flex flex-col gap-0.5', rail && 'items-center')}>
-            {rail ? (
-              <hr className="my-1 w-8 border-sidebar-muted/40" aria-hidden="true" />
-            ) : (
+          <div
+            key={section.label}
+            className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
+          >
+            {!rail && (
               <h2
                 id={`nav-${section.label}`}
-                className="px-3 pb-1 text-xs font-medium tracking-wide text-sidebar-muted uppercase"
+                className="px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.06em] text-sidebar-muted uppercase"
               >
                 {section.label}
               </h2>
@@ -252,27 +316,26 @@ export function Sidebar({
             <ul
               aria-label={rail ? section.label : undefined}
               aria-labelledby={rail ? undefined : `nav-${section.label}`}
-              className={cn('flex flex-col gap-0.5', rail && 'items-center')}
+              className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
             >
               {section.entries.map(({ path, title, icon: Icon }) => (
                 <li key={path}>
                   {item(
                     title,
-                    <NavLink
+                    <SidebarLink
                       to={`/s/${spaceId}/${path}`}
                       onClick={onNavigate}
                       aria-label={rail ? title : undefined}
-                      className={({ isActive }) =>
-                        cn(
-                          row,
-                          isActive &&
-                            'bg-sidebar-active-bg font-semibold text-sidebar-active-ink hover:bg-sidebar-active-bg',
-                        )
-                      }
+                      className={row}
+                      activeClassName={activeClass}
                     >
-                      <Icon aria-hidden="true" className="size-4 shrink-0" />
-                      {!rail && <span>{title}</span>}
-                    </NavLink>,
+                      <Icon
+                        aria-hidden="true"
+                        className={cn('shrink-0', rail ? 'size-5' : 'size-[18px]')}
+                        strokeWidth={1.8}
+                      />
+                      {!rail && <span className="flex-1">{title}</span>}
+                    </SidebarLink>,
                   )}
                 </li>
               ))}
@@ -281,7 +344,12 @@ export function Sidebar({
         ))}
       </div>
 
-      <div className={cn('flex items-center gap-2 pt-2', rail ? 'flex-col' : 'justify-between')}>
+      <div
+        className={cn(
+          'mt-auto flex items-center',
+          rail ? 'flex-col gap-2 pt-2' : 'gap-2.5 border-t border-sidebar-border pt-2.5 pb-0.5',
+        )}
+      >
         {item(
           `${user?.name ?? 'Profile'}: profile and settings`,
           <Link
@@ -292,19 +360,36 @@ export function Sidebar({
                 ? `${user?.avatarUrl ? '' : `${initialsOf(user?.name ?? '')} `}${user?.name ?? 'Profile'}: profile and settings`
                 : undefined
             }
-            className={cn(row, !rail && 'min-w-0 flex-1')}
+            className={cn(
+              'flex items-center rounded-md text-sidebar-ink hover:bg-sidebar-active-bg/60',
+              focusRing,
+              rail
+                ? 'size-11 justify-center rounded-full'
+                : cn('min-w-0 flex-1 gap-2.5 px-2.5', inDrawer ? 'min-h-11' : 'min-h-10'),
+            )}
           >
-            <Avatar name={user?.name ?? ''} url={user?.avatarUrl ?? null} />
+            <Avatar
+              name={user?.name ?? ''}
+              url={user?.avatarUrl ?? null}
+              className={cn(
+                'bg-accent-solid text-on-accent',
+                rail ? 'size-8 text-xs' : 'size-[30px] text-[13px]',
+              )}
+            />
             {!rail && (
               <span className="flex min-w-0 flex-col">
-                <span className="truncate">{user?.name ?? 'Loading…'}</span>
+                <span className="truncate text-sm font-medium">{user?.name ?? 'Loading…'}</span>
                 {user && <span className="truncate text-xs text-sidebar-muted">{user.email}</span>}
               </span>
             )}
           </Link>,
         )}
         <span
-          className="flex items-center gap-1.5 text-xs text-sidebar-muted"
+          className={cn(
+            'flex items-center gap-1.5 text-xs',
+            live === 'connected' ? 'text-sidebar-success' : 'text-sidebar-muted',
+            !rail && 'pr-2.5',
+          )}
           role="status"
           aria-label={`Live updates: ${liveText[live]}`}
           data-live={live}

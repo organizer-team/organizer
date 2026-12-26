@@ -56,12 +56,27 @@ export const contrastPairs: readonly ContrastPair[] = [
     use: 'sidebar section labels, hints, space switcher border',
   },
   { fg: 'sidebar-active-ink', bg: 'sidebar-active-bg', min: TEXT, use: 'active sidebar entry' },
+  { fg: 'on-accent', bg: 'accent-solid', min: TEXT, use: 'initials on a rose avatar' },
+  { fg: 'sidebar-muted', bg: 'sidebar-field', min: TEXT, use: 'Search field in the sidebar' },
+  { fg: 'sidebar-ink', bg: 'sidebar-field', min: TEXT, use: 'Search field icon, narrow top bar' },
+  { fg: 'sidebar-ink', bg: 'sidebar-card', min: TEXT, use: 'space switcher card' },
+  { fg: 'sidebar-muted', bg: 'sidebar-card', min: TEXT, use: 'space switcher role line' },
+  { fg: 'sidebar-success', bg: 'sidebar', min: TEXT, use: 'Live status text' },
   { fg: 'sidebar-success', bg: 'sidebar', min: UI, use: 'Live status dot' },
   { fg: 'accent', bg: 'surface', min: UI, use: 'accent marks and icons' },
   { fg: 'accent', bg: 'surface-raised', min: UI, use: 'empty-state icons on cards' },
   { fg: 'border-strong', bg: 'surface', min: UI, use: 'control borders' },
   { fg: 'border-strong', bg: 'surface-raised', min: UI, use: 'control borders on cards' },
+  { fg: 'on-primary-soft', bg: 'primary-soft', min: TEXT, use: 'selected toggle, task icon' },
+  { fg: 'on-accent-soft', bg: 'accent-soft', min: TEXT, use: 'document icon, rose chip' },
+  { fg: 'on-plum-soft', bg: 'plum-soft', min: TEXT, use: 'event and area icon, plum chip' },
   { fg: 'focus-ring', bg: 'surface', min: UI, use: 'focus ring' },
   { fg: 'focus-ring', bg: 'surface-raised', min: UI, use: 'focus ring on cards' },
   { fg: 'sidebar-focus-ring', bg: 'sidebar', min: UI, use: 'focus ring in the sidebar' },
 ];
+
+/**
+ * Tokens exempt from the contrast check: decorative borders only (dividers, card and sidebar edges;
+ * WCAG 1.4.11 does not apply to them). Controls use `border-strong`, which is checked.
+ */
+export const decorativeTokens: readonly ColorToken[] = ['border', 'border-card', 'sidebar-border'];

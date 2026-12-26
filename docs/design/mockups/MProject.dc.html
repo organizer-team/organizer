@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile project</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative; overflow: hidden">
+  <div style="display: flex; align-items: center; padding: 0 8px">
+    <a href="MInbox.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 8px; color: #3550C0; text-decoration: none; font-size: 16px">‹ Projects</a>
+    <span style="flex: 1"></span>
+    <button aria-label="More actions" style="width: 44px; height: 44px; border: none; background: none; color: #3550C0; font-size: 20px">⋯</button>
+  </div>
+  <div style="padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 8px">
+    <h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 28px; font-weight: 600; line-height: 1.15">Move to Rotterdam-Zuid</h1>
+    <p style="margin: 0; font-size: 14px; color: #6B5C7A; line-height: 1.45">Find a flat, pack and hand over the old one by the end of February.</p>
+    <div style="display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px">
+      <span style="padding: 4px 9px; border-radius: 999px; background: #E6F3EC; color: #22603F; font-weight: 500">Active</span>
+      <span style="padding: 4px 9px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8">Due Fri 27 Feb</span>
+      <span style="padding: 4px 9px; border-radius: 999px; background: #F1E9F5; color: #5B3F7A">Home</span>
+      <span style="padding: 4px 9px; border-radius: 999px; background: #F1E9F5; color: #5B3F7A">Finances</span>
+    </div>
+  </div>
+  <div role="tablist" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 16px; padding: 3px; border-radius: 10px; background: #F1E9F5; font-size: 14px">
+    <button role="tab" aria-selected="true" style="min-height: 36px; border: none; border-radius: 8px; background: #FFFFFF; font: inherit; font-weight: 600">Tasks 7</button>
+    <button role="tab" style="min-height: 36px; border: none; background: none; font: inherit">Docs 2</button>
+    <button role="tab" style="min-height: 36px; border: none; background: none; font: inherit">Events 2</button>
+  </div>
+  <ul style="list-style: none; margin: 12px 16px 0; padding: 0; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+    <sc-for list="{{tasks}}" as="t" hint-placeholder-count="6">
+      <li style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border-bottom: 1px solid #F3EDF5">
+        <span style="width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid {{t.box}}; background: {{t.fill}}; color: #FFFFFF; font-size: 13px; display: flex; align-items: center; justify-content: center">{{t.mark}}</span>
+        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column"><span style="font-size: 15px; color: {{t.ink}}; text-decoration: {{t.deco}}">{{t.title}}</span><span style="font-size: 12px; color: {{t.dueInk}}">{{t.due}}</span></span>
+        <span style="width: 26px; height: 26px; border-radius: 50%; background: #F1E9F5; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{t.who}}</span>
+      </li>
+    </sc-for>
+  </ul>
+  <div style="position: absolute; left: 16px; bottom: 24px"><dc-import name="TabBar" active="home" hint-size="358px,64px"></dc-import></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const t = (title, due, who, state) => ({
+      title, due, who,
+      box: state === 'done' ? '#3550C0' : '#B9AAC4', fill: state === 'done' ? '#3550C0' : '#FFFFFF',
+      mark: state === 'done' ? '✓' : '', ink: state === 'done' ? '#6B5C7A' : '#2E1F3F',
+      deco: state === 'done' ? 'line-through' : 'none', dueInk: state === 'overdue' ? '#A8436A' : '#6B5C7A'
+    });
+    return { tasks: [
+      t('Shortlist three flats', 'Overdue · 18 Dec', 'AL', 'overdue'),
+      t('Book viewing at Hillevliet', 'Tue 23 Dec', 'AN', ''),
+      t('Order moving boxes', 'Fri 9 Jan', 'AL', ''),
+      t('Give notice to landlord', 'No due date', 'AL', ''),
+      t('Compare moving companies', 'Done', 'AN', 'done'),
+      t('Set a moving budget', 'Done', 'AL', 'done')
+    ]};
+  }
+}
+</script>
+</body>
+</html>

@@ -23,7 +23,7 @@ import {
 } from '../api/para.ts';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { LoadMore, SortableList } from '../components/SortableList.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
 import { Tooltip } from '../components/ui/tooltip.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import {
@@ -35,7 +35,7 @@ import {
 import { useCanEdit, VIEWER_HINT } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Projects (decision 1, PA-17) and Areas (decision 2, PA-18) screens.
 
@@ -179,21 +179,21 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
   const listClass =
     prefs.view === 'detailed'
       ? 'grid grid-cols-1 gap-4 lg:grid-cols-2'
-      : 'flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised';
+      : 'flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised';
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <PageTitle>{isProject ? 'Projects' : 'Areas'}</PageTitle>
-          {active.data && <p className="mt-1 text-sm text-muted">{counts}</p>}
-        </div>
-        <NewButton
-          label={`New ${noun}`}
-          canEdit={canEdit}
-          onClick={() => setDialog({ editing: null })}
-        />
-      </div>
+      <PageHeader
+        title={isProject ? 'Projects' : 'Areas'}
+        subtitle={active.data ? counts : undefined}
+        actions={
+          <NewButton
+            label={`New ${noun}`}
+            canEdit={canEdit}
+            onClick={() => setDialog({ editing: null })}
+          />
+        }
+      />
 
       <Toolbar sorts={isProject ? projectSorts : areaSorts} prefs={prefs} onChange={setPrefs} />
 
@@ -210,7 +210,7 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <p className="rounded-lg border border-border bg-surface-raised px-6 py-12 text-center text-muted">
+          <p className="rounded-xl border border-border-card bg-surface-raised px-6 py-12 text-center text-muted">
             {isProject ? 'No active projects.' : 'No areas yet.'}
           </p>
         ) : (
@@ -333,7 +333,7 @@ function Toolbar({
 }) {
   const dir = prefs.sort === 'manual' ? null : directionLabels[prefs.sort];
   return (
-    <div className="mt-6 flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <label className="flex items-center gap-2 text-sm">
         <span className="text-muted">Sort</span>
         <select
@@ -343,7 +343,7 @@ function Toolbar({
             const sort = e.target.value as Sort;
             onChange({ sort, order: defaultOrder[sort] });
           }}
-          className="rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+          className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
         >
           {sorts.map((s) => (
             <option key={s} value={s}>
@@ -363,25 +363,25 @@ function Toolbar({
           {dir[prefs.order]}
         </Button>
       )}
-      <div role="group" aria-label="View" className="ml-auto flex gap-1">
-        <Button
-          variant={prefs.view === 'compact' ? 'secondary' : 'ghost'}
-          size="sm"
+      <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
+        <button
+          type="button"
+          className={segmentedItem(prefs.view === 'compact')}
           aria-pressed={prefs.view === 'compact'}
           onClick={() => onChange({ view: 'compact' })}
         >
           <List aria-hidden="true" />
           Compact
-        </Button>
-        <Button
-          variant={prefs.view === 'detailed' ? 'secondary' : 'ghost'}
-          size="sm"
+        </button>
+        <button
+          type="button"
+          className={segmentedItem(prefs.view === 'detailed')}
           aria-pressed={prefs.view === 'detailed'}
           onClick={() => onChange({ view: 'detailed' })}
         >
           <LayoutGrid aria-hidden="true" />
           Detailed
-        </Button>
+        </button>
       </div>
     </div>
   );
@@ -433,8 +433,8 @@ export function DeadlineBadge({ deadline }: { deadline: string | null | undefine
   return (
     <span
       className={cn(
-        'shrink-0 rounded-full px-2 py-0.5 text-xs',
-        overdue ? 'bg-danger-bg font-medium text-danger' : 'bg-surface text-muted',
+        'shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold',
+        overdue ? 'bg-danger-bg text-danger' : 'bg-accent-soft text-on-accent-soft',
       )}
     >
       {overdue ? `Overdue · ${formatDate(deadline)}` : formatDate(deadline)}
@@ -495,10 +495,10 @@ function DetailedCard({
   const project = kind === 'project' ? (entry as ProjectListEntry) : null;
   const area = kind === 'area' ? (entry as AreaListEntry) : null;
   return (
-    <article className="flex h-full flex-col gap-3 rounded-lg border border-border bg-surface-raised p-4">
+    <article className="flex h-full flex-col gap-3 rounded-xl border border-border-card bg-surface-raised px-5 py-4">
       <header className="flex items-start gap-2">
         {handle}
-        <h2 className="min-w-0 flex-1 font-heading text-lg font-semibold text-heading">
+        <h2 className="min-w-0 flex-1 text-[17px] font-semibold text-ink">
           <Link to={`/s/${spaceId}/${path}/${entry.id}`} className="hover:underline">
             {entry.title}
           </Link>
@@ -506,7 +506,9 @@ function DetailedCard({
         {project && <DeadlineBadge deadline={project.deadline} />}
         {menu}
       </header>
-      {entry.description && <p className="line-clamp-3 text-sm text-muted">{entry.description}</p>}
+      {entry.description && (
+        <p className="line-clamp-3 text-[15px] text-muted">{entry.description}</p>
+      )}
       {area && (area.projects ?? []).length > 0 && (
         <ul aria-label="Projects" className="flex flex-wrap gap-1.5">
           {(area.projects ?? []).map((p) => (
@@ -560,11 +562,11 @@ function CompactRow({
 }) {
   const path = kind === 'project' ? 'projects' : 'areas';
   return (
-    <div className="flex min-h-11 items-center gap-2 px-3 py-1.5">
+    <div className="flex min-h-[52px] items-center gap-2.5 px-4 py-1.5">
       {handle}
       <Link
         to={`/s/${spaceId}/${path}/${entry.id}`}
-        className="min-w-0 flex-1 truncate text-sm hover:underline"
+        className="min-w-0 flex-1 truncate text-[15px] font-medium hover:underline"
       >
         {entry.title}
       </Link>

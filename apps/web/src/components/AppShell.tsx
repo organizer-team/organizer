@@ -7,7 +7,6 @@ import {
   useSidebarCollapsed,
   type Layout,
 } from '../lib/sidebar.ts';
-import { Wordmark } from './Logo.tsx';
 import { Sidebar, type SidebarProps } from './Sidebar.tsx';
 
 export interface AppShellProps {
@@ -52,7 +51,7 @@ export function AppShell({
   const main = (
     <div className="flex min-w-0 flex-1 flex-col">
       {banner}
-      <main id="main" className="min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-10">
+      <main id="main" className="min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-12">
         {children}
       </main>
     </div>
@@ -61,22 +60,22 @@ export function AppShell({
   if (current === 'narrow') {
     return (
       <div className="flex min-h-dvh flex-col bg-surface text-ink">
-        <header className="flex h-14 items-center gap-2 border-b border-border bg-sidebar px-2">
+        <header className="flex items-center gap-2.5 border-b border-border bg-sidebar-field px-6 py-2 text-sidebar-ink">
           <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
             <Dialog.Trigger
               aria-label="Open navigation"
-              className="flex size-11 items-center justify-center rounded-md text-sidebar-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-focus-ring"
+              className="flex size-11 items-center justify-center rounded-[10px] border border-sidebar-border bg-sidebar-card text-sidebar-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-focus-ring"
             >
-              <Menu aria-hidden="true" className="size-5" />
+              <Menu aria-hidden="true" className="size-[18px]" />
             </Dialog.Trigger>
             <Dialog.Portal>
               <Dialog.Overlay
                 data-testid="drawer-backdrop"
-                className="fixed inset-0 z-40 bg-ink/50"
+                className="fixed inset-0 z-40 bg-ink/30"
               />
               <Dialog.Content
                 aria-describedby={undefined}
-                className="fixed inset-y-0 left-0 z-50 shadow-xl focus:outline-none"
+                className="fixed inset-y-0 left-0 z-50 shadow-[12px_0_32px_color-mix(in_srgb,var(--ink)_18%,transparent)] focus:outline-none"
               >
                 <Dialog.Title className="sr-only">Navigation</Dialog.Title>
                 <Sidebar
@@ -88,7 +87,7 @@ export function AppShell({
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
-          <Wordmark />
+          <span className="font-heading text-lg font-semibold">organizer</span>
         </header>
         {main}
       </div>
@@ -98,7 +97,7 @@ export function AppShell({
   const rail = current === 'medium' || collapsed;
   return (
     <div className="flex h-dvh bg-surface text-ink">
-      <div className="shrink-0 border-r border-border">
+      <div className="shrink-0">
         <Sidebar
           {...data}
           spaceId={spaceId}

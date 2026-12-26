@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Projects list</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <dc-import name="Sidebar" active="{{active}}" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="padding: 28px 48px 16px; display: flex; flex-direction: column; gap: 14px; border-bottom: 1px solid #EEE6F0">
+      <div style="display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap">
+        <h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">{{heading}}</h1>
+        <span style="font-size: 14px; color: #6B5C7A">{{countLabel}}</span>
+        <span style="flex: 1"></span>
+        <button style="min-height: 40px; padding: 0 16px; border: none; border-radius: 10px; background: #3550C0; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 600">{{newLabel}}</button>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: relative">
+        <button onClick="{{toggleMenu}}" aria-haspopup="menu" style="display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"></path></svg>Sort: {{sortLabel}} ▾
+        </button>
+        <sc-if value="{{canFlip}}" hint-placeholder-val="{{false}}">
+          <button onClick="{{flip}}" aria-label="{{dirLabel}}" style="display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 10px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="{{dirIcon}}"></path></svg>{{dirShort}}
+          </button>
+        </sc-if>
+        <span style="flex: 1"></span>
+        <div role="group" aria-label="Layout" style="display: flex; padding: 3px; border-radius: 9px; background: #F1E9F5">
+          <button aria-pressed="{{isCompact}}" onClick="{{setCompact}}" style="display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border: none; border-radius: 7px; background: {{compactBg}}; font: inherit; font-size: 13px; color: #2E1F3F"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>Compact</button>
+          <button aria-pressed="{{isDetailed}}" onClick="{{setDetailed}}" style="display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border: none; border-radius: 7px; background: {{detailedBg}}; font: inherit; font-size: 13px; color: #2E1F3F"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v7H4zM4 14h16v6H4z"></path></svg>Detailed</button>
+        </div>
+        <sc-if value="{{menuOpen}}" hint-placeholder-val="{{false}}">
+          <div role="menu" style="position: absolute; top: 42px; left: 0; z-index: 2; width: 220px; padding: 6px; border-radius: 12px; background: #FFFFFF; border: 1px solid #E3D8E8; box-shadow: 0 10px 28px rgba(46,31,63,0.14)">
+            <sc-for list="{{sorts}}" as="s" hint-placeholder-count="4">
+              <button role="menuitemradio" aria-checked="{{s.on}}" onClick="{{s.pick}}" style="display: flex; align-items: center; width: 100%; min-height: 36px; padding: 0 10px; border: none; border-radius: 8px; background: {{s.bg}}; font: inherit; font-size: 14px; color: #2E1F3F; text-align: left"><span style="flex: 1">{{s.label}}</span><span style="color: #3550C0; font-weight: 700">{{s.mark}}</span></button>
+            </sc-for>
+            <p style="margin: 6px 10px 4px; font-size: 12px; color: #6B5C7A; line-height: 1.4">Manual order is shared with everyone in the space.</p>
+          </div>
+        </sc-if>
+      </div>
+    </header>
+
+    <div style="padding: 20px 48px 40px">
+      <sc-if value="{{isCompact}}" hint-placeholder-val="{{false}}">
+        <ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF; max-width: 960px">
+          <sc-for list="{{items}}" as="p" hint-placeholder-count="4">
+            <li style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px 0 10px; border-bottom: 1px solid #F3EDF5">
+              <span aria-hidden="true" style="width: 16px; color: {{handleInk}}; cursor: grab">⠿</span>
+              <a href="{{p.href}}" style="flex: 1; min-width: 0; font-size: 15px; font-weight: 500; color: inherit; text-decoration: none">{{p.title}}</a>
+              <span style="font-size: 13px; color: #6B5C7A">{{p.side}}</span>
+              <span style="width: 90px; text-align: right; font-size: 13px; color: {{p.dueInk}}; font-weight: 500">{{p.dueShort}}</span>
+            </li>
+          </sc-for>
+        </ul>
+      </sc-if>
+      <sc-if value="{{isDetailed}}" hint-placeholder-val="{{true}}">
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start">
+          <sc-for list="{{items}}" as="p" hint-placeholder-count="4">
+            <article style="display: flex; gap: 8px; padding: 18px 18px 18px 10px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0">
+              <span aria-hidden="true" style="width: 16px; color: {{handleInk}}; cursor: grab; padding-top: 3px">⠿</span>
+              <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+                <div style="display: flex; align-items: flex-start; gap: 10px">
+                  <a href="{{p.href}}" style="flex: 1; font-size: 17px; font-weight: 600; color: inherit; text-decoration: none">{{p.title}}</a>
+                  <sc-if value="{{p.hasDue}}" hint-placeholder-val="{{true}}"><span style="font-size: 12px; padding: 3px 9px; border-radius: 999px; background: {{p.dueBg}}; color: {{p.dueInk}}; font-weight: 500; white-space: nowrap">{{p.due}}</span></sc-if>
+                </div>
+                <p style="margin: 0; font-size: 14px; color: #6B5C7A; line-height: 1.45">{{p.desc}}</p>
+                <sc-if value="{{p.hasChips}}" hint-placeholder-val="{{false}}">
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                    <sc-for list="{{p.chips}}" as="c" hint-placeholder-count="2">
+                      <span style="font-size: 12px; padding: 3px 8px; border-radius: 6px; background: #E8ECFA; color: #26399A">▸ {{c.name}}<span style="color: {{c.ink}}"> · {{c.due}}</span></span>
+                    </sc-for>
+                  </div>
+                </sc-if>
+                <sc-if value="{{p.hasTasks}}" hint-placeholder-val="{{true}}">
+                  <div style="display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid #F3EDF5">
+                    <sc-for list="{{p.open}}" as="t" hint-placeholder-count="3">
+                      <div style="display: flex; align-items: center; gap: 8px; font-size: 13px">
+                        <span aria-hidden="true" style="width: 5px; height: 5px; border-radius: 50%; background: {{t.dot}}"></span>
+                        <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.title}}</span>
+                        <span style="font-size: 12px; color: {{t.ink}}; font-weight: {{t.w}}">{{t.due}}</span>
+                      </div>
+                    </sc-for>
+                    <sc-if value="{{p.hasMore}}" hint-placeholder-val="{{false}}"><a href="#" style="font-size: 12px; color: #3550C0; padding-left: 13px">+{{p.more}} more open tasks</a></sc-if>
+                  </div>
+                </sc-if>
+                <span style="font-size: 12px; color: #6B5C7A">{{p.foot}}</span>
+              </div>
+            </article>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"kind":{"editor":"enum","options":["projects","areas"],"default":"projects"},"view":{"editor":"enum","options":["detailed","compact"],"default":"detailed"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const st = this.state || {};
+    const areas = (this.props.kind || 'projects') === 'areas';
+    const view = st.view || this.props.view || 'detailed';
+    const sort = st.sort || 'manual';
+    const desc = !!st.desc;
+    const labels = areas
+      ? { manual: 'Manual', title: 'Title', updated: 'Recently updated', created: 'Date created' }
+      : { manual: 'Manual', deadline: 'Deadline', title: 'Title', updated: 'Recently updated', created: 'Date created' };
+    const task = ([title, due, late]) => ({ title, due, dot: late ? '#A8436A' : '#B9AAC4', ink: late ? '#A8436A' : '#6B5C7A', w: late ? '600' : '400' });
+    const pack = (o, tasks) => {
+      const all = tasks.map(task);
+      return { ...o, open: all.slice(0, 10), hasTasks: all.length > 0, hasMore: all.length > 10, more: all.length - 10 };
+    };
+    const chip = (name, due, late) => ({ name, due, ink: late ? '#A8436A' : '#5B6BB0' });
+    let list;
+    if (!areas) {
+      const p = (title, desc, k, due, dueShort, late, foot, upd, made, tasks, href) => pack({
+        title, desc, k, due, dueShort, foot, upd, made, href: href || '#', side: '', hasDue: true, hasChips: false, chips: [],
+        dueBg: late ? '#FBEAF0' : '#F6F2F8', dueInk: late ? '#8E3459' : '#5B4C6A' }, tasks);
+      list = [
+        p('Move to Rotterdam-Zuid', 'Find a flat, pack and hand over the old one.', 3, 'Due 27 Feb', '27 Feb', false, 'Home · Finances · 2 docs · 2 events', 2, 2, [['Shortlist three flats', '18 Dec', 1], ['Book viewing at Hillevliet', '23 Dec'], ['Order moving boxes', '9 Jan'], ['Give notice to landlord', '']], 'Project.dc.html'),
+        p('Tax return 2026', 'Collect statements and file before the deadline.', 1, 'Overdue · 20 Dec', 'Overdue', true, 'Finances · 3 docs', 1, 4, [['Download annual bank statements', '19 Dec', 1], ['Ask employer for jaaropgave', '20 Dec', 1]]),
+        p('Maya’s birthday party', 'Guest list, cake, venue for 12 kids.', 4, 'Due 14 Mar', '14 Mar', false, 'Family · 1 doc · 1 event', 3, 1, [['Book the venue', '10 Jan'], ['Send invitations', '20 Jan'], ['Order the cake', '7 Mar'], ['Plan games', '']]),
+        p('Learn Dutch A2', 'Two lessons a week, exam in spring.', 9, 'No deadline', '—', false, 'Personal · 4 docs', 4, 3, [['Lesson 14 homework', '23 Dec'], ['Vocabulary: food', ''], ['Practice exam 1', ''], ['Lesson 15', '30 Dec'], ['Vocabulary: work', ''], ['Listening drills', ''], ['Lesson 16', '6 Jan'], ['Book exam slot', ''], ['Practice exam 2', ''], ['Lesson 17', '13 Jan'], ['Write a short letter', ''], ['Lesson 18', '20 Jan']])
+      ];
+    } else {
+      const a = (title, desc, chips, foot, upd, made, tasks, href) => pack({
+        title, desc, chips, foot, upd, made, href: href || '#', hasDue: false, hasChips: chips.length > 0,
+        side: chips.length + (chips.length === 1 ? ' project' : ' projects'), dueShort: '', dueInk: '#6B5C7A' }, tasks);
+      list = [
+        a('Home', 'Flat, repairs, plants and everything around the house.', [chip('Move to Rotterdam-Zuid', '27 Feb')], '4 docs · 1 event', 2, 1, [['Ask landlord about the radiator', '19 Dec', 1], ['Water the plants ↻', 'Today'], ['Descale the kettle ↻', 'Sat'], ['Fix the bathroom fan', '']], 'WArea.dc.html'),
+        a('Finances', 'Bills, taxes, insurance and the family budget.', [chip('Tax return 2026', 'overdue', 1), chip('Move to Rotterdam-Zuid', '27 Feb')], '6 docs', 1, 2, [['Pay school trip', '12 Jan'], ['Check health insurance renewal', '31 Dec'], ['Monthly budget review ↻', '1 Jan']]),
+        a('Family', 'Kids, school, relatives and shared plans.', [chip('Maya’s birthday party', '14 Mar')], '2 docs · 3 events', 3, 3, [['Maya swimming kit', 'Wed'], ['Call grandma ↻', 'Sun']]),
+        a('Health', 'Doctors, dentist, sport.', [], '1 doc · 2 events', 5, 5, [['Book dentist for Maya', '']]),
+        a('Personal', 'Learning, documents, hobbies.', [chip('Learn Dutch A2', 'no deadline')], '3 docs', 4, 4, [['Renew passport', 'Feb']])
+      ];
+    }
+    if (sort === 'deadline') list = list.slice().sort((x, y) => x.k - y.k);
+    if (sort === 'title') list = list.slice().sort((x, y) => x.title.localeCompare(y.title));
+    if (sort === 'updated') list = list.slice().sort((x, y) => x.upd - y.upd);
+    if (sort === 'created') list = list.slice().sort((x, y) => x.made - y.made);
+    if (sort !== 'manual' && desc) list = list.slice().reverse();
+    return {
+      active: areas ? 'areas' : 'projects',
+      heading: areas ? 'Areas' : 'Projects',
+      countLabel: areas ? '5 areas' : '4 active · 2 completed',
+      newLabel: areas ? '+ New area' : '+ New project',
+      items: list,
+      handleInk: sort === 'manual' ? '#B9AAC4' : 'transparent',
+      sortLabel: labels[sort], canFlip: sort !== 'manual',
+      flip: () => this.setState({ desc: !desc }),
+      dirIcon: desc ? 'M12 5v14M6 13l6 6 6-6' : 'M12 19V5M6 11l6-6 6 6',
+      dirShort: { deadline: desc ? 'Latest' : 'Soonest', title: desc ? 'Z–A' : 'A–Z', updated: desc ? 'Oldest' : 'Newest', created: desc ? 'Oldest' : 'Newest' }[sort] || '',
+      dirLabel: desc ? 'Descending order' : 'Ascending order',
+      isCompact: view === 'compact', isDetailed: view !== 'compact',
+      compactBg: view === 'compact' ? '#FFFFFF' : 'transparent', detailedBg: view !== 'compact' ? '#FFFFFF' : 'transparent',
+      setCompact: () => this.setState({ view: 'compact' }), setDetailed: () => this.setState({ view: 'detailed' }),
+      menuOpen: !!st.menu, toggleMenu: () => this.setState({ menu: !st.menu }),
+      sorts: Object.keys(labels).map((k) => ({ label: labels[k], on: k === sort, mark: k === sort ? '✓' : '', bg: k === sort ? '#F4F6FD' : 'transparent', pick: () => this.setState({ sort: k, menu: false }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

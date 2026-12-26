@@ -29,7 +29,7 @@ import { Button } from '../components/ui/button.tsx';
 import { formatDate } from '../lib/dates.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Inbox (IN-01…IN-06, plan section 5, step 7): everything new lands here; triage with Link to…
 // (links only, the item stays with a chip; PA-02 c4), Link & file (links and moves to the Resources
@@ -198,9 +198,9 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
 
   return (
     <>
-      <PageTitle>Inbox</PageTitle>
+      <PageHeader title="Inbox" />
       {canEdit && (
-        <div className="mt-6">
+        <div className="max-w-[864px]">
           <InboxQuickAdd
             spaceId={spaceId}
             onEvent={() => void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })}
@@ -212,7 +212,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         <div
           role="toolbar"
           aria-label="Selection"
-          className="mt-4 flex min-h-9 flex-wrap items-center gap-2 text-sm"
+          className="mt-4 flex min-h-9 max-w-[864px] flex-wrap items-center gap-2 text-sm"
         >
           <label className="flex items-center gap-2">
             <input
@@ -268,7 +268,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         </div>
       )}
 
-      <section aria-label="Inbox items" className="mt-2">
+      <section aria-label="Inbox items" className="mt-4 max-w-[864px]">
         {list.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
             Loading…
@@ -281,14 +281,14 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             </Button>
           </div>
         ) : items.length === 0 ? (
-          <div className="mt-6 flex flex-col items-center gap-3 rounded-lg border border-border bg-surface-raised px-6 py-16 text-center">
+          <div className="mt-6 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
             <Inbox aria-hidden="true" className="size-8 text-accent" />
             <p className="text-muted">Inbox is empty — nice</p>
           </div>
         ) : (
           <ul
             ref={listRef}
-            className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised"
+            className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
           >
             {items.map((item) => (
               <InboxRow
@@ -316,7 +316,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         />
       </section>
       {canEdit && (
-        <p className="mt-4 hidden text-xs text-muted md:block">
+        <p className="mt-4 hidden text-[13px] text-muted md:block">
           Keys: J/K next/previous · X select · L link · Shift+L link &amp; file · M move · E archive
           · Enter open · Esc clear
         </p>
@@ -389,7 +389,7 @@ function InboxRow({
       data-selected={selected || undefined}
       onFocusCapture={onFocus}
       className={cn(
-        'group flex min-h-11 items-center gap-3 px-3 py-1.5',
+        'group flex min-h-[60px] items-center gap-3.5 px-4 py-2',
         selected && 'bg-surface',
         current && 'outline-2 -outline-offset-2 outline-focus-ring',
       )}
@@ -403,18 +403,24 @@ function InboxRow({
           onClick={(e: MouseEvent<HTMLInputElement>) => onToggle(e.shiftKey)}
         />
       )}
-      <KindIcon kind={item.type} />
-      <Link
-        to={l.to}
-        state={l.state}
-        replace={replace}
-        data-open={item.id}
-        {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
-        {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
-        className="min-w-0 flex-1 truncate text-sm text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
-      >
-        {title}
-      </Link>
+      <KindIcon kind={item.type} tile />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <Link
+          to={l.to}
+          state={l.state}
+          replace={replace}
+          data-open={item.id}
+          {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
+          {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
+          className="truncate text-[15px] font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          {title}
+        </Link>
+        <span className="truncate text-[13px] text-muted">
+          {kindLabels[item.type]}
+          {item.type === 'task' && item.dueDate ? ` · due ${formatDate(item.dueDate)}` : ''}
+        </span>
+      </div>
       {chips.length > 0 && (
         <ul aria-label={`Links of ${title}`} className="flex shrink-0 flex-wrap gap-1">
           {chips.map((c) => (
@@ -427,10 +433,6 @@ function InboxRow({
           ))}
         </ul>
       )}
-      <span className="hidden text-xs text-muted sm:inline">
-        {kindLabels[item.type]}
-        {item.type === 'task' && item.dueDate ? ` · due ${formatDate(item.dueDate)}` : ''}
-      </span>
       {canEdit && (
         <>
           <div className="hidden gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 md:flex">
@@ -551,11 +553,11 @@ export function InboxQuickAdd({ spaceId, onEvent }: { spaceId: string; onEvent: 
   };
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised px-3.5 focus-within:outline-2 focus-within:outline-focus-ring">
       <label htmlFor={id} className="sr-only">
         Add to Inbox
       </label>
-      <Plus aria-hidden="true" className="size-4 shrink-0 text-muted" />
+      <Plus aria-hidden="true" className="size-[18px] shrink-0 text-primary" />
       <input
         id={id}
         value={text}
@@ -563,7 +565,7 @@ export function InboxQuickAdd({ spaceId, onEvent }: { spaceId: string; onEvent: 
         maxLength={TITLE_MAX + 7}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
-        className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+        className="min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-muted"
       />
     </div>
   );

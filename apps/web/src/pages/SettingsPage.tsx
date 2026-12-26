@@ -8,7 +8,7 @@ import { useSession } from '../auth/session.tsx';
 import { config } from '../config.ts';
 import { Button } from '../components/ui/button.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 function Choice<T extends string>({
   legend,
@@ -83,12 +83,19 @@ export function ProfileSection() {
   );
   if (!me.data) return null;
   return (
-    <section aria-labelledby="profile" className="mt-8 flex max-w-xl flex-col gap-4">
-      <h2 id="profile" className="font-heading text-xl font-semibold">
+    <section
+      aria-labelledby="profile"
+      className="flex max-w-[720px] flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-5"
+    >
+      <h2 id="profile" className="text-[17px] font-semibold text-ink">
         Profile
       </h2>
       <div className="flex items-center gap-3">
-        <Avatar name={me.data.name} url={me.data.avatarUrl} />
+        <Avatar
+          name={me.data.name}
+          url={me.data.avatarUrl}
+          className="bg-accent-solid text-on-accent"
+        />
         <span className="text-sm text-muted">Your picture comes from your sign-in account.</span>
       </div>
       <label htmlFor={id} className="flex flex-col gap-1 text-sm font-medium">
@@ -215,10 +222,13 @@ export function SettingsPage() {
   const setStyle = (value: StylePreference) => update.mutate({ preferences: { style: value } });
   return (
     <>
-      <PageTitle>Profile &amp; settings</PageTitle>
+      <PageHeader title="Profile &amp; settings" />
       <ProfileSection />
-      <section aria-labelledby="appearance" className="mt-8 flex max-w-xl flex-col gap-6">
-        <h2 id="appearance" className="font-heading text-xl font-semibold">
+      <section
+        aria-labelledby="appearance"
+        className="mt-5 flex max-w-[720px] flex-col gap-6 rounded-xl border border-border-card bg-surface-raised p-5"
+      >
+        <h2 id="appearance" className="text-[17px] font-semibold text-ink">
           Appearance
         </h2>
         <Choice<ThemePreference>
@@ -259,8 +269,11 @@ export function SettingsPage() {
           </p>
         )}
       </section>
-      <section aria-labelledby="account" className="mt-10 flex max-w-xl flex-col gap-4">
-        <h2 id="account" className="font-heading text-xl font-semibold">
+      <section
+        aria-labelledby="account"
+        className="mt-5 flex max-w-[720px] flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-5"
+      >
+        <h2 id="account" className="text-[17px] font-semibold text-ink">
           Account
         </h2>
         <div className="flex flex-wrap gap-2">

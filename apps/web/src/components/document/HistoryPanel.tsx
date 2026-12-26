@@ -85,7 +85,7 @@ export function HistoryPanel({
   return (
     <aside
       aria-label="Version history"
-      className="flex w-full flex-col gap-3 rounded-lg border border-border bg-surface-raised p-4 text-ink lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-80 lg:shrink-0 lg:self-start lg:overflow-y-auto"
+      className="flex w-full flex-col gap-3 rounded-xl border border-border-card bg-surface-raised p-4 text-ink lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-80 lg:shrink-0 lg:self-start lg:overflow-y-auto"
     >
       <div className="flex items-center justify-between">
         <h2 className="font-heading text-lg font-semibold text-heading">Version history</h2>

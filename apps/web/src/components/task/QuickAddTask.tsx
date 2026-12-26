@@ -61,7 +61,7 @@ export function QuickAddTask({
         maxLength={TITLE_MAX}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
-        className="min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink"
+        className="min-w-0 flex-1 h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
       />
       <Button
         type="button"

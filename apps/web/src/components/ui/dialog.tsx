@@ -31,7 +31,7 @@ export function Modal({
           onPointerDownOutside={block}
           onInteractOutside={block}
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-lg border border-border bg-surface-raised p-6 text-ink shadow-xl focus:outline-none',
+            'fixed top-1/2 left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-6 text-ink shadow-xl focus:outline-none',
             className,
           )}
         >

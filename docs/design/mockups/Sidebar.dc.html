@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sidebar component</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<sc-if value="{{expanded}}" hint-placeholder-val="{{true}}">
+<nav aria-label="Main" style="width: 248px; min-height: 900px; height: 100%; box-sizing: border-box; background: #F3ECF6; border-right: 1px solid #E3D8E8; display: flex; flex-direction: column; padding: 16px 12px; gap: 6px; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <div style="display: flex; align-items: center; gap: 10px; padding: 4px 8px 12px">
+    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="2" width="24" height="24" rx="5" fill="#C4567A"></rect><rect x="5" y="5" width="8.5" height="8.5" rx="1.5" fill="#FFF5E6"></rect><rect x="14.5" y="5" width="8.5" height="8.5" rx="1.5" fill="#FFF5E6"></rect><rect x="5" y="14.5" width="8.5" height="8.5" rx="1.5" fill="#FFF5E6"></rect><rect x="14.5" y="14.5" width="8.5" height="8.5" rx="1.5" fill="#FFF5E6"></rect><rect x="7.5" y="8.5" width="3.5" height="1.4" rx="0.7" fill="#3550C0"></rect><rect x="17" y="8.5" width="3.5" height="1.4" rx="0.7" fill="#3550C0"></rect><rect x="7.5" y="18" width="3.5" height="1.4" rx="0.7" fill="#3550C0"></rect><rect x="17" y="18" width="3.5" height="1.4" rx="0.7" fill="#3550C0"></rect></svg>
+    <span style="flex: 1; font-family: 'Brygada 1918', serif; font-weight: 600; font-size: 21px">organizer</span>
+    <button aria-label="Collapse sidebar (Ctrl+\)" title="Collapse sidebar · ⌘\" style="width: 32px; height: 32px; border: none; border-radius: 8px; background: transparent; color: #6B5C7A; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M15 10l-2 2 2 2"></path></svg></button>
+  </div>
+  <button style="display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; color: inherit; cursor: pointer; text-align: left">
+    <span style="width: 26px; height: 26px; border-radius: 7px; background: #3550C0; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">F</span>
+    <span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 600">Family</span><span style="font-size: 12px; color: #6B5C7A">Owner · 4 members</span></span>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6B5C7A" stroke-width="2" aria-hidden="true"><path d="M7 10l5-5 5 5M7 14l5 5 5-5"></path></svg>
+  </button>
+  <div style="display: flex; gap: 8px; margin: 6px 0 10px">
+    <button style="flex: 1; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FBF8FC; font: inherit; font-size: 13px; color: #6B5C7A; cursor: pointer">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <span style="flex: 1; text-align: left">Search</span><kbd style="font-family: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid #E3D8E8; border-radius: 5px">⌘K</kbd>
+    </button>
+    <button aria-label="New" style="width: 40px; min-height: 40px; border: none; border-radius: 10px; background: #3550C0; color: #FFFFFF; cursor: pointer; display: flex; align-items: center; justify-content: center">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+    </button>
+  </div>
+  <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+    <div style="display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px">
+      <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: #6B5C7A; padding: 6px 10px">{{g.label}}</span>
+      <sc-for list="{{g.items}}" as="item" hint-placeholder-count="4">
+        <a href="{{item.href}}" style="{{item.style}}">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg>
+          <span style="flex: 1">{{item.label}}</span>
+          <span style="font-size: 12px; color: #6B5C7A">{{item.count}}</span>
+        </a>
+      </sc-for>
+    </div>
+  </sc-for>
+  <a href="WSettings.dc.html" aria-label="Profile and settings" style="margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid #E3D8E8; color: inherit; text-decoration: none">
+    <span style="width: 30px; height: 30px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">AL</span>
+    <span style="flex: 1; font-size: 14px; font-weight: 500">Alex Z.</span>
+    <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #2F7A55"><span style="width: 8px; height: 8px; border-radius: 50%; background: #2F9A65"></span>Live</span>
+  </a>
+</nav>
+</sc-if>
+<sc-if value="{{collapsed}}" hint-placeholder-val="{{false}}">
+<nav aria-label="Main" style="width: 64px; min-height: 900px; height: 100%; box-sizing: border-box; background: #F3ECF6; border-right: 1px solid #E3D8E8; display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 6px; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <button aria-label="Expand sidebar (Ctrl+\)" title="Expand sidebar · ⌘\" style="width: 40px; height: 40px; border: none; border-radius: 10px; background: transparent; color: #6B5C7A; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M13 10l2 2-2 2"></path></svg></button>
+  <button aria-label="Switch space: Family" title="Family" style="width: 36px; height: 36px; border: none; border-radius: 9px; background: #3550C0; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 600">F</button>
+  <button aria-label="Search" title="Search · ⌘K" style="width: 40px; height: 40px; border: none; border-radius: 10px; background: transparent; color: #6B5C7A; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg></button>
+  <button aria-label="New" title="New" style="width: 40px; height: 40px; border: none; border-radius: 10px; background: #3550C0; color: #FFFFFF; display: flex; align-items: center; justify-content: center; margin-bottom: 6px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+  <sc-for list="{{flat}}" as="item" hint-placeholder-count="9">
+    <a href="{{item.href}}" aria-label="{{item.label}}" title="{{item.label}}" style="{{item.railStyle}}">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg>
+    </a>
+  </sc-for>
+  <a href="WSettings.dc.html" aria-label="Profile and settings" title="Alex Z." style="margin-top: auto; width: 32px; height: 32px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; text-decoration: none">AL</a>
+</nav>
+</sc-if>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["inbox","agenda","projects","areas","resources","tasks","calendar","archive","trash"],"default":"inbox"},"collapsed":{"editor":"boolean","default":false},"$preview":{"width":248,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const active = this.props.active ?? 'inbox';
+    const base = 'display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 8px; font-size: 14px; text-decoration: none; ';
+    const railBase = 'width: 44px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; text-decoration: none; ';
+    const mk = (id, label, d, count, href) => ({
+      label, d, count: count || '', href: href || '#',
+      railStyle: railBase + (id === active ? 'background: #FFFFFF; color: #3550C0; box-shadow: 0 1px 2px rgba(46,31,63,0.08);' : 'color: #2E1F3F;'),
+      style: base + (id === active ? 'background: #FFFFFF; color: #3550C0; font-weight: 600; box-shadow: 0 1px 2px rgba(46,31,63,0.08);' : 'color: #2E1F3F;')
+    });
+    const collapsed = this.props.collapsed ?? false;
+    const groups = [
+        { label: 'Space', items: [
+          mk('inbox', 'Inbox', 'M4 13l2.5-7h11L20 13v6H4zM4 13h5l1 2h4l1-2h5', '4', 'Main.dc.html'),
+          mk('agenda', 'Agenda', 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 8v4l3 2', '', 'WAgenda.dc.html'),
+          mk('projects', 'Projects', 'M4 7h6l2 2h8v10H4z', '4', 'WProjects.dc.html'),
+          mk('areas', 'Areas', 'M12 3l8 4.5v9L12 21l-8-4.5v-9z', '5', 'WAreas.dc.html'),
+          mk('resources', 'Resources', 'M5 4h10l4 4v12H5zM15 4v4h4', ''),
+          mk('tasks', 'Tasks', 'M5 7l2 2 4-4M5 16l2 2 4-4M14 7h6M14 16h6', '8', 'Tasks.dc.html')
+        ]},
+        { label: 'Views', items: [
+          mk('calendar', 'Calendar', 'M4 6h16v14H4zM4 10h16M9 3v5M15 3v5', '', 'Calendar.dc.html')
+        ]},
+        { label: 'Storage', items: [
+          mk('archive', 'Archive', 'M3 5h18v4H3zM5 9v10h14V9M10 13h4', ''),
+          mk('trash', 'Trash', 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', '')
+        ]}
+      ];
+    return { groups, flat: groups.reduce((acc, g) => acc.concat(g.items), []), collapsed, expanded: !collapsed };
+  }
+}
+</script>
+</body>
+</html>

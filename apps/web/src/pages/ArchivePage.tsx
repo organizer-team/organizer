@@ -10,7 +10,7 @@ import { formatStamp } from '../components/task/TaskPanel.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { useCanEdit } from '../lib/role.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Archive (AR-*, ADR-021, plan section 5, step 7): archived projects, areas, folders and items grouped
 // by kind, newest first; Unarchive (the toast says where it went when its place is gone); archived
@@ -43,11 +43,10 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
   const entries = itemsOf<ArchiveEntry>(list.data);
   return (
     <>
-      <PageTitle>Archive</PageTitle>
-      <p className="mt-2 text-sm text-muted">
-        Archived things are read only and hidden from every other view. Unarchive to work on them
-        again.
-      </p>
+      <PageHeader
+        title="Archive"
+        subtitle="Archived things are read only and hidden from every other view. Unarchive to work on them again."
+      />
       <section aria-label="Archived" className="mt-6">
         {list.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
@@ -61,7 +60,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
             </Button>
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg border border-border bg-surface-raised px-6 py-16 text-center">
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
             <Archive aria-hidden="true" className="size-8 text-accent" />
             <p className="text-muted">Nothing archived.</p>
           </div>
@@ -72,13 +71,13 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
               if (rows.length === 0) return null;
               return (
                 <section key={g.kind} aria-label={g.label}>
-                  <h2 className="mb-2 text-sm font-semibold text-heading">
+                  <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
                     {g.label} <span className="font-normal text-muted">{rows.length}</span>
                   </h2>
-                  <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised">
+                  <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
                     {rows.map((e) => (
-                      <li key={e.id} className="flex min-h-11 items-center gap-3 px-3 py-1.5">
-                        <KindIcon kind={e.type} />
+                      <li key={e.id} className="flex min-h-[54px] items-center gap-3 px-4 py-1.5">
+                        <KindIcon kind={e.type} tile />
                         <EntryTitle entry={e} spaceId={spaceId} base={base} />
                         <span className="hidden text-xs text-muted sm:inline">
                           Archived {formatStamp(e.archivedAt)}
@@ -113,7 +112,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
 }
 
 const titleClass =
-  'min-w-0 flex-1 truncate text-sm text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+  'min-w-0 flex-1 truncate text-[15px] text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
 
 /** The title, a link that opens the archived object read only (folders: no page of their own). */
 function EntryTitle({
@@ -131,7 +130,7 @@ function EntryTitle({
   const from = { from: { path: base, label: 'Archive' } };
   switch (entry.type) {
     case 'folder':
-      return <span className="min-w-0 flex-1 truncate text-sm text-ink">{label}</span>;
+      return <span className="min-w-0 flex-1 truncate text-[15px] text-ink">{label}</span>;
     case 'document':
       return (
         <Link to={documentPath(spaceId, entry.id)} state={from} className={titleClass}>

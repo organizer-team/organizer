@@ -36,9 +36,27 @@ export const kindLabels = {
   area: 'Area',
 } as const;
 
-export function KindIcon({ kind }: { kind: keyof typeof icons | ItemType }) {
+const tints = {
+  document: 'bg-accent-soft text-on-accent-soft',
+  task: 'bg-primary-soft text-on-primary-soft',
+  event: 'bg-plum-soft text-on-plum-soft',
+  folder: 'bg-plum-soft text-on-plum-soft',
+  project: 'bg-primary-soft text-on-primary-soft',
+  area: 'bg-plum-soft text-on-plum-soft',
+} as const;
+
+/** The kind's icon; `tile`: on a tinted square (the list rows of the mockups). */
+export function KindIcon({ kind, tile }: { kind: keyof typeof icons | ItemType; tile?: boolean }) {
   const Icon = icons[kind];
-  return <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />;
+  if (!tile) return <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />;
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${tints[kind]}`}
+    >
+      <Icon className="size-4" />
+    </span>
+  );
 }
 
 export interface RowAction {
@@ -88,7 +106,7 @@ export function RowMenu({
 }
 
 const filterClass =
-  'rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink w-full';
+  'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink w-full';
 const optionClass =
   'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus-ring';
 

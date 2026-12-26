@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile search</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative; overflow: hidden">
+  <div style="flex: none; display: flex; align-items: center; gap: 10px; padding: 6px 16px 12px">
+    <label style="flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 12px; background: #FFFFFF; border: 1.5px solid #3550C0; font-size: 16px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B5C7A" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <input value="flat" aria-label="Search" style="flex: 1; min-width: 0; width: 100%; border: none; outline: none; font: inherit; color: #2E1F3F; background: transparent">
+      <span aria-hidden="true" style="width: 20px; height: 20px; border-radius: 50%; background: #D9D0DF; color: #FFFFFF; font-size: 12px; display: flex; align-items: center; justify-content: center">×</span>
+    </label>
+    <button style="flex: none; border: none; background: none; font: inherit; font-size: 16px; color: #3550C0; padding: 0">Cancel</button>
+  </div>
+  <div style="flex: none; display: flex; gap: 8px; padding: 0 16px 12px; overflow: hidden; white-space: nowrap">
+    <span style="padding: 7px 12px; border-radius: 999px; background: #3550C0; color: #FFFFFF; font-size: 13px; font-weight: 600">All spaces</span>
+    <span style="padding: 7px 12px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; font-size: 13px">Tasks</span>
+    <span style="padding: 7px 12px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; font-size: 13px">Documents</span>
+    <span style="padding: 7px 12px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; font-size: 13px">Events</span>
+    <span style="padding: 7px 12px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; font-size: 13px">Projects</span>
+  </div>
+  <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 14px; padding: 0 16px 100px">
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+      <section style="flex: none">
+        <h2 style="margin: 0 0 6px 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">{{g.label}}</h2>
+        <div style="border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+            <div style="display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 6px 14px; box-sizing: border-box; border-bottom: 1px solid #F3EDF5">
+              <span style="width: 30px; height: 30px; border-radius: 8px; background: {{r.tint}}; color: {{r.ink}}; display: flex; align-items: center; justify-content: center; flex: none; font-size: 14px">{{r.icon}}</span>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 15px"><span>{{r.pre}}</span><mark style="background: #FFF0B8; color: inherit; border-radius: 3px">{{r.hit}}</mark><span>{{r.post}}</span></span>
+                <span style="font-size: 12px; color: #6B5C7A; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.where}}</span>
+              </span>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+    </sc-for>
+    <p style="flex: none; margin: 0; font-size: 12px; color: #6B5C7A; text-align: center">Items in Trash are not searched.</p>
+  </div>
+  <div style="position: absolute; left: 16px; bottom: 24px"><dc-import name="TabBar" active="search" hint-size="358px,64px"></dc-import></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const K = { t: ['#E8ECFA', '#3550C0', '✓'], d: ['#FBEAF0', '#A8436A', '¶'], p: ['#E8ECFA', '#26399A', '▸'], e: ['#F1E9F5', '#5B3F7A', '◷'] };
+    const r = (k, pre, hit, post, where) => ({ tint: K[k][0], ink: K[k][1], icon: K[k][2], pre, hit, post, where });
+    return { groups: [
+      { label: 'Titles', rows: [
+        r('d', '', 'Flat', ' viewing checklist', 'Document · Family › Home'),
+        r('t', 'Shortlist three ', 'flat', 's', 'Task · Family › Move to Rotterdam-Zuid · overdue'),
+        r('p', 'Move to Rotterdam-Zuid', '', '', 'Project · Family')
+      ]},
+      { label: 'In document text', rows: [
+        r('d', 'Moving budget notes', '', '', '…deposit for the new flat is two months…'),
+        r('d', 'House manual', '', '', '…the old flat’s meters are read on…')
+      ]},
+      { label: 'Archived', rows: [
+        r('t', 'Find a ', 'flat', 'mate', 'Task · Book club · archived')
+      ]}
+    ]};
+  }
+}
+</script>
+</body>
+</html>

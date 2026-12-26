@@ -22,14 +22,15 @@ import { LoadMore } from '../components/SortableList.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { showToast } from '../lib/toast.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageHeader } from './PageHeader.tsx';
 
 // Space settings (SP-*, MB-*, IV-*; plan section 5, step 7, phase 2): name, members with roles,
 // former members, invites (owners), leave and delete. A personal space has only its name.
 
-const inputClass = 'rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink';
+const inputClass =
+  'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink';
 const sectionClass = 'mt-10 flex max-w-2xl flex-col gap-4';
-const h2Class = 'font-heading text-xl font-semibold';
+const h2Class = 'text-[17px] font-semibold text-ink';
 
 export const inviteStatusLabel: Record<Invite['status'], string> = {
   pending: 'Pending',
@@ -46,7 +47,7 @@ export function SpaceSettingsPage() {
   const owner = space.role === 'owner';
   return (
     <>
-      <PageTitle>Space settings</PageTitle>
+      <PageHeader title="Space settings" />
       <NameSection spaceId={spaceId} name={space.name} version={space.version} owner={owner} />
       {space.isPersonal ? (
         <p className="mt-8 max-w-2xl text-sm text-muted">
@@ -85,7 +86,7 @@ function NameSection({
   }
   const t = draft.trim();
   return (
-    <section aria-labelledby={`${id}-h`} className="mt-8 flex max-w-2xl flex-col gap-2">
+    <section aria-labelledby={`${id}-h`} className="flex max-w-2xl flex-col gap-2">
       <h2 id={`${id}-h`} className={h2Class}>
         Name
       </h2>
@@ -139,7 +140,7 @@ function MembersSection({ spaceId, owner }: { spaceId: string; owner: boolean })
       ) : (
         <ul
           aria-label="Members"
-          className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised"
+          className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
         >
           {members.data.map((m) => {
             const self = m.userId === me.data?.id;
@@ -345,7 +346,7 @@ function InvitesSection({ spaceId }: { spaceId: string }) {
       ) : (
         <ul
           aria-label="Invites"
-          className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface-raised"
+          className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
         >
           {list.map((i) => (
             <li key={i.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">

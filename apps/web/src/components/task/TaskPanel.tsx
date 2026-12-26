@@ -44,7 +44,7 @@ import { RepeatEditor, type RepeatResult } from './RepeatEditor.tsx';
 export const DESCRIPTION_DEBOUNCE_MS = 1000;
 
 const fieldClass =
-  'w-full rounded-md border border-border-strong bg-surface px-2 py-1 text-sm text-ink disabled:opacity-70';
+  'w-full h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink disabled:opacity-70';
 
 type Patch = Partial<
   Pick<Task, 'title' | 'description' | 'status' | 'dueDate' | 'assigneeId' | 'repeatRule'>
@@ -347,7 +347,7 @@ export function TitleField({
           }
         }}
         onBlur={commit}
-        className="w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 font-heading text-xl font-semibold text-heading hover:border-border focus:border-border-strong focus:outline-none"
+        className="w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xl font-semibold text-ink hover:border-border focus:border-border-strong focus:outline-none"
       />
       {error && (
         <p role="alert" className="text-xs text-danger">
@@ -675,7 +675,7 @@ export function TaskPanel(props: TaskPanelProps) {
       tabIndex={-1}
       aria-label="Task details"
       onKeyDown={onKeyDown}
-      className="flex w-full flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
+      className="flex w-full flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
     >
       <div className="flex items-center justify-between">
         <Button variant="ghost" size="sm" className="lg:hidden" onClick={requestClose}>
