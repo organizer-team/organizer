@@ -42,7 +42,7 @@ Nine items (B1–B9) for 10 rows: B4 covers the TK-06 and EV-02 rows.
 | B8 | "Decline" / "Not now" on the invite screen, going to `/` | SP-11 c4 | The invite screen is a bare frame with only "Join": no way out | S | no |
 | B9 | Screen for 403 `missing_email` with "Sign in with another account" and "Sign out" | ON-02 c2 | "Couldn't load spaces" with a Retry that never succeeds, no sign-out | S | no |
 
-B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7 are server and Keycloak setup, B6 is text Sergey writes.
+B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7 are server and Keycloak setup, B6 is text the project owner writes.
 
 ### Status (2026-12-25, branch `fix/web-predeploy`)
 
@@ -269,7 +269,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 | ST-05 | c2 unsaved-changes question                                  | Later             | Covered for documents by B3                                                 | S    | no     |                                           |
 | ST-06 | per-space actions, c6, c7 texts                              | Later             | Blocking spaces are listed                                                  | S    | no     |                                           |
 | ST-07 | c1 About screen with the version and links                   | Later             | The sign-in page links Terms and Privacy                                    | S    | no     | `pages/SignInPage.tsx`                    |
-| ST-07 | c2 policy texts at `/privacy`, `/terms`                      | **Before deploy** | Placeholders                                                                | S    | no     | `pages/LegalPage.tsx`; content by Sergey  |
+| ST-07 | c2 policy texts at `/privacy`, `/terms`                      | **Before deploy** | Placeholders                                                                | S    | no     | `pages/LegalPage.tsx`; content by owner   |
 | ST-07 | c1 build number                                              | Mobile only       |                                                                             | –    | –      |                                           |
 
 ### Outside the stories
@@ -300,7 +300,7 @@ B8 and B9 are web dead ends found in review; B5–B7 are not web code; B5 and B7
 7. B5 Keycloak: tick and verify the open boxes in `docs/deploy/keycloak-organizer-client.md`.
 8. B7 a cron entry for `purge_trash('30 days')` (as the table owner) in the deploy notes
    (`docs/deploy/organizer-zettelkast.md`) and on the server.
-9. B6 the Privacy policy and Terms texts in `pages/LegalPage.tsx` (or static pages); text from Sergey.
+9. B6 the Privacy policy and Terms texts in `pages/LegalPage.tsx` (or static pages); text from the project owner.
 
 Optional Later items for PR 1: the search auto-load stop on error (NV-05, S), the not-found / in-trash
 screens with "Open in trash" for projects, areas and folders (ON-05, NV-07, S) and an error boundary

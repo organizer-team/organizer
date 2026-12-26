@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Pulls the organizer database dumps from the server to this laptop (user systemd timer, see
 # README.md). The server key is restricted to `rrsync -ro /srv/organizer/backups`, so the remote
-# root "deploy@host:" is the backups directory. rsync -a without --delete: files the server rotated
+# root "<deploy-user>@<server-ip>:" is the backups directory. rsync -a without --delete: files the server rotated
 # away stay here; dumps older than KEEP_DAYS are deleted locally, except the newest 7 daily, 4
 # weekly and 3 premigrate. Notifies (notify-send, else stderr) and exits non-zero when the pull fails or the newest local daily dump is older than
-# MAX_AGE_HOURS or missing.
+# MAX_AGE_HOURS or missing. ORGANIZER_PULL_REMOTE is required (no default).
 set -euo pipefail
 
-remote=${ORGANIZER_PULL_REMOTE:-deploy@2.28.108.199:}
+remote=${ORGANIZER_PULL_REMOTE:-}
 dest=${ORGANIZER_PULL_DEST:-$HOME/backups/organizer}
 key=${ORGANIZER_PULL_KEY:-$HOME/.ssh/organizer_backup_pull}
 keep_days=${KEEP_DAYS:-60}
@@ -21,6 +21,11 @@ notify() {
   fi
   printf 'organizer-backup-pull: %s\n' "$1" >&2
 }
+
+if [ -z "$remote" ]; then
+  notify "ORGANIZER_PULL_REMOTE is not set (<deploy-user>@<server-ip>:); see deploy/laptop/README.md"
+  exit 1
+fi
 
 mkdir -p -- "${dest:?}"
 chmod 700 -- "${dest:?}"

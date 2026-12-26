@@ -15,7 +15,7 @@ secret.
 1. Authentication → Required actions: enable **Delete Account** (`delete_account`).
 2. Realm settings → User registration → Default roles: add the client role **`account` →
    `delete-account`**, so every user (existing and new) may delete their own account.
-   Side effect (accepted): on the shared realm, users of every app (such as finance-tracker) can then
+   Side effect (accepted): on the shared realm, users of every app on it can then
    delete their Keycloak account from the account console, which removes their sign-in for every app.
 
 ## Client `organizer`

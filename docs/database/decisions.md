@@ -382,8 +382,7 @@ Decision:
 
 TODO (section 7, out of scope here): the deploy-time login role of collab (a login granted
 `organizer_collab`, its password and connection limits), Caddy/WebSocket routing and the production
-configuration. `organizer_app` can set `app.revision_op` / `app.restored_from` and forge restore
-markers; harden before deploy.
+configuration. Restore markers: closed by migration 0002 (`restore_marks`).
 
 Consequences:
 

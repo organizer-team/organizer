@@ -27,8 +27,8 @@ organizer's own older image tags by name (keeps the current and the previous dep
 
 ## First deploy
 
-1. **DNS.** `dig +short organizer.zettelkast.com` answers `2.28.108.199`; in Cloudflare the A record is
-   **DNS only** (grey cloud). CAA records allow letsencrypt.org and sectigo.com.
+1. **DNS.** `dig +short organizer.zettelkast.com` answers the server's address (`<server-ip>`); the A record
+   must not be proxied by a CDN (Caddy issues the certificate). CAA records allow letsencrypt.org and sectigo.com.
 2. **Keycloak.** Go through every check in [`keycloak-organizer-client.md`](keycloak-organizer-client.md).
 3. **GHCR access.** The packages are private by default: on the server, as the deploy user,
    `docker login ghcr.io -u <github user>` with a classic personal access token that has only
@@ -48,7 +48,7 @@ organizer's own older image tags by name (keeps the current and the previous dep
    to deploy (the full SHA of the current main, see the Images workflow run). Fill `ALERT_EMAIL`; leave
    the Storage Box settings and `AGE_RECIPIENT` empty (optional off-site upload, see
    [`backup-restore.md`](backup-restore.md)).
-5. **Network.** `docker network inspect edge` must exist (finance-tracker uses it).
+5. **Network.** `docker network inspect edge` must exist (the shared Caddy network).
 6. **Database and roles** (order matters: the baseline creates the group roles):
    ```sh
    cd /srv/organizer
@@ -74,9 +74,9 @@ organizer's own older image tags by name (keeps the current and the previous dep
 9. **Record the deploy.** `echo "$(date -u +%FT%TZ) <tag>" >> deploy-history` (later deploys do this).
 10. **Cron** (deploy user's crontab, `crontab -e`): the lines of `deploy/crontab.example`. Rotate
     `logs/cron.log` with logrotate (weekly, rotate 4, compress).
-11. **Mail for `check.sh`.** The server's mail setup is not documented. `check.sh` needs a working
+11. **Mail for `check.sh`.** `check.sh` needs a working
     `mail` or `sendmail`: install `msmtp-mta` and `bsd-mailx`, configure `/etc/msmtprc` with an SMTP
-    account (for example the one finance-tracker uses, if any), test with
+    account, test with
     `echo test | mail -s test <ALERT_EMAIL>`. Without it alerts only reach `logs/cron.log`.
 12. **Uptime check.** UptimeRobot (free): two HTTP(s) monitors, interval 5 minutes, alert contact
     your email: `https://organizer.zettelkast.com/api/health/ready` and
@@ -105,7 +105,7 @@ organizer's own older image tags by name (keeps the current and the previous dep
 ### Before inviting other people
 
 - `/privacy` and `/terms` are drafts (placeholder text, marked "Draft"). Real texts are required
-  before anyone but Sergey uses the site.
+  before the site is opened to other users.
 - Backup and restore check have run at least once (step 14) and the laptop has pulled the dumps
   (step 15).
 
@@ -147,9 +147,7 @@ organizer's own older image tags by name (keeps the current and the previous dep
    `deploy.sh --no-migrate` starts the old images, waits for health and records the tag in `.env` and
    `deploy-history`. The roles are cluster-wide and unchanged.
 4. The previous images are still on the server (the last 2 are kept); an older tag is pulled again.
-   The base images (`node:22-alpine`, `caddy:2-alpine`, `postgres:16`) are pinned by tag only, not by
-   digest; a rollback reuses the old built image, so a moved base tag does not affect it (only the
-   database image `postgres:16` is pulled by tag on the server).
+   A rollback reuses the old built image; the database image `postgres:16` is pulled by tag on the server.
 5. `deploy.sh` holds a lock (`/srv/organizer/.deploy.lock`, `flock`): a second deploy while one runs
    stops at once.
 
@@ -188,7 +186,7 @@ organizer's own older image tags by name (keeps the current and the previous dep
 ## GitHub settings
 
 - Environment `production` (Settings → Environments), optionally with a required reviewer.
-- Secrets of that environment: `DEPLOY_HOST` (`2.28.108.199`), `DEPLOY_USER` (the deploy user),
+- Secrets of that environment: `DEPLOY_HOST` (`<server-ip>`), `DEPLOY_USER` (the deploy user),
   `DEPLOY_SSH_KEY` (private key, ed25519, no passphrase, only for this), `DEPLOY_KNOWN_HOSTS`
-  (`ssh-keyscan -t ed25519 2.28.108.199`, checked against the server's own key fingerprint).
+  (`ssh-keyscan -t ed25519 <server-ip>`, checked against the server's own key fingerprint).
 - Images use the built-in `GITHUB_TOKEN` (no secret to create).

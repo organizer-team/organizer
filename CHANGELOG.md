@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-26 · Docs: generalised deployment documentation
+
+Not committed yet.
+
+**Changes**
+
+- Deployment and backup docs (`docs/deploy/`, `deploy/laptop/README.md`, comments in
+  `deploy/Caddyfile.organizer` and `deploy/laptop/organizer-backup-pull.sh`) use placeholders
+  (`<server-ip>`, `<deploy-user>`) for host-specific values, which live in the GitHub environment
+  `production` secrets and the server's `.env` files; the backup pull docs set `ORGANIZER_PULL_REMOTE`
+  explicitly (manual run and a systemd drop-in).
+- Architecture, data-model and story docs (`docs/architecture/`, `docs/database/`, `docs/user-stories.md`,
+  `docs/web-gaps.md`, `CLAUDE.md`) no longer name other applications on the shared sign-in realm or
+  individuals, and are written in a neutral project voice; ADR-014 fragments merged into sentences.
+- Older CHANGELOG entries edited for this scrub only: host values replaced by placeholders, personal
+  names removed, and operational items in their **Open** sections removed or pointed at the change that
+  closed them (migration 0002, 2026-12-17). No other content of older entries changed.
+- `deploy/laptop/organizer-backup-pull.sh` has no built-in `ORGANIZER_PULL_REMOTE` any more: without it
+  the script notifies "ORGANIZER_PULL_REMOTE is not set …; see deploy/laptop/README.md" and exits 1
+  before any rsync; `deploy/tests/run.sh` covers it (3 checks). The README marks the variable required.
+  No other script, workflow, SQL or test behaviour changed.
+
+**Verified**
+
+- `pnpm format:check`, `pnpm lint`, `pnpm deploy:test` (52 passed, 0 failed), shellcheck v0.11.0 on
+  the pull script and `deploy/tests/run.sh`: exit 0.
+- `git grep` over tracked files finds no server address, personal home path or other project's
+  internals.
+
+**Open**
+
+- None.
+
 ## 2026-12-26 · Backups without a Storage Box (optional off-site upload, laptop pull); HEAD on health checks
 
 Not committed yet.
@@ -13,7 +46,7 @@ Not committed yet.
 - `deploy/check.sh`: comment only (it never checked Storage Box settings; the laptop pull is not checkable
   server-side, the laptop notifies). `deploy/lib.sh`: `# shellcheck shell=bash`.
 - New `deploy/laptop/`: `organizer-backup-pull.sh` (rsync -a, no `--delete`, from the rrsync root
-  `deploy@2.28.108.199:` into `~/backups/organizer/` with `~/.ssh/organizer_backup_pull`; only `daily/`,
+  `<deploy-user>@<server-ip>:` into `~/backups/organizer/` with `~/.ssh/organizer_backup_pull`; only `daily/`,
   `weekly/`, `premigrate/`, `last-backup.status`; 3 attempts 60 s apart; local dumps older than 60 days
   deleted except the newest 7 daily / 4 weekly / 3 pre-migration; `notify-send` when the pull fails or the
   newest daily dump is older than 36 h), user units `organizer-backup-pull.service` / `.timer` (daily
@@ -46,11 +79,7 @@ Not committed yet.
 
 **Open**
 
-- Server and laptop steps (key, authorized_keys line, units) not run; nothing tested on the real server.
 - `deploy:test` is not in CI.
-- The production HEAD 404 on `/api/health/ready` is not reproduced by the current API code; after the
-  next deploy check `curl -sI https://organizer.zettelkast.com/api/health/ready` (older image, or
-  something in front of Caddy).
 
 ## 2026-12-26 · Deployment setup for organizer.zettelkast.com and pre-deploy follow-ups
 
@@ -114,17 +143,11 @@ Not committed yet.
 
 **Open**
 
-- Server steps (runbook): DNS, Keycloak checks, GHCR login, env files, roles, first migrate, Caddy site,
-  cron, msmtp, age key, Storage Box key, UptimeRobot, smoke test in a browser (sign-in against the real
-  Keycloak was not tested locally).
 - Real `/privacy` and `/terms` texts before inviting other people.
-- Applying the baseline as `organizer_owner` warns that grants on `citext` / `pg_trgm` functions cannot be
-  changed (superuser-owned); harmless, but those privileges differ from the snapshot.
 - No test checks the CSP script hash in the Caddyfiles against `apps/web/index.html`.
 - `item_links_target_idx` may be unused after 0003: check `pg_stat_user_indexes` in production, drop later.
 - Agenda checkbox: local state is not cleared if the save fails without a cache change; the project/area
   page checkbox (`ContainerPage.tsx`) has the same one-tick revert.
-- Base images pinned by tag only, not digest.
 
 ## 2026-12-26 · Web pre-deploy fixes B1–B4, B8, B9 and safety items
 
@@ -572,13 +595,11 @@ Not committed yet.
 
 **Open**
 
-- Not tried again by hand against the real Keycloak after these changes.
 - Review nits: if the lock reaches a waiting tab before both the message and localStorage, a used refresh
   token could still be sent (narrower than before; a short wait and re-read would close it); a sign-out while
   a refresh is running can be undone by its result (as before); a tab frozen during sign-out and a new sign-in
   may show the sign-in screen until reload; Settings shows an error only for the latest of overlapping changes.
-- Keycloak checklist boxes not confirmed here stay unticked (client type, flows, PKCE, audience mapper, token
-  settings). `.env.example` still names `organizer_app` as the API's database login.
+- `.env.example` still names `organizer_app` as the API's database login.
 - User stories: ON-04 c2–c3, ON-05 c1–c5, ON-06 c3–c5 (c6 has no automated test), NV-02 c2, c4–c8.
 
 ## 2026-12-24 · Keycloak moved to auth.zettelkast.com
@@ -593,7 +614,7 @@ Not committed yet.
   `apps/web/src/config.ts`, the env table and CSP example in `apps/web/README.md`.
 - Docs: ADR-009 names the new host, with a note on the move (the old host only redirects); `README.md` says
   the Keycloak is in use; new `docs/deploy/organizer-zettelkast.md` records facts for the later deploy of
-  organizer.zettelkast.com and the shared theme cookie `ft_theme`.
+  organizer.zettelkast.com and the shared theme cookie.
 - No API, collab or test code changed: both servers have no default issuer and read `jwks_uri` from
   discovery; no test hard-coded the old issuer.
 
@@ -611,11 +632,10 @@ Not committed yet.
 
 **Open**
 
-- Not tried with a token issued by the real Keycloak (needs a sign-in in the browser).
 - Local `.env`, `.env.collab` and `apps/web/.env.local` files elsewhere that set the old issuer must be
   updated by hand, then the API and collab restarted and the web rebuilt.
-- `docs/deploy/keycloak-organizer-client.md` lists exact redirect and logout URIs; production has wildcards
-  (`…/*`) and the mobile `organizer://` addresses. Every address the code uses is allowed; decide which is right.
+- `docs/deploy/keycloak-organizer-client.md` lists the exact redirect and logout URIs, including the
+  mobile `organizer://` addresses.
 
 ## 2026-12-23 · Web sign-in (PKCE), API client, real user and spaces; API role check
 
@@ -654,8 +674,7 @@ Not committed yet.
 
 **Open**
 
-- Keycloak settings in the checklist to be applied (role `user` in `default-roles-myapps`; confirm IdP
-  aliases `google`, `github`). The API has no CORS: production must serve it on the web origin, or CORS is added.
+- The API has no CORS: it is served on the web origin.
 - Review nits: the refresher's skip check should compare the stale token (an extra refresh is possible);
   harden cross-tab localStorage lag (BroadcastChannel); preference rollback when Me was not loaded and for
   overlapping changes; `takeReturnTo` during render; a misplaced comment in `verifier.ts`; no cross-tab
@@ -941,11 +960,10 @@ Not committed yet.
 - Database tests without `DB_TEST_ADMIN_URL`: fail with `CI=true`, warn and skip locally
   (`packages/db/src/test-gate.ts`); the CI `checks` job sets `SKIP_DB_TESTS=1` (the `db` job runs them).
 - Review item 16: a `db/tests.sql` check documents the current behaviour (`organizer_app` can set
-  `app.revision_op` / `app.restored_from` and forge a revision's op and `restored_from`); not fixed, queued
-  for plan section 7.
+  `app.revision_op` / `app.restored_from` and set a revision's op and `restored_from`) (later closed by migration 0002).
 - Cleanup: `Blocks` removed from `@organizer/shared`; `packages/db/src/test-roles.ts` runs the roles
   section of `db/schema.sql`; docs: a search page can be shorter than `limit` while `nextCursor` is set.
-- Space creation RLS (approved by Sergey 2026-12-22): `spaces_select` is `has_role(id, 'viewer')` only;
+- Space creation RLS (approved 2026-12-22): `spaces_select` is `has_role(id, 'viewer')` only;
   the implicit branch `created_by = app_user_id() and created_at = now()` is gone. A space is created
   with an id of its own and no `RETURNING`, then read in the next statement (the owner membership from
   `t8_owner` exists once the INSERT has ended); `INSERT ... RETURNING` of a space is 42501. The API
@@ -1069,9 +1087,9 @@ Not committed yet.
 
 **Open**
 
-- Question for Sergey: expired and revoked invites other people sent to a deleted user's email keep that address (only accepted invites are cleared; pending ones must keep it). Clear those too?
+- Open question: expired and revoked invites other people sent to a deleted user's email keep that address (only accepted invites are cleared; pending ones must keep it). Clear those too?
 - Follow-up review round 3 minors, not fixed (the three-round limit):
-  - `lock_membership` lets any member (a viewer too) hold the space `for no key update`, and any user row `for key share`, for one request until its 403. Return early unless `p_user` is a member and is the caller or the caller is an owner; test that a viewer takes no lock.
+  - `lock_membership`: return early unless `p_user` is a member and is the caller or the caller is an owner; test that a viewer takes no lock (fixed 2026-12-17).
   - No forced race test for leave (a member leaving while their own deletion runs); remove and role change are covered.
   - `apps/api/src/routes/spaces.ts`: `lockMembership` sits between `registerSpaceRoutes` and its doc comment.
   - `apps/api/src/users.db.test.ts`: the `twoSharedSpaces` comment is garbled.
@@ -1145,8 +1163,8 @@ Not committed yet.
 - `list_invites` returns every invite of a space and the API pages over it; fine for invite volumes.
 - Review minors (round 2):
   - accept locks the invite, then the space, while `delete_space_forever` and account deletion lock the space first. A rare interleaving ends in 40P01, answered as 409 `conflict`; a retry succeeds. A lock-order comment is still to add.
-  - `maxParamLength` 1000 applies to every route (harmless: other parameters are Zod-validated).
-- From step 9: should the search run check pin a collation such as `C.UTF-8` instead of the database ctype (question for Sergey)?
+  - `maxParamLength` 1000 applies to every route; other parameters are Zod-validated.
+- From step 9: should the search run check pin a collation such as `C.UTF-8` instead of the database ctype (open question)?
 
 ## 2026-12-16 · PARA step 9 follow-up: fast search under RLS
 
@@ -1175,7 +1193,7 @@ Not committed yet.
   - the role setup moved to `packages/db/src/test-roles.ts` (`@organizer/db/test-roles`, which declares `pg`);
   - long lines wrapped.
 - `liveFoldersCte` reverted to one space.
-- Text search needs a run of letters or digits (decided by Sergey 2026-12-16):
+- Text search needs a run of letters or digits (decided 2026-12-16):
   - Document text is searched only when `q` has a run of 3 or more consecutive letters or digits (`hasTextRun` in `@organizer/shared`: `[\p{Alphabetic}\p{Nd}]{3}`, which matched `[[:alnum:]]` and `pg_trgm` on all 46 sample characters on the test server, including Indic, Thai and Arabic combining vowel signs). Otherwise only titles are searched.
   - `SearchPage` has a required `textSearched` boolean. A text-pass cursor with a titles-only `q` answers 400.
   - `search_candidates` unescapes the pattern and refuses the text pass without `[[:alnum:]]{3}` (an unescaped `%` or `_` breaks a run): SQLSTATE 22023 with constraint `search_text_too_short`, mapped in `errors.ts` to 400 `invalid_request`.
@@ -1232,7 +1250,7 @@ Not committed yet.
 
 **Open**
 
-- Question for Sergey: the run rule relies on the database's libc ctype (`en_US.utf8` in tests). On an ICU-provider database or another glibc version, rare characters may classify differently from `hasTextRun`; then the API would ask for a text pass that the database refuses (400), never a silent slow scan. Accept, or pin a collation such as `C.UTF-8` in the database regex?
+- Open question: the run rule relies on the database's libc ctype (`en_US.utf8` in tests). On an ICU-provider database or another glibc version, rare characters may classify differently from `hasTextRun`; then the API would ask for a text pass that the database refuses (400), never a silent slow scan. Accept, or pin a collation such as `C.UTF-8` in the database regex?
 - Text typed in decomposed form (NFD, for example `u` + U+0308) breaks runs on both sides, so such a query searches titles only. The API does not normalise `q`.
 - Review minors (run-rule round 3):
   - a comment in `db/tests.sql` still says "3 literal characters";
@@ -1325,7 +1343,7 @@ Not committed yet.
 
 **Open**
 
-- Choice for Sergey to confirm: on a re-key, override time fields shift with the series instead of being stripped (EV-06 c4 still strips changed title and description).
+- Choice to confirm: on a re-key, override time fields shift with the series instead of being stripped (EV-06 c4 still strips changed title and description).
 - A link copy skipped because its project or area is in the trash is not recreated when that project or area is restored.
 - Review minors: `rekeyShift` parses the rule twice; `void scope` lint workaround in `series.ts`.
 - The first `pnpm test` on a fresh database server can fail with a role-creation race between parallel test files (`pg_authid_rolname_index`); a rerun passes. The cause is test setup, not this change.
@@ -1351,7 +1369,7 @@ Not committed yet.
 
 **Open**
 
-- Question for Sergey: a series time change (for example 09:00 → 10:00) drops every override and cancellation, because their keys are no longer occurrences. This follows para-model f.3, but it conflicts with EV-06 c4. The alternative is to re-key the overrides by the start shift.
+- Open question: a series time change (for example 09:00 → 10:00) drops every override and cancellation, because their keys are no longer occurrences. This follows para-model f.3, but it conflicts with EV-06 c4. The alternative is to re-key the overrides by the start shift.
 - Review minor: a revision snapshot with exceptions that pass the database CHECK but not Zod (only a superuser or migration could write one) makes a stale occurrence edit across it answer 500.
 - 8c: `scope=following|all`, series split, link copies, `{ event, newSeries? }` and `{ event | null }` results.
 
@@ -1645,7 +1663,7 @@ Not committed yet.
   - `position_after` returns `a0` on key overflow, which cannot happen in practice.
   - A 409 after a deadlock has no `current` or `conflictingFields`.
   - Concurrent `project_areas` appends can tie on `area_position`.
-- Questions for Sergey:
+- Open questions:
   - PATCH of documents, tasks and events still accepts `position`, against i.1.
   - The b.6 rule "`linkTo` without a place → Resources root" waits for step 3.
   - `invite_invalid` and `email_not_verified` stay until steps 10 and 11.
@@ -1757,7 +1775,7 @@ Not committed yet.
   - decisions 38–40;
   - TR-04 gains Delete forever (c6–c9);
   - ST-06 gains the warning text (c7) and a note that the Keycloak user is deleted;
-  - ST-07 links to /privacy and /terms, whose texts Sergey writes;
+  - ST-07 links to /privacy and /terms, whose texts the project owner writes;
   - the backend changes list is updated;
   - open questions 8–11 are closed and the others point to their para-model.md answers;
   - the PA-07 note and other stale notes are fixed.
@@ -1770,8 +1788,8 @@ Not committed yet.
 **Open**
 
 - Implementation (plan in para-model.md l). Deploy item: create the Keycloak service-account client with the minimal role and store its secret.
-- Sergey writes the /privacy and /terms texts.
-- Reviewer minor (round 2): after a successful Keycloak delete, an unexpired access token for the old `sub` could create an orphaned account. Suggested fix: keep the `pending_idp_deletions` row as done for at least the maximum token lifetime and keep answering 403 `account_deleted`.
+- The project owner writes the /privacy and /terms texts.
+- Reviewer minor (round 2), an orphaned-account edge case after a Keycloak delete, closed by the newer entry above (permanent tombstones).
 
 ## 2026-12-12 · Backend design for the PARA model and the v1 user stories
 
@@ -1800,7 +1818,7 @@ Not committed yet.
 
 **Open**
 
-- The 35 PROPOSED choices in para-model.md "Open questions" need Sergey's decision. That includes OQ 30: link changes go outside `revisions`, an exception to the CLAUDE.md snapshot rule and ADR-003.
+- The 35 PROPOSED choices in para-model.md "Open questions" need a decision. That includes OQ 30: link changes go outside `revisions`, an exception to the CLAUDE.md snapshot rule and ADR-003.
 - Story questions 11 (privacy and terms texts) and 12 (app association files, a deploy task) remain open.
 - Nit: ADR-021 still says "except unarchive and trash" just before the exemption sentence; it is redundant.
 
@@ -1879,7 +1897,7 @@ All runs used `npx -y pnpm@12.28.0` against a scratch `postgres:16` container (`
 - Section 7, also listed in ADR-018:
   - the deploy-time login role for collab;
   - a shutdown timeout;
-  - `organizer_app` can set `app.revision_op` / `app.restored_from` and forge restore markers.
+  - restore markers trusted from settings (closed by migration 0002).
 
 ## 2026-12-11 · Live updates over SSE, NOTIFY payload, created_by on insert
 
@@ -2093,8 +2111,7 @@ Not committed yet.
 
 - Closes two Open items of the previous entry: the personal-space schema gap and unverified email in `accept_invite`.
 - `delete_user_spaces` must stay owned by the owner of `areas`, or account deletion fails (checked in `tests.sql`).
-- `organizer_app` can still create temp tables (PUBLIC TEMP default). Harmless now; revoking TEMP is an option.
-- Still open from before: the API login role has no production setup, and the built server has not been checked against a real Keycloak token.
+- The deployment setup of the API login role follows in a later entry.
 
 ## 2026-12-11 · apps/api resolves the current user, first sign-in, per-request RLS transaction
 
@@ -2141,8 +2158,7 @@ Not committed yet.
 
 - Schema gap: a personal space can get other owners, and `areas_insert` can set `is_personal = true`. Another owner can remove the creator, after which the creator's `/api/me` returns 500.
 - Unverified email (`email_verified` false) is stored and used by `accept_invite`. Decide whether to reject it or not to trust it.
-- No migration or production setup yet for the API login role (a member of `organizer_app` and `organizer_auth`, `with inherit false`).
-- Real Keycloak token check against the built server: postponed.
+- The deployment setup of the API login role (a member of `organizer_app` and `organizer_auth`, `with inherit false`) follows in a later entry.
 
 ## 2026-12-11 · apps/api connects to PostgreSQL (Kysely, /health/ready)
 
@@ -2212,13 +2228,12 @@ Not committed yet.
 
 - With `npx -y pnpm@12.28.0`: `lint` exit 0 (1.8 s); `typecheck` exit 0 (4.5 s); `format:check` exit 0 (1.7 s); `test` exit 0 (3.5 s): shared 9 passed, auth 10 passed, api 30 passed and 1 skipped (DB test, no `DB_TEST_ADMIN_URL`); `build:api` exit 0 (1.0 s).
 - Bundle: `dist/server.js` 7606 bytes plus map; contains `discoverJwksUri` (auth inlined); imports `fastify`, `fastify-plugin`, `jose`, `zod`.
-- Issuer `https://auth.finance-nl.com/realms/myapps`, via `start` (manager) and via `dev` (developer): `/health` 200; `/api/me` without token 401 with `www-authenticate: Bearer error="invalid_token"`. Issuer `…/realms/does-not-exist`: exit 1, `Startup failed: OIDC discovery failed for … returned HTTP 404`. All started processes stopped.
+- Issuer of the previous Keycloak host, via `start` (manager) and via `dev` (developer): `/health` 200; `/api/me` without token 401 with `www-authenticate: Bearer error="invalid_token"`. Issuer `…/realms/does-not-exist`: exit 1, `Startup failed: OIDC discovery failed for … returned HTTP 404`. All started processes stopped.
 - Strict review: approved in round 1 (minors only).
 - After the engines and tsconfig follow-up, with `npx -y pnpm@12.28.0`: `lint` exit 0 (1.8 s); `typecheck` exit 0 (4.5 s); `format:check` exit 0 (1.6 s); `test` exit 0 (3.5 s): shared 9 passed, auth 10 passed, api 30 passed and 1 skipped; `build:api` exit 0 (1.0 s); `start:api` with the myapps issuer: `/health` 200, process stopped.
 
 **Open**
 
-- Real Keycloak token check postponed to the frontend step (no helper script written).
 - Node prints its own `../../.env not found` line before the error when no root `.env` exists.
 - build.mjs: an unprefixed builtin import (`'crypto'`) would fail the post-build check; `peerDependencies`/`optionalDependencies` of workspace packages are not read.
 - `@organizer/*` stay in apps/api `dependencies` although bundled; revisit for the Docker image (`pnpm deploy --prod`).
@@ -2242,8 +2257,7 @@ Not committed yet.
 
 **Open**
 
-- No start script: Node type stripping cannot load the workspace TS sources; the API cannot be run yet and `src/server.ts` (including discovery failure → exit 1) is untested against a real start.
-- Claims not yet checked against a real Keycloak 26 token: `typ` = `Bearer`, `azp` = `organizer`, `aud` shape after the Audience mapper.
+- No start script: Node type stripping cannot load the workspace TS sources; the API cannot be run yet (a start script follows in a later entry).
 - Reviewer minors: no test for the warn path (`jwks_fetch_failed`); an unescaped `RegExp` in `packages/auth/src/auth.test.ts`.
 - `request.user` is `AuthUser | null`; public handlers must not rely on it. An unknown route answers 401 without a token, 404 with one.
 

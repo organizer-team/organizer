@@ -51,7 +51,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 35. **Backend change (small):** the API reports the minimum supported client version (CE-07).
 36. "Share to Organizer" (share sheet → Inbox) is Should for mobile v1 (MB-07).
 37. **Backend change:** deleting an account keeps content in shared spaces; author/assignee shows "Deleted user"; name, email and avatar are removed; the personal space goes to trash.
-38. **Backend change (decided 2026-12-12):** deleting an account also deletes the Keycloak user (realm `myapps`, shared with other apps such as finance-tracker): right after the Organizer data is deleted, the user confirms on Keycloak's own "Delete account" page; the delete screen warns about it (ST-06).
+38. **Backend change (decided 2026-12-12):** deleting an account also deletes the Keycloak user (realm `myapps`, shared with other apps): right after the Organizer data is deleted, the user confirms on Keycloak's own "Delete account" page; the delete screen warns about it (ST-06).
 39. **Backend change (decided 2026-12-12):** owners can delete a space forever from Deleted spaces, confirmed by typing its name (TR-04); the 30-day purge stays.
 40. Link history (decided 2026-12-12): link changes are recorded in `link_log`, not in the project/area version; an exception to ADR-003 (decision 32 unchanged).
 41. (decided 2026-12-22) Mobile navigation (replaces the bottom tabs Spaces / Tasks / Calendar / Search / Settings of NV-08): a floating pill tab bar above the content, icons only with accessible labels: Home, Calendar, Add (+), Search, Profile (avatar); the active tab has a tinted pill. Home has a horizontally scrolling chip menu Inbox, Agenda, Projects, Areas, Resources, Tasks, with the space switcher at the top. Add opens the quick create menu (NV-06); Profile opens Profile & settings. No floating "+" buttons on screens. Task details, the repeat editor and the document editor hide the tab bar.
@@ -1954,7 +1954,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 4. **Given** my account is deleted, **when** other members look at things I created, assigned or edited, **then** they see "Deleted user" instead of my name and avatar; tasks assigned to me show "Deleted user (former member)".
 5. **Given** I sign in again later with the same provider account, **when** sign-in finishes, **then** a new empty account with a new personal space is created.
 6. **Given** deletion fails, **when** the server returns an error, **then** nothing is deleted and I see "Couldn't delete your account. Try again."
-7. **Given** I choose "Delete account", **when** the confirmation shows, **then** it includes the warning "This also deletes your sign-in for all apps that use this account (e.g. finance-tracker). This can't be undone."
+7. **Given** I choose "Delete account", **when** the confirmation shows, **then** it includes the warning "This also deletes your sign-in for all apps that use this account. This can't be undone."
 8. **Given** I confirm on Keycloak's page, **when** it finishes, **then** my sign-in account is deleted and Keycloak shows its own "account deleted" page (no return to Organizer).
 9. **Given** I cancel on Keycloak's page (or it fails), **when** I return to Organizer, **then** I see "Your sign-in account was not deleted" with "Delete sign-in account" (cancelled) or "Try again" (error); my Organizer data stays deleted, and a later sign-in shows ON-02 c6.
 10. **Given** I am on mobile, **when** I dismiss the Keycloak sheet, **then** the app goes to the sign-in screen (the outcome is unknown; if my sign-in account still exists, ON-02 c6 applies).
@@ -1971,7 +1971,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 2. **Given** I tap a link, **when** it opens, **then** it opens in the browser: "Privacy policy" at `/privacy` and "Terms of use" at `/terms` on organizer.zettelkast.com.
 
 **Platform:** both · **Priority:** Must
-**Notes:** Privacy policy is required for store publishing. Sergey writes the policy texts.
+**Notes:** Privacy policy is required for store publishing. The project owner writes the policy texts.
 **Web status:** not done: `/privacy` and `/terms` exist as placeholders, linked from the sign-in page (2026-12-25, `docs/web-gaps.md`); open: the About screen (1) and the policy texts (2); the build number is mobile.
 
 ### ST-11 Style
@@ -2107,7 +2107,7 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 - ST-02: display name 1–100 characters, trimmed (2026-12-12; was open question 8).
 - ST-03/ST-04: preferences stored per account, in `users.settings` (2026-12-12; was open question 9).
 - ST-06: the Keycloak user is deleted too, by the user on Keycloak's own "Delete account" page; the screen warns about it (2026-12-12, decision 38; was open question 10).
-- ST-07: Sergey writes the privacy policy and terms texts; the app links to /privacy and /terms on organizer.zettelkast.com (2026-12-12; was open question 11).
+- ST-07: the project owner writes the privacy policy and terms texts; the app links to /privacy and /terms on organizer.zettelkast.com (2026-12-12; was open question 11).
 
 ## Backend notes (from the read-only check, not stories)
 - DB does not reject whitespace-only titles; only the API does.

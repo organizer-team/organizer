@@ -6,11 +6,11 @@ first-deploy steps in [`runbook.md`](runbook.md).
 ## Layers
 
 1. **Local dumps on the server** (`backup.sh`, nightly): the first place to restore from.
-2. **Laptop pull** (off-site): Sergey's laptop pulls the dumps daily over SSH with a read-only key
+2. **Laptop pull** (off-site): an off-site workstation ("the laptop") pulls the dumps daily over SSH with a read-only key
    (`rrsync -ro`), keeps 60 days and notifies when its newest copy is older than 36 h. Setup:
    [`deploy/laptop/README.md`](../../deploy/laptop/README.md).
 3. **Hetzner whole-disk snapshots** (Hetzner console): the "server lost" layer for the whole machine.
-4. **Storage Box + age** (optional, a later upgrade, not configured now): see
+4. **Storage Box + age** (optional off-site upload): see
    [Optional: Storage Box](#optional-storage-box-off-site-upload).
 
 ## What is backed up
@@ -35,9 +35,9 @@ first-deploy steps in [`runbook.md`](runbook.md).
 
 1. Leave `STORAGE_BOX_HOST` empty in `.env` (local dumps only).
 2. On the server: `sudo apt install rsync` (ships `/usr/bin/rrsync`; check with `command -v rrsync`
-   and `dpkg -S rrsync`). `backups/` is mode 0700, owned by `deploy`.
+   and `dpkg -S rrsync`). `backups/` is mode 0700, owned by the deploy user.
 3. Laptop pull: follow [`deploy/laptop/README.md`](../../deploy/laptop/README.md); it adds this line to
-   `~deploy/.ssh/authorized_keys`:
+   the deploy user's `~/.ssh/authorized_keys`:
    ```
    command="/usr/bin/rrsync -ro /srv/organizer/backups",restrict ssh-ed25519 AAAA… organizer-backup-pull
    ```
@@ -49,7 +49,7 @@ first-deploy steps in [`runbook.md`](runbook.md).
 Use the newest good dump: local `backups/daily/`; if the server is lost, the laptop copy (or a
 Hetzner snapshot of the whole disk; or the Storage Box, if configured).
 
-1. Laptop copy: `scp ~/backups/organizer/daily/<file>.dump deploy@<server>:/srv/organizer/` (with a
+1. Laptop copy: `scp ~/backups/organizer/daily/<file>.dump <deploy-user>@<server>:/srv/organizer/` (with a
    normal login; the pull key is read only).
    Storage Box (if configured): `rsync -e 'ssh -p 23' <user>@<host>:organizer/daily/<file>.dump.age .` and
    decrypt on a machine with the key: `age -d -i organizer-backup.key -o <file>.dump <file>.dump.age`;
@@ -102,7 +102,7 @@ When something was deleted forever (or an old state is needed) but the rest of t
 
 ## Optional: Storage Box off-site upload
 
-Not configured now; an upgrade for later. When `STORAGE_BOX_HOST` is set in `.env`, `backup.sh` also
+Optional. When `STORAGE_BOX_HOST` is set in `.env`, `backup.sh` also
 encrypts every local dump with `age -r $AGE_RECIPIENT` into `backups/offsite/` and mirrors it with
 `rsync --delete` over SSH port 23 to the Storage Box (`STORAGE_BOX_*`), so the box holds the same
 7 + 4 encrypted dumps; `AGE_RECIPIENT`, `STORAGE_BOX_USER` and `STORAGE_BOX_PATH` are then required
