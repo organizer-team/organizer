@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile task details</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FFFFFF; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative; overflow: hidden">
+  <div style="display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid #F3EDF5">
+    <a href="MTasks.dc.html" style="display: flex; align-items: center; min-height: 44px; padding: 0 8px; text-decoration: none; font-size: 16px">‹ Tasks</a>
+    <span style="flex: 1"></span>
+    <button style="min-height: 44px; padding: 0 10px; border: none; background: none; font: inherit; font-size: 15px; color: #3550C0">History</button>
+    <button aria-label="More actions" style="width: 44px; height: 44px; border: none; background: none; color: #3550C0; font-size: 20px">⋯</button>
+  </div>
+  <div style="padding: 18px 20px; display: flex; flex-direction: column; gap: 18px">
+    <div style="display: flex; gap: 12px; align-items: flex-start">
+      <span style="margin-top: 4px; width: 24px; height: 24px; border-radius: 7px; border: 1.5px solid #B9AAC4; flex: none"></span>
+      <h1 style="margin: 0; font-size: 22px; font-weight: 600; line-height: 1.3">{{title}}</h1>
+    </div>
+    <div style="border: 1px solid #EEE6F0; border-radius: 14px; overflow: hidden">
+      <sc-for list="{{fields}}" as="f" hint-placeholder-count="5">
+        <a href="{{f.href}}" style="display: flex; align-items: center; min-height: 50px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px; color: inherit; text-decoration: none">
+          <span style="width: 96px; color: #6B5C7A">{{f.label}}</span>
+          <span style="flex: 1; color: {{f.ink}}; font-weight: {{f.w}}">{{f.value}}</span>
+          <span style="color: #B9AAC4">›</span>
+        </a>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <span style="font-size: 13px; color: #6B5C7A">Description</span>
+      <div style="padding: 12px; border: 1px solid #E3D8E8; border-radius: 12px; font-size: 15px; line-height: 1.55; min-height: 96px">{{desc}}</div>
+    </div>
+    <sc-if value="{{routine}}" hint-placeholder-val="{{false}}">
+      <div style="padding: 12px 14px; border-radius: 12px; background: #F1E9F5; font-size: 13px; line-height: 1.5; color: #4A2F66">↻ <b>Routine.</b> Next due by schedule. Last done Mon 21 Dec by you · <a href="#">Completion log</a></div>
+    </sc-if>
+    <sc-if value="{{notRoutine}}" hint-placeholder-val="{{true}}"><div style="padding: 10px 12px; border-radius: 12px; background: #FFF5E6; font-size: 13px; line-height: 1.5; color: #6B4A1F">Anna changed <b>Due date</b> while you were editing. <a href="#">Review</a></div></sc-if>
+    <p style="margin: 0; font-size: 12px; color: #6B5C7A">Created 12 Dec by Anna · edited 5 min ago</p>
+  </div>
+  <sc-if value="{{linkSheet}}" hint-placeholder-val="{{false}}">
+    <div style="position: absolute; inset: 0; background: rgba(46,31,63,0.28)"></div>
+    <div role="dialog" aria-label="Linked to" style="position: absolute; left: 0; right: 0; bottom: 0; top: 120px; padding: 10px 16px 30px; border-radius: 20px 20px 0 0; background: #FFFFFF; display: flex; flex-direction: column; gap: 12px">
+      <div style="width: 36px; height: 5px; border-radius: 3px; background: #E3D8E8; margin: 0 auto"></div>
+      <div style="display: flex; align-items: center"><span style="width: 70px"></span><h2 style="flex: 1; margin: 0; text-align: center; font-size: 17px; font-weight: 600">Linked to</h2><button style="width: 70px; text-align: right; border: none; background: none; font: inherit; font-size: 15px; font-weight: 600; color: #3550C0; padding: 0">Done</button></div>
+      <label style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; background: #F6F2F8; font-size: 15px; color: #6B5C7A"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><input placeholder="Search projects and areas" style="flex: 1; border: none; outline: none; background: transparent; font: inherit; color: #2E1F3F"></label>
+      <sc-for list="{{linkGroups}}" as="g" hint-placeholder-count="3">
+        <section>
+          <h3 style="margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">{{g.label}}</h3>
+          <div style="border-radius: 12px; border: 1px solid #EEE6F0; overflow: hidden">
+            <sc-for list="{{g.items}}" as="it" hint-placeholder-count="2">
+              <div style="display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px">
+                <span style="color: {{it.kindInk}}">{{it.icon}}</span><span style="flex: 1">{{it.name}}</span><span style="font-size: 12px; color: #6B5C7A">{{it.note}}</span>
+                <span aria-hidden="true" style="width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid {{it.box}}; background: {{it.fill}}; color: #FFFFFF; font-size: 13px; display: flex; align-items: center; justify-content: center">{{it.mark}}</span>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+      </sc-for>
+      <p style="margin: 0; font-size: 12px; color: #6B5C7A; line-height: 1.45">Linking doesn’t move the task. Unticking removes the link, not the task.</p>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"routine":{"editor":"boolean","default":false},"linkSheet":{"editor":"boolean","default":false},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const routine = this.props.routine ?? false;
+    const f = (label, value, ink, w, href) => ({ label, value, ink: ink || '#2E1F3F', w: w || '400', href: href || '#' });
+    const it = (name, kind, on, note) => ({ name, note: note || '', icon: kind === 'p' ? '▸' : '◆', kindInk: kind === 'p' ? '#3550C0' : '#8B6BB0',
+      box: on ? '#3550C0' : '#B9AAC4', fill: on ? '#3550C0' : '#FFFFFF', mark: on ? '✓' : '' });
+    return { linkSheet: this.props.linkSheet ?? false,
+      linkGroups: [
+        { label: 'Linked', items: [it('Move to Rotterdam-Zuid', 'p', true, 'Project'), it('Home', 'a', true, 'Area')] },
+        { label: 'Projects', items: [it('Tax return 2026', 'p', false, 'Overdue'), it('Maya’s birthday party', 'p', false), it('Learn Dutch A2', 'p', false)] },
+        { label: 'Areas', items: [it('Finances', 'a', false), it('Family', 'a', false)] }
+      ],
+      routine, title: routine ? 'Water the plants' : 'Shortlist three flats', notRoutine: !routine, desc: routine ? 'Monstera and the balcony herbs. Less water in winter.' : 'Max €1,450/month, 3 rooms, close to tram 25. Check Funda and Pararius every morning.', fields: [
+      routine ? f('Status', 'To do') : f('Status', 'In progress', '#26399A', '600'),
+      routine ? f('Due', 'Thu 24 Dec', '#2E1F3F', '600') : f('Due', 'Thu 18 Dec · overdue', '#A8436A', '600'),
+      f('Assignee', 'Alex Z.'),
+      routine ? f('Repeat', 'Weekly · Mon, Thu', '#5B3F7A', '600', 'MRepeat.dc.html') : f('Repeat', 'Doesn\u2019t repeat', '#6B5C7A', '400', 'MRepeat.dc.html'),
+      routine ? f('Linked to', '◆ Home') : f('Linked to', '▸ Move to Rotterdam-Zuid · ◆ Home')
+    ]};
+  }
+}
+</script>
+</body>
+</html>

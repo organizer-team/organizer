@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile Projects</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative; overflow: hidden">
+  <div style="display: flex; align-items: center; gap: 8px; padding: 6px 16px">
+    <button style="display: flex; align-items: center; gap: 8px; min-height: 44px; border: none; background: none; font: inherit; color: inherit; padding: 0">
+      <span style="width: 28px; height: 28px; border-radius: 8px; background: #3550C0; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">F</span>
+      <span style="font-size: 17px; font-weight: 600">Family</span><span style="color: #6B5C7A">▾</span>
+    </button>
+  </div>
+  <div style="flex: none; display: flex; gap: 8px; padding: 6px 16px 10px; overflow: hidden; white-space: nowrap">
+    <a href="MInbox.dc.html" style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Inbox 4</a>
+    <a href="MTasks.dc.html" style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Agenda</a>
+    <span style="padding: 8px 14px; border-radius: 999px; background: #3550C0; color: #FFFFFF; font-size: 14px; font-weight: 600">Projects</span>
+    <a href="MAreas.dc.html" style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Areas</a>
+    <span style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px">Resources</span>
+    <span style="padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px"><a href="MTasksList.dc.html" style="color: inherit; text-decoration: none">Tasks</a></span>
+  </div>
+  <div style="display: flex; align-items: baseline; margin: 4px 16px 6px">
+    <h1 style="flex: 1; margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Projects</h1>
+    <span style="font-size: 13px; color: #6B5C7A">4 active</span>
+  </div>
+  <div style="display: flex; align-items: center; gap: 8px; margin: 0 16px 10px">
+    <button onClick="{{openSheet}}" style="display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 13px; color: #2E1F3F">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"></path></svg>{{sortLabel}}
+    </button>
+    <sc-if value="{{canFlip}}" hint-placeholder-val="{{true}}">
+      <button onClick="{{flip}}" aria-label="{{dirLabel}}" title="{{dirLabel}}" style="display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 10px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 13px; color: #2E1F3F">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="{{dirIcon}}"></path></svg>{{dirShort}}
+      </button>
+    </sc-if>
+    <span style="flex: 1"></span>
+    <div role="group" aria-label="Layout" style="display: flex; padding: 3px; border-radius: 10px; background: #F1E9F5">
+      <button aria-label="Compact list" aria-pressed="{{isCompact}}" onClick="{{setCompact}}" style="width: 40px; height: 32px; border: none; border-radius: 8px; background: {{compactBg}}; color: #2E1F3F; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg></button>
+      <button aria-label="Detailed cards" aria-pressed="{{isDetailed}}" onClick="{{setDetailed}}" style="width: 40px; height: 32px; border: none; border-radius: 8px; background: {{detailedBg}}; color: #2E1F3F; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v7H4zM4 14h16v6H4z"></path></svg></button>
+    </div>
+  </div>
+
+  <sc-if value="{{isCompact}}" hint-placeholder-val="{{false}}">
+    <ul style="list-style: none; margin: 0 16px; padding: 0; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+      <sc-for list="{{projects}}" as="p" hint-placeholder-count="4">
+        <li style="display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 12px 0 8px; border-bottom: 1px solid #F3EDF5">
+          <sc-if value="{{manual}}" hint-placeholder-val="{{true}}"><span aria-label="Drag to reorder" style="width: 24px; text-align: center; color: #B9AAC4; font-size: 16px">⠿</span></sc-if>
+          <a href="{{p.href}}" style="flex: 1; min-width: 0; font-size: 15px; font-weight: 500; color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{p.title}}</a>
+          <span style="font-size: 12px; color: {{p.dueInk}}; font-weight: 500; width: 56px; text-align: right">{{p.dueShort}}</span>
+        </li>
+      </sc-for>
+    </ul>
+  </sc-if>
+
+  <sc-if value="{{isDetailed}}" hint-placeholder-val="{{true}}">
+    <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 10px; padding: 0 16px 100px">
+      <sc-for list="{{projects}}" as="p" hint-placeholder-count="3">
+        <div style="flex: none; display: flex; gap: 8px; padding: 14px 14px 14px 8px; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0">
+          <sc-if value="{{manual}}" hint-placeholder-val="{{true}}"><span aria-label="Drag to reorder" style="width: 22px; text-align: center; color: #B9AAC4; font-size: 16px; padding-top: 2px">⠿</span></sc-if>
+          <a href="{{p.href}}" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; color: inherit; text-decoration: none">
+            <span style="display: flex; align-items: flex-start; gap: 8px">
+              <span style="flex: 1; font-size: 16px; font-weight: 600; line-height: 1.3">{{p.title}}</span>
+              <span style="font-size: 12px; padding: 2px 8px; border-radius: 999px; background: {{p.dueBg}}; color: {{p.dueInk}}; font-weight: 500; white-space: nowrap">{{p.due}}</span>
+            </span>
+            <span style="font-size: 13px; color: #6B5C7A; line-height: 1.4">{{p.desc}}</span>
+            <sc-if value="{{p.hasTasks}}" hint-placeholder-val="{{true}}">
+              <span style="display: flex; flex-direction: column; gap: 5px; padding: 8px 0 2px; border-top: 1px solid #F3EDF5">
+                <sc-for list="{{p.open}}" as="t" hint-placeholder-count="3">
+                  <span style="display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.35">
+                    <span aria-hidden="true" style="width: 5px; height: 5px; border-radius: 50%; background: {{t.dot}}; flex: none"></span>
+                    <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.title}}</span>
+                    <span style="font-size: 12px; color: {{t.ink}}; font-weight: {{t.w}}">{{t.due}}</span>
+                  </span>
+                </sc-for>
+                <sc-if value="{{p.hasMore}}" hint-placeholder-val="{{false}}"><span style="font-size: 12px; color: #3550C0; padding-left: 13px">+{{p.more}} more open tasks</span></sc-if>
+              </span>
+            </sc-if>
+            <span style="font-size: 12px; color: #6B5C7A">{{p.areas}} · {{p.counts}}</span>
+          </a>
+        </div>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}">
+    <div onClick="{{closeSheet}}" style="position: absolute; inset: 0; background: rgba(46,31,63,0.28)"></div>
+    <div role="dialog" aria-label="Sort projects" style="position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 34px; border-radius: 20px 20px 0 0; background: #FFFFFF; box-shadow: 0 -8px 24px rgba(46,31,63,0.15)">
+      <div style="width: 36px; height: 5px; border-radius: 3px; background: #E3D8E8; margin: 0 auto 12px"></div>
+      <h2 style="margin: 0 0 8px; font-size: 17px; font-weight: 600">Sort projects</h2>
+      <sc-for list="{{sorts}}" as="s" hint-placeholder-count="5">
+        <button onClick="{{s.pick}}" style="display: flex; align-items: center; width: 100%; min-height: 50px; padding: 0 4px; border: none; border-bottom: 1px solid #F3EDF5; background: none; font: inherit; font-size: 16px; color: #2E1F3F; text-align: left">
+          <span style="flex: 1">{{s.label}}</span><span style="color: #3550C0; font-weight: 700">{{s.mark}}</span>
+        </button>
+      </sc-for>
+      <p style="margin: 10px 4px 0; font-size: 12px; color: #6B5C7A">Manual: drag ⠿ to reorder; the order is shared with everyone in the space. Other sorts can be flipped with the ↑↓ button.</p>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{showBar}}" hint-placeholder-val="{{true}}">
+    <div style="position: absolute; left: 16px; bottom: 24px"><dc-import name="TabBar" active="home" hint-size="358px,64px"></dc-import></div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"view":{"editor":"enum","options":["detailed","compact"],"default":"detailed"},"sort":{"editor":"enum","options":["manual","deadline","title","updated","created"],"default":"manual"},"sheet":{"editor":"boolean","default":false},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const view = (this.state && this.state.view) || this.props.view || 'detailed';
+    const sort = (this.state && this.state.sort) || this.props.sort || 'manual';
+    const sheetOpen = this.state && this.state.sheet !== undefined ? this.state.sheet : (this.props.sheet ?? false);
+    const desc = !!(this.state && this.state.desc);
+    const labels = { manual: 'Manual', deadline: 'Deadline', title: 'Title', updated: 'Recently updated', created: 'Date created' };
+    const p = (title, desc, dueKey, due, dueShort, late, done, total, areas, counts, upd, href) => ({
+      title, desc, due, dueShort, areas, counts, dueKey, upd, href: href || '#',
+      short: done + '/' + total, pct: Math.round(done / total * 100),
+      dueBg: late ? '#FBEAF0' : '#F6F2F8', dueInk: late ? '#8E3459' : '#5B4C6A'
+    });
+    const T = {
+      'Move to Rotterdam-Zuid': [['Shortlist three flats', '18 Dec', 1], ['Book viewing at Hillevliet', '23 Dec'], ['Order moving boxes', '9 Jan'], ['Give notice to landlord', '']],
+      'Tax return 2026': [['Download annual bank statements', '19 Dec', 1], ['Ask employer for jaaropgave', '20 Dec', 1]],
+      'Maya’s birthday party': [['Book the venue', '10 Jan'], ['Send invitations', '20 Jan'], ['Order the cake', '7 Mar'], ['Plan games', '']],
+      'Learn Dutch A2': [['Lesson 14 homework', '23 Dec'], ['Vocabulary: food', ''], ['Practice exam 1', ''], ['Lesson 15', '30 Dec'], ['Vocabulary: work', ''], ['Listening drills', ''], ['Lesson 16', '6 Jan'], ['Book exam slot', ''], ['Practice exam 2', ''], ['Lesson 17', '13 Jan'], ['Write a short letter', ''], ['Lesson 18', '20 Jan']]
+    };
+    const withTasks = (p) => {
+      const all = (T[p.title] || []).map(([title, due, late]) => ({ title, due, dot: late ? '#A8436A' : '#B9AAC4', ink: late ? '#A8436A' : '#6B5C7A', w: late ? '600' : '400' }));
+      return { ...p, open: all.slice(0, 10), hasTasks: all.length > 0, hasMore: all.length > 10, more: all.length - 10 };
+    };
+    let list = [
+      p('Move to Rotterdam-Zuid', 'Find a flat, pack and hand over the old one.', 3, 'Due 27 Feb', '27 Feb', false, 3, 7, 'Home · Finances', '2 docs · 2 events', 2, 'MProject.dc.html'),
+      p('Tax return 2026', 'Collect statements and file before the deadline.', 1, 'Overdue · 20 Dec', 'Overdue', true, 4, 6, 'Finances', '3 docs', 1),
+      p('Maya’s birthday party', 'Guest list, cake, venue for 12 kids.', 4, 'Due 14 Mar', '14 Mar', false, 1, 5, 'Family', '1 doc · 1 event', 3),
+      p('Learn Dutch A2', 'Two lessons a week, exam in spring.', 9, 'No deadline', '—', false, 2, 9, 'Personal', '4 docs', 4)
+    ];
+    list = list.map(withTasks);
+    if (sort === 'deadline') list = list.slice().sort((a, b) => a.dueKey - b.dueKey);
+    if (sort === 'title') list = list.slice().sort((a, b) => a.title.localeCompare(b.title));
+    const made = { 'Move to Rotterdam-Zuid': 2, 'Tax return 2026': 4, 'Maya’s birthday party': 1, 'Learn Dutch A2': 3 };
+    if (sort === 'created') list = list.slice().sort((a, b) => made[a.title] - made[b.title]);
+    if (sort === 'updated') list = list.slice().sort((a, b) => a.upd - b.upd);
+    if (sort !== 'manual' && desc) list = list.slice().reverse();
+    return {
+      projects: list,
+      manual: sort === 'manual',
+      canFlip: sort !== 'manual',
+      flip: () => this.setState({ desc: !desc }),
+      dirIcon: desc ? 'M12 5v14M6 13l6 6 6-6' : 'M12 19V5M6 11l6-6 6 6',
+      dirShort: { deadline: desc ? 'Latest' : 'Soonest', title: desc ? 'Z–A' : 'A–Z', updated: desc ? 'Oldest' : 'Newest', created: desc ? 'Oldest' : 'Newest' }[sort] || '',
+      dirLabel: desc ? 'Descending order' : 'Ascending order',
+      sortLabel: labels[sort],
+      isCompact: view === 'compact', isDetailed: view !== 'compact',
+      compactBg: view === 'compact' ? '#FFFFFF' : 'transparent',
+      detailedBg: view !== 'compact' ? '#FFFFFF' : 'transparent',
+      setCompact: () => this.setState({ view: 'compact' }),
+      setDetailed: () => this.setState({ view: 'detailed' }),
+      sheetOpen, showBar: !sheetOpen,
+      openSheet: () => this.setState({ sheet: true }),
+      closeSheet: () => this.setState({ sheet: false }),
+      sorts: Object.keys(labels).map((k) => ({ label: labels[k], mark: k === sort ? '✓' : '', pick: () => this.setState({ sort: k, sheet: false }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

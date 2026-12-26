@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile tab bar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<nav aria-label="Tabs" style="width: 358px; height: 64px; box-sizing: border-box; padding: 8px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; border-radius: 32px; background: rgba(255,255,255,0.94); border: 1px solid #E3D8E8; box-shadow: 0 8px 24px rgba(46,31,63,0.14); font-family: Inter, system-ui, sans-serif">
+  <sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+    <a href="{{t.href}}" aria-label="{{t.label}}" style="height: 48px; margin: 0 2px; border-radius: 24px; display: flex; align-items: center; justify-content: center; background: {{t.bg}}; color: {{t.ink}}">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="{{t.sw}}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg>
+    </a>
+  </sc-for>
+  <a href="MSettings.dc.html" aria-label="Profile" style="height: 48px; margin: 0 2px; border-radius: 24px; display: flex; align-items: center; justify-content: center; background: {{profileBg}}">
+    <span style="position: relative; width: 30px; height: 30px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center">AL</span>
+  </a>
+</nav>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["home","calendar","add","search","profile"],"default":"home"},"$preview":{"width":358,"height":64}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const a = this.props.active ?? 'home';
+    const mk = (id, label, d, href) => ({ label, d, href, bg: id === a ? '#ECE1F1' : 'transparent', ink: id === a ? '#2E1F3F' : '#5B4C6A', sw: id === a ? '2.3' : '1.9' });
+    return {
+      profileBg: a === 'profile' ? '#ECE1F1' : 'transparent',
+      tabs: [
+        mk('home', 'Home', 'M4 10.5L12 4l8 6.5V20h-5.5v-6h-5v6H4z', 'MInbox.dc.html'),
+        mk('calendar', 'Calendar', 'M4 6h16v14H4zM4 10h16M9 3v5M15 3v5', 'MCalendar.dc.html'),
+        mk('add', 'Create', 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM12 8v8M8 12h8', '#'),
+        mk('search', 'Search', 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-3.5-3.5', '#')
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

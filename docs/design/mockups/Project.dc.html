@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project page</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}a:hover{color:#26399A}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <dc-import name="Sidebar" active="projects" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="padding: 24px 48px 20px; border-bottom: 1px solid #EEE6F0; display: flex; flex-direction: column; gap: 12px">
+      <span style="font-size: 13px; color: #6B5C7A">Projects /</span>
+      <div style="display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap">
+        <div style="flex: 1; min-width: 280px">
+          <h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Move to Rotterdam-Zuid</h1>
+          <p style="margin: 6px 0 0; font-size: 15px; color: #6B5C7A; max-width: 640px">Find a flat, pack and hand over the old one by the end of February.</p>
+        </div>
+        <button style="min-height: 40px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px">Complete</button>
+        <button aria-label="More actions" style="width: 40px; min-height: 40px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; color: #6B5C7A">⋯</button>
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px">
+        <span style="padding: 4px 10px; border-radius: 999px; background: #E6F3EC; color: #22603F; font-weight: 500">Active</span>
+        <span style="padding: 4px 10px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8">Deadline · Fri 27 Feb</span>
+        <span style="padding: 4px 10px; border-radius: 999px; background: #F1E9F5; color: #5B3F7A">Area · Home</span>
+        <span style="padding: 4px 10px; border-radius: 999px; background: #F1E9F5; color: #5B3F7A">Area · Finances</span>
+        <button style="padding: 4px 10px; border-radius: 999px; border: 1px dashed #C9BBD0; background: transparent; font: inherit; font-size: 13px; color: #3550C0">+ Link area</button>
+      </div>
+    </header>
+    <div style="padding: 24px 48px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start">
+      <section style="border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF">
+        <div style="display: flex; align-items: center; padding: 14px 16px; border-bottom: 1px solid #F3EDF5"><h2 style="flex: 1; margin: 0; font-size: 15px; font-weight: 600">Tasks · 7</h2><button style="border: none; background: none; font: inherit; font-size: 13px; color: #3550C0">+ Add task</button></div>
+        <ul style="list-style: none; margin: 0; padding: 4px 0">
+          <sc-for list="{{tasks}}" as="t" hint-placeholder-count="6">
+            <li style="display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px">
+              <span style="width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid {{t.box}}; background: {{t.fill}}; color: #FFFFFF; font-size: 12px; display: flex; align-items: center; justify-content: center">{{t.mark}}</span>
+              <span style="flex: 1; font-size: 14px; color: {{t.ink}}; text-decoration: {{t.deco}}">{{t.title}}</span>
+              <span style="font-size: 12px; color: {{t.dueInk}}">{{t.due}}</span>
+              <span style="width: 24px; height: 24px; border-radius: 50%; background: #F1E9F5; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">{{t.who}}</span>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+      <div style="display: flex; flex-direction: column; gap: 24px">
+        <section style="border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF">
+          <div style="display: flex; align-items: center; padding: 14px 16px; border-bottom: 1px solid #F3EDF5"><h2 style="flex: 1; margin: 0; font-size: 15px; font-weight: 600">Documents</h2><button style="border: none; background: none; font: inherit; font-size: 13px; color: #3550C0">+ New · Link existing</button></div>
+          <ul style="list-style: none; margin: 0; padding: 4px 0">
+            <li style="display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 0 16px"><span style="width: 8px; height: 8px; border-radius: 2px; background: #C4567A"></span><a href="Editor.dc.html" style="flex: 1; font-size: 14px; color: #2E1F3F; text-decoration: none">Flat viewing checklist</a><span style="font-size: 12px; color: #6B5C7A">Edited 2 h ago · Anna</span></li>
+            <li style="display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 0 16px"><span style="width: 8px; height: 8px; border-radius: 2px; background: #C4567A"></span><span style="flex: 1; font-size: 14px">Moving budget notes</span><span style="font-size: 12px; color: #6B5C7A">Edited Mon</span></li>
+          </ul>
+        </section>
+        <section style="border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF">
+          <div style="display: flex; align-items: center; padding: 14px 16px; border-bottom: 1px solid #F3EDF5"><h2 style="flex: 1; margin: 0; font-size: 15px; font-weight: 600">Events</h2><button style="border: none; background: none; font: inherit; font-size: 13px; color: #3550C0">+ Add event</button></div>
+          <ul style="list-style: none; margin: 0; padding: 4px 0">
+            <li style="display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 0 16px"><span style="width: 52px; font-size: 12px; font-weight: 600; color: #5B3F7A">Tue 23</span><span style="flex: 1; font-size: 14px">Viewing: Hillevliet 14</span><span style="font-size: 12px; color: #6B5C7A">18:00–18:45</span></li>
+            <li style="display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 0 16px"><span style="width: 52px; font-size: 12px; font-weight: 600; color: #5B3F7A">Sat 7 Feb</span><span style="flex: 1; font-size: 14px">Moving day</span><span style="font-size: 12px; color: #6B5C7A">All day</span></li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const t = (title, due, who, state) => ({
+      title, due, who,
+      box: state === 'done' ? '#3550C0' : '#B9AAC4',
+      fill: state === 'done' ? '#3550C0' : '#FFFFFF',
+      mark: state === 'done' ? '✓' : '',
+      ink: state === 'done' ? '#6B5C7A' : '#2E1F3F',
+      deco: state === 'done' ? 'line-through' : 'none',
+      dueInk: state === 'overdue' ? '#A8436A' : '#6B5C7A'
+    });
+    return { tasks: [
+      t('Shortlist three flats', 'Overdue · 18 Dec', 'AL', 'overdue'),
+      t('Book viewing at Hillevliet', 'Tue 23 Dec', 'AN', ''),
+      t('Order moving boxes', 'Fri 9 Jan', 'AL', ''),
+      t('Give notice to landlord', '', 'AL', ''),
+      t('Compare moving companies', 'Done', 'AN', 'done'),
+      t('Set a moving budget', 'Done', 'AL', 'done'),
+      t('Check school catchment', 'Done', 'AN', 'done')
+    ]};
+  }
+}
+</script>
+</body>
+</html>

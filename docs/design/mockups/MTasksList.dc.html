@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile Tasks</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative; overflow: hidden">
+  <div style="flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px">
+    <button style="display: flex; align-items: center; gap: 8px; min-height: 44px; border: none; background: none; font: inherit; color: inherit; padding: 0">
+      <span style="width: 28px; height: 28px; border-radius: 8px; background: #3550C0; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">F</span>
+      <span style="font-size: 17px; font-weight: 600">Family</span><span style="color: #6B5C7A">▾</span>
+    </button>
+  </div>
+  <div style="flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 6px 16px 10px; overflow: hidden; white-space: nowrap">
+    <a href="MInbox.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Inbox 4</a>
+    <a href="MTasks.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Agenda</a>
+    <a href="MProjects.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Projects</a>
+    <a href="MAreas.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Areas</a>
+    <span style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px">Resources</span>
+    <span style="flex: none; padding: 8px 14px; border-radius: 999px; background: #3550C0; color: #FFFFFF; font-size: 14px; font-weight: 600">Tasks</span>
+  </div>
+  <div style="flex: none; display: flex; align-items: baseline; margin: 4px 16px 6px">
+    <h1 style="flex: 1; margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Tasks</h1>
+    <span style="font-size: 13px; color: #6B5C7A">8 open</span>
+  </div>
+  <div style="flex: none; display: flex; align-items: center; gap: 8px; margin: 0 16px 10px">
+    <button onClick="{{openSheet}}" style="display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 13px; color: #2E1F3F">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"></path></svg>{{sortLabel}}
+    </button>
+    <sc-if value="{{canFlip}}" hint-placeholder-val="{{false}}">
+      <button onClick="{{flip}}" aria-label="{{dirLabel}}" style="display: flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 10px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 13px; color: #2E1F3F">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="{{dirIcon}}"></path></svg>{{dirShort}}
+      </button>
+    </sc-if>
+    <span style="flex: 1"></span>
+    <button aria-label="Filters" style="width: 40px; height: 36px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; color: #3550C0; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 12px; padding: 0 16px 100px">
+    <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+      <section style="flex: none">
+        <h2 style="margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">{{g.label}} · {{g.count}}</h2>
+        <ul style="list-style: none; margin: 0; padding: 0; border-radius: 14px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+          <sc-for list="{{g.rows}}" as="t" hint-placeholder-count="3">
+            <li style="display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 0 14px 0 8px; border-bottom: 1px solid #F3EDF5">
+              <sc-if value="{{manual}}" hint-placeholder-val="{{true}}"><span aria-label="Drag to reorder" style="width: 18px; text-align: center; color: #B9AAC4; font-size: 15px">⠿</span></sc-if>
+              <span style="width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid {{t.box}}; background: {{t.fill}}; color: #FFFFFF; font-size: 13px; display: flex; align-items: center; justify-content: center; flex: none">{{t.mark}}</span>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 15px; color: {{t.ink}}; text-decoration: {{t.deco}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.title}}</span><span style="font-size: 12px; color: #6B5C7A">{{t.where}}</span></span>
+              <span style="font-size: 12px; color: {{t.dueInk}}; font-weight: {{t.dueW}}">{{t.due}}</span>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{sheetOpen}}" hint-placeholder-val="{{false}}">
+    <div onClick="{{closeSheet}}" style="position: absolute; inset: 0; background: rgba(46,31,63,0.28)"></div>
+    <div role="dialog" aria-label="Sort tasks" style="position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 16px 34px; border-radius: 20px 20px 0 0; background: #FFFFFF; box-shadow: 0 -8px 24px rgba(46,31,63,0.15)">
+      <div style="width: 36px; height: 5px; border-radius: 3px; background: #E3D8E8; margin: 0 auto 12px"></div>
+      <h2 style="margin: 0 0 8px; font-size: 17px; font-weight: 600">Sort tasks</h2>
+      <sc-for list="{{sorts}}" as="s" hint-placeholder-count="5">
+        <button onClick="{{s.pick}}" style="display: flex; align-items: center; width: 100%; min-height: 50px; padding: 0 4px; border: none; border-bottom: 1px solid #F3EDF5; background: none; font: inherit; font-size: 16px; color: #2E1F3F; text-align: left">
+          <span style="flex: 1">{{s.label}}</span><span style="color: #3550C0; font-weight: 700">{{s.mark}}</span>
+        </button>
+      </sc-for>
+      <p style="margin: 10px 4px 0; font-size: 12px; color: #6B5C7A">Sorting applies inside each status group. To order tasks by hand, open their folder, project or area.</p>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{showBar}}" hint-placeholder-val="{{true}}">
+    <div style="position: absolute; left: 16px; bottom: 24px"><dc-import name="TabBar" active="home" hint-size="358px,64px"></dc-import></div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"sort":{"editor":"enum","options":["deadline","title","updated","created"],"default":"deadline"},"sheet":{"editor":"boolean","default":false},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const st = this.state || {};
+    const sort = st.sort || this.props.sort || 'deadline';
+    const desc = !!st.desc;
+    const sheetOpen = st.sheet !== undefined ? st.sheet : (this.props.sheet ?? false);
+    const labels = { deadline: 'Due date', title: 'Title', updated: 'Recently updated', created: 'Date created' };
+    const t = (title, where, due, dueKey, upd, made, state) => ({
+      title, where, due, dueKey, upd, made,
+      box: state === 'done' ? '#3550C0' : '#B9AAC4', fill: state === 'done' ? '#3550C0' : '#FFFFFF',
+      mark: state === 'done' ? '✓' : '', ink: state === 'done' ? '#6B5C7A' : '#2E1F3F',
+      deco: state === 'done' ? 'line-through' : 'none',
+      dueInk: state === 'overdue' ? '#A8436A' : '#6B5C7A', dueW: state === 'overdue' ? '600' : '400'
+    });
+    const order = (rows) => {
+      let r = rows.slice();
+      if (sort === 'deadline') r.sort((a, b) => a.dueKey - b.dueKey);
+      if (sort === 'title') r.sort((a, b) => a.title.localeCompare(b.title));
+      if (sort === 'updated') r.sort((a, b) => a.upd - b.upd);
+      if (sort === 'created') r.sort((a, b) => a.made - b.made);
+      if (sort !== 'manual' && desc) r.reverse();
+      return r;
+    };
+    const G = [
+      ['To do', [
+        t('Ask landlord about the radiator', 'Inbox', '19 Dec', 1, 3, 2, 'overdue'),
+        t('Water the plants ↻', 'Routine · Home', 'Today', 3, 1, 5),
+        t('Order moving boxes', 'Move to Rotterdam-Zuid', '9 Jan', 5, 4, 1),
+        t('Pay school trip', 'Finances', '12 Jan', 6, 2, 3)
+      ]],
+      ['In progress', [
+        t('Shortlist three flats', 'Move to Rotterdam-Zuid', '18 Dec', 0, 1, 4, 'overdue'),
+        t('Draft holiday packing list', 'Resources', 'Today', 3, 2, 1)
+      ]],
+      ['Done', [
+        t('Compare moving companies', 'Move to Rotterdam-Zuid', '16 Dec', 2, 1, 1, 'done')
+      ]]
+    ];
+    return {
+      groups: G.map(([label, rows]) => ({ label, count: rows.length, rows: order(rows) })),
+      manual: sort === 'manual', canFlip: sort !== 'manual', sortLabel: labels[sort],
+      flip: () => this.setState({ desc: !desc }),
+      dirIcon: desc ? 'M12 5v14M6 13l6 6 6-6' : 'M12 19V5M6 11l6-6 6 6',
+      dirShort: { deadline: desc ? 'Latest' : 'Soonest', title: desc ? 'Z–A' : 'A–Z', updated: desc ? 'Oldest' : 'Newest', created: desc ? 'Oldest' : 'Newest' }[sort] || '',
+      dirLabel: desc ? 'Descending order' : 'Ascending order',
+      sheetOpen, showBar: !sheetOpen,
+      openSheet: () => this.setState({ sheet: true }),
+      closeSheet: () => this.setState({ sheet: false }),
+      sorts: Object.keys(labels).map((k) => ({ label: labels[k], mark: k === sort ? '✓' : '', pick: () => this.setState({ sort: k, sheet: false }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

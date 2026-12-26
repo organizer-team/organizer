@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New menu</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; position: relative; font-family: Inter, system-ui, sans-serif; color: #2E1F3F"><dc-import name="Main" hint-size="100%,900px"></dc-import><div role="menu" aria-label="New" style="position: absolute; top: 148px; left: 120px; width: 280px; padding: 6px; border-radius: 14px; background: #FFFFFF; border: 1px solid #E3D8E8; box-shadow: 0 16px 40px rgba(46,31,63,0.18)"><div role="menuitem" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: 8px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 500">Task</span><span style="font-size: 12px; color: #6B5C7A">In Inbox, or where you are now</span></span><kbd style="font-family: inherit; font-size: 11px; color: #6B5C7A">T</kbd></div><div role="menuitem" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: 8px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 500">Document</span><span style="font-size: 12px; color: #6B5C7A">Opens the editor</span></span><kbd style="font-family: inherit; font-size: 11px; color: #6B5C7A">D</kbd></div><div role="menuitem" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: 8px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 500">Event</span><span style="font-size: 12px; color: #6B5C7A">Date, time, repeat</span></span><kbd style="font-family: inherit; font-size: 11px; color: #6B5C7A">E</kbd></div><div role="menuitem" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: 8px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 500">Project</span><span style="font-size: 12px; color: #6B5C7A">With an optional deadline</span></span><kbd style="font-family: inherit; font-size: 11px; color: #6B5C7A">P</kbd></div><div role="menuitem" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: 8px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 500">Area</span><span style="font-size: 12px; color: #6B5C7A">An ongoing responsibility</span></span><kbd style="font-family: inherit; font-size: 11px; color: #6B5C7A">A</kbd></div><div role="menuitem" style="display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: 8px"><span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 500">Folder</span><span style="font-size: 12px; color: #6B5C7A">In Resources</span></span><kbd style="font-family: inherit; font-size: 11px; color: #6B5C7A">F</kbd></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Document editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <dc-import name="Sidebar" active="projects" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; background: #FFFFFF">
+    <header style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 32px; border-bottom: 1px solid #F3EDF5; font-size: 13px">
+      <span style="flex: 1; color: #6B5C7A">Resources / Home / <span style="color: #2E1F3F">Flat viewing checklist</span></span>
+      <span style="display: flex; align-items: center; gap: 6px; color: #6B5C7A"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2F9A65" stroke-width="2.4" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg>Saved</span>
+      <span style="display: flex">
+        <span title="Anna" style="width: 28px; height: 28px; border-radius: 50%; border: 2px solid #FFFFFF; background: #3550C0; color: #FFFFFF; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">AN</span>
+        <span title="You" style="width: 28px; height: 28px; margin-left: -8px; border-radius: 50%; border: 2px solid #FFFFFF; background: #C4567A; color: #FFFFFF; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center">AL</span>
+      </span>
+      <button style="min-height: 34px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px">History</button>
+      <button aria-label="More actions" style="width: 34px; height: 34px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; color: #6B5C7A">⋯</button>
+    </header>
+    <article style="width: 100%; max-width: 760px; margin: 0 auto; padding: 48px 32px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+      <div style="display: flex; gap: 6px; flex-wrap: wrap; font-size: 12px">
+        <span style="padding: 3px 8px; border-radius: 6px; background: #F1E9F5; color: #5B3F7A">Project · Move to Rotterdam-Zuid</span>
+        <span style="padding: 3px 8px; border-radius: 6px; background: #F1E9F5; color: #5B3F7A">Area · Home</span>
+        <span style="padding: 3px 8px; border-radius: 6px; border: 1px dashed #C9BBD0; color: #3550C0">+ Link</span>
+      </div>
+      <h1 style="margin: 6px 0 4px; font-family: 'Brygada 1918', serif; font-size: 40px; font-weight: 600; line-height: 1.15">Flat viewing checklist</h1>
+      <p style="margin: 0; font-size: 16px; line-height: 1.65">Take this to every viewing. Tick what you checked, add notes per flat below.</p>
+      <h2 style="margin: 12px 0 0; font-size: 22px; font-weight: 600">Before you go</h2>
+      <ul style="margin: 0; padding-left: 22px; font-size: 16px; line-height: 1.75">
+        <li>Check the energy label on the listing</li>
+        <li>Ask whether service costs are included</li>
+      </ul>
+      <h2 style="margin: 12px 0 0; font-size: 22px; font-weight: 600">In the flat</h2>
+      <div style="display: flex; flex-direction: column; gap: 6px; font-size: 16px">
+        <label style="display: flex; gap: 10px; align-items: center"><input type="checkbox" checked> <span style="text-decoration: line-through; color: #6B5C7A">Water pressure in the shower</span></label>
+        <label style="display: flex; gap: 10px; align-items: center"><input type="checkbox"> <span>Signs of damp near windows<span style="display: inline-block; width: 2px; height: 20px; background: #3550C0; vertical-align: -4px; margin-left: 1px; position: relative"><span style="position: absolute; left: 0; top: -20px; padding: 1px 6px; border-radius: 4px 4px 4px 0; background: #3550C0; color: #FFFFFF; font-size: 11px; white-space: nowrap">Anna</span></span></span></label>
+        <label style="display: flex; gap: 10px; align-items: center"><input type="checkbox"> <span>Phone signal in the bedroom</span></label>
+      </div>
+      <div style="display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; font-size: 16px; line-height: 1.6">
+        <span style="color: #6B5C7A">▸</span><span><b>Hillevliet 14</b> — notes from Tuesday</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; color: #857695; font-size: 16px"><span aria-hidden="true">⠿ +</span><span>Type “/” for commands</span></div>
+    </article>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

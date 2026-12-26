@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile repeat rule</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; overflow: hidden">
+  <div style="flex: none; display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF">
+    <a href="MTaskDetail.dc.html" style="min-height: 44px; display: flex; align-items: center; padding: 0 8px; color: #3550C0; text-decoration: none; font-size: 16px; width: 80px">‹ Task</a>
+    <span style="flex: 1; text-align: center; font-size: 17px; font-weight: 600">Repeat</span>
+    <a href="MTaskDetailRoutine.dc.html" style="min-height: 44px; display: flex; align-items: center; justify-content: flex-end; padding: 0 8px; color: #3550C0; text-decoration: none; font-size: 16px; font-weight: 600; width: 80px">Done</a>
+  </div>
+
+  <div style="flex: 1; min-height: 0; overflow: hidden; padding: 16px; display: flex; flex-direction: column; gap: 18px">
+    <section style="flex: none">
+      <h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Frequency</h2>
+      <div role="radiogroup" aria-label="Frequency" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+        <sc-for list="{{freqs}}" as="f" hint-placeholder-count="6">
+          <button role="radio" aria-checked="{{f.on}}" onClick="{{f.pick}}" style="min-height: 44px; border-radius: 12px; border: 1px solid {{f.border}}; background: {{f.bg}}; color: {{f.ink}}; font: inherit; font-size: 14px; font-weight: {{f.w}}">{{f.label}}</button>
+        </sc-for>
+      </div>
+    </section>
+
+    <sc-if value="{{isNone}}" hint-placeholder-val="{{false}}">
+      <p style="margin: 0; padding: 14px; border-radius: 12px; background: #FFFFFF; border: 1px solid #EEE6F0; font-size: 14px; color: #6B5C7A; line-height: 1.5">This is a one-off task. Pick a frequency to turn it into a routine: when you mark it Done, the completion is logged and the task comes back with its next due date.</p>
+    </sc-if>
+
+    <sc-if value="{{repeats}}" hint-placeholder-val="{{true}}">
+      <sc-if value="{{isCustom}}" hint-placeholder-val="{{false}}">
+        <section style="flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 52px; border-radius: 12px; background: #FFFFFF; border: 1px solid #EEE6F0; font-size: 15px">
+          <span style="flex: 1">Every</span>
+          <span style="display: flex; align-items: center; border: 1px solid #E3D8E8; border-radius: 10px">
+            <button aria-label="Fewer" style="width: 36px; height: 34px; border: none; background: none; font-size: 18px; color: #3550C0">−</button>
+            <span style="width: 28px; text-align: center; font-weight: 600">2</span>
+            <button aria-label="More" style="width: 36px; height: 34px; border: none; background: none; font-size: 18px; color: #3550C0">+</button>
+          </span>
+          <span style="padding: 7px 10px; border: 1px solid #E3D8E8; border-radius: 10px; font-size: 14px">weeks ▾</span>
+        </section>
+      </sc-if>
+
+      <sc-if value="{{showDays}}" hint-placeholder-val="{{true}}">
+        <section style="flex: none">
+          <h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">On</h2>
+          <div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px">
+            <sc-for list="{{days}}" as="d" hint-placeholder-count="7">
+              <button aria-pressed="{{d.on}}" aria-label="{{d.full}}" style="height: 42px; border-radius: 21px; border: 1px solid {{d.border}}; background: {{d.bg}}; color: {{d.ink}}; font: inherit; font-size: 14px; font-weight: 600">{{d.s}}</button>
+            </sc-for>
+          </div>
+        </section>
+      </sc-if>
+
+      <sc-if value="{{isMonthly}}" hint-placeholder-val="{{false}}">
+        <section style="flex: none; border-radius: 12px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+          <div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px"><span style="width: 20px; height: 20px; border-radius: 50%; border: 2px solid #3550C0; box-sizing: border-box; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: #3550C0"></span></span><span style="flex: 1">On day</span><span style="color: #3550C0; font-weight: 600">18 ›</span></div>
+          <div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; font-size: 15px"><span style="width: 20px; height: 20px; border-radius: 50%; border: 2px solid #C9BBD0; box-sizing: border-box"></span><span style="flex: 1">On the</span><span style="color: #6B5C7A">third Friday ›</span></div>
+        </section>
+      </sc-if>
+      <sc-if value="{{isYearly}}" hint-placeholder-val="{{false}}">
+        <section style="flex: none; display: flex; align-items: center; padding: 0 14px; min-height: 52px; border-radius: 12px; background: #FFFFFF; border: 1px solid #EEE6F0; font-size: 15px">
+          <span style="flex: 1">{{monthLabel}}</span><span style="color: #3550C0; font-weight: 600">{{monthValue}} ›</span>
+        </section>
+      </sc-if>
+
+      <section style="flex: none">
+        <h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Ends</h2>
+        <div style="border-radius: 12px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+          <sc-for list="{{ends}}" as="e" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; border-bottom: 1px solid #F3EDF5; font-size: 15px">
+              <span style="width: 20px; height: 20px; border-radius: 50%; border: 2px solid {{e.ring}}; box-sizing: border-box; display: flex; align-items: center; justify-content: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: {{e.dot}}"></span></span>
+              <span style="flex: 1">{{e.label}}</span><span style="font-size: 14px; color: #3550C0">{{e.value}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+
+      <section style="flex: none">
+        <h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">After you mark it Done, next due date</h2>
+        <div role="radiogroup" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 3px; border-radius: 12px; background: #F1E9F5">
+          <sc-for list="{{modes}}" as="m" hint-placeholder-count="3">
+            <button role="radio" aria-checked="{{m.on}}" style="min-height: 38px; border: none; border-radius: 10px; background: {{m.bg}}; font: inherit; font-size: 13px; font-weight: {{m.w}}; color: #2E1F3F">{{m.label}}</button>
+          </sc-for>
+        </div>
+        <p style="margin: 6px 2px 0; font-size: 12px; color: #6B5C7A; line-height: 1.45">{{modeHint}}</p>
+      </section>
+
+      <div style="flex: none; padding: 12px 14px; border-radius: 12px; background: #E8ECFA; color: #26399A; font-size: 14px; line-height: 1.45"><b>{{summary}}</b><br>Next due: {{nextDue}}</div>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"freq":{"editor":"enum","options":["none","daily","weekly","monthly","yearly","custom"],"default":"weekly"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const freq = (this.state && this.state.freq) || this.props.freq || 'weekly';
+    const L = { none: 'None', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly', custom: 'Custom' };
+    const picked = { weekly: ['Mon', 'Thu'], custom: ['Sat'] }[freq] || [];
+    const D = [['M', 'Mon'], ['T', 'Tue'], ['W', 'Wed'], ['T', 'Thu'], ['F', 'Fri'], ['S', 'Sat'], ['S', 'Sun']];
+    const endIdx = freq === 'custom' ? 2 : freq === 'monthly' ? 1 : 0;
+    const modeIdx = freq === 'daily' ? 1 : freq === 'yearly' ? 2 : 0;
+    const modeHints = [
+      'Keeps the schedule: if you finish late, the next date is still the next scheduled day.',
+      'Counts from the day you finish: done on Friday means next due Saturday.',
+      'You pick the next date in a date picker each time you mark it Done.'
+    ];
+    const S = {
+      daily: ['Every day', 'Wed 23 Dec'],
+      weekly: ['Every week on Mon and Thu', 'Thu 24 Dec'],
+      monthly: ['Every month on day 18, until 31 Dec 2027', 'Mon 18 Jan'],
+      yearly: ['Every year on 18 December', '18 Dec 2027 (or a date you pick)'],
+      custom: ['Every 2 weeks on Sat, 10 times', 'Sat 2 Jan']
+    }[freq] || ['', ''];
+    return {
+      isNone: freq === 'none', repeats: freq !== 'none', isCustom: freq === 'custom',
+      showDays: freq === 'weekly' || freq === 'custom',
+      isMonthly: freq === 'monthly', isYearly: freq === 'yearly',
+      monthLabel: freq === 'yearly' ? 'On date' : 'On day of month',
+      monthValue: freq === 'yearly' ? '18 December' : '18',
+      freqs: Object.keys(L).map((k) => ({ label: L[k], on: k === freq, pick: () => this.setState({ freq: k }),
+        bg: k === freq ? '#3550C0' : '#FFFFFF', ink: k === freq ? '#FFFFFF' : '#2E1F3F', border: k === freq ? '#3550C0' : '#E3D8E8', w: k === freq ? '600' : '400' })),
+      days: D.map(([s, full]) => { const on = picked.includes(full); return { s, full, on, bg: on ? '#ECE1F1' : '#FFFFFF', ink: on ? '#2E1F3F' : '#6B5C7A', border: on ? '#8B6BB0' : '#E3D8E8' }; }),
+      ends: [['Never', ''], ['On date', endIdx === 1 ? '31 Dec 2027' : ''], ['After', endIdx === 2 ? '10 times' : '']].map(([label, value], i) => ({ label, value, ring: i === endIdx ? '#3550C0' : '#C9BBD0', dot: i === endIdx ? '#3550C0' : 'transparent' })),
+      modes: ['By schedule', 'From completion', 'Ask me'].map((label, i) => ({ label, on: i === modeIdx, bg: i === modeIdx ? '#FFFFFF' : 'transparent', w: i === modeIdx ? '600' : '400' })),
+      modeHint: modeHints[modeIdx],
+      summary: S[0], nextDue: S[1]
+    };
+  }
+}
+</script>
+</body>
+</html>
