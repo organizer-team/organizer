@@ -142,9 +142,11 @@ describe('routes', () => {
         <RouterProvider router={router} />
       </AppProviders>,
     );
-    // both /api/me and /api/spaces fail: wait until the screen is the final one
-    await waitFor(() => expect(router.state.navigation.state).toBe('idle'));
-    await new Promise((r) => setTimeout(r, 300));
+    // the screen is rendered in one place (AccountGate), so it is not remounted when the second query fails
+    await screen.findByRole('heading', { name: 'Your account has no email address.' });
+    expect(
+      screen.getAllByRole('heading', { name: 'Your account has no email address.' }),
+    ).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Try another account' }));
     expect(await screen.findByText('Sign-in failed. Please try again.')).toBeInTheDocument();
   });

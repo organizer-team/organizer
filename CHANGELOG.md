@@ -1,5 +1,79 @@
 # Changelog
 
+## 2026-12-26 · Deployment setup for organizer.zettelkast.com and pre-deploy follow-ups
+
+Not committed yet.
+
+**Changes**
+
+- Migrations: `db/migrations/0001_baseline.sql` (the schema frozen, byte-identical to the previous
+  `db/schema.sql`), `0002_hardening.sql` (TEMP on the database revoked from PUBLIC; `write_revision` no
+  longer reads `app.revision_op` / `app.restored_from`: a restore is recorded only for a row marked in the
+  owner-only table `restore_marks`, by `mark_restore` (accepts only a top-level `restore_revision` as its
+  caller, whole call stack matched; superuser sessions may nest it) or `collab_create_checkpoint`),
+  `0003_item_links_target_partial_idx.sql` (partial indexes on `item_links.document_id`, `task_id`,
+  `event_id`; the `coalesce` expression index cannot be used under RLS). `db/schema.sql` stays the
+  snapshot. Runner `pnpm db:migrate` (`packages/db/src/migrate.ts`, no library: advisory lock,
+  `schema_migrations` with sha256 checksums, changed or missing applied files refused, one transaction per
+  file, `lock_timeout` 10 s, refuses application-role logins; bundle `build:migrate`). `db/run.sh` builds
+  from the migrations; `pnpm db:check-snapshot` compares dumps of schema.sql and the migrations (CI db job).
+- Inbox and Tasks-view link queries use plain column filters (index-friendly under RLS), with an `EXPLAIN`
+  test as `organizer_app` (`apps/api/src/link-index.db.test.ts`).
+- API and collab: `APP_VERSION` in every health body, `GET /api/health` and `/api/health/ready` aliases;
+  `SHUTDOWN_TIMEOUT_MS` (default 20 s: exit 1 if close hangs). `POST /api/client-errors` (public, strict
+  `ClientErrorReport`, 16 KB, invite tokens redacted, 20/min per IP and per user, 200/min per process, 429
+  `rate_limited`, logged at `warn`); `trustProxy` loopback and private ranges.
+- Web: error reporter (route boundary, `error`, `unhandledrejection`; deduplicated, ≤ 10 per session,
+  invite tokens redacted); version in Settings; "Discard unsaved text?" when closing a task or event
+  panel with "Not saved" text; the missing-email screen rendered only in `AccountGate` (300 ms sleep removed
+  from its test); `/privacy` and `/terms` marked Draft; Agenda checkbox keeps its clicked state locally
+  (fixes a pre-existing one-tick revert that made an e2e test flaky).
+- Images and deploy: Dockerfiles for api (carries the migration runner and `db/migrations`), collab and web
+  (static build on `caddy:alpine`, non-root, SPA fallback, immutable assets, `no-cache` index);
+  `.github/workflows/images.yml` (PR build without push; push to GHCR on `main` and `v*`) and `deploy.yml`
+  (SSH, `deploy/deploy.sh`: lock, pull, pre-migration dump, migrate, up, health wait, keep the last 2
+  organizer images by name, `--no-migrate` for rollback); `deploy/docker-compose.yml` (+ `.local.yml`,
+  `local-smoke.sh`), `Caddyfile.organizer` (routing, CSP, HSTS, headers), `init-roles.sql`, env examples,
+  `backup.sh` (pg_dump checked and validated, 7 daily + 4 weekly, age-encrypted off-site copy to the
+  Storage Box), `restore-check.sh` (also checks the database ACL), `check.sh` (backup, purge, disk > 85%),
+  `purge-trash.sh` (`purge_trash('30 days')`, B7 / TR-05 c2), `crontab.example`.
+- Docs: `docs/deploy/runbook.md` (first deploy, regular deploy, rollback, secrets, disk, uptime monitors,
+  legal texts required before inviting others), `docs/deploy/backup-restore.md`,
+  `docs/deploy/keycloak-organizer-client.md` (a "Check:" with where to click under every unticked box; none
+  ticked), `docs/deploy/organizer-zettelkast.md`, `db/README.md`, `CLAUDE.md` ("Schema changes", routes,
+  errors, env, commands).
+
+**Verified**
+
+- `sh db/run.sh` (migrated schema): exit 0, 1167 `ok:`, "ALL TESTS PASSED", 3 s.
+- `sh db/check-snapshot.sh`: exit 0, "snapshot ok: db/schema.sql equals db/migrations", 3 s.
+- `pnpm db:codegen`: exit 0 (types.ts adds only `RestoreMarks`).
+- `npx -y pnpm@12.28.0 test` with `DB_TEST_ADMIN_URL` (scratch container): exit 0, 54 s; editor 11, auth 26,
+  tokens 99, rules 213, db 8, shared 205, api 455, web 442, collab 42 passed; 0 failed, 0 skipped.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0 each.
+- `pnpm --filter @organizer/web build-storybook`: exit 0; `test-storybook`: exit 0, 22 files / 458 tests, 23 s.
+- `pnpm --filter @organizer/web e2e`: exit 0, 57 passed, 24 s (an earlier run: 1 failed, the Agenda flake,
+  also on `main`: 3 of 60; after the fix 180/180 on repeat).
+- Developer local smoke (`deploy/local-smoke.sh`): three images built (api 193 MB, collab 244 MB, web
+  72 MB), stack healthy, `/api/health*` and `/collab/health*` return the version, headers as specified,
+  WebSocket upgrade 101; backup, restore-check and purge run against a scratch container.
+- Strict review: round 1 rejected (mark_restore forgeable, invite tokens in client-error logs, unchecked
+  pg_dump status, database ACL lost on restore), round 2 approved.
+
+**Open**
+
+- Server steps (runbook): DNS, Keycloak checks, GHCR login, env files, roles, first migrate, Caddy site,
+  cron, msmtp, age key, Storage Box key, UptimeRobot, smoke test in a browser (sign-in against the real
+  Keycloak was not tested locally).
+- Real `/privacy` and `/terms` texts before inviting other people.
+- Applying the baseline as `organizer_owner` warns that grants on `citext` / `pg_trgm` functions cannot be
+  changed (superuser-owned); harmless, but those privileges differ from the snapshot.
+- No test checks the CSP script hash in the Caddyfiles against `apps/web/index.html`.
+- `item_links_target_idx` may be unused after 0003: check `pg_stat_user_indexes` in production, drop later.
+- Agenda checkbox: local state is not cleared if the save fails without a cache change; the project/area
+  page checkbox (`ContainerPage.tsx`) has the same one-tick revert.
+- Base images pinned by tag only, not digest.
+
 ## 2026-12-26 · Web pre-deploy fixes B1–B4, B8, B9 and safety items
 
 Not committed yet.

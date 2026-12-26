@@ -280,23 +280,30 @@ function Chips({ links }: { links: AgendaItem['links'] }) {
 
 function TaskRow({ task, canEdit, taskLink, onCheck, overdue }: RowProps & { task: AgendaTask }) {
   const l = taskLink(task.id);
+  // The query cache notifies a tick later, so without this React restores the controlled checkbox
+  // to the old `checked` right after the click (a one-tick untick); it flips in the click's own
+  // event and follows the cached row again as soon as that changes (the flip, a refetch, a rollback).
+  const [local, setLocal] = useState<{ row: AgendaTask; done: boolean } | null>(null);
+  if (local !== null && local.row !== task) setLocal(null);
+  const checked = local !== null && local.row === task ? local.done : task.done;
   return (
     <li className="flex min-h-11 items-center gap-3 px-3 py-2">
       {canEdit ? (
         <input
           type="checkbox"
           className="size-4"
-          checked={task.done}
+          checked={checked}
           aria-label={`Done: ${task.title}`}
-          onChange={() =>
+          onChange={() => {
+            setLocal({ row: task, done: !task.done });
             void onCheck({
               id: task.id,
               title: task.title,
               status: task.status,
               done: task.done,
               version: task.version,
-            })
-          }
+            });
+          }}
         />
       ) : (
         <span className="sr-only">{task.done ? 'Done' : 'Not done'}</span>

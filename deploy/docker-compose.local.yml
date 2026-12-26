@@ -1,0 +1,44 @@
+# Local smoke test only (never on the server). From the repository root:
+#   sh deploy/local-smoke.sh up      # build, start, create roles, migrate, check health
+#   sh deploy/local-smoke.sh down    # stop, remove volume, network and the local images
+# Builds the three images locally (tag `local`), publishes ports on 127.0.0.1 only and adds a Caddy
+# reproducing the production routing on http://localhost:5173 (Keycloak redirect URI
+# http://localhost:5173/auth/callback is already a valid redirect URI of the client).
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+      args:
+        GIT_SHA: local
+    env_file: !override local/api.env
+    ports: ['127.0.0.1:13000:3000']
+  collab:
+    build:
+      context: ..
+      dockerfile: apps/collab/Dockerfile
+      args:
+        GIT_SHA: local
+    env_file: !override local/collab.env
+    ports: ['127.0.0.1:11234:1234']
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        GIT_SHA: local
+  migrate:
+    env_file: !override local/migrate.env
+  caddy:
+    image: caddy:2-alpine
+    container_name: organizer-local-caddy
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
+    ports: ['127.0.0.1:5173:5173']
+    networks: [edge]
+    depends_on: [api, collab, web]
+
+networks:
+  edge: !override
+    name: organizer-edge-local
+    external: true

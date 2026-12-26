@@ -41,6 +41,7 @@ import {
   ChangedHint,
   DescriptionField,
   NotSaved,
+  useDiscardGuard,
   formatStamp,
   LinkChips,
   Row,
@@ -216,6 +217,7 @@ export interface EventPanelProps {
 export function EventPanel(props: EventPanelProps) {
   const { eventId, onClose } = props;
   const ref = useRef<HTMLElement>(null);
+  const { requestClose, dialog } = useDiscardGuard(ref, onClose);
   const [view, setView] = useState<{ id: string; sub: 'main' | 'repeat' | 'links' }>({
     id: eventId,
     sub: 'main',
@@ -232,7 +234,7 @@ export function EventPanel(props: EventPanelProps) {
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     e.preventDefault();
     if (sub !== 'main') setSub('main');
-    else onClose();
+    else requestClose();
   };
 
   return (
@@ -244,7 +246,7 @@ export function EventPanel(props: EventPanelProps) {
       className="flex w-full flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
     >
       <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
+        <Button variant="ghost" size="sm" className="lg:hidden" onClick={requestClose}>
           <ChevronLeft aria-hidden="true" />
           Back
         </Button>
@@ -254,7 +256,7 @@ export function EventPanel(props: EventPanelProps) {
           size="icon"
           aria-label="Close event"
           className="hidden lg:inline-flex"
-          onClick={onClose}
+          onClick={requestClose}
         >
           <X aria-hidden="true" />
         </Button>
@@ -264,6 +266,7 @@ export function EventPanel(props: EventPanelProps) {
       ) : (
         <EventBody key={eventId} {...props} sub={sub} setSub={setSub} />
       )}
+      {dialog}
     </aside>
   );
 }

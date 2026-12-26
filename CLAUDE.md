@@ -127,7 +127,34 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   They stay readable by id (`archivedAt`, `archivedBy`) and are hidden from every working view; archiving
   and unarchiving are revisions. Completing a project and archiving it are separate.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events, projects, areas and folders are edited with a `baseVersion` and a field-level conflict check, not co-edited.
-- Schema changes are additive migrations; an applied migration is never edited. Exception: until there is production data, the initial schema (`db/schema.sql`) may be edited in place; after that, only new additive migrations.
+- Schema changes are additive migrations (`db/migrations/NNNN_name.sql`); an applied migration is never
+  edited (the runner refuses a changed checksum). `db/schema.sql` is no longer edited on its own: it is the
+  snapshot of baseline plus migrations and changes only together with a new migration (see "Schema changes").
+
+## Schema changes
+
+- `db/migrations/0001_baseline.sql` is the schema as frozen on 2026-12-26; every change after it is a new
+  file `NNNN_name.sql` (next number, lower-case name), applied by `pnpm db:migrate` in its own transaction.
+- One change = three edits in the same commit: the new migration; the same objects in `db/schema.sql`
+  (the snapshot, the same text for replaced functions); `pnpm db:codegen`. Then `pnpm db:test` (tests.sql on
+  the migrated schema) and `pnpm db:check-snapshot` (schema.sql and the migrations dump equal, privileges
+  included; CI fails otherwise). Never edit a migration that is in `main`.
+- The runner (`packages/db/src/migrate.ts`, no library): `MIGRATION_DATABASE_URL` (never `DATABASE_URL`),
+  `MIGRATIONS_DIR` (default the repository's `db/migrations`), `MIGRATION_LOCK_TIMEOUT` (each file's
+  `lock_timeout`, default `10s`); takes `pg_advisory_lock(7302026001)`, keeps
+  `schema_migrations(version, name, checksum, applied_at)`, refuses (nothing applied, exit 1) when an
+  applied file changed or is missing, and refuses a login that can `SET ROLE` to `organizer_app`,
+  `organizer_auth` or `organizer_collab` (run it as the owner, `organizer_owner`). Bundle for the api image:
+  `pnpm --filter @organizer/db build:migrate` → `packages/db/dist/migrate.js` (`node migrate.js`).
+- Restores in revisions (0002): `write_revision` records `op = restore` / `restored_from` only for a row
+  marked in `restore_marks` (by `mark_restore`, which checks the whole call stack: only `restore_revision`
+  called as a top-level statement, nothing after it, as the API does; a superuser session may add frames;
+  or by `collab_create_checkpoint`); the GUCs `app.revision_op` / `app.restored_from` are no longer read. TEMP on
+  the database is revoked from PUBLIC.
+- Item link lookups by target (0003): partial indexes `item_links_document_idx`, `item_links_task_idx`,
+  `item_links_event_idx` (`where <col> is not null`). Under RLS the planner cannot use the expression index
+  `item_links_target_idx` (`coalesce` is not leakproof), so queries filter the plain columns (`task_id = any(…)`,
+  an OR across the three for mixed items); `apps/api/src/link-index.db.test.ts` checks the plans as `organizer_app`.
 
 ## Conventions
 
@@ -157,7 +184,8 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 
 - Every API route needs a valid Keycloak access token (`Authorization: Bearer <token>`, header only); the verified
   identity is resolved to our user (see the flow below). Mark a route public with `config: { public: true }` (only `GET /health`,
-  `GET /health/ready` and `GET /api/client-config` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
+  `GET /health/ready`, their aliases `GET /api/health` and `GET /api/health/ready` (bodies `{ status, version }`,
+  `version` = `APP_VERSION`), `GET /api/client-config` and `POST /api/client-errors` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
   When the signing keys cannot be fetched (Keycloak unreachable, timeout, bad JWKS response; `@organizer/auth`
   `createKeySet`, `AccessTokenError` reason `unavailable`) the answer is 503 `{"error":"auth_unavailable"}` with
   `Retry-After: 10` (logged at error); a token whose key was fetched before keeps working (the last fetched
@@ -192,7 +220,13 @@ name }] }`; `delete_account` in one transaction: deletes the trashed shared spac
   Organizer kc_action return page handles `kc_action_status=cancelled|error` ("Your sign-in account was
   not deleted", never success); deploy checklist `docs/deploy/keycloak-account-deletion.md`.
   `GET /api/client-config` (public) → `{ minVersion: { ios, android }, latestVersion: { ios, android } }`
-  (CE-07, from the env); `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal, version, memberCount }] }` (Zod `SpaceListEntry`; spaces visible by RLS; `isPersonal` means my own personal space;
+  (CE-07, from the env); `POST /api/client-errors` (public; a valid Bearer token, if any, adds the user id;
+  any auth failure is ignored) `{ route, message, stack?, version, userAgent }` (Zod `ClientErrorReport`, strict,
+  stack ≤ 8 KB, body ≤ 16 KB else 413) → 204, logged at `warn` as `clientError` with `userId?`, `ip`; never
+  document content; 20 per minute per IP and per user (in memory, per process) else 429 `rate_limited`;
+  the web reports route-boundary errors, `error` and `unhandledrejection` (deduplicated, ≤ 10 per page
+  session). `trustProxy` is `['loopback','uniquelocal']` (the shared Caddy reaches the API over Docker);
+  `GET /api/spaces` → `{ spaces: [{ id, name, role, isPersonal, version, memberCount }] }` (Zod `SpaceListEntry`; spaces visible by RLS; `isPersonal` means my own personal space;
   `version` is the `baseVersion` of a rename; `memberCount` the current members, counted under RLS).
 - Space routes (`apps/api/src/routes/spaces.ts`, shapes in `@organizer/shared`): `POST /api/spaces` `{ name }` → 201
   SpaceSummary; `PATCH /api/spaces/:id` `{ name, baseVersion }` → 200 (E2 like every PATCH: missing `baseVersion` 400, too high 422,
@@ -601,7 +635,7 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `cross_space` / `invalid_request` (`baseVersion` too high; moving a completed project; a folder link to
   an item outside Resources or in that folder) / `name_mismatch` (SQLSTATE 22023: delete a space forever
   with another name) / `range_too_large` (calendar: more than 366 days, more than 1000 occurrences of
-  a series or 5000 in a request), 429 `too_many_streams`, 500 `internal_error` (anything unrecognised, logged in full), 503 `auth_unavailable` (auth:
+  a series or 5000 in a request), 429 `too_many_streams` / `rate_limited` (client errors), 500 `internal_error` (anything unrecognised, logged in full), 503 `auth_unavailable` (auth:
   signing keys unavailable, `Retry-After: 10`). URLs the router rejects before any hook (bad escape, too long
   parameter) go through `frameworkErrors` in `buildApp`: auth first (401 / 503), then 400 / 404. Events: an unknown zone (SQLSTATE 22023
   `unknown_timezone`), missing derived instants (`event_fields`) and the CHECKs `events_shape_check`,
@@ -611,7 +645,9 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
 - Env vars (see `.env.example`): `OIDC_ISSUER` (required, http(s), the exact `iss`, no trailing slash), `WEB_BASE_URL` (required, http(s), no trailing slash; invite links), `OIDC_AUDIENCE` (default `organizer`),
   `OIDC_CLIENT_ID` (default `organizer`), `JWT_CLOCK_TOLERANCE_SEC` (default 30), `PORT`, `HOST`, `MIN_CLIENT_VERSION_IOS`,
   `MIN_CLIENT_VERSION_ANDROID`, `LATEST_CLIENT_VERSION_IOS`, `LATEST_CLIENT_VERSION_ANDROID` (each `x.y.z`,
-  default `0.0.0`, `LATEST_*` not below `MIN_*`; checked at startup). The JWKS URL
+  default `0.0.0`, `LATEST_*` not below `MIN_*`; checked at startup), `APP_VERSION` (default `dev`, ≤ 64; the image
+  sets the git SHA), `SHUTDOWN_TIMEOUT_MS` (default 20000: after a signal, if `app.close()` has not finished,
+  log an error and exit 1; collab has the same two; compose `stop_grace_period` is 30 s). The JWKS URL
   comes from OIDC discovery at startup; startup fails if discovery fails.
 - Keycloak: client `organizer` needs an Audience mapper adding `organizer` to the access token's `aud`; without it
   every request gets 401. `azp` must be `organizer`; RS256 only; `typ`, if present, must be `Bearer`; client role
@@ -728,7 +764,13 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
   (superuser, scratch server only); without it they skip with a `WARNING` locally and fail when `CI=true`
   (`dbTestAdminUrl` in `@organizer/db/test-gate`; `SKIP_DB_TESTS=1` opts out, set only in the CI `checks` job,
   whose `db` job runs them). Targeted: `pnpm --filter <pkg> test`.
-- Database checks: `pnpm db:test` (or `sh db/run.sh`; PostgreSQL 16, superuser via `DB_TEST_ADMIN_URL` or the `PG*` variables; `DATABASE_URL` is ignored; exit status 0 means all checks pass; see `db/README.md`).
+- Database checks: `pnpm db:test` (or `sh db/run.sh`; builds the schema from `db/migrations` with the runner,
+  then `tests.sql`; PostgreSQL 16, superuser via `DB_TEST_ADMIN_URL` or the `PG*` variables; `DATABASE_URL` is ignored; exit status 0 means all checks pass; see `db/README.md`).
+- Snapshot check: `pnpm db:check-snapshot` (`db/check-snapshot.sh`, needs `pg_dump`; same connection): exit 0
+  only when `db/schema.sql` and the migrations give the same schema dump (owners and privileges included).
+- Migrations: `MIGRATION_DATABASE_URL=… pnpm db:migrate` (see "Schema changes"); runner tests (targeted)
+  `pnpm --filter @organizer/db test` (database tests, `DB_TEST_ADMIN_URL`); bundle
+  `pnpm --filter @organizer/db build:migrate`.
 - Recompute event instants: `MAINTENANCE_DATABASE_URL=… pnpm --filter @organizer/api recompute-events [--dry-run]`
   (superuser or table owner, never the API login; after a fix of the instant code or a tzdata update; only
   differing rows are updated, no version; see `docs/deploy/recompute-events.md`).
@@ -742,6 +784,9 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 - Tokens (`packages/tokens`, colours for Calm/Vivid × Light/Dark, contrast check in its tests): test (targeted)
   `pnpm --filter @organizer/tokens test`; regenerate the committed CSS with `pnpm --filter @organizer/tokens
 generate` (a drift test fails otherwise). No raw hex colours in `apps/web/src` (a test greps for them).
+- Deploy (`deploy/`, `docs/deploy/runbook.md`): image build `docker build -f apps/<api|collab|web>/Dockerfile
+--build-arg GIT_SHA=<sha> .`; local stack smoke `bash deploy/local-smoke.sh up|down` (removes its images by
+  name); images are built by `.github/workflows/images.yml`, deployed by `deploy.yml` (`deploy/deploy.sh`).
 - Mobile (`apps/mobile`, placeholder): test, build, end-to-end `TBD`.
 - Server (`apps/api`): test (targeted) `pnpm --filter @organizer/api test`, test (full) `pnpm test`, build
   `pnpm build:api`, dev `pnpm dev:api`, start `pnpm start:api`, end-to-end `TBD`.

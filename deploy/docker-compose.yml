@@ -1,0 +1,116 @@
+# Organizer on the shared server (/srv/organizer). Images come from GHCR; the tag from ORGANIZER_TAG
+# (set by deploy.sh in /srv/organizer/.env). The shared Caddy reaches api, collab and web through the
+# external network `edge` by container name; the database is only on the internal network.
+name: organizer
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '5'
+
+services:
+  db:
+    <<: *defaults
+    image: postgres:16
+    container_name: organizer-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: postgres
+    volumes:
+      - organizer_pgdata:/var/lib/postgresql/data
+    networks: [organizer_internal]
+    shm_size: 128mb
+    stop_grace_period: 60s
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d organizer']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  api:
+    <<: *defaults
+    image: ghcr.io/organizer-team/organizer-api:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    container_name: organizer-api
+    env_file: api.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3000'
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [organizer_internal, edge]
+    # The app gives app.close() SHUTDOWN_TIMEOUT_MS (20 s) and then exits 1; Docker waits longer.
+    stop_grace_period: 30s
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:3000/health/ready || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  collab:
+    <<: *defaults
+    image: ghcr.io/organizer-team/organizer-collab:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    container_name: organizer-collab
+    env_file: collab.env
+    environment:
+      COLLAB_PORT: '1234'
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [organizer_internal, edge]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:1234/health/ready || exit 1']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  web:
+    <<: *defaults
+    image: ghcr.io/organizer-team/organizer-web:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    container_name: organizer-web
+    networks: [edge]
+    stop_grace_period: 10s
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8080/index.html || exit 1']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # One-off: `docker compose --profile tools run --rm migrate` (deploy.sh does it).
+  migrate:
+    image: ghcr.io/organizer-team/organizer-api:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    profiles: [tools]
+    env_file: migrate.env
+    environment:
+      MIGRATIONS_DIR: /app/migrations
+    command: ['node', 'migrate.js']
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [organizer_internal]
+    restart: 'no'
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '5'
+
+volumes:
+  organizer_pgdata:
+    name: organizer_pgdata
+
+networks:
+  organizer_internal:
+    name: organizer_internal
+    internal: true
+  edge:
+    external: true

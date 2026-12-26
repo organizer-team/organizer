@@ -23,6 +23,8 @@ const schema = z.object({
   STORE_DEBOUNCE_MS: ms(2000),
   STORE_MAX_DEBOUNCE_MS: ms(10_000),
   CHECKPOINT_INTERVAL_MS: ms(600_000),
+  APP_VERSION: z.string().min(1).max(64).default('dev'),
+  SHUTDOWN_TIMEOUT_MS: ms(20_000),
 });
 
 export interface CollabConfig {
@@ -41,6 +43,10 @@ export interface CollabConfig {
   storeMaxDebounceMs: number;
   /** Automatic checkpoint interval per loaded document, in ms. */
   checkpointIntervalMs: number;
+  /** The build's version (git SHA baked into the image as `APP_VERSION`; `dev` locally). */
+  appVersion: string;
+  /** SIGTERM/SIGINT: exit 1 if the shutdown has not finished within this many ms (default 20 000). */
+  shutdownTimeoutMs: number;
 }
 
 /** Reads and validates the environment; throws an Error naming every invalid variable. */
@@ -70,5 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CollabConfig {
     storeDebounceMs: c.STORE_DEBOUNCE_MS,
     storeMaxDebounceMs: c.STORE_MAX_DEBOUNCE_MS,
     checkpointIntervalMs: c.CHECKPOINT_INTERVAL_MS,
+    appVersion: c.APP_VERSION,
+    shutdownTimeoutMs: c.SHUTDOWN_TIMEOUT_MS,
   };
 }

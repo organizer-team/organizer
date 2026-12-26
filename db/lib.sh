@@ -42,3 +42,14 @@ db_url() {
     printf 'postgresql://%s@%s:%s/%s\n' "$_auth" "${PGHOST:-localhost}" "${PGPORT:-5432}" "$1"
   fi
 }
+
+# run_migrations DB: applies db/migrations to the database DB with the runner (as the admin role).
+# Call it from the db directory (run.sh and check-snapshot.sh cd there first).
+run_migrations() {
+  _here=$(pwd)
+  (
+    cd "$_here/../packages/db"
+    MIGRATION_DATABASE_URL=$(db_url "$1") MIGRATIONS_DIR="$_here/migrations" \
+      ./node_modules/.bin/tsx src/migrate-cli.ts >/dev/null
+  )
+}

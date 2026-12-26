@@ -41,6 +41,8 @@ const schema = z.object({
   MIN_CLIENT_VERSION_ANDROID: version,
   LATEST_CLIENT_VERSION_IOS: version,
   LATEST_CLIENT_VERSION_ANDROID: version,
+  APP_VERSION: z.string().min(1).max(64).default('dev'),
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1).default(20_000),
 });
 
 export interface Config {
@@ -54,6 +56,10 @@ export interface Config {
   jwtClockToleranceSec: number;
   port: number;
   host: string;
+  /** The build's version (git SHA baked into the image as `APP_VERSION`; `dev` locally). */
+  appVersion: string;
+  /** SIGTERM/SIGINT: exit 1 if `app.close()` has not finished within this many ms (default 20 000). */
+  shutdownTimeoutMs: number;
   /** `GET /api/client-config` (CE-07): minimum supported and latest mobile app versions. */
   clientVersions: {
     minVersion: { ios: string; android: string };
@@ -91,6 +97,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jwtClockToleranceSec: c.JWT_CLOCK_TOLERANCE_SEC,
     port: c.PORT,
     host: c.HOST,
+    appVersion: c.APP_VERSION,
+    shutdownTimeoutMs: c.SHUTDOWN_TIMEOUT_MS,
     clientVersions: {
       minVersion: { ios: c.MIN_CLIENT_VERSION_IOS, android: c.MIN_CLIENT_VERSION_ANDROID },
       latestVersion: { ios: c.LATEST_CLIENT_VERSION_IOS, android: c.LATEST_CLIENT_VERSION_ANDROID },

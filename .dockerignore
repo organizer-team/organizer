@@ -1,0 +1,19 @@
+# Keep the build context small and free of secrets.
+**/node_modules
+**/dist
+**/coverage
+**/storybook-static
+**/playwright-report
+**/test-results
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+.git
+.github
+.claude
+.vscode
+.idea
+prototypes
+docs
+deploy
+CHANGELOG.md

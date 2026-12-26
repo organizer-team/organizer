@@ -16,10 +16,17 @@
     "./test-gate": {
       "types": "./src/test-gate.ts",
       "default": "./src/test-gate.ts"
+    },
+    "./migrate": {
+      "types": "./src/migrate.ts",
+      "default": "./src/migrate.ts"
     }
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "migrate": "tsx src/migrate-cli.ts",
+    "build:migrate": "node scripts/build-migrate.mjs"
   },
   "dependencies": {
     "kysely": "0.29.9",
@@ -28,7 +35,10 @@
   "devDependencies": {
     "@types/node": "22.20.7",
     "@types/pg": "8.23.1",
+    "esbuild": "0.28.2",
     "kysely-codegen": "0.20.0",
-    "typescript": "6.0.3"
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
   }
 }

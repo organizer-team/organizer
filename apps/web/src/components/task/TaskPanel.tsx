@@ -33,6 +33,7 @@ import { AskDateDialog, statusLabels } from './AskDateDialog.tsx';
 import { useUserName } from '../ContainerDialogs.tsx';
 import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { Button } from '../ui/button.tsx';
+import { ConfirmDialog } from '../ui/confirm.tsx';
 import { LinkEditor } from './LinkEditor.tsx';
 import { Linkified } from './Linkified.tsx';
 import { RepeatEditor, type RepeatResult } from './RepeatEditor.tsx';
@@ -181,6 +182,38 @@ export function ChangedHint({ text }: { text: string | null }) {
   return <p className="text-xs text-muted">{text}</p>;
 }
 
+export const DISCARD_TEXT = 'Discard unsaved text?';
+
+/**
+ * Closing a panel while a field shows "Not saved" (`NotSaved`, marked `data-not-saved`) asks first;
+ * Cancel keeps the panel open. Returns the guarded close and the dialog to render.
+ */
+export function useDiscardGuard(
+  panel: { readonly current: HTMLElement | null },
+  onClose: () => void,
+) {
+  const [asking, setAsking] = useState(false);
+  const requestClose = () => {
+    if (panel.current?.querySelector('[data-not-saved]')) setAsking(true);
+    else onClose();
+  };
+  const dialog = (
+    <ConfirmDialog
+      open={asking}
+      title={DISCARD_TEXT}
+      description="A change could not be saved. If you close the panel now, the typed text is lost."
+      confirmLabel="Discard"
+      destructive
+      onConfirm={() => {
+        setAsking(false);
+        onClose();
+      }}
+      onCancel={() => setAsking(false)}
+    />
+  );
+  return { requestClose, dialog };
+}
+
 /**
  * "Not saved — Retry" and "Use theirs" under a field whose save failed or conflicted (TK-06 c6,
  * EV-02): the typed text stays in the field until the user picks one.
@@ -195,7 +228,11 @@ export function NotSaved({
   onUseTheirs: () => void;
 }) {
   return (
-    <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-danger">
+    <div
+      role="alert"
+      data-not-saved=""
+      className="flex flex-wrap items-center gap-2 text-xs text-danger"
+    >
       <span>Not saved —</span>
       <Button variant="outline" size="sm" aria-label={`Retry saving the ${what}`} onClick={onRetry}>
         Retry
@@ -609,6 +646,7 @@ export interface TaskPanelProps {
 export function TaskPanel(props: TaskPanelProps) {
   const { taskId, onClose } = props;
   const ref = useRef<HTMLElement>(null);
+  const { requestClose, dialog } = useDiscardGuard(ref, onClose);
   // the editor view belongs to one task: a swap starts on the fields again
   const [view, setView] = useState<{ id: string; sub: 'main' | 'repeat' | 'links' }>({
     id: taskId,
@@ -628,7 +666,7 @@ export function TaskPanel(props: TaskPanelProps) {
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     e.preventDefault();
     if (sub !== 'main') setSub('main');
-    else onClose();
+    else requestClose();
   };
 
   return (
@@ -640,7 +678,7 @@ export function TaskPanel(props: TaskPanelProps) {
       className="flex w-full flex-col gap-4 rounded-lg border border-border bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
     >
       <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" className="lg:hidden" onClick={onClose}>
+        <Button variant="ghost" size="sm" className="lg:hidden" onClick={requestClose}>
           <ChevronLeft aria-hidden="true" />
           Back
         </Button>
@@ -650,7 +688,7 @@ export function TaskPanel(props: TaskPanelProps) {
           size="icon"
           aria-label="Close task"
           className="hidden lg:inline-flex"
-          onClick={onClose}
+          onClick={requestClose}
         >
           <X aria-hidden="true" />
         </Button>
@@ -660,6 +698,7 @@ export function TaskPanel(props: TaskPanelProps) {
       ) : (
         <TaskBody key={taskId} {...props} sub={sub} setSub={setSub} />
       )}
+      {dialog}
     </aside>
   );
 }

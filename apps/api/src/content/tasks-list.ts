@@ -239,15 +239,12 @@ export async function listTasks(
   );
 }
 
-/** The direct links of the tasks to active projects and areas (link position, then owner id). */
-async function linksOf(
-  trx: Transaction<DB>,
-  spaceId: string,
-  taskIds: string[],
-): Promise<Map<string, TaskListLink[]>> {
-  const out = new Map<string, TaskListLink[]>();
-  if (taskIds.length === 0) return out;
-  const { rows } = await sql<{ task_id: string } & TaskListLink>`
+/**
+ * The query of `linksOf`: filters `l.task_id = any(…)` (leakproof, so `item_links_task_idx` is usable
+ * under RLS; an index on coalesce() is not).
+ */
+export function taskLinksQuery(spaceId: string, taskIds: string[]) {
+  return sql<{ task_id: string } & TaskListLink>`
     with owners (id, title, kind) as (
       select t.id, t.title, 'project' from projects t
        where t.space_id = ${spaceId} and ${activeInList('project')}
@@ -257,7 +254,18 @@ async function linksOf(
     select l.task_id, o.id, o.title, o.kind
       from item_links l join owners o on o.id = coalesce(l.project_id, l.area_id)
      where l.task_id = any(${taskIds}::uuid[])
-     order by l.task_id, l.position collate "C", o.id`.execute(trx);
+     order by l.task_id, l.position collate "C", o.id`;
+}
+
+/** The direct links of the tasks to active projects and areas (link position, then owner id). */
+async function linksOf(
+  trx: Transaction<DB>,
+  spaceId: string,
+  taskIds: string[],
+): Promise<Map<string, TaskListLink[]>> {
+  const out = new Map<string, TaskListLink[]>();
+  if (taskIds.length === 0) return out;
+  const { rows } = await taskLinksQuery(spaceId, taskIds).execute(trx);
   for (const r of rows) {
     const list = out.get(r.task_id) ?? [];
     list.push({ id: r.id, title: r.title, kind: r.kind });

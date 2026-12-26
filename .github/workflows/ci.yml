@@ -92,8 +92,17 @@ jobs:
       # Only what this job runs: the root (prettier, used by db:codegen), @organizer/db
       # (kysely-codegen), @organizer/api and @organizer/collab with their dependencies (vitest, pg).
       - run: pnpm install --frozen-lockfile --filter organizer --filter "@organizer/db..." --filter "@organizer/api..." --filter "@organizer/collab..."
+      # tests.sql runs on the schema built by the migrations (db/migrations, the runner)
       - name: Database checks
         run: pnpm db:test
+        env:
+          DB_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - name: Snapshot equals migrations
+        run: pnpm db:check-snapshot
+        env:
+          DB_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      - name: Migration runner tests
+        run: pnpm --filter @organizer/db test
         env:
           DB_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
       - name: Generate Kysely types

@@ -10,6 +10,7 @@ import { sql, type Kysely } from 'kysely';
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
+  type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
 import type { Config } from './config.js';
@@ -20,6 +21,7 @@ import authPlugin, {
   type CurrentUser,
 } from './plugins/auth.js';
 import { registerArchiveRoutes } from './routes/archive.js';
+import { registerClientErrorRoutes } from './routes/client-errors.js';
 import { registerAgendaRoutes } from './routes/agenda.js';
 import { registerCalendarRoutes } from './routes/calendar.js';
 import { registerMeRoutes } from './routes/me.js';
@@ -145,6 +147,9 @@ export async function buildApp({
   const app = Fastify({
     logger: loggerOptions,
     routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
+    // `request.ip` is the client's address from X-Forwarded-For when the hop is a private or loopback
+    // address (the shared Caddy on the Docker network); the per-IP limit of client errors needs it.
+    trustProxy: ['loopback', 'uniquelocal'],
     // URLs the router rejects before any hook runs: auth first like every route (no or invalid
     // token: 401, keys unavailable: 503), then a bad escape 400 `bad_request`, a parameter longer than
     // MAX_PARAM_LENGTH 404 `not_found` (as if no route matched), anything else 400 `bad_request`.
@@ -214,8 +219,11 @@ export async function buildApp({
   });
   await app.register(authPlugin, authOptions);
 
-  app.get('/health', { config: { public: true } }, async () => ({ status: 'ok' }));
-  app.get('/health/ready', { config: { public: true } }, async (request, reply) => {
+  // Liveness and readiness; `/api/health*` are the same routes under the public URL prefix (the
+  // shared Caddy forwards `/api*` unchanged). Bodies carry the build's version (`APP_VERSION`).
+  const version = config.appVersion;
+  const liveness = async () => ({ status: 'ok' as const, version });
+  const readiness = async (request: FastifyRequest, reply: FastifyReply) => {
     let timer: NodeJS.Timeout | undefined;
     try {
       const timeout = new Promise<never>((_, reject) => {
@@ -225,14 +233,19 @@ export async function buildApp({
         );
       });
       await Promise.race([sql`select 1`.execute(db), timeout]);
-      return { status: 'ok' };
+      return { status: 'ok' as const, version };
     } catch (err) {
       request.log.warn({ err }, 'readiness check failed: database unavailable');
-      return reply.code(503).send({ status: 'unavailable' });
+      return reply.code(503).send({ status: 'unavailable', version });
     } finally {
       clearTimeout(timer);
     }
-  });
+  };
+  for (const prefix of ['', '/api']) {
+    app.get(`${prefix}/health`, { config: { public: true } }, liveness);
+    app.get(`${prefix}/health/ready`, { config: { public: true } }, readiness);
+  }
+  registerClientErrorRoutes(app, { verify: authOptions.verify, resolve: authOptions.resolve, now });
   // CE-07: public, no token; the versions come from the environment (validated at startup).
   const clientConfig = ClientConfigResponse.parse(config.clientVersions);
   app.get('/api/client-config', { config: { public: true } }, async () => clientConfig);

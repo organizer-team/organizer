@@ -575,6 +575,31 @@ describe('EventPanel', () => {
     expect(loc).toHaveValue('Room 4');
   });
 
+  it('closing while "Not saved" is shown asks "Discard unsaved text?"; Cancel keeps it open', async () => {
+    eventServer(sampleEvent());
+    server.use(
+      http.patch(`${API}/api/events/:id`, () =>
+        HttpResponse.json({ error: 'internal_error' }, { status: 500 }),
+      ),
+    );
+    const router = renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    const p = await panel();
+    const loc = await within(p).findByLabelText('Location');
+    await userEvent.clear(loc);
+    await userEvent.type(loc, 'Room 4{Enter}');
+    expect(await within(p).findByText('Not saved —')).toBeInTheDocument();
+    await userEvent.click(within(p).getByRole('button', { name: 'Close event' }));
+    const ask = await screen.findByRole('dialog', { name: 'Discard unsaved text?' });
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5001)}`);
+    expect(loc).toHaveValue('Room 4');
+    await userEvent.click(within(p).getByRole('button', { name: 'Close event' }));
+    const again = await screen.findByRole('dialog', { name: 'Discard unsaved text?' });
+    await userEvent.click(within(again).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar`));
+  });
+
   it('a failed description save keeps the typed text with Not saved — Retry', async () => {
     eventServer(sampleEvent());
     let fail = true;

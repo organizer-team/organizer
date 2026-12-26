@@ -11,9 +11,11 @@ import { apiClient } from './api/client.ts';
 import { AppearanceSync, AppProviders } from './App.tsx';
 import { OidcSessionProvider } from './auth/oidc.tsx';
 import { browserCollabConnector } from './collab/hocuspocus.ts';
+import { installBrowserErrorReporter } from './lib/browser-error-reporter.ts';
 import { browserLiveConnector } from './live/connector.ts';
 import { routes } from './routes.tsx';
 
+installBrowserErrorReporter();
 const router = createBrowserRouter(routes);
 
 createRoot(document.getElementById('root') as HTMLElement).render(

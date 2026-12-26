@@ -1,6 +1,7 @@
 # Deploy organizer.zettelkast.com
 
-**Not done yet, for a later deploy task.** These are recorded facts, not a complete procedure. The
+The procedure (first deploy, regular deploy, rollback, backups, monitoring) is in
+[`runbook.md`](runbook.md); this page keeps the recorded server facts. The
 hosting decision is ADR-014 in [`../architecture/decisions.md`](../architecture/decisions.md).
 
 ## On the shared server (2.28.108.199)

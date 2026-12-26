@@ -703,6 +703,10 @@ create unique index item_links_pair_idx on item_links
   (coalesce(project_id, area_id, folder_id), coalesce(document_id, task_id, event_id));
 create index item_links_owner_idx on item_links (coalesce(project_id, area_id, folder_id), position);
 create index item_links_target_idx on item_links (coalesce(document_id, task_id, event_id));
+-- per-column target indexes (0003): usable under RLS, unlike the coalesce() one
+create index item_links_document_idx on item_links (document_id) where document_id is not null;
+create index item_links_task_idx on item_links (task_id) where task_id is not null;
+create index item_links_event_idx on item_links (event_id) where event_id is not null;
 
 -- Link changes (para-model g, ADR-020): one row per add ('linked') or remove ('unlinked') of a link,
 -- written only by the security definer trigger t9_log on project_areas and item_links (position
@@ -753,6 +757,58 @@ create table revisions (
   unique (entity_id, version)
 );
 create index revisions_feed_idx on revisions (space_id, created_at desc);
+
+-- Restore marks (review item 16, 2026-12-26): write_revision records op restore and restored_from only
+-- for a row a trusted path marked in this table in the same transaction. Before, it read the GUCs
+-- app.revision_op and app.restored_from, which any role sets with set_config, so organizer_app could
+-- forge a restore of any version on a plain edit. No role but the owner has any privilege on it; rows
+-- are written by mark_restore (only as called by restore_revision) and collab_create_checkpoint
+-- (security definer, organizer_collab only) and removed again before they return.
+create table restore_marks (
+  txid        bigint not null,
+  entity_type entity_type not null,
+  entity_id   uuid not null,
+  version     int not null,
+  primary key (txid, entity_type, entity_id)
+);
+
+-- Marks p_entity as being restored from p_version in this transaction. restore_revision runs with the
+-- invoker's rights (RLS applies), so this security definer function cannot rely on the role; it checks
+-- the whole call stack (pg_context) instead, 42501 otherwise. It must be exactly three frames: itself,
+-- the statement `SELECT mark_restore(p_type, p_entity, p_version)` and restore_revision `at PERFORM`, with
+-- nothing after it, i.e. restore_revision called as a top-level statement (as the API does). Any caller
+-- that wraps the call (a DO block, EXECUTE, another function) adds a frame at the end and is refused, so
+-- text in a statement or a quoted identifier cannot fake the frames. organizer_app cannot create a
+-- function named restore_revision (no CREATE on any schema, no TEMP on the database). Exception: in a
+-- superuser session (session_user is a superuser: maintenance, tests.sql) frames after restore_revision
+-- are allowed; such a session can write revisions directly anyway.
+create function mark_restore(p_type entity_type, p_entity uuid, p_version int) returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_ctx text;
+  v_tail text := '$';
+begin
+  get diagnostics v_ctx = pg_context;
+  if (select rolsuper from pg_roles where rolname = session_user) then
+    v_tail := '(\n|$)';
+  end if;
+  if v_ctx !~ ('^PL/pgSQL function mark_restore\(entity_type,uuid,integer\) line [0-9]+ at GET DIAGNOSTICS\n'
+               'SQL statement "SELECT mark_restore\(p_type, p_entity, p_version\)"\n'
+               'PL/pgSQL function restore_revision\(entity_type,uuid,integer\) line [0-9]+ at PERFORM' || v_tail) then
+    raise exception 'mark_restore is called only by restore_revision as a top-level statement'
+      using errcode = '42501';
+  end if;
+  delete from restore_marks where txid = txid_current();
+  insert into restore_marks (txid, entity_type, entity_id, version)
+  values (txid_current(), p_type, p_entity, p_version);
+end $$;
+
+-- Removes the restore marks of this transaction (restore_revision, after its update).
+create function clear_restore_mark() returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  delete from restore_marks where txid = txid_current();
+end $$;
 
 -- ================================================================ access helpers
 
@@ -1100,16 +1156,19 @@ begin
     end if;
   end if;
 
+  -- a restore only for a row marked by restore_revision or collab_create_checkpoint (restore_marks)
+  if tg_op = 'UPDATE' then
+    select m.version into v_restored from restore_marks m
+     where m.txid = txid_current() and m.entity_type = v_type and m.entity_id = new.id;
+  end if;
+
   v_op := case
     when tg_op = 'INSERT' then 'create'
-    when nullif(current_setting('app.revision_op', true), '') is not null
-      then current_setting('app.revision_op')::revision_op
+    when v_restored is not null then 'restore'
     when old.deleted_at is null and new.deleted_at is not null then 'delete'
     when old.deleted_at is not null and new.deleted_at is null then 'restore'
     else 'update'
   end;
-
-  v_restored := nullif(current_setting('app.restored_from', true), '')::int;
 
   -- app.author_ids and app.revision_source are honoured only for a checkpoint (v_cp cannot be
   -- forged by a caller), so no other role can forge the authors or the source of a revision.
@@ -2127,8 +2186,7 @@ begin
              and (v_rev.snapshot ->> 'parent_id') is not null
              and not folder_exists((v_rev.snapshot ->> 'parent_id')::uuid));
 
-  perform set_config('app.revision_op', 'restore', true);
-  perform set_config('app.restored_from', p_version::text, true);
+  perform mark_restore(p_type, p_entity, p_version);
 
   if p_type = 'project' then
     update projects x set title = r.title, description = r.description, deadline = r.deadline,
@@ -2181,8 +2239,7 @@ begin
   end if;
   get diagnostics n = row_count;
 
-  perform set_config('app.revision_op', '', true);
-  perform set_config('app.restored_from', '', true);
+  perform clear_restore_mark();
 
   if n = 0 then
     raise exception 'object not found' using errcode = 'P0002';
@@ -2413,16 +2470,17 @@ begin
   perform set_config('app.revision_created_by', coalesce(p_created_by::text, ''), true);
   perform set_config('app.revision_source',
                      case when p_created_by is null then 'checkpoint' else 'manual' end, true);
-  perform set_config('app.restored_from', coalesce(p_restored_from_version::text, ''), true);
-  perform set_config('app.revision_op',
-                     case when p_restored_from_version is null then '' else 'restore' end, true);
+  if p_restored_from_version is not null then
+    insert into restore_marks (txid, entity_type, entity_id, version)
+    values (txid_current(), 'document', p_doc, p_restored_from_version)
+    on conflict (txid, entity_type, entity_id) do update set version = excluded.version;
+  end if;
   update documents set updated_at = updated_at, unversioned_contributor_ids = '{}' where id = p_doc;
   perform set_config('app.checkpoint', '', true);
   perform set_config('app.author_ids', '', true);
   perform set_config('app.revision_created_by', '', true);
   perform set_config('app.revision_source', '', true);
-  perform set_config('app.restored_from', '', true);
-  perform set_config('app.revision_op', '', true);
+  delete from restore_marks where txid = txid_current();
   return (select version from documents where id = p_doc);
 end $$;
 
@@ -3747,6 +3805,8 @@ revoke execute on function delete_forever(entity_type, uuid), empty_trash(uuid),
   delete_space_forever(uuid, text), trash_require_owner(uuid) from organizer_auth;
 revoke execute on function member_key_share(uuid, uuid) from organizer_auth;
 revoke execute on function lock_membership(uuid, uuid) from organizer_auth;
+-- restore marks (write_revision): mark_restore and clear_restore_mark for organizer_app (restore_revision)
+revoke execute on function mark_restore(entity_type, uuid, int), clear_restore_mark() from organizer_auth;
 -- Invites: inspect_invite and accept_invite (security definer, trust app.user_id) for organizer_app
 -- only; the shared checks and the mask only inside them.
 revoke execute on function inspect_invite(bytea), accept_invite(bytea), create_invite(uuid, space_role, citext, bytea),
@@ -3778,3 +3838,13 @@ grant execute on function collab_resolve_user(text), collab_check_access(uuid, u
   collab_create_checkpoint(uuid, uuid, uuid[], int), collab_load_content_at(uuid, int),
   collab_lock_document_version(uuid)
   to organizer_collab;
+
+-- ---------------------------------------------------------------- database privileges
+
+-- No temporary tables for PUBLIC (2026-12-26): the API and collab roles never need them, and without
+-- TEMP no login of theirs can create objects at all (a pg_temp function or table shadowing nothing is
+-- then moot). Database level, so it runs on whatever database the schema is loaded into.
+do $$
+begin
+  execute format('revoke temp on database %I from public', current_database());
+end $$;

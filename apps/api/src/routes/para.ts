@@ -547,17 +547,11 @@ export function registerParaRoutes(
 }
 
 /**
- * The direct links of Inbox items to active projects and areas (the row chips), one query per page:
- * like the Tasks view's `links` (link position, then owner id).
+ * The query of `inboxLinksOf`: one `= any(…)` per target column, ORed (leakproof, so the partial
+ * indexes `item_links_document_idx`, `…_task_idx`, `…_event_idx` are usable under RLS: a BitmapOr).
  */
-async function inboxLinksOf(
-  trx: Transaction<DB>,
-  spaceId: string,
-  itemIds: string[],
-): Promise<Map<string, TaskListLink[]>> {
-  const out = new Map<string, TaskListLink[]>();
-  if (itemIds.length === 0) return out;
-  const { rows } = await sql<{ item_id: string } & TaskListLink>`
+export function inboxLinksQuery(spaceId: string, itemIds: string[]) {
+  return sql<{ item_id: string } & TaskListLink>`
     with owners (id, title, kind) as (
       select t.id, t.title, 'project' from projects t
        where t.space_id = ${spaceId} and ${activeInList('project')}
@@ -568,7 +562,21 @@ async function inboxLinksOf(
       from item_links l join owners o on o.id = coalesce(l.project_id, l.area_id)
      where l.document_id = any(${itemIds}::uuid[]) or l.task_id = any(${itemIds}::uuid[])
         or l.event_id = any(${itemIds}::uuid[])
-     order by item_id, l.position collate "C", o.id`.execute(trx);
+     order by item_id, l.position collate "C", o.id`;
+}
+
+/**
+ * The direct links of Inbox items to active projects and areas (the row chips), one query per page:
+ * like the Tasks view's `links` (link position, then owner id).
+ */
+async function inboxLinksOf(
+  trx: Transaction<DB>,
+  spaceId: string,
+  itemIds: string[],
+): Promise<Map<string, TaskListLink[]>> {
+  const out = new Map<string, TaskListLink[]>();
+  if (itemIds.length === 0) return out;
+  const { rows } = await inboxLinksQuery(spaceId, itemIds).execute(trx);
   for (const r of rows) {
     const list = out.get(r.item_id) ?? [];
     list.push({ id: r.id, title: r.title, kind: r.kind });

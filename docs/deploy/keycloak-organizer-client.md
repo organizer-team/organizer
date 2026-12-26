@@ -3,16 +3,27 @@
 Checklist for the shared Keycloak (realm `myapps`). Sergey applies it; the code does not change
 Keycloak. Ticked entries are configured and verified in production (2026-12-24: a manual sign-in against
 `https://auth.zettelkast.com/realms/myapps` passed with Google and GitHub, reload, second tab, sign-out in
-all tabs, deep link return, silent refresh); the others are not recorded yet.
+all tabs, deep link return, silent refresh); the others are not recorded yet: each says
+what to check and where to click; tick it only after checking (Sergey). The deploy runbook
+([`runbook.md`](runbook.md), first deploy step 2) points here.
 
 Needed by the web sign-in (Authorization Code + PKCE, `apps/web`) and by the API's role check (403 `no_access` without the client role `user`).
 
 ## Client `organizer` (Clients → organizer)
 
 - [ ] **Client authentication: Off** (public client; the SPA holds no secret).
+      Check: Clients → `organizer` → tab **Settings** → section **Capability config** → the
+      **Client authentication** switch is Off (and there is no **Credentials** tab).
 - [ ] **Standard flow: On.** **Implicit flow: Off.** **Direct access grants: Off.**
       (Service accounts, OAuth device grant, CIBA: Off.)
+      Check: Clients → `organizer` → **Settings** → **Capability config** → **Authentication flow**:
+      only **Standard flow** ticked; **Direct access grants**, **Implicit flow**, **Service accounts
+      roles**, **OAuth 2.0 Device Authorization Grant** and **OIDC CIBA Grant** unticked.
 - [ ] **Advanced → Proof Key for Code Exchange Code Challenge Method: S256** (PKCE required).
+      Check: Clients → `organizer` → tab **Advanced** → section **Advanced settings** → **Proof Key for
+      Code Exchange Code Challenge Method** shows `S256` (not empty, not `plain`); Save in that
+      section if changed. Test: an authorization request without `code_challenge` gets Keycloak's
+      error page "Missing parameter: code_challenge_method".
 - [x] **Valid redirect URIs** exactly:
   - `https://organizer.zettelkast.com/auth/callback`
   - `http://localhost:5173/auth/callback`
@@ -26,6 +37,10 @@ Needed by the web sign-in (Authorization Code + PKCE, `apps/web`) and by the API
   - `http://localhost:5173`
 - [ ] **Audience mapper** adding `organizer` to the access token's `aud` (exists, decision 10;
       without it every API request is 401).
+      Check: Clients → `organizer` → tab **Client scopes** → `organizer-dedicated` → tab **Mappers**:
+      a mapper of type **Audience** with **Included Client Audience** `organizer`, **Add to access
+      token** On (**Add to ID token** may be Off). Test: Client scopes → **Evaluate** → pick a user →
+      **Generated access token** has `"aud"` containing `organizer`.
 - [x] **Client role `user`** (Clients → organizer → Roles → Create role `user`).
 - [x] **Realm settings → User registration → Default roles** (`default-roles-myapps`): add the client
       role `organizer` / `user`. Everyone gets it, existing users too (through the composite default
@@ -38,7 +53,17 @@ Needed by the web sign-in (Authorization Code + PKCE, `apps/web`) and by the API
 - [ ] **Revoke Refresh Token: On**, **Refresh Token Max Reuse: 0** (refresh-token rotation). Note:
       this is realm-wide and already on for finance-tracker. The web app refreshes in exactly one tab
       at a time (Web Lock), so a rotated token is never reused.
+      Check: Realm settings → tab **Tokens** → section **Refresh tokens** → **Revoke Refresh Token**
+      On and **Refresh Token Max Reuse** `0`.
 - [ ] **Access Token Lifespan: 300 s** (5 minutes). The web app renews about 60 s before expiry.
+      Check: Realm settings → **Tokens** → section **Access tokens** → **Access Token Lifespan**
+      `5 Minutes`; and Clients → `organizer` → **Advanced** → **Advanced settings** → **Access Token
+      Lifespan** is empty ("Inherits from realm settings"), so no client override.
+- [ ] **Session lifetimes** (no value is prescribed; record what is set): Realm settings → tab
+      **Sessions** → **SSO Session Idle** and **SSO Session Max** (they bound how long a refresh keeps
+      working; the web signs in again after that). Clients → `organizer` → **Advanced** → **Advanced
+      settings**: **Client Session Idle** / **Client Session Max** empty (inherit) unless decided
+      otherwise.
 
 ## Identity providers (`kc_idp_hint`)
 

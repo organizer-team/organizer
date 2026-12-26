@@ -1,0 +1,39 @@
+# Site file of organizer.zettelkast.com for the shared Caddy (install with `caddy-site install`,
+# see docs/deploy/runbook.md). The shared Caddy is on the Docker network `edge` and reaches the
+# containers by name. TLS: Caddy's automatic certificate (Cloudflare record is DNS only).
+#
+# CSP script-src hash: sha256 of the inline theme script in apps/web/index.html (the text between
+# <script> and </script>, exactly). Recompute after changing that script:
+#   python3 -c 'import re,hashlib,base64;s=open("apps/web/index.html").read();m=re.search(r"<script>(.*?)</script>",s,re.S);print("sha256-"+base64.b64encode(hashlib.sha256(m.group(1).encode()).digest()).decode())'
+
+organizer.zettelkast.com {
+	encode zstd gzip
+
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-LIqkK0TXjoXNqQiuIVyVAKTtnq+j9xiZUnboCQnjCII='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self' wss://organizer.zettelkast.com https://auth.zettelkast.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://auth.zettelkast.com; object-src 'none'"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	# API: prefix kept (the API serves /api/...; /api/health and /api/health/ready are public).
+	# SSE (/api/stream): flush immediately, no buffering.
+	handle /api* {
+		reverse_proxy organizer-api:3000 {
+			flush_interval -1
+		}
+	}
+
+	# Co-editing WebSocket: wss://organizer.zettelkast.com/collab; prefix stripped, so collab's
+	# /health and /health/ready answer at /collab/health and /collab/health/ready.
+	handle_path /collab* {
+		reverse_proxy organizer-collab:1234
+	}
+
+	# Everything else: the static web container (SPA fallback and cache headers live there).
+	handle {
+		reverse_proxy organizer-web:8080
+	}
+}

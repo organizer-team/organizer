@@ -5,6 +5,7 @@ import { useDeleteMe, useDeletionCheck } from '../api/people.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { useSession } from '../auth/session.tsx';
+import { config } from '../config.ts';
 import { Button } from '../components/ui/button.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
 import { PageTitle } from './PageHeader.tsx';
@@ -273,6 +274,7 @@ export function SettingsPage() {
         <p className="text-xs text-muted">Sign out ends your sign-in session in every tab.</p>
         <DeleteAccountDialog open={deleting} onClose={() => setDeleting(false)} />
       </section>
+      <p className="mt-10 text-xs text-muted">Version {config.appVersion}</p>
     </>
   );
 }

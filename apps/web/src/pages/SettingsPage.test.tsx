@@ -32,4 +32,16 @@ describe('Settings', () => {
     );
     expect(screen.getByRole('radio', { name: 'Sunday' })).toBeChecked();
   });
+
+  it('shows the app version', async () => {
+    mockMatchMedia();
+    render(
+      <AppProviders api={fakeApi()} session={fakeSession()} queryClient={seededQueryClient()}>
+        <MemoryRouter>
+          <SettingsPage />
+        </MemoryRouter>
+      </AppProviders>,
+    );
+    expect(await screen.findByText('Version dev')).toBeInTheDocument();
+  });
 });

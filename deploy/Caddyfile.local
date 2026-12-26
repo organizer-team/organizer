@@ -1,0 +1,26 @@
+# Local smoke test only (docker-compose.local.yml): the production routing on http://localhost:5173
+# without TLS. Security headers as in Caddyfile.organizer, with ws://localhost:5173 for collab.
+{
+	admin off
+	auto_https off
+}
+
+:5173 {
+	encode zstd gzip
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-LIqkK0TXjoXNqQiuIVyVAKTtnq+j9xiZUnboCQnjCII='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self' ws://localhost:5173 https://auth.zettelkast.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://auth.zettelkast.com; object-src 'none'"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	handle /api* {
+		reverse_proxy organizer-api:3000 {
+			flush_interval -1
+		}
+	}
+	handle_path /collab* {
+		reverse_proxy organizer-collab:1234
+	}
+	handle {
+		reverse_proxy organizer-web:8080
+	}
+}

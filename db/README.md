@@ -3,19 +3,25 @@
 The PostgreSQL 16 schema of Organizer and its behavioural checks. The data model and its decisions are
 described in [`docs/database/README.md`](../docs/database/README.md).
 
-| File         | What it is                                                                               |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| `schema.sql` | Source of truth for tables, triggers, Row Level Security policies and functions.         |
-| `tests.sql`  | Behavioural checks, one `ok:` line each.                                                 |
-| `run.sh`     | Recreates the scratch database `organizer_test` and loads `schema.sql` then `tests.sql`. |
-| `codegen.sh` | Regenerates the Kysely types `packages/db/src/types.ts` from `schema.sql`.               |
-| `lib.sh`     | Admin-connection helpers sourced by `run.sh` and `codegen.sh`.                           |
+| File                | What it is                                                                                |
+| ------------------- | ----------------------------------------------------------------------------------------- |
+| `migrations/`       | `0001_baseline.sql` (the schema frozen on 2026-12-26) and the migrations after it.        |
+| `schema.sql`        | Snapshot of baseline + migrations: the readable whole schema (must equal the migrations). |
+| `tests.sql`         | Behavioural checks, one `ok:` line each.                                                  |
+| `run.sh`            | Recreates `organizer_test`, applies `migrations/` with the runner, then runs `tests.sql`. |
+| `check-snapshot.sh` | Dumps the migrated schema and `schema.sql` (privileges included) and requires them equal. |
+| `codegen.sh`        | Regenerates the Kysely types `packages/db/src/types.ts` from `schema.sql`.                |
+| `lib.sh`            | Admin-connection helpers sourced by `run.sh`, `check-snapshot.sh` and `codegen.sh`.       |
 
 `run.sh` passes the shared RRULE vectors (`packages/rules/src/rrule-vectors.json`) to `tests.sql` as the
 psql variable `rrule_vectors`; running `tests.sql` by hand needs the same `-v rrule_vectors=...`.
 
-There is no migrations framework yet: until there is production data, `schema.sql` is refined in place;
-after that, changes are additive migrations.
+Schema changes are migrations in `migrations/` (`NNNN_name.sql`), applied by `pnpm db:migrate`
+(`packages/db/src/migrate.ts`, no library: advisory lock, `schema_migrations` with checksums, one
+transaction per file, refuses an edited applied file). Each change also updates `schema.sql` and the
+generated types in the same commit; `pnpm db:check-snapshot` proves `schema.sql` equals the migrations.
+The workflow is in the root `CLAUDE.md` ("Schema changes"). `run.sh`, `check-snapshot.sh` need `node` and
+the installed workspace (`pnpm install`) besides `psql`; `check-snapshot.sh` also `pg_dump`.
 
 ## Prerequisites
 
