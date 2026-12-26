@@ -1,5 +1,57 @@
 # Changelog
 
+## 2026-12-26 · Backups without a Storage Box (optional off-site upload, laptop pull); HEAD on health checks
+
+Not committed yet.
+
+**Changes**
+
+- `deploy/backup.sh`: the off-site step is optional. With `STORAGE_BOX_HOST` empty it dumps, rotates
+  (7 daily, 4 weekly) and writes `… ok <file> (<n> bytes) (local only)`, no encrypt, no upload, no
+  `offsite/`; `AGE_RECIPIENT`, `STORAGE_BOX_USER`, `STORAGE_BOX_PATH` are required only with the host set
+  (missing: `failed` status, non-zero exit). With the host set: unchanged.
+- `deploy/check.sh`: comment only (it never checked Storage Box settings; the laptop pull is not checkable
+  server-side, the laptop notifies). `deploy/lib.sh`: `# shellcheck shell=bash`.
+- New `deploy/laptop/`: `organizer-backup-pull.sh` (rsync -a, no `--delete`, from the rrsync root
+  `deploy@2.28.108.199:` into `~/backups/organizer/` with `~/.ssh/organizer_backup_pull`; only `daily/`,
+  `weekly/`, `premigrate/`, `last-backup.status`; 3 attempts 60 s apart; local dumps older than 60 days
+  deleted except the newest 7 daily / 4 weekly / 3 pre-migration; `notify-send` when the pull fails or the
+  newest daily dump is older than 36 h), user units `organizer-backup-pull.service` / `.timer` (daily
+  09:00, `Persistent=true`), `README.md` (install steps, full-disk encryption, key not in ssh-agent,
+  restore from the laptop copy). Server key line:
+  `command="/usr/bin/rrsync -ro /srv/organizer/backups",restrict ssh-ed25519 …`.
+- Docs: `docs/deploy/backup-restore.md` rewritten around the layers (local dumps, laptop pull, Hetzner
+  snapshots; Storage Box + age as an optional upgrade); `docs/deploy/runbook.md` steps 4, 14, new 15,
+  tables; `deploy/.env.example` comments.
+- Tests: new `deploy/tests/run.sh` (`pnpm deploy:test`; fake `docker`, `age`, `ssh`, `df`, `notify-send`,
+  real rsync for the pull filter); CLAUDE.md "Commands" lists it.
+- Health checks answer HEAD (UptimeRobot free uses HEAD): collab's `handleRequest` handled only GET (HEAD
+  `/collab/health*` was 404); now HEAD on `/health`, `/health/ready` gets the GET status and headers
+  (`Content-Type`, `Content-Length`), no body, 503 when not ready. The API already answered HEAD (Fastify
+  `exposeHeadRoutes` keeps `config.public`); tests added for HEAD vs GET of all four API URLs, ready and
+  not ready, and HEAD of protected/unknown routes stays 401. Runbook step 12: HEAD monitors, `curl -sI`
+  check, Keyword monitor (GET) as the free alternative. CLAUDE.md Auth notes HEAD.
+
+**Verified**
+
+- `bash deploy/tests/run.sh`: exit 0, "49 passed, 0 failed", 1 s.
+- shellcheck v0.11.0 (`-x`) on `backup.sh`, `check.sh`, `lib.sh`, `laptop/organizer-backup-pull.sh`,
+  `tests/run.sh`: exit 0.
+- `pnpm format:check`: exit 0.
+- The rsync filter checked with real rsync: `offsite/`, `*.partial`, `last-purge.status` not copied.
+- With `DB_TEST_ADMIN_URL` (scratch postgres:16): `pnpm lint` exit 0 (15 s), `pnpm typecheck` exit 0
+  (26 s), `pnpm format:check` exit 0 (9 s), `pnpm test` exit 0 (55 s): api 33 files / 459 tests, collab
+  4 / 45, web 36 / 442, shared 16 / 205, rules 4 / 213, tokens 1 / 99, auth 2 / 26, editor 2 / 11, db 1 / 8,
+  all passed, none skipped. `pnpm db:test` not run (no `psql` on this host; no schema change).
+
+**Open**
+
+- Server and laptop steps (key, authorized_keys line, units) not run; nothing tested on the real server.
+- `deploy:test` is not in CI.
+- The production HEAD 404 on `/api/health/ready` is not reproduced by the current API code; after the
+  next deploy check `curl -sI https://organizer.zettelkast.com/api/health/ready` (older image, or
+  something in front of Caddy).
+
 ## 2026-12-26 · Deployment setup for organizer.zettelkast.com and pre-deploy follow-ups
 
 Not committed yet.

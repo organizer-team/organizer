@@ -12,7 +12,7 @@ Layout on the server (all in `/srv/organizer`, owned by the deploy user, who is 
 | `api.env`, `collab.env`, `migrate.env`                    | container environments (`deploy/*.env.example`), mode 600      |
 | `lib.sh`, `deploy.sh`, `backup.sh`, `restore-check.sh`, `check.sh`, `purge-trash.sh` | from `deploy/`                  |
 | `init-roles.sql`                                          | database roles (first deploy only)                             |
-| `backups/{daily,weekly,premigrate,offsite}`               | dumps (mode 700), `backups/last-backup.status`                 |
+| `backups/{daily,weekly,premigrate}`                       | dumps (mode 700), `backups/last-backup.status`; `offsite/` only with a Storage Box |
 | `deploy-history`                                          | one line per successful deploy: time and tag                   |
 | `logs/cron.log`                                           | cron output                                                    |
 
@@ -45,8 +45,9 @@ organizer's own older image tags by name (keeps the current and the previous dep
    Generate three database passwords and the postgres password (`openssl rand -base64 32 | tr -d '/+='`);
    put them in `.env` (`POSTGRES_PASSWORD`), `api.env` (organizer_api), `collab.env`
    (organizer_collab_login), `migrate.env` (organizer_owner). Set `ORGANIZER_TAG` in `.env` to the tag
-   to deploy (the full SHA of the current main, see the Images workflow run). Fill the Storage Box,
-   `AGE_RECIPIENT` and `ALERT_EMAIL` settings (see [`backup-restore.md`](backup-restore.md)).
+   to deploy (the full SHA of the current main, see the Images workflow run). Fill `ALERT_EMAIL`; leave
+   the Storage Box settings and `AGE_RECIPIENT` empty (optional off-site upload, see
+   [`backup-restore.md`](backup-restore.md)).
 5. **Network.** `docker network inspect edge` must exist (finance-tracker uses it).
 6. **Database and roles** (order matters: the baseline creates the group roles):
    ```sh
@@ -79,7 +80,12 @@ organizer's own older image tags by name (keeps the current and the previous dep
     `echo test | mail -s test <ALERT_EMAIL>`. Without it alerts only reach `logs/cron.log`.
 12. **Uptime check.** UptimeRobot (free): two HTTP(s) monitors, interval 5 minutes, alert contact
     your email: `https://organizer.zettelkast.com/api/health/ready` and
-    `https://organizer.zettelkast.com/collab/health/ready` (both must answer 200 `{"status":"ok",…}`).
+    `https://organizer.zettelkast.com/collab/health/ready` (both answer 200; a GET also returns `{"status":"ok",…}`).
+    The monitors use the default method, HEAD (the free plan cannot change it); both services answer
+    HEAD with the same status as GET (503 when not ready) and no body. Check:
+    `curl -sI https://organizer.zettelkast.com/api/health/ready` and `…/collab/health/ready` → 200.
+    Free alternative that uses GET: a Keyword monitor on the same URLs, keyword `"status":"ok"`,
+    alert when the keyword does not exist.
 13. **Smoke test** (two browsers, for example Firefox and a Chrome private window):
     1. `https://organizer.zettelkast.com` → Continue with Google → signed in; Settings shows the version.
     2. Create a task in the Inbox; it appears in the other browser without reloading (SSE live).
@@ -90,12 +96,18 @@ organizer's own older image tags by name (keeps the current and the previous dep
        `/` has `no-cache`.
     6. Reload a deep link (for example `/settings`): the app loads (SPA fallback).
 14. **Backups.** Run `./backup.sh` once by hand, then `./restore-check.sh`; both exit 0.
+    `backups/last-backup.status` ends with `(local only)` without a Storage Box: that is fine.
+15. **Laptop pull** (off-site copy): on the server `command -v rrsync` (`/usr/bin/rrsync`, package
+    `rsync`); set up the key, the restricted `authorized_keys` line and the user timer on the laptop
+    as in [`deploy/laptop/README.md`](../../deploy/laptop/README.md); the first manual pull prints
+    `organizer-backup-pull: ok`. Hetzner snapshots of the whole disk stay the "server lost" layer.
 
 ### Before inviting other people
 
 - `/privacy` and `/terms` are drafts (placeholder text, marked "Draft"). Real texts are required
   before anyone but Sergey uses the site.
-- Off-site backup and restore check have run at least once (step 14).
+- Backup and restore check have run at least once (step 14) and the laptop has pulled the dumps
+  (step 15).
 
 ## Regular deploy
 
@@ -168,7 +180,7 @@ organizer's own older image tags by name (keeps the current and the previous dep
 
 | Time (server) | Script             | What                                                          |
 | ------------- | ------------------ | ------------------------------------------------------------- |
-| 03:15 daily   | `backup.sh`        | dump, weekly copy on Sundays, encrypted off-site copy, status |
+| 03:15 daily   | `backup.sh`        | dump, weekly copy on Sundays, status (off-site upload only with a Storage Box) |
 | 03:45 daily   | `purge-trash.sh`   | `purge_trash('30 days')` (after the backup), status file      |
 | 04:30 Sunday  | `restore-check.sh` | restore the newest dump into a throwaway container, counts    |
 | 07:00 daily   | `check.sh`         | alert if backup or purge failed / is old, or disk > 85%       |

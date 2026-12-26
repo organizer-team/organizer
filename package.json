@@ -16,6 +16,7 @@
     "db:codegen": "sh db/codegen.sh",
     "db:migrate": "pnpm --filter @organizer/db migrate",
     "db:check-snapshot": "sh db/check-snapshot.sh",
+    "deploy:test": "bash deploy/tests/run.sh",
     "dev:api": "pnpm --filter @organizer/api dev",
     "build:api": "pnpm --filter @organizer/api build",
     "start:api": "pnpm --filter @organizer/api start",

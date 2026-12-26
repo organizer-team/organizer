@@ -1,0 +1,6 @@
+[Unit]
+Description=Pull organizer database dumps from the server
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/organizer-backup-pull.sh

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Nightly backup of the organizer database (cron, see crontab.example).
-#   backup.sh            daily dump; on Sundays also a weekly copy; encrypted off-site copy
+#   backup.sh            daily dump; on Sundays also a weekly copy; encrypted off-site copy only
+#                        when STORAGE_BOX_HOST is set (empty: local only, the laptop pulls the dumps)
 #   backup.sh premigrate pre-migration dump only (deploy.sh), path printed on stdout
 # Local dumps (plain pg_dump -Fc, directory 0700) in /srv/organizer/backups/{daily,weekly,premigrate};
 # keeps 7 daily, 4 weekly, 3 pre-migration. Off-site: age-encrypted copies, mirrored with rsync over
-# SSH (port 23) to the Storage Box. Writes backups/last-backup.status ("<time> ok|failed <detail>").
+# SSH (port 23) to the Storage Box, only when STORAGE_BOX_HOST is set (then AGE_RECIPIENT,
+# STORAGE_BOX_USER and STORAGE_BOX_PATH are required). Writes backups/last-backup.status
+# ("<time> ok|failed <detail>"; "... (local only)" without a Storage Box).
 # Exits non-zero on any failure.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,7 +18,7 @@ load_env
 mode=${1:-daily}
 stamp=$(date -u +%Y%m%d-%H%M%S)
 umask 077
-mkdir -p "${BACKUP_DIR:?}/daily" "${BACKUP_DIR:?}/weekly" "${BACKUP_DIR:?}/premigrate" "${BACKUP_DIR:?}/offsite"
+mkdir -p "${BACKUP_DIR:?}/daily" "${BACKUP_DIR:?}/weekly" "${BACKUP_DIR:?}/premigrate"
 
 if [ "$mode" = premigrate ]; then
   out="${BACKUP_DIR:?}/premigrate/organizer-$stamp-${ORGANIZER_TAG:-none}.dump"
@@ -36,9 +39,13 @@ on_exit() {
 }
 trap on_exit EXIT
 
-: "${AGE_RECIPIENT:?set AGE_RECIPIENT in .env}"
-: "${STORAGE_BOX_HOST:?}" "${STORAGE_BOX_USER:?}" "${STORAGE_BOX_PATH:?}"
-port=${STORAGE_BOX_PORT:-23}
+offsite=false
+if [ -n "${STORAGE_BOX_HOST:-}" ]; then
+  offsite=true
+  : "${AGE_RECIPIENT:?set AGE_RECIPIENT in .env}"
+  : "${STORAGE_BOX_USER:?}" "${STORAGE_BOX_PATH:?}"
+  port=${STORAGE_BOX_PORT:-23}
+fi
 
 step=dump
 daily="${BACKUP_DIR:?}/daily/organizer-$stamp.dump"
@@ -48,6 +55,14 @@ if [ "$(date -u +%u)" = 7 ]; then
 fi
 keep_newest "${BACKUP_DIR:?}/daily" 7
 keep_newest "${BACKUP_DIR:?}/weekly" 4
+
+if [ "$offsite" = false ]; then
+  step=finished
+  printf '%s ok %s (%s bytes) (local only)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(basename "$daily")" \
+    "$(stat -c %s "$daily")" >"$status_file"
+  log "backup ok (local only): $daily"
+  exit 0
+fi
 
 step=encrypt
 # The off-site directory mirrors daily/ and weekly/ encrypted (only new files are encrypted).

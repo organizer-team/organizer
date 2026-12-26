@@ -184,7 +184,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 
 - Every API route needs a valid Keycloak access token (`Authorization: Bearer <token>`, header only); the verified
   identity is resolved to our user (see the flow below). Mark a route public with `config: { public: true }` (only `GET /health`,
-  `GET /health/ready`, their aliases `GET /api/health` and `GET /api/health/ready` (bodies `{ status, version }`,
+  `GET /health/ready`, their aliases `GET /api/health` and `GET /api/health/ready` (bodies `{ status, version }`; HEAD answers each of them like GET without a body, in collab too,
   `version` = `APP_VERSION`), `GET /api/client-config` and `POST /api/client-errors` so far). Failures get 401, `WWW-Authenticate: Bearer error="invalid_token"`, body `{"error":"unauthorized"}`.
   When the signing keys cannot be fetched (Keycloak unreachable, timeout, bad JWKS response; `@organizer/auth`
   `createKeySet`, `AccessTokenError` reason `unavailable`) the answer is 503 `{"error":"auth_unavailable"}` with
@@ -784,6 +784,8 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
 - Tokens (`packages/tokens`, colours for Calm/Vivid × Light/Dark, contrast check in its tests): test (targeted)
   `pnpm --filter @organizer/tokens test`; regenerate the committed CSS with `pnpm --filter @organizer/tokens
 generate` (a drift test fails otherwise). No raw hex colours in `apps/web/src` (a test greps for them).
+- Deploy script tests: `pnpm deploy:test` (`deploy/tests/run.sh`, plain bash with fakes on PATH; shellcheck
+  via `docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 -x <scripts>`); not in CI yet.
 - Deploy (`deploy/`, `docs/deploy/runbook.md`): image build `docker build -f apps/<api|collab|web>/Dockerfile
 --build-arg GIT_SHA=<sha> .`; local stack smoke `bash deploy/local-smoke.sh up|down` (removes its images by
   name); images are built by `.github/workflows/images.yml`, deployed by `deploy.yml` (`deploy/deploy.sh`).

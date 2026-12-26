@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers of the organizer deploy scripts (sourced, not run). Bash.
 # Reads /srv/organizer/.env (ORGANIZER_DIR overrides the directory, for tests).
 ORGANIZER_DIR=${ORGANIZER_DIR:-/srv/organizer}
