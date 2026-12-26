@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily pull of organizer database dumps
+
+[Timer]
+OnCalendar=*-*-* 09:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

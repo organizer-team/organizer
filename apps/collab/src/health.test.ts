@@ -64,4 +64,33 @@ describe('collab health endpoints', () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({ status: 'unavailable', version: 'dev' });
   });
+
+  it('HEAD /health and /health/ready answer like GET without a body', async () => {
+    const base = await start({ APP_VERSION: 'f00ba4' });
+    for (const path of ['/health', '/health/ready']) {
+      const get = await fetch(base + path);
+      const getBody = await get.text();
+      const head = await fetch(base + path, { method: 'HEAD' });
+      expect(head.status, path).toBe(200);
+      expect(head.headers.get('content-type'), path).toBe(get.headers.get('content-type'));
+      expect(head.headers.get('content-length'), path).toBe(String(Buffer.byteLength(getBody)));
+      expect(await head.text(), path).toBe('');
+    }
+  });
+
+  it('HEAD /health/ready answers 503 when not ready, like GET', async () => {
+    const base = await start({}, () => false);
+    const get = await fetch(`${base}/health/ready`);
+    const head = await fetch(`${base}/health/ready`, { method: 'HEAD' });
+    expect(get.status).toBe(503);
+    expect(head.status).toBe(503);
+    expect(head.headers.get('content-length')).toBe(String((await get.text()).length));
+    expect(await head.text()).toBe('');
+  });
+
+  it('HEAD of an unknown path stays 404', async () => {
+    const base = await start({});
+    const res = await fetch(`${base}/nope`, { method: 'HEAD' });
+    expect(res.status).toBe(404);
+  });
 });

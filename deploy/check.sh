@@ -3,6 +3,9 @@
 # is missing or older than 26 h, or the root file system is more than 85% full. Mail through `mail` or `sendmail` (the
 # server needs a working MTA such as msmtp-mta, see the runbook); without one the alert goes to
 # stderr and the exit status is 1, so cron's own mail or log shows it.
+# A local-only backup ("... ok ... (local only)", no Storage Box configured) is fine: Storage Box
+# settings are optional and not checked. Whether the laptop pulled the dumps cannot be seen here
+# (rrsync leaves no trace on the server); the laptop's pull script notifies instead.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=deploy/lib.sh

@@ -24,6 +24,40 @@ describe('health endpoints with a fake db', () => {
     app = undefined;
   });
 
+  // UptimeRobot's free plan checks with HEAD: Fastify's exposeHeadRoutes adds a HEAD route for each
+  // GET, which keeps `config.public`, so no token is needed.
+  it('HEAD of every health URL answers like GET (status, headers), without a body', async () => {
+    app = await buildApp({ config, keySet, db: fakeDb() });
+    for (const url of ['/health', '/health/ready', '/api/health', '/api/health/ready']) {
+      const get = await app.inject({ method: 'GET', url });
+      const head = await app.inject({ method: 'HEAD', url });
+      expect(head.statusCode, url).toBe(200);
+      expect(head.headers['content-type'], url).toBe(get.headers['content-type']);
+      expect(head.headers['content-length'], url).toBe(get.headers['content-length']);
+      expect(head.body, url).toBe('');
+    }
+  });
+
+  it('HEAD of the readiness URLs answers 503 when the query fails, like GET', async () => {
+    app = await buildApp({ config, keySet, db: fakeDb({ mode: 'failing' }) });
+    for (const url of ['/health/ready', '/api/health/ready']) {
+      const get = await app.inject({ method: 'GET', url });
+      const head = await app.inject({ method: 'HEAD', url });
+      expect(get.statusCode, url).toBe(503);
+      expect(head.statusCode, url).toBe(503);
+      expect(head.headers['content-length'], url).toBe(get.headers['content-length']);
+      expect(head.body, url).toBe('');
+    }
+  });
+
+  it('HEAD of a protected or unknown route without a token stays 401', async () => {
+    app = await buildApp({ config, keySet, db: fakeDb() });
+    for (const url of ['/api/me', '/api/nope']) {
+      const res = await app.inject({ method: 'HEAD', url });
+      expect(res.statusCode, url).toBe(401);
+    }
+  });
+
   it('GET /health answers 200 without touching the db', async () => {
     let queries = 0;
     app = await buildApp({ config, keySet, db: fakeDb({ onQuery: () => queries++ }) });

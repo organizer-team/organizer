@@ -539,6 +539,16 @@ describe('public routes', () => {
     expect(res.json()).toEqual({ status: 'ok', version: 'dev' });
   });
 
+  it('HEAD of the health URLs is public too (no token, or an invalid one)', async () => {
+    for (const url of ['/health', '/health/ready', '/api/health', '/api/health/ready']) {
+      for (const headers of [{}, { authorization: 'Bearer not-a-token' }]) {
+        const res = await app.inject({ method: 'HEAD', url, headers });
+        expect(res.statusCode, url).not.toBe(401);
+        expect(res.body, url).toBe('');
+      }
+    }
+  });
+
   it('GET /api/client-config works without a token and answers the configured versions', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/client-config' });
     expect(res.statusCode).toBe(200);

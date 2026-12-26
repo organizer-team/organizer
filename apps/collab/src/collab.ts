@@ -538,19 +538,26 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     }
   }
 
-  function sendJson(res: ServerResponse, status: number, body: unknown): void {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(body));
+  /** HEAD gets the same status and headers as GET (Content-Length of the GET body), no body. */
+  function sendJson(res: ServerResponse, status: number, body: unknown, head = false): void {
+    const text = JSON.stringify(body);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(text),
+    });
+    res.end(head ? undefined : text);
   }
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = (req.url ?? '/').split('?')[0];
     const version = config.appVersion;
-    if (req.method === 'GET' && path === '/health')
-      return sendJson(res, 200, { status: 'ok', version });
-    if (req.method === 'GET' && path === '/health/ready') {
+    // HEAD is answered like GET (uptime monitors such as UptimeRobot's free plan use HEAD).
+    const head = req.method === 'HEAD';
+    const getOrHead = head || req.method === 'GET';
+    if (getOrHead && path === '/health') return sendJson(res, 200, { status: 'ok', version }, head);
+    if (getOrHead && path === '/health/ready') {
       const ok = await ready();
-      return sendJson(res, ok ? 200 : 503, { status: ok ? 'ok' : 'unavailable', version });
+      return sendJson(res, ok ? 200 : 503, { status: ok ? 'ok' : 'unavailable', version }, head);
     }
     sendJson(res, 404, { error: 'not_found' });
   }
