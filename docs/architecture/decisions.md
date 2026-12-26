@@ -67,7 +67,7 @@ Rejected alternatives:
 - Date: 2026-11-27
 
 Context: the schema, with its triggers and policies, is hand-written SQL, and the database stays the single
-source of truth (ADR-002, ADR-003). Sergey is comfortable with SQL.
+source of truth (ADR-002, ADR-003). The team is comfortable with SQL.
 
 Decision: Kysely (typed SQL query builder) on `pg`, with types generated from the live database by
 `kysely-codegen`. Every request runs in a transaction that starts with `set local role organizer_app` and
@@ -92,7 +92,7 @@ Rejected alternatives:
 - Status: Accepted
 - Date: 2026-11-27
 
-Context: finance-tracker already uses a Keycloak 26 at auth.zettelkast.com, with registration, Google and GitHub
+Context: other apps already use a Keycloak 26 at auth.zettelkast.com, with registration, Google and GitHub
 sign-in, password reset and themed pages.
 
 Decision: a new client `organizer` in realm `myapps` of that Keycloak. The web client and the Expo app both use
@@ -116,13 +116,13 @@ Consequences:
   confirms it on Keycloak's own "Delete account" page (`kc_action=delete_account`, ADR-025); the API holds no
   admin secret. This ends the user's sign-in to every app on the realm. The realm enables the "Delete Account"
   required action and the `account` role `delete-account`, so users of every app on it can delete their account.
-- Note (2026-12-24): Keycloak moved from auth.finance-nl.com to auth.zettelkast.com (issuer
+- Note (2026-12-24): Keycloak moved from its previous host to auth.zettelkast.com (issuer
   `https://auth.zettelkast.com/realms/myapps`). The old host only redirects (307), is retired in mid-2027 and
   must not be used.
 
 Rejected alternatives:
 
-- BFF as in finance-tracker (the server keeps the tokens and gives the browser a cookie): safer against script
+- BFF (the server keeps the tokens and gives the browser a cookie): safer against script
   injection, but two ways into the API.
 - Own sessions with argon2id: about 300 lines of security code we would own (guess).
 - Better Auth, Clerk or Auth0: a second user store.
@@ -199,7 +199,7 @@ Rejected alternatives:
 - Status: Accepted
 - Date: 2026-11-27
 
-Context: Sergey's choice: two clients, not one universal app.
+Context: the project owner's choice: two clients, not one universal app.
 
 Decision: the web client is a React 19 + Vite app with TanStack Router and Query; the Expo app uses the same
 data layer ideas. They share `packages/shared` (types, Zod schemas, API client, query hooks, the `baseVersion`
@@ -246,20 +246,18 @@ Rejected alternatives:
 - Status: Accepted
 - Date: 2026-11-27
 
-Context: one host already runs Keycloak and finance-tracker.
+Context: one host already runs Keycloak and another app.
 
-Decision: a separate stack next to finance-tracker: its own PostgreSQL 16 container (not shared with Keycloak or
-finance-tracker, on its own network), `organizer-api`, `organizer-collab` and `organizer-web` (nginx with the
+Decision: a separate stack next to the other app: its own PostgreSQL 16 container (not shared with Keycloak or
+the other app, on its own network), `organizer-api`, `organizer-collab` and `organizer-web` (nginx with the
 built web client). The host's Caddy routes a new subdomain over the shared edge network: `/api` to the API,
-`/collab` to Hocuspocus (WebSocket), the rest to the web container. A nightly `pg_dump` with a restore test
-follows finance-tracker's backup setup. The deploy script should be much simpler than finance-tracker's
-`deploy.sh` (CI check, backup, start, health check). Mobile builds go through EAS Build.
+`/collab` to Hocuspocus (WebSocket), the rest to the web container. A nightly `pg_dump` runs with a
+weekly restore test, and a simple deploy script handles CI check, backup, start and health check. Mobile builds go through EAS Build.
 
 Consequences:
 
-- One machine carries Keycloak, finance-tracker and organizer, so one outage hits all three.
-- Memory use is 38%, but the disk (37 GB, 43% used) is the tighter limit: plan old-image cleanup and backup
-  retention.
+- One machine carries Keycloak, the other app and organizer, so one outage hits all three.
+- The disk is the tighter limit: plan old-image cleanup and backup retention.
 - Serverless platforms do not fit, because the API and Hocuspocus need long-lived WebSocket, SSE and LISTEN
   connections.
 
@@ -270,7 +268,7 @@ Rejected alternatives:
 
 ## ADR-015: Drop guest mode
 
-- Status: Accepted (confirmed by Sergey)
+- Status: Accepted
 - Date: 2026-11-27
 
 Context: registration through Keycloak is open (ADR-009), so anyone can register.
@@ -549,8 +547,8 @@ Consequences:
 - `users.keycloak_sub` and `users.email` become nullable for tombstones; `resolveUser` and the
   `users_select` policy change.
 - The personal-space guard allows trashing only inside `delete_account`.
-- The realm `myapps` is shared (ADR-009): deleting an account removes the user's sign-in to every app on it
-  (such as finance-tracker). ST-06 warns about this on screen.
+- The realm `myapps` is shared (ADR-009): deleting an account removes the user's sign-in to every app on it.
+  ST-06 warns about this on screen.
 - If the user cancels Keycloak's page, the Organizer data is gone but the Keycloak account remains; sign-in
   answers 403 `account_deleted` and offers to finish the deletion (accepted).
 - Realm `myapps` must enable the "Delete Account" required action and give users the `account` role
@@ -563,7 +561,7 @@ Keycloak user (the user asked for the sign-in to go too, decision 38); calling K
 transaction (a slow or failed call would hold or undo the Organizer deletion); a service account with the
 Keycloak admin API (rejected 2026-12-12: a powerful secret in the API).
 
-Note (2026-12-17, decided by Sergey): invite emails and the avatar.
+Note (2026-12-17, decided): invite emails and the avatar.
 
 - Invite emails: `delete_account` sets `space_invites.email` to null on every invite the user accepted
   (`accepted_by` the user), so no address of the deleted person stays; the row stays as history ("used",
@@ -580,7 +578,7 @@ Note (2026-12-17, decided by Sergey): invite emails and the avatar.
   deletion is refused by `t8_owner` (it re-reads the creator `for key share`: 42501 `account_deleted`,
   403), and a second concurrent `delete_account` gets 42501 `account_deleted` (403).
 
-Note (2026-12-17, decided by Sergey): expired and revoked invites sent to a deleted user's email keep that
+Note (2026-12-17, decided): expired and revoked invites sent to a deleted user's email keep that
 address. `delete_account` clears `email` only on the invites the user accepted; an expired or revoked
 invite was never accepted, so it stays as the owner sent it (like a pending one). No code change.
 
@@ -589,7 +587,7 @@ invite was never accepted, so it stays as the owner sent it (like a pending one)
 - `@blocknote/server-util` converts Yjs state to blocks in Node without a browser.
 - BlockNote with the Hocuspocus provider works inside an Expo WebView (keyboard, selection, token handoff).
 - Expo has a workable SSE library for the live-update stream.
-- The Hetzner disk (37 GB, 43% used) has room for another PostgreSQL, images and backups; plan cleanup and
+- The host disk has room for another PostgreSQL, images and backups; plan cleanup and
   retention.
 - PgBouncer in transaction mode is compatible with `set_config(..., true)` (ADR-006).
 - dbmate or node-pg-migrate for migrations (ADR-008).
@@ -696,7 +694,7 @@ global change of a catalog function that PostgreSQL has not audited as leakproof
 information about the arguments, also through errors), needing a superuser on every server); accepting 1.1 s (it grows with the account and misses the
 200 ms target for every query).
 
-Note 2026-12-16 (decided by Sergey): document text is searched only when the query has a run of 3 or more
+Note 2026-12-16 (decided): document text is searched only when the query has a run of 3 or more
 consecutive letters or digits (Unicode Alphabetic and decimal digits); otherwise titles only. Without such
 a run the pattern has no trigram, so the text pass read every document (0.5–0.8 s for `qz`), while short
 queries are typed in `[[` suggestions and Cmd/Ctrl+K, where titles are what users look for. `q` is

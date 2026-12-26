@@ -596,9 +596,8 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
 - `is_valid_rrule` is checked against the shared RRULE vectors
   (`packages/rules/src/rrule-vectors.json`, also used by the `@organizer/rules` tests); `run.sh` passes the
   file's content as the psql variable `rrule_vectors` (no file path inside the server).
-- Review item 16 (documents current behaviour, fix queued for plan section 7): `write_revision` trusts
-  `app.revision_op` and `app.restored_from`, so `organizer_app` can forge a revision's `op` (on an update)
-  and `restored_from` (on any write); the checks assert that it can today.
+- Review item 16: `write_revision` records a restore only for a row marked in `restore_marks` (migration
+  0002); the settings `app.revision_op` and `app.restored_from` are no longer read.
 - Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
   message fragment or the constraint name; a self-test shows that `test.fails` rejects a wrong code or message.
 - `keycloak_sub` is required for a live user and unique; two users with different `keycloak_sub` may share

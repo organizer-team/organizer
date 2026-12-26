@@ -277,5 +277,13 @@ rc=0; run_pull || rc=$?
 check "pull stale (40 h): non-zero" test "$rc" -ne 0
 check "pull stale (40 h): notify-send called" called notify-send
 
+setup_pull
+rc=0; env -u ORGANIZER_PULL_REMOTE REAL_RSYNC="$real_rsync" ORGANIZER_PULL_DEST="$dest" \
+  ORGANIZER_PULL_KEY="$tmp/key" bash "$deploy/laptop/organizer-backup-pull.sh" >"$tmp/out" 2>&1 || rc=$?
+check "pull without ORGANIZER_PULL_REMOTE: non-zero" test "$rc" -ne 0
+check "pull without ORGANIZER_PULL_REMOTE: message names it and the README" \
+  bash -c 'grep -q "ORGANIZER_PULL_REMOTE is not set" "$1" && grep -q "deploy/laptop/README.md" "$1"' _ "$tmp/out"
+check "pull without ORGANIZER_PULL_REMOTE: rsync not called" bash -c '! grep -q "^rsync " "$1"' _ "$calls"
+
 printf '\n%s passed, %s failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

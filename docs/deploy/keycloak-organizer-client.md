@@ -1,10 +1,10 @@
 # Keycloak: the `organizer` client (web sign-in)
 
-Checklist for the shared Keycloak (realm `myapps`). Sergey applies it; the code does not change
-Keycloak. Ticked entries are configured and verified in production (all boxes checked 2026-12-26; 2026-12-24: a manual sign-in against
-`https://auth.zettelkast.com/realms/myapps` passed with Google and GitHub, reload, second tab, sign-out in
-all tabs, deep link return, silent refresh); the others are not recorded yet: each says
-what to check and where to click; tick it only after checking (Sergey). The deploy runbook
+Checklist for the shared Keycloak (realm `myapps`), applied by a realm administrator; the code does
+not change Keycloak. Each entry says what to check and where to click (all entries verified
+2026-12-26; 2026-12-24: a manual sign-in against `https://auth.zettelkast.com/realms/myapps` passed
+with Google and GitHub, reload, second tab, sign-out in all tabs, deep link return, silent refresh).
+The deploy runbook
 ([`runbook.md`](runbook.md), first deploy step 2) points here.
 
 Needed by the web sign-in (Authorization Code + PKCE, `apps/web`) and by the API's role check (403 `no_access` without the client role `user`).
@@ -51,7 +51,7 @@ Needed by the web sign-in (Authorization Code + PKCE, `apps/web`) and by the API
 ## Realm `myapps` (Realm settings → Tokens / Sessions)
 
 - [x] **Revoke Refresh Token: On**, **Refresh Token Max Reuse: 0** (refresh-token rotation). Note:
-      this is realm-wide and already on for finance-tracker. The web app refreshes in exactly one tab
+      this is realm-wide, so it applies to the other apps on the realm too. The web app refreshes in exactly one tab
       at a time (Web Lock), so a rotated token is never reused.
       Check: Realm settings → tab **Tokens** → section **Refresh tokens** → **Revoke Refresh Token**
       On and **Refresh Token Max Reuse** `0`.
@@ -65,7 +65,7 @@ Needed by the web sign-in (Authorization Code + PKCE, `apps/web`) and by the API
       settings**: **Client Session Idle** / **Client Session Max** empty (inherit) unless decided
       otherwise.
       Recorded 2026-12-26: SSO Session Idle 30 min, SSO Session Max 10 h (realm values, shared with
-      finance-tracker); client overrides empty.
+      the other apps on the realm); client overrides empty.
 
 ## Identity providers (`kc_idp_hint`)
 

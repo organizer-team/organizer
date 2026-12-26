@@ -22,7 +22,7 @@ const types = (doc) => doc.map((b) => b.type + ':' + (b.children || []).map((c) 
   const a = await open('alice');
   const b = await open('bob');
 
-  // 1. Alice builds a document with every block kind Sergey asked about.
+  // 1. Alice builds a document with every block kind under test.
   await a.evaluate(() => {
     window.editor.replaceBlocks(window.editor.document, [
       { type: 'heading', props: { level: 1 }, content: 'Project notes' },

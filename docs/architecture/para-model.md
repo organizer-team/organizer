@@ -9,7 +9,7 @@ is a historical sketch (the applied SQL may differ).
 
 Every SQL block in this document is a **sketch, not applied** (see the note above: historical sketches; implemented, `db/schema.sql` is the source of truth). `db/schema.sql` stays the source of truth;
 the sketches show intent (columns, constraints, policies) and are written out in full only in the
-implementation steps of section l. The choices that the user stories left open were decided by Sergey on
+implementation steps of section l. The choices that the user stories left open were decided on
 2026-12-12; they are marked "decided 2026-12-12" where they appear.
 
 Story ids (PA-01, TK-10, …) and decision numbers (D21, …) refer to `docs/user-stories.md`.
@@ -1007,7 +1007,7 @@ the page rows are still read under RLS. Order: title matches, then text matches;
 `spaceId` space first, then `updated_at desc, id`. `snippet` can be absent for a text match when the
 match's position cannot be mapped.
 
-Note 2026-12-16 (ADR-026, decided by Sergey): document text is searched only when `q` has a run of 3
+Note 2026-12-16 (ADR-026, decided): document text is searched only when `q` has a run of 3
 or more consecutive letters or digits (Unicode; the characters pg_trgm makes trigrams of); otherwise
 titles only (no trigram, so the text pass read every document: 0.5–0.8 s). The page says
 `textSearched` so the client can show "Type one more character to search in document text". `[[`
@@ -1107,11 +1107,11 @@ name is `coalesce(display_name, idp_name)` (ST-02 c4). `email` and `avatar_url` 
     token of the deleted account is refused for good; the trigger means no new user can ever be created
     for that `sub`. Signing in later with the same provider account, after the Keycloak user is gone,
     creates a new Keycloak user with a new `sub` and so a normal new Organizer account (ST-06 c5). The
-    privacy texts (written by Sergey) must say that the `sub` is kept forever.
+    privacy texts (written by the project owner) must say that the `sub` is kept forever.
   - Realm configuration (deploy item, l): in realm `myapps` enable the "Delete Account" required action and
     give users the `account` client role `delete-account` (through the default roles); add the kc_action
     return page to the `organizer` client's valid redirect URIs. Side effect, accepted: on the shared
-    realm, users of every app (such as finance-tracker) can then delete their Keycloak account from the
+    realm, users of every app on it can then delete their Keycloak account from the
     account console.
 - `delete_user_spaces` (hard delete of solely owned spaces) is removed with the hard user delete.
 
@@ -1241,7 +1241,7 @@ Tests and code that must change:
 | 8 | ST-02: display name length? | 1–100, trimmed (i.8) |
 | 9 | ST-03/ST-04: preferences per account? | Yes, in `users.settings` (i.8) |
 | 10 | ST-06: delete the Keycloak user too? | Yes: the user deletes it on Keycloak's own "Delete account" page right after `DELETE /api/me`; no admin secret in the API (i.8) |
-| 11 | ST-07: who writes the policy texts? | Sergey writes them; the app links to /privacy and /terms on organizer.zettelkast.com |
+| 11 | ST-07: who writes the policy texts? | The project owner writes them; the app links to /privacy and /terms on organizer.zettelkast.com |
 | 12 | MB-02: association files on the domain? | Deploy task; no API change (static files at the proxy) |
 
 ## l. Risks and implementation plan
@@ -1266,7 +1266,7 @@ Risks:
   `item_links` cover it.
 - **Library choice** (`rrule`, `luxon`) adds third-party code to the API bundle; check size and maintenance.
 - **Shared Keycloak realm.** Deleting an account deletes the Keycloak user of the realm `myapps`, which
-  removes access to every app on it (such as finance-tracker). Mitigations: the warning on the ST-06 screen
+  removes access to every app on it. Mitigations: the warning on the ST-06 screen
   and typing the email to confirm. Enabling self-service deletion in the realm also lets users of every app
   delete their Keycloak account from the account console (accepted).
 - **Cancelled Keycloak deletion.** The user may cancel or close Keycloak's page after `DELETE /api/me`,

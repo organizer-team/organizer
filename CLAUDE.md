@@ -172,7 +172,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Handlers touch user data only through `withUserTx(db, request.user.id, (trx) => …)` (`apps/api/src/db/with-user-tx.ts`: `set local role organizer_app`, `set_config('app.user_id', …, true)`, commit or rollback), never through `db` directly.
 - The API's database login role is a member of `organizer_app` and `organizer_auth` (`with inherit false`) and has no table privileges of its own. `createDb` sets `statement_timeout` (default 10 s, `statementTimeoutMillis`) on every pooled connection.
 - Response shapes are Zod schemas in `@organizer/shared` (`MeResponse`, `SpacesResponse`, …); handlers `.parse()` before sending.
-- The host disk is 37 GB (43% used on 2026-11-27) and is the tight limit; keep images and backups small. The prune ban is in "Git, shell, Docker".
+- The host disk is the tight limit; keep images and backups small. The prune ban is in "Git, shell, Docker".
 
 ## CI
 

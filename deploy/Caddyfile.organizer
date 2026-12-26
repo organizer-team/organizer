@@ -1,6 +1,6 @@
 # Site file of organizer.zettelkast.com for the shared Caddy (install with `caddy-site install`,
 # see docs/deploy/runbook.md). The shared Caddy is on the Docker network `edge` and reaches the
-# containers by name. TLS: Caddy's automatic certificate (Cloudflare record is DNS only).
+# containers by name. TLS: Caddy's automatic certificate (the DNS record is not proxied).
 #
 # CSP script-src hash: sha256 of the inline theme script in apps/web/index.html (the text between
 # <script> and </script>, exactly). Recompute after changing that script:
