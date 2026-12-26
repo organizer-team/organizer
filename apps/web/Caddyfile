@@ -1,0 +1,29 @@
+# Web container (organizer-web): serves the static build on :8080, plain HTTP, behind the shared
+# Caddy (TLS and security headers live there, deploy/Caddyfile.organizer).
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	root * /srv
+	encode zstd gzip
+
+	# Hashed build output: cache for a year.
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+
+	# Everything else (index.html and the SPA fallback): always revalidate.
+	@notAssets not path /assets/*
+	header @notAssets Cache-Control "no-cache"
+
+	# A missing hashed asset is a real 404, never index.html.
+	handle /assets/* {
+		file_server
+	}
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

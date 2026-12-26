@@ -100,11 +100,16 @@ function RedirectToSignIn() {
   return <Navigate to="/signin" replace />;
 }
 
-/** ON-02 c2 and c6: a token without email or a deleted account (403 `account_deleted` from `/api/me`) sees one screen on every protected route. */
+/**
+ * ON-02 c2 and c6: a token without email or a deleted account (403 `account_deleted` from `/api/me`)
+ * sees one screen on every protected route. The missing-email screen is rendered only here (from
+ * `/api/me` or `/api/spaces`), so its state (a failed account switch) survives either query failing.
+ */
 function AccountGate() {
   const me = useMe();
+  const spaces = useSpaces();
   if (isAccountDeleted(me.error)) return <AccountDeletedScreen />;
-  if (isMissingEmail(me.error)) return <MissingEmailScreen />;
+  if (isMissingEmail(me.error) || isMissingEmail(spaces.error)) return <MissingEmailScreen />;
   return <Outlet />;
 }
 
@@ -149,7 +154,7 @@ function LoadError({ what, onRetry }: { what: string; onRetry: () => void }) {
 function HomeRedirect() {
   const spaces = useSpaces();
   if (spaces.isPending) return <Loading />;
-  if (isMissingEmail(spaces.error)) return <MissingEmailScreen />;
+  if (isMissingEmail(spaces.error)) return <Loading />; // AccountGate shows the screen
   if (spaces.isError) return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
   const home = pickHomeSpace(spaces.data, readLastSpaceId());
   if (!home) return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
@@ -265,7 +270,7 @@ function ShellLayout() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   if (isAccountDeleted(me.error) || isAccountDeleted(spaces.error)) return <AccountDeletedScreen />;
-  if (isMissingEmail(me.error) || isMissingEmail(spaces.error)) return <MissingEmailScreen />;
+  if (isMissingEmail(me.error) || isMissingEmail(spaces.error)) return null; // AccountGate shows it
   if (spaces.isError && !spaces.data)
     return <LoadError what="spaces" onRetry={() => void spaces.refetch()} />;
   if (params.spaceId && revoked.has(params.spaceId)) return <SpaceAccessLost />;

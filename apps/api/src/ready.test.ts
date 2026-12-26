@@ -29,17 +29,39 @@ describe('health endpoints with a fake db', () => {
     app = await buildApp({ config, keySet, db: fakeDb({ onQuery: () => queries++ }) });
     const res = await app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ status: 'ok' });
+    expect(res.json()).toEqual({ status: 'ok', version: 'dev' });
     expect(queries).toBe(0);
     await app.inject({ method: 'GET', url: '/health/ready' });
     expect(queries).toBeGreaterThanOrEqual(1);
+  });
+
+  it('GET /api/health and /api/health/ready are public aliases carrying APP_VERSION', async () => {
+    const versioned = loadConfig({
+      OIDC_ISSUER: 'https://auth.example.test/realms/test',
+      DATABASE_URL: 'postgres://organizer_app:x@localhost:5432/organizer',
+      WEB_BASE_URL: 'https://web.example.test',
+      APP_VERSION: '0123abc',
+    });
+    app = await buildApp({ config: versioned, keySet, db: fakeDb() });
+    for (const url of ['/health', '/health/ready', '/api/health', '/api/health/ready']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode, url).toBe(200);
+      expect(res.json(), url).toEqual({ status: 'ok', version: '0123abc' });
+    }
+  });
+
+  it('GET /api/health/ready answers 503 with the version when the query fails', async () => {
+    app = await buildApp({ config, keySet, db: fakeDb({ mode: 'failing' }) });
+    const res = await app.inject({ method: 'GET', url: '/api/health/ready' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ status: 'unavailable', version: 'dev' });
   });
 
   it('GET /health/ready answers 200 when the query succeeds (no token needed)', async () => {
     app = await buildApp({ config, keySet, db: fakeDb() });
     const res = await app.inject({ method: 'GET', url: '/health/ready' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ status: 'ok' });
+    expect(res.json()).toEqual({ status: 'ok', version: 'dev' });
   });
 
   it('GET /health/ready answers 503 and logs a warning when the query fails', async () => {
@@ -52,7 +74,7 @@ describe('health endpoints with a fake db', () => {
     });
     const res = await app.inject({ method: 'GET', url: '/health/ready' });
     expect(res.statusCode).toBe(503);
-    expect(res.json()).toEqual({ status: 'unavailable' });
+    expect(res.json()).toEqual({ status: 'unavailable', version: 'dev' });
     expect(res.body).not.toContain('connection refused');
     const entries = lines.map(
       (l) => JSON.parse(l) as { level: number; err?: { message?: string } },
@@ -73,7 +95,7 @@ describe('health endpoints with a fake db', () => {
     });
     const res = await app.inject({ method: 'GET', url: '/health/ready' });
     expect(res.statusCode).toBe(503);
-    expect(res.json()).toEqual({ status: 'unavailable' });
+    expect(res.json()).toEqual({ status: 'unavailable', version: 'dev' });
     const entries = lines.map(
       (l) => JSON.parse(l) as { level: number; err?: { message?: string } },
     );
@@ -145,7 +167,7 @@ describe.skipIf(!adminUrl)('GET /health/ready against a real database', () => {
     app = await buildApp({ config, keySet, db });
     const res = await app.inject({ method: 'GET', url: '/health/ready' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ status: 'ok' });
+    expect(res.json()).toEqual({ status: 'ok', version: 'dev' });
   });
 
   it('survives an idle connection being terminated and answers 200 after reconnect', async () => {

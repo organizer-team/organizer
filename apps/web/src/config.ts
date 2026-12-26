@@ -26,4 +26,6 @@ export const config = {
   oidcPostLogoutUri: env.VITE_OIDC_POST_LOGOUT_URI || `${origin}/`,
   /** The co-editing server (Hocuspocus WebSocket); empty: `ws(s)://<this host>/collab`. */
   collabUrl: trimSlash(env.VITE_COLLAB_URL || sameOriginCollab()),
+  /** The build's version (git SHA, `__APP_VERSION__` from vite.config.ts); `dev` otherwise. */
+  appVersion: typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : 'dev',
 } as const;

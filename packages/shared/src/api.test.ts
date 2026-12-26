@@ -3,6 +3,8 @@ import {
   AcceptInviteBody,
   AccountDeletedResponse,
   ClientConfigResponse,
+  ClientErrorReport,
+  redactInviteTokens,
   DeleteMeBody,
   DeletionCheckResponse,
   EmailMismatchResponse,
@@ -277,5 +279,31 @@ describe('me and account schemas', () => {
           .success,
         bad,
       ).toBe(false);
+  });
+
+  it('ClientErrorReport enforces limits and rejects extra keys', () => {
+    const ok = { route: '/tasks', message: 'boom', version: 'abc', userAgent: 'UA' };
+    expect(ClientErrorReport.safeParse(ok).success).toBe(true);
+    expect(ClientErrorReport.safeParse({ ...ok, stack: 's'.repeat(8192) }).success).toBe(true);
+    expect(ClientErrorReport.safeParse({ ...ok, stack: 's'.repeat(8193) }).success).toBe(false);
+    expect(ClientErrorReport.safeParse({ ...ok, route: 'r'.repeat(501) }).success).toBe(false);
+    expect(ClientErrorReport.safeParse({ ...ok, message: 'm'.repeat(2001) }).success).toBe(false);
+    expect(ClientErrorReport.safeParse({ ...ok, version: 'v'.repeat(65) }).success).toBe(false);
+    expect(ClientErrorReport.safeParse({ ...ok, userAgent: 'u'.repeat(501) }).success).toBe(false);
+    expect(ClientErrorReport.safeParse({ ...ok, content: 'x' }).success).toBe(false);
+    const noMessage: Record<string, unknown> = { ...ok };
+    delete noMessage.message;
+    expect(ClientErrorReport.safeParse(noMessage).success).toBe(false);
+  });
+
+  it('redactInviteTokens hides invite tokens in routes, messages and stacks', () => {
+    expect(redactInviteTokens('/invite/abc_DEF-123')).toBe('/invite/[redacted]');
+    expect(redactInviteTokens('/invite/abc?x=1#h')).toBe('/invite/[redacted]?x=1#h');
+    expect(redactInviteTokens('GET https://h/api/invites/tok123 failed')).toBe(
+      'GET https://h/api/invites/[redacted] failed',
+    );
+    expect(redactInviteTokens('at "/api/invites/tok/x"')).toBe('at "/api/invites/[redacted]/x"');
+    expect(redactInviteTokens('POST /api/invites/accept')).toBe('POST /api/invites/accept');
+    expect(redactInviteTokens('/s/1/tasks')).toBe('/s/1/tasks');
   });
 });

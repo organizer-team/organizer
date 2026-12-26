@@ -1,0 +1,71 @@
+name: Deploy
+
+# Deploys an image tag to organizer.zettelkast.com: SSH to the server and run
+# /srv/organizer/deploy.sh <tag> (pull, pre-migration dump, migrate, up -d, health, image cleanup).
+# Manual (workflow_dispatch with a tag: a full git SHA of main or a v* tag) or on a v* tag push
+# (after the Images workflow pushed that tag; the job waits for the images to exist).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag (full git SHA or v* tag)'
+        required: true
+        type: string
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Check the tag
+        run: |
+          case "$TAG" in
+            '' | *[!A-Za-z0-9._-]*) echo "invalid tag: $TAG"; exit 1 ;;
+          esac
+      - name: Wait for the images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for app in api collab web; do
+            for i in $(seq 1 60); do
+              if docker manifest inspect "ghcr.io/organizer-team/organizer-$app:$TAG" >/dev/null 2>&1; then
+                echo "organizer-$app:$TAG found"; break
+              fi
+              [ "$i" -lt 60 ] || { echo "organizer-$app:$TAG not found"; exit 1; }
+              sleep 30
+            done
+          done
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "/srv/organizer/deploy.sh '$TAG'"
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy

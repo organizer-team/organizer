@@ -13,6 +13,8 @@ export type Generated<T> =
     ? ColumnType<S, I | undefined, U>
     : ColumnType<T, T | undefined, T>;
 
+export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
+
 export type ItemHome = 'inbox' | 'resources';
 
 export type Json = JsonValue;
@@ -220,6 +222,13 @@ export interface Projects {
   version: Generated<number>;
 }
 
+export interface RestoreMarks {
+  entity_id: string;
+  entity_type: EntityType;
+  txid: Int8;
+  version: number;
+}
+
 export interface Revisions {
   author_ids: Generated<string[]>;
   changed_fields: Generated<string[]>;
@@ -350,6 +359,7 @@ export interface DB {
   link_log: LinkLog;
   project_areas: ProjectAreas;
   projects: Projects;
+  restore_marks: RestoreMarks;
   revisions: Revisions;
   space_former_members: SpaceFormerMembers;
   space_invites: SpaceInvites;

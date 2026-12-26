@@ -352,6 +352,44 @@ describe('autosave per field', () => {
     expect(title).toHaveValue('Mine');
   });
 
+  it('closing while "Not saved" is shown asks "Discard unsaved text?"; Cancel keeps the panel', async () => {
+    const { store } = taskServer([t1()]);
+    const current = { ...t1(), title: 'Their title', version: 2, updatedBy: OTHER };
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, () => {
+        store.set(current.id, current);
+        return HttpResponse.json(
+          { error: 'conflict', current, conflictingFields: ['title'] },
+          { status: 409 },
+        );
+      }),
+    );
+    const { router } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine{Enter}');
+    expect(await screen.findByText('Not saved —')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
+    const ask = await screen.findByRole('dialog', { name: 'Discard unsaved text?' });
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${t1().id}`);
+    expect(title).toHaveValue('Mine');
+    await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
+    const again = await screen.findByRole('dialog', { name: 'Discard unsaved text?' });
+    await userEvent.click(within(again).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
+  });
+
+  it('closing without "Not saved" asks nothing', async () => {
+    taskServer([t1()]);
+    const { router } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    await titleBox();
+    await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('409 on the title, "Use theirs": the server title replaces the typed one', async () => {
     const { store } = taskServer([t1()]);
     const current = { ...t1(), title: 'Their title', version: 2, updatedBy: OTHER };

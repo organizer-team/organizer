@@ -32,7 +32,7 @@ async function main(): Promise<void> {
     await app.close(); // onClose destroys the db
     throw err;
   }
-  registerShutdown(app);
+  registerShutdown(app, { timeoutMs: config.shutdownTimeoutMs });
 }
 
 main().catch((err: unknown) => {

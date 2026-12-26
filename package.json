@@ -14,6 +14,8 @@
     "test": "pnpm -r --if-present test",
     "db:test": "sh db/run.sh",
     "db:codegen": "sh db/codegen.sh",
+    "db:migrate": "pnpm --filter @organizer/db migrate",
+    "db:check-snapshot": "sh db/check-snapshot.sh",
     "dev:api": "pnpm --filter @organizer/api dev",
     "build:api": "pnpm --filter @organizer/api build",
     "start:api": "pnpm --filter @organizer/api start",

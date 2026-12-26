@@ -1,0 +1,7 @@
+# Crontab of the deploy user (crontab -e; the user is in the docker group). Times are server-local.
+# Output goes to /srv/organizer/logs/cron.log (rotate with logrotate, see the runbook).
+MAILTO=""
+15 3 * * *  /srv/organizer/backup.sh        >>/srv/organizer/logs/cron.log 2>&1
+45 3 * * *  /srv/organizer/purge-trash.sh   >>/srv/organizer/logs/cron.log 2>&1
+30 4 * * 0  /srv/organizer/restore-check.sh >>/srv/organizer/logs/cron.log 2>&1
+0 7 * * *   /srv/organizer/check.sh         >>/srv/organizer/logs/cron.log 2>&1

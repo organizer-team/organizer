@@ -536,7 +536,7 @@ describe('public routes', () => {
   it('GET /health works without a token', async () => {
     const res = await app.inject({ method: 'GET', url: '/health' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ status: 'ok' });
+    expect(res.json()).toEqual({ status: 'ok', version: 'dev' });
   });
 
   it('GET /api/client-config works without a token and answers the configured versions', async () => {
@@ -785,6 +785,8 @@ describe('loadConfig', () => {
       jwtClockToleranceSec: 30,
       port: 3000,
       host: '0.0.0.0',
+      appVersion: 'dev',
+      shutdownTimeoutMs: 20000,
       clientVersions: {
         minVersion: { ios: '0.0.0', android: '0.0.0' },
         latestVersion: { ios: '0.0.0', android: '0.0.0' },

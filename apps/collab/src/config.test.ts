@@ -18,6 +18,8 @@ describe('loadConfig', () => {
       storeDebounceMs: 2000,
       storeMaxDebounceMs: 10000,
       checkpointIntervalMs: 600000,
+      appVersion: 'dev',
+      shutdownTimeoutMs: 20000,
     });
   });
 
@@ -29,6 +31,8 @@ describe('loadConfig', () => {
       STORE_DEBOUNCE_MS: '50',
       STORE_MAX_DEBOUNCE_MS: '60',
       CHECKPOINT_INTERVAL_MS: '70',
+      APP_VERSION: 'abc123',
+      SHUTDOWN_TIMEOUT_MS: '5000',
     });
     expect([
       c.port,
@@ -36,7 +40,9 @@ describe('loadConfig', () => {
       c.storeDebounceMs,
       c.storeMaxDebounceMs,
       c.checkpointIntervalMs,
-    ]).toEqual([4000, 'aud', 50, 60, 70]);
+      c.appVersion,
+      c.shutdownTimeoutMs,
+    ]).toEqual([4000, 'aud', 50, 60, 70, 'abc123', 5000]);
   });
 
   it('fails fast naming every invalid variable', () => {

@@ -545,10 +545,12 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = (req.url ?? '/').split('?')[0];
-    if (req.method === 'GET' && path === '/health') return sendJson(res, 200, { status: 'ok' });
+    const version = config.appVersion;
+    if (req.method === 'GET' && path === '/health')
+      return sendJson(res, 200, { status: 'ok', version });
     if (req.method === 'GET' && path === '/health/ready') {
       const ok = await ready();
-      return sendJson(res, ok ? 200 : 503, { status: ok ? 'ok' : 'unavailable' });
+      return sendJson(res, ok ? 200 : 503, { status: ok ? 'ok' : 'unavailable', version });
     }
     sendJson(res, 404, { error: 'not_found' });
   }

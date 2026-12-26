@@ -3,6 +3,7 @@ import { createDb } from '@organizer/db';
 import pino from 'pino';
 import { createCollabServer } from './collab.js';
 import { loadConfig } from './config.js';
+import { registerShutdown } from './shutdown.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -29,24 +30,7 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  let closing = false;
-  const onSignal = (signal: NodeJS.Signals): void => {
-    if (closing) {
-      log.warn({ signal }, 'Shutdown already in progress; signal ignored');
-      return;
-    }
-    closing = true;
-    log.info({ signal }, 'Shutting down');
-    collab.shutdown().then(
-      () => process.exit(0),
-      (err: unknown) => {
-        log.error({ err }, 'Shutdown failed');
-        process.exit(1);
-      },
-    );
-  };
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
+  registerShutdown(() => collab.shutdown(), { log, timeoutMs: config.shutdownTimeoutMs });
 }
 
 main().catch((err: unknown) => {

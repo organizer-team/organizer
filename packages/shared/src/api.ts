@@ -119,6 +119,38 @@ export const ClientConfigResponse = z.object({
 });
 export type ClientConfigResponse = z.infer<typeof ClientConfigResponse>;
 
+/**
+ * `POST /api/client-errors` (public; a token, if valid, records the user): one client error report.
+ * Only these fields; never document content. Extra keys are rejected.
+ */
+export const ClientErrorReport = z.strictObject({
+  route: z.string().max(500),
+  message: z.string().max(2000),
+  stack: z.string().max(8192).optional(),
+  version: z.string().max(64),
+  userAgent: z.string().max(500),
+});
+export type ClientErrorReport = z.infer<typeof ClientErrorReport>;
+
+/**
+ * Replaces invite tokens in free text (a route, an error message or stack): `/invite/<token>` and
+ * `/api/invites/<token>` (not `/api/invites/accept`) become `…/[redacted]`. The token ends at `/`,
+ * `?`, `#`, whitespace or a quote.
+ */
+export function redactInviteTokens(text: string): string {
+  return text.replace(
+    /(\/api\/invites\/|\/invite\/)(?!accept(?=[/?#\s"'`)]|$))[^/?#\s"'`)]+/g,
+    '$1[redacted]',
+  );
+}
+
+/** Health bodies of the API and collab: status plus the build's version (git SHA, `dev` locally). */
+export const HealthResponse = z.object({
+  status: z.enum(['ok', 'unavailable']),
+  version: z.string(),
+});
+export type HealthResponse = z.infer<typeof HealthResponse>;
+
 /** One space (top-level area) the user is a member of. */
 export const SpaceSummary = z.object({
   id: z.uuid(),

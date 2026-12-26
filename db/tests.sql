@@ -457,6 +457,22 @@ end $$;
 -- ---------------------------------------------------------------- temp tables cannot shadow schema objects
 -- Every function that reads tables has search_path pg_catalog, public, pg_temp (pg_temp last), so a
 -- temp table of the caller named like a catalog or schema table is never used by it.
+-- TEMP on the database is revoked from PUBLIC (0002_hardening), so the API roles cannot create temp
+-- tables at all; the blocks below grant it to them for themselves only (defence in depth), then revoke it.
+
+do $$
+begin
+  perform test.check(not has_database_privilege('organizer_app', current_database(), 'temp')
+                     and not has_database_privilege('organizer_auth', current_database(), 'temp')
+                     and not has_database_privilege('organizer_collab', current_database(), 'temp'),
+                     'no TEMP on the database for organizer_app, organizer_auth, organizer_collab');
+  perform test.as_user('a');
+  perform test.fails('create temp table t_forbidden (x int)',
+                     'organizer_app cannot create a temp table', '42501');
+  perform test.as_admin();
+end $$;
+
+do $$ begin execute format('grant temp on database %I to organizer_app, organizer_auth', current_database()); end $$;
 
 select set_config('t.space_b', (select id::text from spaces where is_personal and created_by = test.id('b')), false);
 select test.check((select bool_and(p.proowner = (select c.relowner from pg_catalog.pg_class c
@@ -504,6 +520,9 @@ begin
                      'a temp spaces row marking the space as not personal does not allow changing its membership', '23514', 'personal space membership cannot be changed');
   drop table pg_temp.space_members, pg_temp.spaces;
 end $$;
+
+select test.as_admin();
+do $$ begin execute format('revoke temp on database %I from organizer_app, organizer_auth', current_database()); end $$;
 
 -- ---------------------------------------------------------------- invites and roles
 
@@ -4142,6 +4161,9 @@ end $$;
 
 -- search_path attacks: temp tables and a temp app_user_id() of the caller are never used, and the
 -- caller's search_path does not reach into the function (pinned, names qualified).
+-- (TEMP is revoked from PUBLIC: granted to organizer_app for this block only.)
+select test.as_admin();
+do $$ begin execute format('grant temp on database %I to organizer_app', current_database()); end $$;
 select test.as_user('sc2');
 do $$
 begin
@@ -4166,6 +4188,7 @@ begin
                      'organizer_app cannot create functions in public', '42501');
 end $$;
 select test.as_admin();
+do $$ begin execute format('revoke temp on database %I from organizer_app', current_database()); end $$;
 
 -- ---------------------------------------------------------------- account deletion (ADR-025, para-model i.8)
 
@@ -4478,13 +4501,12 @@ begin
                      'purge_trash removes a deleted account''s personal space; the tombstone stays');
 end $$;
 
--- review item 16: documents current behaviour, fix queued for plan section 7.
--- write_revision (security definer) trusts the GUCs app.revision_op and app.restored_from, which any
--- role can set with set_config. These checks assert that organizer_app CAN forge them today (a plain
--- edit recorded as a restore of an arbitrary version, a delete, a create with a restored_from); when
--- the fix lands they must be inverted.
+-- review item 16 (fixed by 0002_hardening): write_revision no longer trusts the GUCs app.revision_op
+-- and app.restored_from (any role sets them with set_config); a restore is recorded only for a row
+-- marked in restore_marks by restore_revision (mark_restore, which checks its caller) or by
+-- collab_create_checkpoint.
 do $$
-declare sp uuid; t uuid; r record;
+declare sp uuid; t uuid; r record; n int;
 begin
   perform test.as_admin();
   insert into spaces (title, created_by) values ('Item 16', test.id('a')) returning id into sp;
@@ -4497,26 +4519,90 @@ begin
   perform set_config('app.revision_op', 'delete', false);
   perform set_config('app.restored_from', '', false);
   update tasks set title = 'Edited again' where id = t;
-  -- on insert the op cannot be forged ('create'), but restored_from can
   perform set_config('app.revision_op', 'restore', false);
   perform set_config('app.restored_from', '7', false);
   insert into tasks (space_id, title) values (sp, 'Forged create');
+  -- the GUCs still set: a real restore records itself, a later edit in the same transaction does not
+  n := restore_revision('task', t, 1);
+  update tasks set title = 'After restore' where id = t;
   perform set_config('app.revision_op', '', false);
   perform set_config('app.restored_from', '', false);
+  perform test.fails(format('select mark_restore(''task'', %L, 1)', t),
+                     'organizer_app cannot call mark_restore directly', '42501', 'only by restore_revision');
+  perform test.fails(format($f$do $b$ declare p_type entity_type := 'task'; p_entity uuid := %L; p_version int := 1;
+                              begin perform mark_restore(p_type, p_entity, p_version); end $b$ $f$, t),
+                     'mark_restore refuses a caller that imitates restore_revision''s statement', '42501', 'only by restore_revision');
+  perform test.fails(format($f$select 1 from restore_marks$f$),
+                     'organizer_app cannot read restore_marks', '42501');
   perform test.as_admin();
   select op, restored_from, changed_fields into r from revisions
    where entity_type = 'task' and entity_id = t and version = 2;
-  perform test.check(r.op = 'restore' and r.restored_from = 999 and r.changed_fields = '{title}',
-                     'review item 16 (current behaviour): organizer_app forges a plain edit as a restore of a nonexistent version 999');
-  perform test.check((select op from revisions where entity_type = 'task' and entity_id = t and version = 3) = 'delete'
-                     and (select deleted_at from tasks where id = t) is null,
-                     'review item 16 (current behaviour): organizer_app forges op delete on an edit that trashes nothing');
-  perform test.check((select v.op = 'create' and v.restored_from = 7 from revisions v join tasks k on k.id = v.entity_id
+  perform test.check(r.op = 'update' and r.restored_from is null and r.changed_fields = '{title}',
+                     'review item 16: app.revision_op/app.restored_from set by organizer_app do not make an edit a restore');
+  perform test.check((select op from revisions where entity_type = 'task' and entity_id = t and version = 3) = 'update',
+                     'review item 16: app.revision_op = delete set by organizer_app does not make an edit a delete');
+  perform test.check((select v.op = 'create' and v.restored_from is null from revisions v join tasks k on k.id = v.entity_id
                        where k.space_id = sp and k.title = 'Forged create' and v.version = 1),
-                     'review item 16 (current behaviour): on insert op stays create, restored_from is forged');
-  perform test.check(has_function_privilege('organizer_app', 'set_config(text, text, boolean)', 'execute'),
-                     'review item 16: organizer_app can call set_config (the GUCs are not protected)');
+                     'review item 16: on insert op stays create and restored_from stays null');
+  perform test.check(n = 4 and (select op = 'restore' and restored_from = 1 from revisions
+                                 where entity_type = 'task' and entity_id = t and version = 4),
+                     'review item 16: restore_revision still records op restore and restored_from');
+  perform test.check((select op = 'update' and restored_from is null from revisions
+                       where entity_type = 'task' and entity_id = t and version = 5),
+                     'review item 16: an edit after a restore in the same transaction is a plain update');
+  perform test.check(not exists (select 1 from restore_marks),
+                     'review item 16: no restore mark is left behind');
 end $$;
+
+-- mark_restore in a non-superuser session (as the API's login): restore_revision only as a top-level
+-- statement; every wrapped call and the forged frames are 42501. tests.sql itself runs as a superuser
+-- session, where frames after restore_revision are allowed (see mark_restore).
+select test.as_admin();
+create role organizer_test_api_login login;
+grant organizer_app to organizer_test_api_login;
+grant usage on schema test to organizer_test_api_login;
+select set_config('t.task16', (select k.id::text from tasks k join spaces s on s.id = k.space_id
+                                where s.title = 'Item 16' and k.title = 'After restore'), false);
+set session authorization organizer_test_api_login;
+select set_config('app.user_id', current_setting('t.a'), false);
+set role organizer_app;
+-- the legitimate path: a top-level select (the API's form)
+select restore_revision('task', current_setting('t.task16')::uuid, 2);
+select test.check((select op = 'restore' and restored_from = 2 from revisions
+                    where entity_id = current_setting('t.task16')::uuid
+                    order by version desc limit 1),
+                  'a top-level restore_revision in a non-superuser session records the restore');
+do $$
+declare t uuid := current_setting('t.task16')::uuid;
+begin
+  perform test.fails(format('select restore_revision(''task'', %L, 1)', t),
+                     'restore_revision wrapped in EXECUTE is refused in a non-superuser session', '42501',
+                     'only by restore_revision as a top-level statement');
+  -- a quoted identifier with newlines that imitates the restore_revision frame
+  perform test.fails(format($f$do $b$ declare p_type entity_type := 'task'; p_entity uuid := %L; p_version int := 999;
+    begin perform mark_restore(p_type, p_entity, p_version)"
+PL/pgSQL function restore_revision(entity_type,uuid,integer) line 1 at PERFORM
+"; update tasks set title = 'x' where id = p_entity; end $b$ $f$, t),
+                     'a newline identifier imitating the restore_revision frame is refused', '42501',
+                     'only by restore_revision as a top-level statement');
+  -- the same with a trailing extra frame imitated too
+  perform test.fails(format($f$do $b$ declare p_type entity_type := 'task'; p_entity uuid := %L; p_version int := 999;
+    begin perform mark_restore(p_type, p_entity, p_version)"
+PL/pgSQL function restore_revision(entity_type,uuid,integer) line 1 at PERFORM
+PL/pgSQL function inline_code_block line 1 at PERFORM
+"; end $b$ $f$, t),
+                     'an imitated restore_revision frame followed by another frame is refused', '42501',
+                     'only by restore_revision as a top-level statement');
+end $$;
+reset role;
+reset session authorization;
+select test.as_admin();
+select test.check(not exists (select 1 from revisions where entity_id = current_setting('t.task16')::uuid
+                                and restored_from = 999)
+                  and not exists (select 1 from restore_marks),
+                  'no forged restore of version 999, no restore mark left behind');
+drop owned by organizer_test_api_login;
+drop role organizer_test_api_login;
 
 -- ---------------------------------------------------------------- creating a space (spaces_select)
 

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useRouteError } from 'react-router';
+import { reportClientError } from '../lib/error-reporter.ts';
 import { Button } from './ui/button.tsx';
 
 /** The screen of a route's error boundary: a render error never blanks the app. */
@@ -17,11 +18,15 @@ export function RouteErrorScreen({ onReload }: { onReload?: () => void }) {
   );
 }
 
-/** `errorElement` of every route: logs the error to the console and shows `RouteErrorScreen`. */
+/**
+ * `errorElement` of every route: logs the error to the console, reports it (`POST /api/client-errors`,
+ * deduplicated) and shows `RouteErrorScreen`.
+ */
 export function RouteError() {
   const error = useRouteError();
   useEffect(() => {
     console.error(error);
+    reportClientError(error);
   }, [error]);
   return <RouteErrorScreen />;
 }
