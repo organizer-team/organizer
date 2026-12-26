@@ -12,7 +12,7 @@ Layout on the server (all in `/srv/organizer`, owned by the deploy user, who is 
 | `api.env`, `collab.env`, `migrate.env`                    | container environments (`deploy/*.env.example`), mode 600      |
 | `lib.sh`, `deploy.sh`, `backup.sh`, `restore-check.sh`, `check.sh`, `purge-trash.sh` | from `deploy/`                  |
 | `init-roles.sql`                                          | database roles (first deploy only)                             |
-| `backups/{daily,weekly,premigrate}`                       | dumps (mode 700), `backups/last-backup.status`; `offsite/` only with a Storage Box |
+| `backups/{daily,weekly,premigrate}`                       | plain dumps (mode 700), `backups/last-backup.status`; `backups/offsite/` the age-encrypted copies and a status copy (the laptop's rrsync root) |
 | `deploy-history`                                          | one line per successful deploy: time and tag                   |
 | `logs/cron.log`                                           | cron output                                                    |
 
@@ -45,9 +45,9 @@ organizer's own older image tags by name (keeps the current and the previous dep
    Generate three database passwords and the postgres password (`openssl rand -base64 32 | tr -d '/+='`);
    put them in `.env` (`POSTGRES_PASSWORD`), `api.env` (organizer_api), `collab.env`
    (organizer_collab_login), `migrate.env` (organizer_owner). Set `ORGANIZER_TAG` in `.env` to the tag
-   to deploy (the full SHA of the current main, see the Images workflow run). Fill `ALERT_EMAIL`; leave
-   the Storage Box settings and `AGE_RECIPIENT` empty (optional off-site upload, see
-   [`backup-restore.md`](backup-restore.md)).
+   to deploy (the full SHA of the current main, see the Images workflow run). Fill `ALERT_EMAIL`; set
+   `AGE_RECIPIENT` to the age public key (`age1…`, created on the laptop, see "age key" in
+   [`backup-restore.md`](backup-restore.md)); leave the Storage Box settings empty (optional upload).
 5. **Network.** `docker network inspect edge` must exist (the shared Caddy network).
 6. **Database and roles** (order matters: the baseline creates the group roles):
    ```sh
@@ -95,12 +95,22 @@ organizer's own older image tags by name (keeps the current and the previous dep
        `X-Content-Type-Options`, `Referrer-Policy`; `/assets/*.js` has `max-age=31536000, immutable`,
        `/` has `no-cache`.
     6. Reload a deep link (for example `/settings`): the app loads (SPA fallback).
-14. **Backups.** Run `./backup.sh` once by hand, then `./restore-check.sh`; both exit 0.
-    `backups/last-backup.status` ends with `(local only)` without a Storage Box: that is fine.
-15. **Laptop pull** (off-site copy): on the server `command -v rrsync` (`/usr/bin/rrsync`, package
-    `rsync`); set up the key, the restricted `authorized_keys` line and the user timer on the laptop
-    as in [`deploy/laptop/README.md`](../../deploy/laptop/README.md); the first manual pull prints
-    `organizer-backup-pull: ok`. Hetzner snapshots of the whole disk stay the "server lost" layer.
+14. **Backups.** `sudo apt install age rsync` (age encrypts the dumps for the laptop). Run
+    `./backup.sh` once by hand, then `./restore-check.sh`; both exit 0.
+    `backups/last-backup.status` ends with `(encrypted, local only)` without a Storage Box, and
+    `backups/offsite/daily/` holds the `.dump.age` copy. `(local only, not encrypted)` means
+    `AGE_RECIPIENT` is empty: `check.sh` then warns every day.
+15. **Laptop pull** (off-site copy, encrypted only): on the server `command -v rrsync`
+    (`/usr/bin/rrsync`, package `rsync`); set up the key, the restricted `authorized_keys` line
+    ```
+    command="/usr/bin/rrsync -ro /srv/organizer/backups/offsite",restrict ssh-ed25519 AAAA… organizer-backup-pull
+    ```
+    and the user timer on the laptop as in [`deploy/laptop/README.md`](../../deploy/laptop/README.md);
+    the first manual pull prints `organizer-backup-pull: ok`. Off-site copies are always age-encrypted
+    on the server; the pull receives only encrypted files, so the copy is safe on any workstation.
+    After the first successful encrypted pull delete any plain dumps pulled by the previous version with `find ~/backups/organizer -type f -name '*.dump' -delete`
+    (the pull script warns while any remain). Hetzner snapshots of the whole disk stay the "server
+    lost" layer.
 
 ### Before inviting other people
 
@@ -162,8 +172,9 @@ organizer's own older image tags by name (keeps the current and the previous dep
 - **Deploy SSH key**: new key pair, public key into the deploy user's `~/.ssh/authorized_keys`, private
   key into the GitHub secret `DEPLOY_SSH_KEY`, run a deploy, remove the old public key.
 - **GHCR token**: new `read:packages` token, `docker login ghcr.io` again on the server, revoke the old.
-- **age key**: new key pair offline, `AGE_RECIPIENT` in `.env`; old off-site dumps stay readable only
-  with the old private key (keep it until they rotated out, 4 weeks).
+- **age key**: new key pair on the laptop (`age-keygen`, see `backup-restore.md`), `AGE_RECIPIENT` in
+  `.env`; old encrypted dumps (server, laptop, Storage Box) stay readable only with the old private key
+  (keep it until they rotated out: 60 days on the laptop).
 
 ## Disk housekeeping
 
@@ -178,10 +189,10 @@ organizer's own older image tags by name (keeps the current and the previous dep
 
 | Time (server) | Script             | What                                                          |
 | ------------- | ------------------ | ------------------------------------------------------------- |
-| 03:15 daily   | `backup.sh`        | dump, weekly copy on Sundays, status (off-site upload only with a Storage Box) |
+| 03:15 daily   | `backup.sh`        | dump, weekly copy on Sundays, age-encrypted copies in `offsite/`, status (upload only with a Storage Box) |
 | 03:45 daily   | `purge-trash.sh`   | `purge_trash('30 days')` (after the backup), status file      |
 | 04:30 Sunday  | `restore-check.sh` | restore the newest dump into a throwaway container, counts    |
-| 07:00 daily   | `check.sh`         | alert if backup or purge failed / is old, or disk > 85%       |
+| 07:00 daily   | `check.sh`         | alert if backup or purge failed / is old, or disk > 85%; warning if `AGE_RECIPIENT` is empty |
 
 ## GitHub settings
 
@@ -190,3 +201,4 @@ organizer's own older image tags by name (keeps the current and the previous dep
   `DEPLOY_SSH_KEY` (private key, ed25519, no passphrase, only for this), `DEPLOY_KNOWN_HOSTS`
   (`ssh-keyscan -t ed25519 <server-ip>`, checked against the server's own key fingerprint).
 - Images use the built-in `GITHUB_TOKEN` (no secret to create).
+

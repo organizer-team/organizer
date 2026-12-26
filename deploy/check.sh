@@ -2,10 +2,12 @@
 # Nightly health check (cron): alerts ALERT_EMAIL when the last backup or purge_trash run failed,
 # is missing or older than 26 h, or the root file system is more than 85% full. Mail through `mail` or `sendmail` (the
 # server needs a working MTA such as msmtp-mta, see the runbook); without one the alert goes to
-# stderr and the exit status is 1, so cron's own mail or log shows it.
-# A local-only backup ("... ok ... (local only)", no Storage Box configured) is fine: Storage Box
-# settings are optional and not checked. Whether the laptop pulled the dumps cannot be seen here
-# (rrsync leaves no trace on the server); the laptop's pull script notifies instead.
+# stderr and the exit status is 1 for a problem (0 for warnings only), so cron's own mail or log shows it.
+# Warning (mail with subject "check warning", exit 0 when nothing else is wrong): AGE_RECIPIENT is
+# empty, so the backups are not encrypted for off-site copies (the laptop pulls only encrypted
+# files). Check runs once nightly, so the warning comes once a day. Storage Box settings are optional
+# and not checked. Whether the laptop pulled the dumps cannot be seen here (rrsync leaves no trace
+# on the server); the laptop's pull script notifies instead.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=deploy/lib.sh
@@ -15,6 +17,7 @@ load_env
 max_age_h=${MAX_BACKUP_AGE_HOURS:-26}
 disk_limit=${DISK_LIMIT_PERCENT:-85}
 problems=""
+warnings=""
 
 status_file="${BACKUP_DIR:?}/last-backup.status"
 if [ ! -f "$status_file" ]; then
@@ -47,10 +50,20 @@ if [ "$used" -gt "$disk_limit" ]; then
   problems="${problems}- disk / is ${used}% full (limit ${disk_limit}%)\n"
 fi
 
-[ -z "$problems" ] && { log "check ok (disk ${used}%)"; exit 0; }
+if [ -z "${AGE_RECIPIENT:-}" ]; then
+  warnings="${warnings}- WARNING: backups are not encrypted for off-site copies; set AGE_RECIPIENT in .env\n"
+fi
 
-subject="[organizer] check failed on $(hostname)"
-body=$(printf '%b' "$problems")
+[ -z "$problems$warnings" ] && { log "check ok (disk ${used}%)"; exit 0; }
+
+if [ -n "$problems" ]; then
+  subject="[organizer] check failed on $(hostname)"
+  rc=1
+else
+  subject="[organizer] check warning on $(hostname)"
+  rc=0
+fi
+body=$(printf '%b' "$problems$warnings")
 if [ -n "${ALERT_EMAIL:-}" ] && command -v mail >/dev/null 2>&1; then
   printf '%s\n' "$body" | mail -s "$subject" "$ALERT_EMAIL"
 elif [ -n "${ALERT_EMAIL:-}" ] && command -v sendmail >/dev/null 2>&1; then
@@ -58,4 +71,4 @@ elif [ -n "${ALERT_EMAIL:-}" ] && command -v sendmail >/dev/null 2>&1; then
 else
   printf '%s\n%s\n(no mail command or ALERT_EMAIL; alert printed only)\n' "$subject" "$body" >&2
 fi
-exit 1
+exit "$rc"

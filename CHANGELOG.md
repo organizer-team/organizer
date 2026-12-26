@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-12-26 · Deploy: encrypted backups for the laptop pull
+
+Not committed yet.
+
+**Changes**
+
+- `deploy/backup.sh`: with `AGE_RECIPIENT` set, every dump (daily, weekly, pre-migration) gets an
+  age-encrypted copy in `backups/offsite/{daily,weekly,premigrate}/*.dump.age`, with or without a Storage
+  Box (the upload still only with `STORAGE_BOX_HOST`, status file excluded); rotated dumps drop their
+  copies; `backup.sh premigrate` fails if encryption fails; temporary names are unique per process.
+  Status ends with `(encrypted, uploaded)`, `(encrypted, local only)` or `(local only, not encrypted)`
+  and is copied to `offsite/last-backup.status` after every daily run (ok or failed).
+- `deploy/check.sh`: without `AGE_RECIPIENT`, a daily warning mail ("check warning", exit 0 when
+  nothing else is wrong).
+- `deploy/laptop/organizer-backup-pull.sh`: the key is restricted to
+  `rrsync -ro /srv/organizer/backups/offsite`; pulls only `*.dump.age` and `last-backup.status`;
+  retention and the 36 h check on `*.dump.age`; leftover plain `*.dump` files cause a warning with the
+  delete command (nothing deleted automatically).
+- Docs: `docs/deploy/backup-restore.md` (age key setup, restore from the laptop copy, monthly decryption
+  test), `docs/deploy/runbook.md` (install age, new `authorized_keys` line), `deploy/laptop/README.md`,
+  `deploy/.env.example`. Off-site copies are always age-encrypted on the server; the pull receives only
+  encrypted files, so the copy is safe on any workstation.
+- Tests in `deploy/tests/run.sh` for all of the above; CI job `checks` runs `pnpm deploy:test`
+  (CLAUDE.md updated).
+
+**Verified**
+
+- `pnpm deploy:test`: exit 0, 84 passed, 0 failed.
+- shellcheck v0.11.0 on the five deploy scripts: exit 0; `pnpm format:check`: exit 0.
+
+**Open**
+
+- Not asserted by tests: the upload's rsync arguments, and stdout and leftover `.partial` files after
+  a failed pre-migration encryption.
+
 ## 2026-12-26 · Docs: generalised deployment documentation
 
 Not committed yet.
@@ -50,7 +85,7 @@ Not committed yet.
   `weekly/`, `premigrate/`, `last-backup.status`; 3 attempts 60 s apart; local dumps older than 60 days
   deleted except the newest 7 daily / 4 weekly / 3 pre-migration; `notify-send` when the pull fails or the
   newest daily dump is older than 36 h), user units `organizer-backup-pull.service` / `.timer` (daily
-  09:00, `Persistent=true`), `README.md` (install steps, full-disk encryption, key not in ssh-agent,
+  09:00, `Persistent=true`), `README.md` (install steps, key not in ssh-agent,
   restore from the laptop copy). Server key line:
   `command="/usr/bin/rrsync -ro /srv/organizer/backups",restrict ssh-ed25519 …`.
 - Docs: `docs/deploy/backup-restore.md` rewritten around the layers (local dumps, laptop pull, Hetzner

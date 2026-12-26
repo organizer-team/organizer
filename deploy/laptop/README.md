@@ -2,16 +2,20 @@
 
 A workstation or laptop (here: "the laptop") keeps the off-site copy of the database dumps: a user systemd timer runs
 `organizer-backup-pull.sh` once a day (and after wake-up if a run was missed, `Persistent=true`).
-It pulls `daily/`, `weekly/`, `premigrate/` and `last-backup.status` from
-`/srv/organizer/backups` on the server into `~/backups/organizer/` with `rsync -a` over SSH, never
-`offsite/`. Nothing is mirror-deleted: dumps the server rotated away stay on the laptop until they
-are 60 days old, and the newest 7 daily, 4 weekly and 3 premigrate dumps are kept whatever their
-age. A failed pull is retried (3 attempts, 60 s apart: after wake-up the network may not be up yet).
+It pulls only the **age-encrypted** dumps: `daily/`, `weekly/`, `premigrate/` `organizer-*.dump.age`
+and `last-backup.status` from `/srv/organizer/backups/offsite` on the server into
+`~/backups/organizer/` with `rsync -a` over SSH, never a plain `*.dump` or a `*.partial`. Layout:
+`~/backups/organizer/{daily,weekly,premigrate}/organizer-<time>.dump.age` and
+`~/backups/organizer/last-backup.status`. Nothing is mirror-deleted: files the server rotated away
+stay on the laptop until they are 60 days old, and the newest 7 daily, 4 weekly and 3 premigrate
+encrypted dumps are kept whatever their age. A failed pull is retried (3 attempts, 60 s apart: after wake-up the network may not be up yet).
 A desktop notification (`notify-send`) appears when the pull fails or the newest
-daily dump on the laptop is older than 36 hours (also visible in the journal; the unit then fails).
+daily `.dump.age` on the laptop is older than 36 hours (also visible in the journal; the unit then fails).
 
 The server key can only read that directory: its `authorized_keys` line runs
-`rrsync -ro /srv/organizer/backups` whatever command the client asks for.
+`rrsync -ro /srv/organizer/backups/offsite` whatever command the client asks for. `backup.sh`
+writes the encrypted copies there only when `AGE_RECIPIENT` is set on the server (see
+`docs/deploy/backup-restore.md`, "age key"); the private key is only in the password manager.
 
 Settings (environment): `ORGANIZER_PULL_REMOTE` (required, no default; `<deploy-user>@<server-ip>:`, the rrsync root; set
 it as in install steps 3 and 4), and optionally `ORGANIZER_PULL_DEST` (`~/backups/organizer`), `ORGANIZER_PULL_KEY`
@@ -20,8 +24,14 @@ it as in install steps 3 and 4), and optionally `ORGANIZER_PULL_DEST` (`~/backup
 The server address and the deploy user are kept with the deployment's private records (the same values
 as the GitHub environment `production` secrets `DEPLOY_HOST` and `DEPLOY_USER`).
 
-**The laptop needs full-disk encryption** (LUKS, FileVault, BitLocker): the dumps are not encrypted
-and hold every user's data.
+Off-site copies are always age-encrypted on the server; the pull receives only encrypted files, so the
+copy is safe on any workstation. If plain `*.dump` files are found under `~/backups/organizer/` (pulled by the previous
+version), every run warns (notification and stderr; the exit status is unchanged) with the command
+that deletes them; the script never deletes them itself:
+
+```sh
+find ~/backups/organizer -type f -name '*.dump' -delete
+```
 
 **Never add the pull key to `ssh-agent`** (no `ssh-add`, no `AddKeysToAgent` for it): the script
 uses it only with `-i … -o IdentitiesOnly=yes`. If the agent offered it to a normal
@@ -46,9 +56,11 @@ On the laptop, from a checkout of the repository:
    (if missing: `sudo apt install rsync`). Append one line to the deploy user's `~/.ssh/authorized_keys`, with the
    public key from step 1:
    ```
-   command="/usr/bin/rrsync -ro /srv/organizer/backups",restrict ssh-ed25519 AAAA… organizer-backup-pull
+   command="/usr/bin/rrsync -ro /srv/organizer/backups/offsite",restrict ssh-ed25519 AAAA… organizer-backup-pull
    ```
-   The backups directory stays mode 0700, owned by the deploy user.
+   An existing line with `rrsync -ro /srv/organizer/backups` (previous version) is replaced by this
+   one, not kept next to it. The backups directory stays mode 0700, owned by the deploy user; run
+   `./backup.sh` once with `AGE_RECIPIENT` set so `backups/offsite/` exists.
 3. First run by hand (accepts the server's host key once; answer `yes` after checking the
    fingerprint):
    ```sh
@@ -57,7 +69,8 @@ On the laptop, from a checkout of the repository:
    install -D -m 755 deploy/laptop/organizer-backup-pull.sh ~/.local/bin/organizer-backup-pull.sh
    ~/.local/bin/organizer-backup-pull.sh && ls -l ~/backups/organizer/daily
    ```
-   It prints `organizer-backup-pull: ok`.
+   It prints `organizer-backup-pull: ok` and `daily/` holds `.dump.age` files. Then delete any plain
+   dumps left from the previous version: `find ~/backups/organizer -type f -name '*.dump' -delete`.
 4. Timer:
    ```sh
    mkdir -p ~/.config/systemd/user
@@ -85,11 +98,15 @@ If notifications do not appear from the timer, the user manager lacks the deskto
 
 ## Restore from the laptop copy
 
-Copy the chosen dump back to the server and follow "Full restore" in
-`docs/deploy/backup-restore.md` (the dumps are plain `pg_dump -Fc`, not encrypted):
+Decrypt the chosen file on the laptop into a temporary directory (key from the password manager),
+copy the plain dump to the server and follow "Full restore" in `docs/deploy/backup-restore.md`, then
+delete the plain file and the key file:
 
 ```sh
-scp ~/backups/organizer/daily/organizer-<time>.dump <deploy-user>@<server-ip>:/srv/organizer/
+umask 077; t=$(mktemp -d)   # write the private key into "$t/key.txt"
+age -d -i "$t/key.txt" -o "$t/x.dump" ~/backups/organizer/daily/organizer-<time>.dump.age
+scp "$t/x.dump" <deploy-user>@<server-ip>:/srv/organizer/
+shred -u "$t/key.txt" "$t/x.dump"; rmdir "$t"
 ```
 
 Use your normal (unrestricted) key for this `scp`, not the pull key: the pull key is read only and

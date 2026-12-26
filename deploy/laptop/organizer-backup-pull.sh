@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Pulls the organizer database dumps from the server to this laptop (user systemd timer, see
-# README.md). The server key is restricted to `rrsync -ro /srv/organizer/backups`, so the remote
-# root "<deploy-user>@<server-ip>:" is the backups directory. rsync -a without --delete: files the server rotated
-# away stay here; dumps older than KEEP_DAYS are deleted locally, except the newest 7 daily, 4
-# weekly and 3 premigrate. Notifies (notify-send, else stderr) and exits non-zero when the pull fails or the newest local daily dump is older than
-# MAX_AGE_HOURS or missing. ORGANIZER_PULL_REMOTE is required (no default).
+# Pulls the age-encrypted organizer database dumps from the server to this laptop (user systemd
+# timer, see README.md). Off-site copies are always age-encrypted on the server; the pull receives
+# only encrypted files, so the copy is safe on any workstation.
+# The server key is restricted to `rrsync -ro /srv/organizer/backups/offsite`, so the remote root
+# "<deploy-user>@<server-ip>:" is the offsite directory; only daily/, weekly/, premigrate/
+# organizer-*.dump.age and last-backup.status are pulled (never *.partial or a plain dump). rsync -a
+# without --delete: files the server rotated away stay here; encrypted dumps older than KEEP_DAYS are
+# deleted locally, except the newest 7 daily, 4 weekly and 3 premigrate. Notifies (notify-send, else
+# stderr) and exits non-zero when the pull fails or the newest local daily .dump.age is older than
+# MAX_AGE_HOURS or missing. Plain *.dump files left under the destination (from the previous
+# version) are reported with the command that deletes them, never deleted here (exit status
+# unchanged). ORGANIZER_PULL_REMOTE is required (no default).
 set -euo pipefail
 
 remote=${ORGANIZER_PULL_REMOTE:-}
@@ -37,8 +43,10 @@ case $key in *"'"*) notify "key path must not contain a single quote: $key"; exi
 # be up yet (default 3 attempts, 60 s apart). Notify only after the last attempt failed.
 attempt=1
 until rsync -a -e "ssh -i '$key' -o BatchMode=yes -o IdentitiesOnly=yes" \
-  --exclude='*.partial' --exclude='/offsite/' \
-  --include='/daily/***' --include='/weekly/***' --include='/premigrate/***' \
+  --exclude='*.partial' \
+  --include='/daily/' --include='/weekly/' --include='/premigrate/' \
+  --include='/daily/organizer-*.dump.age' --include='/weekly/organizer-*.dump.age' \
+  --include='/premigrate/organizer-*.dump.age' \
   --include='/last-backup.status' --exclude='*' \
   "$remote" "${dest:?}/"; do
   if [ "$attempt" -ge "$retries" ]; then
@@ -50,12 +58,12 @@ until rsync -a -e "ssh -i '$key' -o BatchMode=yes -o IdentitiesOnly=yes" \
 done
 
 # Local retention only (never a mirror delete; rsync -a keeps the server's modification times):
-# the newest 7 daily, 4 weekly and 3 premigrate dumps (by name, which is the dump time) are always
+# the newest 7 daily, 4 weekly and 3 premigrate encrypted dumps (by name, which is the dump time) are always
 # kept; older ones are deleted when they are also older than KEEP_DAYS.
 prune() { # prune <dir> <keep newest>
   local dir=$1 keep=$2 f
   [ -d "$dir" ] || return 0
-  find "$dir" -maxdepth 1 -type f -name 'organizer-*.dump' -printf '%f\n' | sort -r |
+  find "$dir" -maxdepth 1 -type f -name 'organizer-*.dump.age' -printf '%f\n' | sort -r |
     tail -n +"$((keep + 1))" | while IFS= read -r f; do
     find "${dir:?}/$f" -maxdepth 0 -type f -mtime +"$keep_days" -delete
   done
@@ -64,9 +72,14 @@ prune "$dest/daily" 7
 prune "$dest/weekly" 4
 prune "$dest/premigrate" 3
 
-if ! find "${dest:?}/daily" -maxdepth 1 -type f -name 'organizer-*.dump' \
+# Plain dumps from the previous version: warn only (delete them by hand).
+if find "${dest:?}" -type f -name '*.dump' 2>/dev/null | grep -q .; then
+  notify "plain (unencrypted) dumps found under ${dest}; delete them with: find '${dest}' -type f -name '*.dump' -delete"
+fi
+
+if ! find "${dest:?}/daily" -maxdepth 1 -type f -name 'organizer-*.dump.age' \
   -mmin -"$((max_age_h * 60))" 2>/dev/null | grep -q .; then
-  notify "no daily dump newer than ${max_age_h} h in ${dest}/daily"
+  notify "no encrypted daily dump newer than ${max_age_h} h in ${dest}/daily"
   exit 1
 fi
 printf 'organizer-backup-pull: ok\n'

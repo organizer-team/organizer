@@ -785,7 +785,7 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
   `pnpm --filter @organizer/tokens test`; regenerate the committed CSS with `pnpm --filter @organizer/tokens
 generate` (a drift test fails otherwise). No raw hex colours in `apps/web/src` (a test greps for them).
 - Deploy script tests: `pnpm deploy:test` (`deploy/tests/run.sh`, plain bash with fakes on PATH; shellcheck
-  via `docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 -x <scripts>`); not in CI yet.
+  via `docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 -x <scripts>`); in CI (job `checks`).
 - Deploy (`deploy/`, `docs/deploy/runbook.md`): image build `docker build -f apps/<api|collab|web>/Dockerfile
 --build-arg GIT_SHA=<sha> .`; local stack smoke `bash deploy/local-smoke.sh up|down` (removes its images by
   name); images are built by `.github/workflows/images.yml`, deployed by `deploy.yml` (`deploy/deploy.sh`).
