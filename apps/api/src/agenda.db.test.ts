@@ -464,6 +464,7 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
         completedAt: berlin(`${TODAY}T12:20`),
         completedBy: t.editorId,
         dueDate: TODAY,
+        home: 'inbox',
         links: [],
       });
       expect(titles(a.tomorrow)).toEqual([
@@ -498,6 +499,16 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
         links: [{ id: o.p.id, title: 'P late', kind: 'project' }],
       });
       expect(pick(a.today, o.past.id)).toMatchObject({ location: null, links: [] });
+      // home: created with links → the Resources root; without → the Inbox (deadlines have none)
+      expect(pick(a.today, o.running.id).home).toBe('resources');
+      expect(pick(a.today, o.past.id).home).toBe('inbox');
+      expect(pick(a.today, o.open.id).home).toBe('resources');
+      const all = [...a.now, ...a.overdue, ...a.today, ...a.tomorrow];
+      expect(all.some((x) => x.kind === 'routine_completion')).toBe(true);
+      for (const x of all) {
+        if (x.kind === 'project_deadline') expect(x).not.toHaveProperty('home');
+        else expect(['inbox', 'resources']).toContain(x.home);
+      }
       expect(pick(a.today, o.open.id).links).toEqual([
         { id: o.p.id, title: 'P late', kind: 'project' },
       ]);

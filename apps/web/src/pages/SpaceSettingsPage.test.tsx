@@ -406,7 +406,7 @@ describe('Settings: profile and account', () => {
         />
       </AppProviders>,
     );
-    const input = await screen.findByRole('textbox', { name: 'Display name' });
+    const input = await screen.findByRole('textbox', { name: 'Display name in Organizer' });
     expect(screen.getByText('alex@example.com')).toBeInTheDocument();
     await userEvent.type(input, '  Lex ');
     await waitFor(() => expect(updateMe).toHaveBeenCalledWith({ displayName: 'Lex' }));

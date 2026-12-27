@@ -744,6 +744,73 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     expect((await q('select 1 from item_links where id = $1', [fl.id])).rowCount).toBe(1);
   });
 
+  it('link lists carry the per-kind summary fields (due date, rule, assignee, edited, times, deadline)', async () => {
+    const w = await world('summary');
+    const routine = await create(w.editor, 'tasks', {
+      spaceId: w.space,
+      title: 'R',
+      dueDate: '2027-02-01',
+      repeatRule: 'FREQ=WEEKLY',
+      assigneeId: w.editorId,
+    });
+    const allDay = await create(w.editor, 'events', {
+      spaceId: w.space,
+      title: 'AD',
+      timezone: 'UTC',
+      allDay: true,
+      startDate: '2027-03-04',
+      endDate: '2027-03-04',
+    });
+    const dl = await create(w.editor, 'projects', {
+      spaceId: w.space,
+      title: 'Dated',
+      deadline: '2027-02-27',
+    });
+    await link(w.editor, P(w.project.id), T(w.task.id));
+    await link(w.editor, P(w.project.id), T(routine.id));
+    await link(w.editor, P(w.project.id), D(w.doc.id));
+    await link(w.editor, P(w.project.id), E(w.event.id));
+    await link(w.editor, P(w.project.id), E(allDay.id));
+    await link(w.editor, P(w.project.id), A(w.a1.id));
+    await link(w.editor, P(dl.id), A(w.a1.id));
+
+    const pl = (await call('GET', `/api/projects/${w.project.id}/links`, w.viewer)).json() as {
+      areas: Record<string, unknown>[];
+      items: Record<string, unknown>[];
+    };
+    expect(pl.items).toEqual([
+      expect.objectContaining({ id: w.task.id, dueDate: null, repeatRule: null, assigneeId: null }),
+      expect.objectContaining({
+        id: routine.id,
+        dueDate: '2027-02-01',
+        repeatRule: 'FREQ=WEEKLY',
+        assigneeId: w.editorId,
+      }),
+      expect.objectContaining({ id: w.doc.id, updatedAt: w.doc.updatedAt }),
+      expect.objectContaining({
+        id: w.event.id,
+        startsAt: '2027-01-10T00:00:00.000Z',
+        endsAt: '2027-01-10T01:00:00.000Z',
+        allDay: false,
+        startDate: null,
+      }),
+      expect.objectContaining({ id: allDay.id, allDay: true, startDate: '2027-03-04' }),
+    ]);
+    // only the fields of the entry's own kind
+    expect(pl.items[0]).not.toHaveProperty('startsAt');
+    expect(pl.items[2]).not.toHaveProperty('dueDate');
+    expect(pl.items[3]).not.toHaveProperty('updatedAt');
+    expect(pl.areas[0]).not.toHaveProperty('deadline');
+
+    const al = (await call('GET', `/api/areas/${w.a1.id}/links`, w.viewer)).json() as {
+      projects: Record<string, unknown>[];
+    };
+    expect(al.projects.map((p) => [p.title, p.deadline])).toEqual([
+      ['P', null],
+      ['Dated', '2027-02-27'],
+    ]);
+  });
+
   it('linkTo on create: Resources root or the folder; any invalid target writes nothing', async () => {
     const w = await world('linkto');
     let res = await call('POST', '/api/tasks', w.editor, {

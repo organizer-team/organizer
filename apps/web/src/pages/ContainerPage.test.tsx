@@ -106,7 +106,8 @@ describe('Project page', () => {
     expect(within(crumbs).getByRole('link', { name: 'Projects' })).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
     expect(screen.getByText('Plan it')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'Health' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Area · Health' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Tasks · 3' })).toBeInTheDocument();
     const tasks = screen.getByRole('region', { name: 'Tasks' });
     expect(
       within(tasks)
@@ -119,7 +120,11 @@ describe('Project page', () => {
     expect(
       within(screen.getByRole('region', { name: 'Events' })).getByText('event 4'),
     ).toBeInTheDocument();
-    expect(screen.getByText(/stored in Resources and linked to this project/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Items created on this page are stored in Resources and linked to Project 1.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('two columns: tasks on the left, documents and events stacked on the right', async () => {
@@ -184,7 +189,7 @@ describe('Project page', () => {
       'href',
       `/s/${personalSpace.id}/documents/${uuid(3002)}`,
     );
-    await userEvent.click(within(docs).getByRole('button', { name: 'Add document' }));
+    await userEvent.click(within(docs).getByRole('button', { name: 'New document' }));
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/s/${personalSpace.id}/documents/${uuid(3999)}`),
     );
@@ -531,7 +536,8 @@ describe('Area page', () => {
     renderAt(`/s/${personalSpace.id}/areas/${a.id}`);
     expect(await screen.findByText('Area · ongoing')).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'Run' })).toBeInTheDocument();
-    expect(screen.getByText(/linked to this area/)).toBeInTheDocument();
+    expect(screen.getByText(/stored in Resources and linked to Area 1\./)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Tasks · \d+ open$/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Link project' }));
     const dialog = await screen.findByRole('dialog', { name: 'Link project' });
     const select = await within(dialog).findByLabelText('Project');
@@ -622,5 +628,156 @@ describe('Project and area that cannot be shown', () => {
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('This project no longer exists')).toBeVisible();
+  });
+});
+
+describe('Row parts from the link list (Project.dc.html, WArea.dc.html)', () => {
+  it('project: due date, Done and the assignee; documents edited; events date and time; Link existing', async () => {
+    const p = plainProject(project(1));
+    const me = '00000000-0000-4000-8000-00000000aaaa';
+    const linkCalls: unknown[] = [];
+    const searched: string[] = [];
+    server.use(
+      http.get(`${API}/api/projects/${p.id}`, () => HttpResponse.json(p)),
+      http.get(`${API}/api/spaces/:id/members`, ({ request }) =>
+        HttpResponse.json({
+          members: new URL(request.url).searchParams.get('former')
+            ? []
+            : [{ userId: me, name: 'Anna Ng', email: 'a@x.test', avatarUrl: null, role: 'owner' }],
+        }),
+      ),
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [
+            {
+              ...linked(1, 'task', 'a1'),
+              status: 'todo',
+              version: 1,
+              dueDate: '2020-01-05',
+              repeatRule: null,
+              assigneeId: me,
+            },
+            { ...linked(2, 'task', 'a2'), status: 'done', version: 1, dueDate: null },
+            { ...linked(3, 'document', 'a3'), updatedAt: '2020-03-03T09:00:00.000Z' },
+            {
+              ...linked(4, 'event', 'a4'),
+              allDay: true,
+              startDate: '2030-02-07',
+              startsAt: '2030-02-07T00:00:00.000Z',
+              endsAt: '2030-02-08T00:00:00.000Z',
+            },
+          ],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/search`, ({ request }) => {
+        searched.push(new URL(request.url).searchParams.get('q') ?? '');
+        return HttpResponse.json({
+          items: [
+            {
+              type: 'document',
+              id: uuid(4100),
+              spaceId: personalSpace.id,
+              spaceName: 'Personal',
+              title: 'Budget notes',
+              home: 'resources',
+              folderId: null,
+              homePath: [],
+              archived: false,
+            },
+          ],
+          nextCursor: null,
+          textSearched: true,
+        });
+      }),
+      http.post(`${API}/api/links`, async ({ request }) => {
+        linkCalls.push(await request.json());
+        return HttpResponse.json(
+          {
+            id: uuid(7900),
+            spaceId: personalSpace.id,
+            from: { type: 'project', id: p.id },
+            to: { type: 'document', id: uuid(4100) },
+            position: 'a9',
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const tasks = await screen.findByRole('region', { name: 'Tasks' });
+    const row1 = (await within(tasks).findByText('task 1')).closest('div')!;
+    expect(within(row1).getByText('Overdue · 5 Jan 2020')).toHaveClass('text-danger');
+    expect(await within(row1).findByTitle('Anna Ng')).toBeInTheDocument();
+    const row2 = within(tasks).getByText('task 2').closest('div')!;
+    expect(within(row2).getByText('Done')).toBeInTheDocument();
+    const docs = screen.getByRole('region', { name: 'Documents' });
+    expect(within(docs).getByText('Edited 3 Mar 2020')).toBeInTheDocument();
+    const events = screen.getByRole('region', { name: 'Events' });
+    expect(within(events).getByText(/ 7 Feb$/)).toBeInTheDocument();
+    expect(within(events).getByText('All day')).toBeInTheDocument();
+    // the headings' actions: "+ Add task", "+ New · Link existing", "+ Add event"
+    expect(within(tasks).getByRole('button', { name: 'Add task' })).toBeInTheDocument();
+    expect(within(docs).getByRole('button', { name: 'New document' })).toHaveTextContent('+ New');
+    expect(within(events).getByRole('button', { name: 'Add event' })).toBeInTheDocument();
+    await userEvent.click(within(docs).getByRole('button', { name: 'Link existing' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link a document' });
+    await userEvent.type(within(dialog).getByLabelText('Find a document'), 'bud');
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Budget notes' }));
+    // debounced: one search for the whole typed word
+    expect(searched).toEqual(['bud']);
+    await waitFor(() =>
+      expect(linkCalls).toEqual([
+        { from: { type: 'project', id: p.id }, to: { type: 'document', id: uuid(4100) } },
+      ]),
+    );
+  });
+
+  it('area: project rows with the deadline pill; task rule and "No due date"', async () => {
+    const a = plainArea(area(1));
+    server.use(
+      http.get(`${API}/api/areas/${a.id}`, () => HttpResponse.json(a)),
+      http.get(`${API}/api/areas/${a.id}/links`, () =>
+        HttpResponse.json({
+          projects: [
+            {
+              linkId: uuid(7200),
+              position: 'a0',
+              id: project(1).id,
+              title: 'Move house',
+              type: 'project',
+              status: 'active',
+              deadline: '2030-02-27',
+            },
+          ],
+          items: [
+            {
+              ...linked(1, 'task', 'a1'),
+              status: 'todo',
+              version: 1,
+              dueDate: null,
+              repeatRule: null,
+              assigneeId: null,
+            },
+            {
+              ...linked(2, 'task', 'a2'),
+              status: 'todo',
+              version: 1,
+              dueDate: '2030-02-01',
+              repeatRule: 'FREQ=MONTHLY',
+              assigneeId: null,
+            },
+          ],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+    );
+    renderAt(`/s/${personalSpace.id}/areas/${a.id}`);
+    const projects = await screen.findByRole('region', { name: 'Projects' });
+    expect(await within(projects).findByText('Due 27 Feb 2030')).toBeInTheDocument();
+    const tasks = screen.getByRole('region', { name: 'Tasks' });
+    expect(await within(tasks).findByText('No due date')).toBeInTheDocument();
+    expect(within(tasks).getByText(/ 1 Feb · monthly$/)).toBeInTheDocument();
   });
 });

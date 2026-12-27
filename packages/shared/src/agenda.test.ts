@@ -61,8 +61,24 @@ describe('agenda schemas', () => {
         completedAt: '2027-01-01T08:40:00.000Z',
         completedBy: null,
         dueDate: '2027-01-01',
+        home: 'inbox',
         links: [{ id, title: 'A', kind: 'area' }],
       }).success,
     ).toBe(true);
+    // task and event rows carry their home (inbox | resources)
+    const completion = {
+      kind: 'routine_completion',
+      id,
+      taskId: id,
+      title: 'R',
+      done: true,
+      isRoutine: true,
+      completedAt: '2027-01-01T08:40:00.000Z',
+      completedBy: null,
+      dueDate: '2027-01-01',
+      links: [],
+    };
+    expect(AgendaItem.safeParse(completion).success).toBe(false);
+    expect(AgendaItem.safeParse({ ...completion, home: 'folder' }).success).toBe(false);
   });
 });

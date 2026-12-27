@@ -49,6 +49,13 @@ export interface SidebarProps {
   onNewFolder?: () => void;
   /** Opens the search palette (also Cmd/Ctrl+K). */
   onSearch?: () => void;
+  /**
+   * Right-aligned counts of the entries, keyed by path (`inbox`, `projects`, `areas`, `tasks`;
+   * Sidebar.dc.html); undefined or missing: no count. Hidden in the rail.
+   */
+  counts?: Partial<Record<string, number>>;
+  /** Spaces in the trash (the space switcher's "Deleted spaces" count). */
+  deletedSpacesCount?: number;
 }
 
 /** One entry of the New menu (WAdd.dc.html): label, description and its letter while the menu is open. */
@@ -105,6 +112,19 @@ const activeClass =
  * className as strings, so NavLink's function form would be stringified into the DOM: every entry
  * then lost its row layout and looked active.
  */
+const countUnits: Record<string, [string, string]> = {
+  inbox: ['item', 'items'],
+  projects: ['active project', 'active projects'],
+  areas: ['active area', 'active areas'],
+  tasks: ['open task', 'open tasks'],
+};
+
+/** "4 items", "1 open task": the spoken form of an entry's count. */
+function countText(path: string, n: number): string {
+  const [one, many] = countUnits[path] ?? ['', ''];
+  return `${n} ${n === 1 ? one : many}`.trim();
+}
+
 function SidebarLink({
   className,
   activeClassName,
@@ -135,6 +155,8 @@ export function Sidebar({
   onNewArea,
   onNewFolder,
   onSearch,
+  counts,
+  deletedSpacesCount,
 }: SidebarProps) {
   const [newOpen, setNewOpen] = useState(false);
   const newEntries: NewEntry[] = [
@@ -246,6 +268,7 @@ export function Sidebar({
             onCreate={() => onCreateSpace?.()}
             onSettings={() => go(`/s/${spaceId}/settings`)}
             onDeleted={() => go('/spaces/deleted')}
+            deletedCount={deletedSpacesCount}
           />
         </span>,
       )}
@@ -351,6 +374,9 @@ export function Sidebar({
                       to={`/s/${spaceId}/${path}`}
                       onClick={onNavigate}
                       aria-label={rail ? title : undefined}
+                      aria-describedby={
+                        !rail && counts?.[path] !== undefined ? `count-desc-${path}` : undefined
+                      }
                       className={row}
                       activeClassName={activeClass}
                     >
@@ -360,7 +386,22 @@ export function Sidebar({
                         strokeWidth={1.8}
                       />
                       {!rail && <span className="flex-1">{title}</span>}
+                      {!rail && counts?.[path] !== undefined && (
+                        <span
+                          data-testid={`count-${path}`}
+                          aria-hidden="true"
+                          className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
+                        >
+                          {counts[path]}
+                        </span>
+                      )}
                     </SidebarLink>,
+                  )}
+                  {!rail && counts?.[path] !== undefined && (
+                    // the count for screen readers: the link's description, its name stays the title
+                    <span id={`count-desc-${path}`} hidden>
+                      {countText(path, counts[path])}
+                    </span>
                   )}
                 </li>
               ))}

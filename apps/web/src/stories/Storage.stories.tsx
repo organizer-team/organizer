@@ -35,11 +35,21 @@ const common: Record<string, Handler | unknown> = {
   'GET /api/spaces/:id/folders': { folders: tree },
   'GET /api/spaces/:id/projects': page([project(1, { title: 'Holiday' }), project(2)]),
   'GET /api/spaces/:id/areas': page([area(1, { title: 'Health' })]),
-  'GET /api/spaces/:id/members': {
-    members: [
-      { userId: uuid(77), name: 'Sam Lee', email: 's@x.test', avatarUrl: null, role: 'editor' },
-    ],
-  },
+  'GET /api/spaces/:id/members': ({ url }: { url: URL }) =>
+    url.searchParams.get('former') === 'true'
+      ? { members: [] }
+      : {
+          members: [
+            {
+              userId: uuid(77),
+              name: 'Sam Lee',
+              email: 's@x.test',
+              avatarUrl: null,
+              role: 'editor',
+            },
+          ],
+        },
+  'GET /api/spaces/:id/counts': { inbox: 4, projects: 2, areas: 1, tasks: 3 },
 };
 const inboxItems = [
   taskItem(1, { title: 'Call the plumber', dueDate: '2026-12-28' }),
@@ -151,13 +161,47 @@ const linkFileDialog: Story = {
   },
 };
 
+/** An open Radix menu is modal: axe reports the page behind it (aria-hidden-focus, region). */
+const openMenuA11y = {
+  a11y: {
+    config: {
+      rules: [
+        { id: 'region', enabled: false },
+        { id: 'aria-hidden-focus', enabled: false },
+      ],
+    },
+  },
+};
+
+/** The row's "⋯" menu (Main.dc.html): Link to…, Link & file, Archive, Delete. */
+const inboxRowMenu: Story = {
+  render: inbox.render,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Actions for Call the plumber' }),
+    );
+    await screen.findByRole('menuitem', { name: 'Delete' });
+  },
+};
+/** The capture field's type dropdown "Task ▾" (Task, Document, Event). */
+const inboxCaptureType: Story = {
+  render: inbox.render,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Type: Task' }));
+    await screen.findByRole('menuitemradio', { name: 'Event' });
+  },
+};
+
 const resources: Story = {
   render: screenAt('resources', {
     'GET /api/spaces/:id/resources': page([
-      folderEntry(tree[0]!),
-      folderEntry(tree[2]!),
+      folderEntry(tree[0]!, { folderCount: 3, itemCount: 8 }),
+      folderEntry(tree[2]!, { itemCount: 12 }),
       itemEntry(docItem(5, { title: 'Packing list' })),
-      itemEntry(taskItem(6, { title: 'Book flights' })),
+      {
+        ...itemEntry(taskItem(6, { title: 'Book flights' })),
+        links: [{ id: uuid(2001), title: 'Home', kind: 'area' }],
+      },
     ]),
   }),
 };
@@ -198,12 +242,21 @@ const newFolder: Story = {
 const archive: Story = {
   render: screenAt('archive', {
     'GET /api/spaces/:id/archive': page([
-      archiveEntry('project', 6, { title: 'Kitchen renovation' }),
-      archiveEntry('area', 5, { title: 'Old job' }),
+      archiveEntry('project', 6, {
+        title: 'Kitchen renovation',
+        status: 'completed',
+        linkCount: 4,
+      }),
+      archiveEntry('area', 5, { title: 'Old job', linkCount: 14 }),
       archiveEntry('folder', 4, { title: '2025 taxes' }),
       archiveEntry('document', 3, { title: 'Old plan' }),
-      archiveEntry('task', 2, { title: 'Sell the bike' }),
-      archiveEntry('event', 1, { title: 'Team dinner' }),
+      archiveEntry('task', 2, { title: 'Sell the bike', done: true }),
+      archiveEntry('event', 1, {
+        title: 'Team dinner',
+        startsAt: '2026-10-12T17:00:00.000Z',
+        allDay: false,
+        startDate: null,
+      }),
     ]),
   }),
 };
@@ -281,6 +334,22 @@ export const InboxSelectionLightCalm = variant(inboxSelection, 'lightCalm');
 export const InboxSelectionLightVivid = variant(inboxSelection, 'lightVivid');
 export const InboxSelectionDarkCalm = variant(inboxSelection, 'darkCalm');
 export const InboxSelectionDarkVivid = variant(inboxSelection, 'darkVivid');
+export const InboxRowMenuLightCalm = {
+  ...variant(inboxRowMenu, 'lightCalm'),
+  parameters: openMenuA11y,
+};
+export const InboxRowMenuDarkVivid = {
+  ...variant(inboxRowMenu, 'darkVivid'),
+  parameters: openMenuA11y,
+};
+export const InboxCaptureTypeLightCalm = {
+  ...variant(inboxCaptureType, 'lightCalm'),
+  parameters: openMenuA11y,
+};
+export const InboxCaptureTypeDarkVivid = {
+  ...variant(inboxCaptureType, 'darkVivid'),
+  parameters: openMenuA11y,
+};
 export const MoveDialogLightCalm = variant(moveDialog, 'lightCalm');
 export const MoveDialogLightVivid = variant(moveDialog, 'lightVivid');
 export const MoveDialogDarkCalm = variant(moveDialog, 'darkCalm');

@@ -208,6 +208,8 @@ export interface EventPanelProps {
   owner?: Owner;
   /** A new event's times (default: the next full hour, one hour long). */
   prefill?: EventPrefill;
+  /** A new event's title typed elsewhere (the Inbox capture with type Event). */
+  initialTitle?: string;
   /** The occurrence the panel was opened from (Calendar, Agenda); default the first one. */
   occurrenceKey?: string;
   onClose: () => void;
@@ -434,7 +436,7 @@ function TimeFields({
 const valid = (t: EventTimes) => (t.allDay ? t.endDate >= t.startDate : t.end >= t.start);
 
 /** Add → Event, Calendar drag or tap: an empty panel with the times; created on the first title. */
-function NewEventBody({ spaceId, owner, prefill, onCreated }: EventPanelProps) {
+function NewEventBody({ spaceId, owner, prefill, initialTitle, onCreated }: EventPanelProps) {
   const create = useCreateEvent(spaceId);
   const [times, setTimes] = useState<EventTimes>(
     () => prefill ?? { allDay: false, ...nextHourRange() },
@@ -452,6 +454,7 @@ function NewEventBody({ spaceId, owner, prefill, onCreated }: EventPanelProps) {
         task={{ title: '', version: 1 }}
         readOnly={create.isPending}
         placeholder="Event title"
+        initialDraft={initialTitle}
         autoFocus
         changedBy={() => ''}
         onSave={(title) => {

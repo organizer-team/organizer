@@ -16,7 +16,7 @@ import {
   linkEntry,
   taskItem,
 } from '../test/storage-fixtures.ts';
-import { ResourcesPage, sortEntries } from './ResourcesPage.tsx';
+import { ResourcesPage, folderCountLabel, sortEntries } from './ResourcesPage.tsx';
 
 const S = personalSpace.id;
 const F1 = uuid(7001);
@@ -109,7 +109,7 @@ function renderAt(path: string) {
 
 const root = (): ResourceEntry[] => [
   itemEntry(docItem(1, { title: 'Packing' })),
-  folderEntry(tree[0]!),
+  folderEntry(tree[0]!, { folderCount: 3, itemCount: 8 }),
   itemEntry(taskItem(2, { title: 'Book flights' })),
   folderEntry(tree[2]!),
 ];
@@ -129,6 +129,16 @@ function drag(from: HTMLElement, to: HTMLElement) {
   fireEvent.dragEnd(from, { dataTransfer });
 }
 
+describe('folderCountLabel', () => {
+  it('follows the mockup wording', () => {
+    expect(folderCountLabel({ folderCount: 0, itemCount: 12 })).toBe('12 items');
+    expect(folderCountLabel({ folderCount: 3, itemCount: 8 })).toBe('3 folders, 8 items');
+    expect(folderCountLabel({ folderCount: 1, itemCount: 0 })).toBe('1 folder');
+    expect(folderCountLabel({ folderCount: 0, itemCount: 1 })).toBe('1 item');
+    expect(folderCountLabel({ folderCount: 0, itemCount: 0 })).toBe('0 items');
+  });
+});
+
 describe('Resources', () => {
   it('root: subfolders first, then items, in the API order (Manual)', async () => {
     resourcesServer({ root: root() });
@@ -143,16 +153,20 @@ describe('Resources', () => {
     expect(screen.getByRole('heading', { name: 'Resources' })).toBeVisible();
   });
 
-  it('folder cards: a "Folders" grid with the subfolder count, then the items', async () => {
+  it('folder cards: a "Folders" grid with the folder and item counts, then the items', async () => {
     resourcesServer({ root: root() });
     renderAt(`/s/${S}/resources`);
     const folders = await screen.findByRole('region', { name: 'Folders' });
     const cards = within(folders).getAllByRole('listitem');
     expect(cards.map((c) => within(c).getByRole('link').textContent)).toEqual(['Travel', 'Home']);
-    await waitFor(() => expect(within(cards[0]!).getByText('1 folder')).toBeVisible());
-    expect(within(cards[1]!).getByText('Folder')).toBeVisible();
+    await waitFor(() => expect(within(cards[0]!).getByText('3 folders, 8 items')).toBeVisible());
+    expect(within(cards[1]!).getByText('0 items')).toBeVisible();
     const items = screen.getByRole('region', { name: 'Items · 2' });
     expect(within(items).getAllByRole('listitem')).toHaveLength(2);
+    // row meta and the footer (WResources.dc.html)
+    expect(within(items).getByText(/^Document · /)).toBeInTheDocument();
+    expect(within(items).getByText(/^Task · /)).toBeInTheDocument();
+    expect(screen.getByText(/^Resources is where items are stored\./)).toBeInTheDocument();
   });
 
   it('sort: the "Sort: Manual" menu picks Title and shows the direction', async () => {

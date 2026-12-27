@@ -1,11 +1,13 @@
 import type { ResourceEntry, TypedItem } from '@organizer/shared';
 import { ApiError } from '@organizer/shared';
-import { ArrowDownUp, ChevronRight, FolderPlus, Link2, Library } from 'lucide-react';
-import { useState, type DragEvent, type ReactNode } from 'react';
+import { ArrowDownUp, FolderPlus, Link2, Library } from 'lucide-react';
+import { useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { documentPath } from '../api/documents.ts';
 import { listKey } from '../api/keys.ts';
-import { itemsOf } from '../api/para.ts';
+import { useMe } from '../api/hooks.ts';
+import { itemsOf, useMembers } from '../api/para.ts';
+import { useFormerMembers } from '../api/people.ts';
 import {
   folderPath,
   refOf,
@@ -31,6 +33,7 @@ import { SortMenu } from '../components/ui/menus.tsx';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
+import { resourceMeta } from '../lib/resource-meta.ts';
 import { PageHeader } from './PageHeader.tsx';
 
 // Resources (RS-*, plan section 5, step 7): the folder tree with a breadcrumb, subfolders first, then
@@ -133,6 +136,15 @@ function ResourcesContent({
 }) {
   const list = useResources(spaceId, folderId);
   const folders = useFolders(spaceId);
+  const me = useMe();
+  const members = useMembers(spaceId);
+  const former = useFormerMembers(spaceId);
+  const names = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const f of former.data ?? []) m.set(f.userId, f.name);
+    for (const x of members.data ?? []) m.set(x.userId, x.name);
+    return m;
+  }, [members.data, former.data]);
   const canEdit = useCanEdit(spaceId);
   const [prefs, setPrefs] = useListPrefs(RESOURCES_PREFS_KEY, parsePrefs);
   const folderActions = useFolderActions(spaceId);
@@ -153,6 +165,7 @@ function ResourcesContent({
   const title = folderId ? (current?.title ?? 'Folder') : 'Resources';
   const entries = sortEntries(itemsOf<ResourceEntry>(list.data), prefs);
   const folderEntries = entries.filter((e): e is FolderEntry => e.entry === 'folder');
+  const metaOf = (item: TypedItem) => resourceMeta(item, { meId: me.data?.id, names });
   const otherEntries = entries.filter((e) => e.entry !== 'folder');
   const notFound = list.isError && list.error instanceof ApiError && list.error.status === 404;
 
@@ -212,7 +225,7 @@ function ResourcesContent({
             </Link>
             {path.slice(0, -1).map((f) => (
               <span key={f.id} className="flex items-center gap-1">
-                <ChevronRight aria-hidden="true" className="size-3" />
+                <span aria-hidden="true">/</span>
                 <Link
                   to={`/s/${spaceId}/resources/f/${f.id}`}
                   className="rounded px-1 hover:text-ink"
@@ -224,7 +237,7 @@ function ResourcesContent({
             ))}
             {folderId && current && (
               <span className="flex items-center gap-1">
-                <ChevronRight aria-hidden="true" className="size-3" />
+                <span aria-hidden="true">/</span>
                 <span aria-current="page" className="px-1 text-ink">
                   {current.title}
                 </span>
@@ -306,7 +319,6 @@ function ResourcesContent({
                       key={e.id}
                       folder={e}
                       spaceId={spaceId}
-                      subfolders={(folders.data ?? []).filter((f) => f.parentId === e.id).length}
                       canEdit={canEdit}
                       dropTarget={
                         dragged !== null && !(dragged.kind === 'folder' && dragged.id === e.id)
@@ -344,6 +356,7 @@ function ResourcesContent({
                         spaceId={spaceId}
                         base={base}
                         canEdit={canEdit}
+                        meta={metaOf}
                         onDragStart={() =>
                           setDragged({ kind: 'item', item: refOf(e as TypedItem) })
                         }
@@ -357,7 +370,13 @@ function ResourcesContent({
                         }
                       />
                     ) : e.entry === 'link' ? (
-                      <LinkRow key={e.linkId} entry={e} spaceId={spaceId} base={base} />
+                      <LinkRow
+                        key={e.linkId}
+                        entry={e}
+                        spaceId={spaceId}
+                        base={base}
+                        meta={metaOf}
+                      />
                     ) : null,
                   )}
                 </ul>
@@ -370,6 +389,10 @@ function ResourcesContent({
           loading={list.isFetchingNextPage}
           onLoad={() => void list.fetchNextPage()}
         />
+        <p className="mt-5 text-[13px] text-muted">
+          Resources is where items are stored. Projects and areas only link to them, so one document
+          can appear in several places.
+        </p>
       </section>
 
       <NameDialog
@@ -441,11 +464,25 @@ const titleClass =
 
 const groupHeading = 'mb-2 text-xs font-semibold tracking-wider text-muted uppercase';
 
-/** A folder card of the grid (WResources.dc.html): icon, name, subfolder count; a drop target. */
+/** "12 items", "3 folders, 8 items", "1 folder", "Empty" (WResources.dc.html folder card meta). */
+export function folderCountLabel({
+  folderCount,
+  itemCount,
+}: {
+  folderCount: number;
+  itemCount: number;
+}): string {
+  const parts: string[] = [];
+  if (folderCount > 0) parts.push(folderCount === 1 ? '1 folder' : `${folderCount} folders`);
+  if (itemCount > 0 || folderCount === 0)
+    parts.push(itemCount === 1 ? '1 item' : `${itemCount} items`);
+  return parts.join(', ');
+}
+
+/** A folder card of the grid (WResources.dc.html): icon, name, folder and item counts; a drop target. */
 function FolderCard({
   folder,
   spaceId,
-  subfolders,
   canEdit,
   dropTarget,
   dropProps,
@@ -457,7 +494,6 @@ function FolderCard({
 }: {
   folder: FolderEntry;
   spaceId: string;
-  subfolders: number;
   canEdit: boolean;
   dropTarget: boolean;
   dropProps: object;
@@ -491,9 +527,7 @@ function FolderCard({
         >
           {folder.title}
         </Link>
-        <span className="text-xs text-muted">
-          {subfolders === 0 ? 'Folder' : subfolders === 1 ? '1 folder' : `${subfolders} folders`}
-        </span>
+        <span className="text-xs text-muted">{folderCountLabel(folder)}</span>
       </span>
       {canEdit && (
         <RowMenu
@@ -558,6 +592,7 @@ function ItemRow({
   onDragEnd,
   onMove,
   onArchive,
+  meta,
 }: {
   item: ItemEntry;
   spaceId: string;
@@ -567,6 +602,7 @@ function ItemRow({
   onDragEnd: () => void;
   onMove: () => void;
   onArchive: () => void;
+  meta: (item: TypedItem) => string;
 }) {
   const typed = item as TypedItem;
   return (
@@ -582,7 +618,10 @@ function ItemRow({
       className={rowClass}
     >
       <KindIcon kind={item.type} tile />
-      <ItemTitle item={typed} spaceId={spaceId} base={base} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <ItemTitle item={typed} spaceId={spaceId} base={base} />
+        <span className="truncate text-xs text-muted">{meta(typed)}</span>
+      </span>
       {canEdit && (
         <RowMenu
           title={titleOf(item.title, item.type)}
@@ -597,11 +636,24 @@ function ItemRow({
 }
 
 /** An item stored elsewhere in Resources and linked to this folder: marked as a link. */
-function LinkRow({ entry, spaceId, base }: { entry: LinkEntry; spaceId: string; base: string }) {
+function LinkRow({
+  entry,
+  spaceId,
+  base,
+  meta,
+}: {
+  entry: LinkEntry;
+  spaceId: string;
+  base: string;
+  meta: (item: TypedItem) => string;
+}) {
   return (
     <li data-link={entry.linkId} className={rowClass}>
       <KindIcon kind={entry.item.type} tile />
-      <ItemTitle item={entry.item} spaceId={spaceId} base={base} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <ItemTitle item={entry.item} spaceId={spaceId} base={base} />
+        <span className="truncate text-xs text-muted">{meta(entry.item)}</span>
+      </span>
       <span className="flex items-center gap-1 rounded-full border border-border-strong px-2 py-0.5 text-xs text-muted">
         <Link2 aria-hidden="true" className="size-3" />
         Link

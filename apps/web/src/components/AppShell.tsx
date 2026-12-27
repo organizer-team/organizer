@@ -30,6 +30,8 @@ export interface AppShellProps {
     | 'onNewArea'
     | 'onNewFolder'
     | 'onSearch'
+    | 'counts'
+    | 'deletedSpacesCount'
   >;
   /** Shown above the main area (the connection banner). */
   banner?: ReactNode;

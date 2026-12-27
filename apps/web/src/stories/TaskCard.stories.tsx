@@ -81,6 +81,25 @@ function panelScreen(
           'GET /api/tasks/:id': task === 'missing' ? 'not_found' : { ...task, spaceId },
           'PATCH /api/tasks/:id': opts.saving ? 'loading' : task === 'missing' ? {} : task,
           'POST /api/items/resolve': { items: [{ id, status: 'purged' }] },
+          'GET /api/tasks/:id/revisions': {
+            items: [
+              {
+                version: 2,
+                authorIds: [sampleMe.id],
+                changedFields: ['dueDate'],
+                createdAt: '2026-12-20T10:00:00Z',
+                kind: 'edit',
+              },
+              {
+                version: 1,
+                authorIds: [sampleMe.id],
+                changedFields: [],
+                createdAt: '2026-12-12T10:00:00Z',
+                kind: 'edit',
+              },
+            ],
+            nextCursor: null,
+          },
         }),
       )}
     />
@@ -119,9 +138,18 @@ const linkEditor: Story = {
   render: panelScreen(base),
   ...wide,
   play: async ({ userEvent }) => {
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit links' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit link' }));
     await screen.findByRole('dialog', { name: 'Link to project or area' });
     await screen.findByRole('checkbox', { name: new RegExp(sampleAreas[0]!.title) });
+  },
+};
+/** The sheet header's History: the task's revisions in place of the fields. */
+const history: Story = {
+  render: panelScreen(base),
+  ...wide,
+  play: async ({ userEvent }) => {
+    await userEvent.click(await screen.findByRole('button', { name: 'History' }));
+    await screen.findByRole('region', { name: 'Task history' });
   },
 };
 /** The repeat editor as a popover anchored to the Repeat field of the sheet. */
@@ -332,4 +360,12 @@ export const RepeatPopoverDarkCalm: Story = {
 export const RepeatPopoverDarkVivid: Story = {
   ...repeatPopover,
   globals: { ...repeatPopover.globals, ...darkVivid.globals },
+};
+export const HistoryLightCalm: Story = {
+  ...history,
+  globals: { ...history.globals, ...lightCalm.globals },
+};
+export const HistoryDarkVivid: Story = {
+  ...history,
+  globals: { ...history.globals, ...darkVivid.globals },
 };

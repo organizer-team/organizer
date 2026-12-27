@@ -39,8 +39,8 @@ test('a monthly "third Friday" repeat shows its preview', async ({ page }) => {
   await page.getByRole('radio', { name: 'On the third Friday' }).check();
   await expect(
     page.getByRole('region', { name: 'Next due dates' }).getByRole('listitem'),
-  ).toHaveText(['Jan 18, 2030', 'Feb 15, 2030', 'Mar 15, 2030']);
-  await panel(page).getByRole('button', { name: 'Done', exact: true }).click();
+  ).toHaveText(['18 Jan 2030', '15 Feb 2030', '15 Mar 2030']);
+  await panel(page).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(
     panel(page).getByRole('button', { name: 'Repeat: Monthly on the third Fri' }),
   ).toBeVisible();
@@ -120,7 +120,7 @@ test('the repeat popover opens by its field; Esc closes only the popover', async
   expect(api.writes).toHaveLength(0);
   await button.click();
   await popover.getByRole('radio', { name: 'Weekly' }).check();
-  await popover.getByRole('button', { name: 'Done', exact: true }).click();
+  await popover.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(popover).toBeHidden();
   await expect(panel(page).getByRole('button', { name: /^Repeat: Weekly/ })).toBeVisible();
   expect(api.writes.at(-1)?.body).toMatchObject({ repeatRule: expect.stringContaining('WEEKLY') });

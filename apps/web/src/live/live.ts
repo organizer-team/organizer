@@ -79,7 +79,17 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
     case 'project':
     case 'area':
       return [
-        ...lists(spaceId, 'projects', 'areas', 'tasks', 'agenda', 'calendar', 'archive', 'trash'),
+        ...lists(
+          spaceId,
+          'projects',
+          'areas',
+          'tasks',
+          'counts',
+          'agenda',
+          'calendar',
+          'archive',
+          'trash',
+        ),
         entityKey(kind, id),
       ];
     case 'task':
@@ -114,7 +124,8 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
       ];
     case 'folder':
       return [
-        ...lists(spaceId, 'folders', 'resources', 'archive', 'trash'),
+        // a folder's trash or archive hides or shows its items: counts and the Tasks view change
+        ...lists(spaceId, 'folders', 'resources', 'archive', 'trash', 'counts', 'tasks'),
         entityKey('folder', id),
       ];
     case 'space':

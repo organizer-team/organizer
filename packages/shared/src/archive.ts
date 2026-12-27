@@ -86,6 +86,16 @@ export const ArchiveEntry = z.object({
   title: z.string(),
   archivedAt: Timestamp,
   archivedBy: z.uuid().nullable(),
+  /** Projects: `active` | `completed`. */
+  status: z.enum(['active', 'completed']).optional(),
+  /** Projects and areas: linked items not in the trash (archived ones included). */
+  linkCount: z.number().int().min(0).optional(),
+  /** Tasks: done. */
+  done: z.boolean().optional(),
+  /** Events: the first occurrence (all-day: `startDate`). */
+  startsAt: Timestamp.optional(),
+  allDay: z.boolean().optional(),
+  startDate: z.string().nullable().optional(),
 });
 export type ArchiveEntry = z.infer<typeof ArchiveEntry>;
 export const ArchivePage = page(ArchiveEntry);

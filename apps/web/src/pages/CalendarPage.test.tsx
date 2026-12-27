@@ -13,7 +13,7 @@ import { mockMatchMedia } from '../test-media.ts';
 import { sampleEvent } from '../test/event-fixtures.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, taskEntry, uuid } from '../test/para-fixtures.ts';
-import { CALENDAR_PREFS_KEY, CalendarPage, HOUR_PX } from './CalendarPage.tsx';
+import { CALENDAR_PREFS_KEY, CalendarPage, HOUR_PX, isoWeek } from './CalendarPage.tsx';
 
 const S = personalSpace.id;
 const ZONE = deviceTimeZone();
@@ -248,7 +248,20 @@ describe('Calendar views and URL', () => {
       'aria-pressed',
       'true',
     );
-    expect(await screen.findByText('January 2030')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'January 2030' }),
+    ).toBeInTheDocument();
+  });
+
+  it('header (Calendar.dc.html): the month as the title, "Week N" beside it', async () => {
+    calendarServer({});
+    renderAt(`/s/${S}/calendar?date=2026-12-22&view=week`);
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'December 2026' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Week 52')).toBeInTheDocument();
+    expect(isoWeek('2027-01-01')).toBe(53);
+    expect(isoWeek('2030-01-16')).toBe(3);
   });
 
   it('today shows the current-time line', async () => {
@@ -298,6 +311,18 @@ describe('Calendar content', () => {
     expect(within(band).getByRole('link', { name: 'Task: Call mum, done' })).toHaveClass(
       'line-through',
     );
+  });
+
+  it('project deadlines are read-only chips in the all-day band (Calendar.dc.html)', async () => {
+    calendarServer({
+      projects: [{ id: uuid(7001), title: 'Tax return', deadline: '2030-01-16', status: 'active' }],
+    });
+    renderAt(WEEK);
+    const band = await screen.findByRole('region', { name: 'All day' });
+    const chip = await within(band).findByRole('link', { name: 'Project deadline: Tax return' });
+    expect(chip).toHaveTextContent('⚑ Deadline: Tax return');
+    expect(chip).toHaveAttribute('href', `/s/${S}/projects/${uuid(7001)}`);
+    expect(chip).not.toHaveAttribute('draggable', 'true');
   });
 
   it('narrow: a list by day and Day view, no Week or Month', async () => {

@@ -120,6 +120,17 @@ export async function mockStorage(
     delete copy.deletedAt;
     return copy;
   };
+  /** An item's direct links to projects and areas (folder links are not listed). */
+  const linksOf = (itemId: string) =>
+    state.links
+      .filter((l) => l.to.id === itemId)
+      .map((l) => l.from as { type: string; id: string })
+      .filter((from) => from.type === 'project' || from.type === 'area')
+      .map((from) => ({
+        id: from.id,
+        title: init.titles?.[from.id] ?? 'Linked',
+        kind: from.type,
+      }));
   const folderOut = (f: StorageFolder) => {
     const copy: Record<string, unknown> = { ...f };
     delete copy.deletedAt;
@@ -145,19 +156,7 @@ export async function mockStorage(
         page_(
           state.items
             .filter((i) => live(i) && !i.archivedAt && i.home === 'inbox')
-            .map((i) => ({
-              ...strip(i),
-              links: state.links
-                .filter((l) => l.to.id === i.id)
-                .map((l) => {
-                  const from = l.from as { type: string; id: string };
-                  return {
-                    id: from.id,
-                    title: init.titles?.[from.id] ?? 'Linked',
-                    kind: from.type,
-                  };
-                }),
-            })),
+            .map((i) => ({ ...strip(i), links: linksOf(i.id) })),
         ),
       );
     if (/^\/api\/spaces\/[^/]+\/folders$/.test(path))
@@ -179,12 +178,19 @@ export async function mockStorage(
         page_([
           ...state.folders
             .filter((f) => live(f) && f.parentId === folderId)
-            .map((f) => ({ entry: 'folder', ...folderOut(f) })),
+            .map((f) => ({
+              entry: 'folder',
+              ...folderOut(f),
+              folderCount: state.folders.filter((c) => live(c) && c.parentId === f.id).length,
+              itemCount: state.items.filter(
+                (i) => live(i) && !i.archivedAt && i.home === 'resources' && i.folderId === f.id,
+              ).length,
+            })),
           ...state.items
             .filter(
               (i) => live(i) && !i.archivedAt && i.home === 'resources' && i.folderId === folderId,
             )
-            .map((i) => ({ entry: 'item', ...strip(i) })),
+            .map((i) => ({ entry: 'item', ...strip(i), links: linksOf(i.id) })),
         ]),
       );
     }

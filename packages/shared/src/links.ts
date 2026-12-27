@@ -106,6 +106,8 @@ export const LinkedProject = z.object({
   ...Linked,
   type: z.literal('project'),
   status: ProjectStatus,
+  /** The project's deadline (`YYYY-MM-DD` or null); on an area's project entries only. */
+  deadline: z.string().nullable().optional(),
 });
 export type LinkedProject = z.infer<typeof LinkedProject>;
 export const LinkedArea = z.object({ ...Linked, type: z.literal('area') });
@@ -116,6 +118,17 @@ export const LinkedItem = z.object({
   type: ItemType,
   status: TaskStatus.optional(),
   version: z.number().int().positive().optional(),
+  /** Task entries: due date (`YYYY-MM-DD` or null), repeat rule (null: not a routine), assignee. */
+  dueDate: z.string().nullable().optional(),
+  repeatRule: z.string().nullable().optional(),
+  assigneeId: z.uuid().nullable().optional(),
+  /** Document entries: the last metadata or content change. */
+  updatedAt: z.string().optional(),
+  /** Event entries: the first occurrence (derived instants; all-day: `startDate`). */
+  startsAt: z.string().optional(),
+  endsAt: z.string().optional(),
+  allDay: z.boolean().optional(),
+  startDate: z.string().nullable().optional(),
 });
 export type LinkedItem = z.infer<typeof LinkedItem>;
 

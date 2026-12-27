@@ -236,20 +236,20 @@ describe('DocumentPage', () => {
     await waitFor(() => expect(editable()).toBe('true'));
   });
 
-  it('top bar: breadcrumb space › opened-from page › title, History and actions', async () => {
+  it('top bar: breadcrumb opened-from page / title, History and actions', async () => {
     docServer(sampleDoc());
     renderPage();
     expect(await title()).toHaveValue('Trip notes');
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
     const links = within(crumbs).getAllByRole('link');
-    expect(links[0]).toHaveAttribute('href', `/s/${S}`);
-    expect(links[1]).toHaveAttribute('href', `/s/${S}/projects/p1`);
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', `/s/${S}/projects/p1`);
     expect(within(crumbs).getByText('Trip notes')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: 'History' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Actions for Trip notes' })).toBeVisible();
   });
 
-  it('breadcrumb from Resources: space › Resources › folders › title, every segment a link', async () => {
+  it('breadcrumb from Resources: Resources / folders / title, every segment a link', async () => {
     const api = testApi({ getMe: fakeApi().getMe, getSpaces: fakeApi().getSpaces });
     const router = createMemoryRouter([
       {

@@ -15,7 +15,7 @@ export const buttonVariants = cva(
         secondary:
           'border border-border-card bg-surface-raised text-ink hover:border-border-strong',
         ghost: 'text-ink hover:bg-plum-soft',
-        link: 'text-primary underline-offset-4 hover:underline',
+        link: 'text-primary underline underline-offset-4',
       },
       size: {
         default: 'h-10 px-4',

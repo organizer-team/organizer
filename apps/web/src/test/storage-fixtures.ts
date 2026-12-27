@@ -82,13 +82,15 @@ export function folderEntry(node: FolderNode, over: Partial<ResourceEntry> = {})
     updatedBy: sampleMe.id,
     archivedAt: null,
     archivedBy: null,
+    folderCount: 0,
+    itemCount: 0,
     ...over,
   } as ResourceEntry;
 }
 
 /** An item as a Resources entry (in `folderId`, or the root). */
 export function itemEntry(item: TypedItem, folderId: string | null = null): ResourceEntry {
-  return { ...item, home: 'resources', folderId, entry: 'item' } as ResourceEntry;
+  return { ...item, home: 'resources', folderId, entry: 'item', links: [] } as ResourceEntry;
 }
 
 export function linkEntry(item: TypedItem, n: number): ResourceEntry {

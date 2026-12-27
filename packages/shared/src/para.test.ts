@@ -248,12 +248,36 @@ describe('lists', () => {
   const doc = { ...base, home: 'resources', folderId: null, title: 'D', position: 'a0' };
   it('resource entries: folder or typed item', () => {
     expect(
-      ResourceEntry.parse({ ...base, entry: 'folder', parentId: null, title: 'F', position: 'a0' }),
-    ).toMatchObject({ entry: 'folder' });
-    expect(ResourceEntry.parse({ ...doc, entry: 'item', type: 'document' })).toMatchObject({
+      ResourceEntry.parse({
+        ...base,
+        entry: 'folder',
+        parentId: null,
+        title: 'F',
+        position: 'a0',
+        folderCount: 3,
+        itemCount: 8,
+      }),
+    ).toMatchObject({ entry: 'folder', folderCount: 3, itemCount: 8 });
+    expect(
+      ResourceEntry.safeParse({
+        ...base,
+        entry: 'folder',
+        parentId: null,
+        title: 'F',
+        position: 'a0',
+      }).success,
+    ).toBe(false);
+    expect(
+      ResourceEntry.parse({ ...doc, entry: 'item', type: 'document', links: [] }),
+    ).toMatchObject({
       entry: 'item',
       type: 'document',
+      links: [],
     });
+    // the server always sends an item's links
+    expect(ResourceEntry.safeParse({ ...doc, entry: 'item', type: 'document' }).success).toBe(
+      false,
+    );
     expect(ResourceEntry.safeParse({ ...doc, entry: 'link', type: 'document' }).success).toBe(
       false,
     );

@@ -7,6 +7,7 @@ import {
   ArchivePreview,
   ArchiveProjectResult,
   LinkBatchResponse,
+  CountsResponse,
   MembersResponse,
   Project,
   ProjectLinksResponse,
@@ -87,6 +88,22 @@ export function useAreasList(spaceId: string, params: ListParams, enabled = true
 /** All loaded items of a cursor list. */
 export function itemsOf<T>(data: InfiniteData<Page<T>> | undefined): T[] {
   return data?.pages.flatMap((p) => p.items) ?? [];
+}
+
+/** `GET /api/spaces/:id/counts`: the sidebar's counts (Inbox, active projects and areas, open tasks). */
+export function useCounts(spaceId: string, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    enabled: enabled && spaceId !== '',
+    queryKey: listKey(spaceId, 'counts'),
+    // `tz` adds the Tasks chip counts (tasksOverdue, tasksToday) to the same request
+    queryFn: () =>
+      api.request(
+        'GET',
+        `/api/spaces/${spaceId}/counts?tz=${encodeURIComponent(deviceTimeZone())}`,
+        { schema: CountsResponse },
+      ),
+  });
 }
 
 /** The current members (names for the conflict toast). */

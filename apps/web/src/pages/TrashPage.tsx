@@ -15,10 +15,11 @@ import {
 } from '../api/storage.ts';
 import { LoadMore } from '../components/SortableList.tsx';
 import { KindIcon, kindLabels } from '../components/storage/pickers.tsx';
-import { formatStamp } from '../components/task/TaskPanel.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
+import { addedAgo } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { cn } from '../lib/utils.ts';
 import { showToast } from '../lib/toast.ts';
 import { PageHeader } from './PageHeader.tsx';
 
@@ -36,17 +37,20 @@ function useDeleterName(spaceId: string) {
   };
 }
 
-/** "Deleted by <name> · <when> · N days left" (folders: "· N items inside"). */
+/**
+ * The row meta (WTrash.dc.html): "Task · deleted by you · 2 days ago"; folders "Folder with 23 items
+ * · deleted by Anna". The days left are a pill of their own (`daysLeftLabel`).
+ */
 export function trashMeta(e: TrashItem, name: string, now = Date.now()): string {
-  const left = daysLeft(e.purgeAt, now);
-  const parts = [
-    `Deleted by ${name}`,
-    formatStamp(e.deletedAt),
-    left === 0 ? 'deleted today' : `${left} ${left === 1 ? 'day' : 'days'} left`,
-  ];
   if (e.type === 'folder' && e.itemsInside !== undefined)
-    parts.push(`${e.itemsInside} ${e.itemsInside === 1 ? 'item' : 'items'} inside`);
-  return parts.join(' · ');
+    return `Folder with ${e.itemsInside} ${e.itemsInside === 1 ? 'item' : 'items'} · deleted by ${name}`;
+  return `${kindLabels[e.type]} · deleted by ${name} · ${addedAgo(e.deletedAt, new Date(now))}`;
+}
+
+/** "28 days left", "1 day left", "deleted today". */
+export function daysLeftLabel(e: TrashItem, now = Date.now()): string {
+  const left = daysLeft(e.purgeAt, now);
+  return left === 0 ? 'deleted today' : `${left} ${left === 1 ? 'day' : 'days'} left`;
 }
 
 export function TrashPage() {
@@ -58,6 +62,8 @@ export function TrashPage() {
   const nameOf = useDeleterName(spaceId);
   const restore = useRestore(spaceId);
   const remove = useDeleteForever(spaceId);
+  // the page's clock for "N days left" and "2 days ago" (read once, render stays pure)
+  const [now] = useState(() => Date.now());
   const empty = useEmptyTrash(spaceId);
   const [asking, setAsking] = useState<
     | { kind: 'inbox'; entry: TrashItem; folderTitle: string | null }
@@ -90,7 +96,7 @@ export function TrashPage() {
     <>
       <PageHeader
         title="Trash"
-        subtitle="Items in the trash are deleted forever after 30 days."
+        subtitle="Items are deleted forever 30 days after they were moved here. Contents of a deleted folder or area come back with it."
         actions={
           isOwner && (
             <Button
@@ -133,9 +139,19 @@ export function TrashPage() {
                   <div className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-[15px] text-ink">{title}</span>
                     <span className="text-[13px] text-muted">
-                      {kindLabels[e.type]} · {trashMeta(e, nameOf(e.deletedBy))}
+                      {trashMeta(e, nameOf(e.deletedBy), now)}
                     </span>
                   </div>
+                  <span
+                    className={cn(
+                      'shrink-0 rounded-full px-2 py-0.5 text-xs',
+                      daysLeft(e.purgeAt, now) <= 3
+                        ? 'bg-danger-bg text-danger'
+                        : 'bg-plum-soft text-on-plum-soft',
+                    )}
+                  >
+                    {daysLeftLabel(e, now)}
+                  </span>
                   {canEdit && (
                     <Button
                       size="sm"
@@ -166,6 +182,10 @@ export function TrashPage() {
           loading={list.isFetchingNextPage}
           onLoad={() => void list.fetchNextPage()}
         />
+        <p className="mt-4 text-[13px] text-muted">
+          Viewers can see the trash but cannot restore. Deleted spaces are in the space switcher
+          under “Deleted spaces”.
+        </p>
       </section>
 
       <ConfirmDialog

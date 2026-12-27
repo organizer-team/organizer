@@ -146,7 +146,11 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         sql`(${sql.ref(col)} is null or ${sql.ref(col)} in (select id from folder_flags where not trashed))`;
       const part = (kind: Kind, extra: RawBuilder<unknown>) => sql`
         select ${kind}::text as type, t.id, t.title, t.archived_at as at, t.archived_by,
-               ${utcText(sql`t.archived_at`)} as at_text
+               ${utcText(sql`t.archived_at`)} as at_text,
+               ${kind === 'project' || kind === 'task' ? sql`t.status::text` : sql`null::text`} as status,
+               ${kind === 'event' ? sql`t.start_at` : sql`null::timestamptz`} as starts_at,
+               ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
+               ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date
           from ${sql.table(TABLE[kind])} t
          where t.space_id = ${id} and t.archived_at is not null and t.deleted_at is null and ${extra}`;
       const items = (home: 'inbox' | 'resources') =>
@@ -168,6 +172,10 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         at: Date;
         archived_by: string | null;
         at_text: string;
+        status: string | null;
+        starts_at: Date | null;
+        all_day: boolean | null;
+        start_date: string | null;
       }>`
         ${liveFoldersCte(id)}
         select x.* from (${sql.join(parts, sql` union all `)}) x
@@ -181,7 +189,28 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
            }
          order by x.at desc, x.id
          limit ${q.limit + 1}`.execute(trx);
-      return rows;
+      // items linked by the page's projects and areas that are not in the trash (archived ones
+      // count too: archiving a container with linkedItems=archive archives them; one more query)
+      const owners = rows.filter((r) => r.type === 'project' || r.type === 'area');
+      const linkCounts = new Map<string, number>();
+      if (owners.length > 0) {
+        const projectIds = owners.filter((r) => r.type === 'project').map((r) => r.id);
+        const areaIds = owners.filter((r) => r.type === 'area').map((r) => r.id);
+        const countPart = (kind: 'document' | 'task' | 'event') => sql`
+          select coalesce(l.project_id, l.area_id) as owner
+            from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+           where (l.project_id = any(${projectIds}::uuid[]) or l.area_id = any(${areaIds}::uuid[]))
+             and t.deleted_at is null
+             and (t.folder_id is null or t.folder_id in (select id from folder_flags where not trashed))`;
+        const { rows: counted } = await sql<{ owner: string; n: number }>`
+          ${liveFoldersCte(id)}
+          select x.owner, count(*)::int as n from (${sql.join(
+            (['document', 'task', 'event'] as const).map(countPart),
+            sql` union all `,
+          )}) x group by x.owner`.execute(trx);
+        for (const c of counted) linkCounts.set(c.owner, c.n);
+      }
+      return rows.map((r) => ({ ...r, link_count: linkCounts.get(r.id) ?? 0 }));
     });
     return ArchivePage.parse(
       toPage(
@@ -193,6 +222,12 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           title: r.title,
           archivedAt: iso(r.at),
           archivedBy: r.archived_by,
+          ...(r.type === 'project' ? { status: r.status } : {}),
+          ...(r.type === 'project' || r.type === 'area' ? { linkCount: r.link_count } : {}),
+          ...(r.type === 'task' ? { done: r.status === 'done' } : {}),
+          ...(r.type === 'event' && r.starts_at !== null
+            ? { startsAt: iso(r.starts_at), allDay: r.all_day === true, startDate: r.start_date }
+            : {}),
         }),
         (r) => [r.at_text, r.id],
       ),

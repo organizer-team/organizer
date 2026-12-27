@@ -60,6 +60,7 @@ function agendaEvent(n: number, start: string, end: string, over: Record<string,
     ended: false,
     dayIndex: 1,
     dayCount: 1,
+    home: 'inbox' as const,
     links: [],
     ...over,
   };
@@ -78,6 +79,7 @@ function agendaTask(n: number, title: string, over: Record<string, unknown> = {}
     isRoutine: false,
     assignee: null,
     version: 1,
+    home: 'inbox' as const,
     links: [],
     ...over,
   };
@@ -90,8 +92,18 @@ const fullDay: AgendaResponse = {
       location: 'Room 4',
     }),
   ],
-  overdue: [agendaTask(9, 'Renew passport', { dueDate: addDays(today, -3) })],
-  overdueTotal: 1,
+  overdue: [
+    agendaTask(9, 'Renew passport', { dueDate: addDays(today, -3), links: link('Move') }),
+    {
+      kind: 'project_deadline',
+      id: uuid(1002),
+      title: 'Tax return 2026',
+      deadline: addDays(today, -2),
+      status: 'active',
+      links: [],
+    },
+  ],
+  overdueTotal: 2,
   today: [
     agendaEvent(1, today, addDays(today, 1), {
       allDay: true,
@@ -100,11 +112,17 @@ const fullDay: AgendaResponse = {
       endDate: today,
       title: 'Team offsite',
     }),
-    agendaEvent(3, `${today}T07:30`, `${today}T08:00`, { title: 'Run', ended: true }),
+    agendaEvent(3, `${today}T07:30`, `${today}T08:00`, {
+      title: 'Run',
+      ended: true,
+      recurring: true,
+    }),
     agendaTask(4, 'Water the plants', {
       done: true,
       status: 'done',
       completedAt: at(`${today}T08:10`),
+      completedBy: uuid(77),
+      home: 'resources',
     }),
     {
       kind: 'routine_completion',
@@ -116,6 +134,7 @@ const fullDay: AgendaResponse = {
       completedAt: at(`${today}T08:30`),
       completedBy: sampleMe.id,
       dueDate: today,
+      home: 'inbox',
       links: [],
     },
     agendaEvent(2, `${today}T10:00`, `${today}T11:00`, {
@@ -210,7 +229,7 @@ const calendarData: CalendarResponse = {
       done: true,
     }),
   ],
-  projects: [],
+  projects: [{ id: uuid(7001), title: 'Tax return', deadline: D, status: 'active' }],
 };
 
 function calendarScreen(view: string, spaceId = S) {
@@ -299,17 +318,26 @@ const agendaEmpty: Story = { render: agendaScreen(empty), ...wide };
 const agendaOverdue: Story = { render: agendaScreen(overdueDay), ...wide };
 const agendaFilters: Story = {
   render: agendaScreen(fullDay, {
-    [agendaPrefsKey(S)]: { people: { kind: 'me' }, links: null, showTomorrow: false },
+    [agendaPrefsKey(S)]: {
+      kinds: { tasks: true, events: true, deadlines: false },
+      assignees: ['me'],
+      links: null,
+      showDone: true,
+      showPast: false,
+      showTomorrow: false,
+    },
   }),
   ...wide,
-  play: async ({ canvas }) => {
+  play: async ({ canvas, userEvent }) => {
     await canvas.findByRole('checkbox', { name: 'Sam Lee' });
+    // the Projects & areas dropdown open
+    await userEvent.click(canvas.getByRole('button', { name: /^Projects and areas/ }));
   },
 };
 /** Below 1280 px: the Filters button opens the panel in an overlay sheet. */
 const agendaFiltersOverlay: Story = {
   render: agendaScreen(fullDay, {
-    [agendaPrefsKey(S)]: { people: { kind: 'me' }, links: null, showTomorrow: true },
+    [agendaPrefsKey(S)]: { assignees: ['me'] },
   }),
   ...narrowVp,
   play: async ({ canvas, userEvent }) => {

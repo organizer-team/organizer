@@ -160,13 +160,13 @@ export function flattenTree(folders: FolderNode[]): { folder: FolderNode; depth:
 }
 
 /** `GET /api/spaces/:id/archive`: archived objects, newest first. */
-export function useArchive(spaceId: string) {
+export function useArchive(spaceId: string, q = '') {
   const api = useApi();
   return useInfiniteQuery({
-    queryKey: listKey(spaceId, 'archive'),
+    queryKey: [...listKey(spaceId, 'archive'), q],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) =>
-      api.request('GET', `/api/spaces/${spaceId}/archive?${pageQuery(pageParam)}`, {
+      api.request('GET', `/api/spaces/${spaceId}/archive?${pageQuery(pageParam, q ? { q } : {})}`, {
         schema: ArchivePage,
       }),
     getNextPageParam: (last) => last.nextCursor,
@@ -218,6 +218,8 @@ export type LinkTarget = { type: 'project' | 'area'; id: string; title: string }
 
 export type ItemAction =
   | { kind: 'archive' }
+  /** Delete: to the Trash (`DELETE /api/<items>/:id`; Undo restores it). */
+  | { kind: 'trash' }
   | { kind: 'move'; folderId: string | null; folderTitle: string }
   | { kind: 'link'; target: LinkTarget }
   /** "Link & file" (PA-02 c4): links, and moves Inbox items to the Resources root. */
@@ -227,6 +229,7 @@ export type ItemAction =
 export function actionText(action: ItemAction, n: number, one: string): string {
   const what = n === 1 ? `“${one}”` : `${n} items`;
   if (action.kind === 'archive') return `Archived ${what}`;
+  if (action.kind === 'trash') return `Moved ${what} to Trash`;
   if (action.kind === 'move') return `Moved ${what} to ${action.folderTitle}`;
   if (action.kind === 'linkFile') return `Linked and filed ${what} (${action.target.title})`;
   return `Linked ${what} to ${action.target.title}`;
@@ -304,14 +307,16 @@ async function runAll(
 ): Promise<{ done: Done[]; errors: unknown[] }> {
   const done: Done[] = [];
   const errors: unknown[] = [];
-  if (action.kind === 'archive' || action.kind === 'move') {
+  if (action.kind === 'archive' || action.kind === 'move' || action.kind === 'trash') {
     const rs = await Promise.allSettled(
       items.map((item) =>
-        action.kind === 'archive'
-          ? api.request('POST', `/api/${itemPlural[item.type]}/${item.id}/archive`, {
-              body: { baseVersion: item.version },
-            })
-          : moveItem(api, item, { folderId: action.folderId }),
+        action.kind === 'trash'
+          ? api.request('DELETE', `/api/${itemPlural[item.type]}/${item.id}`)
+          : action.kind === 'archive'
+            ? api.request('POST', `/api/${itemPlural[item.type]}/${item.id}/archive`, {
+                body: { baseVersion: item.version },
+              })
+            : moveItem(api, item, { folderId: action.folderId }),
       ),
     );
     rs.forEach((r, i) => {
@@ -366,6 +371,14 @@ async function undoAll(api: ApiClient, done: Done[], action: ItemAction): Promis
     const rs = await Promise.allSettled(
       done.map(({ item }) =>
         api.request('POST', `/api/${itemPlural[item.type]}/${item.id}/unarchive`),
+      ),
+    );
+    return rs.filter((r) => r.status === 'rejected').length;
+  }
+  if (action.kind === 'trash') {
+    const rs = await Promise.allSettled(
+      done.map(({ item }) =>
+        api.request('POST', `/api/${itemPlural[item.type]}/${item.id}/restore`, { body: {} }),
       ),
     );
     return rs.filter((r) => r.status === 'rejected').length;

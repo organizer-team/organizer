@@ -5,34 +5,37 @@ import type {
   AgendaRoutineCompletion,
   AgendaTask,
 } from '@organizer/shared';
-import { CalendarDays, Check, Flag, Plus, Repeat, SlidersHorizontal, X } from 'lucide-react';
+import { Check, ChevronDown, Flag, Repeat, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import {
   agendaPrefsKey,
   defaultAgendaFilters,
   parseAgendaFilters,
   useAgenda,
   type AgendaFilters,
+  type AgendaKinds,
 } from '../api/agenda.ts';
+import { useMe } from '../api/hooks.ts';
 import { itemsOf, useAreasList, useMembers, useProjectsList } from '../api/para.ts';
+import { useFormerMembers } from '../api/people.ts';
 import { useQuickCheck } from '../api/tasks.ts';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
-import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
-import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
+import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Sheet } from '../components/ui/sheet.tsx';
-import { formatDate, todayLocal } from '../lib/dates.ts';
+import { todayLocal } from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
-import { formatTime, msUntilMidnight, toLocal } from '../lib/time.ts';
+import { addDays, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { PageHeader } from './PageHeader.tsx';
 
-// The Agenda (plan section 5, step 5; NV-13, NV-14): Now, Overdue, Today, Tomorrow from the agenda
-// API in the device zone, the People / Scope / Show Tomorrow filters (per device), task checkboxes
-// with Undo, event rows opening the event panel.
+// The Agenda (plan section 5, step 5; NV-13, NV-14; WAgenda.dc.html): Now, Overdue, Today, Tomorrow
+// from the agenda API in the device zone; rows in three parts (time, marker and title, meta); the
+// filters panel (Show, Tasks assigned to, Projects & areas, done / past / tomorrow; per device and
+// space); task checkboxes with Undo, event rows opening the event panel.
 
 export function AgendaPage() {
   const { spaceId = '' } = useParams();
@@ -54,11 +57,43 @@ export function useToday(): string {
   return today;
 }
 
+// ------------------------------------------------------------------------------ date formats
+
+const utcDate = (date: string) => new Date(`${date}T00:00:00Z`);
+function dateParts(date: string, opts: Intl.DateTimeFormatOptions) {
+  const parts = new Intl.DateTimeFormat(undefined, { ...opts, timeZone: 'UTC' }).formatToParts(
+    utcDate(date),
+  );
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? '';
+  return { weekday: get('weekday'), day: get('day'), month: get('month') };
+}
+
+/** "Tuesday 22 December" (the header; names in the device locale, the mockup's order). */
+export function longDate(date: string): string {
+  const p = dateParts(date, { weekday: 'long', day: 'numeric', month: 'long' });
+  return `${p.weekday} ${p.day} ${p.month}`;
+}
+
+/** "Tue 22 Dec" (section headings, shown upper case). */
+export function headingDate(date: string): string {
+  const p = dateParts(date, { weekday: 'short', day: 'numeric', month: 'short' });
+  return `${p.weekday.replace(/\.$/, '')} ${p.day} ${p.month.replace(/\.$/, '')}`;
+}
+
+/** "18 Dec" (an overdue row's date). */
+export function shortDate(date: string): string {
+  const p = dateParts(date, { day: 'numeric', month: 'short' });
+  return `${p.day} ${p.month.replace(/\.$/, '')}`;
+}
+
+/** "15:30" of an instant in the device zone (24-hour, as in the mockup). */
+export const clock = (at: string | number) => toLocal(new Date(at).toISOString()).slice(11, 16);
+
 function AgendaContent({ base }: { base: string }) {
   const { spaceId = '' } = useParams();
-  const navigate = useNavigate();
   const canEdit = useCanEdit(spaceId);
   const today = useToday();
+  const nowMs = useNowMs();
   const [filters, setFilters] = useListPrefs<AgendaFilters>(
     agendaPrefsKey(spaceId),
     parseAgendaFilters,
@@ -79,15 +114,15 @@ function AgendaContent({ base }: { base: string }) {
   }, [agenda.data]);
   const { refetch } = agenda;
   useEffect(() => {
-    const nowMs = Date.now();
-    const next = ends.filter((e) => e > nowMs).sort((a, b) => a - b)[0];
+    const now = Date.now();
+    const next = ends.filter((e) => e > now).sort((a, b) => a - b)[0];
     if (next === undefined) return;
-    const id = window.setTimeout(() => void refetch(), next - nowMs + 1000);
+    const id = window.setTimeout(() => void refetch(), next - now + 1000);
     return () => window.clearTimeout(id);
   }, [ends, refetch]);
   const taskLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
-  // C: the filters panel is persistent from 1280 px, else an overlay opened by "Filters"; it is
+  // the filters panel is persistent from 1280 px, else an overlay opened by "Filters"; it is
   // mounted (and loads members, projects and areas) only while it is visible
   const wide = useMediaQuery('(min-width: 1280px)');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -98,60 +133,34 @@ function AgendaContent({ base }: { base: string }) {
   };
   const activeCount = activeAgendaFilters(filters);
   const panel = <AgendaFiltersPanel spaceId={spaceId} filters={filters} onChange={setFilters} />;
-  const rowProps = { canEdit, taskLink, eventLink, onCheck: quick.check };
   const data = agenda.data;
+  const doneBy = useDoneByName(spaceId, data);
+  const rowProps = { canEdit, taskLink, eventLink, onCheck: quick.check, nowMs, doneBy };
   const empty =
     data &&
     data.now.length === 0 &&
     data.overdue.length === 0 &&
     data.today.length === 0 &&
     data.tomorrow.length === 0;
+  const tomorrow = addDays(today, 1);
 
   return (
     <>
       <PageHeader
         title="Agenda"
-        subtitle={formatDate(today)}
+        subtitle={longDate(today)}
+        subtitleInline
         actions={
-          <>
-            <Button variant="outline" asChild>
-              <Link to={`/s/${spaceId}/calendar`}>
-                <CalendarDays aria-hidden="true" />
-                Open Calendar
-              </Link>
-            </Button>
-            {canEdit && (
-              <Button
-                onClick={() =>
-                  void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
-                }
-              >
-                <Plus aria-hidden="true" />
-                New event
-              </Button>
-            )}
-          </>
+          <Button variant="outline" asChild>
+            <Link to={`/s/${spaceId}/calendar`}>Open Calendar</Link>
+          </Button>
         }
       />
 
       <div className="flex items-start gap-8">
         <div className="min-w-0 max-w-[760px] flex-1">
-          {canEdit && (
-            <div className="max-w-2xl">
-              <QuickAddTask
-                spaceId={spaceId}
-                label="Add task for today"
-                defaults={{ dueDate: today }}
-                onOpen={(task) => {
-                  const l = taskLink(task.id);
-                  void navigate(l.to, { state: l.state, replace: l.replace });
-                }}
-              />
-            </div>
-          )}
-
           {!wide && (
-            <div className="mt-4">
+            <div className="mb-4">
               <Button
                 ref={filtersButton}
                 variant="outline"
@@ -183,13 +192,16 @@ function AgendaContent({ base }: { base: string }) {
               </Button>
             </div>
           ) : data ? (
-            <div className="mt-6 flex flex-col gap-6">
+            <div className="flex flex-col gap-[18px]">
               {empty && <p className="py-6 text-center text-muted">Nothing planned for today.</p>}
-              {data.now.length > 0 && <NowCard events={data.now} eventLink={eventLink} />}
+              {data.now.length > 0 && (
+                <NowCard events={data.now} eventLink={eventLink} nowMs={nowMs} />
+              )}
               {data.overdue.length > 0 && (
                 <Section
+                  label="Overdue"
                   title="Overdue"
-                  count={data.overdueTotal}
+                  tone="text-danger"
                   footer={
                     data.overdueTotal > data.overdue.length ? (
                       <Link
@@ -202,32 +214,64 @@ function AgendaContent({ base }: { base: string }) {
                   }
                 >
                   {data.overdue.map((i) => (
-                    <AgendaRow key={`overdue-${i.kind}-${i.id}`} item={i} overdue {...rowProps} />
+                    <AgendaRow
+                      key={`overdue-${i.kind}-${i.id}`}
+                      item={i}
+                      section="overdue"
+                      {...rowProps}
+                    />
                   ))}
                 </Section>
               )}
               {!empty && (
                 <Section
-                  title="Today"
+                  label="Today"
+                  title={`Today · ${headingDate(today)}`}
+                  tone="text-ink"
                   footer={data.truncated.today ? <Truncated /> : null}
                   emptyText="Nothing else today."
                 >
-                  {data.today.map((i) => (
-                    <AgendaRow key={`today-${rowKey(i)}`} item={i} {...rowProps} />
-                  ))}
+                  {withNowLine(data.today, nowMs).map((i) =>
+                    i === NOW_LINE ? (
+                      <NowLine key="now-line" nowMs={nowMs} />
+                    ) : (
+                      <AgendaRow
+                        key={`today-${rowKey(i)}`}
+                        item={i}
+                        section="today"
+                        {...rowProps}
+                      />
+                    ),
+                  )}
                 </Section>
               )}
               {filters.showTomorrow && !empty && (
                 <Section
-                  title="Tomorrow"
+                  label="Tomorrow"
+                  title={`Tomorrow · ${headingDate(tomorrow)}`}
+                  tone="text-muted"
                   footer={data.truncated.tomorrow ? <Truncated /> : null}
                   emptyText="Nothing planned for tomorrow."
                 >
                   {data.tomorrow.map((i) => (
-                    <AgendaRow key={`tomorrow-${rowKey(i)}`} item={i} {...rowProps} />
+                    <AgendaRow
+                      key={`tomorrow-${rowKey(i)}`}
+                      item={i}
+                      section="tomorrow"
+                      {...rowProps}
+                    />
                   ))}
                 </Section>
               )}
+              <p className="text-center text-[13px] text-muted">
+                That’s everything up to tomorrow.{' '}
+                <Link
+                  to={`/s/${spaceId}/calendar`}
+                  className="text-primary underline underline-offset-4"
+                >
+                  Open Calendar
+                </Link>
+              </p>
             </div>
           ) : null}
         </div>
@@ -250,7 +294,7 @@ function AgendaContent({ base }: { base: string }) {
 const rowKey = (i: AgendaItem) =>
   i.kind === 'event' ? `event-${i.id}-${i.key}-${i.dayIndex}` : `${i.kind}-${i.id}`;
 
-/** The current time, re-read every 30 s (the NOW card's "ends in"). */
+/** The current time, re-read every 30 s (NOW, "ends in", the Now status and line). */
 function useNowMs(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -258,6 +302,33 @@ function useNowMs(): number {
     return () => window.clearInterval(id);
   }, []);
   return now;
+}
+
+/**
+ * "by you" / "by <name>" of a completion: me, a current member, a former member, else "someone".
+ * The member lists load only when a done row was completed by someone else.
+ */
+function useDoneByName(spaceId: string, data: ReturnType<typeof useAgenda>['data']) {
+  const meId = useMe().data?.id;
+  const others = useMemo(() => {
+    if (!data || !meId) return false;
+    return [...data.today, ...data.tomorrow].some(
+      (i) =>
+        (i.kind === 'task' || i.kind === 'routine_completion') &&
+        i.done &&
+        i.completedBy !== null &&
+        i.completedBy !== meId,
+    );
+  }, [data, meId]);
+  const members = useMembers(spaceId, others);
+  const former = useFormerMembers(spaceId, others);
+  return (userId: string | null): string => {
+    if (userId !== null && userId === meId) return 'you';
+    const m =
+      members.data?.find((x) => x.userId === userId) ??
+      former.data?.find((x) => x.userId === userId);
+    return m?.name ?? 'someone';
+  };
 }
 
 /** "ends in 30 min", "ends in 1 h 5 min" (rounded up to the minute). */
@@ -269,19 +340,33 @@ export function endsInText(endsAt: string, nowMs: number): string {
   return `ends in ${h} h${m > 0 ? ` ${m} min` : ''}`;
 }
 
-/** NOW (WAgenda.dc.html): a highlighted card per current event: time, time left, place, Open. */
-function NowCard({ events, eventLink }: { events: AgendaEvent[]; eventLink: PanelLinkFn }) {
-  const nowMs = useNowMs();
+/** Where a row lives (the right meta): its first project or area, else Inbox or Resources. */
+export function locationOf(item: AgendaItem): string | null {
+  if (item.links[0]) return item.links[0].title;
+  if (item.kind === 'project_deadline') return null;
+  return item.home === 'inbox' ? 'Inbox' : 'Resources';
+}
+
+/** NOW (WAgenda.dc.html): a highlighted card per current event: time, time left, place, location. */
+function NowCard({
+  events,
+  eventLink,
+  nowMs,
+}: {
+  events: AgendaEvent[];
+  eventLink: PanelLinkFn;
+  nowMs: number;
+}) {
   return (
     <section aria-label="Now">
-      <h2 className="mb-2 flex items-center gap-2 text-xs font-bold tracking-wider text-ink uppercase">
+      <h2 className="mb-2 flex items-center gap-2 text-xs font-bold tracking-wider text-on-accent-soft uppercase">
         <span aria-hidden="true" className="size-2 rounded-full bg-accent-solid" />
-        Now · {formatTime(toLocal(new Date(nowMs).toISOString()))}
+        Now · {clock(nowMs)}
       </h2>
       <ul className="flex flex-col gap-2">
         {events.map((e) => {
           const l = eventLink(e.id, e.recurring ? e.key : undefined);
-          const project = e.links.find((x) => x.kind === 'project') ?? e.links[0];
+          const where = locationOf(e);
           return (
             <li
               key={`now-${e.id}-${e.key}`}
@@ -289,26 +374,21 @@ function NowCard({ events, eventLink }: { events: AgendaEvent[]; eventLink: Pane
             >
               <span aria-hidden="true" className="w-1 shrink-0 rounded-sm bg-accent-solid" />
               <span className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="truncate text-[17px] font-semibold">{e.title}</span>
-                <span className="text-sm">
-                  {eventTimeText(e)} · {endsInText(e.endsAt, nowMs)}
-                  {e.location ? ` · ${e.location}` : ''}
-                </span>
-              </span>
-              {project && (
-                <span className="hidden self-center text-[13px] md:inline">{project.title}</span>
-              )}
-              <Button variant="outline" size="sm" className="self-center" asChild>
                 <Link
                   to={l.to}
                   state={l.state}
                   replace={l.replace}
                   data-event-link={e.id}
-                  aria-label={`Open ${e.title}`}
+                  className="truncate text-[17px] font-semibold hover:underline"
                 >
-                  Open
+                  {e.title}
                 </Link>
-              </Button>
+                <span className="text-sm">
+                  {eventTimeText(e)} · {endsInText(e.endsAt, nowMs)}
+                  {e.location ? ` · ${e.location}` : ''}
+                </span>
+              </span>
+              {where && <span className="hidden self-center text-[13px] md:inline">{where}</span>}
             </li>
           );
         })}
@@ -322,27 +402,27 @@ function Truncated() {
 }
 
 function Section({
+  label,
   title,
-  count,
+  tone,
   footer,
   emptyText,
   children,
 }: {
+  label: string;
   title: string;
-  count?: number;
+  tone: string;
   footer?: ReactNode;
   emptyText?: string;
   children: ReactNode[];
 }) {
   return (
-    <section aria-label={title}>
-      <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
-        {title} {count !== undefined && <span className="font-normal text-muted">{count}</span>}
-      </h2>
+    <section aria-label={label}>
+      <h2 className={cn('mb-2 text-xs font-semibold tracking-wider uppercase', tone)}>{title}</h2>
       {children.length === 0 ? (
         <p className="text-sm text-muted">{emptyText}</p>
       ) : (
-        <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
+        <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border-card bg-surface-raised">
           {children}
         </ul>
       )}
@@ -351,14 +431,45 @@ function Section({
   );
 }
 
+const NOW_LINE = Symbol('now-line');
+
+/**
+ * Today's rows with the NOW line where the current time falls: after the all-day rows and the timed
+ * events and completions that started or happened by now, before the later ones and the open tasks.
+ */
+export function withNowLine(items: AgendaItem[], nowMs: number): (AgendaItem | typeof NOW_LINE)[] {
+  const timeOf = (i: AgendaItem): number => {
+    if (i.kind === 'event') return i.allDay || i.dayCount > 1 ? -Infinity : Date.parse(i.startsAt);
+    if (i.kind === 'project_deadline') return -Infinity;
+    if (i.kind === 'routine_completion') return Date.parse(i.completedAt);
+    return i.done && i.completedAt ? Date.parse(i.completedAt) : Infinity;
+  };
+  if (items.length === 0) return [];
+  const at = items.findIndex((i) => timeOf(i) > nowMs);
+  const index = at === -1 ? items.length : at;
+  return [...items.slice(0, index), NOW_LINE, ...items.slice(index)];
+}
+
+function NowLine({ nowMs }: { nowMs: number }) {
+  return (
+    <li aria-label="Now" className="flex h-6 items-center gap-2 px-4" data-now-line="true">
+      <span className="text-[11px] font-bold text-accent-solid">NOW {clock(nowMs)}</span>
+      <span aria-hidden="true" className="h-0.5 flex-1 bg-accent-solid" />
+    </li>
+  );
+}
+
 type PanelLinkFn = ReturnType<typeof usePanelLink>;
+type SectionKind = 'overdue' | 'today' | 'tomorrow';
 
 interface RowProps {
   canEdit: boolean;
   taskLink: PanelLinkFn;
   eventLink: PanelLinkFn;
   onCheck: ReturnType<typeof useQuickCheck>['check'];
-  overdue?: boolean;
+  nowMs: number;
+  doneBy: (userId: string | null) => string;
+  section: SectionKind;
 }
 
 function AgendaRow(props: RowProps & { item: AgendaItem }) {
@@ -369,23 +480,66 @@ function AgendaRow(props: RowProps & { item: AgendaItem }) {
   return <DeadlineRow {...props} deadline={item} />;
 }
 
-function Chips({ links }: { links: AgendaItem['links'] }) {
-  if (links.length === 0) return null;
+const meta = (...parts: (string | null | false | undefined)[]) =>
+  parts.filter((p): p is string => typeof p === 'string' && p !== '').join(' · ');
+
+/** The three parts of a row (WAgenda.dc.html): time column, marker and title, meta. */
+function RowShell({
+  time,
+  late,
+  muted,
+  marker,
+  title,
+  metaText,
+  ...rest
+}: {
+  time: string;
+  late?: boolean;
+  muted?: boolean;
+  marker: ReactNode;
+  title: ReactNode;
+  metaText: string;
+  'data-ended'?: string;
+}) {
   return (
-    <span className="hidden shrink-0 gap-1 sm:flex">
-      {links.slice(0, 2).map((l) => (
-        <span
-          key={l.id}
-          className="rounded-full border border-border px-2 py-0.5 text-xs text-muted"
-        >
-          {l.title}
+    <li
+      className={cn('flex min-h-[50px] items-center gap-3.5 px-4 py-2', muted && 'text-muted')}
+      {...rest}
+    >
+      <span
+        data-part="time"
+        className={cn(
+          'w-[92px] shrink-0 text-[13px] font-medium tabular-nums',
+          late ? 'text-danger' : 'text-muted',
+        )}
+      >
+        {time}
+      </span>
+      <span className={cn('flex w-[18px] shrink-0 justify-center', muted && 'opacity-60')}>
+        {marker}
+      </span>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">{title}</span>
+      {metaText && (
+        <span data-part="meta" className="shrink-0 text-right text-[13px] text-muted">
+          {metaText}
         </span>
-      ))}
-    </span>
+      )}
+    </li>
   );
 }
 
-function TaskRow({ task, canEdit, taskLink, onCheck, overdue }: RowProps & { task: AgendaTask }) {
+const repeatIcon = (
+  <Repeat role="img" aria-label="Repeats" className="size-3.5 shrink-0 text-muted" />
+);
+
+function TaskRow({
+  task,
+  canEdit,
+  taskLink,
+  onCheck,
+  section,
+  doneBy,
+}: RowProps & { task: AgendaTask }) {
   const l = taskLink(task.id);
   // The query cache notifies a tick later, so without this React restores the controlled checkbox
   // to the old `checked` right after the click (a one-tick untick); it flips in the click's own
@@ -393,156 +547,210 @@ function TaskRow({ task, canEdit, taskLink, onCheck, overdue }: RowProps & { tas
   const [local, setLocal] = useState<{ row: AgendaTask; done: boolean } | null>(null);
   if (local !== null && local.row !== task) setLocal(null);
   const checked = local !== null && local.row === task ? local.done : task.done;
+  const time =
+    task.done || !task.dueDate
+      ? ''
+      : section === 'overdue'
+        ? shortDate(task.dueDate)
+        : section === 'today'
+          ? 'Today'
+          : '';
+  const status =
+    task.done && task.completedAt
+      ? `Done ${clock(task.completedAt)} by ${doneBy(task.completedBy)}`
+      : null;
   return (
-    <li className="flex min-h-[50px] items-center gap-3 px-4 py-2">
-      {canEdit ? (
-        <input
-          type="checkbox"
-          className="size-4"
-          checked={checked}
-          aria-label={`Done: ${task.title}`}
-          onChange={() => {
-            setLocal({ row: task, done: !task.done });
-            void onCheck({
-              id: task.id,
-              title: task.title,
-              status: task.status,
-              done: task.done,
-              version: task.version,
-            });
-          }}
-        />
-      ) : (
-        <span className="sr-only">{task.done ? 'Done' : 'Not done'}</span>
-      )}
-      <Link
-        to={l.to}
-        state={l.state}
-        replace={l.replace}
-        data-task-link={task.id}
-        className={cn(
-          'min-w-0 flex-1 truncate text-[15px] hover:underline',
-          task.done && 'text-muted line-through',
-        )}
-      >
-        {task.title}
-      </Link>
-      {task.isRoutine && (
-        <Repeat role="img" aria-label="Repeats" className="size-3.5 shrink-0 text-muted" />
-      )}
-      <Chips links={task.links} />
-      {task.done && task.completedAt ? (
-        <span className="shrink-0 text-xs text-muted">{formatTime(toLocal(task.completedAt))}</span>
-      ) : overdue && task.dueDate ? (
-        <span className="shrink-0 text-xs text-danger">{formatDate(task.dueDate)}</span>
-      ) : null}
-      {task.assignee && (
-        <span className="hidden shrink-0 text-xs text-muted md:inline">{task.assignee.name}</span>
-      )}
-    </li>
+    <RowShell
+      time={time}
+      late={section === 'overdue'}
+      marker={
+        canEdit ? (
+          <input
+            type="checkbox"
+            className="size-[18px] accent-primary"
+            checked={checked}
+            aria-label={`Done: ${task.title}`}
+            onChange={() => {
+              setLocal({ row: task, done: !task.done });
+              void onCheck({
+                id: task.id,
+                title: task.title,
+                status: task.status,
+                done: task.done,
+                version: task.version,
+              });
+            }}
+          />
+        ) : (
+          <span className="sr-only">{task.done ? 'Done' : 'Not done'}</span>
+        )
+      }
+      title={
+        <>
+          <Link
+            to={l.to}
+            state={l.state}
+            replace={l.replace}
+            data-task-link={task.id}
+            className={cn(
+              'min-w-0 truncate text-[15px] hover:underline',
+              task.done && 'text-muted line-through',
+            )}
+          >
+            {task.title}
+          </Link>
+          {task.isRoutine && repeatIcon}
+        </>
+      }
+      metaText={meta(status, locationOf(task))}
+    />
   );
 }
 
-/** "9:00 AM – 10:00 AM", "All day", or the multi-day part of the day. */
+/** The time column of an event: "09:00–09:30", "All day", or the multi-day part of the day. */
 export function eventTimeText(e: AgendaEvent): string {
-  if (e.allDay) return e.dayCount > 1 ? `All day · day ${e.dayIndex} of ${e.dayCount}` : 'All day';
-  const start = formatTime(toLocal(e.startsAt));
-  const end = formatTime(toLocal(e.endsAt));
+  if (e.allDay) return 'All day';
+  const start = clock(e.startsAt);
+  const end = clock(e.endsAt);
   if (e.dayCount > 1) {
     if (e.dayIndex === 1) return `From ${start}`;
     if (e.dayIndex === e.dayCount) return `Until ${end}`;
-    return `All day · day ${e.dayIndex} of ${e.dayCount}`;
+    return 'All day';
   }
-  return `${start} – ${end}`;
+  return `${start}–${end}`;
 }
 
-function EventRow({ event, eventLink }: RowProps & { event: AgendaEvent }) {
+/** "Now" while a timed occurrence of one day is in progress. */
+const isNow = (e: AgendaEvent, nowMs: number) =>
+  !e.allDay &&
+  e.dayCount === 1 &&
+  !e.ended &&
+  Date.parse(e.startsAt) <= nowMs &&
+  nowMs < Date.parse(e.endsAt);
+
+function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }) {
   const l = eventLink(event.id, event.recurring ? event.key : undefined);
+  const now = isNow(event, nowMs);
+  // no colour is stored for projects and areas yet: the default event colour (the current one
+  // in the accent colour, an ended one muted)
+  const bar = event.ended ? 'bg-border-strong' : now ? 'bg-accent-solid' : 'bg-on-plum-soft';
   return (
-    <li
-      className={cn('flex min-h-[50px] items-center gap-3 px-4 py-2', event.ended && 'text-muted')}
+    <RowShell
       data-ended={event.ended ? 'true' : undefined}
-    >
-      <CalendarDays aria-hidden="true" className="size-4 shrink-0 text-muted" />
-      <span className="w-40 shrink-0 text-[13px] tabular-nums">{eventTimeText(event)}</span>
-      <Link
-        to={l.to}
-        state={l.state}
-        replace={l.replace}
-        data-event-link={event.id}
-        className="min-w-0 flex-1 truncate text-[15px] hover:underline"
-      >
-        {event.title}
-      </Link>
-      {event.recurring && (
-        <Repeat role="img" aria-label="Repeats" className="size-3.5 shrink-0 text-muted" />
+      muted={event.ended}
+      time={eventTimeText(event)}
+      marker={
+        <span aria-hidden="true" data-part="bar" className={cn('h-[26px] w-1 rounded-sm', bar)} />
+      }
+      title={
+        <>
+          <Link
+            to={l.to}
+            state={l.state}
+            replace={l.replace}
+            data-event-link={event.id}
+            className="min-w-0 truncate text-[15px] hover:underline"
+          >
+            {event.title}
+          </Link>
+          {event.recurring && repeatIcon}
+        </>
+      }
+      metaText={meta(
+        event.ended ? 'Ended' : now ? 'Now' : null,
+        event.dayCount > 1 && `Day ${event.dayIndex} of ${event.dayCount}`,
+        locationOf(event),
       )}
-      {event.location && (
-        <span className="hidden max-w-40 shrink-0 truncate text-xs text-muted md:inline">
-          {event.location}
-        </span>
-      )}
-      <Chips links={event.links} />
-    </li>
+    />
   );
 }
 
 function CompletionRow({
   completion,
   taskLink,
+  doneBy,
 }: RowProps & { completion: AgendaRoutineCompletion }) {
   const l = taskLink(completion.taskId);
   return (
-    <li className="flex min-h-[50px] items-center gap-3 px-4 py-2 text-muted">
-      <Check role="img" aria-label="Completed" className="size-4 shrink-0" />
-      <Link
-        to={l.to}
-        state={l.state}
-        replace={l.replace}
-        className="min-w-0 flex-1 truncate text-[15px] line-through hover:underline"
-      >
-        {completion.title}
-      </Link>
-      <Repeat role="img" aria-label="Repeats" className="size-3.5 shrink-0" />
-      <Chips links={completion.links} />
-      <span className="shrink-0 text-xs">{formatTime(toLocal(completion.completedAt))}</span>
-    </li>
+    <RowShell
+      time=""
+      marker={
+        <span
+          role="img"
+          aria-label="Completed"
+          className="flex size-[18px] items-center justify-center rounded-[5px] bg-primary text-on-primary"
+        >
+          <Check aria-hidden="true" className="size-3" />
+        </span>
+      }
+      title={
+        <>
+          <Link
+            to={l.to}
+            state={l.state}
+            replace={l.replace}
+            className="min-w-0 truncate text-[15px] text-muted line-through hover:underline"
+          >
+            {completion.title}
+          </Link>
+          {repeatIcon}
+        </>
+      }
+      metaText={meta(
+        `Done ${clock(completion.completedAt)} by ${doneBy(completion.completedBy)}`,
+        locationOf(completion),
+      )}
+    />
   );
 }
 
-function DeadlineRow({ deadline, overdue }: RowProps & { deadline: AgendaDeadline }) {
+function DeadlineRow({ deadline, section }: RowProps & { deadline: AgendaDeadline }) {
   const { spaceId = '' } = useParams();
   return (
-    <li className="flex min-h-[50px] items-center gap-3 px-4 py-2">
-      <Flag
-        aria-hidden="true"
-        className={cn('size-4 shrink-0', overdue ? 'text-danger' : 'text-muted')}
-      />
-      <Link
-        to={`/s/${spaceId}/projects/${deadline.id}`}
-        className={cn(
-          'min-w-0 flex-1 truncate text-[15px] hover:underline',
-          deadline.status === 'completed' && 'text-muted line-through',
-        )}
-      >
-        Deadline: {deadline.title}
-      </Link>
-      {overdue && (
-        <span className="shrink-0 text-xs text-danger">{formatDate(deadline.deadline)}</span>
-      )}
-    </li>
+    <RowShell
+      time={section === 'overdue' ? shortDate(deadline.deadline) : ''}
+      late={section === 'overdue'}
+      marker={<Flag role="img" aria-label="Project deadline" className="size-4 text-accent" />}
+      title={
+        <Link
+          to={`/s/${spaceId}/projects/${deadline.id}`}
+          className={cn(
+            'min-w-0 truncate text-[15px] hover:underline',
+            deadline.status === 'completed' && 'text-muted line-through',
+          )}
+        >
+          {deadline.title}
+        </Link>
+      }
+      metaText={meta('Project deadline', deadline.links[0]?.title)}
+    />
   );
 }
 
-/** How many of the People and Scope filters differ from the defaults (the Filters button's count). */
+/** How many filter groups differ from the defaults (the Filters button's count). */
 export function activeAgendaFilters(f: AgendaFilters): number {
-  return (f.people.kind !== 'everyone' ? 1 : 0) + (f.links ? 1 : 0) + (f.showTomorrow ? 0 : 1);
+  const d = defaultAgendaFilters;
+  return (
+    (f.kinds.tasks && f.kinds.events && f.kinds.deadlines ? 0 : 1) +
+    (f.assignees ? 1 : 0) +
+    (f.links ? 1 : 0) +
+    (f.showDone === d.showDone ? 0 : 1) +
+    (f.showPast === d.showPast ? 0 : 1) +
+    (f.showTomorrow === d.showTomorrow ? 0 : 1)
+  );
 }
 
+const KIND_LABELS: [keyof AgendaKinds, string][] = [
+  ['tasks', 'Tasks'],
+  ['events', 'Events'],
+  ['deadlines', 'Project deadlines'],
+];
+
 /**
- * The filters panel (WAgenda.dc.html `aside`): People, Scope (whole space or picked projects and
- * areas) and Show Tomorrow, with Reset; stored per device. Persistent on the right from 1280 px,
- * else in an overlay sheet opened by the Filters button.
+ * The filters panel (WAgenda.dc.html `aside`): Show (Tasks, Events, Project deadlines; at least
+ * one), Tasks assigned to (Me, the other members, Unassigned, former members), Projects & areas
+ * (All or picked), Show done tasks / past events / tomorrow, Reset; stored per device and space.
+ * Persistent on the right from 1280 px, else in an overlay sheet opened by the Filters button.
  */
 export function AgendaFiltersPanel({
   spaceId,
@@ -554,61 +762,34 @@ export function AgendaFiltersPanel({
   onChange: (f: Partial<AgendaFilters>) => void;
 }) {
   const id = useId();
+  const meId = useMe().data?.id;
   const members = useMembers(spaceId, true);
-  const projects = useProjectsList(
-    spaceId,
-    { status: 'active', sort: 'title', order: 'asc' },
-    true,
-  );
-  const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' }, true);
-  const picked = filters.people.kind === 'members' ? filters.people.ids : [];
-  const links = filters.links ?? [];
-  const toggleLink = (lid: string) => {
-    const next = links.includes(lid) ? links.filter((x) => x !== lid) : [...links, lid];
-    onChange({ links: next.length > 0 ? next : null });
-  };
+  const former = useFormerMembers(spaceId, true);
   const subhead = 'mb-2 text-xs font-semibold tracking-wider text-muted uppercase';
-  const pickers = (title: string, entries: { id: string; title: string }[], pending: boolean) => {
-    const all = entries.length > 0 && entries.every((e) => links.includes(e.id));
-    return (
-      <fieldset className="flex flex-col gap-1.5">
-        <legend className="flex w-full items-center justify-between text-xs font-medium text-muted">
-          {title}
-          <Button
-            variant="link"
-            size="sm"
-            className="h-auto px-0"
-            aria-label={all ? `Clear ${title.toLowerCase()}` : `Select all ${title.toLowerCase()}`}
-            onClick={() => {
-              const ids = entries.map((e) => e.id);
-              const next = all
-                ? links.filter((x) => !ids.includes(x))
-                : [...new Set([...links, ...ids])];
-              onChange({ links: next.length > 0 ? next : null });
-            }}
-          >
-            {all ? 'None' : 'All ›'}
-          </Button>
-        </legend>
-        {pending ? (
-          <p className="text-sm text-muted">Loading…</p>
-        ) : entries.length === 0 ? (
-          <p className="text-sm text-muted">None.</p>
-        ) : (
-          entries.map((e) => (
-            <label key={e.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={links.includes(e.id)}
-                onChange={() => toggleLink(e.id)}
-              />
-              {e.title}
-            </label>
-          ))
-        )}
-      </fieldset>
-    );
+
+  // Tasks assigned to: every entry ticked = everyone (null)
+  const people: { token: string; label: string; former?: boolean }[] = [
+    { token: 'me', label: 'Me' },
+    ...(members.data ?? [])
+      .filter((m) => m.userId !== meId)
+      .map((m) => ({ token: m.userId, label: m.name })),
+    { token: 'unassigned', label: 'Unassigned' },
+    ...(former.data ?? []).map((m) => ({
+      token: m.userId,
+      label: `${m.name} · former`,
+      former: true,
+    })),
+  ];
+  const allTokens = people.map((p) => p.token);
+  const ticked = filters.assignees ?? allTokens;
+  const togglePerson = (token: string) => {
+    const next = ticked.includes(token) ? ticked.filter((t) => t !== token) : [...ticked, token];
+    if (next.length === 0) return;
+    onChange({ assignees: allTokens.every((t) => next.includes(t)) ? null : next });
   };
+
+  const kindsOn = KIND_LABELS.filter(([k]) => filters.kinds[k]).length;
+
   return (
     <div className="flex flex-col gap-[18px]">
       <div className="flex items-center">
@@ -623,60 +804,167 @@ export function AgendaFiltersPanel({
           Reset
         </Button>
       </div>
+      <section aria-labelledby={`${id}-show`}>
+        <h3 id={`${id}-show`} className={subhead}>
+          Show
+        </h3>
+        <div className="flex flex-wrap gap-1.5">
+          {KIND_LABELS.map(([k, label]) => {
+            const on = filters.kinds[k];
+            return (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={on}
+                disabled={on && kindsOn === 1}
+                onClick={() => onChange({ kinds: { ...filters.kinds, [k]: !on } })}
+                className={cn(
+                  'rounded-full border px-2.5 py-1.5 text-[13px] font-semibold disabled:cursor-not-allowed',
+                  on
+                    ? 'border-primary bg-primary-soft text-on-primary-soft'
+                    : 'border-border text-muted',
+                )}
+              >
+                {on && <span aria-hidden="true">✓ </span>}
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
       <fieldset className="flex flex-col gap-1.5 text-sm">
-        <legend className={subhead}>People</legend>
-        {(['everyone', 'me'] as const).map((k) => (
+        <legend className={subhead}>Tasks assigned to</legend>
+        {people.map((p) => {
+          const on = ticked.includes(p.token);
+          return (
+            <label
+              key={`${p.former ? 'former-' : ''}${p.token}`}
+              className={cn('flex items-center gap-2', p.former && 'text-muted')}
+            >
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={on && ticked.length === 1}
+                onChange={() => togglePerson(p.token)}
+              />
+              {p.label}
+            </label>
+          );
+        })}
+      </fieldset>
+      <section aria-labelledby={`${id}-links`}>
+        <h3 id={`${id}-links`} className={subhead}>
+          Projects &amp; areas
+        </h3>
+        <LinksDropdown spaceId={spaceId} links={filters.links} onChange={onChange} />
+      </section>
+      <div className="flex flex-col gap-2 text-sm">
+        {(
+          [
+            ['showDone', 'Show done tasks'],
+            ['showPast', 'Show past events'],
+            ['showTomorrow', 'Show tomorrow'],
+          ] as const
+        ).map(([k, label]) => (
           <label key={k} className="flex items-center gap-2">
             <input
-              type="radio"
-              name={`${id}-people-kind`}
-              checked={filters.people.kind === k}
-              onChange={() => onChange({ people: { kind: k } })}
+              type="checkbox"
+              checked={filters[k]}
+              onChange={(e) => onChange({ [k]: e.target.checked })}
             />
-            {k === 'everyone' ? 'Everyone' : 'Me'}
+            {label}
           </label>
         ))}
-        <p className="mt-1 text-xs font-medium text-muted">Pick members</p>
-        {(members.data ?? []).map((m) => (
-          <label key={m.userId} className="flex items-center gap-2">
+      </div>
+    </div>
+  );
+}
+
+/** Projects & areas: a dropdown button ("All", a title or "N selected") over a checkbox list. */
+function LinksDropdown({
+  spaceId,
+  links,
+  onChange,
+}: {
+  spaceId: string;
+  links: string[] | null;
+  onChange: (f: Partial<AgendaFilters>) => void;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const projects = useProjectsList(
+    spaceId,
+    { status: 'active', sort: 'title', order: 'asc' },
+    true,
+  );
+  const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' }, true);
+  const entries = [
+    ...itemsOf(projects.data).map((p) => ({ id: p.id, title: p.title, group: 'Projects' })),
+    ...itemsOf(areas.data).map((a) => ({ id: a.id, title: a.title, group: 'Areas' })),
+  ];
+  const picked = links ?? [];
+  const label =
+    picked.length === 0
+      ? 'All'
+      : picked.length === 1
+        ? (entries.find((e) => e.id === picked[0])?.title ?? '1 selected')
+        : `${picked.length} selected`;
+  const toggle = (lid: string) => {
+    const next = picked.includes(lid) ? picked.filter((x) => x !== lid) : [...picked, lid];
+    onChange({ links: next.length > 0 ? next : null });
+  };
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`${id}-list`}
+        aria-label={`Projects and areas: ${label}`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex min-h-9 w-full items-center rounded-lg border border-border bg-surface-raised px-2.5 text-sm text-ink"
+      >
+        {label}
+        <ChevronDown aria-hidden="true" className="ml-auto size-4 text-muted" />
+      </button>
+      {open && (
+        <div
+          id={`${id}-list`}
+          className="mt-1.5 flex max-h-72 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border p-2.5 text-sm"
+        >
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
-              checked={picked.includes(m.userId)}
-              onChange={() => {
-                const next = picked.includes(m.userId)
-                  ? picked.filter((x) => x !== m.userId)
-                  : [...picked, m.userId];
-                onChange({
-                  people: next.length > 0 ? { kind: 'members', ids: next } : { kind: 'everyone' },
-                });
-              }}
+              checked={links === null}
+              disabled={links === null}
+              onChange={() => onChange({ links: null })}
             />
-            {m.name}
+            All
           </label>
-        ))}
-      </fieldset>
-      <fieldset className="flex flex-col gap-3">
-        <legend className={subhead}>Scope</legend>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="radio"
-            name={`${id}-scope-kind`}
-            checked={filters.links === null}
-            onChange={() => onChange({ links: null })}
-          />
-          Whole space
-        </label>
-        {pickers('Projects', itemsOf(projects.data), projects.isPending)}
-        {pickers('Areas', itemsOf(areas.data), areas.isPending)}
-      </fieldset>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={filters.showTomorrow}
-          onChange={(e) => onChange({ showTomorrow: e.target.checked })}
-        />
-        Show Tomorrow
-      </label>
+          {projects.isPending || areas.isPending ? (
+            <p className="text-muted">Loading…</p>
+          ) : (
+            (['Projects', 'Areas'] as const).map((group) => {
+              const list = entries.filter((e) => e.group === group);
+              if (list.length === 0) return null;
+              return (
+                <div key={group} role="group" aria-label={group} className="flex flex-col gap-1.5">
+                  <p className="mt-1 text-xs font-medium text-muted">{group}</p>
+                  {list.map((e) => (
+                    <label key={e.id} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={picked.includes(e.id)}
+                        onChange={() => toggle(e.id)}
+                      />
+                      {e.title}
+                    </label>
+                  ))}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
     </div>
   );
 }

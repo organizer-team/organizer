@@ -7,7 +7,7 @@ import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider, useParams } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppProviders } from '../App.tsx';
-import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
+import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { area, project, uuid } from '../test/para-fixtures.ts';
 import { docItem, eventItem, folderNode, taskItem } from '../test/storage-fixtures.ts';
@@ -59,7 +59,35 @@ function inboxServer(
         nextCursor: null,
       }),
     ),
-    http.get(`${API}/api/spaces/:id/members`, () => HttpResponse.json({ members: [] })),
+    http.get(`${API}/api/spaces/:id/members`, ({ request }) =>
+      HttpResponse.json({
+        members:
+          new URL(request.url).searchParams.get('former') === 'true'
+            ? [{ userId: uuid(7702), name: 'Boris', email: null, avatarUrl: null, leftAt: ts }]
+            : [
+                {
+                  userId: uuid(7701),
+                  name: 'Anna',
+                  email: 'a@x.test',
+                  avatarUrl: null,
+                  role: 'editor',
+                },
+              ],
+      }),
+    ),
+    http.get(`${API}/api/spaces/:id/counts`, () =>
+      HttpResponse.json({ inbox: items.length, projects: 0, areas: 0, tasks: 0 }),
+    ),
+    http.delete(`${API}/api/:kind/:id`, async ({ request, params }) => {
+      await record(request);
+      items = items.filter((i) => i.id !== params.id);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post(`${API}/api/:kind/:id/restore`, async ({ request, params }) => {
+      await record(request);
+      items = [find(params.id as string), ...items];
+      return HttpResponse.json(find(params.id as string));
+    }),
     http.get(`${API}/api/spaces/:id/folders`, () =>
       HttpResponse.json({ folders: [folderNode(1), folderNode(2, 1, 'Recipes')] }),
     ),
@@ -170,6 +198,14 @@ function renderInbox(spaceId = S) {
   return { router };
 }
 
+const ts = '2026-12-01T10:00:00.000Z';
+
+/** Opens a row's "⋯" menu and picks an entry. */
+async function rowAction(row: HTMLElement, name: string) {
+  await userEvent.click(within(row).getByRole('button', { name: /^Actions for / }));
+  await userEvent.click(await screen.findByRole('menuitem', { name }));
+}
+
 const three = () => [taskItem(1), docItem(2), eventItem(3)];
 const rows = async () => {
   const list = await screen.findByRole('region', { name: 'Inbox items' });
@@ -202,7 +238,7 @@ describe('Inbox', () => {
     const { calls } = inboxServer(three());
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Archive' }));
+    await rowAction(r[0]!, 'Archive');
     expect(await screen.findByText('Archived “Task 1”')).toBeVisible();
     expect(calls[0]).toEqual({
       method: 'POST',
@@ -221,7 +257,7 @@ describe('Inbox', () => {
     inboxServer(three(), { archiveError: 'archived' });
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Archive' }));
+    await rowAction(r[0]!, 'Archive');
     expect(await screen.findByText('That folder is archived and read only')).toBeVisible();
     await waitFor(async () => expect(await rows()).toHaveLength(3));
   });
@@ -258,7 +294,7 @@ describe('Inbox', () => {
     const { calls } = inboxServer([taskItem(1), docItem(2)]);
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Link to…' }));
+    await rowAction(r[0]!, 'Link to…');
     const dialog = await screen.findByRole('dialog', { name: 'Link “Task 1” to…' });
     expect(within(dialog).getByText(/stays where it is/)).toBeInTheDocument();
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
@@ -319,7 +355,7 @@ describe('Inbox', () => {
     const { calls } = inboxServer([taskItem(1)], { failRemove: true });
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Link & file' }));
+    await rowAction(r[0]!, 'Link & file');
     const dialog = await screen.findByRole('dialog', { name: 'Link & file “Task 1”' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
@@ -415,16 +451,18 @@ describe('Inbox', () => {
     await waitFor(() =>
       expect(calls[1]).toMatchObject({ path: '/api/documents', body: { title: 'Packing list' } }),
     );
-    await userEvent.type(input, '/event{Enter}');
+    await userEvent.type(input, '/event Dentist{Enter}');
     expect(await screen.findByText('event panel new')).toBeVisible();
     expect(router.state.location.pathname).toBe(`/s/${S}/inbox/events/new`);
+    // the typed text becomes the new event's title
+    expect(router.state.location.state).toMatchObject({ panel: true, title: 'Dentist' });
   });
 
-  it('every row has a visible Move button for that row', async () => {
+  it('every row has a visible Move to… button for that row', async () => {
     inboxServer(three());
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[1]!).getByRole('button', { name: 'Move' }));
+    await userEvent.click(within(r[1]!).getByRole('button', { name: 'Move to…' }));
     expect(await screen.findByRole('dialog', { name: /^Move “.+” to…$/ })).toBeVisible();
   });
 
@@ -473,6 +511,80 @@ describe('Inbox', () => {
     expect(within(r[0]!).queryByRole('checkbox')).toBeNull();
     expect(within(r[0]!).queryByRole('button')).toBeNull();
     expect(screen.queryByLabelText('Add to Inbox')).toBeNull();
+  });
+});
+
+describe('Inbox (Main.dc.html details)', () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+  it('subtitle: the count from /counts, newest first; the footer text', async () => {
+    inboxServer(three());
+    renderInbox();
+    expect(await screen.findByText('3 items waiting to be sorted · newest first')).toBeVisible();
+    expect(
+      screen.getByText(
+        'Items created without a location land here. Move them to Resources, or link them to a project or area.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('row meta: kind, added time and, for recent items, who added it', async () => {
+    inboxServer([
+      taskItem(1, { createdAt: ago(10 * 60_000), createdBy: sampleMe.id }),
+      docItem(2, { createdAt: ago(61 * 60_000), createdBy: uuid(7701) }),
+      docItem(3, { createdAt: ago(5 * 60_000), createdBy: uuid(7702) }),
+      taskItem(4, { createdAt: ago(3 * 86_400_000), createdBy: sampleMe.id }),
+    ]);
+    renderInbox();
+    expect(await screen.findByText('Task · added 10 min ago by you')).toBeVisible();
+    expect(await screen.findByText('Document · added 1 h ago by Anna')).toBeVisible();
+    expect(await screen.findByText('Document · added 5 min ago by Boris')).toBeVisible();
+    expect(screen.getByText(/^Task · added \d+ days ago$/)).toBeVisible();
+  });
+
+  it('capture type dropdown: Document adds a document and opens the editor; Event opens the sheet', async () => {
+    const { calls } = inboxServer([]);
+    const { router } = renderInbox();
+    const input = await screen.findByLabelText('Add to Inbox');
+    expect(input).toHaveAttribute('placeholder', 'Capture a task, note or event… (Enter to save)');
+    await userEvent.click(screen.getByRole('button', { name: 'Type: Task' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Document' }));
+    expect(screen.getByRole('button', { name: 'Type: Document' })).toHaveTextContent('Document');
+    await userEvent.type(input, 'Packing list{Enter}');
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({ path: '/api/documents', body: { title: 'Packing list' } }),
+    );
+    expect(await screen.findByText(`document panel ${uuid(8050)}`)).toBeVisible();
+    await act(() => router.navigate(`/s/${S}/inbox`));
+    await userEvent.click(await screen.findByRole('button', { name: 'Type: Task' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Event' }));
+    await userEvent.type(screen.getByLabelText('Add to Inbox'), 'Dentist{Enter}');
+    expect(await screen.findByText('event panel new')).toBeVisible();
+  });
+
+  it('row menu Delete: to the Trash with Undo (restore)', async () => {
+    const { calls } = inboxServer(three());
+    renderInbox();
+    const r = await rows();
+    await rowAction(r[0]!, 'Delete');
+    expect(await screen.findByText('Moved “Task 1” to Trash')).toBeVisible();
+    expect(calls[0]).toMatchObject({ method: 'DELETE', path: `/api/tasks/${uuid(3001)}` });
+    await waitFor(async () => expect(await rows()).toHaveLength(2));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.at(-1)).toMatchObject({ path: `/api/tasks/${uuid(3001)}/restore` }),
+    );
+  });
+
+  it('the keyboard help hides behind "?" (button and key)', async () => {
+    inboxServer(three());
+    renderInbox();
+    await rows();
+    expect(screen.queryByText(/^Keys:/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
+    expect(screen.getByText(/^Keys:/)).toBeInTheDocument();
+    await userEvent.keyboard('?');
+    expect(screen.queryByText(/^Keys:/)).toBeNull();
   });
 });
 

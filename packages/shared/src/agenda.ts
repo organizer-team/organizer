@@ -64,6 +64,9 @@ export type AgendaLink = z.infer<typeof AgendaLink>;
 
 const Links = z.array(AgendaLink);
 
+/** The item's home (`inbox` | `resources`), for a row's location when it has no links. */
+const Home = z.enum(['inbox', 'resources']);
+
 /** A task (due on the day, completed on it, or overdue; a routine once with its current due date). */
 export const AgendaTask = z.object({
   kind: z.literal('task'),
@@ -84,6 +87,7 @@ export const AgendaTask = z.object({
     })
     .nullable(),
   version: z.number().int(),
+  home: Home,
   links: Links,
 });
 export type AgendaTask = z.infer<typeof AgendaTask>;
@@ -101,6 +105,8 @@ export const AgendaRoutineCompletion = z.object({
   completedBy: z.uuid().nullable(),
   /** The due date that was completed. */
   dueDate: IsoDate.nullable(),
+  /** The routine's home. */
+  home: Home,
   links: Links,
 });
 export type AgendaRoutineCompletion = z.infer<typeof AgendaRoutineCompletion>;
@@ -130,6 +136,7 @@ export const AgendaEvent = z.object({
   ended: z.boolean(),
   dayIndex: z.number().int().min(1),
   dayCount: z.number().int().min(1),
+  home: Home,
   links: Links,
 });
 export type AgendaEvent = z.infer<typeof AgendaEvent>;

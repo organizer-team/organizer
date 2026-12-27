@@ -19,6 +19,8 @@ interface PanelState {
   panel?: boolean;
   /** A new event's times (Calendar drag or tap). */
   prefill?: EventPrefill;
+  /** A new event's title (the Inbox capture with type Event). */
+  title?: string;
   /** The occurrence an event panel was opened from (Calendar, Agenda): its key. */
   occurrence?: string;
 }
@@ -190,6 +192,7 @@ export function EventPanelRoute() {
       eventId={eventId}
       owner={owner}
       prefill={state?.prefill}
+      initialTitle={state?.title}
       occurrenceKey={state?.occurrence}
       onClose={close}
       onRemoved={close}

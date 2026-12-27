@@ -36,6 +36,8 @@ const hits = {
       folderId: null,
       homePath: [],
       archived: false,
+      dueDate: '2020-01-01',
+      done: false,
     },
     {
       type: 'document',
@@ -197,7 +199,7 @@ const stories: Record<string, StoryObj> = {
     render: at('/', '/', <PaletteStory />, { 'GET /api/search': hits }),
     play: async ({ userEvent }) => {
       await userEvent.type(await screen.findByRole('combobox', { name: 'Search' }), 'milk');
-      await screen.findByRole('group', { name: 'Results' });
+      await screen.findByRole('group', { name: 'Titles' });
     },
   },
   SearchResults: {

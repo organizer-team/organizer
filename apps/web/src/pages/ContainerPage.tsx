@@ -1,10 +1,11 @@
 import type { LinkedItem } from '@organizer/shared';
 import { generateKeyBetween } from 'fractional-indexing';
-import { CalendarDays, FileText, Link2, Plus } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
+import { CalendarDays, FileText, Plus } from 'lucide-react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   useArea,
+  useLinkItem,
   useLinkProjectArea,
   useProject,
   useProjectStatus,
@@ -24,8 +25,12 @@ import {
 import { documentPath, useCreateDocument } from '../api/documents.ts';
 import { isNotFound, useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
 import { useQuickCheck } from '../api/tasks.ts';
+import { useAuthors } from '../api/authors.ts';
+import { searchable, useSearch } from '../api/people.ts';
+import { Avatar } from '../components/Avatar.tsx';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
+import { useDebounced } from '../components/search/SearchPalette.tsx';
 import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
@@ -33,6 +38,7 @@ import { SortableList } from '../components/SortableList.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Modal } from '../components/ui/dialog.tsx';
 import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
+import { linkedDocumentMeta, linkedEventMeta, linkedTaskMeta } from '../lib/container-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
@@ -49,9 +55,6 @@ export function ProjectPage() {
 export function AreaPage() {
   return <ContainerPage kind="area" />;
 }
-
-const chip =
-  'flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:border-border-strong';
 
 function ContainerPage({ kind }: { kind: ContainerKind }) {
   const { spaceId = '', id = '' } = useParams();
@@ -88,6 +91,9 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const panelLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
   const createDocument = useCreateDocument(spaceId);
+  const authorOf = useAuthors(spaceId);
+  const [linkingDocs, setLinkingDocs] = useState(false);
+  const tasksRef = useRef<HTMLDivElement>(null);
 
   if (objectQ.isPending) {
     return (
@@ -196,47 +202,76 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           <span className="rounded-full bg-plum-soft px-2.5 py-1 text-[13px] text-on-plum-soft">
             {project ? (project.status === 'active' ? 'Active' : 'Completed') : 'Area · ongoing'}
           </span>
-          {project && <DeadlineBadge deadline={project.deadline} />}
+          {project && <DeadlineBadge deadline={project.deadline} variant="header" />}
+          {isProject && (
+            <ul aria-label="Areas" className="contents">
+              {linkedAreas.map((a) => (
+                <li key={a.linkId}>
+                  <Link
+                    to={`/s/${spaceId}/areas/${a.id}`}
+                    className="rounded-full bg-plum-soft px-2.5 py-1 text-[13px] text-on-plum-soft hover:underline"
+                  >
+                    Area · {a.title}
+                  </Link>
+                </li>
+              ))}
+              {canEdit && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setLinking(true)}
+                    className="rounded-full border border-dashed border-border-strong px-2.5 py-1 text-[13px] text-primary hover:bg-surface"
+                  >
+                    <span aria-hidden="true">+ </span>Link area
+                  </button>
+                </li>
+              )}
+            </ul>
+          )}
         </div>
         {object.description && <p className="mt-2 max-w-prose text-muted">{object.description}</p>}
       </PageHeader>
 
-      <section aria-label={isProject ? 'Areas' : 'Projects'}>
-        <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
-          {isProject ? 'Areas' : 'Projects'}
-        </h2>
-        <ul className="flex flex-wrap items-center gap-1.5">
-          {isProject
-            ? linkedAreas.map((a) => (
-                <li key={a.linkId}>
-                  <Link to={`/s/${spaceId}/areas/${a.id}`} className={chip}>
-                    {a.title}
-                  </Link>
-                </li>
-              ))
-            : linkedProjects.map((p) => (
-                <li key={p.linkId}>
-                  <Link to={`/s/${spaceId}/projects/${p.id}`} className={chip}>
-                    {p.title}
-                    {p.status === 'completed' && <span className="text-muted">· Completed</span>}
-                  </Link>
-                </li>
-              ))}
-          {canEdit && (
-            <li>
-              <Button variant="ghost" size="sm" onClick={() => setLinking(true)}>
-                <Link2 aria-hidden="true" />
-                {isProject ? 'Link area' : 'Link project'}
+      {!isProject && (
+        <section aria-label="Projects">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="text-[15px] font-semibold text-ink">Projects</h2>
+            {canEdit && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-primary"
+                onClick={() => setLinking(true)}
+              >
+                <span aria-hidden="true">+ </span>Link project
               </Button>
-            </li>
-          )}
-        </ul>
-      </section>
+            )}
+          </div>
+          <ul className="flex flex-col gap-1.5">
+            {linkedProjects.map((p) => (
+              <li
+                key={p.linkId}
+                className="flex min-h-10 items-center gap-3 rounded-lg border border-border-card bg-surface-raised px-3 py-2"
+              >
+                <span aria-hidden="true" className="h-5 w-1 shrink-0 rounded-full bg-primary" />
+                <Link
+                  to={`/s/${spaceId}/projects/${p.id}`}
+                  className="min-w-0 flex-1 truncate text-sm hover:underline"
+                >
+                  {p.title}
+                </Link>
+                {p.status === 'completed' ? (
+                  <span className="shrink-0 text-xs text-muted">Completed</span>
+                ) : (
+                  p.deadline && <DeadlineBadge deadline={p.deadline} variant="card" />
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
-      <p className="mt-6 text-xs text-muted">
-        New items here are stored in Resources and linked to this {noun}.
-      </p>
-      <div className="mt-2 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
         <ItemSection
           title="Tasks"
           kind="task"
@@ -244,6 +279,25 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           owner={{ type: kind, id }}
           canEdit={canEdit}
           count={tasks.length}
+          heading={
+            isProject
+              ? `Tasks · ${tasks.length}`
+              : `Tasks · ${tasks.filter((t) => t.status !== 'done').length} open`
+          }
+          action={
+            canEdit && (
+              <HeaderButton
+                onClick={() =>
+                  tasksRef.current
+                    ?.querySelector<HTMLElement>('textarea, input[type="text"], input:not([type])')
+                    ?.focus()
+                }
+              >
+                <span aria-hidden="true">+ </span>Add task
+              </HeaderButton>
+            )
+          }
+          addRef={tasksRef}
           add={
             <QuickAddTask
               spaceId={spaceId}
@@ -293,6 +347,30 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                 {t.status === 'in_progress' && (
                   <span className="shrink-0 text-xs text-muted">In progress</span>
                 )}
+                {(() => {
+                  const meta = linkedTaskMeta(t, { withRule: !isProject });
+                  return (
+                    meta.text && (
+                      <span
+                        className={cn(
+                          'shrink-0 text-xs',
+                          meta.overdue ? 'font-semibold text-danger' : 'text-muted',
+                        )}
+                      >
+                        {meta.text}
+                      </span>
+                    )
+                  );
+                })()}
+                {isProject && t.assigneeId && (
+                  <span title={authorOf(t.assigneeId).name}>
+                    <Avatar
+                      name={authorOf(t.assigneeId).name}
+                      url={authorOf(t.assigneeId).avatarUrl}
+                      className="size-6 text-[10px]"
+                    />
+                  </span>
+                )}
                 {canEdit && t.status !== undefined && t.version !== undefined && (
                   <TaskRowMenu
                     title={t.title}
@@ -316,27 +394,37 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
             owner={{ type: kind, id }}
             canEdit={canEdit}
             count={docs.length}
-            add={
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={createDocument.isPending}
-                onClick={() =>
-                  // stored in Resources and linked; opened with the cursor in the title
-                  createDocument.mutate(
-                    { linkTo: [{ type: kind, id }] },
-                    {
-                      onSuccess: (d) =>
-                        void navigate(documentPath(spaceId, d.id), {
-                          state: { from: { path: base, label: object.title }, focusTitle: true },
-                        }),
-                    },
-                  )
-                }
-              >
-                <Plus aria-hidden="true" />
-                Add document
-              </Button>
+            inlineAdd={false}
+            action={
+              canEdit && (
+                <span className="flex items-center gap-1 text-[13px]">
+                  <HeaderButton
+                    aria-label="New document"
+                    disabled={createDocument.isPending}
+                    onClick={() =>
+                      // stored in Resources and linked; opened with the cursor in the title
+                      createDocument.mutate(
+                        { linkTo: [{ type: kind, id }] },
+                        {
+                          onSuccess: (d) =>
+                            void navigate(documentPath(spaceId, d.id), {
+                              state: {
+                                from: { path: base, label: object.title },
+                                focusTitle: true,
+                              },
+                            }),
+                        },
+                      )
+                    }
+                  >
+                    <span aria-hidden="true">+ </span>New
+                  </HeaderButton>
+                  <span aria-hidden="true" className="text-muted">
+                    ·
+                  </span>
+                  <HeaderButton onClick={() => setLinkingDocs(true)}>Link existing</HeaderButton>
+                </span>
+              )
             }
           >
             <DocumentItems
@@ -352,25 +440,33 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
             owner={{ type: kind, id }}
             canEdit={canEdit}
             count={events.length}
-            add={
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
-                }
-              >
-                <Plus aria-hidden="true" />
-                Add event
-              </Button>
+            inlineAdd={false}
+            action={
+              canEdit && (
+                <HeaderButton
+                  aria-label="Add event"
+                  onClick={() =>
+                    void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
+                  }
+                >
+                  <span aria-hidden="true">+ </span>Add event
+                </HeaderButton>
+              )
             }
           >
             <ul className="flex flex-col divide-y divide-border">
               {events.map((i) => {
                 const l = eventLink(i.id);
+                const when = linkedEventMeta(i);
                 return (
-                  <li key={i.linkId} className="flex min-h-10 items-center gap-2 py-1 text-sm">
-                    <CalendarDays aria-hidden="true" className="size-4 text-muted" />
+                  <li key={i.linkId} className="flex min-h-10 items-center gap-3 py-1 text-sm">
+                    {when ? (
+                      <span className="w-20 shrink-0 text-xs font-semibold text-ink">
+                        {when.date}
+                      </span>
+                    ) : (
+                      <CalendarDays aria-hidden="true" className="size-4 text-muted" />
+                    )}
                     <Link
                       to={l.to}
                       state={l.state}
@@ -380,6 +476,9 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                     >
                       {i.title || 'Untitled'}
                     </Link>
+                    {when && (
+                      <span className="ml-auto shrink-0 text-xs text-muted">{when.time}</span>
+                    )}
                   </li>
                 );
               })}
@@ -387,6 +486,10 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           </ItemSection>
         </div>
       </div>
+
+      <p className="mt-6 text-[13px] text-muted">
+        Items created on this page are stored in Resources and linked to {object.title}.
+      </p>
 
       <ContainerDialog
         kind={kind}
@@ -403,6 +506,13 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         onArchived={() => void navigate(listPath)}
       />
       <AskDateDialog task={quick.asking} onClose={quick.cancel} onConfirm={quick.confirm} />
+      <LinkItemDialog
+        open={linkingDocs}
+        onClose={() => setLinkingDocs(false)}
+        spaceId={spaceId}
+        page={{ type: kind, id }}
+        exclude={docs.map((d) => d.id)}
+      />
       <LinkDialog
         open={linking}
         onClose={() => setLinking(false)}
@@ -436,6 +546,9 @@ function DocumentItems({
           >
             {i.title || 'Untitled'}
           </Link>
+          {linkedDocumentMeta(i) && (
+            <span className="ml-auto shrink-0 text-xs text-muted">{linkedDocumentMeta(i)}</span>
+          )}
         </li>
       ))}
     </ul>
@@ -449,6 +562,10 @@ function ItemSection({
   owner,
   canEdit,
   count,
+  heading,
+  action,
+  addRef,
+  inlineAdd = true,
   children,
   add: addRow,
 }: {
@@ -458,6 +575,14 @@ function ItemSection({
   owner: { type: ContainerKind; id: string };
   canEdit: boolean;
   count: number;
+  /** The visible heading (Tasks: "Tasks · 7", an area's "Tasks · 4 open"); default the title. */
+  heading?: string;
+  /** Right of the heading: "+ Add task", "+ New · Link existing", "+ Add event". */
+  action?: React.ReactNode;
+  /** The add row's wrapper (the header's "+ Add task" focuses its field). */
+  addRef?: React.Ref<HTMLDivElement>;
+  /** False: no add row under the list (the heading's action adds). */
+  inlineAdd?: boolean;
   children: React.ReactNode;
   /** Replaces the plain quick add row (tasks: the shared `QuickAddTask`). */
   add?: React.ReactNode;
@@ -481,14 +606,19 @@ function ItemSection({
       aria-label={title}
       className="overflow-hidden rounded-xl border border-border-card bg-surface-raised"
     >
-      <h2 className="border-b border-border px-4 py-3 text-[15px] font-semibold text-ink">
-        {title} <span className="font-normal text-muted">{count}</span>
-      </h2>
+      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <h2 className="text-[15px] font-semibold text-ink">{heading ?? title}</h2>
+        {action}
+      </div>
       <div className="px-4 py-3">
         {count === 0 && <p className="text-sm text-muted">Nothing linked yet.</p>}
         {children}
-        {canEdit && addRow && <div className="mt-2">{addRow}</div>}
-        {canEdit && !addRow && (
+        {canEdit && addRow && (
+          <div ref={addRef} className="mt-2">
+            {addRow}
+          </div>
+        )}
+        {canEdit && !addRow && inlineAdd && (
           <form onSubmit={submit} className="mt-2 flex gap-2">
             <label htmlFor={id} className="sr-only">
               {label}
@@ -508,6 +638,93 @@ function ItemSection({
         )}
       </div>
     </section>
+  );
+}
+
+/** A text button in a section heading (primary colour). */
+function HeaderButton({
+  children,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className="rounded px-1 text-[13px] font-medium text-primary hover:underline disabled:opacity-50"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** "Link existing": find a document of this space by title and link it to the page. */
+function LinkItemDialog({
+  open,
+  onClose,
+  spaceId,
+  page,
+  exclude,
+}: {
+  open: boolean;
+  onClose: () => void;
+  spaceId: string;
+  page: { type: ContainerKind; id: string };
+  exclude: string[];
+}) {
+  const id = useId();
+  const [q, setQ] = useState('');
+  // like the search palette: one request after typing pauses
+  const debounced = useDebounced(q, 250);
+  const search = useSearch(debounced, spaceId, 20, open);
+  const link = useLinkItem(spaceId, page);
+  const hits = (search.data?.pages.flatMap((p) => p.items) ?? []).filter(
+    (h) => h.type === 'document' && h.spaceId === spaceId && !h.archived && !exclude.includes(h.id),
+  );
+  const close = () => {
+    setQ('');
+    onClose();
+  };
+  return (
+    <Modal open={open} onOpenChange={(o) => !o && close()} title="Link a document">
+      <div className="flex flex-col gap-3">
+        <label htmlFor={id} className="text-sm font-medium">
+          Find a document
+        </label>
+        <input
+          id={id}
+          value={q}
+          autoFocus
+          placeholder="Type a title…"
+          onChange={(e) => setQ(e.target.value)}
+          className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
+        />
+        {searchable(q) && !search.isPending && hits.length === 0 && (
+          <p className="text-sm text-muted">No documents found.</p>
+        )}
+        <ul aria-label="Documents" className="flex max-h-64 flex-col overflow-y-auto">
+          {hits.map((h) => (
+            <li key={h.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface"
+                onClick={() => {
+                  link.mutate({ type: 'document', id: h.id });
+                  close();
+                }}
+              >
+                <FileText aria-hidden="true" className="size-4 text-muted" />
+                <span className="truncate">{h.title || 'Untitled'}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="flex justify-end">
+          <Button type="button" variant="ghost" onClick={close}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

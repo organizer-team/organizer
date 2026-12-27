@@ -21,6 +21,8 @@ export interface SpaceSwitcherProps {
   onCreate: () => void;
   onSettings: () => void;
   onDeleted: () => void;
+  /** How many spaces are in the trash (the count after "Deleted spaces"); undefined: none shown. */
+  deletedCount?: number;
   /** The 64 px rail: only the initial. */
   rail?: boolean;
   /** Classes of the trigger (the sidebar's row style). */
@@ -40,6 +42,13 @@ const Trigger = forwardRef<HTMLButtonElement, ComponentProps<'button'>>(
 const itemClass =
   'flex min-h-10 cursor-default items-center gap-3 rounded-md px-3 py-2 text-sm text-ink outline-none data-[highlighted]:bg-surface';
 
+/** "Owner · 4 members"; a personal space "Only you" (WSpaces.dc.html). */
+export function spaceSubtitle(
+  s: Pick<SpaceListEntry, 'isPersonal' | 'role' | 'memberCount'>,
+): string {
+  return s.isPersonal ? 'Only you' : `${roleLabel[s.role]} · ${membersLabel(s.memberCount)}`;
+}
+
 /** NV-02: the active space; the menu lists the spaces with role, Create, settings, deleted spaces. */
 export function SpaceSwitcher({
   spaces,
@@ -48,15 +57,14 @@ export function SpaceSwitcher({
   onCreate,
   onSettings,
   onDeleted,
+  deletedCount,
   rail = false,
   triggerClassName,
   defaultOpen,
   modal,
 }: SpaceSwitcherProps) {
   const name = current?.name ?? 'Space';
-  const subtitle = current
-    ? `${current.isPersonal ? 'Personal' : roleLabel[current.role]} · ${membersLabel(current.memberCount)}`
-    : 'Loading…';
+  const subtitle = current ? spaceSubtitle(current) : 'Loading…';
   return (
     <Menu.Root defaultOpen={defaultOpen} modal={modal}>
       <Menu.Trigger asChild>
@@ -91,9 +99,6 @@ export function SpaceSwitcher({
           sideOffset={6}
           className="z-50 flex max-h-[70dvh] w-72 flex-col gap-0.5 overflow-y-auto rounded-xl border border-border-card bg-surface-raised p-1.5 text-ink shadow-xl"
         >
-          <Menu.Label className="px-3 pt-1 pb-1 text-xs font-medium tracking-wide text-muted uppercase">
-            Spaces
-          </Menu.Label>
           <Menu.RadioGroup value={current?.id} onValueChange={onSelect}>
             {spaces.map((s) => (
               <Menu.RadioItem key={s.id} value={s.id} className={itemClass}>
@@ -104,10 +109,11 @@ export function SpaceSwitcher({
                   {s.name.charAt(0).toUpperCase()}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-medium">{s.name}</span>
-                  <span className="text-xs text-muted">
-                    {s.isPersonal ? 'Personal' : roleLabel[s.role]} · {membersLabel(s.memberCount)}
+                  <span className="truncate font-medium">
+                    {s.name}
+                    {s.isPersonal && <span className="font-normal text-muted"> (personal)</span>}
                   </span>
+                  <span className="text-xs text-muted">{spaceSubtitle(s)}</span>
                 </span>
                 <Menu.ItemIndicator>
                   <Check aria-hidden="true" className="size-4 text-primary" />
@@ -126,7 +132,10 @@ export function SpaceSwitcher({
           </Menu.Item>
           <Menu.Item className={itemClass} onSelect={onDeleted}>
             <Trash2 aria-hidden="true" className="size-4" />
-            Deleted spaces
+            <span className="flex-1">Deleted spaces</span>
+            {deletedCount !== undefined && deletedCount > 0 && (
+              <span className="text-xs text-muted">{deletedCount}</span>
+            )}
           </Menu.Item>
         </Menu.Content>
       </Menu.Portal>

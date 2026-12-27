@@ -22,7 +22,7 @@ import { showToast } from '../../lib/toast.ts';
 export const IMAGES_LATER = 'Images are coming later';
 
 /** The placeholders of an empty document (DC-01 c5). */
-export const EMPTY_EDITABLE = 'Type ‘/’ for commands';
+export const EMPTY_EDITABLE = 'Type “/” for commands';
 export const EMPTY_READ_ONLY = 'This document is empty';
 
 /** The accessible name of the editable text area. */

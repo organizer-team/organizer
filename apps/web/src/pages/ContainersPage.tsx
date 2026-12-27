@@ -8,7 +8,6 @@ import {
   LayoutGrid,
   List,
   MoreHorizontal,
-  Plus,
   Repeat,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -25,15 +24,15 @@ import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.t
 import { LoadMore, SortableList } from '../components/SortableList.tsx';
 import { Button, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
 import { SortMenu } from '../components/ui/menus.tsx';
-import { Tooltip } from '../components/ui/tooltip.tsx';
-import { formatDate, todayLocal } from '../lib/dates.ts';
+import { NewButton } from '../components/ui/new-button.tsx';
+import { formatDate, formatDue, todayLocal } from '../lib/dates.ts';
 import {
   containerPrefsParser,
   useListPrefs,
   type ContainerListPrefs,
   type SortOrder,
 } from '../lib/list-prefs.ts';
-import { useCanEdit, VIEWER_HINT } from '../lib/role.ts';
+import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { PageHeader } from './PageHeader.tsx';
@@ -292,37 +291,6 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
   );
 }
 
-/** "+ New …"; for a viewer disabled with a tooltip (decision 55). */
-export function NewButton({
-  label,
-  canEdit,
-  onClick,
-}: {
-  label: string;
-  canEdit: boolean;
-  onClick: () => void;
-}) {
-  if (canEdit)
-    return (
-      <Button onClick={onClick}>
-        <Plus aria-hidden="true" />
-        {label}
-      </Button>
-    );
-  return (
-    <Tooltip label={VIEWER_HINT}>
-      <Button
-        aria-disabled="true"
-        className="cursor-not-allowed opacity-50"
-        onClick={(e) => e.preventDefault()}
-      >
-        <Plus aria-hidden="true" />
-        {label}
-      </Button>
-    </Tooltip>
-  );
-}
-
 function Toolbar({
   sorts,
   prefs,
@@ -421,22 +389,52 @@ export function EntryMenu({
   );
 }
 
-export function DeadlineBadge({ deadline }: { deadline: string | null | undefined }) {
-  if (!deadline) return null;
-  const overdue = deadline < todayLocal();
+/**
+ * A project's deadline. `card` (WProjects detailed card): a pill "Due 27 Feb", "Overdue · 20 Dec" or
+ * "No deadline"; `compact` (WProjectsCompact row): plain "27 Feb", "Overdue" or "—"; `header` (the
+ * project page, Project.dc.html): "Deadline · 27 Feb"; `plain`: the date. Past: "Overdue · <date>";
+ * nothing without one (except `card`).
+ */
+export function DeadlineBadge({
+  deadline,
+  variant = 'plain',
+}: {
+  deadline: string | null | undefined;
+  variant?: 'plain' | 'card' | 'compact' | 'header';
+}) {
+  const overdue = !!deadline && deadline < todayLocal();
+  if (variant === 'compact')
+    return (
+      <span className={cn('shrink-0 text-xs', overdue ? 'text-danger' : 'text-muted')}>
+        {!deadline ? '—' : overdue ? 'Overdue' : formatDate(deadline)}
+      </span>
+    );
+  if (!deadline && variant !== 'card') return null;
   return (
     <span
       className={cn(
         'shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold',
-        overdue ? 'bg-danger-bg text-danger' : 'bg-accent-soft text-on-accent-soft',
+        overdue
+          ? 'bg-danger-bg text-danger'
+          : deadline
+            ? 'bg-accent-soft text-on-accent-soft'
+            : 'bg-surface text-muted',
       )}
     >
-      {overdue ? `Overdue · ${formatDate(deadline)}` : formatDate(deadline)}
+      {!deadline
+        ? 'No deadline'
+        : overdue
+          ? `Overdue · ${formatDate(deadline)}`
+          : variant === 'card'
+            ? `Due ${formatDate(deadline)}`
+            : variant === 'header'
+              ? `Deadline · ${formatDate(deadline)}`
+              : formatDate(deadline)}
     </span>
   );
 }
 
-function OpenTasks({ spaceId, entry }: { spaceId: string; entry: Entry }) {
+function OpenTasks({ spaceId, entry, href }: { spaceId: string; entry: Entry; href: string }) {
   const tasks: CardTask[] = entry.openTasks ?? [];
   const total = entry.openTaskCount ?? tasks.length;
   if (tasks.length === 0) return null;
@@ -445,6 +443,13 @@ function OpenTasks({ spaceId, entry }: { spaceId: string; entry: Entry }) {
       <ul aria-label="Open tasks" className="flex flex-col gap-0.5">
         {tasks.map((t) => (
           <li key={t.id} className="flex items-center gap-2 text-sm">
+            <span
+              aria-hidden="true"
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                t.overdue ? 'bg-danger' : 'bg-border-strong',
+              )}
+            />
             <Link
               to={`/s/${spaceId}/tasks/${t.id}`}
               className="min-w-0 flex-1 truncate hover:underline"
@@ -453,24 +458,44 @@ function OpenTasks({ spaceId, entry }: { spaceId: string; entry: Entry }) {
             </Link>
             {t.isRoutine && <Repeat aria-label="Repeats" className="size-3 text-muted" />}
             {t.dueDate && (
-              <span className={cn('text-xs', t.overdue ? 'text-danger' : 'text-muted')}>
-                {t.overdue ? 'Overdue · ' : ''}
-                {formatDate(t.dueDate)}
+              <span
+                className={cn('text-xs', t.overdue ? 'font-semibold text-danger' : 'text-muted')}
+              >
+                {t.overdue && <span className="sr-only">Overdue · </span>}
+                {t.overdue ? formatDate(t.dueDate) : formatDue(t.dueDate)}
               </span>
             )}
           </li>
         ))}
       </ul>
       {total > tasks.length && (
-        <p className="text-xs text-muted">
+        <Link to={href} className="ml-3.5 text-xs text-primary underline">
           +{total - tasks.length} more open {total - tasks.length === 1 ? 'task' : 'tasks'}
-        </p>
+        </Link>
       )}
     </div>
   );
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The card footer (WProjects.dc.html): "Home · Finances · 2 docs · 2 events": a project's areas, then
+ * the counts that are not zero.
+ */
+export function footerParts(
+  entry: Entry,
+  project: ProjectListEntry | null,
+): { text: string; areaId?: string }[] {
+  const parts: { text: string; areaId?: string }[] = (project?.areas ?? []).map((a) => ({
+    text: a.title,
+    areaId: a.id,
+  }));
+  if (entry.docCount) parts.push({ text: plural(entry.docCount, 'doc', 'docs') });
+  if (entry.upcomingEventCount)
+    parts.push({ text: plural(entry.upcomingEventCount, 'event', 'events') });
+  return parts;
+}
 
 function DetailedCard({
   kind,
@@ -497,7 +522,7 @@ function DetailedCard({
             {entry.title}
           </Link>
         </h2>
-        {project && <DeadlineBadge deadline={project.deadline} />}
+        {project && <DeadlineBadge deadline={project.deadline} variant="card" />}
         {menu}
       </header>
       {entry.description && (
@@ -509,33 +534,41 @@ function DetailedCard({
             <li key={p.id}>
               <Link
                 to={`/s/${spaceId}/projects/${p.id}`}
-                className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:border-border-strong"
+                className="flex items-center gap-1 rounded-md bg-primary-soft px-2 py-0.5 text-xs text-on-primary-soft hover:underline"
               >
+                <span aria-hidden="true">▸</span>
                 {p.title}
-                {p.deadline && <span className="text-muted">· {formatDate(p.deadline)}</span>}
+                <span
+                  className={cn(
+                    p.deadline && p.deadline < todayLocal() ? 'text-danger' : undefined,
+                  )}
+                >
+                  ·{' '}
+                  {!p.deadline
+                    ? 'no deadline'
+                    : p.deadline < todayLocal()
+                      ? 'overdue'
+                      : formatDate(p.deadline)}
+                </span>
               </Link>
             </li>
           ))}
         </ul>
       )}
-      <OpenTasks spaceId={spaceId} entry={entry} />
-      <footer className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-        {project && (project.areas ?? []).length > 0 && (
-          <ul aria-label="Areas" className="flex flex-wrap gap-1.5">
-            {(project.areas ?? []).map((a) => (
-              <li key={a.id}>
-                <Link
-                  to={`/s/${spaceId}/areas/${a.id}`}
-                  className="rounded-full bg-surface px-2 py-0.5 text-ink hover:underline"
-                >
-                  {a.title}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-        <span>{plural(entry.docCount ?? 0, 'doc', 'docs')}</span>
-        <span>{plural(entry.upcomingEventCount ?? 0, 'event', 'events')}</span>
+      <OpenTasks spaceId={spaceId} entry={entry} href={`/s/${spaceId}/${path}/${entry.id}`} />
+      <footer className="mt-auto flex flex-wrap items-center gap-x-1 gap-y-1 text-xs text-muted">
+        {footerParts(entry, project).map((part, i) => (
+          <span key={i} className="flex items-center gap-1">
+            {i > 0 && <span aria-hidden="true">·</span>}
+            {part.areaId ? (
+              <Link to={`/s/${spaceId}/areas/${part.areaId}`} className="hover:underline">
+                {part.text}
+              </Link>
+            ) : (
+              part.text
+            )}
+          </span>
+        ))}
       </footer>
     </article>
   );
@@ -565,7 +598,7 @@ function CompactRow({
         {entry.title}
       </Link>
       {kind === 'project' ? (
-        <DeadlineBadge deadline={(entry as ProjectListEntry).deadline} />
+        <DeadlineBadge deadline={(entry as ProjectListEntry).deadline} variant="compact" />
       ) : (
         <span className="text-xs text-muted">
           {plural(((entry as AreaListEntry).projects ?? []).length, 'project', 'projects')}

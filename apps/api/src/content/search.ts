@@ -58,6 +58,8 @@ interface SearchRow {
   state: string | null;
   home: SearchHome;
   folder_id: string | null;
+  due_date: string | null;
+  task_status: string | null;
   home_path: { id: string; title: string }[];
   /** The snippet window (code points), the match's offset in it (code points), or nulls. */
   snippet_text: string | null;
@@ -139,7 +141,9 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
   const part = (type: SearchItemType, table: string, folder: string | null, home: string) => sql`
     select ${type}::text as type, t.id, t.space_id, t.title,
            ${folder === null ? sql`null::uuid` : sql.ref(`t.${folder}`)} as folder_id,
-           ${home === 'column' ? sql`t.home::text` : sql`${home}::text`} as home
+           ${home === 'column' ? sql`t.home::text` : sql`${home}::text`} as home,
+           ${type === 'task' ? sql`t.due_date::text` : sql`null::text`} as due_date,
+           ${type === 'task' ? sql`t.status::text` : sql`null::text`} as task_status
       from ${sql.table(table)} t where t.id = any(${ids}::uuid[])`;
   const { rows } = await sql<SearchRow>`
     with recursive page (ord, type, id) as (
@@ -147,7 +151,7 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
                            ${ids}::uuid[])
     ),
     hits as materialized (
-      select p.ord, x.type, x.id, x.space_id, x.title, x.folder_id, x.home,
+      select p.ord, x.type, x.id, x.space_id, x.title, x.folder_id, x.home, x.due_date, x.task_status,
              entity_state(x.type::entity_type, x.id) as state
         from page p
         join (${part('project', 'projects', null, 'project')}
@@ -181,7 +185,7 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
          and substr(d.plain_text, x.pos, ${L}) ilike ${pattern} escape '\\'
     )
     select h.ord, h.type, h.id, h.space_id, s.title as space_name, h.title, h.state,
-           h.home, h.folder_id,
+           h.home, h.folder_id, h.due_date, h.task_status,
            coalesce((select json_agg(json_build_object('id', up.id, 'title', up.title)
                                      order by up.depth desc)
                        from up where up.start_id = h.folder_id), '[]'::json) as home_path,
@@ -217,6 +221,7 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
       folderId: r.folder_id,
       homePath: r.home_path,
       archived: r.state === 'archived',
+      ...(r.type === 'task' ? { dueDate: r.due_date, done: r.task_status === 'done' } : {}),
       ...(snippet === undefined ? {} : { snippet }),
     };
   });

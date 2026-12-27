@@ -17,6 +17,7 @@ export function PageHeader({
   before,
   children,
   className,
+  subtitleInline = false,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
@@ -26,6 +27,8 @@ export function PageHeader({
   /** Under the title row, inside the band (badges). */
   children?: ReactNode;
   className?: string;
+  /** The subtitle on the title's line, after it (WAgenda: the date). */
+  subtitleInline?: boolean;
 }) {
   return (
     <header
@@ -36,9 +39,16 @@ export function PageHeader({
     >
       {before}
       <div className="flex flex-wrap items-center gap-4">
-        <div className="min-w-60 flex-1">
+        <div
+          className={cn(
+            'min-w-60 flex-1',
+            subtitleInline && 'flex flex-wrap items-baseline gap-x-3',
+          )}
+        >
           <PageTitle>{title}</PageTitle>
-          {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+          {subtitle && (
+            <p className={cn('text-sm text-muted', !subtitleInline && 'mt-1')}>{subtitle}</p>
+          )}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
