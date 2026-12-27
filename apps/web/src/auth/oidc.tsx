@@ -93,6 +93,8 @@ const refreshOnce = createSingleRefresher<User>({
  * expired (ON-06); offline it only waits (CE, ON-06 c6).
  */
 export async function refreshAccessToken(staleToken: string | null): Promise<string | null> {
+  // the token this refresh is for: a failure counts only while it is still the current one
+  const forToken = staleToken ?? (await currentUser())?.access_token ?? null;
   try {
     const u = await refreshOnce(staleToken);
     // signed out meanwhile: never load the user again
@@ -103,6 +105,13 @@ export async function refreshAccessToken(staleToken: string | null): Promise<str
     }
     return u?.access_token ?? null;
   } catch (err) {
+    // a newer user was stored meanwhile (a sign-in, another tab): the failure belongs to an older
+    // token (its refresh token is dead or rotated); use the current one, never "session expired"
+    const now = await currentUser();
+    if (now && now.access_token !== forToken && !now.expired) {
+      if (now.access_token !== tabUser?.access_token) await userManager.events.load(now);
+      return now.access_token;
+    }
     if (navigator.onLine !== false) setAppStatus({ sessionExpired: true });
     throw err;
   }
@@ -144,6 +153,8 @@ function useCrossTabSync() {
   useEffect(() => {
     const offLoaded = userManager.events.addUserLoaded((u) => {
       tabUser = u;
+      // a valid user (sign-in, another tab's refresh): whatever expired before is over
+      if (!u.expired) setAppStatus({ sessionExpired: false });
     });
     const offUnloaded = userManager.events.addUserUnloaded(() => {
       tabUser = null;
@@ -172,6 +183,25 @@ function useCrossTabSync() {
   }, []);
 }
 
+/** The longest wait for the callback before scheduled refreshes run anyway. */
+const CALLBACK_WAIT_MS = 15_000;
+
+/** The path of the sign-in callback (`/auth/callback`). */
+const CALLBACK_PATH = new URL(config.oidcRedirectUri, window.location.origin).pathname;
+
+/**
+ * Settles when the sign-in callback of this page load is done (at once when this page is not the
+ * callback). Until then the stored user may be the old one, whose refresh token is dead: never
+ * refresh it (Keycloak rejects it and the rejection would show "session expired").
+ */
+let callbackSettled: Promise<unknown> = Promise.resolve();
+let settleCallback: (() => void) | null = null;
+if (window.location.pathname === CALLBACK_PATH) {
+  callbackSettled = new Promise<void>((r) => (settleCallback = r));
+  // a callback page that never completes a sign-in (kc_action return) must not stop renewing
+  setTimeout(() => settleCallback?.(), CALLBACK_WAIT_MS);
+}
+
 /** Renews the token REFRESH_LEAD_SEC before it expires (and at once if it already has). */
 function useScheduledRefresh(expiresAt: number | undefined, token: string | undefined) {
   const last = useRef<string | undefined>(undefined);
@@ -190,14 +220,21 @@ function useScheduledRefresh(expiresAt: number | undefined, token: string | unde
         window.addEventListener('online', onOnline);
         return;
       }
-      refreshAccessToken(token).catch(() => undefined);
+      void callbackSettled.then(() => {
+        if (cancelled) return;
+        // the callback stored another user: its own schedule takes over
+        if (tabUser && tabUser.access_token !== token) return;
+        refreshAccessToken(token).catch(() => undefined);
+      });
     };
+    let cancelled = false;
     const delay = Math.max(
       renewed ? RENEWED_WAIT_SEC * 1000 : 0,
       expiresAt * 1000 - REFRESH_LEAD_SEC * 1000 - Date.now(),
     );
     const timer = setTimeout(run, Math.min(delay, 2_147_000_000));
     return () => {
+      cancelled = true;
       clearTimeout(timer);
       if (onOnline) window.removeEventListener('online', onOnline);
     };
@@ -248,8 +285,11 @@ function SessionBridge({ children }: { children: ReactNode }) {
         if (!p) {
           p = (async () => {
             try {
-              await userManager.signinRedirectCallback(url);
+              const u = await userManager.signinRedirectCallback(url);
+              received = null;
               resetAppStatus();
+              // the other tabs (maybe showing "session expired") take the new user at once
+              channel?.post({ type: 'refreshed', user: u.toStorageString() });
               return true;
             } catch {
               // a late or duplicate callback (state already used, e.g. a second tab): fine when a
@@ -257,6 +297,10 @@ function SessionBridge({ children }: { children: ReactNode }) {
               return !!(await userManager.getUser());
             }
           })();
+          void p.finally(() => {
+            settleCallback?.();
+            settleCallback = null;
+          });
           callbacks.set(url, p);
         }
         return p;

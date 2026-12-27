@@ -1,5 +1,46 @@
 # Changelog
 
+## 2026-12-27 · Web: no second "Session expired" right after signing in again
+
+Not committed yet.
+
+**Changes**
+
+- Cause (reproduced by unit tests that failed before the fix): on the full page load of `/auth/callback`
+  the scheduled refresh renewed the old stored user at once (expired token, refresh token dead with the
+  SSO session); Keycloak's `invalid_grant` arrived after `signinRedirectCallback` had stored the new user
+  and reset the app status, so `sessionExpired` was set again. The flag was also never cleared when a
+  valid user arrived from another tab. Not the cause: 401 retries (the refresher already compares the
+  stored token), cached query errors (the dialog reads only the status store), old-version storage keys.
+- `apps/web/src/auth/oidc.tsx`: a refresh failure whose token is no longer current hands back the newer,
+  unexpired user's token (the request is retried) and never sets `sessionExpired`; loading an unexpired
+  user clears `sessionExpired` (the dialog closes by itself); on the callback path scheduled refreshes wait
+  until `completeSignIn` settles (at most 15 s: a `kc_action` return never calls it); a successful
+  callback posts `refreshed` on the session channel so other tabs take the new user at once.
+- Tests: six unit tests in `oidc.test.tsx` ("session expired after a new sign-in"); Playwright
+  `apps/web/e2e/session-again.spec.ts` (expire → dialog → sign in → Inbox, no dialog; a second tab on the
+  old session; old-version leftovers in localStorage).
+
+**Verified**
+
+- `pnpm lint` exit 0; `pnpm typecheck` exit 0; `pnpm format:check` exit 0.
+- `pnpm test` exit 0 (29 s): web 42 files, 517 passed; api 215 passed, 249 skipped; collab 11 passed,
+  34 skipped; db 8 skipped (database tests skip without `DB_TEST_ADMIN_URL`); shared 205, rules 213,
+  tokens 136, auth 26, editor 11 passed.
+- `pnpm --filter @organizer/web e2e` exit 0: 95 passed, 2 skipped (26.5 s).
+- Strict review: approved, minor comments only.
+
+**Open**
+
+- Review minors not done: the flag clears on any unexpired load, also the same user after a genuine
+  failure (the dialog may flicker back on the next 401); the null-`staleToken` path's comment; 401
+  retries on the callback page are not gated (covered by the stale-token check and the reset); the e2e
+  waits a fixed 2.5 s; one unit test exercises only the existing refresher short-cut.
+- Mobile: background tabs cannot reliably keep the session alive (timers are throttled or frozen while the
+  phone sleeps). A client "Client Session Idle" for `organizer` can only shorten sessions below the realm's
+  SSO Session Idle, not extend them; fewer re-sign-ins need a longer realm idle or offline sessions
+  (to confirm in the Keycloak docs). Sergey decides.
+
 ## 2026-12-27 · Web: detail pass against the mockups (rows, headers, filters, counts)
 
 Not committed yet.

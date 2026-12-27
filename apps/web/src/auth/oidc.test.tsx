@@ -16,6 +16,8 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 let expiresIn = 3600;
 let discoveryFails = false;
 let refreshes: string[] = [];
+/** When set, the token endpoint waits for it and then answers 400 invalid_grant. */
+let refreshRejectAfter: Promise<void> | null = null;
 
 function userString(n: number, iat: number, extra: object = {}) {
   const claims = { iss: 'x', sub: 'sub-1', aud: 'organizer', iat, exp: iat + 3600 };
@@ -40,6 +42,13 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json({ issuer: 'x', token_endpoint: 'https://kc.test/token' });
   }
   refreshes.push(new URLSearchParams(String(init?.body)).get('refresh_token') ?? '');
+  if (refreshRejectAfter) {
+    await refreshRejectAfter;
+    return new Response(JSON.stringify({ error: 'invalid_grant' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
   const n = refreshes.length;
   const u = JSON.parse(userString(n, nowSec() + n)) as Record<string, unknown>;
   return json({ ...u, profile: undefined, expires_at: undefined, expires_in: expiresIn });
@@ -97,6 +106,7 @@ beforeEach(async () => {
   expiresIn = 3600;
   discoveryFails = false;
   refreshes = [];
+  refreshRejectAfter = null;
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   Object.defineProperty(navigator, 'locks', { value: fakeLocks(), configurable: true });
   await seed();
@@ -278,5 +288,116 @@ describe('scheduled refresh', () => {
     expect(refreshes).toHaveLength(1);
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     await waitFor(() => expect(refreshes).toEqual(['refresh-0', 'refresh-1']));
+  });
+});
+
+describe('session expired after a new sign-in', () => {
+  /** What the callback does: store the new user (userManager fires userLoaded) and reset the status. */
+  async function signInAgain(tab: Awaited<ReturnType<typeof openTab>>, n: number) {
+    const { User } = await import('oidc-client-ts');
+    const { resetAppStatus } = await import('../lib/status.ts');
+    const u = User.fromStorageString(userString(n, nowSec() + 5));
+    await act(async () => {
+      await tab.oidc.userManager.storeUser(u);
+      await tab.oidc.userManager.events.load(u);
+      resetAppStatus();
+    });
+  }
+
+  it('a refresh rejected for the old token after the new sign-in is ignored', async () => {
+    let release!: () => void;
+    refreshRejectAfter = new Promise((r) => (release = r));
+    const b = await openTab('b');
+    const { getAppStatus } = await import('../lib/status.ts');
+    const pending = b.oidc.refreshAccessToken('access-0');
+    await waitFor(() => expect(refreshes).toEqual(['refresh-0']));
+    await signInAgain(b, 5);
+    release();
+    let token: string | null = null;
+    await act(async () => {
+      token = await pending;
+    });
+    expect(token).toBe('access-5');
+    expect(getAppStatus().sessionExpired).toBe(false);
+  });
+
+  it('a 401 for the old token after the sign-in is retried with the new token', async () => {
+    refreshRejectAfter = Promise.resolve();
+    const b = await openTab('b');
+    const { getAppStatus } = await import('../lib/status.ts');
+    await signInAgain(b, 6);
+    let token: string | null = null;
+    await act(async () => {
+      token = await b.oidc.refreshAccessToken('access-0');
+    });
+    expect(token).toBe('access-6');
+    expect(refreshes).toEqual([]);
+    expect(getAppStatus().sessionExpired).toBe(false);
+  });
+
+  it('a genuine failure for the current token still marks the session expired', async () => {
+    refreshRejectAfter = Promise.resolve();
+    const b = await openTab('b');
+    const { getAppStatus } = await import('../lib/status.ts');
+    await act(async () => {
+      await expect(b.oidc.refreshAccessToken('access-0')).rejects.toThrow();
+    });
+    expect(getAppStatus().sessionExpired).toBe(true);
+  });
+
+  it('the expired flag clears when a valid new user arrives from another tab', async () => {
+    const b = await openTab('b');
+    const { getAppStatus, setAppStatus } = await import('../lib/status.ts');
+    setAppStatus({ sessionExpired: true });
+    const newer = userString(8, nowSec() + 5);
+    localStorage.setItem(key, newer);
+    const other = new BroadcastChannel(SESSION_CHANNEL);
+    other.postMessage({ type: 'refreshed', user: newer });
+    await waitFor(() => expect(b.loads).toHaveBeenCalledWith('access-8'));
+    expect(getAppStatus().sessionExpired).toBe(false);
+    other.close();
+  });
+
+  it('an expired user loaded does not clear the flag', async () => {
+    const b = await openTab('b');
+    const { getAppStatus, setAppStatus } = await import('../lib/status.ts');
+    setAppStatus({ sessionExpired: true });
+    const { User } = await import('oidc-client-ts');
+    const old = User.fromStorageString(userString(9, nowSec() + 5, { expires_at: nowSec() - 10 }));
+    await act(() => b.oidc.userManager.events.load(old));
+    expect(getAppStatus().sessionExpired).toBe(true);
+  });
+
+  it('on the callback page an expired old user is not refreshed before the callback settles', async () => {
+    refreshRejectAfter = Promise.resolve();
+    localStorage.setItem(key, userString(0, T1_IAT, { expires_at: nowSec() - 60 }));
+    // old-version leftovers next to it
+    localStorage.setItem('oidc.user:https://old.example/realms/x:organizer', '{"broken":');
+    localStorage.setItem('organizer.legacy', 'x');
+    window.history.replaceState(null, '', '/auth/callback?code=c&state=s');
+    try {
+      const b = await openTab('b');
+      const { getAppStatus } = await import('../lib/status.ts');
+      vi.spyOn(b.oidc.userManager, 'signinRedirectCallback').mockImplementation(async () => {
+        const { User } = await import('oidc-client-ts');
+        const u = User.fromStorageString(userString(4, nowSec() + 5));
+        await b.oidc.userManager.storeUser(u);
+        await b.oidc.userManager.events.load(u);
+        return u;
+      });
+      await deliver();
+      expect(refreshes).toEqual([]);
+      await act(async () => {
+        expect(await b.session().completeSignIn(window.location.href)).toBe(true);
+      });
+      await deliver();
+      expect(refreshes).toEqual([]);
+      expect(getAppStatus().sessionExpired).toBe(false);
+      expect(await b.oidc.getAccessToken()).toBe('access-4');
+    } finally {
+      window.history.replaceState(null, '', '/');
+      localStorage.removeItem('oidc.user:https://old.example/realms/x:organizer');
+      localStorage.removeItem('organizer.legacy');
+    }
   });
 });
