@@ -21,6 +21,7 @@ import { cn } from '../lib/utils.ts';
 import { NewButton } from '../components/ui/new-button.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
+import { Checkbox } from '../components/ui/field.tsx';
 
 // Tasks screen (decision 5, TK-07): status groups, sort, filters (Overdue / Today toggles and the
 // Status, Assignee, Project dropdowns), the optimistic checkbox, the quick add row and the task card
@@ -179,7 +180,9 @@ function TasksContent({ spaceId }: { spaceId: string }) {
   };
 
   const chip = (label: string, key: keyof typeof quick, count: number | undefined) => (
-    <button
+    <Button
+      variant={null}
+      size={null}
       type="button"
       className={pillClass(quick[key])}
       aria-pressed={quick[key]}
@@ -187,7 +190,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
     >
       {label}
       {count !== undefined && ` · ${count}`}
-    </button>
+    </Button>
   );
 
   return (
@@ -216,7 +219,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
             }}
           />
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             aria-label={`Direction: ${dir[prefs.order]}`}
             onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
@@ -225,35 +228,41 @@ function TasksContent({ spaceId }: { spaceId: string }) {
             {dir[prefs.order]}
           </Button>
           <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               type="button"
               className={segmentedItem(prefs.view === 'compact')}
               aria-pressed={prefs.view === 'compact'}
               onClick={() => setPrefs({ view: 'compact' })}
             >
               Compact
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               type="button"
               className={segmentedItem(prefs.view === 'descriptions')}
               aria-pressed={prefs.view === 'descriptions'}
               onClick={() => setPrefs({ view: 'descriptions' })}
             >
               With descriptions
-            </button>
+            </Button>
           </div>
         </div>
         <div role="group" aria-label="Filters" className="mt-3 flex flex-wrap items-center gap-2">
           {chip('Overdue', 'overdue', counts.data?.tasksOverdue)}
           {chip('Today', 'today', counts.data?.tasksToday)}
-          <button
+          <Button
+            variant={null}
+            size={null}
             type="button"
             className={pillClass(mine)}
             aria-pressed={mine}
             onClick={() => setPrefs({ assignees: mine ? [] : ['me'] })}
           >
             Assigned to me
-          </button>
+          </Button>
           <span aria-hidden="true" className="mx-1 h-[22px] w-px bg-border" />
           <FilterMenu
             name="Status"
@@ -308,7 +317,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
           ) : list.isError && !list.data ? (
             <div className="flex flex-col items-center gap-3 py-8 text-center">
               <p>Couldn’t load the tasks.</p>
-              <Button variant="outline" onClick={() => void list.refetch()}>
+              <Button variant="secondary" onClick={() => void list.refetch()}>
                 Retry
               </Button>
             </div>
@@ -321,7 +330,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                 >
                   <p>No open tasks</p>
                   {filtered && (
-                    <Button variant="outline" size="sm" onClick={clearFilters}>
+                    <Button variant="secondary" size="sm" onClick={clearFilters}>
                       Clear filters
                     </Button>
                   )}
@@ -455,8 +464,7 @@ function TaskRow({
   return (
     <li className="flex min-h-[52px] items-center gap-3 px-4 py-2">
       {canEdit ? (
-        <input
-          type="checkbox"
+        <Checkbox
           className="size-4 shrink-0"
           checked={checked}
           aria-label={`Done: ${task.title}`}

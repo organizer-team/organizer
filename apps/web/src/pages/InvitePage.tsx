@@ -103,7 +103,6 @@ export function InviteSignInPrompt() {
       <h1 className="font-heading text-2xl font-semibold text-heading">You’ve been invited</h1>
       <p className="text-muted">Sign in to see the invite and join the space.</p>
       <Button
-        size="lg"
         onClick={() => {
           saveReturnTo(`${window.location.pathname}${window.location.search}`);
           void navigate('/signin');
@@ -145,15 +144,15 @@ export function InviteDetails({
         </p>
       )}
       <div className="flex flex-wrap justify-center gap-2">
-        <Button size="lg" disabled={pending} onClick={onJoin}>
+        <Button disabled={pending} onClick={onJoin}>
           Join {info.spaceName}
         </Button>
         {onNotNow ? (
-          <Button size="lg" variant="outline" disabled={pending} onClick={onNotNow}>
+          <Button variant="secondary" disabled={pending} onClick={onNotNow}>
             Not now
           </Button>
         ) : (
-          <Button size="lg" variant="outline" asChild>
+          <Button variant="secondary" asChild>
             <Link to="/">Not now</Link>
           </Button>
         )}

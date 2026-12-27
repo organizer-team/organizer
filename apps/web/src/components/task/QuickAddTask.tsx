@@ -3,6 +3,7 @@ import { useId, useState, type KeyboardEvent } from 'react';
 import type { Task } from '@organizer/shared';
 import { TITLE_MAX, useCreateTask, type CreateTaskInput } from '../../api/task.ts';
 import { Button } from '../ui/button.tsx';
+import { TextInput } from '../ui/field.tsx';
 
 /**
  * The shared "+ Add task" row (Tasks, project and area pages; the Inbox later): Enter creates the task
@@ -54,14 +55,14 @@ export function QuickAddTask({
         {label}
       </label>
       <Plus aria-hidden="true" className="size-4 shrink-0 text-muted" />
-      <input
+      <TextInput
         id={id}
         value={text}
         placeholder={`${label} (Enter, Shift+Enter to open)`}
         maxLength={TITLE_MAX}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
-        className="min-w-0 flex-1 h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
+        className="min-w-0 flex-1"
       />
       <Button
         type="button"

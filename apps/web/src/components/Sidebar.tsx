@@ -9,6 +9,7 @@ import { Avatar, initialsOf } from './Avatar.tsx';
 import { Logo, Wordmark } from './Logo.tsx';
 import { SpaceSwitcher } from './SpaceSwitcher.tsx';
 import { Tooltip } from './ui/tooltip.tsx';
+import { Button } from './ui/button.tsx';
 
 /** The signed-in user as the sidebar shows it (from `GET /api/me`). */
 export interface SidebarUser {
@@ -198,7 +199,7 @@ export function Sidebar({
   );
   /** A square icon button of the rail and the header. */
   const iconButton = cn(
-    'flex shrink-0 items-center justify-center text-sidebar-muted hover:bg-sidebar-active-bg/60',
+    'flex shrink-0 items-center justify-center text-sidebar-muted hover:bg-sidebar-active-bg/60 [&_svg]:size-[18px]',
     focusRing,
     rail ? 'size-11 rounded-[10px]' : 'size-8 rounded-md',
   );
@@ -210,7 +211,7 @@ export function Sidebar({
   );
 
   const newClass = cn(
-    'flex shrink-0 items-center justify-center rounded-[10px] bg-primary text-on-primary hover:opacity-90',
+    'flex shrink-0 items-center justify-center rounded-[10px] bg-primary text-on-primary hover:opacity-90 [&_svg]:size-[18px]',
     inDrawer || rail ? 'size-11' : 'size-10',
     focusRing,
   );
@@ -234,7 +235,9 @@ export function Sidebar({
         {onToggleCollapse &&
           item(
             rail ? 'Expand sidebar' : 'Collapse sidebar',
-            <button
+            <Button
+              variant="ghost"
+              size={null}
               type="button"
               onClick={onToggleCollapse}
               aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -246,7 +249,7 @@ export function Sidebar({
               ) : (
                 <PanelLeftClose aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
               )}
-            </button>,
+            </Button>,
           )}
       </div>
 
@@ -277,7 +280,9 @@ export function Sidebar({
         <div className={cn('flex', rail ? 'flex-col items-center gap-1.5' : 'mt-1.5 mb-2.5 gap-2')}>
           {item(
             'Search (⌘K)',
-            <button
+            <Button
+              variant="ghost"
+              size={null}
               type="button"
               aria-label={rail ? 'Search' : undefined}
               aria-keyshortcuts="Meta+K Control+K"
@@ -286,7 +291,7 @@ export function Sidebar({
                   ? iconButton
                   : cn(
                       inDrawer ? 'min-h-11' : 'min-h-10',
-                      'flex min-w-0 flex-1 items-center gap-2 rounded-[10px] border border-sidebar-border bg-sidebar-field px-2.5 text-[13px] text-sidebar-muted',
+                      'flex min-w-0 flex-1 items-center justify-start gap-2 rounded-[10px] border border-sidebar-border bg-sidebar-field px-2.5 text-[13px] font-normal text-sidebar-muted hover:bg-sidebar-field',
                       focusRing,
                     )
               }
@@ -304,14 +309,20 @@ export function Sidebar({
                   </kbd>
                 </>
               )}
-            </button>,
+            </Button>,
           )}
           {item(
             'New',
             <Menu.Trigger asChild>
-              <button type="button" aria-label="New" className={cn(newClass, rail && 'mb-1.5')}>
+              <Button
+                variant="primary"
+                size={null}
+                type="button"
+                aria-label="New"
+                className={cn(newClass, rail && 'mb-1.5')}
+              >
                 <Plus aria-hidden="true" className="size-[18px]" strokeWidth={2.2} />
-              </button>
+              </Button>
             </Menu.Trigger>,
           )}
         </div>

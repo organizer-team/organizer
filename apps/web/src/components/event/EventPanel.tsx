@@ -50,6 +50,7 @@ import {
   Unavailable,
 } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
+import { Checkbox, DateInput, FieldButton, TextInput, TimeInput } from '../ui/field.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
 import { AnchoredPopover } from '../ui/popover.tsx';
 import { Sheet } from '../ui/sheet.tsx';
@@ -59,9 +60,6 @@ import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
 // task card. Every field saves on its own (one PATCH with `baseVersion` each). A recurring event asks
 // "Only this event / This and following / All events" before each change and before Delete (EV-06,
 // the occurrence routes); the panel shows the occurrence it was opened from (else the first one).
-
-const fieldClass =
-  'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink disabled:opacity-70';
 
 /** The times a new event opens with (Calendar drag or tap): device-local. */
 export type EventPrefill = EventTimes;
@@ -355,53 +353,48 @@ function TimeFields({
       }}
     >
       <Row label="Starts" htmlFor={`${id}-sd`}>
-        <div className="flex flex-wrap gap-1">
-          <input
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,8rem)] gap-2">
+          <DateInput
             id={`${id}-sd`}
-            type="date"
             aria-label="Start date"
             value={startDate}
             disabled={readOnly}
             onChange={(e) => complete(e.target.value) && setStart(e.target.value)}
-            className={fieldClass}
           />
           {!times.allDay && (
-            <input
-              type="time"
+            <TimeInput
               aria-label="Start time"
               step={900}
               value={times.start.slice(11)}
               disabled={readOnly}
               onChange={(e) => time(e.target.value) && setStart(startDate, e.target.value)}
-              className={fieldClass}
             />
           )}
         </div>
       </Row>
       <Row label="Ends" htmlFor={`${id}-ed`}>
-        <div className="flex flex-wrap gap-1">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,8rem)] gap-2">
           {multiDay && (
-            <input
+            <DateInput
               id={`${id}-ed`}
-              type="date"
               aria-label="End date"
               value={endDate}
               min={startDate}
               disabled={readOnly}
               onChange={(e) => complete(e.target.value) && setEnd(e.target.value)}
-              className={fieldClass}
             />
           )}
           {!times.allDay && (
-            <input
+            <TimeInput
               id={multiDay ? undefined : `${id}-ed`}
-              type="time"
               aria-label="End time"
+              // a single-day event: under the start time (the second track)
+              className={multiDay ? undefined : 'col-start-2'}
+              data-field-track={multiDay ? undefined : '2'}
               step={900}
               value={times.end.slice(11)}
               disabled={readOnly}
               onChange={(e) => time(e.target.value) && setEnd(endDate, e.target.value)}
-              className={fieldClass}
             />
           )}
           {times.allDay && !multiDay && <span className="text-sm text-muted">Same day</span>}
@@ -409,8 +402,7 @@ function TimeFields({
       </Row>
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={times.allDay}
             disabled={readOnly}
             onChange={(e) => setAllDay(e.target.checked)}
@@ -418,8 +410,7 @@ function TimeFields({
           All day
         </label>
         <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={multiDay}
             disabled={readOnly}
             onChange={(e) => {
@@ -641,7 +632,7 @@ function LocationField({
   };
   return (
     <Row label="Location" htmlFor={id}>
-      <input
+      <TextInput
         id={id}
         value={shown}
         readOnly={readOnly}
@@ -679,7 +670,6 @@ function LocationField({
           else if ((event.location ?? '') !== at.current.value)
             setHint(`Changed by ${changedBy()}`);
         }}
-        className={`${fieldClass} w-full`}
       />
       {unsaved !== null && !focused && (
         <NotSaved
@@ -741,7 +731,7 @@ function EventBody({
     return (
       <div className="flex flex-col items-center gap-3 py-6 text-center">
         <p>Couldn’t load the event.</p>
-        <Button variant="outline" onClick={() => void eventQ.refetch()}>
+        <Button variant="secondary" onClick={() => void eventQ.refetch()}>
           Retry
         </Button>
       </div>
@@ -988,24 +978,24 @@ function EventBody({
         />
         <div className="relative">
           <Row label="Repeat">
-            <div className="flex items-center gap-2">
-              {event.rrule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
-              {readOnly ? (
-                <span className="text-sm">{describeRule(event.rrule)}</span>
-              ) : (
-                <Button
-                  ref={repeatAnchor}
-                  variant="outline"
-                  size="sm"
-                  aria-label={`Repeat: ${describeRule(event.rrule)}`}
-                  aria-haspopup="dialog"
-                  aria-expanded={sub === 'repeat'}
-                  onClick={() => setSub(sub === 'repeat' ? 'main' : 'repeat')}
-                >
-                  {describeRule(event.rrule)}
-                </Button>
-              )}
-            </div>
+            {readOnly ? (
+              <span className="flex min-h-10 items-center gap-2 px-3 text-sm">
+                {event.rrule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
+                {describeRule(event.rrule)}
+              </span>
+            ) : (
+              <FieldButton
+                ref={repeatAnchor}
+                icon={<Repeat />}
+                placeholder={!event.rrule}
+                aria-label={`Repeat: ${describeRule(event.rrule)}`}
+                aria-haspopup="dialog"
+                aria-expanded={sub === 'repeat'}
+                onClick={() => setSub(sub === 'repeat' ? 'main' : 'repeat')}
+              >
+                {describeRule(event.rrule)}
+              </FieldButton>
+            )}
           </Row>
           {sub === 'repeat' && !readOnly && (
             <AnchoredPopover label="Repeat" anchor={repeatAnchor} onClose={() => setSub('main')}>

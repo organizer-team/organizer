@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Modal } from './ui/dialog.tsx';
 import { Button } from './ui/button.tsx';
+import { TextInput } from './ui/field.tsx';
 
 /** Client check of a space name (the API: 1–100 characters after trimming). */
 export function spaceNameError(name: string): string | null {
@@ -52,7 +53,7 @@ function CreateSpaceForm({
         <label htmlFor={`${id}-name`} className="text-sm font-medium">
           Name
         </label>
-        <input
+        <TextInput
           id={`${id}-name`}
           value={name}
           autoFocus
@@ -60,7 +61,6 @@ function CreateSpaceForm({
           onChange={(e) => setName(e.target.value)}
           aria-invalid={shown ? true : undefined}
           aria-describedby={shown ? `${id}-error` : undefined}
-          className="h-11 rounded-md border border-border-strong bg-surface px-3 text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
         />
         {shown && (
           <p id={`${id}-error`} role="alert" className="text-sm text-danger">

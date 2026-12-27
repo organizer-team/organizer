@@ -45,12 +45,13 @@ import {
   RowMenu,
 } from '../components/storage/pickers.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { inboxMeta } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
+import { Checkbox, TextInput } from '../components/ui/field.tsx';
 
 // Inbox (IN-01…IN-06, plan section 5, step 7): everything new lands here; triage with Link to…
 // (links only, the item stays with a chip; PA-02 c4), Link & file (links and moves to the Resources
@@ -249,7 +250,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   };
 
   return (
-    <Page width="regular">
+    <Page width="wide">
       <PageHeader
         title="Inbox"
         subtitle={
@@ -260,15 +261,15 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         actions={
           canEdit && items.length > 0 ? (
             selecting ? (
-              <Button variant="outline" onClick={leaveSelection}>
+              <HeaderAction onClick={leaveSelection}>
                 <X aria-hidden="true" />
                 Cancel selection
-              </Button>
+              </HeaderAction>
             ) : (
-              <Button variant="outline" onClick={() => setSelectMode(true)}>
+              <HeaderAction onClick={() => setSelectMode(true)}>
                 <ListChecks aria-hidden="true" />
                 Select
-              </Button>
+              </HeaderAction>
             )
           ) : undefined
         }
@@ -292,7 +293,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         ) : list.isError && !list.data ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t load the Inbox.</p>
-            <Button variant="outline" onClick={() => void list.refetch()}>
+            <Button variant="secondary" onClick={() => void list.refetch()}>
               Retry
             </Button>
           </div>
@@ -340,8 +341,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-2 rounded-[14px] border border-border-strong bg-surface-raised px-3 py-2 text-sm shadow-[0_12px_32px_color-mix(in_srgb,var(--ink)_16%,transparent)]"
           >
             <label className="flex min-h-9 items-center gap-2 px-1">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={allSelected}
                 ref={(el) => {
                   if (el) el.indeterminate = selection.length > 0 && !allSelected;
@@ -355,7 +355,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             </span>
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               disabled={selection.length === 0}
               onClick={() => setDialog({ kind: 'link', items: selection.map(refOf) })}
             >
@@ -364,7 +364,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             </Button>
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               disabled={selection.length === 0}
               onClick={() => setDialog({ kind: 'linkFile', items: selection.map(refOf) })}
             >
@@ -373,7 +373,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             </Button>
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               disabled={selection.length === 0}
               onClick={() => setDialog({ kind: 'move', items: selection.map(refOf) })}
             >
@@ -382,7 +382,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             </Button>
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
               disabled={selection.length === 0}
               onClick={() => run(selection.map(refOf), { kind: 'archive' })}
             >
@@ -507,8 +507,7 @@ function InboxRow({
       )}
     >
       {canEdit && selecting && (
-        <input
-          type="checkbox"
+        <Checkbox
           aria-label={`Select ${title}`}
           checked={selected}
           onChange={() => undefined}
@@ -544,7 +543,7 @@ function InboxRow({
       )}
       {canEdit && (
         <>
-          <Button size="sm" variant="outline" title="Move to… (M)" onClick={onMove}>
+          <Button size="sm" variant="secondary" title="Move to… (M)" onClick={onMove}>
             Move to…
           </Button>
           <RowMenu
@@ -652,12 +651,13 @@ export function InboxQuickAdd({
   const item =
     'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised pr-1.5 pl-3.5 focus-within:outline-2 focus-within:outline-focus-ring">
+    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised pr-1.5 pl-[11px] focus-within:outline-2 focus-within:outline-focus-ring">
       <label htmlFor={id} className="sr-only">
         Add to Inbox
       </label>
       <Plus aria-hidden="true" className="size-[18px] shrink-0 text-primary" />
-      <input
+      <TextInput
+        variant="bare"
         ref={inputRef}
         id={id}
         value={text}
@@ -665,18 +665,20 @@ export function InboxQuickAdd({
         maxLength={TITLE_MAX + 7}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
-        className="min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-muted"
+        className="text-[15px]"
       />
       <Menu.Root>
         <Menu.Trigger asChild>
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             aria-label={`Type: ${captureLabels[type]}`}
             className="flex min-h-9 shrink-0 items-center gap-0.5 rounded-md px-2 text-[13px] text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
           >
             {captureLabels[type]}
             <ChevronDown aria-hidden="true" className="size-3.5" />
-          </button>
+          </Button>
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content

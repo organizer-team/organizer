@@ -14,6 +14,7 @@ import { useMediaQuery } from '../lib/sidebar.ts';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
+import { Radio, TextInput } from '../components/ui/field.tsx';
 
 function Choice<T extends string>({
   legend,
@@ -37,8 +38,7 @@ function Choice<T extends string>({
             key={o.value}
             className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border-strong bg-surface-raised px-4 has-checked:border-primary has-checked:text-primary has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus-ring"
           >
-            <input
-              type="radio"
+            <Radio
               name={name}
               value={o.value}
               checked={value === o.value}
@@ -110,8 +110,9 @@ export function ProfileSection() {
       </div>
       <label htmlFor={id} className="flex flex-col gap-1 text-sm font-medium">
         Display name in Organizer
-        <input
+        <TextInput
           id={id}
+          className="font-normal"
           value={value}
           maxLength={100}
           placeholder={me.data.name}
@@ -122,7 +123,6 @@ export function ProfileSection() {
             timer.current = setTimeout(() => save(v), 600);
           }}
           onBlur={() => save(value)}
-          className="rounded-md border border-border-strong bg-surface px-2 py-1 font-normal text-ink"
         />
       </label>
       <p className="text-xs text-muted">
@@ -199,12 +199,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
         ) : (
           <label className="flex flex-col gap-1">
             Type your email ({email}) to confirm
-            <input
-              type="email"
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-              className="rounded-md border border-border-strong bg-surface px-2 py-1 text-ink"
-            />
+            <TextInput type="email" value={typed} onChange={(e) => setTyped(e.target.value)} />
           </label>
         )}
       </div>
@@ -304,7 +299,7 @@ function AccountSection() {
       </h2>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-sm text-ink">Sign out on this device</span>
-        <SignOutButton variant="outline" onSignOut={() => session.signOut()} />
+        <SignOutButton variant="secondary" onSignOut={() => session.signOut()} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -314,13 +309,13 @@ function AccountSection() {
             Organizer’s sessions on your other devices.
           </span>
         </div>
-        <SignOutButton variant="outline" onSignOut={() => session.signOutEverywhere()}>
+        <SignOutButton variant="secondary" onSignOut={() => session.signOutEverywhere()}>
           Sign out everywhere
         </SignOutButton>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <span className="text-sm text-ink">Delete your account and your personal space</span>
-        <Button variant="destructive" onClick={() => setDeleting(true)}>
+        <Button variant="danger" onClick={() => setDeleting(true)}>
           Delete account
         </Button>
       </div>
@@ -390,7 +385,7 @@ export function SettingsIndex() {
   const wide = useMediaQuery('(min-width: 768px)');
   if (wide) return <Navigate to="/settings/profile" replace />;
   return (
-    <Page width="medium">
+    <Page width="wide">
       <PageHeader title="Profile &amp; settings" />
       <SectionNav list />
     </Page>
@@ -409,7 +404,7 @@ export function SettingsPage() {
   if (!entry) return <Navigate to="/settings/profile" replace />;
   const View = sectionViews[entry.id];
   return (
-    <Page width="medium">
+    <Page width="wide">
       <PageHeader
         title="Profile &amp; settings"
         before={

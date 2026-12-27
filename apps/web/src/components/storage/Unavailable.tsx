@@ -44,7 +44,7 @@ export function ContainerUnavailable({
       <div className="flex flex-col items-center gap-4 py-12 text-center">
         <p className="text-lg text-ink">Couldn’t check this {noun}</p>
         <div className="flex flex-wrap justify-center gap-2">
-          <Button variant="outline" onClick={() => void resolve.refetch()}>
+          <Button variant="secondary" onClick={() => void resolve.refetch()}>
             Retry
           </Button>
           <Button asChild>
@@ -61,7 +61,7 @@ export function ContainerUnavailable({
       <div className="flex flex-wrap justify-center gap-2">
         {s === 'trashed' && <OpenInTrash id={id} />}
         {s === 'archived' && archiveTo && (
-          <Button asChild variant="outline">
+          <Button asChild variant="secondary">
             <Link to={archiveTo}>Open Archive</Link>
           </Button>
         )}

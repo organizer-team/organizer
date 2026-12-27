@@ -24,9 +24,7 @@ import {
 import { showToast } from '../lib/toast.ts';
 import { Button } from './ui/button.tsx';
 import { Modal } from './ui/dialog.tsx';
-
-const fieldClass =
-  'w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus-ring';
+import { Checkbox, DateInput, Radio, TextArea, TextInput } from './ui/field.tsx';
 
 type Editable = (ProjectListEntry | AreaListEntry) & { deadline?: string | null };
 
@@ -65,12 +63,15 @@ export function ContainerDialog({
   open,
   onOpenChange,
   editing,
+  withTitle = true,
 }: {
   kind: ContainerKind;
   spaceId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editing?: Editable | null;
+  /** False: the title is edited in place (the project or area page); the dialog edits the rest. */
+  withTitle?: boolean;
 }) {
   const isProject = kind === 'project';
   const editId = editing?.id ?? null;
@@ -81,7 +82,7 @@ export function ContainerDialog({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      title={editing ? `Edit ${noun}` : `New ${noun}`}
+      title={editing ? (withTitle ? `Edit ${noun}` : `Edit ${noun} details`) : `New ${noun}`}
       className="max-w-lg"
     >
       {waitingLinks ? (
@@ -94,6 +95,7 @@ export function ContainerDialog({
           kind={kind}
           spaceId={spaceId}
           editing={editing ?? null}
+          withTitle={withTitle || !editing}
           linkedAreas={links.data?.areas}
           onRefetchLinks={() => void links.refetch()}
           onClose={() => onOpenChange(false)}
@@ -111,10 +113,12 @@ function ContainerForm({
   linkedAreas,
   onRefetchLinks,
   onClose,
+  withTitle,
 }: {
   kind: ContainerKind;
   spaceId: string;
   editing: Editable | null;
+  withTitle: boolean;
   linkedAreas: { id: string; linkId: string }[] | undefined;
   onRefetchLinks: () => void;
   onClose: () => void;
@@ -146,7 +150,7 @@ function ContainerForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const t = title.trim();
-    if (t.length < 1 || t.length > 200) {
+    if (withTitle && (t.length < 1 || t.length > 200)) {
       setError('Enter a title of 1 to 200 characters.');
       return;
     }
@@ -163,7 +167,7 @@ function ContainerForm({
       return;
     }
     const changes: UpdateInput['changes'] = {};
-    if (t !== base.title) changes.title = t;
+    if (withTitle && t !== base.title) changes.title = t;
     if (description !== base.description) changes.description = description;
     if (isProject && dl !== base.deadline) changes.deadline = dl;
     const linked = linkedAreas ?? [];
@@ -208,29 +212,29 @@ function ContainerForm({
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${ids}-title`} className="text-sm font-medium">
-          Title
-        </label>
-        <input
-          id={`${ids}-title`}
-          className={fieldClass}
-          value={title}
-          maxLength={200}
-          required
-          autoFocus
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `${ids}-error` : undefined}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </div>
+      {withTitle && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${ids}-title`} className="text-sm font-medium">
+            Title
+          </label>
+          <TextInput
+            id={`${ids}-title`}
+            value={title}
+            maxLength={200}
+            required
+            autoFocus
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${ids}-error` : undefined}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+      )}
       <div className="flex flex-col gap-1">
         <label htmlFor={`${ids}-description`} className="text-sm font-medium">
           Description
         </label>
-        <textarea
+        <TextArea
           id={`${ids}-description`}
-          className={fieldClass}
           rows={3}
           maxLength={10000}
           value={description}
@@ -242,10 +246,8 @@ function ContainerForm({
           <label htmlFor={`${ids}-deadline`} className="text-sm font-medium">
             Deadline
           </label>
-          <input
+          <DateInput
             id={`${ids}-deadline`}
-            type="date"
-            className={fieldClass}
             value={deadline}
             onChange={(e) => setDeadline(e.target.value)}
           />
@@ -260,8 +262,7 @@ function ContainerForm({
             <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
               {itemsOf(areas.data).map((a) => (
                 <label key={a.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={areaIds.includes(a.id)}
                     onChange={(e) =>
                       setAreaIds((old) =>
@@ -351,8 +352,7 @@ export function ArchiveDialog({
           </legend>
           {options.map((o) => (
             <label key={o.value} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
+              <Radio
                 name="linked-items"
                 value={o.value}
                 checked={chosen === o.value}

@@ -73,7 +73,7 @@ export function HistoryPanel({
       ) : revisions.isError ? (
         <div className="flex flex-col items-start gap-2">
           <p className="text-sm">Couldn’t load version history</p>
-          <Button variant="outline" size="sm" onClick={() => void revisions.refetch()}>
+          <Button variant="secondary" size="sm" onClick={() => void revisions.refetch()}>
             Retry
           </Button>
         </div>
@@ -83,6 +83,7 @@ export function HistoryPanel({
             const authors = r.authorIds.map(author);
             return (
               <li key={r.version}>
+                {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
                 <button
                   type="button"
                   aria-current={selected === r.version ? 'true' : undefined}
@@ -120,7 +121,7 @@ export function HistoryPanel({
       )}
       {revisions.hasNextPage && (
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           disabled={revisions.isFetchingNextPage}
           onClick={() => void revisions.fetchNextPage()}
@@ -188,7 +189,7 @@ export function RevisionPreview({
         <p className="flex-1 text-sm">
           {createdAt ? `Version of ${formatStamp(createdAt)}` : `Version ${version}`} · read only
         </p>
-        <Button variant="outline" size="sm" onClick={onBack}>
+        <Button variant="secondary" size="sm" onClick={onBack}>
           Back to current
         </Button>
         {canRestore && (
@@ -205,7 +206,7 @@ export function RevisionPreview({
       ) : content.isError ? (
         <div className="flex items-center gap-2">
           <p className="text-sm">Couldn’t load this version.</p>
-          <Button variant="outline" size="sm" onClick={() => void content.refetch()}>
+          <Button variant="secondary" size="sm" onClick={() => void content.refetch()}>
             Retry
           </Button>
         </div>

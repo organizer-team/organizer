@@ -21,6 +21,7 @@ import { SettingsPage } from './SettingsPage.tsx';
 import { SpaceSettingsPage } from './SpaceSettingsPage.tsx';
 import { ApiError } from '@organizer/shared';
 import type { Session } from '../auth/session.tsx';
+import { chooseOption } from '../test/select.ts';
 
 const FAMILY = sampleSpaces[1]!.id; // owner
 const WORK = sampleSpaces[3]!.id; // editor
@@ -157,10 +158,7 @@ describe('Space settings', () => {
       expect(calls[0]).toMatchObject({ method: 'PATCH', body: { name: 'Home', baseVersion: 3 } }),
     );
 
-    await userEvent.selectOptions(
-      await screen.findByRole('combobox', { name: 'Role of Sam Lee' }),
-      'viewer',
-    );
+    await chooseOption(await screen.findByRole('combobox', { name: 'Role of Sam Lee' }), 'Viewer');
     await waitFor(() =>
       expect(calls[1]).toMatchObject({ method: 'PATCH', body: { role: 'viewer' } }),
     );
@@ -191,7 +189,7 @@ describe('Space settings', () => {
     const list = await screen.findByRole('list', { name: 'Invites' });
     expect(within(list).getByText('Pending')).toBeInTheDocument();
     await userEvent.type(screen.getByRole('textbox', { name: 'Email' }), 'new@x.test');
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Invite role' }), 'viewer');
+    await chooseOption(screen.getByRole('combobox', { name: 'Role' }), 'Viewer');
     await userEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
     expect(await screen.findByRole('textbox', { name: 'Invite link' })).toHaveValue(
       'http://web.test/invite/tok123',

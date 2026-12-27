@@ -20,6 +20,7 @@ import { API, server, testApi } from '../../test/msw.ts';
 import { area, fullTask, project, taskEntry, uuid } from '../../test/para-fixtures.ts';
 import { newTaskPath, panelBase, TaskPanelRoute } from './PanelLayout.tsx';
 import { createdLine } from './TaskPanel.tsx';
+import { chooseOption, listboxOf } from '../../test/select.ts';
 
 const S = personalSpace.id;
 const OTHER = '00000000-0000-4000-8000-0000000000bb';
@@ -322,7 +323,7 @@ describe('autosave per field', () => {
     const { calls } = taskServer([t1()]);
     renderAt(`/s/${S}/tasks/${t1().id}`);
     const p = await panel();
-    await userEvent.selectOptions(await within(p).findByLabelText('Status'), 'in_progress');
+    await chooseOption(await within(p).findByLabelText('Status'), 'In progress');
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, status: 'in_progress' }),
     );
@@ -334,8 +335,11 @@ describe('autosave per field', () => {
     await waitFor(() =>
       expect(within(p).getByTestId('due-text')).toHaveTextContent(/^\S+ 2 Jan 2030$/),
     );
-    await within(p).findByRole('option', { name: 'Sam Lee' });
-    await userEvent.selectOptions(within(p).getByLabelText('Assignee'), OTHER);
+    const assignee = within(p).getByLabelText('Assignee');
+    await waitFor(() =>
+      expect(within(listboxOf(assignee)).getByRole('option', { name: 'Sam Lee', hidden: true })),
+    );
+    await chooseOption(assignee, 'Sam Lee');
     await waitFor(() => expect(calls.at(-1)?.body).toEqual({ baseVersion: 3, assigneeId: OTHER }));
   });
 
@@ -566,7 +570,7 @@ describe('autosave per field', () => {
     });
     const { calls } = taskServer([routine]);
     renderAt(`/s/${S}/tasks/${routine.id}`);
-    await userEvent.selectOptions(await within(await panel()).findByLabelText('Status'), 'done');
+    await chooseOption(await within(await panel()).findByLabelText('Status'), 'Done');
     const dialog = await screen.findByRole('dialog', { name: 'Next due date' });
     expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
     fireEvent.change(within(dialog).getByLabelText('Next due date'), {

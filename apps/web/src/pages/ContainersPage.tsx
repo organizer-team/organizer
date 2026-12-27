@@ -22,7 +22,7 @@ import {
 } from '../api/para.ts';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { LoadMore, SortableList } from '../components/SortableList.tsx';
-import { Button, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
+import { Button, HeaderAction, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
 import { SortMenu } from '../components/ui/menus.tsx';
 import { NewButton } from '../components/ui/new-button.tsx';
 import { formatDate, formatDue, todayLocal } from '../lib/dates.ts';
@@ -206,7 +206,7 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
         ) : active.isError && !active.data ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t load the {isProject ? 'projects' : 'areas'}.</p>
-            <Button variant="outline" onClick={() => void active.refetch()}>
+            <Button variant="secondary" onClick={() => void active.refetch()}>
               Retry
             </Button>
           </div>
@@ -235,7 +235,9 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
 
       {isProject && (
         <section aria-label="Completed projects" className="mt-8">
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             aria-expanded={showCompleted}
             onClick={() => setShowCompleted((s) => !s)}
@@ -248,7 +250,7 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
             )}
             Completed ({completed.length}
             {more(completedQuery.hasNextPage)})
-          </button>
+          </Button>
           {showCompleted && (
             <div className="mt-3">
               {completed.length === 0 ? (
@@ -317,7 +319,7 @@ function Toolbar({
       />
       {dir && (
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           aria-label={`Direction: ${dir[prefs.order]}`}
           onClick={() => onChange({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
@@ -327,7 +329,9 @@ function Toolbar({
         </Button>
       )}
       <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           className={segmentedItem(prefs.view === 'compact')}
           aria-pressed={prefs.view === 'compact'}
@@ -335,8 +339,10 @@ function Toolbar({
         >
           <List aria-hidden="true" />
           Compact
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           className={segmentedItem(prefs.view === 'detailed')}
           aria-pressed={prefs.view === 'detailed'}
@@ -344,7 +350,7 @@ function Toolbar({
         >
           <LayoutGrid aria-hidden="true" />
           Detailed
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -355,20 +361,32 @@ export function EntryMenu({
   onEdit,
   onArchive,
   onDelete,
+  inHeader = false,
+  editLabel = 'Edit',
 }: {
   title: string;
   onEdit: () => void;
   onArchive: () => void;
   onDelete: () => void;
+  /** The trigger is a page-header action (the project or area page). */
+  inHeader?: boolean;
+  /** The menu entry that opens the edit dialog. */
+  editLabel?: string;
 }) {
   const item =
     'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
     <Menu.Root>
       <Menu.Trigger asChild>
-        <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
-          <MoreHorizontal aria-hidden="true" />
-        </Button>
+        {inHeader ? (
+          <HeaderAction icon aria-label={`Actions for ${title}`}>
+            <MoreHorizontal aria-hidden="true" />
+          </HeaderAction>
+        ) : (
+          <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
+            <MoreHorizontal aria-hidden="true" />
+          </Button>
+        )}
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Content
@@ -376,7 +394,7 @@ export function EntryMenu({
           className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
         >
           <Menu.Item className={item} onSelect={onEdit}>
-            Edit
+            {editLabel}
           </Menu.Item>
           <Menu.Item className={item} onSelect={onArchive}>
             Archive

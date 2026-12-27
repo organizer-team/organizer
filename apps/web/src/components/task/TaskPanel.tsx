@@ -36,6 +36,9 @@ import { AskDateDialog, statusLabels } from './AskDateDialog.tsx';
 import { useUserName } from '../ContainerDialogs.tsx';
 import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { Button } from '../ui/button.tsx';
+import { DateInput, FieldButton, TextArea } from '../ui/field.tsx';
+import { FieldRow } from '../ui/field-row.tsx';
+import { Select } from '../ui/select.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
 import { LinkEditor } from './LinkEditor.tsx';
 import { Linkified } from './Linkified.tsx';
@@ -51,9 +54,6 @@ import { TaskHistory } from './TaskHistory.tsx';
 type Sub = 'main' | 'repeat' | 'links' | 'history';
 
 export const DESCRIPTION_DEBOUNCE_MS = 1000;
-
-const fieldClass =
-  'w-full h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink disabled:opacity-70';
 
 type Patch = Partial<
   Pick<Task, 'title' | 'description' | 'status' | 'dueDate' | 'assigneeId' | 'repeatRule'>
@@ -243,7 +243,12 @@ export function NotSaved({
       className="flex flex-wrap items-center gap-2 text-xs text-danger"
     >
       <span>Not saved —</span>
-      <Button variant="outline" size="sm" aria-label={`Retry saving the ${what}`} onClick={onRetry}>
+      <Button
+        variant="secondary"
+        size="sm"
+        aria-label={`Retry saving the ${what}`}
+        onClick={onRetry}
+      >
         Retry
       </Button>
       <Button
@@ -273,8 +278,16 @@ export function TitleField({
   placeholder = 'Task title',
   initialDraft,
   onDraft,
+  id = 'task-title',
+  maxLength = TITLE_MAX,
+  className = 'text-2xl leading-tight font-semibold',
 }: {
   task: Pick<Task, 'title' | 'version'>;
+  /** The field's id (the task and event sheets: `task-title`). */
+  id?: string;
+  maxLength?: number;
+  /** The title's type (the sheets: 24 px semibold; a project or area page: the page title). */
+  className?: string;
   placeholder?: string;
   readOnly: boolean;
   onSave: (title: string, baseVersion: number) => Promise<unknown> | void;
@@ -326,15 +339,16 @@ export function TitleField({
 
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor="task-title" className="sr-only">
+      <label htmlFor={id} className="sr-only">
         Title
       </label>
-      <textarea
-        id="task-title"
+      <TextArea
+        variant="inline"
+        id={id}
         rows={1}
         value={shown}
         readOnly={readOnly}
-        maxLength={TITLE_MAX}
+        maxLength={maxLength}
         autoFocus={autoFocus}
         placeholder={placeholder}
         aria-invalid={error !== null}
@@ -369,7 +383,7 @@ export function TitleField({
           }
         }}
         onBlur={commit}
-        className="w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 text-2xl leading-tight font-semibold text-ink hover:border-border focus:border-border-strong focus:outline-none"
+        className={className}
       />
       {error && (
         <p role="alert" className="text-xs text-danger">
@@ -539,7 +553,7 @@ export function DescriptionField({
       <label htmlFor={id} className="text-xs font-medium text-muted">
         Description
       </label>
-      <textarea
+      <TextArea
         id={id}
         ref={ref}
         rows={5}
@@ -563,7 +577,6 @@ export function DescriptionField({
           if (untouched && !unsavedRef.current && task.description !== at.current.value)
             setHint(`Changed by ${changedBy()}`);
         }}
-        className={cn(fieldClass, 'resize-y')}
       />
       <SaveState state={state} />
       {notSaved}
@@ -590,16 +603,9 @@ export function Row({
   children: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[7rem_1fr] items-center gap-2">
-      {htmlFor ? (
-        <label htmlFor={htmlFor} className="text-xs font-medium text-muted">
-          {label}
-        </label>
-      ) : (
-        <span className="text-xs font-medium text-muted">{label}</span>
-      )}
-      <div className="min-w-0">{children}</div>
-    </div>
+    <FieldRow label={label} htmlFor={htmlFor}>
+      {children}
+    </FieldRow>
   );
 }
 
@@ -722,7 +728,7 @@ export function TaskPanel(props: TaskPanelProps) {
           )}
           {taskId !== NEW_TASK && (
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               aria-pressed={sub === 'history'}
               onClick={() => setSub(sub === 'history' ? 'main' : 'history')}
@@ -851,7 +857,7 @@ function TaskBody({
     return (
       <div className="flex flex-col items-center gap-3 py-6 text-center">
         <p>Couldn’t load the task.</p>
-        <Button variant="outline" onClick={() => void taskQ.refetch()}>
+        <Button variant="secondary" onClick={() => void taskQ.refetch()}>
           Retry
         </Button>
       </div>
@@ -973,95 +979,87 @@ function TaskBody({
 
       <div className="flex flex-col gap-3">
         <Row label="Status" htmlFor={ids.status}>
-          <select
+          <Select
             id={ids.status}
             value={task.status}
             disabled={readOnly}
-            onChange={(e) => onStatus(e.target.value as TaskStatus)}
-            className={fieldClass}
-          >
-            {(['todo', 'in_progress', 'done'] as TaskStatus[]).map((s) => (
-              <option key={s} value={s}>
-                {statusLabels[s]}
-              </option>
-            ))}
-          </select>
+            onValueChange={(v) => onStatus(v)}
+            options={(['todo', 'in_progress', 'done'] as TaskStatus[]).map((s) => ({
+              value: s,
+              label: statusLabels[s],
+            }))}
+          />
         </Row>
         <Row label="Due" htmlFor={ids.due}>
           {/* TaskDetail.dc.html shows "Thu 18 Dec": the native date field stays (labelled, typed into,
               its picker), its own text hidden under that text until it has the focus */}
-          <span className="relative inline-flex">
-            <input
-              id={ids.due}
-              type="date"
-              value={task.dueDate ?? ''}
-              disabled={readOnly}
-              onChange={(e) => {
-                const v = e.target.value;
-                // a typed year passes through 0002, 0020, 0202: save only a complete date
-                if (v === '') void save({ dueDate: null });
-                else if (Number(v.slice(0, 4)) >= 1000) void save({ dueDate: v });
-              }}
-              className={cn(fieldClass, 'peer text-transparent focus:text-ink')}
-            />
-            <span
-              aria-hidden="true"
-              data-testid="due-text"
-              className={cn(
-                'pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm peer-focus:hidden',
-                task.dueDate === null
-                  ? 'text-muted'
-                  : !task.done && task.dueDate < todayLocal()
-                    ? 'font-semibold text-danger'
-                    : 'text-ink',
-              )}
-            >
-              {task.dueDate === null ? 'No date' : formatWeekdayDate(task.dueDate)}
+          <div className="flex items-center gap-2">
+            <span className="relative flex min-w-0 flex-1">
+              <DateInput
+                id={ids.due}
+                value={task.dueDate ?? ''}
+                disabled={readOnly}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  // a typed year passes through 0002, 0020, 0202: save only a complete date
+                  if (v === '') void save({ dueDate: null });
+                  else if (Number(v.slice(0, 4)) >= 1000) void save({ dueDate: v });
+                }}
+                className="peer text-transparent focus:text-ink"
+              />
+              <span
+                aria-hidden="true"
+                data-testid="due-text"
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm peer-focus:hidden',
+                  task.dueDate === null
+                    ? 'text-muted'
+                    : !task.done && task.dueDate < todayLocal()
+                      ? 'font-semibold text-danger'
+                      : 'text-ink',
+                )}
+              >
+                {task.dueDate === null ? 'No date' : formatWeekdayDate(task.dueDate)}
+              </span>
             </span>
-          </span>
-          {!task.done && task.dueDate !== null && task.dueDate < todayLocal() && (
-            <span className="ml-2 text-sm font-semibold text-danger">overdue</span>
-          )}
+            {!task.done && task.dueDate !== null && task.dueDate < todayLocal() && (
+              <span className="shrink-0 text-sm font-semibold text-danger">overdue</span>
+            )}
+          </div>
         </Row>
         <Row label="Assignee" htmlFor={ids.assignee}>
-          <select
+          <Select
             id={ids.assignee}
             value={task.assigneeId ?? ''}
             disabled={readOnly}
-            onChange={(e) =>
-              void save({ assigneeId: e.target.value === '' ? null : e.target.value })
-            }
-            className={fieldClass}
-          >
-            <option value="">Unassigned</option>
-            {formerAssignee && <option value={task.assigneeId ?? ''}>Former member</option>}
-            {memberList.map((m) => (
-              <option key={m.userId} value={m.userId}>
-                {m.name}
-              </option>
-            ))}
-          </select>
+            onValueChange={(v) => void save({ assigneeId: v === '' ? null : v })}
+            options={[
+              { value: '', label: 'Unassigned' },
+              ...(formerAssignee ? [{ value: task.assigneeId ?? '', label: 'Former member' }] : []),
+              ...memberList.map((m) => ({ value: m.userId, label: m.name })),
+            ]}
+          />
         </Row>
         <div className="relative">
           <Row label="Repeat">
-            <div className="flex items-center gap-2">
-              {task.repeatRule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
-              {readOnly ? (
-                <span className="text-sm">{describeRule(task.repeatRule)}</span>
-              ) : (
-                <Button
-                  ref={repeatAnchor}
-                  variant="outline"
-                  size="sm"
-                  aria-label={`Repeat: ${describeRule(task.repeatRule)}`}
-                  aria-haspopup="dialog"
-                  aria-expanded={sub === 'repeat'}
-                  onClick={() => setSub(sub === 'repeat' ? 'main' : 'repeat')}
-                >
-                  {describeRule(task.repeatRule)}
-                </Button>
-              )}
-            </div>
+            {readOnly ? (
+              <span className="flex min-h-10 items-center gap-2 px-3 text-sm">
+                {task.repeatRule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
+                {describeRule(task.repeatRule)}
+              </span>
+            ) : (
+              <FieldButton
+                ref={repeatAnchor}
+                icon={<Repeat />}
+                placeholder={!task.repeatRule}
+                aria-label={`Repeat: ${describeRule(task.repeatRule)}`}
+                aria-haspopup="dialog"
+                aria-expanded={sub === 'repeat'}
+                onClick={() => setSub(sub === 'repeat' ? 'main' : 'repeat')}
+              >
+                {describeRule(task.repeatRule)}
+              </FieldButton>
+            )}
           </Row>
           {sub === 'repeat' && !readOnly && (
             <AnchoredPopover label="Repeat" anchor={repeatAnchor} onClose={() => setSub('main')}>
@@ -1172,16 +1170,17 @@ export function LinkChips({
       {all.length === 0 && !onEdit && <li className="text-sm text-muted">None</li>}
       {onEdit && (
         <li>
-          <button
+          <Button
+            variant="chip"
+            size="chip"
             type="button"
             data-link-edit=""
             aria-haspopup="dialog"
             aria-label={all.length === 0 ? 'Add link' : 'Edit link'}
             onClick={onEdit}
-            className="rounded-md border border-dashed border-border-strong px-2 py-0.5 text-xs text-primary hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus-ring"
           >
             <span aria-hidden="true">+ </span>Link
-          </button>
+          </Button>
         </li>
       )}
     </ul>

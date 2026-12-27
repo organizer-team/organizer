@@ -11,7 +11,7 @@ export function NoAccessScreen({ onSignOut }: { onSignOut: () => Promise<unknown
         Your account is signed in but does not have access to Organizer. Sign out and use another
         account, or ask the administrator for access.
       </p>
-      <SignOutButton size="lg" onSignOut={onSignOut} />
+      <SignOutButton onSignOut={onSignOut} />
     </main>
   );
 }

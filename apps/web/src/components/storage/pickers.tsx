@@ -15,6 +15,7 @@ import { itemsOf, useAreasList, useProjectsList } from '../../api/para.ts';
 import { flattenTree, useFolders, type LinkTarget } from '../../api/storage.ts';
 import { Button } from '../ui/button.tsx';
 import { Modal } from '../ui/dialog.tsx';
+import { TextInput } from '../ui/field.tsx';
 
 // Pieces shared by the storage screens: the kind icon, the row menu, "Move to…" and "Link to…".
 
@@ -105,8 +106,6 @@ export function RowMenu({
   );
 }
 
-const filterClass =
-  'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink w-full';
 const optionClass =
   'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus-ring';
 
@@ -158,16 +157,16 @@ export function FolderPickerDialog({
       <label htmlFor={id} className="sr-only">
         Filter folders
       </label>
-      <input
+      <TextInput
         id={id}
         value={q}
         placeholder="Filter folders"
         onChange={(e) => setQ(e.target.value)}
-        className={filterClass}
       />
       <ul aria-label="Folders" className="flex max-h-72 flex-col overflow-y-auto">
         {needle === '' && current !== null && (
           <li>
+            {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
             <button
               type="button"
               className={optionClass}
@@ -183,6 +182,7 @@ export function FolderPickerDialog({
         )}
         {rows.map(({ folder, depth }) => (
           <li key={folder.id}>
+            {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
             <button
               type="button"
               disabled={folder.id === current}
@@ -274,12 +274,11 @@ export function LinkToDialog({
       <label htmlFor={id} className="sr-only">
         Filter projects and areas
       </label>
-      <input
+      <TextInput
         id={id}
         value={q}
         placeholder="Filter projects and areas"
         onChange={(e) => setQ(e.target.value)}
-        className={filterClass}
       />
       <div className="flex max-h-72 flex-col gap-3 overflow-y-auto">
         {groups.map((g) => (
@@ -293,6 +292,7 @@ export function LinkToDialog({
               <ul>
                 {g.rows.map((r) => (
                   <li key={r.id}>
+                    {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
                     <button
                       type="button"
                       className={optionClass}
@@ -359,13 +359,12 @@ export function NameDialog({
         <label htmlFor={id} className="text-sm font-medium">
           {label}
         </label>
-        <input
+        <TextInput
           id={id}
           value={name}
           maxLength={200}
           autoFocus
           onChange={(e) => setName(e.target.value)}
-          className={filterClass}
         />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>

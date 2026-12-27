@@ -95,7 +95,7 @@ export function TaskHistory({
     <section aria-label="Task history" className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-heading">History</h2>
-        <Button variant="outline" size="sm" onClick={onBack}>
+        <Button variant="secondary" size="sm" onClick={onBack}>
           Back to task
         </Button>
       </div>
@@ -106,7 +106,7 @@ export function TaskHistory({
       ) : revisions.isError ? (
         <div className="flex flex-col items-start gap-2">
           <p className="text-sm">Couldn’t load the history</p>
-          <Button variant="outline" size="sm" onClick={() => void revisions.refetch()}>
+          <Button variant="secondary" size="sm" onClick={() => void revisions.refetch()}>
             Retry
           </Button>
         </div>
@@ -127,7 +127,7 @@ export function TaskHistory({
               </span>
               {canRestore && i > 0 && (
                 <Button
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   disabled={restoring !== null}
                   aria-label={`Restore the version of ${stamp(r.createdAt)}`}
@@ -142,7 +142,7 @@ export function TaskHistory({
       )}
       {revisions.hasNextPage && (
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           disabled={revisions.isFetchingNextPage}
           onClick={() => void revisions.fetchNextPage()}

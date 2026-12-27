@@ -147,7 +147,8 @@ test('create an invite link and accept it in a second browser context', async ({
   });
   await page.goto(`/s/${FAMILY}/settings`);
   await page.getByRole('textbox', { name: 'Email' }).fill('kim@example.com');
-  await page.getByRole('combobox', { name: 'Invite role' }).selectOption('viewer');
+  await page.getByRole('combobox', { name: 'Role', exact: true }).click();
+  await page.getByRole('option', { name: 'Viewer' }).click();
   await page.getByRole('button', { name: 'Create invite link' }).click();
   const link = await page.getByRole('textbox', { name: 'Invite link' }).inputValue();
   expect(link).toBe(`${APP}/invite/${TOKEN}`);

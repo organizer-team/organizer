@@ -42,7 +42,7 @@ export function RecurringScopeDialog({
           .map((c) => (
             <Button
               key={c.scope}
-              variant={c.scope === (allowThis ? 'this' : 'following') ? 'default' : 'outline'}
+              variant={c.scope === (allowThis ? 'this' : 'following') ? 'primary' : 'secondary'}
               onClick={() => onChoose(c.scope)}
             >
               {c.label}

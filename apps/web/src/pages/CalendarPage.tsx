@@ -21,7 +21,7 @@ import { useMe } from '../api/hooks.ts';
 import { RecurringScopeDialog } from '../components/event/RecurringScopeDialog.tsx';
 import type { EventPrefill } from '../components/event/EventPanel.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, HeaderAction } from '../components/ui/button.tsx';
 import {
   bandItems,
   daysFrom,
@@ -186,10 +186,10 @@ function CalendarContent({ base }: { base: string }) {
         }
         actions={
           canEdit && (
-            <Button onClick={() => onCreate()}>
+            <HeaderAction onClick={() => onCreate()}>
               <Plus aria-hidden="true" />
               New event
-            </Button>
+            </HeaderAction>
           )
         }
       />
@@ -197,7 +197,7 @@ function CalendarContent({ base }: { base: string }) {
         <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => step(-1)}>
           <ChevronLeft aria-hidden="true" />
         </Button>
-        <Button variant="outline" size="sm" onClick={() => go({ date: today })}>
+        <Button variant="secondary" size="sm" onClick={() => go({ date: today })}>
           Today
         </Button>
         <Button variant="ghost" size="icon" aria-label="Next" onClick={() => step(1)}>
@@ -214,7 +214,9 @@ function CalendarContent({ base }: { base: string }) {
           className="flex overflow-hidden rounded-[10px] border border-border-card bg-surface-raised"
         >
           {views.map((v) => (
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               key={v}
               type="button"
               aria-pressed={v === view}
@@ -227,7 +229,7 @@ function CalendarContent({ base }: { base: string }) {
               )}
             >
               {viewLabel[v]}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -239,7 +241,7 @@ function CalendarContent({ base }: { base: string }) {
       ) : calendar.isError && !calendar.data ? (
         <div className="flex flex-col items-center gap-3 py-8 text-center">
           <p>Couldn’t load the calendar.</p>
-          <Button variant="outline" onClick={() => void calendar.refetch()}>
+          <Button variant="secondary" onClick={() => void calendar.refetch()}>
             Retry
           </Button>
         </div>
@@ -665,6 +667,7 @@ function TimeGrid({
     const past = p.date < today || (p.date === now.date && p.endMin <= now.minutes);
     const pv = preview(p);
     return (
+      // eslint-disable-next-line no-restricted-syntax -- raw button: row target
       <button
         // a single event keeps its element when moved within the day (its key is its start)
         key={o.recurring ? p.id : o.eventId}
@@ -771,6 +774,7 @@ function TimeGrid({
         <div className="w-14 shrink-0 px-1 py-1 text-right text-xs text-muted">All day</div>
         <div className="grid flex-1 gap-y-0.5 py-1" style={template}>
           {band.map((b) => (
+            // eslint-disable-next-line no-restricted-syntax -- raw button: row target
             <button
               key={b.occurrence.recurring ? b.id : b.occurrence.eventId}
               type="button"
@@ -966,6 +970,7 @@ function MonthGrid({
               {Number(d.slice(8, 10))}
             </span>
             {items.map(({ o, seg }) => (
+              // eslint-disable-next-line no-restricted-syntax -- raw button: row target
               <button
                 key={`${o.eventId}|${o.key}`}
                 type="button"
@@ -1042,6 +1047,7 @@ function ListView({
                 {allDay.map((b) => (
                   <li key={b.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
                     <span className="w-24 shrink-0 text-xs text-muted">All day</span>
+                    {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
                     <button
                       type="button"
                       data-event-link={b.occurrence.eventId}
@@ -1057,6 +1063,7 @@ function ListView({
                     <span className="w-24 shrink-0 text-xs tabular-nums text-muted">
                       {formatTime(s.start)} – {formatTime(s.end)}
                     </span>
+                    {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
                     <button
                       type="button"
                       data-event-link={s.occurrence.eventId}

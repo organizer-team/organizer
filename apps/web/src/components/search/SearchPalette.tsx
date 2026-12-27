@@ -8,6 +8,8 @@ import { pushRecent, readRecent, type RecentItem } from '../../lib/recent.ts';
 import { cn } from '../../lib/utils.ts';
 import { KindIcon, kindLabels } from '../storage/pickers.tsx';
 import { Modal } from '../ui/dialog.tsx';
+import { TextInput } from '../ui/field.tsx';
+import { Button } from '../ui/button.tsx';
 
 // The search palette (NV-05, SR-*): Cmd/Ctrl+K or the sidebar's Search. Empty: recent items of this
 // device and commands; typing: up to 8 matches of the current space; arrows and Enter; "See all
@@ -117,7 +119,9 @@ export function SearchPalette({
     }
   }
   const chip = (label: string, pressed: boolean, onClick: () => void) => (
-    <button
+    <Button
+      variant={null}
+      size={null}
       key={label}
       type="button"
       aria-pressed={pressed}
@@ -133,7 +137,7 @@ export function SearchPalette({
       )}
     >
       {label}
-    </button>
+    </Button>
   );
 
   const close = () => onOpenChange(false);
@@ -218,7 +222,7 @@ export function SearchPalette({
   let index = -1;
   return (
     <Modal open={open} onOpenChange={onOpenChange} title="Search" className="max-w-xl">
-      <input
+      <TextInput
         data-palette-input=""
         role="combobox"
         aria-label="Search"
@@ -233,7 +237,7 @@ export function SearchPalette({
           setActive(0);
         }}
         onKeyDown={onKeyDown}
-        className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-ink"
+        className="w-full"
       />
       <div role="group" aria-label="Search filters" className="flex flex-wrap gap-1.5">
         {chip('All spaces', allSpaces, () => setAllSpaces(true))}

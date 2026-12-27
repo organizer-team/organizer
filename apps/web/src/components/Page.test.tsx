@@ -5,9 +5,6 @@ import { Page, pageWidths, type PageWidth } from './Page.tsx';
 
 describe('Page', () => {
   const cases: [PageWidth, string][] = [
-    ['narrow', 'max-w-[672px]'],
-    ['regular', 'max-w-[864px]'],
-    ['medium', 'max-w-[932px]'],
     ['document', 'max-w-[760px]'],
     ['wide', 'max-w-[1100px]'],
     ['full', 'max-w-none'],
@@ -27,7 +24,7 @@ describe('Page', () => {
 
   it('keeps the header, its actions and the divider inside the container', () => {
     render(
-      <Page width="regular">
+      <Page width="wide">
         <PageHeader title="Inbox" actions={<button type="button">Select</button>} />
         <p>content</p>
       </Page>,

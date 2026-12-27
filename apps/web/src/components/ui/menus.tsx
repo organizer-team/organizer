@@ -46,7 +46,7 @@ export function SortMenu<S extends string>({
   return (
     <Menu.Root>
       <Menu.Trigger
-        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'font-normal')}
+        className={cn(buttonVariants({ variant: 'secondary', size: 'sm' }), 'font-normal')}
         aria-label={`Sort: ${labels[value]}`}
       >
         Sort: {labels[value]}

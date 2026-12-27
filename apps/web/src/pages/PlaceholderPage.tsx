@@ -6,7 +6,7 @@ import { PageTitle } from './PageHeader.tsx';
 export function PlaceholderPage({ entry }: { entry: NavEntry }) {
   const Icon = entry.icon;
   return (
-    <Page width="regular">
+    <Page width="wide">
       <PageTitle>{entry.title}</PageTitle>
       <div className="mt-8 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
         <Icon aria-hidden="true" className="size-8 text-accent" />

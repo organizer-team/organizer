@@ -17,6 +17,8 @@ import {
   type RepeatDraft,
 } from '../../lib/repeat.ts';
 import { Button } from '../ui/button.tsx';
+import { Checkbox, DateInput, Radio, TextInput } from '../ui/field.tsx';
+import { Select } from '../ui/select.tsx';
 
 const frequencies: { value: Frequency; label: string }[] = [
   { value: 'none', label: 'None' },
@@ -65,8 +67,6 @@ export function repeatChange(
       : { repeatRule: rule, repeatMode: mode };
   return { repeatRule: rule, repeatMode: mode, repeatStart: anchor };
 }
-
-const field = 'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink';
 
 /**
  * The repeat editor inside the task panel (TK-09–TK-11): frequency, the next due counted By schedule /
@@ -143,8 +143,7 @@ export function RepeatEditor({
               key={f.value}
               className="flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2 py-1 text-sm has-[:checked]:border-border-strong has-[:checked]:bg-surface"
             >
-              <input
-                type="radio"
+              <Radio
                 name={`${id}-freq`}
                 checked={draft.frequency === f.value}
                 onChange={() => set({ frequency: f.value })}
@@ -158,30 +157,25 @@ export function RepeatEditor({
       {draft.frequency === 'custom' && (
         <div className="flex items-center gap-2 text-sm">
           <label htmlFor={`${id}-interval`}>Every</label>
-          <input
+          <TextInput
             id={`${id}-interval`}
             type="number"
             min={1}
             max={999}
             value={draft.interval}
             onChange={(e) => set({ interval: Number(e.target.value) })}
-            className={`${field} w-20`}
+            className="w-20"
           />
           <label htmlFor={`${id}-unit`} className="sr-only">
             Unit
           </label>
-          <select
+          <Select<CustomUnit>
             id={`${id}-unit`}
             value={draft.unit}
-            onChange={(e) => set({ unit: e.target.value as CustomUnit })}
-            className={field}
-          >
-            {units.map((u) => (
-              <option key={u} value={u}>
-                {u}
-              </option>
-            ))}
-          </select>
+            className="w-32"
+            onValueChange={(unit) => set({ unit })}
+            options={units.map((u) => ({ value: u, label: u }))}
+          />
         </div>
       )}
 
@@ -194,8 +188,7 @@ export function RepeatEditor({
                 key={d}
                 className="flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-sm"
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={draft.weekdays.includes(d)}
                   onChange={(e) =>
                     set({
@@ -216,8 +209,7 @@ export function RepeatEditor({
         <fieldset className="flex flex-col gap-1 text-sm">
           <legend className="mb-1 font-medium">Day of the month</legend>
           <label className="flex items-center gap-2">
-            <input
-              type="radio"
+            <Radio
               name={`${id}-monthly`}
               checked={draft.monthlyBy === 'day'}
               onChange={() => set({ monthlyBy: 'day' })}
@@ -225,8 +217,7 @@ export function RepeatEditor({
             {monthly.day}
           </label>
           <label className="flex items-center gap-2">
-            <input
-              type="radio"
+            <Radio
               name={`${id}-monthly`}
               checked={draft.monthlyBy === 'nth'}
               onChange={() => set({ monthlyBy: 'nth' })}
@@ -243,8 +234,7 @@ export function RepeatEditor({
               <legend className="mb-1 font-medium">After you mark it Done, next due date</legend>
               {modes.map((m) => (
                 <label key={m} className="flex items-center gap-2">
-                  <input
-                    type="radio"
+                  <Radio
                     name={`${id}-mode`}
                     checked={draft.mode === m}
                     onChange={() => set({ mode: m })}
@@ -260,8 +250,7 @@ export function RepeatEditor({
             {(['never', 'date', 'count'] as EndKind[]).map((e) => (
               <div key={e} className="flex items-center gap-2">
                 <label className="flex items-center gap-2">
-                  <input
-                    type="radio"
+                  <Radio
                     name={`${id}-end`}
                     checked={draft.end === e}
                     onChange={() => set({ end: e })}
@@ -275,25 +264,23 @@ export function RepeatEditor({
                         : 'After N times'}
                 </label>
                 {e === 'date' && draft.end === 'date' && (
-                  <input
-                    type="date"
+                  <DateInput
                     aria-label="End date"
                     value={draft.until}
                     min={anchor}
                     onChange={(ev) => set({ until: ev.target.value })}
-                    className={field}
                   />
                 )}
                 {e === 'count' && draft.end === 'count' && (
                   <>
-                    <input
+                    <TextInput
                       type="number"
                       aria-label="Number of times"
                       min={1}
                       max={1000}
                       value={draft.count}
                       onChange={(ev) => set({ count: Number(ev.target.value) })}
-                      className={`${field} w-20`}
+                      className="w-20"
                     />
                     <span>times</span>
                   </>
@@ -338,7 +325,7 @@ export function RepeatEditor({
 
       <div className="flex justify-end gap-2">
         {popover && (
-          <Button variant="outline" onClick={onBack}>
+          <Button variant="secondary" onClick={onBack}>
             Cancel
           </Button>
         )}

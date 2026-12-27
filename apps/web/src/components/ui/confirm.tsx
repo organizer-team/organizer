@@ -51,7 +51,7 @@ export function ConfirmDialog({
           Cancel
         </Button>
         <Button
-          variant={destructive ? 'destructive' : 'default'}
+          variant={destructive ? 'danger' : 'primary'}
           disabled={pending || disabled}
           onClick={onConfirm}
         >

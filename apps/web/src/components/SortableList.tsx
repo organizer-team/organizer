@@ -1,6 +1,7 @@
 import { GripVertical } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../lib/utils.ts';
+import { Button } from './ui/button.tsx';
 
 /**
  * A list reordered by drag and drop (manual order, decision 1). With `enabled`, every row gets a drag
@@ -58,7 +59,9 @@ export function SortableList<T>({
           const id = getId(item);
           const name = getLabel(item);
           const handle = enabled ? (
-            <button
+            <Button
+              variant="ghost"
+              size="icon"
               type="button"
               ref={(el) => {
                 if (el) handles.current.set(id, el);
@@ -85,7 +88,7 @@ export function SortableList<T>({
               }}
             >
               <GripVertical aria-hidden="true" className="size-4" />
-            </button>
+            </Button>
           ) : null;
           return (
             <li
@@ -165,7 +168,9 @@ export function LoadMore({
   }, [hasMore]);
   if (!hasMore) return null;
   return (
-    <button
+    <Button
+      variant="link"
+      size="sm"
       ref={ref}
       type="button"
       disabled={loading}
@@ -173,6 +178,6 @@ export function LoadMore({
       className="mx-auto mt-4 block text-sm text-primary underline-offset-4 hover:underline disabled:opacity-50"
     >
       {loading ? 'Loading…' : 'Load more'}
-    </button>
+    </Button>
   );
 }

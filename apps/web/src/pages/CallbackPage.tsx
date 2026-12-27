@@ -40,7 +40,7 @@ export function AccountNotDeletedScreen({
           <Button onClick={onRetry}>
             {status === 'cancelled' ? 'Delete sign-in account' : 'Try again'}
           </Button>
-          <Button variant="outline" onClick={onDone}>
+          <Button variant="secondary" onClick={onDone}>
             Back to sign-in
           </Button>
         </div>

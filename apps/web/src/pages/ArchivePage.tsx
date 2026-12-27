@@ -15,6 +15,7 @@ import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
+import { SearchInput } from '../components/ui/field.tsx';
 
 // Archive (AR-*, ADR-021, plan section 5, step 7): archived projects, areas, folders and items grouped
 // by kind, newest first; Unarchive (the toast says where it went when its place is gone); archived
@@ -83,18 +84,17 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
   const nameOf = (id: string) =>
     id === me.data?.id ? 'you' : members.data?.find((m) => m.userId === id)?.name;
   return (
-    <Page width="regular">
+    <Page width="wide">
       <PageHeader
         title="Archive"
         subtitle="Finished things you want to keep. Read-only until you unarchive them. Kept forever."
         actions={
-          <input
-            type="search"
+          <SearchInput
             aria-label="Filter archive"
             placeholder="Filter archive"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            className="h-9 w-60 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
+            className="w-60"
           />
         }
       />
@@ -106,7 +106,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
         ) : list.isError && !list.data ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t load the Archive.</p>
-            <Button variant="outline" onClick={() => void list.refetch()}>
+            <Button variant="secondary" onClick={() => void list.refetch()}>
               Retry
             </Button>
           </div>
@@ -138,7 +138,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
                         {canEdit && (
                           <Button
                             size="sm"
-                            variant="outline"
+                            variant="secondary"
                             aria-label={`Unarchive ${titleOf(e.title, e.type)}`}
                             disabled={unarchive.isPending && unarchive.variables?.id === e.id}
                             onClick={() => unarchive.mutate(e)}

@@ -9,41 +9,43 @@ export function DeletedSpacesPage() {
   const trashed = useTrashedSpaces();
   const restore = useRestoreSpace();
   return (
-    <Page width="narrow">
+    <Page width="wide">
       <PageTitle>Deleted spaces</PageTitle>
-      <p className="mt-2 text-sm text-muted">Deleted spaces are removed forever after 30 days.</p>
-      {trashed.isPending ? (
-        <p aria-busy="true" className="mt-6 text-muted">
-          Loading…
-        </p>
-      ) : trashed.isError ? (
-        <p role="alert" className="mt-6">
-          Couldn’t load the deleted spaces.
-        </p>
-      ) : trashed.data.length === 0 ? (
-        <p className="mt-6 text-muted">No deleted spaces.</p>
-      ) : (
-        <ul
-          aria-label="Deleted spaces"
-          className="mt-6 flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
-        >
-          {trashed.data.map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
-              <span className="min-w-0 flex-1 truncate">{s.name}</span>
-              <span className="text-xs text-muted">Deleted forever {formatStamp(s.purgeAt)}</span>
-              <Button
-                size="sm"
-                variant="outline"
-                aria-label={`Restore ${s.name}`}
-                disabled={restore.isPending}
-                onClick={() => restore.mutate({ id: s.id, name: s.name })}
-              >
-                Restore
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className="max-w-[672px]">
+        <p className="mt-2 text-sm text-muted">Deleted spaces are removed forever after 30 days.</p>
+        {trashed.isPending ? (
+          <p aria-busy="true" className="mt-6 text-muted">
+            Loading…
+          </p>
+        ) : trashed.isError ? (
+          <p role="alert" className="mt-6">
+            Couldn’t load the deleted spaces.
+          </p>
+        ) : trashed.data.length === 0 ? (
+          <p className="mt-6 text-muted">No deleted spaces.</p>
+        ) : (
+          <ul
+            aria-label="Deleted spaces"
+            className="mt-6 flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
+          >
+            {trashed.data.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                <span className="text-xs text-muted">Deleted forever {formatStamp(s.purgeAt)}</span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`Restore ${s.name}`}
+                  disabled={restore.isPending}
+                  onClick={() => restore.mutate({ id: s.id, name: s.name })}
+                >
+                  Restore
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Page>
   );
 }

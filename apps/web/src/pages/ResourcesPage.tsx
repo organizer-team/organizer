@@ -28,7 +28,7 @@ import {
 } from '../components/storage/pickers.tsx';
 import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { SortMenu } from '../components/ui/menus.tsx';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
@@ -246,6 +246,15 @@ function ResourcesContent({
             )}
           </nav>
         }
+        actions={
+          canEdit &&
+          !notFound && (
+            <HeaderAction onClick={() => setCreating(true)}>
+              <FolderPlus aria-hidden="true" />
+              New folder
+            </HeaderAction>
+          )
+        }
       />
       <div className="flex flex-wrap items-center gap-3">
         <SortMenu
@@ -261,24 +270,13 @@ function ResourcesContent({
         />
         {dir && (
           <Button
-            variant="outline"
+            variant="secondary"
             size="sm"
             aria-label={`Direction: ${dir[prefs.order]}`}
             onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
           >
             <ArrowDownUp aria-hidden="true" />
             {dir[prefs.order]}
-          </Button>
-        )}
-        {canEdit && !notFound && (
-          <Button
-            className="ml-auto"
-            size="sm"
-            variant="secondary"
-            onClick={() => setCreating(true)}
-          >
-            <FolderPlus aria-hidden="true" />
-            New folder
           </Button>
         )}
       </div>
@@ -298,7 +296,7 @@ function ResourcesContent({
         ) : list.isError && !list.data ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t load this folder.</p>
-            <Button variant="outline" onClick={() => void list.refetch()}>
+            <Button variant="secondary" onClick={() => void list.refetch()}>
               Retry
             </Button>
           </div>

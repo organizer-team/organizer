@@ -5,7 +5,7 @@ import type {
   AgendaRoutineCompletion,
   AgendaTask,
 } from '@organizer/shared';
-import { Check, ChevronDown, Flag, Repeat, SlidersHorizontal, X } from 'lucide-react';
+import { CalendarDays, Check, Flag, Repeat, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import {
@@ -22,7 +22,7 @@ import { useFormerMembers } from '../api/people.ts';
 import { useQuickCheck } from '../api/tasks.ts';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { Sheet } from '../components/ui/sheet.tsx';
 import { todayLocal } from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
@@ -32,6 +32,7 @@ import { addDays, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
+import { Checkbox, FieldButton } from '../components/ui/field.tsx';
 
 // The Agenda (plan section 5, step 5; NV-13, NV-14; WAgenda.dc.html): Now, Overdue, Today, Tomorrow
 // from the agenda API in the device zone; rows in three parts (time, marker and title, meta); the
@@ -152,9 +153,12 @@ function AgendaContent({ base }: { base: string }) {
         subtitle={longDate(today)}
         subtitleInline
         actions={
-          <Button variant="outline" asChild>
-            <Link to={`/s/${spaceId}/calendar`}>Open Calendar</Link>
-          </Button>
+          <HeaderAction asChild>
+            <Link to={`/s/${spaceId}/calendar`}>
+              <CalendarDays aria-hidden="true" />
+              Open Calendar
+            </Link>
+          </HeaderAction>
         }
       />
 
@@ -164,7 +168,7 @@ function AgendaContent({ base }: { base: string }) {
             <div className="mb-4">
               <Button
                 ref={filtersButton}
-                variant="outline"
+                variant="secondary"
                 size="sm"
                 aria-haspopup="dialog"
                 aria-expanded={filtersOpen}
@@ -188,7 +192,7 @@ function AgendaContent({ base }: { base: string }) {
           ) : agenda.isError && !data ? (
             <div className="flex flex-col items-center gap-3 py-8 text-center">
               <p>Couldn’t load the agenda.</p>
-              <Button variant="outline" onClick={() => void agenda.refetch()}>
+              <Button variant="secondary" onClick={() => void agenda.refetch()}>
                 Retry
               </Button>
             </div>
@@ -566,8 +570,7 @@ function TaskRow({
       late={section === 'overdue'}
       marker={
         canEdit ? (
-          <input
-            type="checkbox"
+          <Checkbox
             className="size-[18px] accent-primary"
             checked={checked}
             aria-label={`Done: ${task.title}`}
@@ -813,7 +816,9 @@ export function AgendaFiltersPanel({
           {KIND_LABELS.map(([k, label]) => {
             const on = filters.kinds[k];
             return (
-              <button
+              <Button
+                variant={null}
+                size={null}
                 key={k}
                 type="button"
                 aria-pressed={on}
@@ -828,7 +833,7 @@ export function AgendaFiltersPanel({
               >
                 {on && <span aria-hidden="true">✓ </span>}
                 {label}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -842,8 +847,7 @@ export function AgendaFiltersPanel({
               key={`${p.former ? 'former-' : ''}${p.token}`}
               className={cn('flex items-center gap-2', p.former && 'text-muted')}
             >
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={on}
                 disabled={on && ticked.length === 1}
                 onChange={() => togglePerson(p.token)}
@@ -868,11 +872,7 @@ export function AgendaFiltersPanel({
           ] as const
         ).map(([k, label]) => (
           <label key={k} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={filters[k]}
-              onChange={(e) => onChange({ [k]: e.target.checked })}
-            />
+            <Checkbox checked={filters[k]} onChange={(e) => onChange({ [k]: e.target.checked })} />
             {label}
           </label>
         ))}
@@ -916,25 +916,22 @@ function LinksDropdown({
   };
   return (
     <div>
-      <button
+      <FieldButton
         type="button"
         aria-expanded={open}
         aria-controls={`${id}-list`}
         aria-label={`Projects and areas: ${label}`}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-9 w-full items-center rounded-lg border border-border bg-surface-raised px-2.5 text-sm text-ink"
       >
         {label}
-        <ChevronDown aria-hidden="true" className="ml-auto size-4 text-muted" />
-      </button>
+      </FieldButton>
       {open && (
         <div
           id={`${id}-list`}
           className="mt-1.5 flex max-h-72 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border p-2.5 text-sm"
         >
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={links === null}
               disabled={links === null}
               onChange={() => onChange({ links: null })}
@@ -952,11 +949,7 @@ function LinksDropdown({
                   <p className="mt-1 text-xs font-medium text-muted">{group}</p>
                   {list.map((e) => (
                     <label key={e.id} className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={picked.includes(e.id)}
-                        onChange={() => toggle(e.id)}
-                      />
+                      <Checkbox checked={picked.includes(e.id)} onChange={() => toggle(e.id)} />
                       {e.title}
                     </label>
                   ))}

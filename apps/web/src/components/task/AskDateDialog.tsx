@@ -3,6 +3,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { todayLocal } from '../../lib/dates.ts';
 import { Button } from '../ui/button.tsx';
 import { Modal } from '../ui/dialog.tsx';
+import { DateInput } from '../ui/field.tsx';
 
 export const statusLabels: Record<TaskStatus, string> = {
   todo: 'To do',
@@ -42,13 +43,11 @@ export function AskDateDialog({
         <label htmlFor={id} className="text-sm font-medium">
           Next due date
         </label>
-        <input
+        <DateInput
           id={id}
-          type="date"
           value={date}
           min={todayLocal()}
           onChange={(e) => setDate(e.target.value)}
-          className="rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-ink"
         />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={close}>
