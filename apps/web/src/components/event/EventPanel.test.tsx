@@ -167,7 +167,7 @@ function renderAt(path: string, spaceId = S) {
 }
 let lastClient: ReturnType<typeof seededQueryClient> | null = null;
 
-const panel = () => screen.findByRole('complementary', { name: 'Event details' });
+const panel = () => screen.findByRole('dialog', { name: 'Event details' });
 
 afterEach(() => vi.useRealTimers());
 
@@ -281,7 +281,7 @@ describe('EventPanel', () => {
       const title = await within(p).findByLabelText('Title');
       await userEvent.clear(title);
       await userEvent.type(title, 'Moved dentist');
-      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('dialog', { name: /repeating event/ })).toBeNull();
       await userEvent.tab();
       const dialog = await screen.findByRole('dialog', { name: 'Change a repeating event' });
       expect(
@@ -428,7 +428,7 @@ describe('EventPanel', () => {
       const { calls } = eventServer(weekly());
       const p = await openOccurrence();
       await userEvent.type(await within(p).findByLabelText('Location'), 'Clinic{Enter}');
-      const dialog = await screen.findByRole('dialog');
+      const dialog = await screen.findByRole('dialog', { name: /repeating event/ });
       expect(within(dialog).queryByRole('button', { name: 'Only this event' })).toBeNull();
       await userEvent.click(within(dialog).getByRole('button', { name: 'All events' }));
       await waitFor(() =>
@@ -442,7 +442,7 @@ describe('EventPanel', () => {
       const box = await within(p).findByLabelText('Description');
       await userEvent.type(box, 'Bring card');
       await new Promise((r) => setTimeout(r, 1200));
-      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByRole('dialog', { name: /repeating event/ })).toBeNull();
       await userEvent.tab();
       await userEvent.click(await screen.findByRole('button', { name: 'Only this event' }));
       await waitFor(() =>
@@ -591,7 +591,9 @@ describe('EventPanel', () => {
     await userEvent.click(within(p).getByRole('button', { name: 'Close event' }));
     const ask = await screen.findByRole('dialog', { name: 'Discard unsaved text?' });
     await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Discard unsaved text?' })).toBeNull(),
+    );
     expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5001)}`);
     expect(loc).toHaveValue('Room 4');
     await userEvent.click(within(p).getByRole('button', { name: 'Close event' }));

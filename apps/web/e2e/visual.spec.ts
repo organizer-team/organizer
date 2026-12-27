@@ -151,13 +151,11 @@ test.describe('shell', () => {
 
 const screens: [string, string, string | RegExp][] = [
   ['inbox', `${S}/inbox`, 'Inbox'],
-  ['agenda', `${S}/agenda`, 'Agenda'],
   ['projects', `${S}/projects`, 'Projects'],
   ['areas', `${S}/areas`, 'Areas'],
   ['project', `${S}/projects/${projects[0]!.id}`, 'Move to Rotterdam-Zuid'],
   ['tasks', `${S}/tasks`, 'Tasks'],
   ['calendar', `${S}/calendar`, 'Calendar'],
-  ['resources', `${S}/resources`, 'Resources'],
   ['archive', `${S}/archive`, 'Archive'],
   ['trash', `${S}/trash`, 'Trash'],
   ['search', `${S}/search`, 'Search'],
@@ -171,10 +169,31 @@ test.describe('screens', () => {
       await snap(page, name);
     });
 
-  test('task panel', async ({ page }) => {
+  test('task sheet', async ({ page }) => {
     await open(page, `${S}/tasks/${tasks[1]!.id}`, 'Tasks');
+    await expect(page.getByRole('dialog', { name: 'Task details' })).toBeVisible();
     await expect(page.getByRole('textbox', { name: /title/i }).first()).toBeVisible();
-    await snap(page, 'task-panel');
+    await snap(page, 'task-sheet');
+  });
+
+  test('agenda with the filters panel', async ({ page }) => {
+    // 1440 px: the filters panel is persistent (from 1280 px)
+    await open(page, `${S}/agenda`, 'Agenda');
+    await expect(page.getByRole('complementary', { name: 'Filters' })).toBeVisible();
+    await snap(page, 'agenda');
+  });
+
+  test('settings section', async ({ page }) => {
+    await open(page, '/settings/appearance', /settings/i);
+    await expect(page.getByRole('heading', { level: 2, name: 'Appearance' })).toBeVisible();
+    await snap(page, 'settings-appearance');
+  });
+
+  test('resources with folder cards', async ({ page }) => {
+    await open(page, `${S}/resources`, 'Resources');
+    await expect(page.getByText('Recipes').first()).toBeVisible();
+    await expect(page.getByText('Manuals').first()).toBeVisible();
+    await snap(page, 'resources');
   });
 
   test('add menu', async ({ page }) => {

@@ -236,7 +236,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
       <p className="mt-6 text-xs text-muted">
         New items here are stored in Resources and linked to this {noun}.
       </p>
-      <div className="mt-2 grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="mt-2 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
         <ItemSection
           title="Tasks"
           kind="task"
@@ -308,80 +308,84 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
             )}
           />
         </ItemSection>
-        <ItemSection
-          title="Documents"
-          kind="document"
-          spaceId={spaceId}
-          owner={{ type: kind, id }}
-          canEdit={canEdit}
-          count={docs.length}
-          add={
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={createDocument.isPending}
-              onClick={() =>
-                // stored in Resources and linked; opened with the cursor in the title
-                createDocument.mutate(
-                  { linkTo: [{ type: kind, id }] },
-                  {
-                    onSuccess: (d) =>
-                      void navigate(documentPath(spaceId, d.id), {
-                        state: { from: { path: base, label: object.title }, focusTitle: true },
-                      }),
-                  },
-                )
-              }
-            >
-              <Plus aria-hidden="true" />
-              Add document
-            </Button>
-          }
-        >
-          <DocumentItems
+        <div className="flex min-w-0 flex-col gap-6">
+          <ItemSection
+            title="Documents"
+            kind="document"
             spaceId={spaceId}
-            items={docs}
-            from={{ path: base, label: object.title }}
-          />
-        </ItemSection>
-        <ItemSection
-          title="Events"
-          kind="event"
-          spaceId={spaceId}
-          owner={{ type: kind, id }}
-          canEdit={canEdit}
-          count={events.length}
-          add={
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })}
-            >
-              <Plus aria-hidden="true" />
-              Add event
-            </Button>
-          }
-        >
-          <ul className="flex flex-col divide-y divide-border">
-            {events.map((i) => {
-              const l = eventLink(i.id);
-              return (
-                <li key={i.linkId} className="flex min-h-10 items-center gap-2 py-1 text-sm">
-                  <CalendarDays aria-hidden="true" className="size-4 text-muted" />
-                  <Link
-                    to={l.to}
-                    state={l.state}
-                    replace={l.replace}
-                    data-event-link={i.id}
-                    className="truncate hover:underline"
-                  >
-                    {i.title || 'Untitled'}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </ItemSection>
+            owner={{ type: kind, id }}
+            canEdit={canEdit}
+            count={docs.length}
+            add={
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={createDocument.isPending}
+                onClick={() =>
+                  // stored in Resources and linked; opened with the cursor in the title
+                  createDocument.mutate(
+                    { linkTo: [{ type: kind, id }] },
+                    {
+                      onSuccess: (d) =>
+                        void navigate(documentPath(spaceId, d.id), {
+                          state: { from: { path: base, label: object.title }, focusTitle: true },
+                        }),
+                    },
+                  )
+                }
+              >
+                <Plus aria-hidden="true" />
+                Add document
+              </Button>
+            }
+          >
+            <DocumentItems
+              spaceId={spaceId}
+              items={docs}
+              from={{ path: base, label: object.title }}
+            />
+          </ItemSection>
+          <ItemSection
+            title="Events"
+            kind="event"
+            spaceId={spaceId}
+            owner={{ type: kind, id }}
+            canEdit={canEdit}
+            count={events.length}
+            add={
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
+                }
+              >
+                <Plus aria-hidden="true" />
+                Add event
+              </Button>
+            }
+          >
+            <ul className="flex flex-col divide-y divide-border">
+              {events.map((i) => {
+                const l = eventLink(i.id);
+                return (
+                  <li key={i.linkId} className="flex min-h-10 items-center gap-2 py-1 text-sm">
+                    <CalendarDays aria-hidden="true" className="size-4 text-muted" />
+                    <Link
+                      to={l.to}
+                      state={l.state}
+                      replace={l.replace}
+                      data-event-link={i.id}
+                      className="truncate hover:underline"
+                    >
+                      {i.title || 'Untitled'}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </ItemSection>
+        </div>
       </div>
 
       <ContainerDialog

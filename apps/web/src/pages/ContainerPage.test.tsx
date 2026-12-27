@@ -122,6 +122,18 @@ describe('Project page', () => {
     expect(screen.getByText(/stored in Resources and linked to this project/)).toBeInTheDocument();
   });
 
+  it('two columns: tasks on the left, documents and events stacked on the right', async () => {
+    const { p } = projectApi();
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const tasks = await screen.findByRole('region', { name: 'Tasks' });
+    const docs = screen.getByRole('region', { name: 'Documents' });
+    const events = screen.getByRole('region', { name: 'Events' });
+    expect(docs.parentElement).toBe(events.parentElement);
+    expect(docs.parentElement).not.toBe(tasks.parentElement);
+    expect(docs.parentElement?.parentElement).toBe(tasks.parentElement);
+    expect(tasks.parentElement?.className).toContain('lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]');
+  });
+
   it('quick add: POST /api/tasks with linkTo the project', async () => {
     const { p, calls } = projectApi();
     renderAt(`/s/${personalSpace.id}/projects/${p.id}`);

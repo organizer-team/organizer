@@ -57,6 +57,10 @@ function taskServer(initial: Task[], spaceId = S) {
     http.get(`${API}/api/spaces/${spaceId}/tasks`, () =>
       HttpResponse.json({ items: [...store.values()].map(entry), nextCursor: null }),
     ),
+    // the Tasks screen's Project filter
+    http.get(`${API}/api/spaces/${spaceId}/projects`, () =>
+      HttpResponse.json({ items: [], nextCursor: null }),
+    ),
     http.get(`${API}/api/spaces/${spaceId}/members`, () =>
       HttpResponse.json({
         members: [
@@ -139,7 +143,7 @@ function renderAt(path: string) {
 
 const t1 = () => fullTask(taskEntry(1), { description: '' });
 const t2 = () => fullTask(taskEntry(2));
-const panel = () => screen.findByRole('complementary', { name: 'Task details' });
+const panel = () => screen.findByRole('dialog', { name: 'Task details' });
 const titleBox = async () => within(await panel()).findByLabelText('Title');
 
 describe('panel routing', () => {
@@ -158,13 +162,13 @@ describe('panel routing', () => {
     expect(await titleBox()).toHaveValue('Task 1');
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${t1().id}`);
     // focus moved into the panel
-    await waitFor(() => expect(screen.getByRole('complementary')).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Task details' })).toHaveFocus());
     await userEvent.click(screen.getByRole('link', { name: 'Task 2' }));
     await waitFor(async () => expect(await titleBox()).toHaveValue('Task 2'));
     expect(screen.getByRole('region', { name: 'Tasks' })).toBeInTheDocument();
     // the swap replaced the entry: one Back closes the panel
     await act(() => router.navigate(-1));
-    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull());
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks`);
   });
 
@@ -183,8 +187,22 @@ describe('panel routing', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'Task 1' }));
     await waitFor(async () => expect(await panel()).toHaveFocus());
     await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull());
     await waitFor(() => expect(screen.getByRole('link', { name: 'Task 1' })).toHaveFocus());
+  });
+
+  it('the card is a modal sheet: a click on the scrim closes it; Tab stays inside', async () => {
+    taskServer([t1()]);
+    const { router } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    const sheet = await panel();
+    expect(sheet).toHaveAttribute('aria-modal', 'true');
+    await titleBox();
+    for (let i = 0; i < 30; i += 1) {
+      await userEvent.tab();
+      expect(sheet.contains(document.activeElement)).toBe(true);
+    }
+    await userEvent.click(screen.getByTestId('sheet-scrim'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
   });
 
   it.each([
@@ -237,7 +255,7 @@ describe('autosave per field', () => {
     expect(title).toHaveValue('Renamed');
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
     // the panel is still open: Esc in the title only reverted
-    expect(screen.getByRole('complementary')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Task details' })).toBeInTheDocument();
   });
 
   it('title: an empty title is refused', async () => {
@@ -372,7 +390,9 @@ describe('autosave per field', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
     const ask = await screen.findByRole('dialog', { name: 'Discard unsaved text?' });
     await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Discard unsaved text?' })).toBeNull(),
+    );
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${t1().id}`);
     expect(title).toHaveValue('Mine');
     await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
@@ -387,7 +407,7 @@ describe('autosave per field', () => {
     await titleBox();
     await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Discard unsaved text?' })).toBeNull();
   });
 
   it('409 on the title, "Use theirs": the server title replaces the typed one', async () => {
@@ -592,18 +612,37 @@ describe('repeat editor in the panel', () => {
     ).toBeInTheDocument();
   });
 
-  it('Back without Done discards the draft', async () => {
+  it('Cancel without Done discards the draft', async () => {
     const { calls } = taskServer([due()]);
     renderAt(`/s/${S}/tasks/${due().id}`);
     await userEvent.click(
       await within(await panel()).findByRole('button', { name: 'Repeat: Does not repeat' }),
     );
     await userEvent.click(screen.getByRole('radio', { name: 'Daily' }));
-    const editor = screen.getByRole('region', { name: 'Repeat' });
-    await userEvent.click(within(editor).getByRole('button', { name: 'Back' }));
+    const editor = screen.getByRole('dialog', { name: 'Repeat' });
+    await userEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
     expect(
       await screen.findByRole('button', { name: 'Repeat: Does not repeat' }),
     ).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+
+  it('opens as a popover by its field; Esc closes the popover first, then the sheet', async () => {
+    const { calls } = taskServer([due()]);
+    const { router } = renderAt(`/s/${S}/tasks/${due().id}`);
+    const button = await within(await panel()).findByRole('button', {
+      name: 'Repeat: Does not repeat',
+    });
+    await userEvent.click(button);
+    const pop = screen.getByRole('dialog', { name: 'Repeat' });
+    expect(within(await panel()).getByLabelText('Title')).toBeInTheDocument();
+    await waitFor(() => expect(pop.contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Repeat' })).toBeNull());
+    expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${due().id}`);
+    await waitFor(() => expect(button).toHaveFocus());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
   });
 
@@ -810,7 +849,7 @@ describe('global Add → Task', () => {
     const title = await titleBox();
     await waitFor(() => expect(title).toHaveFocus());
     await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull());
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
   });
 
@@ -918,7 +957,7 @@ describe('review fixes', () => {
     await userEvent.click(box);
     await userEvent.type(box, 'Quick note');
     await userEvent.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull());
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: 'PATCH',
@@ -1016,6 +1055,6 @@ describe('review fixes', () => {
     await waitFor(() => expect(created).toBe(true));
     await new Promise((r) => setTimeout(r, 100));
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks`);
-    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull();
   });
 });

@@ -347,11 +347,90 @@ describe('routes', () => {
         `/s/${personal}/documents/00000000-0000-4000-8000-00000000d002`,
       ),
     );
+    // D still works while the task sheet is open (focus not in a field)
+    await act(() => router.navigate(`/s/${personal}/tasks/new`));
+    const sheet = await screen.findByRole('dialog');
+    expect(sheet).toHaveAttribute('data-sheet');
+    act(() => sheet.focus());
+    await userEvent.keyboard('d');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        `/s/${personal}/documents/00000000-0000-4000-8000-00000000d003`,
+      ),
+    );
     // a viewer cannot create
     const viewer = sampleSpaces[2]!.id;
     await act(() => router.navigate(`/s/${viewer}/inbox`));
     await userEvent.keyboard('d');
-    expect(created).toHaveLength(2);
+    expect(created).toHaveLength(3);
+  });
+
+  it('New menu: six entries; while it is open a letter picks one (P, A, F; F in the current folder)', async () => {
+    mockMatchMedia();
+    const personal = sampleSpaces[0]!.id;
+    const folder = '00000000-0000-4000-8000-0000000f0001';
+    const posts: unknown[] = [];
+    const api = fakeApi({
+      request: (async (method: string, path: string, opts?: { body?: unknown }) => {
+        if (method === 'POST' && path === '/api/folders') {
+          posts.push(opts?.body);
+          return {
+            id: '00000000-0000-4000-8000-0000000f0002',
+            spaceId: personal,
+            parentId: folder,
+            title: 'Receipts',
+            position: 'a0',
+            version: 1,
+            createdAt: '2026-12-01T10:00:00.000Z',
+            updatedAt: '2026-12-01T10:00:00.000Z',
+            createdBy: null,
+            updatedBy: null,
+            archivedAt: null,
+            archivedBy: null,
+          };
+        }
+        throw new Error('not implemented');
+      }) as never,
+    });
+    const router = renderAt(`/s/${personal}/inbox`, fakeSession(), api);
+    await screen.findByRole('navigation', { name: 'Sidebar' });
+    const openMenu = async () => {
+      await userEvent.click(screen.getAllByRole('button', { name: /^New/ })[0]!);
+      return screen.findByRole('menu', { name: 'New' });
+    };
+    const menu = await openMenu();
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map((i) => i.getAttribute('aria-keyshortcuts'))).toEqual([
+      'T',
+      'D',
+      'E',
+      'P',
+      'A',
+      'F',
+    ]);
+    expect(within(menu).getByText('With an optional deadline')).toBeInTheDocument();
+    expect(within(menu).getByText('An ongoing responsibility')).toBeInTheDocument();
+    await userEvent.keyboard('p');
+    expect(await screen.findByRole('dialog', { name: 'New project' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/s/${personal}/inbox`);
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await openMenu();
+    await userEvent.keyboard('a');
+    expect(await screen.findByRole('dialog', { name: 'New area' })).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await openMenu();
+    await userEvent.keyboard('t');
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${personal}/tasks/new`));
+    await act(() => router.navigate(`/s/${personal}/resources/f/${folder}`));
+    await openMenu();
+    await userEvent.keyboard('f');
+    const dialog = await screen.findByRole('dialog', { name: 'New folder' });
+    await userEvent.type(within(dialog).getByLabelText('Folder name'), 'Receipts{Enter}');
+    await waitFor(() =>
+      expect(posts).toEqual([{ spaceId: personal, title: 'Receipts', parentId: folder }]),
+    );
   });
 
   it('an unknown space shows Page not found', async () => {

@@ -71,6 +71,46 @@ test('triage three Inbox items with the keyboard (link & file, move, archive) an
   expect(api.items.find((i) => i.title === 'Old receipt')).toMatchObject({ archivedAt: null });
 });
 
+test('Inbox: Select → two items → Move from the action bar; Esc leaves selection mode', async ({
+  page,
+}) => {
+  await mockApi(page);
+  const travel = storageFolder(1, 'Travel');
+  const api = await mockStorage(page, {
+    items: [
+      storageTask(1, 'Buy seeds'),
+      storageTask(2, 'Book hotel'),
+      storageTask(3, 'Old receipt'),
+    ],
+    folders: [travel],
+  });
+  await page.goto(`/s/${FAMILY}/inbox`);
+  const list = page.getByRole('region', { name: 'Inbox items' });
+  await expect(list.getByRole('listitem')).toHaveCount(3);
+  await expect(list.getByRole('checkbox')).toHaveCount(0);
+  // every row has a visible Move button
+  await expect(list.getByRole('button', { name: 'Move' })).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'Select' }).click();
+  await list.getByRole('checkbox', { name: 'Select Buy seeds' }).check();
+  await list.getByRole('checkbox', { name: 'Select Book hotel' }).check();
+  const bar = page.getByRole('toolbar', { name: 'Selection' });
+  await expect(bar.getByText('2 selected')).toBeVisible();
+  await bar.getByRole('button', { name: 'Move' }).click();
+  await page
+    .getByRole('dialog', { name: 'Move 2 items to…' })
+    .getByRole('button', { name: 'Travel' })
+    .click();
+  await expect(page.getByText('Moved 2 items to Travel')).toBeVisible();
+  await expect(list.getByRole('listitem')).toHaveCount(1);
+  expect(api.items.find((i) => i.title === 'Buy seeds')).toMatchObject({ folderId: travel.id });
+  expect(api.items.find((i) => i.title === 'Book hotel')).toMatchObject({ folderId: travel.id });
+
+  await page.keyboard.press('Escape');
+  await expect(bar).toHaveCount(0);
+  await expect(list.getByRole('checkbox')).toHaveCount(0);
+});
+
 test('Link to… keeps the item in the Inbox with its chip; Undo removes the link', async ({
   page,
 }) => {

@@ -24,6 +24,7 @@ import {
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { LoadMore, SortableList } from '../components/SortableList.tsx';
 import { Button, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
+import { SortMenu } from '../components/ui/menus.tsx';
 import { Tooltip } from '../components/ui/tooltip.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import {
@@ -334,24 +335,17 @@ function Toolbar({
   const dir = prefs.sort === 'manual' ? null : directionLabels[prefs.sort];
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <label className="flex items-center gap-2 text-sm">
-        <span className="text-muted">Sort</span>
-        <select
-          aria-label="Sort"
-          value={prefs.sort}
-          onChange={(e) => {
-            const sort = e.target.value as Sort;
-            onChange({ sort, order: defaultOrder[sort] });
-          }}
-          className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
-        >
-          {sorts.map((s) => (
-            <option key={s} value={s}>
-              {sortLabels[s]}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SortMenu
+        sorts={sorts}
+        labels={sortLabels}
+        value={prefs.sort}
+        onSort={(sort) => onChange({ sort, order: defaultOrder[sort] })}
+        direction={
+          dir
+            ? { value: prefs.order, labels: dir, onChange: (order) => onChange({ order }) }
+            : undefined
+        }
+      />
       {dir && (
         <Button
           variant="outline"

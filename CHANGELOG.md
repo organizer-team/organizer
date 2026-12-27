@@ -1,5 +1,58 @@
 # Changelog
 
+## 2026-12-26 · Web: structural alignment with the mockups (task sheet, filters, settings routes)
+
+Not committed yet.
+
+**Changes**
+
+- Tasks (A, G): single-line rows; "Sort: … ▾" menu (`ui/menus.tsx` `SortMenu`) instead of native sort
+  selects on Tasks, Projects, Areas and Resources; checkboxes and radios use the `primary` token; "No open
+  tasks" (+ "Clear filters") above Done; panel title 24 px. Filters: Status ▾ (multi, replaces "Hide done"),
+  Assignee ▾ (multi: Me, Unassigned, members, Former members), Project ▾ (single, the existing `projectId`
+  API filter, no API change), Overdue and Today toggles, Clear (`FilterMenu`). Prefs saved per space
+  (`organizer.tasksList.<spaceId>`, the old shared key read once as a fallback); stale assignee ids and
+  gone projects dropped.
+- Task and event card (B): an overlay sheet (`ui/sheet.tsx`: scrim, 460 px, full width < 768 px, focus
+  trap, Esc/Back close, focus returns to the row) instead of the side panel; repeat and link editors are
+  popovers anchored to their fields (`ui/popover.tsx`). URL scheme, autosave, conflicts, viewer and
+  not-found states unchanged. N and D work while only the sheet is open.
+- Agenda (C): filters panel on the right ≥ 1280 px, "Filters" overlay below (count of changed filters,
+  Reset); NOW card with time remaining and Open.
+- Settings (D): sections Profile, Appearance, Calendar, Account, About (from the mockup) at
+  `/settings/<section>`; `/settings` redirects to Profile ≥ 768 px, shows the section list below with
+  "‹ Back" in each section.
+- Resources (E): folder cards grid (subfolder count: the API has no item count) with drag onto a card;
+  then the item list.
+- New menu (F): Task T, Document D, Event E, Project P, Area A, Folder F with descriptions; Folder goes
+  into the current Resources folder or the root.
+- Inbox (H): a Move button per row; Select (or X) enters selection mode with a bottom bar (Link to…,
+  Link & file, Move, Archive); Esc leaves it.
+- Project and area pages (I): two columns ≥ 1024 px (tasks left, documents and events right).
+- Document page (J): sticky top bar (breadcrumb, connection, Saving/Saved, presence, History, actions);
+  title 40 px in the body; the "‹ Back" link is gone.
+- Tests and stories updated; new `Menus.stories.tsx`; e2e: task sheet (edit, Esc, Back), repeat popover,
+  Tasks Status/Project filters, New menu letters, Inbox Select → Move, settings routes; the A5 click test
+  presses End after the click. Visual snapshots regenerated (`task-sheet.png`, `settings-appearance.png`
+  new, `task-panel.png` removed). `e2e/compare-capture.spec.ts` (only with `COMPARE_CAPTURE=1`) writes
+  11 mockup/app pairs into `docs/design/compare/` (gitignored).
+- Docs: `apps/web/README.md`; CLAUDE.md first paragraph (task sheet, settings routes).
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm test` with `DB_TEST_ADMIN_URL` (scratch postgres:16): exit 0, 53 s; editor 11, auth 26, tokens 136,
+  rules 213, db 8, shared 205, api 459, web 467, collab 45 passed, 0 failed, 0 skipped.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 23 files, 474 passed, 26 s.
+- `pnpm --filter @organizer/web e2e`: exit 0, 83 passed, 1 skipped (compare capture), 26 s.
+- Strict review: approved in round 2.
+
+**Open**
+
+- Folder cards show subfolder counts; the mockup's item count needs an API field.
+- Tasks: until members load, the first request may send a stale assignee id, then refetches.
+- `docs/user-stories.md` side-panel wording (lines 333, 1016, 1117, 1214, 2072, 2090): proposed, not edited.
+
 ## 2026-12-26 · Web: visual pass against the design mockups
 
 Not committed yet.

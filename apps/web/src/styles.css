@@ -13,4 +13,11 @@
   :focus-visible {
     outline-color: var(--focus-ring);
   }
+
+  /* checkboxes and radios in the theme's accent (Styles.dc.html: cobalt in Calm, rose in Vivid);
+     `primary` is contrast-checked against the surfaces in @organizer/tokens */
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--primary);
+  }
 }

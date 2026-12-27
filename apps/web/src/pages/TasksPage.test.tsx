@@ -1,4 +1,4 @@
-import type { TaskListEntry } from '@organizer/shared';
+import type { TaskListEntry, TaskStatus } from '@organizer/shared';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -9,8 +9,8 @@ import { dayBefore, tasksQuery } from '../api/tasks.ts';
 import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { todayLocal } from '../lib/dates.ts';
 import { API, server, testApi } from '../test/msw.ts';
-import { fullTask, taskEntry, uuid } from '../test/para-fixtures.ts';
-import { TASKS_PREFS_KEY, TasksPage } from './TasksPage.tsx';
+import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
+import { tasksPrefsKey, TasksPage } from './TasksPage.tsx';
 
 function renderTasks(spaceId = personalSpace.id) {
   const fake = fakeApi();
@@ -33,6 +33,7 @@ function renderTasks(spaceId = personalSpace.id) {
 function tasksApi(pages: TaskListEntry[][], spaceId = personalSpace.id) {
   const seen: URL[] = [];
   server.use(
+    http.get(`${API}/api/spaces/${spaceId}/members`, () => HttpResponse.json({ members: [] })),
     http.get(`${API}/api/spaces/${spaceId}/tasks`, ({ request }) => {
       const url = new URL(request.url);
       seen.push(url);
@@ -54,10 +55,11 @@ describe('tasksQuery', () => {
     order: 'asc' as const,
     overdue: false,
     today: false,
-    mine: false,
-    hideDone: false,
+    statuses: [] as TaskStatus[],
+    assignees: [] as string[],
+    projectId: null as string | null,
   };
-  it('maps the quick filters to due bounds and the assignee', () => {
+  it('maps the filters to status, due bounds, assignee and project', () => {
     const q = (o: Partial<typeof base>) =>
       Object.fromEntries(new URLSearchParams(tasksQuery({ ...base, ...o }, null, '2027-03-01')));
     expect(q({})).toEqual({ sort: 'due', order: 'asc', includeDone: 'true', limit: '100' });
@@ -65,12 +67,16 @@ describe('tasksQuery', () => {
       dueBefore: '2027-02-28',
       status: 'todo,in_progress',
     });
-    expect(q({ overdue: true, hideDone: false }).status).toBe('todo,in_progress');
+    expect(q({ overdue: true, statuses: ['in_progress', 'done'] }).status).toBe('in_progress');
+    expect(q({ statuses: ['done'] })).toMatchObject({ status: 'done' });
+    expect(q({ statuses: ['todo', 'in_progress', 'done'] }).includeDone).toBe('true');
     expect(q({ today: true }).status).toBeUndefined();
     expect(q({ today: true })).toMatchObject({ dueAfter: '2027-03-01', dueBefore: '2027-03-01' });
     expect(q({ overdue: true, today: true })).toMatchObject({ dueBefore: '2027-03-01' });
-    expect(q({ mine: true }).assignee).toBe('me');
-    expect(q({ hideDone: true }).includeDone).toBeUndefined();
+    expect(q({ assignees: ['me', 'none'] }).assignee).toBe('me,none');
+    expect(q({ statuses: ['todo', 'in_progress'] })).toMatchObject({ status: 'todo,in_progress' });
+    expect(q({ statuses: ['todo', 'in_progress'] }).includeDone).toBeUndefined();
+    expect(q({ projectId: 'p1' }).projectId).toBe('p1');
     expect(dayBefore('2027-01-01')).toBe('2026-12-31');
   });
 });
@@ -89,7 +95,7 @@ describe('Tasks screen', () => {
     expect(headings()).toEqual(['To do 1', 'In progress 2', 'Done 1']);
   });
 
-  it('sort, direction, Hide done and view are stored; quick filters change the request', async () => {
+  it('sort, direction, Status and view are stored; the Assignee filter changes the request', async () => {
     const seen = tasksApi([
       [
         taskEntry(1, {
@@ -101,9 +107,15 @@ describe('Tasks screen', () => {
     ]);
     renderTasks();
     await screen.findByText('Task 1');
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'updated');
+    await userEvent.click(screen.getByRole('button', { name: 'Sort: Due date' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Recently updated' }));
     expect(screen.getByRole('button', { name: 'Direction: Newest' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Hide done' }));
+    // "Hide done" is part of Status: To do + In progress
+    await userEvent.click(screen.getByRole('button', { name: 'Status' }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'To do' }));
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'In progress' }));
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Status: To do, In progress' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'With descriptions' }));
     expect(screen.getByText('Bring the receipt')).toHaveClass('line-clamp-2');
     // the project chip replaces the home chip; a task without links shows its home
@@ -113,18 +125,119 @@ describe('Tasks screen', () => {
     );
     expect(screen.getAllByText('Inbox')).toHaveLength(1);
     expect(screen.queryByText('Resources')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Assigned to me' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Assignee' }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Me' }));
+    await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(seen.at(-1)!.searchParams.get('assignee')).toBe('me'));
     const last = seen.at(-1)!.searchParams;
     expect(last.get('sort')).toBe('updated');
     expect(last.get('order')).toBe('desc');
     expect(last.get('includeDone')).toBeNull();
-    expect(JSON.parse(localStorage.getItem(TASKS_PREFS_KEY)!)).toEqual({
+    expect(last.get('status')).toBe('todo,in_progress');
+    expect(JSON.parse(localStorage.getItem(tasksPrefsKey(personalSpace.id))!)).toEqual({
       sort: 'updated',
       order: 'desc',
-      hideDone: true,
       view: 'descriptions',
+      statuses: ['todo', 'in_progress'],
+      assignees: ['me'],
+      projectId: null,
     });
+  });
+
+  it('a stored "Hide done" becomes Status: To do, In progress', async () => {
+    localStorage.setItem(
+      tasksPrefsKey(personalSpace.id),
+      JSON.stringify({ sort: 'due', hideDone: true }),
+    );
+    const seen = tasksApi([[taskEntry(1)]]);
+    renderTasks();
+    await screen.findByText('Task 1');
+    expect(screen.getByRole('button', { name: 'Status: To do, In progress' })).toBeInTheDocument();
+    expect(seen[0]!.searchParams.get('status')).toBe('todo,in_progress');
+  });
+
+  it('a stored assignee id that is not a current member is dropped; the button shows the real filter', async () => {
+    const S = personalSpace.id;
+    localStorage.setItem(tasksPrefsKey(S), JSON.stringify({ assignees: [uuid(7777), 'me'] }));
+    const seen = tasksApi([[taskEntry(1)]]);
+    renderTasks();
+    await screen.findByText('Task 1');
+    expect(await screen.findByRole('button', { name: 'Assignee: Me' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(tasksPrefsKey(S))!).assignees).toEqual(['me']),
+    );
+    expect(seen.at(-1)!.searchParams.get('assignee')).toBe('me');
+  });
+
+  it("settings are per space: space A's project filter survives opening space B", async () => {
+    const A = personalSpace.id;
+    const B = sampleSpaces[1]!.id;
+    localStorage.setItem(tasksPrefsKey(A), JSON.stringify({ projectId: uuid(1002) }));
+    const seen = tasksApi([[taskEntry(1)]], B);
+    server.use(
+      http.get(`${API}/api/spaces/${B}/projects`, () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+    );
+    renderTasks(B);
+    await screen.findByText('Task 1');
+    expect(screen.getByRole('button', { name: 'Project' })).toBeInTheDocument();
+    expect(seen.at(-1)!.searchParams.get('projectId')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(tasksPrefsKey(A))!)).toEqual({ projectId: uuid(1002) });
+  });
+
+  it('the old device-wide setting is the fallback of a space without its own', async () => {
+    localStorage.setItem('organizer.tasksList', JSON.stringify({ sort: 'title', order: 'desc' }));
+    const seen = tasksApi([[taskEntry(1)]]);
+    renderTasks();
+    await screen.findByText('Task 1');
+    expect(seen[0]!.searchParams.get('sort')).toBe('title');
+    expect(seen[0]!.searchParams.get('order')).toBe('desc');
+  });
+
+  it('Project filter: single select, sends projectId; Clear removes it', async () => {
+    const seen = tasksApi([[taskEntry(1)]]);
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/projects`, () =>
+        HttpResponse.json({
+          items: [project(1, { title: 'Kitchen' }), project(2, { title: 'Garden' })],
+          nextCursor: null,
+        }),
+      ),
+    );
+    renderTasks();
+    await screen.findByText('Task 1');
+    await userEvent.click(screen.getByRole('button', { name: 'Project' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Garden' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('projectId')).toBe(uuid(1002)));
+    expect(screen.getByRole('button', { name: 'Project: Garden' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('projectId')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Project' })).toBeInTheDocument();
+  });
+
+  it('no open tasks: "No open tasks" above the Done group; Clear filters when filters hide tasks', async () => {
+    const seen = tasksApi([[taskEntry(4, { status: 'done', done: true })]]);
+    renderTasks();
+    await screen.findByText('Task 4');
+    expect(screen.getByText('No open tasks')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(headings()).toEqual(['Done 1']);
+    await userEvent.click(screen.getByRole('button', { name: 'Overdue' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByRole('button', { name: 'Overdue' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('dueBefore')).toBeNull());
+  });
+
+  it('a row is one line, vertically centred', async () => {
+    tasksApi([[taskEntry(1)]]);
+    renderTasks();
+    const row = (await screen.findByText('Task 1')).closest('li')!;
+    expect(row).toHaveClass('items-center');
+    expect(row.querySelector('p')).toBeNull();
   });
 
   it('overdue due dates in the danger colour', async () => {

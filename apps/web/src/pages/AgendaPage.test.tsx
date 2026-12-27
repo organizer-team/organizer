@@ -17,7 +17,8 @@ import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } fro
 import { toInstant } from '../lib/time.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
-import { AgendaPage } from './AgendaPage.tsx';
+import { mockMatchMedia } from '../test-media.ts';
+import { AgendaPage, endsInText } from './AgendaPage.tsx';
 
 const S = personalSpace.id;
 const at = (local: string) => toInstant(local).toISOString();
@@ -143,7 +144,8 @@ function agendaServer(answer: () => AgendaResponse, spaceId = S) {
   return { queries, writes };
 }
 
-function renderAgenda(spaceId = S) {
+function renderAgenda(spaceId = S, width = 1440) {
+  mockMatchMedia({ width });
   const fake = fakeApi();
   const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
   const qc = seededQueryClient();
@@ -206,7 +208,7 @@ describe('Agenda', () => {
     }));
     renderAgenda();
     const now = await section('Now');
-    expect(within(now).getByRole('link', { name: 'Event 1' })).toBeInTheDocument();
+    expect(within(now).getByRole('link', { name: 'Open Event 1' })).toBeInTheDocument();
     const today = await section('Today');
     const rows = rowTexts(today);
     expect(rows.map((r) => r.replace(/\s+/g, ' '))).toEqual([
@@ -229,8 +231,9 @@ describe('Agenda', () => {
     expect(within(today).getByRole('checkbox', { name: 'Done: Task 1' })).toBeChecked();
     expect(rows[4]).toContain('8:30 AM');
     expect(within(today).getByRole('link', { name: 'Routine 2' })).toHaveClass('line-through');
-    // Now duplicates the current event: it is in both sections
-    expect(screen.getAllByRole('link', { name: 'Event 1' })).toHaveLength(2);
+    // Now duplicates the current event: it is in both sections (Now links it through "Open")
+    expect(within(today).getByRole('link', { name: 'Event 1' })).toBeInTheDocument();
+    expect(within(await section('Now')).getByText('Event 1')).toBeInTheDocument();
     expect(rowTexts(await section('Tomorrow'))).toEqual([expect.stringContaining('Tomorrow task')]);
   });
 
@@ -263,12 +266,11 @@ describe('Agenda', () => {
     await waitFor(() => expect(queries.length).toBeGreaterThan(0));
     expect(queries[0]!.get('tz')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(queries[0]!.get('assignees')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'People: Everyone' }));
-    await userEvent.click(screen.getByRole('radio', { name: 'Me' }));
+    const panel = screen.getByRole('complementary', { name: 'Filters' });
+    await userEvent.click(within(panel).getByRole('radio', { name: 'Me' }));
     await waitFor(() => expect(queries.at(-1)!.get('assignees')).toBe('me'));
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Sam Lee' }));
     await waitFor(() => expect(queries.at(-1)!.get('assignees')).toBe(uuid(77)));
-    await userEvent.click(screen.getByRole('button', { name: /^Scope:/ }));
     await userEvent.click(await screen.findByRole('button', { name: 'Select all projects' }));
     await waitFor(() => expect(queries.at(-1)!.get('links')).toBe(uuid(1001)));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show Tomorrow' }));
@@ -294,7 +296,68 @@ describe('Agenda', () => {
     expect(queries[0]!.get('assignees')).toBe('me');
     expect(queries[0]!.get('showTomorrow')).toBe('false');
     expect(screen.queryByRole('region', { name: 'Tomorrow' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'People: Me' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Me' })).toBeChecked();
+  });
+
+  it('below 1280 px the filters open in an overlay from the Filters button; Esc closes it', async () => {
+    localStorage.setItem(
+      agendaPrefsKey(S),
+      JSON.stringify({ people: { kind: 'me' }, links: null, showTomorrow: true }),
+    );
+    const { queries } = agendaServer(() => empty);
+    const panelLoads: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      const m = /\/(members|projects|areas)$/.exec(new URL(request.url).pathname);
+      if (m) panelLoads.push(m[1]!);
+    });
+    renderAgenda(S, 1024);
+    await waitFor(() => expect(queries.length).toBeGreaterThan(0));
+    expect(screen.queryByRole('complementary', { name: 'Filters' })).toBeNull();
+    // the closed overlay loads nothing
+    expect(panelLoads).toEqual([]);
+    const button = screen.getByRole('button', { name: /^Filters/ });
+    expect(button).toHaveTextContent('1');
+    await userEvent.click(button);
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' });
+    expect(within(sheet).getByRole('radio', { name: 'Me' })).toBeChecked();
+    await waitFor(() => expect(panelLoads).toContain('members'));
+    server.events.removeAllListeners('request:start');
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(queries.at(-1)!.get('assignees')).toBeNull());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Filters' })).toBeNull());
+    expect(button).toHaveFocus();
+  });
+
+  it('the NOW card shows the current event, the time left and an Open action', async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    vi.setSystemTime(new Date(2026, 11, 25, 9, 30, 0));
+    const meeting = agendaEvent(1, '2026-12-25T09:00', '2026-12-25T10:00', {
+      location: 'Room 4',
+    });
+    agendaServer(() => ({ ...empty, now: [meeting], today: [meeting] }));
+    const { router } = renderAgenda();
+    const now = await section('Now');
+    expect(within(now).getByRole('heading')).toHaveTextContent('Now · 9:30 AM');
+    expect(now).toHaveTextContent('9:00 AM – 10:00 AM · ends in 30 min · Room 4');
+    // one link per card: the title is plain text, "Open" opens the event
+    expect(within(now).getAllByRole('link')).toHaveLength(1);
+    expect(within(now).getByText('Event 1').closest('a')).toBeNull();
+    await userEvent.click(within(now).getByRole('link', { name: 'Open Event 1' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/agenda/events/${meeting.id}`),
+    );
+  });
+
+  it('endsInText rounds up to the minute and shows hours', () => {
+    const t = Date.parse('2026-12-25T10:00:00Z');
+    expect(endsInText('2026-12-25T10:30:00Z', t)).toBe('ends in 30 min');
+    expect(endsInText('2026-12-25T10:00:20Z', t)).toBe('ends in 1 min');
+    expect(endsInText('2026-12-25T11:05:00Z', t)).toBe('ends in 1 h 5 min');
+    expect(endsInText('2026-12-25T12:00:00Z', t)).toBe('ends in 2 h');
   });
 
   it('re-queries at the device midnight', async () => {

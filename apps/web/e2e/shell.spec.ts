@@ -46,8 +46,49 @@ test.describe('wide (1440 px)', () => {
     await expect(projects).toBeFocused();
   });
 
-  test('theme and style switches change the html attributes', async ({ page }) => {
+  test('settings: /settings redirects to Profile, each section has its own route', async ({
+    page,
+  }) => {
     await page.goto('/settings');
+    await expect(page).toHaveURL(/\/settings\/profile$/);
+    const nav = page.getByRole('navigation', { name: 'Settings sections' });
+    await nav.getByRole('link', { name: 'Appearance' }).click();
+    await expect(page).toHaveURL(/\/settings\/appearance$/);
+    await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
+    await nav.getByRole('link', { name: 'Account' }).click();
+    await expect(page).toHaveURL(/\/settings\/account$/);
+    await expect(page.getByRole('button', { name: 'Delete account' })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/settings\/appearance$/);
+  });
+
+  test('New menu: six entries; a letter picks one while it is open', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
+    const inbox = page.url();
+    await page.getByRole('button', { name: 'New' }).first().click();
+    const menu = page.getByRole('menu', { name: 'New' });
+    await expect(menu.getByRole('menuitem')).toHaveCount(6);
+    await expect(menu.getByText('Opens the editor')).toBeVisible();
+    await page.keyboard.press('p');
+    await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible();
+    expect(page.url()).toBe(inbox);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'New' }).first().click();
+    await page.keyboard.press('a');
+    await expect(page.getByRole('dialog', { name: 'New area' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'New' }).first().click();
+    await page.keyboard.press('f');
+    await expect(page.getByRole('dialog', { name: 'New folder' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'New' }).first().click();
+    await page.keyboard.press('t');
+    await expect(page).toHaveURL(/\/tasks\/new$/);
+  });
+
+  test('theme and style switches change the html attributes', async ({ page }) => {
+    await page.goto('/settings/appearance');
     const html = page.locator('html');
     await page.getByLabel('Dark').check();
     await expect(html).toHaveAttribute('data-theme', 'dark');
@@ -110,6 +151,19 @@ test.describe('medium (960 px)', () => {
 
 test.describe('narrow (720 px)', () => {
   test.use({ viewport: { width: 720, height: 900 } });
+
+  test('settings: the section list first, a section opens with ‹ Back', async ({ page }) => {
+    await page.goto('/settings');
+    await expect(page).toHaveURL(/\/settings$/);
+    await page
+      .getByRole('navigation', { name: 'Settings sections' })
+      .getByRole('link', { name: 'Calendar' })
+      .click();
+    await expect(page).toHaveURL(/\/settings\/calendar$/);
+    await expect(page.getByRole('group', { name: 'Week starts on' })).toBeVisible();
+    await page.getByRole('link', { name: '‹ Back' }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+  });
 
   test('opens the drawer, traps focus, closes with Escape and the backdrop', async ({ page }) => {
     await page.goto('/');

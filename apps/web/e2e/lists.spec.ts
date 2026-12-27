@@ -60,11 +60,53 @@ test('change sort and reload: persisted', async ({ page }) => {
   await mockApi(page, { projects: [e2eProject(1, 'Bravo'), e2eProject(2, 'Alpha')] });
   await page.goto(`/s/${FAMILY}/projects`);
   await expect(heads(page)).toHaveText(['Bravo', 'Alpha']);
-  await page.getByRole('combobox', { name: 'Sort' }).selectOption('title');
+  await page.getByRole('button', { name: 'Sort: Manual' }).click();
+  await page.getByRole('menuitemradio', { name: 'Title' }).click();
   await expect(heads(page)).toHaveText(['Alpha', 'Bravo']);
   await page.reload();
-  await expect(page.getByRole('combobox', { name: 'Sort' })).toHaveValue('title');
+  await expect(page.getByRole('button', { name: 'Sort: Title' })).toBeVisible();
   await expect(heads(page)).toHaveText(['Alpha', 'Bravo']);
+});
+
+test('Tasks: the Status filter hides done tasks and is kept after a reload', async ({ page }) => {
+  await mockApi(page, {
+    tasks: [e2eTask(1, 'Open one'), { ...e2eTask(2, 'Finished one'), status: 'done', done: true }],
+  });
+  await page.goto(`/s/${FAMILY}/tasks`);
+  await expect(page.getByRole('link', { name: 'Finished one' })).toBeVisible();
+  await page.getByRole('button', { name: 'Status', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'To do' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'In progress' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Status: To do, In progress' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Finished one' })).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Open one' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Status: To do, In progress' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Finished one' })).toBeHidden();
+});
+
+test('Tasks: the Project filter shows the linked tasks; Clear shows all again', async ({
+  page,
+}) => {
+  const api = await mockApi(page, {
+    projects: [e2eProject(1, 'Garden')],
+    tasks: [e2eTask(1, 'Buy seeds'), e2eTask(2, 'Call the bank')],
+  });
+  api.links.push({
+    id: '00000000-0000-4000-8000-000000009001',
+    projectId: String(api.projects[0]!.id),
+    taskId: String(api.tasks[0]!.id),
+  });
+  await page.goto(`/s/${FAMILY}/tasks`);
+  await expect(page.getByRole('link', { name: 'Call the bank' })).toBeVisible();
+  await page.getByRole('button', { name: 'Project', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Garden' }).click();
+  await expect(page.getByRole('button', { name: 'Project: Garden' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Call the bank' })).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Buy seeds' })).toBeVisible();
+  await page.getByRole('group', { name: 'Filters' }).getByRole('button', { name: 'Clear' }).click();
+  await expect(page.getByRole('link', { name: 'Call the bank' })).toBeVisible();
 });
 
 test('a live update appears without a reload', async ({ page }) => {

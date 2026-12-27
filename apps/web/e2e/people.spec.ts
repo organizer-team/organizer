@@ -272,7 +272,7 @@ test('delete account: confirmation up to the Keycloak redirect with kc_action=de
     }
     return undefined;
   });
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await page.getByRole('button', { name: 'Delete account' }).click();
   const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog'));
   const confirm = dialog.getByRole('button', { name: 'Delete account' });

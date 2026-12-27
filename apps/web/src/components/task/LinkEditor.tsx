@@ -22,7 +22,10 @@ export function LinkEditor({
   kind = 'task',
   links,
   onBack,
+  popover = false,
 }: {
+  /** Inside an anchored popover (the sheet): no "‹ Back" bar; a "Done" button closes it. */
+  popover?: boolean;
   spaceId: string;
   /** The item's id (a task, or an event or document with `kind`). */
   taskId: string;
@@ -84,13 +87,17 @@ export function LinkEditor({
 
   return (
     <section aria-label="Links" className="flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={onBack}>
-          <ChevronLeft aria-hidden="true" />
-          Back
-        </Button>
-        <h2 className="font-heading text-lg font-semibold text-heading">Links</h2>
-      </div>
+      {popover ? (
+        <h3 className="text-[15px] font-semibold">Links</h3>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ChevronLeft aria-hidden="true" />
+            Back
+          </Button>
+          <h2 className="font-heading text-lg font-semibold text-heading">Links</h2>
+        </div>
+      )}
       <label htmlFor={id} className="sr-only">
         Search projects and areas
       </label>
@@ -124,6 +131,18 @@ export function LinkEditor({
           <ul className="flex flex-col">{others.map(row)}</ul>
         )}
       </section>
+      {popover && (
+        <>
+          <p className="border-t border-border pt-2 text-xs text-muted">
+            Links don’t move the item: it stays where it is stored. Unlinking never deletes it.
+          </p>
+          <div className="flex justify-end">
+            <Button variant="outline" size="sm" onClick={onBack}>
+              Done
+            </Button>
+          </div>
+        </>
+      )}
     </section>
   );
 }

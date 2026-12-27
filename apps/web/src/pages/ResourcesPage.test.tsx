@@ -143,6 +143,35 @@ describe('Resources', () => {
     expect(screen.getByRole('heading', { name: 'Resources' })).toBeVisible();
   });
 
+  it('folder cards: a "Folders" grid with the subfolder count, then the items', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    const folders = await screen.findByRole('region', { name: 'Folders' });
+    const cards = within(folders).getAllByRole('listitem');
+    expect(cards.map((c) => within(c).getByRole('link').textContent)).toEqual(['Travel', 'Home']);
+    await waitFor(() => expect(within(cards[0]!).getByText('1 folder')).toBeVisible());
+    expect(within(cards[1]!).getByText('Folder')).toBeVisible();
+    const items = screen.getByRole('region', { name: 'Items · 2' });
+    expect(within(items).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('sort: the "Sort: Manual" menu picks Title and shows the direction', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    await contents();
+    await userEvent.click(screen.getByRole('button', { name: 'Sort: Manual' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Title' }));
+    expect(await screen.findByRole('button', { name: 'Sort: Title' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Direction: A–Z' })).toBeVisible();
+    const rows = await contents();
+    expect(rows.map((r) => within(r).getAllByRole('link')[0]!.textContent)).toEqual([
+      'Home',
+      'Travel',
+      'Book flights',
+      'Packing',
+    ]);
+  });
+
   it('a folder: breadcrumb from the tree, links marked as links', async () => {
     resourcesServer({
       [F2]: [

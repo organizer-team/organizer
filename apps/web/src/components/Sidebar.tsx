@@ -1,7 +1,7 @@
 import type { LiveStatus, SpaceListEntry } from '@organizer/shared';
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import type { ComponentProps, ReactNode } from 'react';
+import { useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { navSections } from '../nav.ts';
 import { cn } from '../lib/utils.ts';
@@ -41,8 +41,22 @@ export interface SidebarProps {
   onNewEvent?: () => void;
   /** New → Document (also the `D` shortcut); undefined: not allowed (viewer). */
   onNewDocument?: () => void;
+  /** New → Project (the create dialog); undefined: not allowed (viewer). */
+  onNewProject?: () => void;
+  /** New → Area (the create dialog); undefined: not allowed (viewer). */
+  onNewArea?: () => void;
+  /** New → Folder (in the Resources root or the current folder); undefined: not allowed (viewer). */
+  onNewFolder?: () => void;
   /** Opens the search palette (also Cmd/Ctrl+K). */
   onSearch?: () => void;
+}
+
+/** One entry of the New menu (WAdd.dc.html): label, description and its letter while the menu is open. */
+interface NewEntry {
+  label: string;
+  hint: string;
+  letter: string;
+  run?: () => void;
 }
 
 /** Sections a space switch keeps (the same screen in the other space); others go to its Inbox. */
@@ -117,8 +131,34 @@ export function Sidebar({
   onNewTask,
   onNewEvent,
   onNewDocument,
+  onNewProject,
+  onNewArea,
+  onNewFolder,
   onSearch,
 }: SidebarProps) {
+  const [newOpen, setNewOpen] = useState(false);
+  const newEntries: NewEntry[] = [
+    { label: 'Task', hint: 'In Inbox, or where you are now', letter: 'T', run: onNewTask },
+    { label: 'Document', hint: 'Opens the editor', letter: 'D', run: onNewDocument },
+    { label: 'Event', hint: 'Date, time, repeat', letter: 'E', run: onNewEvent },
+    { label: 'Project', hint: 'With an optional deadline', letter: 'P', run: onNewProject },
+    { label: 'Area', hint: 'An ongoing responsibility', letter: 'A', run: onNewArea },
+    { label: 'Folder', hint: 'In Resources', letter: 'F', run: onNewFolder },
+  ];
+  const choose = (entry: NewEntry) => {
+    onNavigate?.();
+    entry.run?.();
+  };
+  /** While the menu is open its letter selects an entry (F); handled before Radix's typeahead. */
+  const onMenuKey = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const entry = newEntries.find((n) => n.letter === e.key.toUpperCase());
+    if (!entry) return;
+    e.preventDefault();
+    if (!entry.run) return;
+    setNewOpen(false);
+    choose(entry);
+  };
   const navigate = useNavigate();
   const location = useLocation();
   const current = spaces.find((s) => s.id === spaceId);
@@ -210,7 +250,7 @@ export function Sidebar({
         </span>,
       )}
 
-      <Menu.Root>
+      <Menu.Root open={newOpen} onOpenChange={setNewOpen}>
         <div className={cn('flex', rail ? 'flex-col items-center gap-1.5' : 'mt-1.5 mb-2.5 gap-2')}>
           {item(
             'Search (⌘K)',
@@ -256,40 +296,25 @@ export function Sidebar({
           <Menu.Content
             side={rail ? 'right' : 'bottom'}
             align="start"
-            className="z-50 min-w-72 rounded-xl border border-border-card bg-surface-raised p-1.5 text-ink shadow-[0_16px_40px_color-mix(in_srgb,var(--ink)_18%,transparent)]"
+            onKeyDown={onMenuKey}
+            aria-label="New"
+            className="z-50 w-[280px] rounded-[14px] border border-border-strong bg-surface-raised p-1.5 text-ink shadow-[0_16px_40px_color-mix(in_srgb,var(--ink)_18%,transparent)]"
           >
-            <Menu.Item
-              disabled={!onNewTask}
-              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-sm font-medium outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft"
-              onSelect={() => {
-                onNavigate?.();
-                onNewTask?.();
-              }}
-            >
-              Task
-              <kbd className="text-xs text-muted">N</kbd>
-            </Menu.Item>
-            <Menu.Item
-              disabled={!onNewEvent}
-              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-sm font-medium outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft"
-              onSelect={() => {
-                onNavigate?.();
-                onNewEvent?.();
-              }}
-            >
-              Event
-            </Menu.Item>
-            <Menu.Item
-              disabled={!onNewDocument}
-              className="flex min-h-11 cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-sm font-medium outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft"
-              onSelect={() => {
-                onNavigate?.();
-                onNewDocument?.();
-              }}
-            >
-              Document
-              <kbd className="text-xs text-muted">D</kbd>
-            </Menu.Item>
+            {newEntries.map((entry) => (
+              <Menu.Item
+                key={entry.label}
+                disabled={!entry.run}
+                aria-keyshortcuts={entry.letter}
+                className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft"
+                onSelect={() => choose(entry)}
+              >
+                <span className="flex flex-1 flex-col">
+                  <span className="text-sm font-medium">{entry.label}</span>
+                  <span className="text-xs text-muted">{entry.hint}</span>
+                </span>
+                <kbd className="font-sans text-[11px] text-muted">{entry.letter}</kbd>
+              </Menu.Item>
+            ))}
           </Menu.Content>
         </Menu.Portal>
       </Menu.Root>

@@ -93,10 +93,12 @@ variable has a dev default for http://localhost:5173:
 
 - One `TaskPanel` (`src/components/task/`), nested under the screen's route: `/s/:spaceId/tasks/:taskId`,
   `/s/:spaceId/projects/:id/tasks/:taskId`, `/s/:spaceId/areas/:id/tasks/:taskId` (`PanelLayout`,
-  `TaskPanelRoute`). At 1024 px and wider it sits beside the list (the list stays usable, another row
-  swaps the content: the history entry is replaced); narrower it replaces the list with "‹ Back". Opening
-  from a row pushes one entry, so browser Back closes it; a direct link opens the list with the panel. Esc
-  closes (Esc in the title reverts first); focus moves into the panel and back to the row.
+  `TaskPanelRoute`). Since the 2026-12-26 design alignment it is the task sheet: a full-height overlay
+  (`components/ui/sheet.tsx`, scrim, 460 px on the right, full width below 768 px) over the current
+  screen instead of a side panel beside the list; a click on the scrim closes it. Opening from a row
+  pushes one entry, so browser Back closes it; a direct link opens the list with the sheet. Esc closes
+  (Esc in the title reverts first, Esc in a popover closes only the popover); focus moves into the sheet,
+  stays inside (Tab trap) and returns to the row.
 - Not found, no access, in Trash: `POST /api/items/resolve` after the 404 picks the ON-05 text.
 - Autosave per field, each its own `PATCH` with `baseVersion`, one after another: status, due date
   (date only), assignee, repeat at once; the title on blur or Enter (required, ≤ 200; Esc reverts); the
@@ -108,12 +110,12 @@ variable has a dev default for http://localhost:5173:
   after a refused description save the automatic saves wait for Retry. A live update never overwrites a focused field; on blur the fresh value shows with
   "Changed by <name>". Viewers and archived tasks: read only. Done on a routine follows the checkbox
   rules (Ask me: the date picker first). Actions: Copy link, Archive, Delete (Undo 5 s).
-- Repeat editor (inside the panel): None, Daily, Weekly (weekdays), Monthly (on day N / on the Nth
+- Repeat editor (a popover anchored to the Repeat field, `components/ui/popover.tsx`): None, Daily, Weekly (weekdays), Monthly (on day N / on the Nth
   weekday, from the due date), Yearly, Custom (every N days/weeks/months/years); By schedule / From
   completion / Ask me; ends Never / On date / After N times; the next 3 due dates from
   `@organizer/rules` (device's local date; `src/lib/repeat.ts`). Done sends `repeatRule`, `repeatMode`,
-  `repeatStart` (the due date, else today) and `today` in one PATCH; Back discards.
-- Link editor: the space's active projects and areas with a search, current links on top; each checkbox
+  `repeatStart` (the due date, else today) and `today` in one PATCH; Cancel or Esc discards.
+- Link editor (a popover anchored to the Links field): the space's active projects and areas with a search, current links on top; each checkbox
   links (`POST /api/links`) or unlinks (`DELETE /api/links/:id`) at once.
 - `QuickAddTask` ("+ Add task", reusable): Enter creates and clears, Shift+Enter or "Open" creates and
   opens the panel; on a project/area page the task is linked (`linkTo`, stored in Resources), on Tasks
@@ -126,6 +128,36 @@ variable has a dev default for http://localhost:5173:
   position). Tasks rows have the same status menu.
 - Live: the link lists of project and area pages are keyed by space (`linksKey`), an event invalidates
   only its own space's.
+
+## Design alignment with the mockups (2026-12-26)
+
+Structure as in `docs/design/mockups/` (pairs in `docs/design/compare/`):
+
+- Task sheet: see "Task panel" above; the event panel uses the same sheet. Repeat and link editors are
+  popovers anchored to their fields.
+- Settings: a section navigation on the left; every section has its route: `/settings/profile`,
+  `/settings/appearance`, `/settings/calendar`, `/settings/account`, `/settings/about`. `/settings`
+  redirects to `/settings/profile` from 768 px; below it shows the section list, and a section opens
+  with "‹ Back".
+- New menu (sidebar `+`, WAdd): six entries with descriptions and letters: Task (T), Document (D),
+  Event (E), Project (P), Area (A), Folder (F); while the menu is open the letter picks the entry.
+  Project and Area open the create dialogs; Folder creates a folder in the Resources root, or in the
+  current folder on a Resources folder page. The global shortcuts N and D stay.
+- Inbox: every row has a visible Move button; "Select" in the header starts selection mode (checkboxes,
+  a bottom action bar with Link to… / Link & file / Move / Archive); Esc leaves it. Keyboard shortcuts
+  unchanged.
+- Agenda: a persistent Filters panel on the right from 1280 px (People, Scope, Show Tomorrow); narrower,
+  a "Filters" button opens it as an overlay. The NOW card at the top shows the current events with the
+  time left and an open action.
+- Resources: a grid of folder cards (icon, name, item count) above the item list; dropping items and
+  folders on a card works like dropping on a folder row.
+- Project and area pages: two columns from 1024 px, tasks on the left, documents and events stacked on
+  the right (the area's projects block stays on top); one column below.
+- Document editor: a sticky top bar with the breadcrumb (space › Resources › folders, or the project or
+  area it was opened from; every segment a link), presence, "Saving…/Saved" and the actions menu; the
+  title is large in the body.
+- Tasks: the "Sort: … ▾" menu (also on Projects and Areas) and the Status ▾ / Assignee ▾ / Project ▾
+  filter dropdowns with the Overdue and Today toggles.
 
 ## Agenda, Calendar and the event panel (step 5)
 

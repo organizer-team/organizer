@@ -9,12 +9,15 @@ import {
   type RouteObject,
 } from 'react-router';
 import { documentPath, useCreateDocument } from './api/documents.ts';
+import { useFolderActions } from './api/storage.ts';
 import { useCreateSpace, useMe, useSpaces } from './api/hooks.ts';
 import { saveReturnTo } from './auth/return-to.ts';
 import { useSession } from './auth/session.tsx';
 import { AppShell } from './components/AppShell.tsx';
 import { ConnectionBanner } from './components/ConnectionBanner.tsx';
+import { ContainerDialog } from './components/ContainerDialogs.tsx';
 import { CreateSpaceDialog } from './components/CreateSpaceDialog.tsx';
+import { NameDialog } from './components/storage/pickers.tsx';
 import { NoAccessScreen } from './components/NoAccessScreen.tsx';
 import { SessionExpiredDialog } from './components/SessionExpiredDialog.tsx';
 import { AccountDeletedScreen, isAccountDeleted } from './components/AccountDeletedScreen.tsx';
@@ -46,7 +49,7 @@ import { ResourcesPage } from './pages/ResourcesPage.tsx';
 import { TrashPage } from './pages/TrashPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
 import { PlaceholderPage } from './pages/PlaceholderPage.tsx';
-import { SettingsPage } from './pages/SettingsPage.tsx';
+import { SettingsIndex, SettingsPage } from './pages/SettingsPage.tsx';
 import { DeletedSpacesPage } from './pages/DeletedSpacesPage.tsx';
 import { InvitePage, InviteSignInPrompt } from './pages/InvitePage.tsx';
 import { SearchPage } from './pages/SearchPage.tsx';
@@ -205,6 +208,16 @@ function ShellLayout() {
       },
     );
   };
+  /** New → Project / Area: the existing create dialogs, over the current screen. */
+  const [newContainer, setNewContainer] = useState<'project' | 'area' | null>(null);
+  /** New → Folder: in the current Resources folder, else in the Resources root (`null`). */
+  const [newFolderIn, setNewFolderIn] = useState<string | null | undefined>(undefined);
+  const folderActions = useFolderActions(spaceId);
+  const newFolder = () => {
+    if (!spaceId || !canCreate) return;
+    const here = new RegExp(`^/s/${spaceId}/resources/f/([^/]+)`).exec(location.pathname);
+    setNewFolderIn(here ? decodeURIComponent(here[1]!) : null);
+  };
   const newTaskRef = useRef(newTask);
   const newDocumentRef = useRef(newDocument);
   useEffect(() => {
@@ -261,7 +274,11 @@ function ShellLayout() {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (document.querySelector('[role="dialog"]')) return;
+      // the task/event sheet does not block them; any other dialog, popover or menu does
+      if (
+        document.querySelector('[role="dialog"]:not([data-sheet]), [role="menu"], [role="listbox"]')
+      )
+        return;
       e.preventDefault();
       if (k === 'n') newTaskRef.current();
       else newDocumentRef.current();
@@ -289,6 +306,9 @@ function ShellLayout() {
         onNewTask: canCreate ? newTask : undefined,
         onNewEvent: canCreate ? newEvent : undefined,
         onNewDocument: canCreate ? newDocument : undefined,
+        onNewProject: canCreate ? () => setNewContainer('project') : undefined,
+        onNewArea: canCreate ? () => setNewContainer('area') : undefined,
+        onNewFolder: canCreate ? newFolder : undefined,
         onSearch: () => setSearching(true),
         onCreateSpace: () => {
           create.reset();
@@ -302,6 +322,26 @@ function ShellLayout() {
         onOpenChange={setSearching}
         spaceId={spaceId}
         commands={commands}
+      />
+      {spaceId && (
+        <ContainerDialog
+          kind={newContainer ?? 'project'}
+          spaceId={spaceId}
+          open={newContainer !== null}
+          onOpenChange={(o) => !o && setNewContainer(null)}
+        />
+      )}
+      <NameDialog
+        open={newFolderIn !== undefined}
+        title="New folder"
+        label="Folder name"
+        submitLabel="Create"
+        onClose={() => setNewFolderIn(undefined)}
+        onSubmit={(name) => {
+          const parentId = newFolderIn ?? null;
+          setNewFolderIn(undefined);
+          folderActions.create.mutate({ parentId, title: name });
+        }}
       />
       <CreateSpaceDialog
         open={creating}
@@ -387,7 +427,8 @@ export const routes: RouteObject[] = withErrorBoundaries([
               { path: 'settings', element: <SpaceSettingsPage /> },
             ],
           },
-          { path: '/settings', element: <SettingsPage /> },
+          { path: '/settings', element: <SettingsIndex /> },
+          { path: '/settings/:section', element: <SettingsPage /> },
           { path: '/spaces/deleted', element: <DeletedSpacesPage /> },
         ],
       },

@@ -101,7 +101,8 @@ const inboxViewer: Story = {
 const inboxSelection: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('checkbox', { name: 'Select Call the plumber' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
     await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Dentist' }));
     await canvas.findByText('2 selected');
   },
@@ -109,10 +110,11 @@ const inboxSelection: Story = {
 const moveDialog: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('checkbox', { name: 'Select Call the plumber' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
     await userEvent.click(
       within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
-        name: 'Move to…',
+        name: 'Move',
       }),
     );
     await screen.findByRole('dialog', { name: 'Move “Call the plumber” to…' });
@@ -122,7 +124,8 @@ const moveDialog: Story = {
 const linkDialog: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('checkbox', { name: 'Select Call the plumber' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
     await userEvent.click(
       within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
         name: 'Link to…',
@@ -136,7 +139,8 @@ const linkDialog: Story = {
 const linkFileDialog: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('checkbox', { name: 'Select Call the plumber' }));
+    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
     await userEvent.click(
       within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
         name: 'Link & file',

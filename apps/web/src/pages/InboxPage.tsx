@@ -1,6 +1,6 @@
 import type { InboxItem } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { Archive, FolderCheck, FolderInput, Inbox, Link2, Plus } from 'lucide-react';
+import { Archive, FolderCheck, FolderInput, Inbox, Link2, ListChecks, Plus, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
@@ -34,7 +34,8 @@ import { PageHeader } from './PageHeader.tsx';
 // Inbox (IN-01…IN-06, plan section 5, step 7): everything new lands here; triage with Link to…
 // (links only, the item stays with a chip; PA-02 c4), Link & file (links and moves to the Resources
 // root), Move to… and Archive, one row or a selection, with the mouse or the keyboard (J/K, X, L,
-// Shift+L, M, E, Enter, Esc); one Undo toast per action.
+// Shift+L, M, E, Enter, Esc); one Undo toast per action. Every row has a visible Move button; "Select"
+// in the header turns on selection mode (checkboxes and a bottom action bar; Esc leaves it).
 
 /** Whether a key press belongs to a text field (shortcuts stay off there; checkboxes are fine). */
 export function isTyping(target: EventTarget | null): boolean {
@@ -69,6 +70,8 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const taskLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  /** Selection mode (H): row checkboxes and the bottom action bar. */
+  const [selectMode, setSelectMode] = useState(false);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -126,9 +129,9 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     setCursor(id);
   };
 
-  const keyState = useRef({ items, cursor, canEdit, selection });
+  const keyState = useRef({ items, cursor, canEdit, selection, selectMode });
   useEffect(() => {
-    keyState.current = { items, cursor, canEdit, selection };
+    keyState.current = { items, cursor, canEdit, selection, selectMode };
   });
   const handlers = useRef({ open, toggle, targetsFor, run });
   useEffect(() => {
@@ -139,8 +142,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       if (isTyping(e.target)) return;
-      // keys inside the open task or event panel belong to the panel
-      if ((e.target as HTMLElement | null)?.closest?.('aside')) return;
+      // keys inside the open task or event sheet (a dialog) belong to it
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
       const { items: rows, cursor: at, canEdit: edit } = keyState.current;
       const h = handlers.current;
@@ -161,9 +163,10 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         return;
       }
       if (k === 'Escape') {
-        if (keyState.current.selection.length === 0) return;
+        if (keyState.current.selection.length === 0 && !keyState.current.selectMode) return;
         e.preventDefault();
         setSelected(new Set());
+        setSelectMode(false);
         return;
       }
       const row = rows[index];
@@ -179,6 +182,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       if (k === 'x') {
         if (!row || !edit) return;
         e.preventDefault();
+        setSelectMode(true);
         h.toggle(row.id, false);
         return;
       }
@@ -194,77 +198,43 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // a bulk action that emptied the list ends selection mode (new items do not bring it back)
+  // (adjusted during render, not in an effect)
+  if (items.length === 0 && selectMode) setSelectMode(false);
+
   const allSelected = items.length > 0 && selection.length === items.length;
+  const selecting = canEdit && items.length > 0 && (selectMode || selection.length > 0);
+  const leaveSelection = () => {
+    setSelected(new Set());
+    setSelectMode(false);
+  };
 
   return (
     <>
-      <PageHeader title="Inbox" />
+      <PageHeader
+        title="Inbox"
+        actions={
+          canEdit && items.length > 0 ? (
+            selecting ? (
+              <Button variant="outline" onClick={leaveSelection}>
+                <X aria-hidden="true" />
+                Cancel selection
+              </Button>
+            ) : (
+              <Button variant="outline" onClick={() => setSelectMode(true)}>
+                <ListChecks aria-hidden="true" />
+                Select
+              </Button>
+            )
+          ) : undefined
+        }
+      />
       {canEdit && (
         <div className="max-w-[864px]">
           <InboxQuickAdd
             spaceId={spaceId}
             onEvent={() => void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })}
           />
-        </div>
-      )}
-
-      {canEdit && items.length > 0 && (
-        <div
-          role="toolbar"
-          aria-label="Selection"
-          className="mt-4 flex min-h-9 max-w-[864px] flex-wrap items-center gap-2 text-sm"
-        >
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={allSelected}
-              ref={(el) => {
-                if (el) el.indeterminate = selection.length > 0 && !allSelected;
-              }}
-              onChange={() => setSelected(allSelected ? new Set() : new Set(ids))}
-            />
-            Select all
-          </label>
-          {selection.length > 0 && (
-            <>
-              <span className="text-muted">{selection.length} selected</span>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDialog({ kind: 'link', items: selection.map(refOf) })}
-              >
-                <Link2 aria-hidden="true" />
-                Link to…
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDialog({ kind: 'linkFile', items: selection.map(refOf) })}
-              >
-                <FolderCheck aria-hidden="true" />
-                Link &amp; file
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setDialog({ kind: 'move', items: selection.map(refOf) })}
-              >
-                <FolderInput aria-hidden="true" />
-                Move to…
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => run(selection.map(refOf), { kind: 'archive' })}
-              >
-                <Archive aria-hidden="true" />
-                Archive
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-                Clear
-              </Button>
-            </>
-          )}
         </div>
       )}
 
@@ -297,6 +267,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 spaceId={spaceId}
                 base={base}
                 canEdit={canEdit}
+                selecting={selecting}
                 selected={selected.has(item.id)}
                 current={cursor === item.id}
                 onToggle={(shift) => toggle(item.id, shift)}
@@ -314,6 +285,72 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
           loading={list.isFetchingNextPage}
           onLoad={() => void list.fetchNextPage()}
         />
+        {selecting && (
+          <div
+            role="toolbar"
+            aria-label="Selection"
+            className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-2 rounded-[14px] border border-border-strong bg-surface-raised px-3 py-2 text-sm shadow-[0_12px_32px_color-mix(in_srgb,var(--ink)_16%,transparent)]"
+          >
+            <label className="flex min-h-9 items-center gap-2 px-1">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                ref={(el) => {
+                  if (el) el.indeterminate = selection.length > 0 && !allSelected;
+                }}
+                onChange={() => setSelected(allSelected ? new Set() : new Set(ids))}
+              />
+              Select all
+            </label>
+            <span aria-live="polite" className="mr-auto text-muted">
+              {selection.length} selected
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={selection.length === 0}
+              onClick={() => setDialog({ kind: 'link', items: selection.map(refOf) })}
+            >
+              <Link2 aria-hidden="true" />
+              Link to…
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={selection.length === 0}
+              onClick={() => setDialog({ kind: 'linkFile', items: selection.map(refOf) })}
+            >
+              <FolderCheck aria-hidden="true" />
+              Link &amp; file
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={selection.length === 0}
+              onClick={() => setDialog({ kind: 'move', items: selection.map(refOf) })}
+            >
+              <FolderInput aria-hidden="true" />
+              Move
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={selection.length === 0}
+              onClick={() => run(selection.map(refOf), { kind: 'archive' })}
+            >
+              <Archive aria-hidden="true" />
+              Archive
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Leave selection (Esc)"
+              onClick={leaveSelection}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        )}
       </section>
       {canEdit && (
         <p className="mt-4 hidden text-[13px] text-muted md:block">
@@ -351,6 +388,7 @@ function InboxRow({
   spaceId,
   base,
   canEdit,
+  selecting,
   selected,
   current,
   onToggle,
@@ -364,6 +402,7 @@ function InboxRow({
   spaceId: string;
   base: string;
   canEdit: boolean;
+  selecting: boolean;
   selected: boolean;
   current: boolean;
   onToggle: (shift: boolean) => void;
@@ -394,7 +433,7 @@ function InboxRow({
         current && 'outline-2 -outline-offset-2 outline-focus-ring',
       )}
     >
-      {canEdit && (
+      {canEdit && selecting && (
         <input
           type="checkbox"
           aria-label={`Select ${title}`}
@@ -457,15 +496,6 @@ function InboxRow({
             <Button
               size="icon"
               variant="ghost"
-              aria-label="Move to…"
-              title="Move to… (M)"
-              onClick={onMove}
-            >
-              <FolderInput aria-hidden="true" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
               aria-label="Archive"
               title="Archive (E)"
               onClick={onArchive}
@@ -473,6 +503,10 @@ function InboxRow({
               <Archive aria-hidden="true" />
             </Button>
           </div>
+          <Button size="sm" variant="outline" title="Move to… (M)" onClick={onMove}>
+            <FolderInput aria-hidden="true" />
+            Move
+          </Button>
           <RowMenu
             title={title}
             className="md:hidden"
