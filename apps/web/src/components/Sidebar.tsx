@@ -76,6 +76,7 @@ const keptSections = new Set([
   'resources',
   'tasks',
   'calendar',
+  'activity',
   'archive',
   'trash',
   'search',

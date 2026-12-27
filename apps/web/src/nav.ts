@@ -1,6 +1,7 @@
 import {
   Archive,
   Calendar,
+  createLucideIcon,
   Clock,
   File,
   Folder,
@@ -10,6 +11,11 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
+
+/** The Activity icon of the mockups (Sidebar.dc.html): a pulse line. */
+export const ActivityIcon = createLucideIcon('ActivityPulse', [
+  ['path', { d: 'M3 12h4l3-7 4 14 3-7h4', key: 'pulse' }],
+]);
 
 export interface NavEntry {
   /** Path segment under `/s/:spaceId/`. */
@@ -40,7 +46,10 @@ export const navSections: NavSection[] = [
   },
   {
     label: 'Views',
-    entries: [{ path: 'calendar', title: 'Calendar', icon: Calendar, empty: 'No events yet.' }],
+    entries: [
+      { path: 'calendar', title: 'Calendar', icon: Calendar, empty: 'No events yet.' },
+      { path: 'activity', title: 'Activity', icon: ActivityIcon, empty: 'No activity yet.' },
+    ],
   },
   {
     label: 'Storage',

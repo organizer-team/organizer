@@ -2836,7 +2836,21 @@ begin
                        'undo of an unknown completion', 'P0002', 'not_found');
   perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', d, c2, 1),
                        'undo of a completion of another task', 'P0002', 'not_found');
+  perform set_config('t.rev_md5', (select md5(string_agg(x::text, '|' order by x.version))
+                                     from revisions x where x.entity_id = t), false);
   n := undo_task_completion(t, c2, v + 2);
+  -- the Activity feed marker (0004, ADR-028): only on the undo's own revision; older rows unchanged
+  perform test.check((select md5(string_agg(x::text, '|' order by x.version)) from revisions x
+                       where x.entity_id = t and x.version < v + 3) = current_setting('t.rev_md5')
+                     and (select array_agg(x.version order by x.version) from revisions x
+                           where x.entity_id = t and x.undid_version is not null) = array[v + 3]
+                     and (select undid_version = v + 2 from revisions where entity_id = t and version = v + 3),
+                     'undo_task_completion sets undid_version only on its new revision; older revisions unchanged');
+  perform test.fails(format('update revisions set undid_version = 1 where entity_id = %L', t),
+                     'organizer_app cannot update revisions.undid_version', '42501');
+  perform test.fails(format('insert into undo_marks values (txid_current(), %L, 1)', t),
+                     'organizer_app cannot forge an undo mark', '42501');
+  perform test.fails('select 1 from undo_marks', 'organizer_app cannot read undo_marks', '42501');
   perform test.check(n = v + 3 and (select due_date = '2027-01-02' and repeat_count = 1 and version = v + 3
                                      from tasks where id = t)
                      and not exists (select 1 from task_completions where id = c2)
@@ -3196,6 +3210,19 @@ end $$;
 select test.as_admin();
 grant usage on schema test to organizer_collab;
 grant execute on all functions in schema test to organizer_collab;
+
+-- undo_marks (0004): no role but the owner can read or write it
+do $$
+declare v_prev text := current_user; v_role text;
+begin
+  foreach v_role in array array['organizer_collab', 'organizer_auth'] loop
+    execute format('set role %I', v_role);
+    perform test.fails(format('insert into undo_marks values (txid_current(), %L, 1)', gen_random_uuid()),
+                       v_role || ' cannot insert into undo_marks', '42501');
+    perform test.fails('select 1 from undo_marks', v_role || ' cannot read undo_marks', '42501');
+  end loop;
+  execute format('set role %I', v_prev);
+end $$;
 grant select, delete on test.notices to organizer_collab;
 -- record notifications again for this section (restored at its end)
 create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void

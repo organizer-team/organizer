@@ -1,4 +1,10 @@
-import { ApiError, Task, TaskCompletionsPage, type TaskCompletionEntry } from '@organizer/shared';
+import {
+  ApiError,
+  Task,
+  TaskCompletionsPage,
+  type ActivityUndo,
+  type TaskCompletionEntry,
+} from '@organizer/shared';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
@@ -92,4 +98,61 @@ export function useUndoCompletion(spaceId: string) {
   const qc = useQueryClient();
   return (taskId: string, completionId: string, baseVersion: number) =>
     undoCompletionWith(api, qc, spaceId, taskId, completionId, baseVersion);
+}
+
+/**
+ * The Undo of a completion row of Activity (ADR-028): the server says how. A routine completion uses
+ * `undoCompletionWith` (the completion undo route); a one-off completion sends
+ * `PATCH /api/tasks/:id { baseVersion, status }` with the status before it, after checking that the
+ * task is still at `baseVersion` (else `CANT_UNDO`; a status change racing it is still a 409). Same toast, same 409
+ * message, same refresh; then the Activity feed is refetched.
+ */
+export async function undoActivityCompletion(
+  api: Api,
+  qc: QueryClient,
+  spaceId: string,
+  undo: ActivityUndo,
+): Promise<Task | null> {
+  try {
+    if (undo.kind === 'routine')
+      return await undoCompletionWith(
+        api,
+        qc,
+        spaceId,
+        undo.taskId,
+        undo.completionId,
+        undo.baseVersion,
+      );
+    try {
+      // PATCH merges fields it does not touch, so an edit since the completion would not conflict:
+      // read the task first; another version means it changed after the completion
+      const current = await api.request('GET', `/api/tasks/${undo.taskId}`, { schema: Task });
+      if (current.version !== undo.baseVersion) {
+        showToast(CANT_UNDO, { tone: 'error' });
+        return null;
+      }
+      const t = await api.request('PATCH', `/api/tasks/${undo.taskId}`, {
+        body: { baseVersion: undo.baseVersion, status: undo.status },
+        schema: Task,
+      });
+      qc.setQueryData(entityKey('task', undo.taskId), t);
+      showToast('Completion undone');
+      return t;
+    } catch (e) {
+      if (isConflict(e)) showToast(CANT_UNDO, { tone: 'error' });
+      else showUpdateFailed();
+      return null;
+    } finally {
+      await refreshTask(qc, spaceId, undo.taskId);
+    }
+  } finally {
+    await qc.invalidateQueries({ queryKey: ['activity'] });
+  }
+}
+
+/** `undo(entry.undo, entry.spaceId)` (see `undoActivityCompletion`). */
+export function useUndoActivityCompletion() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return (undo: ActivityUndo, spaceId: string) => undoActivityCompletion(api, qc, spaceId, undo);
 }

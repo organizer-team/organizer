@@ -38,7 +38,7 @@ non-zero exit status.
 
 | File | What it is |
 | --- | --- |
-| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `deleted_accounts`, `spaces`, `space_members`, `space_former_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `task_completions`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
+| [`schema.sql`](../../db/schema.sql) | Extension, types and the roles `organizer_app`, `organizer_auth` and `organizer_collab`; tables `users`, `deleted_accounts`, `spaces`, `space_members`, `space_former_members`, `space_invites`, `projects`, `areas`, `folders`, `documents`, `tasks`, `task_completions`, `events`, `project_areas`, `item_links`, `link_log`, `revisions`, `restore_marks`, `undo_marks`; indexes; triggers (immutable fields, version bump, revision writer, live-update notification, home arrival time, folder cycle and depth guards, link rules, link log and link notification, personal-space and owner protection); Row Level Security policies; functions. |
 | [`tests.sql`](../../db/tests.sql) | Behavioural checks (1107 `ok:` lines), run as ordinary users and the superuser (see below). |
 | [`run.sh`](../../db/run.sh) | Recreates the scratch database `organizer_test` and runs `schema.sql` then `tests.sql`. |
 | `editor-prototype/` | BlockNote + Yjs + Hocuspocus prototype for toggle blocks and real-time co-editing. See its [README](editor-prototype/README.md). |
@@ -334,7 +334,12 @@ passwords and has no guest mode.
 - `undo_task_completion(task, completion, base_version)` (security definer): only the latest completion
   (highest `task_version`) and only while the task is at that version and `base_version` equals it (else
   22023 `base_version_stale`; above it `base_version_ahead`); unknown completion P0002 `not_found`.
-  Restores `before_state` as a new version and deletes the row. Both functions write with
+  Restores `before_state` as a new version and deletes the row. Its new revision carries
+  `revisions.undid_version` = the completion's `task_version` (migration 0004, ADR-028, the Activity
+  feed's `completion_undone`): it writes a row to `undo_marks` (`txid`, `task_id`, `undid_version`; owner
+  only, no grants, like `restore_marks`) before its update, `write_revision` reads it for that task in the
+  same transaction and inserts it with the revision, and the mark is deleted after the update; no
+  revision row is ever updated. Both functions write with
   `app.completing` set, honoured only for the table owner (`is_completing`, the `is_system_move` pattern);
   the other security definer functions that write tasks (`delete_forever`, `empty_trash`,
   `delete_space_forever`, `purge_trash`, `trash_remove_entry`) clear it on entry, so a forged marker
@@ -606,6 +611,10 @@ run their checks in a loop). Count them with `pnpm db:test 2>&1 | grep -c 'ok:'`
   file's content as the psql variable `rrule_vectors` (no file path inside the server).
 - Review item 16: `write_revision` records a restore only for a row marked in `restore_marks` (migration
   0002); the settings `app.revision_op` and `app.restored_from` are no longer read.
+- Undo marks (migration 0004): `undo_task_completion` sets `revisions.undid_version` only on its own new
+  revision (the completion's `task_version`) and leaves every older revision unchanged (md5 of their row
+  text before and after); `organizer_app` cannot update `undid_version`, and `organizer_app`,
+  `organizer_collab` and `organizer_auth` cannot insert into or read `undo_marks` (42501).
 - Error checks assert the exact SQLSTATE, and for errors raised by our own functions and triggers also a
   message fragment or the constraint name; a self-test shows that `test.fails` rejects a wrong code or message.
 - `keycloak_sub` is required for a live user and unique; two users with different `keycloak_sub` may share

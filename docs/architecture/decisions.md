@@ -799,6 +799,95 @@ Mitigations:
 - Revisit if the client gets a backend (BFF with httpOnly cookies) or when the mobile app keeps the
   token in the platform's secure storage instead.
 
+## ADR-028: Activity feed
+
+- Status: Accepted (2026-12-27); implemented (2026-12-27)
+- Date: 2026-12-27
+
+Context: users want to see what happened in their spaces (above all what they completed) and to undo a
+mistaken completion where they see it (user stories AC-01 to AC-05, decision 56). The data already
+exists: `task_completions` (routines), `revisions` (a full snapshot per change of every entity) and
+`link_log` (ADR-020). No new table is needed.
+
+Decision:
+
+- `GET /api/activity?spaceId=&allSpaces=&who=&types=&from=&to=&tz=&limit=&cursor=` (helpers
+  `apps/api/src/content/activity.ts`, shapes `ActivityQuery`, `ActivityEntry`, `ActivityPage` in
+  `@organizer/shared` `activity.ts`). Any member; `spaceId` (404 when I am not a member) or
+  `allSpaces=true` (every live space I am a member of, from `space_members`, under RLS through
+  `withUserTx`). A former member sees nothing of that space. `who`: `me` and user ids (former members
+  too), absent = everyone; `types`: `completion,completion_undone,created,edited,link,trash,archive`
+  (`completion` includes `completion_undone`), absent = all;
+  `from`/`to` local dates in `tz` (required with them), `to` exclusive, local midnight by the
+  `@organizer/rules` zone code. Lists: `limit` 1–100 (default 100), opaque cursor.
+- Sources, one UNION ALL query per page; every branch reads its source by `space_id = $1` for one space, `space_id = any(…)` for several (leakproof,
+  so the index is used under RLS) newest first with the cursor applied, and is limited to `limit + 1`:
+  - rank 0, id `c:<uuid>`: routine completions, `task_completions` (actor `completed_by`; index
+    `task_completions_feed_idx`, migration 0004);
+  - rank 1, id `r:<id>`: revisions (actors `author_ids`; `revisions_feed_idx`; with `types=completion`
+    alone only done task revisions and undo revisions are read, through the partial index
+    `revisions_done_task_idx`, plus the revisions those undos name, migration 0004), classified per
+    row in this order: `revisions.undid_version` set (0004: only on the revision `undo_task_completion`
+    produces, the task version the undone completion produced; written as the row is inserted,
+    `write_revision` reading `undo_marks`, owner only, the `restore_marks` pattern; revisions are
+    never updated) → `completion_undone`; a task revision whose version a later revision of the
+    task undid (`revisions_undid_idx`) → the `completion` of a routine completion undone since
+    (`isRoutine: true`, `dueDate` from the previous revision, `completionId: null`, `undo: null`);
+    `completion_undone` details are `{ isRoutine: true, dueDate (the due date the task returned to),
+    completionId: null }` with `undo: null` (web: "Undid completion", the completion tile muted
+    without its check mark); a task revision that a `task_completions` row produced (`task_version`) is not shown
+    (the completion is); version 1 → `created` (a document's first checkpoint is a later version, an
+    edit); `deleted_at` changed → `trash` (op `trashed` / `restored` from the snapshot); `archived_at`
+    changed → `archive` (`archived` / `unarchived`); a task revision whose snapshot is done while the
+    previous version was not done and had no repeat rule, not a version restore → `completion`
+    (one-off, even if other fields changed too); any other change → `edited` with `changedFields` in
+    API names (`content` for a document checkpoint; a version restore adds `restoredFrom`); no changed
+    fields (a checkpoint without changes) → not shown. The one-off undo (PATCH of the status back) is
+    an ordinary `edited`. The classification runs before the `types` filter, so a selective filter walks the
+    space's revisions newest first until a page is full; for `types=completion` the partial index
+    keeps that to done task revisions (measured with 5 000 other revisions by the same actor:
+    about 250 ms without it, about 7 ms with it, as `organizer_app`; EXPLAIN ANALYZE with 5 000 done task revisions and 200 undone completions,
+    `types=completion`, `who=me`, one space, limit 100: about 50 ms, each row classified once
+    and each part of the source ordered so the scan stops at the page, the undone-completion part
+    limited to the page; before that, about 2.1 s, sorting every row). One space is matched with `=`
+    (so the feed indexes also give the order); with several spaces (`allSpaces`) each branch reads its
+    matching rows and sorts them;
+  - rank 2, id `l:<id>`: `link_log` rows (actor `created_by`; `link_log_feed_idx`, migration 0004).
+  Order `at desc, rank, id desc`; the cursor carries `[at, rank, id]`. `who` filters by the actor
+  (`completed_by`, `author_ids &&`, `link_log.created_by`). `apps/api/src/activity-index.db.test.ts`
+  checks the plans as `organizer_app` with 5 000 rows per source.
+- Then a constant number of queries: the targets' titles and states as they are now, under RLS
+  (`entity_state`): `target.state` is `live` or `archived` (openable), `trashed` (title, not a link) or
+  `deleted` (purged or not visible: title "Deleted", not a link). A link entry's `target` is the owner
+  (project, area or folder) and `details` has both ends. Actors are read from `users` (`shown_name`,
+  "Deleted user" when not readable).
+- Undo, computed by the server per completion entry (`undo: null` for every other entry, for a viewer,
+  and for a task that is archived or trashed, itself or through its folder or space):
+  - routine: `{ kind: "routine", taskId, completionId, baseVersion }` only for the latest completion of
+    the task while the task is at the version it produced (the rule of
+    `POST /api/tasks/:id/completions/:cid/undo`, which the client calls); an older completion of a
+    routine with a later one has `undoBlockedByLater: true` ("Undo the later one first");
+  - one-off: `{ kind: "task", taskId, baseVersion, status }` only while the task is at the very version
+    the completion produced and still done; `status` is the status of the previous revision (`todo` or
+    `in_progress`); the client sends `PATCH /api/tasks/:id { baseVersion, status }`. PATCH merges
+    fields it does not touch, so the client first reads the task and refuses when its version is not
+    `baseVersion` ("Can't undo: the task changed after this completion. Use History."); a status change
+    racing between that read and the PATCH is still a 409 conflict from the server (same message).
+- Web: `/s/:spaceId/activity` (sidebar Views, under Calendar), filters per device in localStorage
+  (`organizer.activity.filters`; chosen people who are neither members nor former members of the
+  opened space are dropped, none left → "me"; under "All my spaces" the Who menu lists the current
+  space's members and former members), infinite scroll (a failed next page stops and offers Retry), a live change in a space of the filter invalidates the
+  feed (`document.content` and `invite.*` ignored; debounced; ready and resync refetch the visible screens as everywhere). Mobile: the last Home chip
+  (not built yet).
+
+Consequences: the feed derives everything from existing history, so it is as long-lived as the
+revisions (gone with an object deleted forever, D31). Its only write path is the undo marker:
+`undo_task_completion` writes `undo_marks`, and `write_revision` writes `undid_version` on the
+undo's new revision. A one-off completion is
+recognised from snapshots, so an edit that sets a task done by PATCH is a completion whatever else it
+changed. Undos made before 0004 have no marker (no backfill is possible: their completion rows are
+deleted), so they still show as `edited`. Out of scope: per-day completion quotas, undo of edits, links or trash from the feed, push.
+
 ## ADR-029: Entity registry and dormant rows (type change)
 
 - Status: Accepted (2026-12-28; decisions 1 and 2 of the capture-classify design, accepted by Sergey

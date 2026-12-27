@@ -77,7 +77,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 53. (decided 2026-12-22) Navigation entries (open questions 20, 21, 24, 27): Space settings open from the space switcher on both platforms (web menu, mobile sheet), with no sidebar or Home chip entry; on mobile Archive and Trash also open from the switcher sheet (after Space settings, before Deleted spaces). Web sidebar entries only open their screen; the folder tree with drag-and-drop lives on the Resources screen.
 54. (decided 2026-12-22) One repeat editor for events and routines (open question 25): Monthly offers "On day N" and "On the Nth <weekday>" (1st–4th or last). `@organizer/rules` (`grammar.ts`, `byNthDay`) and `is_valid_rrule` are shared by `tasks.repeat_rule` and `events.rrule`, so routines offer it too; this reverses the "Nth weekday" Won't of decision 48.
 55. (decided 2026-12-22) Viewers (open question 28): the mobile Add tab stays visible but disabled; a tap shows "You can view this space but not add to it". Web "New" is the same (disabled, with that text as tooltip).
-56. (reserved: taken on the branch `feat/activity`.)
+56. (decided 2026-12-27) Activity (ADR-028, epic Activity, AC-01 to AC-05): a feed of what happened, newest first, grouped by local day (the device's zone). Web: sidebar section Views, under Calendar (`/s/:spaceId/activity`). Mobile (not built yet): Activity is the last chip of the Home menu (Inbox, Agenda, Projects, Areas, Resources, Tasks, Activity; extends decision 41), mockup `MActivity.dc.html`. One feed where everything is a filter: Space (the current space, default / all my spaces), Who (me, default / everyone / chosen members, former members included), What (completions, default; created, edits, links, trash and restore, archive and unarchive; several at once), Period (any time, default / today / last 7 days / last 30 days / custom range). Filters are kept per device; "Reset to default" appears when they differ. Infinite scroll (pages of 100). Undo only for completions, decided by the server: a routine's latest completion while the task is still at the version it produced; a one-off completion while the task is still at the version that completion produced and still done (back to the status before). Out of scope: per-day completion quotas, undo of edits, links or trash from the feed, push notifications.
 57. (decided 2026-12-28) **Capture first, classify later.** A new item kind **Inbox entry** (title and plain text only, no attachments) is created without choosing a type ("Capture"); Share to Organizer creates one (the page title as the title, the link in the text). Every item has one id forever, registered in `entities`; its type can change between Inbox entry, document, task and event at any time, and switching back restores the earlier values without loss (dormant rows). Projects, areas and folders never change type. **Backend change** (ADR-029, ADR-030; design `docs/architecture/capture-classify.md`).
 58. (decided 2026-12-28) **Homes:** Inbox, Resources (folders and documents only), Tasks, Calendar. Tasks and events no longer live in Resources or folders. Direct creation in Tasks, the Calendar or a folder needs no Inbox step (replaces the home rules of decisions 21, 23, 25 for tasks and events).
 59. (decided 2026-12-28) **Two-step classification in the Inbox:** (1) set the type and fill its fields, the item stays in the Inbox; (2) "Send" moves it to its home (task → Tasks, event → Calendar, document → the Resources root or a chosen folder). Configured but unsent dated items appear in Tasks, Agenda, Calendar and the counts with an "In Inbox" marker that opens the Inbox. Changing the type of an item that was already sent moves it back to the Inbox.
@@ -2152,6 +2152,77 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 ---
 
+## Epic: Activity
+
+### AC-01 Activity feed
+**As a** member, **I want** to see what happened in my spaces, newest first, **so that** I can check what I and others did.
+
+**Acceptance criteria**
+1. **Given** a space is open, **when** I open Activity (web: sidebar, Views, under Calendar; mobile: the last Home chip), **then** I see entries newest first, grouped by day in my time zone ("Today · Sun 27 Dec", "Yesterday · Sat 26 Dec", "Thu 24 Dec"), each with its time, an icon for its kind, a verb and the object's title.
+2. **Given** the feed has entries of every kind, **when** I read them, **then** completions say "Completed <task>" (a routine adds "Due <date> → next <date>"), creations "Created", edits "Edited" with the changed fields ("Time, location"), version restores "Restored version N of", links "Linked <item> to project <title>" / "Unlinked … from", trash "Moved to Trash" / "Restored from Trash", archive "Archived" / "Unarchived".
+3. **Given** I scroll to the end of the loaded entries, **when** more exist, **then** "Loading earlier activity…" shows and the next page loads; a day continues across pages; at the end I see "That's everything".
+4. **Given** I click an entry's title, **when** the object still exists and I can see it, **then** a task opens in the task panel, an event in the event panel, a document, project, area or folder on its page; an object deleted forever or out of my reach shows "Deleted" and is not a link; a trashed one shows its title, not a link.
+5. **Given** someone changes something in a space the feed shows, **when** the change arrives live, **then** the feed refreshes without losing my scroll position.
+6. **Given** I left a space or was removed, **when** I open Activity, **then** I see nothing of that space.
+
+**Platform:** both · **Priority:** Should
+**Notes:** ADR-028, decision 56. `GET /api/activity`. Mockups `WActivity.dc.html`, `WActivityAll.dc.html`, `MActivity.dc.html`.
+**Web status:** done (2026-12-27).
+
+### AC-02 Activity filters
+**As a** member, **I want** to filter the feed, **so that** I find what I look for.
+
+**Acceptance criteria**
+1. **Given** I open Activity for the first time on this device, **when** it loads, **then** it shows my completions in the current space, any time.
+2. **Given** I choose Space "All my spaces", **when** the feed loads, **then** it shows every space I am a member of and each entry shows its space's name.
+3. **Given** I choose Who "Everyone" or one or more members (former members are listed too), **when** the feed loads, **then** it shows only what those people did, with their avatars on the rows.
+4. **Given** I choose one or more kinds in What, **when** the feed loads, **then** it shows only those kinds.
+5. **Given** I choose a Period (today, last 7 days, last 30 days, a custom range), **when** the feed loads, **then** only entries inside it (days in my time zone) show.
+
+**Platform:** both · **Priority:** Should
+**Notes:** Decision 56.
+
+### AC-03 Filters remembered per device
+**As a** member, **I want** my Activity filters kept on this device, **so that** I do not set them again.
+
+**Acceptance criteria**
+1. **Given** I changed a filter, **when** I open Activity again on this device, **then** the same filters apply.
+2. **Given** the filters differ from the defaults, **when** I look at the filter row, **then** "Reset to default" shows; using it brings back my completions in this space, any time.
+3. **Given** the browser storage is unavailable, **when** I change a filter, **then** it applies for this page and nothing breaks.
+
+**Platform:** both · **Priority:** Should
+**Notes:** localStorage on the web, the device's storage on mobile.
+
+### AC-04 Undo a completion from Activity
+**As an** editor, **I want** to undo a completion from the feed, **so that** a mistaken tap is fixed where I see it.
+
+**Acceptance criteria**
+1. **Given** a routine's latest completion and the task has not changed since, **when** I press "Undo", **then** the completion is removed, the due date goes back and I see "Completion undone".
+2. **Given** a one-off task I completed and it has not changed since, **when** I press "Undo", **then** it goes back to the status before (To do or In progress) and I see "Completion undone".
+3. **Given** an older completion of a routine with a later one, **when** I look at its row, **then** I see "Undo the later one first" instead of the button.
+4. **Given** the task changed after the completion, or it is archived or in the trash, or I am a viewer, **when** I look at the row, **then** there is no Undo.
+5. **Given** the task changed between loading and pressing Undo, **when** the server refuses, **then** I see "Can't undo: the task changed after this completion. Use History." and the feed refreshes.
+
+**Platform:** both · **Priority:** Should
+**Notes:** ADR-028 (undo rule). Routine: `POST /api/tasks/:id/completions/:cid/undo`; one-off: `PATCH /api/tasks/:id { baseVersion, status }`.
+
+### AC-05 Activity on mobile
+**As a** mobile user, **I want** Activity in the app, **so that** I can check and undo completions on my phone.
+
+**Acceptance criteria**
+1. **Given** I am on Home, **when** I scroll the chip menu, **then** Activity is the last chip (after Tasks) and opens the feed for the active space.
+2. **Given** the feed is open, **when** I use it, **then** it has the same filters, grouping, paging and Undo as the web (AC-01 to AC-04), in the layout of `MActivity.dc.html`.
+
+**Platform:** mobile · **Priority:** Should
+**Notes:** Not built yet (the mobile app is a placeholder).
+
+### Won't (v1)
+- Per-day completion quotas.
+- Undo of edits, links, trash or archive from the feed (use History, Trash, Archive).
+- Push notifications for activity.
+
+---
+
 ## v1 scope summary
 
 | Epic | Must | Should | Could / Won't (one line each in the epic) |
@@ -2169,7 +2240,8 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 | Connection & errors (CE) | 6 | CE-07 | CE-08–09 |
 | Mobile specifics (MB) | 6 | MB-07 | MB-08–11 |
 | Settings & account (ST) | 8 | — | ST-08–10 |
-| **Total** | **112** | **4** | |
+| Activity (AC) | — | AC-01–05 | Won't: quotas, undo of edits, push |
+| **Total** | **112** | **9** | |
 
 NV-03 is replaced by PA-01 and PA-08 and is not counted.
 
