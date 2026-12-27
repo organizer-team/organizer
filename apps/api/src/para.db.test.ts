@@ -134,6 +134,9 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     };
   }
 
+  /** The API's clock (`buildApp({ now })`): the wall clock unless a test fixes it (and restores it). */
+  let clock: number | undefined;
+
   beforeAll(async () => {
     const keys = await generateKeyPair('RS256', { extractable: true });
     privateKey = keys.privateKey;
@@ -156,6 +159,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
       config,
       keySet: createLocalJWKSet({ keys: [jwk] }),
       db: createDb(appUrl),
+      now: () => clock ?? Date.now(),
     });
   });
 
@@ -754,12 +758,18 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     expect(first[0]).toMatchObject({ home: 'inbox', title: 'documents-4' });
     expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer))).toEqual({
       inbox: 5,
+      projects: 0,
+      areas: 0,
+      tasks: 2,
     });
     // moved out and back: first again
     const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
     await call('POST', `/api/tasks/${made[0]!.id}/move`, t.editor, { folderId: f.id });
     expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer))).toEqual({
       inbox: 4,
+      projects: 0,
+      areas: 0,
+      tasks: 2,
     });
     await sleep(3);
     await call('POST', `/api/tasks/${made[0]!.id}/move`, t.editor, { home: 'inbox' });
@@ -770,6 +780,9 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     expect(now).not.toContain(made[4]!.id);
     expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer))).toEqual({
       inbox: 4,
+      projects: 0,
+      areas: 0,
+      tasks: 2,
     });
     expect((await call('GET', `/api/spaces/${t.space}/inbox?cursor=x`, t.viewer)).statusCode).toBe(
       400,
@@ -777,6 +790,98 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     const stranger = await mint('inbox-stranger');
     expect((await call('GET', `/api/spaces/${t.space}/inbox`, stranger)).statusCode).toBe(404);
     expect((await call('GET', `/api/spaces/${t.space}/counts`, stranger)).statusCode).toBe(404);
+  });
+
+  it('counts: active projects, active areas, open tasks; trashed, archived, completed, done excluded', async () => {
+    const t = await team('counts4');
+    const counts = async () => json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer));
+    expect(await counts()).toEqual({ inbox: 0, projects: 0, areas: 0, tasks: 0 });
+    await create(t.editor, 'projects', { spaceId: t.space, title: 'P1' });
+    const p2 = await create(t.editor, 'projects', { spaceId: t.space, title: 'P2' });
+    const p3 = await create(t.editor, 'projects', { spaceId: t.space, title: 'P3' });
+    const p4 = await create(t.editor, 'projects', { spaceId: t.space, title: 'P4' });
+    await create(t.editor, 'areas', { spaceId: t.space, title: 'A1' });
+    const a2 = await create(t.editor, 'areas', { spaceId: t.space, title: 'A2' });
+    const a3 = await create(t.editor, 'areas', { spaceId: t.space, title: 'A3' });
+    await create(t.editor, 'tasks', { spaceId: t.space, title: 'todo' });
+    await create(t.editor, 'tasks', { spaceId: t.space, title: 'doing', status: 'in_progress' });
+    await create(t.editor, 'tasks', { spaceId: t.space, title: 'done', status: 'done' });
+    const trashedTask = await create(t.editor, 'tasks', { spaceId: t.space, title: 'trashed' });
+    const archivedTask = await create(t.editor, 'tasks', { spaceId: t.space, title: 'archived' });
+    const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
+    await create(t.editor, 'tasks', { spaceId: t.space, title: 'under', folderId: f.id });
+    expect(await counts()).toEqual({ inbox: 5, projects: 4, areas: 3, tasks: 5 });
+    // completed, trashed and archived projects; trashed and archived areas
+    expect(
+      (await call('POST', `/api/projects/${p2.id}/complete`, t.editor, { baseVersion: p2.version }))
+        .statusCode,
+    ).toBe(200);
+    expect((await call('DELETE', `/api/projects/${p3.id}`, t.editor)).statusCode).toBe(204);
+    expect(
+      (await call('POST', `/api/projects/${p4.id}/archive`, t.editor, { baseVersion: p4.version }))
+        .statusCode,
+    ).toBe(200);
+    expect((await call('DELETE', `/api/areas/${a2.id}`, t.editor)).statusCode).toBe(204);
+    expect(
+      (await call('POST', `/api/areas/${a3.id}/archive`, t.editor, { baseVersion: a3.version }))
+        .statusCode,
+    ).toBe(200);
+    // a trashed task, an archived task, a task under a trashed folder
+    expect((await call('DELETE', `/api/tasks/${trashedTask.id}`, t.editor)).statusCode).toBe(204);
+    expect(
+      (
+        await call('POST', `/api/tasks/${archivedTask.id}/archive`, t.editor, {
+          baseVersion: archivedTask.version,
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await call('DELETE', `/api/folders/${f.id}`, t.editor)).statusCode).toBe(204);
+    expect(await counts()).toEqual({ inbox: 3, projects: 1, areas: 1, tasks: 2 });
+    const stranger = await mint('counts4-stranger');
+    expect((await call('GET', `/api/spaces/${t.space}/counts`, stranger)).statusCode).toBe(404);
+  });
+
+  it('counts with tz: open tasks overdue and due today in that zone; unknown tz 400', async () => {
+    const t = await team('counts-tz');
+    // a fixed clock: 22:30 UTC on 10 June 2026 is already 11 June in Auckland
+    clock = Date.parse('2026-06-10T22:30:00Z');
+    try {
+      const today = '2026-06-10';
+      const base = `/api/spaces/${t.space}/counts`;
+      expect(json(await call('GET', `${base}?tz=UTC`, t.viewer))).toEqual({
+        inbox: 0,
+        projects: 0,
+        areas: 0,
+        tasks: 0,
+        tasksOverdue: 0,
+        tasksToday: 0,
+      });
+      const mk = (title: string, extra: object) =>
+        create(t.editor, 'tasks', { spaceId: t.space, title, ...extra });
+      await mk('late', { dueDate: '2020-01-01' });
+      await mk('late doing', { dueDate: '2020-01-02', status: 'in_progress' });
+      await mk('late done', { dueDate: '2020-01-01', status: 'done' });
+      await mk('today', { dueDate: today });
+      await mk('later', { dueDate: '2099-01-01' });
+      await mk('undated', {});
+      const trashed = await mk('late trashed', { dueDate: '2020-01-01' });
+      expect((await call('DELETE', `/api/tasks/${trashed.id}`, t.editor)).statusCode).toBe(204);
+      expect(json(await call('GET', `${base}?tz=UTC`, t.viewer))).toMatchObject({
+        tasks: 5,
+        tasksOverdue: 2,
+        tasksToday: 1,
+      });
+      // without tz the response is unchanged
+      expect(json(await call('GET', base, t.viewer))).not.toHaveProperty('tasksOverdue');
+      // in Auckland it is already the next day: the task due 10 June is overdue there
+      expect(json(await call('GET', `${base}?tz=Pacific/Auckland`, t.viewer))).toMatchObject({
+        tasksOverdue: 3,
+        tasksToday: 0,
+      });
+      expect((await call('GET', `${base}?tz=Mars/Base`, t.viewer)).statusCode).toBe(400);
+    } finally {
+      clock = undefined;
+    }
   });
 
   it('Inbox links: direct links to active projects and areas; trashed or archived ends not listed', async () => {
@@ -817,6 +922,37 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     expect(byId.get(doc.id)!.links).toEqual([]);
   });
 
+  it('Resources item entries carry their direct links to active projects and areas', async () => {
+    const t = await team('res-links');
+    const task = await create(t.editor, 'tasks', {
+      spaceId: t.space,
+      title: 'Filed',
+      home: 'resources',
+    });
+    const doc = await create(t.editor, 'documents', {
+      spaceId: t.space,
+      title: 'Plain',
+      home: 'resources',
+    });
+    const a1 = await create(t.editor, 'areas', { spaceId: t.space, title: 'Home' });
+    const old = await create(t.editor, 'areas', { spaceId: t.space, title: 'Old' });
+    for (const from of [a1, old]) {
+      expect(
+        (
+          await call('POST', '/api/links', t.editor, {
+            from: { type: 'area', id: from.id },
+            to: { type: 'task', id: task.id },
+          })
+        ).statusCode,
+      ).toBe(201);
+    }
+    expect((await call('DELETE', `/api/areas/${old.id}`, t.editor)).statusCode).toBe(204);
+    const items = (await page(t.viewer, `/api/spaces/${t.space}/resources`)).items;
+    const byId = new Map(items.map((i) => [i.id, i]));
+    expect(byId.get(task.id)!.links).toEqual([{ id: a1.id, title: 'Home', kind: 'area' }]);
+    expect(byId.get(doc.id)!.links).toEqual([]);
+  });
+
   it('Resources: folders and items in one order, paginated; trashed folders hide their content', async () => {
     const t = await team('res');
     const f1 = await create(t.editor, 'folders', { spaceId: t.space, title: 'F1' }); // a0
@@ -851,7 +987,38 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
       ['folder', f2.id],
     ]);
     expect(root[1]).toMatchObject({ type: 'task', title: 'T1' });
-    expect(root[0]).toMatchObject({ title: 'F1', parentId: null });
+    expect(root[0]).toMatchObject({ title: 'F1', parentId: null, folderCount: 0, itemCount: 0 });
+    // folder cards count active subfolders and items directly inside (not trashed, not archived)
+    const gone = await create(t.editor, 'documents', {
+      spaceId: t.space,
+      title: 'Gone',
+      folderId: f2.id,
+    });
+    const old = await create(t.editor, 'documents', {
+      spaceId: t.space,
+      title: 'Old',
+      folderId: f2.id,
+    });
+    const gf = await create(t.editor, 'folders', { spaceId: t.space, title: 'G', parentId: f2.id });
+    await create(t.editor, 'events', {
+      spaceId: t.space,
+      title: 'Deep',
+      folderId: sub.id,
+      timezone: 'UTC',
+      startLocal: '2027-01-10T09:00',
+      endLocal: '2027-01-10T10:00',
+    });
+    expect((await call('DELETE', `/api/documents/${gone.id}`, t.editor)).statusCode).toBe(204);
+    expect((await call('DELETE', `/api/folders/${gf.id}`, t.editor)).statusCode).toBe(204);
+    expect(
+      (
+        await call('POST', `/api/documents/${old.id}/archive`, t.editor, {
+          baseVersion: old.version,
+        })
+      ).statusCode,
+    ).toBe(200);
+    const again = await allPages(t.viewer, `/api/spaces/${t.space}/resources`, 2);
+    expect(again.find((e) => e.id === f2.id)).toMatchObject({ folderCount: 1, itemCount: 1 });
     const inF2 = (await page(t.viewer, `/api/spaces/${t.space}/resources?folderId=${f2.id}`)).items;
     expect(inF2.map((e) => [e.entry, e.id])).toEqual([
       ['item', inside.id],

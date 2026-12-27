@@ -359,10 +359,11 @@ to + 1 day` and `recurrence_end_at` null or `> from - 1 day` (`events_range_idx`
   only) → `{ now, overdue, overdueTotal, today, tomorrow, truncated: { today, tomorrow } }`, not paginated.
   `tz` required (IANA, unknown 400); every day boundary is local midnight in `tz` (`@organizer/rules`
   zone code; the clock is `buildApp({ now })`, default `Date.now()`). Items by `kind`: `task` `{ id, title, status, done, dueDate,
-completedAt, completedBy, isRoutine, assignee: { id, name, avatarUrl, former } | null, version }`,
+completedAt, completedBy, isRoutine, assignee: { id, name, avatarUrl, former } | null, version, home }`,
   `routine_completion` `{ id (the completion), taskId, title, done, isRoutine, completedAt, completedBy,
-dueDate }`, `event` (the calendar Occurrence with `id` = event id, plus `location`, `ended`, `dayIndex`,
-  `dayCount`), `project_deadline` `{ id, title, deadline, status }`; every item has `links: [{ id, title,
+dueDate, home }`, `event` (the calendar Occurrence with `id` = event id, plus `location`, `ended`, `dayIndex`,
+  `dayCount`, `home`), `project_deadline` `{ id, title, deadline, status }` (`home` the item's `inbox` |
+  `resources`, a completion its routine's); every item has `links: [{ id, title,
 kind: project|area }]` (direct links to active projects and areas; a deadline: its project's areas), all
   in one query. `now`: timed occurrences of one local day in progress; `overdue`: open tasks due before
   today (a routine once, its current due date) and deadlines before today of active projects, oldest first
@@ -389,7 +390,7 @@ kind: project|area }]` (direct links to active projects and areas; a deadline: i
   member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
 home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Resources root), assignee:
 { id, name, avatarUrl, former } | null, repeatRule, repeatMode, description, links: [{ id, title, kind:
-project|area }], version, createdAt, updatedAt }` (`description` plain text, may be empty; `links` the
+project|area }], completedAt, version, createdAt, updatedAt }` (`completedAt` null when not done; `description` plain text, may be empty; `links` the
   direct links to active projects and areas (`activeInList`; folder links and trashed or archived ends are not listed),
   ordered by each link's position in its owner's list, then the owner id (across owners a tie-break
   only), one more query per page). `repeating=true`: routines
@@ -437,7 +438,9 @@ position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder
   (completed project: 422 `invalid_request`); a new home without `position` appends (Resources: folders and
   items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type` and `links: [{ id, title, kind: project|area }]`
   (direct links to active projects and areas, one more query per page), `home_changed_at desc, id`),
-  `…/resources?folderId=` (`{ entry: "folder" | "item", … }`, and for a folder `{ entry: "link", linkId,
+  `…/resources?folderId=` (`{ entry: "folder" | "item", … }`; a folder entry adds `folderCount` (active
+  subfolders directly inside) and `itemCount` (active items directly inside, its links not counted), an
+  item entry `links: [{ id, title, kind: project|area }]` like the Inbox; and for a folder `{ entry: "link", linkId,
 position, item }` while the item is active, in Resources and not directly in that folder, all by `position, id`; folder not active: 404),
   `…/projects?status=active|completed&sort=&order=&include=&tz=` (PA-17; active: `sort=manual|deadline|
 title|updated|created`, default `manual` = position; `order=asc|desc` (ignored for manual); `deadline`
@@ -451,7 +454,10 @@ title|updated|created`, default `manual` = position; `order=asc|desc` (ignored f
   today's local midnight in `tz`; a series once), and `areas: [{ id, title }]` (project, its link order) or
   `projects: [{ id, title, deadline }]` (area, active not completed); only direct links, active ends
   (`activeInList`); `tz` the client's IANA zone, required with `include` (missing or unknown 400; `today` is no longer read); `…/folders` → `{ folders: [{ id, parentId, title,
-position }] }` (whole active tree, not paginated); `…/counts` → `{ inbox }`. Every list and get uses the
+position }] }` (whole active tree, not paginated); `…/counts?tz=` → `{ inbox, projects, areas, tasks }`
+  (active Inbox items, active projects not completed, active areas, open tasks: todo or in progress);
+  with `tz` (IANA, optional, unknown 400) also `tasksOverdue` and `tasksToday` (open tasks due before /
+  on today's date in that zone). Every list and get uses the
   one visible/active expression of `content/store.ts` (`visibleExpr`, `activeInList`).
 - Link routes (`apps/api/src/routes/links.ts`, helpers `content/links.ts`, shapes in `@organizer/shared`
   `links.ts`; ADR-020, para-model i.1, i.2): `POST /api/links` `{ from: { type: project|area|folder, id },
@@ -473,7 +479,9 @@ toPosition? }` (area only from a project, else 400; `toPosition` = the area's si
 projects, areas }` (no `hiddenArchivedCount`: an item's chips list archived projects and areas too, with
   `archived: true`); entries `{ linkId, position, otherPosition?, type, id, title, status?, version? }` (`status` a
   project's; task entries of a project's or area's `items` carry the task's `status` and `version`,
-  read only, 2026-12-25). Rules in the
+  read only, 2026-12-25; per kind also: an area's project entries `deadline`, task entries `dueDate`,
+  `repeatRule`, `assigneeId`, document entries `updatedAt`, event entries `startsAt`, `endsAt`,
+  `allDay`, `startDate`). Rules in the
   database (`t5_link_check`, locks both ends `for key share`): both ends not trashed (404), neither archived
   (409 `archived`; also a batch entry's `{ error: "archived" }`; removing is allowed), same space (422 `cross_space`), a folder links only
   items in Resources not directly in it (422 `invalid_request`), no duplicate (409 `already_linked`);
@@ -513,7 +521,9 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   with `movedToInbox: true`, a folder returns with its contents (a folder above it still archived: to
   the Resources root, appended, with `movedToRoot: true`), projects and areas with their links;
   `GET /api/spaces/:id/archive?section=inbox|projects|areas|resources&q=` (any member; no `section`: all)
-  → paginated `{ type, id, title, archivedAt, archivedBy }`, newest first (archivedAt desc, id): rows
+  → paginated `{ type, id, title, archivedAt, archivedBy }` (per kind also: projects `status`, projects
+  and areas `linkCount` (linked items not in the trash, archived ones included), tasks `done`, events
+  `startsAt`, `allDay`, `startDate`), newest first (archivedAt desc, id): rows
   whose own `archived_at` is set and that are not trashed (themselves or under a trashed folder). Visible
   (GET by id) includes archived rows; lists, Inbox, counts, Resources (an archived folder: 404), the
   folder tree, projects and areas exclude them (`activeInList`). Creating or moving into an archived
@@ -522,6 +532,7 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   `search.ts`; para-model i.6, i.7): `GET /api/search?q=&spaceId=&limit=&cursor=` (`q` 2–200 characters,
   code points, not trimmed, else 400; `spaceId` a uuid: that space's matches come first, no filter) →
   paginated `SearchItem` `{ type, id, spaceId, spaceName, title, home, folderId, homePath, archived, snippet? }`
+  (tasks also `dueDate`, `done`)
   (`home`: `inbox` | `resources` for items, `resources` for folders, `project` | `area`; `folderId` the
   item's folder or the folder's parent, null otherwise; an archived row keeps its home with `archived: true`)
   (`homePath`: the folders above it, root first, `[]` for the Inbox, the Resources root, projects and

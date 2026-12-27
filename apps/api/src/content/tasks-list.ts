@@ -44,6 +44,7 @@ interface ListRow {
   assignee_former: boolean;
   repeat_rule: string | null;
   repeat_mode: 'by_schedule' | 'from_completion' | 'ask';
+  completed_at: Date | null;
   home_path: { id: string; title: string }[];
 }
 
@@ -205,7 +206,7 @@ export async function listTasks(
              t.updated_at, to_json(t.created_at) #>> '{}' as created_key,
              to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
-             t.repeat_mode
+             t.repeat_mode, t.completed_at
         from tasks t left join users u on u.id = t.assignee_id
        where ${and(where)}
        order by ${orderBy(q, 't')}
@@ -305,6 +306,7 @@ function toEntry(r: ListRow, links: TaskListLink[]): TaskListEntry {
           },
     repeatRule: r.repeat_rule,
     repeatMode: r.repeat_mode,
+    completedAt: r.completed_at === null ? null : iso(r.completed_at),
     links,
     version: r.version,
     createdAt: iso(r.created_at),

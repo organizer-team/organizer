@@ -2,6 +2,7 @@ import type { DB } from '@organizer/db';
 import {
   AreasPage,
   AreasQuery,
+  CountsQuery,
   CountsResponse,
   CreateAreaBody,
   CreateFolderBody,
@@ -29,6 +30,7 @@ import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { decodeCursor, toPage } from '../content/cursor.js';
 import { apiFields } from '../content/history.js';
+import { localDay } from '../content/agenda-days.js';
 import { listAreas, listProjects } from '../content/para-lists.js';
 import { PARA_FIELD_COLUMNS, toArea, toFolder, toProject } from '../content/para-map.js';
 import { positionAfter } from '../content/position.js';
@@ -394,19 +396,35 @@ export function registerParaRoutes(
   app.get('/api/spaces/:id/counts', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
-    const inbox = await tx(me.id, async (trx) => {
+    const { tz } = parse(CountsQuery, request.query);
+    const today = tz === undefined ? undefined : localDay(tz, now()).today;
+    const counts = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, id);
+      const openTasks = (cmp: RawBuilder<unknown>) => sql`(select count(*) from tasks t
+                 where t.space_id = ${id} and t.status in ('todo', 'in_progress')
+                   and t.due_date ${cmp} and ${activeInList('task')})::int`;
+      const chips =
+        today === undefined
+          ? sql``
+          : sql`, ${openTasks(sql`< ${today}::date`)} as "tasksOverdue",
+                 ${openTasks(sql`= ${today}::date`)} as "tasksToday"`;
       const part = (kind: ItemKind) => sql`
         select count(*) from ${sql.table(TABLE[kind])} t
          where t.space_id = ${id} and t.home = 'inbox' and ${activeInList(kind)}`;
-      const { rows } = await sql<{ n: number }>`
+      const { rows } = await sql<{ inbox: number; projects: number; areas: number; tasks: number }>`
         ${liveFoldersCte(id)}
-        select ((${part('document')}) + (${part('task')}) + (${part('event')}))::int as n`.execute(
-        trx,
-      );
-      return rows[0]?.n ?? 0;
+        select ((${part('document')}) + (${part('task')}) + (${part('event')}))::int as inbox,
+               (select count(*) from projects t
+                 where t.space_id = ${id} and t.status = 'active'
+                   and ${activeInList('project')})::int as projects,
+               (select count(*) from areas t
+                 where t.space_id = ${id} and ${activeInList('area')})::int as areas,
+               (select count(*) from tasks t
+                 where t.space_id = ${id} and t.status in ('todo', 'in_progress')
+                   and ${activeInList('task')})::int as tasks${chips}`.execute(trx);
+      return rows[0] ?? { inbox: 0, projects: 0, areas: 0, tasks: 0 };
     });
-    return CountsResponse.parse({ inbox });
+    return CountsResponse.parse(counts);
   });
 
   // Resources: the subfolders, items and (folders only) links of a folder (or the root) in ONE order
@@ -480,9 +498,37 @@ export function registerParaRoutes(
       if (folderIds.length > 0) {
         const { rows: fs } = await sql<RowOf['folder']>`
           select * from folders where id = any(${folderIds}::uuid[])`.execute(trx);
-        for (const f of fs) loaded.set(f.id, { ...toFolder(f), entry: 'folder' });
+        // what each folder holds directly: active subfolders and active items (one query)
+        const itemPart = (kind: ItemKind) => sql`
+          select t.folder_id as id, 0 as folders, 1 as items from ${sql.table(TABLE[kind])} t
+           where t.space_id = ${id} and t.home = 'resources'
+             and t.folder_id = any(${folderIds}::uuid[]) and ${activeInList(kind)}`;
+        const { rows: cs } = await sql<{ id: string; folders: number; items: number }>`
+          ${liveFoldersCte(id)}
+          select x.id, sum(x.folders)::int as folders, sum(x.items)::int as items from (
+            select t.parent_id as id, 1 as folders, 0 as items from folders t
+             where t.space_id = ${id} and t.parent_id = any(${folderIds}::uuid[])
+               and ${activeInList('folder')}
+            union all ${itemPart('document')} union all ${itemPart('task')}
+            union all ${itemPart('event')}
+          ) x group by x.id`.execute(trx);
+        const countOf = new Map(cs.map((c) => [c.id, c]));
+        for (const f of fs) {
+          const c = countOf.get(f.id);
+          loaded.set(f.id, {
+            ...toFolder(f),
+            entry: 'folder',
+            folderCount: c?.folders ?? 0,
+            itemCount: c?.items ?? 0,
+          });
+        }
       }
-      return { rows, loaded };
+      const links = await inboxLinksOf(
+        trx,
+        id,
+        page.filter((r) => r.type !== 'folder' && r.type !== 'link').map((r) => r.id),
+      );
+      return { rows, loaded, links };
     });
     return ResourcesPage.parse(
       toPage(
@@ -498,7 +544,9 @@ export function registerParaRoutes(
             };
           }
           const v = result.loaded.get(r.id)!;
-          return r.type === 'folder' ? v : { ...v, entry: 'item' };
+          return r.type === 'folder'
+            ? v
+            : { ...v, entry: 'item', links: result.links.get(r.id) ?? [] };
         },
         (r) => [r.position, r.id],
       ),

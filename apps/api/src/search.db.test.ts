@@ -332,6 +332,9 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
       homePath: [],
       archived: false,
     });
+    // tasks carry their due date and done; other kinds do not
+    expect(all[1]).toMatchObject({ type: 'task', dueDate: null, done: false });
+    expect(all[0]).not.toHaveProperty('dueDate');
     expect(all[6]!.snippet).toEqual({
       text: `some words about ${m} here`,
       match: [17, 17 + m.length],
@@ -502,7 +505,7 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     const inFolder = await mk('documents', 'in-folder', { folderId: folder.id });
     const project = await mk('projects', 'proj');
     const area = await mk('areas', 'area');
-    const archivedInbox = await mk('tasks', 'archived');
+    const archivedInbox = await mk('tasks', 'archived', { dueDate: '2020-01-02', status: 'done' });
     expect(
       (
         await call('POST', `/api/tasks/${archivedInbox.id}/archive`, t.editor, {
@@ -522,6 +525,8 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
       home: 'inbox',
       folderId: null,
       archived: true,
+      dueDate: '2020-01-02',
+      done: true,
     });
     expect(got.size).toBe(8);
   });

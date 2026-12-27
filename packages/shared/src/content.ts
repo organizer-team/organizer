@@ -252,6 +252,8 @@ export const TaskListEntry = z.object({
   /** Routines: the rule (null: not repeating) and the mode. */
   repeatRule: z.string().nullable(),
   repeatMode: RepeatMode,
+  /** When the task was set done (null when not done). */
+  completedAt: Timestamp.nullable(),
   /** Direct links to active projects and areas, by link position in the owner's list, then owner id. */
   links: z.array(TaskListLink),
   version: z.number().int().min(1),

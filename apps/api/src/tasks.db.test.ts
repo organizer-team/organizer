@@ -587,6 +587,15 @@ describe.skipIf(!adminUrl)(
         );
         expect(ids(await list(t.viewer, t.space, 'includeDone=false'))).toEqual(dueOrder(ACTIVE));
         expect(ids(await list(t.viewer, t.space, 'status=done'))).toEqual([tk.t5!.id]);
+        // completedAt: set on done rows, null on open ones
+        const withDone = (await list(t.viewer, t.space, 'includeDone=true')) as unknown as {
+          id: string;
+          completedAt: string | null;
+        }[];
+        for (const e of withDone) {
+          if (e.id === tk.t5!.id) expect(e.completedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+          else expect(e.completedAt).toBeNull();
+        }
         expect(ids(await list(t.viewer, t.space, 'status=done,in_progress'))).toEqual(
           dueOrder(['t2', 't5']),
         );
@@ -874,6 +883,7 @@ describe.skipIf(!adminUrl)(
         expect(Object.keys(get('t1')).sort()).toEqual(
           [
             'assignee',
+            'completedAt',
             'createdAt',
             'done',
             'dueDate',

@@ -244,7 +244,7 @@ describe.skipIf(!adminUrl)(
       expect(ids(await allPages(t.editor, `/api/spaces/${t.space}/tasks`, 50))).not.toContain(
         task.id,
       );
-      expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.editor))).toEqual({
+      expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.editor))).toMatchObject({
         inbox: 0,
       });
       // read only
@@ -630,6 +630,80 @@ describe.skipIf(!adminUrl)(
       expect((await call('DELETE', `/api/links/${prTask.id}`, t.editor)).statusCode).toBe(204);
     });
 
+    it('GET /api/spaces/:id/archive: per-kind summary (status, linkCount, done, event start)', async () => {
+      const t = await team('list-meta');
+      const pr = await create(t.editor, 'projects', { spaceId: t.space, title: 'Proj' });
+      const ar = await create(t.editor, 'areas', { spaceId: t.space, title: 'Area' });
+      const live = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Live' });
+      const doc = await create(t.editor, 'documents', { spaceId: t.space, title: 'Doc' });
+      const gone = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Gone' });
+      for (const to of [
+        { type: 'task', id: live.id },
+        { type: 'document', id: doc.id },
+        { type: 'task', id: gone.id },
+      ]) {
+        await call('POST', '/api/links', t.editor, { from: { type: 'project', id: pr.id }, to });
+      }
+      await call('POST', '/api/links', t.editor, {
+        from: { type: 'area', id: ar.id },
+        to: { type: 'task', id: live.id },
+      });
+      expect((await call('DELETE', `/api/tasks/${gone.id}`, t.editor)).statusCode).toBe(204);
+      const done = await create(t.editor, 'tasks', {
+        spaceId: t.space,
+        title: 'Done',
+        status: 'done',
+      });
+      const ev = await create(t.editor, 'events', {
+        spaceId: t.space,
+        title: 'Ev',
+        timezone: 'UTC',
+        allDay: true,
+        startDate: '2027-01-08',
+        endDate: '2027-01-08',
+      });
+      const pr2 = await create(t.editor, 'projects', { spaceId: t.space, title: 'Finished' });
+      const completed = json(
+        await call('POST', `/api/projects/${pr2.id}/complete`, t.editor, {
+          baseVersion: pr2.version,
+        }),
+      );
+      for (const [path, o] of [
+        ['projects', pr],
+        ['areas', ar],
+        ['tasks', done],
+        ['events', ev],
+        ['projects', completed],
+      ] as const) {
+        expect((await archive(t.editor, path, o)).statusCode).toBe(200);
+      }
+      const all = await allPages(t.viewer, `/api/spaces/${t.space}/archive`, 10);
+      const by = (id: string) => all.find((e) => e.id === id)!;
+      expect(by(pr.id)).toMatchObject({ status: 'active', linkCount: 2 });
+      expect(by(completed.id)).toMatchObject({ status: 'completed', linkCount: 0 });
+      expect(by(ar.id)).toMatchObject({ linkCount: 1 });
+      expect(by(ar.id)).not.toHaveProperty('status');
+      expect(by(done.id)).toMatchObject({ done: true });
+      // archived with its items: they are archived too and still count
+      const pr3 = await create(t.editor, 'projects', { spaceId: t.space, title: 'With items' });
+      const own = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Own' });
+      await call('POST', '/api/links', t.editor, {
+        from: { type: 'project', id: pr3.id },
+        to: { type: 'task', id: own.id },
+      });
+      expect(
+        (await archive(t.editor, 'projects', pr3, { linkedItems: 'archive' })).statusCode,
+      ).toBe(200);
+      const again = await allPages(t.viewer, `/api/spaces/${t.space}/archive`, 10);
+      expect(again.find((e) => e.id === pr3.id)).toMatchObject({ linkCount: 1 });
+      expect(again.find((e) => e.id === own.id)).toBeDefined();
+      expect(by(ev.id)).toMatchObject({
+        startsAt: '2027-01-08T00:00:00.000Z',
+        allDay: true,
+        startDate: '2027-01-08',
+      });
+    });
+
     it('GET /api/spaces/:id/archive: sections, q, newest first, pagination, trash excluded', async () => {
       const t = await team('list');
       const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'Old folder' });
@@ -667,6 +741,7 @@ describe.skipIf(!adminUrl)(
         title: 'Area',
         archivedAt: expect.any(String),
         archivedBy: t.editorId,
+        linkCount: 0,
       });
       const section = async (s: string) =>
         ids(await allPages(t.editor, `/api/spaces/${t.space}/archive?section=${s}`, 10));

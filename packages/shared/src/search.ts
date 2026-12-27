@@ -62,6 +62,9 @@ export const SearchItem = z.object({
   folderId: z.uuid().nullable(),
   homePath: z.array(HomePathEntry),
   archived: z.boolean(),
+  /** Tasks only: the due date (`YYYY-MM-DD` or null) and whether it is done. */
+  dueDate: z.string().nullable().optional(),
+  done: z.boolean().optional(),
   snippet: SearchSnippet.optional(),
 });
 export type SearchItem = z.infer<typeof SearchItem>;

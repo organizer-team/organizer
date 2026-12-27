@@ -48,6 +48,36 @@ interface LinkedRow {
   title: string;
   status: ProjectStatus | TaskStatus | null;
   version?: number | null;
+  due_date?: string | null;
+  repeat_rule?: string | null;
+  assignee_id?: string | null;
+  updated_at?: Date | string | null;
+  starts_at?: Date | string | null;
+  ends_at?: Date | string | null;
+  all_day?: boolean | null;
+  start_date?: string | null;
+  deadline?: string | null;
+}
+
+const isoOf = (d: Date | string) => new Date(d).toISOString();
+
+/** The optional per-kind summary fields of a linked end (only those the row has). */
+function extras(r: LinkedRow) {
+  const out: Record<string, unknown> = {};
+  if (r.type === 'task') {
+    out.dueDate = r.due_date ?? null;
+    out.repeatRule = r.repeat_rule ?? null;
+    out.assigneeId = r.assignee_id ?? null;
+  }
+  if (r.type === 'document' && r.updated_at) out.updatedAt = isoOf(r.updated_at);
+  if (r.type === 'event' && r.starts_at && r.ends_at) {
+    out.startsAt = isoOf(r.starts_at);
+    out.endsAt = isoOf(r.ends_at);
+    out.allDay = r.all_day === true;
+    out.startDate = r.start_date ?? null;
+  }
+  if (r.type === 'project' && r.deadline !== undefined) out.deadline = r.deadline;
+  return out;
 }
 
 const toLinked = (r: LinkedRow) => ({
@@ -59,6 +89,7 @@ const toLinked = (r: LinkedRow) => ({
   title: r.title,
   ...(r.status === null ? {} : { status: r.status }),
   ...(r.version === null || r.version === undefined ? {} : { version: Number(r.version) }),
+  ...extras(r),
 });
 
 /** Active items linked by `owner` (`project_id`, `area_id`), in the owner's order. */
@@ -71,7 +102,15 @@ async function linkedItems(
   const part = (kind: ItemKind) => sql`
     select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, t.title,
            ${kind === 'task' ? sql`t.status::text` : sql`null::text`} as status,
-           ${kind === 'task' ? sql`t.version` : sql`null::int`} as version
+           ${kind === 'task' ? sql`t.version` : sql`null::int`} as version,
+           ${kind === 'task' ? sql`t.due_date::text` : sql`null::text`} as due_date,
+           ${kind === 'task' ? sql`t.repeat_rule` : sql`null::text`} as repeat_rule,
+           ${kind === 'task' ? sql`t.assignee_id` : sql`null::uuid`} as assignee_id,
+           ${kind === 'document' ? sql`greatest(t.updated_at, coalesce(t.content_updated_at, t.updated_at))` : sql`t.updated_at`} as updated_at,
+           ${kind === 'event' ? sql`t.start_at` : sql`null::timestamptz`} as starts_at,
+           ${kind === 'event' ? sql`t.end_at` : sql`null::timestamptz`} as ends_at,
+           ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
+           ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date
       from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${activeInList(kind)}`;
   const { rows } = await sql<LinkedRow>`
@@ -224,7 +263,8 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
       const area = await getLive(trx, 'area', id);
       const { rows: projects } = await sql<LinkedRow>`
         select pa.id as link_id, pa.area_position as position, pa.project_position as other,
-               'project' as type, t.id, t.title, t.status::text as status
+               'project' as type, t.id, t.title, t.status::text as status,
+               t.deadline::text as deadline
           from project_areas pa join projects t on t.id = pa.project_id
          where pa.area_id = ${id} and ${activeInList('project')}
          order by pa.area_position, pa.id`.execute(trx);

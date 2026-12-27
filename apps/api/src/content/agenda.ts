@@ -58,6 +58,7 @@ interface TaskRow {
   completed_by: string | null;
   is_routine: boolean;
   version: number;
+  home: 'inbox' | 'resources';
   assignee_id: string | null;
   assignee_name: string | null;
   assignee_avatar_url: string | null;
@@ -80,6 +81,7 @@ interface CompletionRow {
   completed_at: Date;
   completed_by: string | null;
   due_date: string | null;
+  home: 'inbox' | 'resources';
 }
 
 interface LinkRow {
@@ -159,6 +161,7 @@ function toTaskItem(r: TaskRow, links: AgendaLink[]): AgendaTask {
             former: r.assignee_former,
           },
     version: r.version,
+    home: r.home,
     links,
   };
 }
@@ -211,7 +214,7 @@ export async function loadAgenda(
   let completionRows: CompletionRow[] = [];
   if (types.has('tasks')) {
     const cols = sql`t.id, t.title, t.status, t.due_date, t.completed_at, t.completed_by,
-        t.repeat_rule is not null as is_routine, t.version, t.assignee_id,
+        t.repeat_rule is not null as is_routine, t.version, t.home, t.assignee_id,
         u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url,
         ${formerExpr} as assignee_former, count(*) over () as total`;
     const from = sql`from tasks t left join users u on u.id = t.assignee_id
@@ -243,7 +246,7 @@ export async function loadAgenda(
     if (showDone) {
       ({ rows: completionRows } = await sql<CompletionRow>`
         ${cte}
-        select c.id, c.task_id, t.title, c.completed_at, c.completed_by, c.due_date
+        select c.id, c.task_id, t.title, c.completed_at, c.completed_by, c.due_date, t.home
           from task_completions c join tasks t on t.id = c.task_id
          where c.space_id = ${spaceId} and t.space_id = ${spaceId} and ${activeInList('task')}
            and c.completed_at >= ${todayStart}::timestamptz
@@ -307,6 +310,13 @@ export async function loadAgenda(
     }
   }
   const linksOf = (id: string) => links.get(id) ?? [];
+  // the home of every event (one query; the calendar's occurrences do not carry it)
+  const eventHomes = new Map<string, 'inbox' | 'resources'>();
+  if (eventIds.length > 0) {
+    const { rows } = await sql<{ id: string; home: 'inbox' | 'resources' }>`
+      select id, home from events where id = any(${eventIds}::uuid[])`.execute(trx);
+    for (const r of rows) eventHomes.set(r.id, r.home);
+  }
 
   // events: covered days, the Now block, the link filter and showPast
   const nowMs = day.now.getTime();
@@ -337,6 +347,7 @@ export async function loadAgenda(
         ended,
         dayIndex: index,
         dayCount: count,
+        home: eventHomes.get(eventId) ?? 'inbox',
         links: linksOf(eventId),
       };
       const single = !o.allDay && count === 1;
@@ -393,6 +404,7 @@ export async function loadAgenda(
     completedAt: r.completed_at.toISOString(),
     completedBy: r.completed_by,
     dueDate: r.due_date,
+    home: r.home,
     links: linksOf(r.task_id),
   }));
   const KIND_RANK = { event: 0, task: 1, routine_completion: 2, project_deadline: 3 } as const;

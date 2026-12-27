@@ -95,10 +95,29 @@ export type InboxPage = z.infer<typeof InboxPage>;
  * one order by `position, id`. The root has no links.
  */
 export const ResourceEntry = z.union([
-  Folder.extend({ entry: z.literal('folder') }),
-  DocumentMeta.extend({ entry: z.literal('item'), type: z.literal('document') }),
-  Task.extend({ entry: z.literal('item'), type: z.literal('task') }),
-  CalendarEvent.extend({ entry: z.literal('item'), type: z.literal('event') }),
+  Folder.extend({
+    entry: z.literal('folder'),
+    /** Active subfolders directly inside it. */
+    folderCount: z.number().int().min(0),
+    /** Active items directly inside it (links of the folder not counted). */
+    itemCount: z.number().int().min(0),
+  }),
+  // `links`: direct links to active projects and areas (like the Inbox)
+  DocumentMeta.extend({
+    entry: z.literal('item'),
+    type: z.literal('document'),
+    links: z.array(TaskListLink),
+  }),
+  Task.extend({
+    entry: z.literal('item'),
+    type: z.literal('task'),
+    links: z.array(TaskListLink),
+  }),
+  CalendarEvent.extend({
+    entry: z.literal('item'),
+    type: z.literal('event'),
+    links: z.array(TaskListLink),
+  }),
   z.object({
     entry: z.literal('link'),
     linkId: z.uuid(),
@@ -167,9 +186,24 @@ export type ProjectsPage = z.infer<typeof ProjectsPage>;
 export const AreasPage = page(AreaListEntry);
 export type AreasPage = z.infer<typeof AreasPage>;
 
-/** `GET /api/spaces/:id/counts`. */
-export const CountsResponse = z.object({ inbox: z.number().int().min(0) });
+/**
+ * `GET /api/spaces/:id/counts`: active Inbox items, active projects (not completed), active areas and
+ * open tasks (todo or in progress); all active only (not trashed, not archived).
+ */
+export const CountsResponse = z.object({
+  inbox: z.number().int().min(0),
+  projects: z.number().int().min(0),
+  areas: z.number().int().min(0),
+  tasks: z.number().int().min(0),
+  /** Only with `?tz=`: open tasks due before / on today's date in that zone (the Tasks chips). */
+  tasksOverdue: z.number().int().min(0).optional(),
+  tasksToday: z.number().int().min(0).optional(),
+});
 export type CountsResponse = z.infer<typeof CountsResponse>;
+
+/** `GET /api/spaces/:id/counts?tz=`: the client's IANA zone (optional; adds the task chip counts). */
+export const CountsQuery = z.object({ tz: TimeZone.optional() });
+export type CountsQuery = z.infer<typeof CountsQuery>;
 
 // ---------------------------------------------------------------- queries
 
