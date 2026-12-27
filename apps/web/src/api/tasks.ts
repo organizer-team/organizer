@@ -12,6 +12,7 @@ import { todayLocal } from '../lib/dates.ts';
 import { markPending, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
+import { useUndoCompletion } from './completions.ts';
 import { pageLinksFilter, updateLinkedItems } from './task.ts';
 import { entityKey, listKey } from './keys.ts';
 import { PAGE_LIMIT } from './para.ts';
@@ -117,6 +118,7 @@ export type ToggleTask = ToggleInput['task'];
 export function useToggleTask(spaceId: string) {
   const api = useApi();
   const qc = useQueryClient();
+  const undoCompletion = useUndoCompletion(spaceId);
   const refresh = () =>
     Promise.all([
       ...lists(spaceId).map((queryKey) => qc.invalidateQueries({ queryKey })),
@@ -176,22 +178,22 @@ export function useToggleTask(spaceId: string) {
       showUpdateFailed();
     },
     onSuccess: (r, { task }) => {
+      // the task's own cache (read before the change by the quick check, kept 30 s) gets the answer,
+      // so the completion's undo compares against the version the change produced
+      qc.setQueryData(entityKey('task', task.id), r.kind === 'routine' ? r.result.task : r.task);
       if (task.done) return;
       const undo = async () => {
+        if (r.kind === 'routine' && r.result.completion) {
+          // one place handles the 409 and the refresh
+          await undoCompletion(task.id, r.result.completion.id, r.result.task.version);
+          return;
+        }
         try {
-          if (r.kind === 'routine' && r.result.completion)
-            await api.request(
-              'POST',
-              `/api/tasks/${task.id}/completions/${r.result.completion.id}/undo`,
-              { body: { baseVersion: r.result.task.version }, schema: Task },
-            );
-          else {
-            const version = r.kind === 'routine' ? r.result.task.version : r.task.version;
-            await api.request('PATCH', `/api/tasks/${task.id}`, {
-              body: { baseVersion: version, status: task.status === 'done' ? 'todo' : task.status },
-              schema: Task,
-            });
-          }
+          const version = r.kind === 'routine' ? r.result.task.version : r.task.version;
+          await api.request('PATCH', `/api/tasks/${task.id}`, {
+            body: { baseVersion: version, status: task.status === 'done' ? 'todo' : task.status },
+            schema: Task,
+          });
         } catch {
           showUpdateFailed();
         }

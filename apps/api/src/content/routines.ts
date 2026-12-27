@@ -7,7 +7,7 @@ import {
   parseRule,
   type Rule,
 } from '@organizer/rules';
-import type { CompleteTaskBody, TaskCompletion } from '@organizer/shared';
+import type { CompleteTaskBody, TaskCompletion, TaskCompletionEntry } from '@organizer/shared';
 import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { ApiError, archived, editConflict, invalidRequest, notFound } from '../errors.js';
@@ -161,6 +161,12 @@ export const toCompletion = (r: CompletionRow): TaskCompletion => ({
   nextDueDate: r.next_due_date,
 });
 
+/** A list entry: the completion plus the task version it produced. */
+const toCompletionEntry = (r: CompletionRow): TaskCompletionEntry => ({
+  ...toCompletion(r),
+  taskVersion: r.task_version,
+});
+
 /**
  * `POST /api/tasks/:id/complete` (para-model e.3): the task locked; 404 not visible, 403 viewer, 409
  * archived; `baseVersion` above the current version 422; `completedOn` within one day of the server's
@@ -263,7 +269,7 @@ export async function listCompletions(
   trx: Transaction<DB>,
   id: string,
   q: { limit: number; cursor?: string },
-): Promise<{ items: TaskCompletion[]; nextCursor: string | null }> {
+): Promise<{ items: TaskCompletionEntry[]; nextCursor: string | null }> {
   const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, CompletionCursor);
   await getLive(trx, 'task', id);
   const { rows } = await sql<CompletionRow>`
@@ -272,5 +278,5 @@ export async function listCompletions(
        ${after === undefined ? sql`` : sql`and (c.completed_at, c.id) < (${after[0]}::timestamptz, ${after[1]}::uuid)`}
      order by c.completed_at desc, c.id desc
      limit ${q.limit + 1}`.execute(trx);
-  return toPage(rows, q.limit, toCompletion, (r) => [r.at_key, r.id]);
+  return toPage(rows, q.limit, toCompletionEntry, (r) => [r.at_key, r.id]);
 }

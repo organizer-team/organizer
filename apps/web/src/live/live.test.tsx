@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createQueryClient } from '../App.tsx';
+import { taskCompletionsKey } from '../api/completions.ts';
 import { spacesKey } from '../api/hooks.ts';
 import { entityKey, entityMutationKey, linksKey, listKey } from '../api/keys.ts';
 import {
@@ -129,6 +130,18 @@ describe('applyLiveMessage', () => {
     );
     expect(stale(qc, projectLinks)).toBe(true);
     expect(stale(qc, areaLinks)).toBe(true);
+  });
+
+  it("task.updated refreshes that task's completions (the undo line and the Agenda mark)", () => {
+    const qc = createQueryClient();
+    const id = project(9).id;
+    const key = taskCompletionsKey(id);
+    const other = taskCompletionsKey(project(8).id);
+    qc.setQueryData(key, { items: [], nextCursor: null });
+    qc.setQueryData(other, { items: [], nextCursor: null });
+    applyLiveMessage(qc, { type: 'task.updated', id, spaceId: S, version: 3 }, { meId: undefined });
+    expect(stale(qc, key)).toBe(true);
+    expect(stale(qc, other)).toBe(false);
   });
 
   it('an item change refreshes link lists of its own space only', () => {

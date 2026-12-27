@@ -1,4 +1,4 @@
-import type { Task, TaskListEntry } from '@organizer/shared';
+import type { Task, TaskCompletionEntry, TaskListEntry } from '@organizer/shared';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
@@ -19,7 +19,7 @@ import { TasksPage } from '../../pages/TasksPage.tsx';
 import { API, server, testApi } from '../../test/msw.ts';
 import { area, fullTask, project, taskEntry, uuid } from '../../test/para-fixtures.ts';
 import { newTaskPath, panelBase, TaskPanelRoute } from './PanelLayout.tsx';
-import { createdLine } from './TaskPanel.tsx';
+import { createdLine, lastDoneWhen } from './TaskPanel.tsx';
 import { chooseOption, listboxOf } from '../../test/select.ts';
 
 const S = personalSpace.id;
@@ -32,7 +32,7 @@ interface Call {
 }
 
 /** An in-memory task store behind MSW: GET/PATCH/complete/create, the Tasks list, links, members. */
-function taskServer(initial: Task[], spaceId = S) {
+function taskServer(initial: Task[], spaceId = S, completions: TaskCompletionEntry[] = []) {
   const store = new Map(initial.map((t) => [t.id, t]));
   const calls: Call[] = [];
   const record = async (request: Request) => {
@@ -82,6 +82,9 @@ function taskServer(initial: Task[], spaceId = S) {
     ),
     http.get(`${API}/api/tasks/:id/links`, () =>
       HttpResponse.json({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
+    ),
+    http.get(`${API}/api/tasks/:id/completions`, () =>
+      HttpResponse.json({ items: completions.slice(0, 1), nextCursor: null }),
     ),
     http.get(`${API}/api/tasks/:id`, ({ params }) => {
       const t = store.get(params.id as string);
@@ -1276,5 +1279,85 @@ describe('createdLine', () => {
         now,
       ),
     ).not.toMatch(/edited|by/);
+  });
+});
+
+describe('last done (routines)', () => {
+  const routine = (over: Partial<Task> = {}) =>
+    fullTask(taskEntry(1, { repeatRule: 'FREQ=DAILY', repeatMode: 'by_schedule' }), {
+      dueDate: '2030-01-02',
+      version: 5,
+      ...over,
+    });
+  const done = (over: Partial<TaskCompletionEntry> = {}): TaskCompletionEntry => ({
+    id: uuid(7001),
+    completedAt: new Date().toISOString(),
+    completedBy: sampleMe.id,
+    dueDate: '2030-01-01',
+    nextDueDate: '2030-01-02',
+    taskVersion: 5,
+    ...over,
+  });
+  const line = async () => within(await panel()).findByTestId('last-done');
+
+  it('lastDoneWhen: today, yesterday, else the date', () => {
+    const now = new Date(2030, 0, 10, 12, 0);
+    expect(lastDoneWhen(new Date(2030, 0, 10, 8, 5).toISOString(), now)).toBe('today, 08:05');
+    expect(lastDoneWhen(new Date(2030, 0, 9, 23, 0).toISOString(), now)).toBe('yesterday, 23:00');
+    expect(lastDoneWhen(new Date(2030, 0, 3, 7, 30).toISOString(), now)).toMatch(/3.*07:30$/);
+  });
+
+  it('shows "Last done … by you" with Undo; Undo restores the task at once', async () => {
+    const { calls, store } = taskServer([routine()], S, [done()]);
+    const restored = routine({ dueDate: '2030-01-01', version: 6 });
+    server.use(
+      http.post(`${API}/api/tasks/:id/completions/:cid/undo`, async ({ request, params }) => {
+        calls.push({
+          method: 'POST',
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        });
+        expect(params.cid).toBe(uuid(7001));
+        store.set(restored.id, restored);
+        return HttpResponse.json(restored);
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${routine().id}`);
+    expect(await line()).toHaveTextContent(/^Last done today, \d\d:\d\d by you/);
+    await userEvent.click(within(await line()).getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: `/api/tasks/${routine().id}/completions/${uuid(7001)}/undo`,
+        body: { baseVersion: 5 },
+      }),
+    );
+    expect(await screen.findByText('Completion undone')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('due-text')).toHaveTextContent(/1 Jan/));
+  });
+
+  it('another member and a changed task: no Undo, the hint instead', async () => {
+    taskServer([routine({ version: 7 })], S, [done({ completedBy: OTHER })]);
+    renderAt(`/s/${S}/tasks/${routine().id}`);
+    const l = await line();
+    expect(l).toHaveTextContent('by Sam Lee');
+    expect(l).toHaveTextContent('Changed since; use History');
+    expect(within(l).queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('no completion yet: no line', async () => {
+    taskServer([routine()], S, []);
+    renderAt(`/s/${S}/tasks/${routine().id}`);
+    await titleBox();
+    await waitFor(() => expect(screen.queryByTestId('last-done')).toBeNull());
+  });
+
+  it('viewer: the line without Undo', async () => {
+    const viewer = sampleSpaces[2]!;
+    taskServer([{ ...routine(), spaceId: viewer.id }], viewer.id, [done()]);
+    renderAt(`/s/${viewer.id}/tasks/${routine().id}`);
+    const l = await line();
+    expect(l).toHaveTextContent(/^Last done today/);
+    expect(within(l).queryByRole('button')).toBeNull();
   });
 });

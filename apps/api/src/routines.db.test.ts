@@ -189,6 +189,7 @@ describe.skipIf(!adminUrl)(
       completedBy: string | null;
       dueDate: string | null;
       nextDueDate: string | null;
+      taskVersion: number;
     }
     const json = (res: { json: () => unknown }) => res.json() as Obj;
 
@@ -479,8 +480,16 @@ describe.skipIf(!adminUrl)(
     it('completions: paginated, newest first, any member', async () => {
       const r = await create(t.editor, { repeatRule: 'FREQ=DAILY', dueDate: T });
       const made: string[] = [];
-      for (let i = 0; i < 3; i++) made.push((await completeOk(t.editor, r)).completion!.id);
+      const versions: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const c = await completeOk(t.editor, r);
+        made.push(c.completion!.id);
+        versions.push(c.task.version as number);
+      }
       const all = await completions(t.viewer, r.id);
+      // taskVersion: the task version each completion produced (the latest = the task's version)
+      expect(all.items.map((c) => c.taskVersion)).toEqual([...versions].reverse());
+      expect(all.items[0]!.taskVersion).toBe((await getTask(t.viewer, r.id)).version);
       expect(all.items.map((c) => c.id)).toEqual([...made].reverse());
       expect(all.nextCursor).toBeNull();
       expect(all.items.map((c) => c.dueDate)).toEqual([day(2), day(1), T]);
