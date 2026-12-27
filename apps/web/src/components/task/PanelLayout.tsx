@@ -8,7 +8,6 @@ import {
   type To,
 } from 'react-router';
 import { NEW_TASK, type Owner } from '../../api/task.ts';
-import { cn } from '../../lib/utils.ts';
 import { EventPanel, type EventPrefill } from '../event/EventPanel.tsx';
 import { TaskPanel } from './TaskPanel.tsx';
 
@@ -91,8 +90,8 @@ export function usePanelLink(base: string, kind: 'task' | 'event' = 'task') {
 }
 
 /**
- * The list screen with the panel route beside it: ≥ 1024 px side by side (the list stays usable);
- * narrower, the panel replaces the list. Focus returns to the task's row when the panel closes.
+ * The list screen with the panel route over it: the task or event card is an overlay sheet (the
+ * screen stays underneath). Focus returns to the task's row when the sheet closes.
  */
 export function PanelLayout({
   base,
@@ -121,10 +120,8 @@ export function PanelLayout({
   }, [taskId]);
   const context: PanelContext = { base, owner };
   return (
-    <div className="flex items-start gap-6">
-      <div className={cn('min-w-0 flex-1', taskId !== undefined && 'hidden lg:block')}>
-        {children}
-      </div>
+    <div className="min-w-0">
+      {children}
       <Outlet context={context} />
     </div>
   );

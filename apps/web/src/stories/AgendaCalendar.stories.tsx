@@ -302,9 +302,19 @@ const agendaFilters: Story = {
     [agendaPrefsKey(S)]: { people: { kind: 'me' }, links: null, showTomorrow: false },
   }),
   ...wide,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'People: Me' }));
+  play: async ({ canvas }) => {
     await canvas.findByRole('checkbox', { name: 'Sam Lee' });
+  },
+};
+/** Below 1280 px: the Filters button opens the panel in an overlay sheet. */
+const agendaFiltersOverlay: Story = {
+  render: agendaScreen(fullDay, {
+    [agendaPrefsKey(S)]: { people: { kind: 'me' }, links: null, showTomorrow: true },
+  }),
+  ...narrowVp,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: /^Filters/ }));
+    await screen.findByRole('checkbox', { name: 'Sam Lee' });
   },
 };
 const calendarWeek: Story = { render: calendarScreen('week'), ...wide };
@@ -324,8 +334,9 @@ const scopeDialog: Story = { render: () => <ScopeStory /> };
 const eventScope: Story = {
   render: eventScreen(recurringEvent),
   ...wide,
-  play: async ({ canvas, userEvent }) => {
-    const title = await canvas.findByLabelText('Title');
+  play: async ({ userEvent }) => {
+    // the event card is a sheet in a portal (outside the canvas)
+    const title = await screen.findByLabelText('Title');
     await userEvent.type(title, ' (moved)');
     await userEvent.tab();
     await screen.findByRole('dialog', { name: 'Change a repeating event' });
@@ -571,4 +582,13 @@ export const EventScopeDarkCalm: Story = {
 export const EventScopeDarkVivid: Story = {
   ...eventScope,
   globals: { ...eventScope.globals, ...darkVivid.globals },
+};
+
+export const AgendaFiltersOverlayLightCalm: Story = {
+  ...agendaFiltersOverlay,
+  globals: { ...agendaFiltersOverlay.globals, ...lightCalm.globals },
+};
+export const AgendaFiltersOverlayDarkVivid: Story = {
+  ...agendaFiltersOverlay,
+  globals: { ...agendaFiltersOverlay.globals, ...darkVivid.globals },
 };

@@ -117,7 +117,7 @@ test('theme and style changes are sent with PATCH and persist after a reload', a
   await signedIn(page);
   await mockOidc(page);
   const api = await mockApi(page);
-  await page.goto('/settings');
+  await page.goto('/settings/appearance');
   const html = page.locator('html');
   await page.getByLabel('Dark').check();
   await expect(html).toHaveAttribute('data-theme', 'dark');
@@ -142,7 +142,7 @@ test('sign out ends the session at Keycloak with id_token_hint', async ({ page }
   await signedIn(page);
   const oidc = await mockOidc(page);
   await mockApi(page);
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect.poll(() => oidc.logout.length).toBe(1);
   await expect(page).toHaveURL(/\/signin$/);
@@ -155,7 +155,7 @@ test('sign out in one tab signs out the other tab', async ({ page, context }) =>
   await signedIn(page);
   const oidc = await mockOidc(page);
   await mockApi(page);
-  await page.goto('/settings');
+  await page.goto('/settings/account');
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
 
   // the second tab is signed in through the shared localStorage only: it must not seed it again

@@ -473,7 +473,21 @@ async function contentRoute(
         projects: [],
       })),
     );
-  if (/^\/api\/spaces\/[^/]+\/tasks$/.test(path) && method === 'GET') return page(state.tasks);
+  if (/^\/api\/spaces\/[^/]+\/tasks$/.test(path) && method === 'GET') {
+    // the Tasks view's status and project filters (the other filters are not modelled)
+    const status = url.searchParams.get('status')?.split(',');
+    const includeDone = url.searchParams.get('includeDone') === 'true';
+    const projectId = url.searchParams.get('projectId');
+    return page(
+      state.tasks.filter((t) => {
+        const s = String(t.status);
+        if (status ? !status.includes(s) : !includeDone && s === 'done') return false;
+        if (projectId && !state.links.some((l) => l.projectId === projectId && l.taskId === t.id))
+          return false;
+        return true;
+      }),
+    );
+  }
   if (/^\/api\/spaces\/[^/]+\/inbox$/.test(path) && method === 'GET') return page(state.inbox);
   if (/^\/api\/spaces\/[^/]+\/counts$/.test(path) && method === 'GET')
     return { status: 200, body: { inbox: state.inbox.length } };

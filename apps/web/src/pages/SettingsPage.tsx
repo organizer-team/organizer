@@ -1,5 +1,6 @@
 import { ApiError } from '@organizer/shared';
 import { useEffect, useId, useRef, useState } from 'react';
+import { Link, Navigate, NavLink, useParams } from 'react-router';
 import { useMe, useUpdateMe } from '../api/hooks.ts';
 import { useDeleteMe, useDeletionCheck } from '../api/people.ts';
 import { Avatar } from '../components/Avatar.tsx';
@@ -8,6 +9,8 @@ import { useSession } from '../auth/session.tsx';
 import { config } from '../config.ts';
 import { Button } from '../components/ui/button.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
+import { useMediaQuery } from '../lib/sidebar.ts';
+import { cn } from '../lib/utils.ts';
 import { PageHeader } from './PageHeader.tsx';
 
 function Choice<T extends string>({
@@ -206,88 +209,201 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
   );
 }
 
-/**
- * Profile & settings: Profile (display name, avatar, email), Appearance (ST-03, ST-11), Week starts on (the Calendar) and Sign
- * out. Theme and Style are saved
- * with `PATCH /api/me` (optimistic; rolled back when it fails).
- */
-export function SettingsPage() {
+/** The settings sections (WSettings.dc.html), each with its own route `/settings/<id>`. */
+export const settingsSections = [
+  { id: 'profile', label: 'Profile' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'calendar', label: 'Calendar' },
+  { id: 'account', label: 'Account' },
+  { id: 'about', label: 'About' },
+] as const;
+export type SettingsSectionId = (typeof settingsSections)[number]['id'];
+
+const card =
+  'flex max-w-[720px] flex-col gap-6 rounded-xl border border-border-card bg-surface-raised p-5';
+
+function AppearanceSection() {
   const { theme, style } = useAppearance();
-  const me = useMe();
-  const weekStart = me.data?.preferences.weekStart ?? 'monday';
   const update = useUpdateMe();
-  const session = useSession();
-  const [deleting, setDeleting] = useState(false);
   const setTheme = (value: ThemePreference) => update.mutate({ preferences: { theme: value } });
   const setStyle = (value: StylePreference) => update.mutate({ preferences: { style: value } });
   return (
+    <section aria-labelledby="appearance" className={card}>
+      <h2 id="appearance" className="text-[17px] font-semibold text-ink">
+        Appearance
+      </h2>
+      <Choice<ThemePreference>
+        legend="Theme"
+        name="theme"
+        value={theme}
+        onChange={setTheme}
+        options={[
+          { value: 'light', label: 'Light' },
+          { value: 'dark', label: 'Dark' },
+          { value: 'system', label: 'System' },
+        ]}
+      />
+      <Choice<StylePreference>
+        legend="Style"
+        name="style"
+        value={style}
+        onChange={setStyle}
+        options={[
+          { value: 'calm', label: 'Calm' },
+          { value: 'vivid', label: 'Vivid' },
+        ]}
+      />
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          Couldn&apos;t save the change. Try again.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function CalendarSection() {
+  const me = useMe();
+  const weekStart = me.data?.preferences.weekStart ?? 'monday';
+  const update = useUpdateMe();
+  return (
+    <section aria-labelledby="calendar" className={card}>
+      <h2 id="calendar" className="text-[17px] font-semibold text-ink">
+        Calendar
+      </h2>
+      <Choice<'monday' | 'sunday' | 'saturday'>
+        legend="Week starts on"
+        name="weekStart"
+        value={weekStart}
+        onChange={(value) => update.mutate({ preferences: { weekStart: value } })}
+        options={[
+          { value: 'monday', label: 'Monday' },
+          { value: 'sunday', label: 'Sunday' },
+          { value: 'saturday', label: 'Saturday' },
+        ]}
+      />
+      {update.isError && (
+        <p role="alert" className="text-sm text-danger">
+          Couldn&apos;t save the change. Try again.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function AccountSection() {
+  const session = useSession();
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <section aria-labelledby="account" className={cn(card, 'gap-4')}>
+      <h2 id="account" className="text-[17px] font-semibold text-ink">
+        Account
+      </h2>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => void session.signOut()}>
+          Sign out everywhere
+        </Button>
+        <Button variant="destructive" onClick={() => setDeleting(true)}>
+          Delete account
+        </Button>
+      </div>
+      <p className="text-xs text-muted">Sign out ends your sign-in session in every tab.</p>
+      <DeleteAccountDialog open={deleting} onClose={() => setDeleting(false)} />
+    </section>
+  );
+}
+
+function AboutSection() {
+  return (
+    <section aria-labelledby="about" className={cn(card, 'gap-4')}>
+      <h2 id="about" className="text-[17px] font-semibold text-ink">
+        About
+      </h2>
+      <p className="text-sm text-muted">Version {config.appVersion}</p>
+    </section>
+  );
+}
+
+const sectionViews: Record<SettingsSectionId, () => React.JSX.Element | null> = {
+  profile: ProfileSection,
+  appearance: AppearanceSection,
+  calendar: CalendarSection,
+  account: AccountSection,
+  about: AboutSection,
+};
+
+function SectionNav({ list }: { list?: boolean }) {
+  return (
+    <nav
+      aria-label="Settings sections"
+      className={cn('flex flex-col gap-0.5 text-sm', !list && 'w-[180px] shrink-0')}
+    >
+      {settingsSections.map((s) => (
+        <NavLink
+          key={s.id}
+          to={`/settings/${s.id}`}
+          className={({ isActive }) =>
+            cn(
+              'flex min-h-11 items-center rounded-lg px-2.5 text-ink no-underline hover:bg-surface-raised',
+              isActive && 'bg-surface-raised font-semibold text-primary shadow-sm',
+              list && 'border-b border-border',
+            )
+          }
+        >
+          {s.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+/**
+ * `/settings`: from 768 px redirects to the first section; below it shows the section list
+ * (WSettings.dc.html, D).
+ */
+export function SettingsIndex() {
+  const wide = useMediaQuery('(min-width: 768px)');
+  if (wide) return <Navigate to="/settings/profile" replace />;
+  return (
     <>
       <PageHeader title="Profile &amp; settings" />
-      <ProfileSection />
-      <section
-        aria-labelledby="appearance"
-        className="mt-5 flex max-w-[720px] flex-col gap-6 rounded-xl border border-border-card bg-surface-raised p-5"
-      >
-        <h2 id="appearance" className="text-[17px] font-semibold text-ink">
-          Appearance
-        </h2>
-        <Choice<ThemePreference>
-          legend="Theme"
-          name="theme"
-          value={theme}
-          onChange={setTheme}
-          options={[
-            { value: 'light', label: 'Light' },
-            { value: 'dark', label: 'Dark' },
-            { value: 'system', label: 'System' },
-          ]}
-        />
-        <Choice<StylePreference>
-          legend="Style"
-          name="style"
-          value={style}
-          onChange={setStyle}
-          options={[
-            { value: 'calm', label: 'Calm' },
-            { value: 'vivid', label: 'Vivid' },
-          ]}
-        />
-        <Choice<'monday' | 'sunday' | 'saturday'>
-          legend="Week starts on"
-          name="weekStart"
-          value={weekStart}
-          onChange={(value) => update.mutate({ preferences: { weekStart: value } })}
-          options={[
-            { value: 'monday', label: 'Monday' },
-            { value: 'sunday', label: 'Sunday' },
-            { value: 'saturday', label: 'Saturday' },
-          ]}
-        />
-        {update.isError && (
-          <p role="alert" className="text-sm text-danger">
-            Couldn&apos;t save the change. Try again.
-          </p>
-        )}
-      </section>
-      <section
-        aria-labelledby="account"
-        className="mt-5 flex max-w-[720px] flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-5"
-      >
-        <h2 id="account" className="text-[17px] font-semibold text-ink">
-          Account
-        </h2>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => void session.signOut()}>
-            Sign out everywhere
-          </Button>
-          <Button variant="destructive" onClick={() => setDeleting(true)}>
-            Delete account
-          </Button>
+      <SectionNav list />
+    </>
+  );
+}
+
+/**
+ * Profile & settings (`/settings/:section`): a left section navigation (Profile, Appearance (ST-03,
+ * ST-11), Calendar (week start), Account (sign out, delete), About (version)); below 768 px only the
+ * section with "‹ Back" to the list. Changes are saved with `PATCH /api/me` (optimistic).
+ */
+export function SettingsPage() {
+  const { section } = useParams();
+  const wide = useMediaQuery('(min-width: 768px)');
+  const entry = settingsSections.find((s) => s.id === section);
+  if (!entry) return <Navigate to="/settings/profile" replace />;
+  const View = sectionViews[entry.id];
+  return (
+    <>
+      <PageHeader
+        title="Profile &amp; settings"
+        before={
+          wide ? undefined : (
+            <Link
+              to="/settings"
+              className="mb-2 inline-flex min-h-11 items-center text-sm text-primary"
+            >
+              ‹ Back
+            </Link>
+          )
+        }
+      />
+      <div className="flex flex-wrap items-start gap-8">
+        {wide && <SectionNav />}
+        <div className="min-w-0 flex-1">
+          <View />
         </div>
-        <p className="text-xs text-muted">Sign out ends your sign-in session in every tab.</p>
-        <DeleteAccountDialog open={deleting} onClose={() => setDeleting(false)} />
-      </section>
-      <p className="mt-10 text-xs text-muted">Version {config.appVersion}</p>
+      </div>
     </>
   );
 }

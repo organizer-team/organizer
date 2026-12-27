@@ -26,6 +26,9 @@ export interface AppShellProps {
     | 'onNewTask'
     | 'onNewEvent'
     | 'onNewDocument'
+    | 'onNewProject'
+    | 'onNewArea'
+    | 'onNewFolder'
     | 'onSearch'
   >;
   /** Shown above the main area (the connection banner). */

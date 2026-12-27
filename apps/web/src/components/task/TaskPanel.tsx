@@ -6,7 +6,7 @@ import {
 } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, MoreHorizontal, Repeat, X } from 'lucide-react';
+import { MoreHorizontal, Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useApi } from '../../api/context.tsx';
@@ -37,6 +37,8 @@ import { ConfirmDialog } from '../ui/confirm.tsx';
 import { LinkEditor } from './LinkEditor.tsx';
 import { Linkified } from './Linkified.tsx';
 import { RepeatEditor, type RepeatResult } from './RepeatEditor.tsx';
+import { AnchoredPopover } from '../ui/popover.tsx';
+import { Sheet } from '../ui/sheet.tsx';
 
 // The task card (plan section 5, step 4; TK-01…TK-12, LK-*, LU-01…LU-06): one panel opened over the
 // Tasks, project and area screens. Every field saves on its own (one PATCH with `baseVersion` each).
@@ -347,7 +349,7 @@ export function TitleField({
           }
         }}
         onBlur={commit}
-        className="w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xl font-semibold text-ink hover:border-border focus:border-border-strong focus:outline-none"
+        className="w-full resize-none rounded-md border border-transparent bg-transparent px-1 py-0.5 text-2xl leading-tight font-semibold text-ink hover:border-border focus:border-border-strong focus:outline-none"
       />
       {error && (
         <p role="alert" className="text-xs text-danger">
@@ -631,7 +633,7 @@ export interface TaskPanelProps {
   taskId: string;
   /** Project or area page: a task created from an empty panel is linked to it. */
   owner?: Owner;
-  /** Narrow layouts: the "‹ Back" button. */
+  /** The close button, Esc and a click on the scrim. */
   onClose: () => void;
   /** The empty panel created its task. */
   onCreated?: (id: string) => void;
@@ -640,8 +642,9 @@ export interface TaskPanelProps {
 }
 
 /**
- * The task panel: a region next to the list (≥ 1024 px) or full width with "‹ Back". Esc closes it
- * (Esc in the title reverts first); focus moves into it on open.
+ * The task card: an overlay sheet over the screen (full width below 768 px). Esc closes it (Esc in
+ * the title reverts first, Esc in the repeat or link popover closes the popover); focus moves into it
+ * on open and stays inside (Tab trap).
  */
 export function TaskPanel(props: TaskPanelProps) {
   const { taskId, onClose } = props;
@@ -670,36 +673,27 @@ export function TaskPanel(props: TaskPanelProps) {
   };
 
   return (
-    <aside
-      ref={ref}
-      tabIndex={-1}
-      aria-label="Task details"
+    <Sheet
+      label="Task details"
+      sheetRef={ref}
+      onRequestClose={requestClose}
       onKeyDown={onKeyDown}
-      className="flex w-full flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
+      header={
+        <>
+          <span className="flex-1">Task</span>
+          <Button variant="ghost" size="icon" aria-label="Close task" onClick={requestClose}>
+            <X aria-hidden="true" />
+          </Button>
+        </>
+      }
     >
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" className="lg:hidden" onClick={requestClose}>
-          <ChevronLeft aria-hidden="true" />
-          Back
-        </Button>
-        <span className="hidden lg:block" />
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Close task"
-          className="hidden lg:inline-flex"
-          onClick={requestClose}
-        >
-          <X aria-hidden="true" />
-        </Button>
-      </div>
       {taskId === NEW_TASK ? (
         <NewTaskBody {...props} />
       ) : (
         <TaskBody key={taskId} {...props} sub={sub} setSub={setSub} />
       )}
       {dialog}
-    </aside>
+    </Sheet>
   );
 }
 
@@ -761,6 +755,13 @@ function TaskBody({
   const { save, complete } = useTaskSaver(spaceId, taskId);
   const [asking, setAsking] = useState(false);
   const ids = { status: useId(), due: useId(), assignee: useId() };
+  const repeatAnchor = useRef<HTMLButtonElement>(null);
+  const linksAnchor = useRef<HTMLDivElement>(null);
+  // the "Add link" / "Edit links" button inside the chips (focus returns there)
+  const linksEdit = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    linksEdit.current = linksAnchor.current?.querySelector<HTMLElement>('[data-link-edit]') ?? null;
+  });
 
   if (taskQ.isPending)
     return (
@@ -785,29 +786,6 @@ function TaskBody({
   const readOnly = !canEdit || archived;
   const changedBy = () =>
     nameOf(qc.getQueryData<Task>(entityKey('task', taskId))?.updatedBy ?? null);
-
-  if (sub === 'repeat')
-    return (
-      <RepeatEditor
-        task={task}
-        existingStart={task.repeatStart}
-        onBack={() => setSub('main')}
-        onDone={(r: RepeatResult) => {
-          setSub('main');
-          if (r.repeatRule === undefined && r.repeatMode === task.repeatMode) return;
-          void save(r.repeatRule === undefined ? r : { ...r, today: todayLocal() });
-        }}
-      />
-    );
-  if (sub === 'links')
-    return (
-      <LinkEditor
-        spaceId={spaceId}
-        taskId={taskId}
-        links={linksQ.data}
-        onBack={() => setSub('main')}
-      />
-    );
 
   const onStatus = (status: TaskStatus) => {
     if (status === task.status) return;
@@ -964,30 +942,67 @@ function TaskBody({
             ))}
           </select>
         </Row>
-        <Row label="Repeat">
-          <div className="flex items-center gap-2">
-            {task.repeatRule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
-            {readOnly ? (
-              <span className="text-sm">{describeRule(task.repeatRule)}</span>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label={`Repeat: ${describeRule(task.repeatRule)}`}
-                onClick={() => setSub('repeat')}
-              >
-                {describeRule(task.repeatRule)}
-              </Button>
-            )}
-          </div>
-        </Row>
-        <Row label="Links">
-          <LinkChips
-            spaceId={spaceId}
-            links={linksQ.data}
-            onEdit={readOnly ? undefined : () => setSub('links')}
-          />
-        </Row>
+        <div className="relative">
+          <Row label="Repeat">
+            <div className="flex items-center gap-2">
+              {task.repeatRule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
+              {readOnly ? (
+                <span className="text-sm">{describeRule(task.repeatRule)}</span>
+              ) : (
+                <Button
+                  ref={repeatAnchor}
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Repeat: ${describeRule(task.repeatRule)}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={sub === 'repeat'}
+                  onClick={() => setSub(sub === 'repeat' ? 'main' : 'repeat')}
+                >
+                  {describeRule(task.repeatRule)}
+                </Button>
+              )}
+            </div>
+          </Row>
+          {sub === 'repeat' && !readOnly && (
+            <AnchoredPopover label="Repeat" anchor={repeatAnchor} onClose={() => setSub('main')}>
+              <RepeatEditor
+                popover
+                task={task}
+                existingStart={task.repeatStart}
+                onBack={() => setSub('main')}
+                onDone={(r: RepeatResult) => {
+                  setSub('main');
+                  if (r.repeatRule === undefined && r.repeatMode === task.repeatMode) return;
+                  void save(r.repeatRule === undefined ? r : { ...r, today: todayLocal() });
+                }}
+              />
+            </AnchoredPopover>
+          )}
+        </div>
+        <div className="relative" ref={linksAnchor}>
+          <Row label="Links">
+            <LinkChips
+              spaceId={spaceId}
+              links={linksQ.data}
+              onEdit={readOnly ? undefined : () => setSub(sub === 'links' ? 'main' : 'links')}
+            />
+          </Row>
+          {sub === 'links' && !readOnly && (
+            <AnchoredPopover
+              label="Link to project or area"
+              anchor={linksEdit}
+              onClose={() => setSub('main')}
+            >
+              <LinkEditor
+                popover
+                spaceId={spaceId}
+                taskId={taskId}
+                links={linksQ.data}
+                onBack={() => setSub('main')}
+              />
+            </AnchoredPopover>
+          )}
+        </div>
       </div>
 
       <DescriptionField
@@ -1045,7 +1060,13 @@ export function LinkChips({
       {all.length === 0 && !onEdit && <li className="text-sm text-muted">None</li>}
       {onEdit && (
         <li>
-          <Button variant="ghost" size="sm" onClick={onEdit}>
+          <Button
+            variant="ghost"
+            size="sm"
+            data-link-edit=""
+            aria-haspopup="dialog"
+            onClick={onEdit}
+          >
             {all.length === 0 ? 'Add link' : 'Edit links'}
           </Button>
         </li>

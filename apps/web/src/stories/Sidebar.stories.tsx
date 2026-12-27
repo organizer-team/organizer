@@ -38,3 +38,44 @@ export const RailActiveStorageEntry: Story = {
   args: { collapsed: true },
   parameters: { path: at('archive') },
 };
+
+const noop = () => {};
+
+/**
+ * The open menu is modal (Radix): the page behind it is aria-hidden while focus stays in the menu,
+ * which axe reports as aria-hidden-focus for the sidebar behind it; only that rule is off here.
+ */
+const openMenuA11y = {
+  a11y: {
+    config: {
+      rules: [
+        { id: 'region', enabled: false },
+        { id: 'aria-hidden-focus', enabled: false },
+      ],
+    },
+  },
+};
+
+/** The New menu (WAdd.dc.html): six entries with descriptions and their letters. */
+export const NewMenu: Story = {
+  parameters: openMenuA11y,
+  args: {
+    onNewTask: noop,
+    onNewDocument: noop,
+    onNewEvent: noop,
+    onNewProject: noop,
+    onNewArea: noop,
+    onNewFolder: noop,
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'New' }));
+  },
+};
+
+/** A viewer: every entry is disabled. */
+export const NewMenuViewer: Story = {
+  parameters: openMenuA11y,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole('button', { name: 'New' }));
+  },
+};

@@ -1,6 +1,6 @@
 import { CalendarEvent } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, Repeat, X } from 'lucide-react';
+import { Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useApi } from '../../api/context.tsx';
 import {
@@ -50,6 +50,8 @@ import {
   Unavailable,
 } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
+import { AnchoredPopover } from '../ui/popover.tsx';
+import { Sheet } from '../ui/sheet.tsx';
 import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
 
 // The event card (plan section 5, step 5; EV-01…EV-11, LU-01…LU-06): the same panel pattern as the
@@ -213,7 +215,7 @@ export interface EventPanelProps {
   onRemoved?: () => void;
 }
 
-/** The event panel: beside the screen (≥ 1024 px) or full width with "‹ Back"; Esc closes. */
+/** The event card: the same overlay sheet as the task card (full width below 768 px); Esc closes. */
 export function EventPanel(props: EventPanelProps) {
   const { eventId, onClose } = props;
   const ref = useRef<HTMLElement>(null);
@@ -238,36 +240,27 @@ export function EventPanel(props: EventPanelProps) {
   };
 
   return (
-    <aside
-      ref={ref}
-      tabIndex={-1}
-      aria-label="Event details"
+    <Sheet
+      label="Event details"
+      sheetRef={ref}
+      onRequestClose={requestClose}
       onKeyDown={onKeyDown}
-      className="flex w-full flex-col gap-4 rounded-xl border border-border-card bg-surface-raised p-4 text-ink focus:outline-none lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:w-[28rem] lg:shrink-0 lg:self-start lg:overflow-y-auto"
+      header={
+        <>
+          <span className="flex-1">Event</span>
+          <Button variant="ghost" size="icon" aria-label="Close event" onClick={requestClose}>
+            <X aria-hidden="true" />
+          </Button>
+        </>
+      }
     >
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" className="lg:hidden" onClick={requestClose}>
-          <ChevronLeft aria-hidden="true" />
-          Back
-        </Button>
-        <span className="hidden lg:block" />
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Close event"
-          className="hidden lg:inline-flex"
-          onClick={requestClose}
-        >
-          <X aria-hidden="true" />
-        </Button>
-      </div>
       {eventId === NEW_EVENT ? (
         <NewEventBody {...props} />
       ) : (
         <EventBody key={eventId} {...props} sub={sub} setSub={setSub} />
       )}
       {dialog}
-    </aside>
+    </Sheet>
   );
 }
 
@@ -632,6 +625,12 @@ function EventBody({
   const [draftTimes, setDraftTimes] = useState<EventTimes | null>(null);
   /** The version when focus entered the time fields (a change by someone else since: 409). */
   const timesBase = useRef<number | null>(null);
+  const repeatAnchor = useRef<HTMLButtonElement>(null);
+  const linksAnchor = useRef<HTMLDivElement>(null);
+  const linksEdit = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    linksEdit.current = linksAnchor.current?.querySelector<HTMLElement>('[data-link-edit]') ?? null;
+  });
 
   if (eventQ.isPending)
     return (
@@ -685,32 +684,6 @@ function EventBody({
     return saveScoped(scope, occKey, fields, base);
   };
   const startDate = times.allDay ? times.startDate : times.start.slice(0, 10);
-
-  if (sub === 'repeat')
-    return (
-      <RepeatEditor
-        kind="event"
-        timedUntil={!event.allDay}
-        task={{ repeatRule: event.rrule, repeatMode: 'by_schedule', dueDate: startDate }}
-        today={todayLocal()}
-        onBack={() => setSub('main')}
-        onDone={(r) => {
-          setSub('main');
-          if (r.repeatRule === undefined) return;
-          void saveField({ rrule: r.repeatRule }, undefined, false);
-        }}
-      />
-    );
-  if (sub === 'links')
-    return (
-      <LinkEditor
-        spaceId={spaceId}
-        taskId={eventId}
-        kind="event"
-        links={linksQ.data}
-        onBack={() => setSub('main')}
-      />
-    );
 
   const refresh = () => void refreshEvent(qc, spaceId, event.id);
 
@@ -915,36 +888,76 @@ function EventBody({
             void save(patch, timesBase.current ?? undefined).finally(() => setDraftTimes(null));
           }}
         />
-        <Row label="Repeat">
-          <div className="flex items-center gap-2">
-            {event.rrule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
-            {readOnly ? (
-              <span className="text-sm">{describeRule(event.rrule)}</span>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label={`Repeat: ${describeRule(event.rrule)}`}
-                onClick={() => setSub('repeat')}
-              >
-                {describeRule(event.rrule)}
-              </Button>
-            )}
-          </div>
-        </Row>
+        <div className="relative">
+          <Row label="Repeat">
+            <div className="flex items-center gap-2">
+              {event.rrule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
+              {readOnly ? (
+                <span className="text-sm">{describeRule(event.rrule)}</span>
+              ) : (
+                <Button
+                  ref={repeatAnchor}
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Repeat: ${describeRule(event.rrule)}`}
+                  aria-haspopup="dialog"
+                  aria-expanded={sub === 'repeat'}
+                  onClick={() => setSub(sub === 'repeat' ? 'main' : 'repeat')}
+                >
+                  {describeRule(event.rrule)}
+                </Button>
+              )}
+            </div>
+          </Row>
+          {sub === 'repeat' && !readOnly && (
+            <AnchoredPopover label="Repeat" anchor={repeatAnchor} onClose={() => setSub('main')}>
+              <RepeatEditor
+                popover
+                kind="event"
+                timedUntil={!event.allDay}
+                task={{ repeatRule: event.rrule, repeatMode: 'by_schedule', dueDate: startDate }}
+                today={todayLocal()}
+                onBack={() => setSub('main')}
+                onDone={(r) => {
+                  setSub('main');
+                  if (r.repeatRule === undefined) return;
+                  void saveField({ rrule: r.repeatRule }, undefined, false);
+                }}
+              />
+            </AnchoredPopover>
+          )}
+        </div>
         <LocationField
           event={event}
           readOnly={readOnly}
           changedBy={changedBy}
           onSave={(location, base) => saveField({ location }, base, false)}
         />
-        <Row label="Links">
-          <LinkChips
-            spaceId={spaceId}
-            links={linksQ.data}
-            onEdit={readOnly ? undefined : () => setSub('links')}
-          />
-        </Row>
+        <div className="relative" ref={linksAnchor}>
+          <Row label="Links">
+            <LinkChips
+              spaceId={spaceId}
+              links={linksQ.data}
+              onEdit={readOnly ? undefined : () => setSub(sub === 'links' ? 'main' : 'links')}
+            />
+          </Row>
+          {sub === 'links' && !readOnly && (
+            <AnchoredPopover
+              label="Link to project or area"
+              anchor={linksEdit}
+              onClose={() => setSub('main')}
+            >
+              <LinkEditor
+                popover
+                spaceId={spaceId}
+                taskId={eventId}
+                kind="event"
+                links={linksQ.data}
+                onBack={() => setSub('main')}
+              />
+            </AnchoredPopover>
+          )}
+        </div>
       </div>
 
       <DescriptionField

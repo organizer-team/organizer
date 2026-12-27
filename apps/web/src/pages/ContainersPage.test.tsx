@@ -11,6 +11,12 @@ import { API, server, testApi } from '../test/msw.ts';
 import { area, plainArea, plainProject, project, uuid } from '../test/para-fixtures.ts';
 import { AREAS_PREFS_KEY, AreasPage, PROJECTS_PREFS_KEY, ProjectsPage } from './ContainersPage.tsx';
 
+/** The "Sort: … ▾" menu: open it and pick a sort. */
+async function pickSort(label: string) {
+  await userEvent.click(screen.getByRole('button', { name: /^Sort:/ }));
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: label }));
+}
+
 const viewerSpace = sampleSpaces[2]!;
 
 function renderScreen(screenName: 'projects' | 'areas', spaceId = personalSpace.id) {
@@ -142,7 +148,7 @@ describe('Projects screen', () => {
     // Manual: no direction toggle, drag handles
     expect(screen.queryByRole('button', { name: /Direction/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Reorder Project 1' })).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'title');
+    await pickSort('Title');
     expect(screen.getByRole('button', { name: 'Direction: A–Z' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reorder Project 1' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Direction: A–Z' }));
@@ -166,7 +172,7 @@ describe('Projects screen', () => {
     seen.length = 0;
     renderScreen('projects');
     await screen.findByText('Project 1');
-    expect(screen.getByRole('combobox', { name: 'Sort' })).toHaveValue('title');
+    expect(screen.getByRole('button', { name: 'Sort: Title' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Direction: Z–A' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Compact' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('article')).toBeNull();
@@ -178,10 +184,10 @@ describe('Projects screen', () => {
     projectsApi([[project(1)]]);
     renderScreen('projects');
     await screen.findByText('Project 1');
-    expect(screen.getByRole('combobox', { name: 'Sort' })).toHaveValue('manual');
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'updated');
+    expect(screen.getByRole('button', { name: 'Sort: Manual' })).toBeInTheDocument();
+    await pickSort('Recently updated');
     expect(screen.getByRole('button', { name: 'Direction: Newest' })).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort' }), 'deadline');
+    await pickSort('Deadline');
     expect(screen.getByRole('button', { name: 'Direction: Soonest' })).toBeInTheDocument();
   });
 
@@ -478,9 +484,9 @@ describe('Areas screen', () => {
     const chips = screen.getByRole('list', { name: 'Projects' });
     expect(within(chips).getByText('Run a 10k')).toBeInTheDocument();
     expect(within(chips).getByText(/Apr 10/)).toBeInTheDocument();
-    const options = within(screen.getByRole('combobox', { name: 'Sort' }))
-      .getAllByRole('option')
-      .map((o) => o.textContent);
+    await userEvent.click(screen.getByRole('button', { name: /^Sort:/ }));
+    const options = (await screen.findAllByRole('menuitemradio')).map((o) => o.textContent);
+    await userEvent.keyboard('{Escape}');
     expect(options).toEqual(['Manual', 'Title', 'Recently updated', 'Date created']);
     expect(seen[0]!.searchParams.get('status')).toBeNull();
     expect(seen[0]!.searchParams.get('include')).toBe('openTasks');

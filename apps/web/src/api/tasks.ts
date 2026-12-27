@@ -4,6 +4,7 @@ import {
   TasksListResponse,
   type AgendaResponse,
   type TaskListEntry,
+  type TaskStatus,
 } from '@organizer/shared';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -24,9 +25,16 @@ export interface TaskFilters {
   order: 'asc' | 'desc';
   overdue: boolean;
   today: boolean;
-  mine: boolean;
-  hideDone: boolean;
+  /** Status ▾: the statuses shown; empty = all (done included). */
+  statuses: TaskStatus[];
+  /** Assignee ▾: user ids, `me`, `none`, `former`; empty = anyone. */
+  assignees: string[];
+  /** Project ▾: tasks linked to that project; null = any. */
+  projectId: string | null;
 }
+
+const OPEN: TaskStatus[] = ['todo', 'in_progress'];
+const STATUS_ORDER: TaskStatus[] = ['todo', 'in_progress', 'done'];
 
 /** The day before a local date `YYYY-MM-DD`. */
 export function dayBefore(date: string): string {
@@ -35,22 +43,27 @@ export function dayBefore(date: string): string {
   return v.toISOString().slice(0, 10);
 }
 
-/** The query string of a Tasks view request (quick filters → due bounds and assignee). */
+/** The query string of a Tasks view request (filters → status, due bounds, assignee, project). */
 export function tasksQuery(f: TaskFilters, cursor: string | null, today = todayLocal()): string {
   const q = new URLSearchParams();
   q.set('sort', f.sort);
   q.set('order', f.order);
-  if (!f.hideDone) q.set('includeDone', 'true');
+  const all = f.statuses.length === 0 || STATUS_ORDER.every((s) => f.statuses.includes(s));
+  let statuses = all ? STATUS_ORDER : STATUS_ORDER.filter((s) => f.statuses.includes(s));
   // Overdue means open tasks only (a done task is not overdue); with Today too, the open tasks due
-  // up to today
-  if (f.overdue) q.set('status', 'todo,in_progress');
+  // up to today. Status "Done" alone with Overdue keeps the status filter as chosen.
+  if (f.overdue && statuses.some((s) => OPEN.includes(s)))
+    statuses = statuses.filter((s) => OPEN.includes(s));
+  if (statuses.length === 3) q.set('includeDone', 'true');
+  else q.set('status', statuses.join(','));
   if (f.overdue && f.today) q.set('dueBefore', today);
   else if (f.overdue) q.set('dueBefore', dayBefore(today));
   else if (f.today) {
     q.set('dueAfter', today);
     q.set('dueBefore', today);
   }
-  if (f.mine) q.set('assignee', 'me');
+  if (f.assignees.length > 0) q.set('assignee', f.assignees.join(','));
+  if (f.projectId) q.set('projectId', f.projectId);
   q.set('limit', String(PAGE_LIMIT));
   if (cursor) q.set('cursor', cursor);
   return q.toString();

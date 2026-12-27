@@ -120,7 +120,7 @@ test('document: leaving with an unsent title asks first (and beforeunload is arm
       return e.defaultPrevented;
     });
   await expect.poll(armed).toBe(true);
-  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').click();
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').first().click();
   const dialog = page.getByRole('dialog', { name: 'You have unsent changes. Leave anyway?' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -128,7 +128,7 @@ test('document: leaving with an unsent title asks first (and beforeunload is arm
   // once the save went through nothing is asked
   release();
   await expect.poll(armed).toBe(false);
-  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').click();
+  await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link').first().click();
   await expect(page).not.toHaveURL(new RegExp(`/documents/${String(doc.id)}$`));
 });
 
@@ -144,7 +144,7 @@ test('task panel: a failed description save keeps the typed text with Not saved 
     return undefined;
   });
   await page.goto(`/s/${FAMILY}/tasks/${task.id}`);
-  const panel = page.getByRole('complementary', { name: 'Task details' });
+  const panel = page.getByRole('dialog', { name: 'Task details' });
   const box = panel.getByRole('textbox', { name: 'Description' });
   await box.fill('Two litres, oat if possible');
   await panel.getByRole('textbox', { name: 'Title' }).focus();

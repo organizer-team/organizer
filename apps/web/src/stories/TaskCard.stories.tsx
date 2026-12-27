@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
+import { screen } from 'storybook/test';
 import { RepeatEditor } from '../components/task/RepeatEditor.tsx';
 import { TaskPanelRoute } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
@@ -103,9 +104,10 @@ const notFound: Story = { render: panelScreen('missing'), ...wide };
 const saving: Story = {
   render: panelScreen(base, { saving: true }),
   ...wide,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Edit description' }));
-    await userEvent.type(canvas.getByLabelText('Description'), ' More.');
+  // the sheet is in a portal (outside the canvas)
+  play: async ({ userEvent }) => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit description' }));
+    await userEvent.type(screen.getByLabelText('Description'), ' More.');
     await userEvent.tab();
   },
 };
@@ -116,9 +118,19 @@ const narrow: Story = {
 const linkEditor: Story = {
   render: panelScreen(base),
   ...wide,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Edit links' }));
-    await canvas.findByRole('checkbox', { name: new RegExp(sampleAreas[0]!.title) });
+  play: async ({ userEvent }) => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit links' }));
+    await screen.findByRole('dialog', { name: 'Link to project or area' });
+    await screen.findByRole('checkbox', { name: new RegExp(sampleAreas[0]!.title) });
+  },
+};
+/** The repeat editor as a popover anchored to the Repeat field of the sheet. */
+const repeatPopover: Story = {
+  render: panelScreen(base),
+  ...wide,
+  play: async ({ userEvent }) => {
+    await userEvent.click(await screen.findByRole('button', { name: /^Repeat: / }));
+    await screen.findByRole('dialog', { name: 'Repeat' });
   },
 };
 
@@ -305,3 +317,19 @@ export const QuickAddLightCalm: Story = { ...quickAdd, ...lightCalm };
 export const QuickAddLightVivid: Story = { ...quickAdd, ...lightVivid };
 export const QuickAddDarkCalm: Story = { ...quickAdd, ...darkCalm };
 export const QuickAddDarkVivid: Story = { ...quickAdd, ...darkVivid };
+export const RepeatPopoverLightCalm: Story = {
+  ...repeatPopover,
+  globals: { ...repeatPopover.globals, ...lightCalm.globals },
+};
+export const RepeatPopoverLightVivid: Story = {
+  ...repeatPopover,
+  globals: { ...repeatPopover.globals, ...lightVivid.globals },
+};
+export const RepeatPopoverDarkCalm: Story = {
+  ...repeatPopover,
+  globals: { ...repeatPopover.globals, ...darkCalm.globals },
+};
+export const RepeatPopoverDarkVivid: Story = {
+  ...repeatPopover,
+  globals: { ...repeatPopover.globals, ...darkVivid.globals },
+};

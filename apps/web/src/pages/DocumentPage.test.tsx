@@ -17,7 +17,7 @@ import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } fro
 import { mockMatchMedia } from '../test-media.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { uuid } from '../test/para-fixtures.ts';
-import { DocumentPage } from './DocumentPage.tsx';
+import { DocumentBreadcrumb, DocumentPage } from './DocumentPage.tsx';
 
 const S = personalSpace.id;
 const VIEWER_SPACE = sampleSpaces[2]!.id; // Book club: viewer
@@ -234,6 +234,51 @@ describe('DocumentPage', () => {
     );
     expect(await screen.findByRole('status', { name: 'Connection: Connected' })).toBeVisible();
     await waitFor(() => expect(editable()).toBe('true'));
+  });
+
+  it('top bar: breadcrumb space › opened-from page › title, History and actions', async () => {
+    docServer(sampleDoc());
+    renderPage();
+    expect(await title()).toHaveValue('Trip notes');
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    const links = within(crumbs).getAllByRole('link');
+    expect(links[0]).toHaveAttribute('href', `/s/${S}`);
+    expect(links[1]).toHaveAttribute('href', `/s/${S}/projects/p1`);
+    expect(within(crumbs).getByText('Trip notes')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'History' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Actions for Trip notes' })).toBeVisible();
+  });
+
+  it('breadcrumb from Resources: space › Resources › folders › title, every segment a link', async () => {
+    const api = testApi({ getMe: fakeApi().getMe, getSpaces: fakeApi().getSpaces });
+    const router = createMemoryRouter([
+      {
+        path: '*',
+        element: (
+          <DocumentBreadcrumb
+            spaceId={S}
+            title=""
+            from={{ path: `/s/${S}/resources`, label: 'Resources' }}
+            home={{ type: 'resources', folderPath: [{ id: uuid(7001), title: 'Travel' }] }}
+          />
+        ),
+      },
+    ]);
+    render(
+      <AppProviders api={api} queryClient={seededQueryClient()}>
+        <RouterProvider router={router} />
+      </AppProviders>,
+    );
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByRole('link', { name: 'Resources' })).toHaveAttribute(
+      'href',
+      `/s/${S}/resources`,
+    );
+    expect(within(crumbs).getByRole('link', { name: 'Travel' })).toHaveAttribute(
+      'href',
+      `/s/${S}/resources/f/${uuid(7001)}`,
+    );
+    expect(within(crumbs).getByText('Untitled')).toHaveAttribute('aria-current', 'page');
   });
 
   it.each([

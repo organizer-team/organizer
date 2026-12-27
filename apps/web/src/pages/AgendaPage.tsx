@@ -5,8 +5,8 @@ import type {
   AgendaRoutineCompletion,
   AgendaTask,
 } from '@organizer/shared';
-import { CalendarDays, Check, Flag, Plus, Repeat } from 'lucide-react';
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { CalendarDays, Check, Flag, Plus, Repeat, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   agendaPrefsKey,
@@ -21,9 +21,11 @@ import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { Sheet } from '../components/ui/sheet.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { useMediaQuery } from '../lib/sidebar.ts';
 import { formatTime, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { PageHeader } from './PageHeader.tsx';
@@ -85,6 +87,17 @@ function AgendaContent({ base }: { base: string }) {
   }, [ends, refetch]);
   const taskLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
+  // C: the filters panel is persistent from 1280 px, else an overlay opened by "Filters"; it is
+  // mounted (and loads members, projects and areas) only while it is visible
+  const wide = useMediaQuery('(min-width: 1280px)');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersButton = useRef<HTMLButtonElement | null>(null);
+  const closeFilters = () => {
+    setFiltersOpen(false);
+    filtersButton.current?.focus();
+  };
+  const activeCount = activeAgendaFilters(filters);
+  const panel = <AgendaFiltersPanel spaceId={spaceId} filters={filters} onChange={setFilters} />;
   const rowProps = { canEdit, taskLink, eventLink, onCheck: quick.check };
   const data = agenda.data;
   const empty =
@@ -121,87 +134,113 @@ function AgendaContent({ base }: { base: string }) {
         }
       />
 
-      {canEdit && (
-        <div className="max-w-2xl">
-          <QuickAddTask
-            spaceId={spaceId}
-            label="Add task for today"
-            defaults={{ dueDate: today }}
-            onOpen={(task) => {
-              const l = taskLink(task.id);
-              void navigate(l.to, { state: l.state, replace: l.replace });
-            }}
-          />
-        </div>
-      )}
+      <div className="flex items-start gap-8">
+        <div className="min-w-0 max-w-[760px] flex-1">
+          {canEdit && (
+            <div className="max-w-2xl">
+              <QuickAddTask
+                spaceId={spaceId}
+                label="Add task for today"
+                defaults={{ dueDate: today }}
+                onOpen={(task) => {
+                  const l = taskLink(task.id);
+                  void navigate(l.to, { state: l.state, replace: l.replace });
+                }}
+              />
+            </div>
+          )}
 
-      <AgendaFilterBar spaceId={spaceId} filters={filters} onChange={setFilters} />
+          {!wide && (
+            <div className="mt-4">
+              <Button
+                ref={filtersButton}
+                variant="outline"
+                size="sm"
+                aria-haspopup="dialog"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen(true)}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+                Filters
+                {activeCount > 0 && (
+                  <span className="rounded-full bg-primary-soft px-1.5 text-xs text-on-primary-soft">
+                    {activeCount}
+                  </span>
+                )}
+              </Button>
+            </div>
+          )}
 
-      {agenda.isPending ? (
-        <p aria-busy="true" className="py-8 text-center text-muted">
-          Loading…
-        </p>
-      ) : agenda.isError && !data ? (
-        <div className="flex flex-col items-center gap-3 py-8 text-center">
-          <p>Couldn’t load the agenda.</p>
-          <Button variant="outline" onClick={() => void agenda.refetch()}>
-            Retry
-          </Button>
+          {agenda.isPending ? (
+            <p aria-busy="true" className="py-8 text-center text-muted">
+              Loading…
+            </p>
+          ) : agenda.isError && !data ? (
+            <div className="flex flex-col items-center gap-3 py-8 text-center">
+              <p>Couldn’t load the agenda.</p>
+              <Button variant="outline" onClick={() => void agenda.refetch()}>
+                Retry
+              </Button>
+            </div>
+          ) : data ? (
+            <div className="mt-6 flex flex-col gap-6">
+              {empty && <p className="py-6 text-center text-muted">Nothing planned for today.</p>}
+              {data.now.length > 0 && <NowCard events={data.now} eventLink={eventLink} />}
+              {data.overdue.length > 0 && (
+                <Section
+                  title="Overdue"
+                  count={data.overdueTotal}
+                  footer={
+                    data.overdueTotal > data.overdue.length ? (
+                      <Link
+                        to={`/s/${spaceId}/tasks`}
+                        className="text-sm text-muted underline-offset-4 hover:underline"
+                      >
+                        {data.overdueTotal - data.overdue.length} more
+                      </Link>
+                    ) : null
+                  }
+                >
+                  {data.overdue.map((i) => (
+                    <AgendaRow key={`overdue-${i.kind}-${i.id}`} item={i} overdue {...rowProps} />
+                  ))}
+                </Section>
+              )}
+              {!empty && (
+                <Section
+                  title="Today"
+                  footer={data.truncated.today ? <Truncated /> : null}
+                  emptyText="Nothing else today."
+                >
+                  {data.today.map((i) => (
+                    <AgendaRow key={`today-${rowKey(i)}`} item={i} {...rowProps} />
+                  ))}
+                </Section>
+              )}
+              {filters.showTomorrow && !empty && (
+                <Section
+                  title="Tomorrow"
+                  footer={data.truncated.tomorrow ? <Truncated /> : null}
+                  emptyText="Nothing planned for tomorrow."
+                >
+                  {data.tomorrow.map((i) => (
+                    <AgendaRow key={`tomorrow-${rowKey(i)}`} item={i} {...rowProps} />
+                  ))}
+                </Section>
+              )}
+            </div>
+          ) : null}
         </div>
-      ) : data ? (
-        <div className="mt-6 flex max-w-3xl flex-col gap-6">
-          {empty && <p className="py-6 text-center text-muted">Nothing planned for today.</p>}
-          {data.now.length > 0 && (
-            <Section title="Now">
-              {data.now.map((e) => (
-                <AgendaRow key={`now-${e.id}-${e.key}`} item={e} {...rowProps} />
-              ))}
-            </Section>
-          )}
-          {data.overdue.length > 0 && (
-            <Section
-              title="Overdue"
-              count={data.overdueTotal}
-              footer={
-                data.overdueTotal > data.overdue.length ? (
-                  <Link
-                    to={`/s/${spaceId}/tasks`}
-                    className="text-sm text-muted underline-offset-4 hover:underline"
-                  >
-                    {data.overdueTotal - data.overdue.length} more
-                  </Link>
-                ) : null
-              }
-            >
-              {data.overdue.map((i) => (
-                <AgendaRow key={`overdue-${i.kind}-${i.id}`} item={i} overdue {...rowProps} />
-              ))}
-            </Section>
-          )}
-          {!empty && (
-            <Section
-              title="Today"
-              footer={data.truncated.today ? <Truncated /> : null}
-              emptyText="Nothing else today."
-            >
-              {data.today.map((i) => (
-                <AgendaRow key={`today-${rowKey(i)}`} item={i} {...rowProps} />
-              ))}
-            </Section>
-          )}
-          {filters.showTomorrow && !empty && (
-            <Section
-              title="Tomorrow"
-              footer={data.truncated.tomorrow ? <Truncated /> : null}
-              emptyText="Nothing planned for tomorrow."
-            >
-              {data.tomorrow.map((i) => (
-                <AgendaRow key={`tomorrow-${rowKey(i)}`} item={i} {...rowProps} />
-              ))}
-            </Section>
-          )}
-        </div>
-      ) : null}
+        {wide && (
+          <aside
+            aria-label="Filters"
+            className="sticky top-0 w-[300px] shrink-0 rounded-[14px] border border-border-card bg-surface-raised p-[18px]"
+          >
+            {panel}
+          </aside>
+        )}
+      </div>
+      {!wide && filtersOpen && <FiltersSheet onClose={closeFilters}>{panel}</FiltersSheet>}
 
       <AskDateDialog task={quick.asking} onClose={quick.cancel} onConfirm={quick.confirm} />
     </>
@@ -210,6 +249,73 @@ function AgendaContent({ base }: { base: string }) {
 
 const rowKey = (i: AgendaItem) =>
   i.kind === 'event' ? `event-${i.id}-${i.key}-${i.dayIndex}` : `${i.kind}-${i.id}`;
+
+/** The current time, re-read every 30 s (the NOW card's "ends in"). */
+function useNowMs(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  return now;
+}
+
+/** "ends in 30 min", "ends in 1 h 5 min" (rounded up to the minute). */
+export function endsInText(endsAt: string, nowMs: number): string {
+  const min = Math.max(1, Math.ceil((Date.parse(endsAt) - nowMs) / 60_000));
+  if (min < 60) return `ends in ${min} min`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return `ends in ${h} h${m > 0 ? ` ${m} min` : ''}`;
+}
+
+/** NOW (WAgenda.dc.html): a highlighted card per current event: time, time left, place, Open. */
+function NowCard({ events, eventLink }: { events: AgendaEvent[]; eventLink: PanelLinkFn }) {
+  const nowMs = useNowMs();
+  return (
+    <section aria-label="Now">
+      <h2 className="mb-2 flex items-center gap-2 text-xs font-bold tracking-wider text-ink uppercase">
+        <span aria-hidden="true" className="size-2 rounded-full bg-accent-solid" />
+        Now · {formatTime(toLocal(new Date(nowMs).toISOString()))}
+      </h2>
+      <ul className="flex flex-col gap-2">
+        {events.map((e) => {
+          const l = eventLink(e.id, e.recurring ? e.key : undefined);
+          const project = e.links.find((x) => x.kind === 'project') ?? e.links[0];
+          return (
+            <li
+              key={`now-${e.id}-${e.key}`}
+              className="flex gap-3.5 rounded-[14px] border border-accent/30 bg-accent-soft px-[18px] py-4 text-on-accent-soft"
+            >
+              <span aria-hidden="true" className="w-1 shrink-0 rounded-sm bg-accent-solid" />
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="truncate text-[17px] font-semibold">{e.title}</span>
+                <span className="text-sm">
+                  {eventTimeText(e)} · {endsInText(e.endsAt, nowMs)}
+                  {e.location ? ` · ${e.location}` : ''}
+                </span>
+              </span>
+              {project && (
+                <span className="hidden self-center text-[13px] md:inline">{project.title}</span>
+              )}
+              <Button variant="outline" size="sm" className="self-center" asChild>
+                <Link
+                  to={l.to}
+                  state={l.state}
+                  replace={l.replace}
+                  data-event-link={e.id}
+                  aria-label={`Open ${e.title}`}
+                >
+                  Open
+                </Link>
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 function Truncated() {
   return <p className="text-xs text-muted">Only the first 200 entries are shown.</p>;
@@ -428,8 +534,17 @@ function DeadlineRow({ deadline, overdue }: RowProps & { deadline: AgendaDeadlin
   );
 }
 
-/** People, Scope (whole space or picked projects and areas) and Show Tomorrow; stored per device. */
-function AgendaFilterBar({
+/** How many of the People and Scope filters differ from the defaults (the Filters button's count). */
+export function activeAgendaFilters(f: AgendaFilters): number {
+  return (f.people.kind !== 'everyone' ? 1 : 0) + (f.links ? 1 : 0) + (f.showTomorrow ? 0 : 1);
+}
+
+/**
+ * The filters panel (WAgenda.dc.html `aside`): People, Scope (whole space or picked projects and
+ * areas) and Show Tomorrow, with Reset; stored per device. Persistent on the right from 1280 px,
+ * else in an overlay sheet opened by the Filters button.
+ */
+export function AgendaFiltersPanel({
   spaceId,
   filters,
   onChange,
@@ -439,32 +554,25 @@ function AgendaFilterBar({
   onChange: (f: Partial<AgendaFilters>) => void;
 }) {
   const id = useId();
-  const [open, setOpen] = useState<'people' | 'scope' | null>(null);
-  const members = useMembers(spaceId, open === 'people' || filters.people.kind === 'members');
+  const members = useMembers(spaceId, true);
   const projects = useProjectsList(
     spaceId,
     { status: 'active', sort: 'title', order: 'asc' },
-    open === 'scope',
+    true,
   );
-  const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' }, open === 'scope');
-  const peopleText =
-    filters.people.kind === 'everyone'
-      ? 'Everyone'
-      : filters.people.kind === 'me'
-        ? 'Me'
-        : `${filters.people.ids.length} picked`;
-  const scopeText = filters.links ? `${filters.links.length} picked` : 'Whole space';
+  const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' }, true);
   const picked = filters.people.kind === 'members' ? filters.people.ids : [];
   const links = filters.links ?? [];
   const toggleLink = (lid: string) => {
     const next = links.includes(lid) ? links.filter((x) => x !== lid) : [...links, lid];
     onChange({ links: next.length > 0 ? next : null });
   };
+  const subhead = 'mb-2 text-xs font-semibold tracking-wider text-muted uppercase';
   const pickers = (title: string, entries: { id: string; title: string }[], pending: boolean) => {
     const all = entries.length > 0 && entries.every((e) => links.includes(e.id));
     return (
-      <fieldset className="flex flex-col gap-1">
-        <legend className="flex w-full items-center justify-between text-xs font-medium text-muted uppercase">
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="flex w-full items-center justify-between text-xs font-medium text-muted">
           {title}
           <Button
             variant="link"
@@ -502,101 +610,110 @@ function AgendaFilterBar({
     );
   };
   return (
-    <div className="mt-4 flex flex-col gap-2">
-      <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-2 text-sm">
+    <div className="flex flex-col gap-[18px]">
+      <div className="flex items-center">
+        <h2 className="flex-1 text-[15px] font-semibold">Filters</h2>
         <Button
-          variant="outline"
+          variant="link"
           size="sm"
-          aria-expanded={open === 'people'}
-          aria-controls={`${id}-people`}
-          onClick={() => setOpen(open === 'people' ? null : 'people')}
+          className="h-auto px-0"
+          disabled={activeAgendaFilters(filters) === 0}
+          onClick={() => onChange(defaultAgendaFilters)}
         >
-          People: {peopleText}
+          Reset
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          aria-expanded={open === 'scope'}
-          aria-controls={`${id}-scope`}
-          onClick={() => setOpen(open === 'scope' ? null : 'scope')}
-        >
-          Scope: {scopeText}
-        </Button>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={filters.showTomorrow}
-            onChange={(e) => onChange({ showTomorrow: e.target.checked })}
-          />
-          Show Tomorrow
-        </label>
-        {(filters.people.kind !== 'everyone' || filters.links) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              onChange({ people: defaultAgendaFilters.people, links: defaultAgendaFilters.links })
-            }
-          >
-            Clear filters
-          </Button>
-        )}
       </div>
-      {open === 'people' && (
-        <fieldset
-          id={`${id}-people`}
-          className="flex max-w-md flex-col gap-1 rounded-xl border border-border-card bg-surface-raised p-3 text-sm"
-        >
-          <legend className="sr-only">People</legend>
-          {(['everyone', 'me'] as const).map((k) => (
-            <label key={k} className="flex items-center gap-2">
-              <input
-                type="radio"
-                name={`${id}-people-kind`}
-                checked={filters.people.kind === k}
-                onChange={() => onChange({ people: { kind: k } })}
-              />
-              {k === 'everyone' ? 'Everyone' : 'Me'}
-            </label>
-          ))}
-          <p className="mt-2 text-xs font-medium text-muted uppercase">Pick members</p>
-          {(members.data ?? []).map((m) => (
-            <label key={m.userId} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={picked.includes(m.userId)}
-                onChange={() => {
-                  const next = picked.includes(m.userId)
-                    ? picked.filter((x) => x !== m.userId)
-                    : [...picked, m.userId];
-                  onChange({
-                    people: next.length > 0 ? { kind: 'members', ids: next } : { kind: 'everyone' },
-                  });
-                }}
-              />
-              {m.name}
-            </label>
-          ))}
-        </fieldset>
-      )}
-      {open === 'scope' && (
-        <div
-          id={`${id}-scope`}
-          className="flex max-w-md flex-col gap-3 rounded-xl border border-border-card bg-surface-raised p-3"
-        >
-          <label className="flex items-center gap-2 text-sm">
+      <fieldset className="flex flex-col gap-1.5 text-sm">
+        <legend className={subhead}>People</legend>
+        {(['everyone', 'me'] as const).map((k) => (
+          <label key={k} className="flex items-center gap-2">
             <input
               type="radio"
-              name={`${id}-scope-kind`}
-              checked={filters.links === null}
-              onChange={() => onChange({ links: null })}
+              name={`${id}-people-kind`}
+              checked={filters.people.kind === k}
+              onChange={() => onChange({ people: { kind: k } })}
             />
-            Whole space
+            {k === 'everyone' ? 'Everyone' : 'Me'}
           </label>
-          {pickers('Projects', itemsOf(projects.data), projects.isPending)}
-          {pickers('Areas', itemsOf(areas.data), areas.isPending)}
-        </div>
-      )}
+        ))}
+        <p className="mt-1 text-xs font-medium text-muted">Pick members</p>
+        {(members.data ?? []).map((m) => (
+          <label key={m.userId} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={picked.includes(m.userId)}
+              onChange={() => {
+                const next = picked.includes(m.userId)
+                  ? picked.filter((x) => x !== m.userId)
+                  : [...picked, m.userId];
+                onChange({
+                  people: next.length > 0 ? { kind: 'members', ids: next } : { kind: 'everyone' },
+                });
+              }}
+            />
+            {m.name}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="flex flex-col gap-3">
+        <legend className={subhead}>Scope</legend>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="radio"
+            name={`${id}-scope-kind`}
+            checked={filters.links === null}
+            onChange={() => onChange({ links: null })}
+          />
+          Whole space
+        </label>
+        {pickers('Projects', itemsOf(projects.data), projects.isPending)}
+        {pickers('Areas', itemsOf(areas.data), areas.isPending)}
+      </fieldset>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={filters.showTomorrow}
+          onChange={(e) => onChange({ showTomorrow: e.target.checked })}
+        />
+        Show Tomorrow
+      </label>
     </div>
+  );
+}
+
+/** Below 1280 px: the Filters panel in an overlay sheet; Esc, the scrim and Close close it. */
+function FiltersSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLElement | null>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    ref.current?.focus();
+    // Esc closes it also when focus fell to the page (a control inside became disabled)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  return (
+    <Sheet
+      label="Filters"
+      sheetRef={ref}
+      onRequestClose={onClose}
+      header={
+        <>
+          <span className="flex-1">Agenda</span>
+          <Button variant="ghost" size="sm" aria-label="Close filters" onClick={onClose}>
+            <X aria-hidden="true" />
+          </Button>
+        </>
+      }
+    >
+      {children}
+    </Sheet>
   );
 }

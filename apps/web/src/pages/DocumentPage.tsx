@@ -1,7 +1,7 @@
-import { DocumentMeta, type CollabReply } from '@organizer/shared';
+import { DocumentMeta, type CollabReply, type ItemLinksResponse } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, MoreHorizontal } from 'lucide-react';
+import { ChevronRight, MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useApi } from '../api/context.tsx';
@@ -13,7 +13,7 @@ import {
   useDocumentLinks,
   useRevisions,
 } from '../api/documents.ts';
-import { useMe } from '../api/hooks.ts';
+import { useMe, useSpaces } from '../api/hooks.ts';
 import { entityKey } from '../api/keys.ts';
 import { conflictOf, itemsOf } from '../api/para.ts';
 import { isNotFound, TITLE_MAX, useResolveItem } from '../api/task.ts';
@@ -206,7 +206,7 @@ export function DocumentTitle({
           setPending(t);
           void onSave(t, at.current.version).finally(() => setPending(null));
         }}
-        className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-heading text-3xl font-semibold text-heading placeholder:text-muted hover:border-border focus:border-border-strong focus:outline-none"
+        className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-heading text-[40px] leading-[1.15] font-semibold text-heading placeholder:text-muted hover:border-border focus:border-border-strong focus:outline-none"
       />
     </>
   );
@@ -271,6 +271,63 @@ function DocumentMenu({
         </Menu.Content>
       </Menu.Portal>
     </Menu.Root>
+  );
+}
+
+/**
+ * The top bar's breadcrumb (Editor.dc.html): the space, then the page the document was opened from
+ * (a project or area) or its home (Inbox, or Resources and its folders), then the title. Every
+ * segment but the title is a link.
+ */
+export function DocumentBreadcrumb({
+  spaceId,
+  title,
+  from,
+  home,
+}: {
+  spaceId: string;
+  title: string;
+  from?: { path: string; label: string };
+  home?: ItemLinksResponse['home'];
+}) {
+  const spaces = useSpaces();
+  const spaceName = spaces.data?.find((s) => s.id === spaceId)?.name ?? 'Space';
+  const root = `/s/${spaceId}`;
+  // a page other than the document's own home (Inbox, Resources): that page
+  const fromElsewhere =
+    from !== undefined &&
+    !from.path.startsWith(`${root}/resources`) &&
+    !from.path.startsWith(`${root}/inbox`) &&
+    from.path !== root;
+  const trail: { to: string; label: string }[] = fromElsewhere
+    ? [{ to: from.path, label: from.label }]
+    : home?.type === 'inbox'
+      ? [{ to: `${root}/inbox`, label: 'Inbox' }]
+      : home
+        ? [
+            { to: `${root}/resources`, label: 'Resources' },
+            ...home.folderPath.map((f) => ({ to: `${root}/resources/f/${f.id}`, label: f.title })),
+          ]
+        : from
+          ? [{ to: from.path, label: from.label }]
+          : [];
+  const crumbs = [{ to: root, label: spaceName }, ...trail];
+  return (
+    <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+      <ol className="flex flex-wrap items-center gap-1 text-muted">
+        {crumbs.map((c) => (
+          <li key={c.to} className="flex min-w-0 items-center gap-1">
+            <Link to={c.to} className="truncate rounded px-0.5 hover:text-ink hover:underline">
+              {c.label}
+            </Link>
+            <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
+          </li>
+        ))}
+        <li aria-current="page" className="min-w-0 truncate px-0.5 text-ink">
+          {title || 'Untitled'}
+        </li>
+      </ol>
+    </nav>
   );
 }
 
@@ -424,107 +481,99 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
   return (
     <div className="flex flex-col gap-4">
       {leaveGuard}
-      <nav aria-label="Breadcrumb">
-        <Link
-          to={back.path}
-          className="inline-flex items-center gap-1 text-sm text-muted hover:text-ink"
-        >
-          <ChevronLeft aria-hidden="true" className="size-4" />
-          {back.label}
-        </Link>
-      </nav>
-      <header className="flex flex-col gap-2">
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <DocumentTitle
-              doc={doc}
-              readOnly={!canEdit || archived}
-              autoFocus={state.focusTitle === true && canEdit}
-              onSave={saveTitle}
-            />
-          </div>
-          <DocumentMenu
-            title={doc.title}
-            canEdit={canEdit}
-            archived={archived}
-            onHistory={() => setHistoryOpen(true)}
-            onSaveVersion={() => void saveVersion()}
-            onCopy={() => {
-              const url = `${window.location.origin}${documentPath(spaceId, doc.id)}`;
-              void navigator.clipboard
-                ?.writeText(url)
-                .then(() => showToast('Link copied'))
-                .catch(() => showUpdateFailed());
-            }}
-            onArchive={() => {
-              api
-                .request('POST', `/api/documents/${doc.id}/archive`, {
-                  body: { baseVersion: doc.version },
-                  schema: DocumentMeta,
-                })
-                .then((d) => {
-                  qc.setQueryData(key, d);
-                  showToast('Document archived', {
-                    action: {
-                      label: 'Undo',
-                      onClick: () => {
-                        api
-                          .request('POST', `/api/documents/${doc.id}/unarchive`, {
-                            schema: DocumentMeta,
-                          })
-                          .catch(() => showUpdateFailed())
-                          .finally(refresh);
-                      },
-                    },
-                  });
-                })
-                .catch(() => showUpdateFailed())
-                .finally(refresh);
-            }}
-            onUnarchive={() => {
-              api
-                .request('POST', `/api/documents/${doc.id}/unarchive`, { schema: DocumentMeta })
-                .then((d) => {
-                  qc.setQueryData(key, d);
-                  showToast('Document unarchived');
-                })
-                .catch(() => showUpdateFailed())
-                .finally(refresh);
-            }}
-            onDelete={() => {
-              api
-                .request('DELETE', `/api/documents/${doc.id}`)
-                .then(() => {
-                  void navigate(back.path);
-                  showToast('Document moved to Trash', {
-                    action: {
-                      label: 'Undo',
-                      onClick: () => {
-                        api
-                          .request('POST', `/api/documents/${doc.id}/restore`, {
-                            body: {},
-                            schema: DocumentMeta,
-                          })
-                          .catch(() => showUpdateFailed())
-                          .finally(refresh);
-                      },
-                    },
-                  });
-                })
-                .catch(() => showToast('Couldn’t delete this document.', { tone: 'error' }))
-                .finally(refresh);
-            }}
+      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface py-3 text-[13px]">
+        <DocumentBreadcrumb
+          spaceId={spaceId}
+          title={doc.title}
+          from={state.from}
+          home={links.data?.home}
+        />
+        <ConnectionIndicator status={collab.status} />
+        {canEdit && !archived && (
+          <SaveIndicator
+            saving={titleSaves > 0 || collab.unsynced > 0}
+            ready={collab.synced || titleSaves > 0}
           />
-        </div>
+        )}
+        <PresenceAvatars peers={peers} />
+        <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}>
+          History
+        </Button>
+        <DocumentMenu
+          title={doc.title}
+          canEdit={canEdit}
+          archived={archived}
+          onHistory={() => setHistoryOpen(true)}
+          onSaveVersion={() => void saveVersion()}
+          onCopy={() => {
+            const url = `${window.location.origin}${documentPath(spaceId, doc.id)}`;
+            void navigator.clipboard
+              ?.writeText(url)
+              .then(() => showToast('Link copied'))
+              .catch(() => showUpdateFailed());
+          }}
+          onArchive={() => {
+            api
+              .request('POST', `/api/documents/${doc.id}/archive`, {
+                body: { baseVersion: doc.version },
+                schema: DocumentMeta,
+              })
+              .then((d) => {
+                qc.setQueryData(key, d);
+                showToast('Document archived', {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      api
+                        .request('POST', `/api/documents/${doc.id}/unarchive`, {
+                          schema: DocumentMeta,
+                        })
+                        .catch(() => showUpdateFailed())
+                        .finally(refresh);
+                    },
+                  },
+                });
+              })
+              .catch(() => showUpdateFailed())
+              .finally(refresh);
+          }}
+          onUnarchive={() => {
+            api
+              .request('POST', `/api/documents/${doc.id}/unarchive`, { schema: DocumentMeta })
+              .then((d) => {
+                qc.setQueryData(key, d);
+                showToast('Document unarchived');
+              })
+              .catch(() => showUpdateFailed())
+              .finally(refresh);
+          }}
+          onDelete={() => {
+            api
+              .request('DELETE', `/api/documents/${doc.id}`)
+              .then(() => {
+                void navigate(back.path);
+                showToast('Document moved to Trash', {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      api
+                        .request('POST', `/api/documents/${doc.id}/restore`, {
+                          body: {},
+                          schema: DocumentMeta,
+                        })
+                        .catch(() => showUpdateFailed())
+                        .finally(refresh);
+                    },
+                  },
+                });
+              })
+              .catch(() => showToast('Couldn’t delete this document.', { tone: 'error' }))
+              .finally(refresh);
+          }}
+        />
+      </div>
+      <header className="mx-auto flex w-full max-w-[760px] flex-col gap-3 pt-6">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <ConnectionIndicator status={collab.status} />
-          {canEdit && !archived && (
-            <SaveIndicator
-              saving={titleSaves > 0 || collab.unsynced > 0}
-              ready={collab.synced || titleSaves > 0}
-            />
-          )}
-          <PresenceAvatars peers={peers} />
           {!canEdit && (
             <span className="rounded-full border border-border-strong px-2 py-0.5 text-xs">
               View only
@@ -541,10 +590,21 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
             This document is archived and read only.
           </p>
         )}
+        <DocumentTitle
+          doc={doc}
+          readOnly={!canEdit || archived}
+          autoFocus={state.focusTitle === true && canEdit}
+          onSave={saveTitle}
+        />
       </header>
 
       <div className="flex items-start gap-6">
-        <div className={cn('min-w-0 flex-1', historyOpen && preview === null && 'hidden lg:block')}>
+        <div
+          className={cn(
+            'mx-auto min-w-0 max-w-[760px] flex-1',
+            historyOpen && preview === null && 'hidden lg:block',
+          )}
+        >
           {preview !== null ? (
             <RevisionPreview
               docId={doc.id}

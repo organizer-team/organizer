@@ -399,7 +399,11 @@ describe('Settings: profile and account', () => {
         session={fakeSession()}
         queryClient={seededQueryClient()}
       >
-        <RouterProvider router={createMemoryRouter([{ path: '/', element: <SettingsPage /> }])} />
+        <RouterProvider
+          router={createMemoryRouter([{ path: '/settings/:section', element: <SettingsPage /> }], {
+            initialEntries: ['/settings/profile'],
+          })}
+        />
       </AppProviders>,
     );
     const input = await screen.findByRole('textbox', { name: 'Display name' });
@@ -420,7 +424,7 @@ describe('Settings: profile and account', () => {
         HttpResponse.json({ blockedBy: [{ id: FAMILY, name: 'Family' }] }),
       ),
     );
-    renderAt('/settings', [{ path: '/settings', element: <SettingsPage /> }]);
+    renderAt('/settings/account', [{ path: '/settings/:section', element: <SettingsPage /> }]);
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
     const list = await screen.findByRole('list', { name: 'Spaces you alone own' });
     expect(within(list).getByText('Family')).toBeInTheDocument();
@@ -441,8 +445,8 @@ describe('Settings: profile and account', () => {
       }),
     );
     renderAt(
-      '/settings',
-      [{ path: '/settings', element: <SettingsPage /> }],
+      '/settings/account',
+      [{ path: '/settings/:section', element: <SettingsPage /> }],
       fakeSession({ deleteAccount }),
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
@@ -465,7 +469,7 @@ describe('Settings: profile and account', () => {
         HttpResponse.json({ error: 'sole_owner', spaces: [] }, { status: 409 }),
       ),
     );
-    renderAt('/settings', [{ path: '/settings', element: <SettingsPage /> }]);
+    renderAt('/settings/account', [{ path: '/settings/:section', element: <SettingsPage /> }]);
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
     await userEvent.type(
       await screen.findByRole('textbox', { name: /Type your email/ }),

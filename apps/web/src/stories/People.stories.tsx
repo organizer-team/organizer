@@ -9,7 +9,7 @@ import { AccountNotDeletedScreen } from '../pages/CallbackPage.tsx';
 import { DeletedSpacesPage } from '../pages/DeletedSpacesPage.tsx';
 import { InvitePage, InviteSignInPrompt } from '../pages/InvitePage.tsx';
 import { SearchPage } from '../pages/SearchPage.tsx';
-import { DeleteAccountDialog, SettingsPage } from '../pages/SettingsPage.tsx';
+import { DeleteAccountDialog, SettingsIndex, SettingsPage } from '../pages/SettingsPage.tsx';
 import { SpaceSettingsPage } from '../pages/SpaceSettingsPage.tsx';
 import { RECENT_KEY } from '../lib/recent.ts';
 import { storyApi, type Handler } from './mock-api.ts';
@@ -267,7 +267,15 @@ const stories: Record<string, StoryObj> = {
   InviteAlreadyMember: {
     render: invite(fail(409, 'already_member', { spaceId: WORK, spaceName: 'Work' })),
   },
-  Settings: { render: at('/settings', '/settings', <SettingsPage />) },
+  Settings: { render: at('/settings/:section', '/settings/profile', <SettingsPage />) },
+  SettingsAppearance: {
+    render: at('/settings/:section', '/settings/appearance', <SettingsPage />),
+  },
+  SettingsAccount: { render: at('/settings/:section', '/settings/account', <SettingsPage />) },
+  SettingsSectionList: {
+    render: at('/settings', '/settings', <SettingsIndex />),
+    globals: { viewport: { value: 'w720', isRotated: false } },
+  },
   DeleteAccount: {
     render: at('/settings', '/settings', <DeleteDialogStory />, {
       'GET /api/me/deletion-check': { blockedBy: [] },

@@ -134,14 +134,14 @@ function inboxServer(
 function Panel({ kind }: { kind: string }) {
   const params = useParams();
   return (
-    <aside aria-label="Panel">
+    <div role="dialog" aria-label="Panel" data-sheet="">
       <p>{`${kind} panel ${params.taskId ?? params.eventId ?? params.id}`}</p>
       <label>
         Panel field
         <textarea />
       </label>
       <button type="button">Panel button</button>
-    </aside>
+    </div>
   );
 }
 
@@ -230,11 +230,12 @@ describe('Inbox', () => {
     const { calls } = inboxServer(three());
     renderInbox();
     await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select Task 1' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Event 3' }), { shiftKey: true });
     expect(screen.getByText('3 selected')).toBeVisible();
     const bar = screen.getByRole('toolbar', { name: 'Selection' });
-    await userEvent.click(within(bar).getByRole('button', { name: 'Move to…' }));
+    await userEvent.click(within(bar).getByRole('button', { name: 'Move' }));
     const dialog = await screen.findByRole('dialog', { name: 'Move 3 items to…' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Recipes' }));
     expect(await screen.findByText('Moved 3 items to Recipes')).toBeVisible();
@@ -279,6 +280,7 @@ describe('Inbox', () => {
     const { calls } = inboxServer([taskItem(1), docItem(2)]);
     renderInbox();
     await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
     expect(screen.getByText('2 selected')).toBeVisible();
     const bar = screen.getByRole('toolbar', { name: 'Selection' });
@@ -394,6 +396,7 @@ describe('Inbox', () => {
     expect(screen.queryByText(/selected/)).toBeNull();
     expect(calls).toHaveLength(0);
     expect(isTyping(screen.getByLabelText('Add to Inbox'))).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
     expect(isTyping(screen.getByRole('checkbox', { name: 'Select Task 1' }))).toBe(false);
   });
 
@@ -415,6 +418,52 @@ describe('Inbox', () => {
     await userEvent.type(input, '/event{Enter}');
     expect(await screen.findByText('event panel new')).toBeVisible();
     expect(router.state.location.pathname).toBe(`/s/${S}/inbox/events/new`);
+  });
+
+  it('every row has a visible Move button for that row', async () => {
+    inboxServer(three());
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[1]!).getByRole('button', { name: 'Move' }));
+    expect(await screen.findByRole('dialog', { name: /^Move “.+” to…$/ })).toBeVisible();
+  });
+
+  it('Select: checkboxes and the bottom action bar appear; Esc leaves selection mode', async () => {
+    inboxServer(three());
+    renderInbox();
+    const r = await rows();
+    expect(within(r[0]!).queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const bar = screen.getByRole('toolbar', { name: 'Selection' });
+    for (const name of ['Link to…', 'Link & file', 'Move', 'Archive'])
+      expect(within(bar).getByRole('button', { name })).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Task 1' }));
+    expect(within(bar).getByRole('button', { name: 'Move' })).toBeEnabled();
+    expect(screen.getByText('1 selected')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull());
+    expect(screen.queryByRole('checkbox', { name: 'Select Task 1' })).toBeNull();
+    // Cancel selection in the header leaves it too
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel selection' }));
+    expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull();
+  });
+
+  it('a bulk action that empties the list ends selection mode; new items show no checkboxes', async () => {
+    inboxServer([taskItem(1), docItem(2)]);
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+    const bar = screen.getByRole('toolbar', { name: 'Selection' });
+    await userEvent.click(within(bar).getByRole('button', { name: 'Archive' }));
+    expect(await screen.findByText('Inbox is empty — nice')).toBeVisible();
+    await userEvent.type(screen.getByLabelText('Add to Inbox'), 'Buy milk{Enter}');
+    expect(await screen.findByRole('link', { name: 'Buy milk' })).toBeVisible();
+    expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Select' })).toBeVisible();
   });
 
   it('viewer: no add row, no checkboxes, no actions', async () => {

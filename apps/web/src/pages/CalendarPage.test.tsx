@@ -697,7 +697,7 @@ describe('Calendar interactions', () => {
     drag(wed, [250, px(8 * 60)], [250, px(10 * 60)]);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/new`));
     expect(router.state.location.search).toBe('?view=week&date=2030-01-16');
-    const panel = await screen.findByRole('complementary', { name: 'Event details' });
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
     expect(within(panel).getByLabelText('Start date')).toHaveValue('2030-01-16');
     expect(within(panel).getByLabelText('Start time')).toHaveValue('08:00');
     expect(within(panel).getByLabelText('End time')).toHaveValue('10:00');

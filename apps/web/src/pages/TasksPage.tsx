@@ -1,9 +1,10 @@
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowDownUp, MoreHorizontal, Repeat } from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { itemsOf } from '../api/para.ts';
+import { useMe } from '../api/hooks.ts';
+import { itemsOf, useMembers, useProjectsList } from '../api/para.ts';
 import { useSetTaskStatus } from '../api/task.ts';
 import { useTasksList, useToggleTask, type TaskFilters, type TaskSort } from '../api/tasks.ts';
 import { Avatar } from '../components/Avatar.tsx';
@@ -12,18 +13,24 @@ import { AskDateDialog, statusLabels } from '../components/task/AskDateDialog.ts
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { Button, pillClass, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
+import { FilterMenu, SortMenu, type FilterOption } from '../components/ui/menus.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { PageHeader } from './PageHeader.tsx';
 
-// Tasks screen (decision 5, TK-07): status groups, sort, quick filters, the optimistic checkbox, the
-// quick add row and the task panel beside the list.
+// Tasks screen (decision 5, TK-07): status groups, sort, filters (Overdue / Today toggles and the
+// Status, Assignee, Project dropdowns), the optimistic checkbox, the quick add row and the task card
+// (an overlay sheet).
 
 export { AskDateDialog, statusLabels };
 
-export const TASKS_PREFS_KEY = 'organizer.tasksList';
+/** The settings of one space's Tasks view (assignees and the project belong to that space). */
+export const tasksPrefsKey = (spaceId: string) => `organizer.tasksList.${spaceId}`;
+/** The old device-wide key: read once as the fallback of a space that has no setting yet. */
+export const LEGACY_TASKS_PREFS_KEY = 'organizer.tasksList';
+const specialAssignees = ['me', 'none', 'former'];
 
 const sorts: TaskSort[] = ['due', 'title', 'updated', 'created'];
 const sortLabels: Record<TaskSort, string> = {
@@ -47,29 +54,89 @@ const defaultOrder: Record<TaskSort, SortOrder> = {
 interface TasksPrefs {
   sort: TaskSort;
   order: SortOrder;
-  hideDone: boolean;
   view: 'compact' | 'descriptions';
+  /** Status ▾ (empty: all). "Hide done" is To do + In progress. */
+  statuses: TaskStatus[];
+  /** Assignee ▾: user ids, `me`, `none`, `former` (empty: anyone). */
+  assignees: string[];
+  /** Project ▾ (null: any). */
+  projectId: string | null;
 }
+
+const statusValues: TaskStatus[] = ['todo', 'in_progress', 'done'];
 
 function parsePrefs(raw: unknown): TasksPrefs {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const statuses = Array.isArray(r.statuses)
+    ? statusValues.filter((s) => (r.statuses as unknown[]).includes(s))
+    : // the old "Hide done" toggle
+      r.hideDone === true
+      ? (['todo', 'in_progress'] as TaskStatus[])
+      : [];
   return {
     sort: sorts.includes(r.sort as TaskSort) ? (r.sort as TaskSort) : 'due',
     order: r.order === 'asc' || r.order === 'desc' ? r.order : 'asc',
-    hideDone: r.hideDone === true,
     view: r.view === 'descriptions' ? 'descriptions' : 'compact',
+    statuses: statuses.length === 3 ? [] : statuses,
+    assignees: Array.isArray(r.assignees)
+      ? (r.assignees as unknown[]).filter((v): v is string => typeof v === 'string').slice(0, 50)
+      : [],
+    projectId: typeof r.projectId === 'string' ? r.projectId : null,
   };
 }
 
 export function TasksPage() {
   const { spaceId = '' } = useParams();
-  const [prefs, setPrefs] = useListPrefs(TASKS_PREFS_KEY, parsePrefs);
-  const [quick, setQuick] = useState({ overdue: false, today: false, mine: false });
+  // keyed: another space reads its own settings
+  return <TasksContent key={spaceId} spaceId={spaceId} />;
+}
+
+function readLegacyPrefs(spaceId: string): TasksPrefs | null {
+  try {
+    const own = localStorage.getItem(tasksPrefsKey(spaceId));
+    if (own !== null) return null;
+    const legacy = localStorage.getItem(LEGACY_TASKS_PREFS_KEY);
+    return legacy === null ? null : parsePrefs(JSON.parse(legacy) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+function TasksContent({ spaceId }: { spaceId: string }) {
+  const [legacy] = useState(() => readLegacyPrefs(spaceId));
+  const [prefs, setPrefs] = useListPrefs(tasksPrefsKey(spaceId), (raw) =>
+    raw === null && legacy ? legacy : parsePrefs(raw),
+  );
+  const [quick, setQuick] = useState({ overdue: false, today: false });
+  const me = useMe();
+  const members = useMembers(spaceId);
+  const projects = useProjectsList(spaceId, { status: 'active', sort: 'title', order: 'asc' });
+  const projectList = itemsOf(projects.data);
+  // a stored project that is no longer active in this space: the filter is dropped
+  const projectGone =
+    prefs.projectId !== null &&
+    projects.isSuccess &&
+    !projects.hasNextPage &&
+    !projectList.some((p) => p.id === prefs.projectId);
+  useEffect(() => {
+    if (projectGone) setPrefs({ projectId: null });
+  }, [projectGone, setPrefs]);
+  // stored assignee ids that are not current members of this space are dropped
+  const memberIds = members.isSuccess ? new Set(members.data.map((m) => m.userId)) : null;
+  const assignees = memberIds
+    ? prefs.assignees.filter((a) => specialAssignees.includes(a) || memberIds.has(a))
+    : prefs.assignees;
+  const assigneesGone = assignees.length !== prefs.assignees.length;
+  useEffect(() => {
+    if (assigneesGone) setPrefs({ assignees });
+  });
   const filters: TaskFilters = {
     ...quick,
     sort: prefs.sort,
     order: prefs.order,
-    hideDone: prefs.hideDone,
+    statuses: prefs.statuses,
+    assignees,
+    projectId: projectGone ? null : prefs.projectId,
   };
   const list = useTasksList(spaceId, filters);
   const canEdit = useCanEdit(spaceId);
@@ -80,6 +147,27 @@ export function TasksPage() {
   const navigate = useNavigate();
   const base = `/s/${spaceId}/tasks`;
   const link = usePanelLink(base);
+  const filtered =
+    quick.overdue ||
+    quick.today ||
+    prefs.statuses.length > 0 ||
+    assignees.length > 0 ||
+    filters.projectId !== null;
+  const clearFilters = () => {
+    setQuick({ overdue: false, today: false });
+    setPrefs({ statuses: [], assignees: [], projectId: null });
+  };
+  const openCount = items.filter((t) => t.status !== 'done').length;
+
+  const myId = me.data?.id;
+  const assigneeOptions: FilterOption[] = [
+    { value: 'me', label: 'Me' },
+    { value: 'none', label: 'Unassigned' },
+    ...(members.data ?? [])
+      .filter((m) => m.userId !== myId)
+      .map((m) => ({ value: m.userId, label: m.name })),
+    { value: 'former', label: 'Former members' },
+  ];
 
   const onCheck = (task: TaskListEntry) => {
     if (task.repeatRule && !task.done && task.repeatMode === 'ask') setAsking(task);
@@ -101,24 +189,17 @@ export function TasksPage() {
     <PanelLayout base={base}>
       <PageHeader title="Tasks" />
       <div className="flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted">Sort</span>
-          <select
-            aria-label="Sort"
-            value={prefs.sort}
-            onChange={(e) => {
-              const sort = e.target.value as TaskSort;
-              setPrefs({ sort, order: defaultOrder[sort] });
-            }}
-            className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
-          >
-            {sorts.map((s) => (
-              <option key={s} value={s}>
-                {sortLabels[s]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SortMenu
+          sorts={sorts}
+          labels={sortLabels}
+          value={prefs.sort}
+          onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
+          direction={{
+            value: prefs.order,
+            labels: dir,
+            onChange: (order) => setPrefs({ order }),
+          }}
+        />
         <Button
           variant="outline"
           size="sm"
@@ -128,19 +209,6 @@ export function TasksPage() {
           <ArrowDownUp aria-hidden="true" />
           {dir[prefs.order]}
         </Button>
-        <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-2">
-          {chip('Overdue', 'overdue')}
-          {chip('Today', 'today')}
-          {chip('Assigned to me', 'mine')}
-          <button
-            type="button"
-            className={pillClass(prefs.hideDone)}
-            aria-pressed={prefs.hideDone}
-            onClick={() => setPrefs({ hideDone: !prefs.hideDone })}
-          >
-            Hide done
-          </button>
-        </div>
         <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
           <button
             type="button"
@@ -159,6 +227,41 @@ export function TasksPage() {
             With descriptions
           </button>
         </div>
+      </div>
+      <div role="group" aria-label="Filters" className="mt-3 flex flex-wrap items-center gap-2">
+        {chip('Overdue', 'overdue')}
+        {chip('Today', 'today')}
+        <span aria-hidden="true" className="mx-1 h-[22px] w-px bg-border" />
+        <FilterMenu
+          name="Status"
+          multiple
+          options={statusValues.map((v) => ({ value: v, label: statusLabels[v] }))}
+          selected={prefs.statuses}
+          onChange={(v) =>
+            setPrefs({
+              statuses: v.length === 3 ? [] : statusValues.filter((s) => v.includes(s)),
+            })
+          }
+        />
+        <FilterMenu
+          name="Assignee"
+          multiple
+          options={assigneeOptions}
+          selected={assignees}
+          onChange={(assignees) => setPrefs({ assignees })}
+        />
+        <FilterMenu
+          name="Project"
+          options={projectList.map((p) => ({ value: p.id, label: p.title }))}
+          selected={filters.projectId ? [filters.projectId] : []}
+          onChange={(v) => setPrefs({ projectId: v[0] ?? null })}
+          empty={projects.isPending ? 'Loading…' : 'No active projects.'}
+        />
+        {filtered && (
+          <Button variant="ghost" size="sm" onClick={clearFilters}>
+            Clear
+          </Button>
+        )}
       </div>
 
       {canEdit && (
@@ -186,18 +289,31 @@ export function TasksPage() {
               Retry
             </Button>
           </div>
-        ) : items.length === 0 ? (
-          <p className="rounded-xl border border-border-card bg-surface-raised px-6 py-12 text-center text-muted">
-            No tasks here.
-          </p>
         ) : (
-          <TaskGroups
-            spaceId={spaceId}
-            items={items}
-            canEdit={canEdit}
-            descriptions={prefs.view === 'descriptions'}
-            onCheck={onCheck}
-          />
+          <>
+            {openCount === 0 && (
+              <div
+                role="status"
+                className="mb-6 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-10 text-center text-muted"
+              >
+                <p>No open tasks</p>
+                {filtered && (
+                  <Button variant="outline" size="sm" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                )}
+              </div>
+            )}
+            {items.length > 0 && (
+              <TaskGroups
+                spaceId={spaceId}
+                items={items}
+                canEdit={canEdit}
+                descriptions={prefs.view === 'descriptions'}
+                onCheck={onCheck}
+              />
+            )}
+          </>
         )}
         <LoadMore
           hasMore={list.hasNextPage}
@@ -313,11 +429,11 @@ function TaskRow({
         ? 'Inbox'
         : 'Resources';
   return (
-    <li className="flex min-h-[52px] items-start gap-3 px-4 py-2.5">
+    <li className="flex min-h-[52px] items-center gap-3 px-4 py-2">
       {canEdit ? (
         <input
           type="checkbox"
-          className="mt-1 size-4"
+          className="size-4 shrink-0"
           checked={checked}
           aria-label={`Done: ${task.title}`}
           onChange={() => {

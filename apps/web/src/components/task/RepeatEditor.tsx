@@ -80,7 +80,10 @@ export function RepeatEditor({
   today = todayLocal(),
   kind = 'task',
   timedUntil = false,
+  popover = false,
 }: {
+  /** Inside an anchored popover (the sheet): no "‹ Back" bar; "Cancel" next to "Done". */
+  popover?: boolean;
   task: { repeatRule: string | null; repeatMode: RepeatMode; dueDate: string | null };
   /**
    * `event`: event semantics (EV-05): no completion modes, the preview shows the next occurrences
@@ -115,14 +118,21 @@ export function RepeatEditor({
     (draft.frequency === 'custom' && !(draft.interval >= 1 && draft.interval <= 999));
 
   return (
-    <section aria-label="Repeat" className="flex flex-col gap-5">
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={onBack}>
-          <ChevronLeft aria-hidden="true" />
-          Back
-        </Button>
-        <h2 className="font-heading text-lg font-semibold text-heading">Repeat</h2>
-      </div>
+    <section
+      aria-label="Repeat"
+      className={popover ? 'flex flex-col gap-4' : 'flex flex-col gap-5'}
+    >
+      {popover ? (
+        <h3 className="text-[15px] font-semibold">Repeat</h3>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ChevronLeft aria-hidden="true" />
+            Back
+          </Button>
+          <h2 className="font-heading text-lg font-semibold text-heading">Repeat</h2>
+        </div>
+      )}
 
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-sm font-medium">Frequency</legend>
@@ -305,6 +315,11 @@ export function RepeatEditor({
       )}
 
       <div className="flex justify-end gap-2">
+        {popover && (
+          <Button variant="outline" onClick={onBack}>
+            Cancel
+          </Button>
+        )}
         <Button
           disabled={invalid}
           onClick={() =>

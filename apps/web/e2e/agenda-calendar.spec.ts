@@ -54,7 +54,7 @@ test('create an event by dragging in Week view and see it in Agenda', async ({ p
   await page.mouse.move(from.x, from.y + HOUR / 2, { steps: 3 });
   await page.mouse.move(from.x, from.y + HOUR + 2, { steps: 3 });
   await page.mouse.up();
-  const panel = page.getByRole('complementary', { name: 'Event details' });
+  const panel = page.getByRole('dialog', { name: 'Event details' });
   await expect(panel.getByLabel('Start time')).toHaveValue('10:00');
   await expect(panel.getByLabel('End time')).toHaveValue('11:00');
   await panel.getByRole('textbox', { name: 'Title' }).fill('Planning');
@@ -151,7 +151,7 @@ test('edit one occurrence from the card: "Only this event"', async ({ page }) =>
   });
   await page.goto(`/s/${FAMILY}/calendar?view=week&date=${d}`);
   await page.getByRole('button', { name: /^Standup\s*,\s*9:00 AM/ }).click();
-  const title = page.getByRole('complementary', { name: 'Event details' }).getByLabel('Title');
+  const title = page.getByRole('dialog', { name: 'Event details' }).getByLabel('Title');
   await title.fill('Standup (demo)');
   await title.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Change a repeating event' });

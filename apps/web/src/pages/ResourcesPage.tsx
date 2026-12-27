@@ -27,6 +27,7 @@ import {
 import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { SortMenu } from '../components/ui/menus.tsx';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
@@ -151,6 +152,8 @@ function ResourcesContent({
   const current = path.at(-1);
   const title = folderId ? (current?.title ?? 'Folder') : 'Resources';
   const entries = sortEntries(itemsOf<ResourceEntry>(list.data), prefs);
+  const folderEntries = entries.filter((e): e is FolderEntry => e.entry === 'folder');
+  const otherEntries = entries.filter((e) => e.entry !== 'folder');
   const notFound = list.isError && list.error instanceof ApiError && list.error.status === 404;
 
   /** Drops onto a folder (`null`: the Resources root). */
@@ -231,24 +234,17 @@ function ResourcesContent({
         }
       />
       <div className="flex flex-wrap items-center gap-3">
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted">Sort</span>
-          <select
-            aria-label="Sort"
-            value={prefs.sort}
-            onChange={(e) => {
-              const sort = e.target.value as ResourceSort;
-              setPrefs({ sort, order: defaultOrder[sort] });
-            }}
-            className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
-          >
-            {sorts.map((s) => (
-              <option key={s} value={s}>
-                {sortLabels[s]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <SortMenu
+          sorts={sorts}
+          labels={sortLabels}
+          value={prefs.sort}
+          onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
+          direction={
+            dir
+              ? { value: prefs.order, labels: dir, onChange: (order) => setPrefs({ order }) }
+              : undefined
+          }
+        />
         {dir && (
           <Button
             variant="outline"
@@ -298,54 +294,76 @@ function ResourcesContent({
             <p className="text-muted">{folderId ? 'This folder is empty.' : 'No resources yet.'}</p>
           </div>
         ) : (
-          <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
-            {entries.map((e) =>
-              e.entry === 'folder' ? (
-                <FolderRow
-                  key={e.id}
-                  folder={e}
-                  spaceId={spaceId}
-                  canEdit={canEdit}
-                  dropTarget={
-                    dragged !== null && !(dragged.kind === 'folder' && dragged.id === e.id)
-                  }
-                  dropProps={dropProps(e.id, e.title)}
-                  onDragStart={() =>
-                    setDragged({
-                      kind: 'folder',
-                      id: e.id,
-                      title: e.title,
-                      parentId: e.parentId,
-                      position: e.position,
-                    })
-                  }
-                  onDragEnd={() => setDragged(null)}
-                  onRename={() => setRenaming(e)}
-                  onMove={() => setMoving({ kind: 'folder', folder: e })}
-                  onDelete={() => folderActions.remove.mutate({ id: e.id, title: e.title })}
-                />
-              ) : e.entry === 'item' ? (
-                <ItemRow
-                  key={e.id}
-                  item={e}
-                  spaceId={spaceId}
-                  base={base}
-                  canEdit={canEdit}
-                  onDragStart={() => setDragged({ kind: 'item', item: refOf(e as TypedItem) })}
-                  onDragEnd={() => setDragged(null)}
-                  onMove={() => setMoving({ kind: 'item', item: refOf(e as TypedItem) })}
-                  onArchive={() =>
-                    itemActions.mutate({
-                      items: [refOf(e as TypedItem)],
-                      action: { kind: 'archive' },
-                    })
-                  }
-                />
-              ) : (
-                <LinkRow key={e.linkId} entry={e} spaceId={spaceId} base={base} />
-              ),
+          <div className="flex flex-col gap-5">
+            {folderEntries.length > 0 && (
+              <section aria-labelledby="resources-folders">
+                <h2 id="resources-folders" className={groupHeading}>
+                  Folders
+                </h2>
+                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {folderEntries.map((e) => (
+                    <FolderCard
+                      key={e.id}
+                      folder={e}
+                      spaceId={spaceId}
+                      subfolders={(folders.data ?? []).filter((f) => f.parentId === e.id).length}
+                      canEdit={canEdit}
+                      dropTarget={
+                        dragged !== null && !(dragged.kind === 'folder' && dragged.id === e.id)
+                      }
+                      dropProps={dropProps(e.id, e.title)}
+                      onDragStart={() =>
+                        setDragged({
+                          kind: 'folder',
+                          id: e.id,
+                          title: e.title,
+                          parentId: e.parentId,
+                          position: e.position,
+                        })
+                      }
+                      onDragEnd={() => setDragged(null)}
+                      onRename={() => setRenaming(e)}
+                      onMove={() => setMoving({ kind: 'folder', folder: e })}
+                      onDelete={() => folderActions.remove.mutate({ id: e.id, title: e.title })}
+                    />
+                  ))}
+                </ul>
+              </section>
             )}
-          </ul>
+            {otherEntries.length > 0 && (
+              <section aria-labelledby="resources-items">
+                <h2 id="resources-items" className={groupHeading}>
+                  {folderId ? 'In this folder' : 'Items'} · {otherEntries.length}
+                </h2>
+                <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
+                  {otherEntries.map((e) =>
+                    e.entry === 'item' ? (
+                      <ItemRow
+                        key={e.id}
+                        item={e}
+                        spaceId={spaceId}
+                        base={base}
+                        canEdit={canEdit}
+                        onDragStart={() =>
+                          setDragged({ kind: 'item', item: refOf(e as TypedItem) })
+                        }
+                        onDragEnd={() => setDragged(null)}
+                        onMove={() => setMoving({ kind: 'item', item: refOf(e as TypedItem) })}
+                        onArchive={() =>
+                          itemActions.mutate({
+                            items: [refOf(e as TypedItem)],
+                            action: { kind: 'archive' },
+                          })
+                        }
+                      />
+                    ) : e.entry === 'link' ? (
+                      <LinkRow key={e.linkId} entry={e} spaceId={spaceId} base={base} />
+                    ) : null,
+                  )}
+                </ul>
+              </section>
+            )}
+          </div>
         )}
         <LoadMore
           hasMore={list.hasNextPage}
@@ -421,9 +439,13 @@ const rowClass = 'group flex min-h-[52px] items-center gap-3 px-4 py-1.5';
 const titleClass =
   'min-w-0 flex-1 truncate text-[15px] text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
 
-function FolderRow({
+const groupHeading = 'mb-2 text-xs font-semibold tracking-wider text-muted uppercase';
+
+/** A folder card of the grid (WResources.dc.html): icon, name, subfolder count; a drop target. */
+function FolderCard({
   folder,
   spaceId,
+  subfolders,
   canEdit,
   dropTarget,
   dropProps,
@@ -435,6 +457,7 @@ function FolderRow({
 }: {
   folder: FolderEntry;
   spaceId: string;
+  subfolders: number;
   canEdit: boolean;
   dropTarget: boolean;
   dropProps: object;
@@ -454,14 +477,24 @@ function FolderRow({
         onDragStart();
       }}
       onDragEnd={onDragEnd}
-      className={cn(rowClass, dropTarget && 'hover:bg-surface')}
+      className={cn(
+        'group flex min-w-0 items-center gap-3 rounded-xl border border-border-card bg-surface-raised p-3.5',
+        dropTarget && 'hover:bg-surface',
+      )}
       {...dropProps}
     >
       <KindIcon kind="folder" tile />
-      <Link to={`/s/${spaceId}/resources/f/${folder.id}`} className={titleClass}>
-        {folder.title}
-      </Link>
-      <span className="text-xs text-muted">Folder</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <Link
+          to={`/s/${spaceId}/resources/f/${folder.id}`}
+          className={cn(titleClass, 'flex-none font-medium')}
+        >
+          {folder.title}
+        </Link>
+        <span className="text-xs text-muted">
+          {subfolders === 0 ? 'Folder' : subfolders === 1 ? '1 folder' : `${subfolders} folders`}
+        </span>
+      </span>
       {canEdit && (
         <RowMenu
           title={folder.title}
