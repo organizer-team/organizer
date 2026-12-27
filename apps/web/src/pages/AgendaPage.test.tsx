@@ -650,4 +650,110 @@ describe('Agenda', () => {
     expect(screen.queryByLabelText('Add task for today')).toBeNull();
     expect(screen.queryByRole('button', { name: 'New event' })).toBeNull();
   });
+  describe('completion rows: undo', () => {
+    const routine = (version: number) =>
+      fullTask(taskEntry(1, { id: uuid(3001), title: 'Routine 1' }), {
+        version,
+        repeatRule: 'FREQ=DAILY',
+        repeatMode: 'by_schedule',
+        dueDate: '2026-12-26',
+      });
+    const latest = (taskVersion: number) => ({
+      items: [
+        {
+          id: uuid(6001),
+          completedAt: at('2026-12-25T08:30'),
+          completedBy: sampleMe.id,
+          dueDate: '2026-12-25',
+          nextDueDate: '2026-12-26',
+          taskVersion,
+        },
+      ],
+      nextCursor: null,
+    });
+    function undoServer(taskVersion: number, undoStatus = 200) {
+      let undone = false;
+      const undos: unknown[] = [];
+      agendaServer(() => ({
+        ...empty,
+        today: undone
+          ? [agendaTask(1, { isRoutine: true, version: 4 })]
+          : [completion(1, '2026-12-25T08:30')],
+      }));
+      server.use(
+        http.get(`${API}/api/tasks/${uuid(3001)}`, () => HttpResponse.json(routine(3))),
+        http.get(`${API}/api/tasks/${uuid(3001)}/completions`, ({ request }) => {
+          expect(new URL(request.url).searchParams.get('limit')).toBe('1');
+          return HttpResponse.json(latest(taskVersion));
+        }),
+        http.post(
+          `${API}/api/tasks/${uuid(3001)}/completions/${uuid(6001)}/undo`,
+          async ({ request }) => {
+            undos.push(await request.json());
+            if (undoStatus === 409)
+              return HttpResponse.json(
+                { error: 'conflict', current: routine(4), conflictingFields: ['version'] },
+                { status: 409 },
+              );
+            undone = true;
+            return HttpResponse.json({ ...routine(4), dueDate: '2026-12-25' });
+          },
+        ),
+      );
+      return { undos };
+    }
+    const mark = () => screen.findByRole('button', { name: 'Undo completion of Routine 1' });
+
+    it('the check mark undoes the completion with the task version', async () => {
+      const { undos } = undoServer(3);
+      renderAgenda();
+      await userEvent.click(await mark());
+      await waitFor(() => expect(undos).toEqual([{ baseVersion: 3 }]));
+      expect(await screen.findByText('Completion undone')).toBeInTheDocument();
+      // Agenda refetched: the routine is back as an open task
+      expect(await screen.findByRole('checkbox', { name: 'Done: Task 1' })).toBeInTheDocument();
+    });
+
+    it('a task cached before the completion is read again on click', async () => {
+      const { undos } = undoServer(3);
+      const { qc } = renderAgenda();
+      // e.g. read by the quick check before completing (kept 30 s): an older version
+      qc.setQueryData(['task', uuid(3001)], routine(2));
+      await userEvent.click(await mark());
+      await waitFor(() => expect(undos).toEqual([{ baseVersion: 3 }]));
+      expect(await screen.findByText('Completion undone')).toBeInTheDocument();
+    });
+
+    it('the task changed since: disabled with the reason, nothing sent', async () => {
+      const { undos } = undoServer(2);
+      renderAgenda();
+      const button = await mark();
+      await userEvent.hover(button);
+      await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'));
+      expect(button).toHaveAccessibleDescription(
+        'Can’t undo: the task changed after this completion. Use History.',
+      );
+      await userEvent.click(button);
+      expect(undos).toEqual([]);
+    });
+
+    it('a 409 from the undo shows the reason as a toast', async () => {
+      undoServer(3, 409);
+      renderAgenda();
+      await userEvent.click(await mark());
+      const toasts = await screen.findAllByText(
+        'Can’t undo: the task changed after this completion. Use History.',
+      );
+      expect(toasts.length).toBeGreaterThan(0);
+    });
+
+    it('viewer: a plain check mark, no button', async () => {
+      const viewerSpace = sampleSpaces[2]!.id;
+      agendaServer(() => ({ ...empty, today: [completion(1, '2026-12-25T08:30')] }), viewerSpace);
+      renderAgenda(viewerSpace);
+      await section('Today');
+      expect(await screen.findByRole('img', { name: 'Completed' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Undo completion/ })).toBeNull();
+    });
+  });
 });

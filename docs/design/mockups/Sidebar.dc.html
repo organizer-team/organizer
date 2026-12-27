@@ -46,8 +46,8 @@
     </div>
   </sc-for>
   <a href="WSettings.dc.html" aria-label="Profile and settings" style="margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid #E3D8E8; color: inherit; text-decoration: none">
-    <span style="width: 30px; height: 30px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">AL</span>
-    <span style="flex: 1; font-size: 14px; font-weight: 500">Alex Z.</span>
+    <span style="width: 30px; height: 30px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">SZ</span>
+    <span style="flex: 1; font-size: 14px; font-weight: 500">Sergey Z.</span>
     <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #2F7A55"><span style="width: 8px; height: 8px; border-radius: 50%; background: #2F9A65"></span>Live</span>
   </a>
 </nav>
@@ -63,11 +63,11 @@
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{item.d}}"></path></svg>
     </a>
   </sc-for>
-  <a href="WSettings.dc.html" aria-label="Profile and settings" title="Alex Z." style="margin-top: auto; width: 32px; height: 32px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; text-decoration: none">AL</a>
+  <a href="WSettings.dc.html" aria-label="Profile and settings" title="Sergey Z." style="margin-top: auto; width: 32px; height: 32px; border-radius: 50%; background: #C4567A; color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; text-decoration: none">SZ</a>
 </nav>
 </sc-if>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["inbox","agenda","projects","areas","resources","tasks","calendar","archive","trash"],"default":"inbox"},"collapsed":{"editor":"boolean","default":false},"$preview":{"width":248,"height":900}}'>
+<script type="text/x-dc" data-dc-script data-props='{"active":{"editor":"enum","options":["inbox","agenda","projects","areas","resources","tasks","calendar","activity","archive","trash"],"default":"inbox"},"collapsed":{"editor":"boolean","default":false},"$preview":{"width":248,"height":900}}'>
 class Component extends DCLogic {
   renderVals() {
     const active = this.props.active ?? 'inbox';
@@ -89,7 +89,8 @@ class Component extends DCLogic {
           mk('tasks', 'Tasks', 'M5 7l2 2 4-4M5 16l2 2 4-4M14 7h6M14 16h6', '8', 'Tasks.dc.html')
         ]},
         { label: 'Views', items: [
-          mk('calendar', 'Calendar', 'M4 6h16v14H4zM4 10h16M9 3v5M15 3v5', '', 'Calendar.dc.html')
+          mk('calendar', 'Calendar', 'M4 6h16v14H4zM4 10h16M9 3v5M15 3v5', '', 'Calendar.dc.html'),
+          mk('activity', 'Activity', 'M3 12h4l3-7 4 14 3-7h4', '', 'WActivity.dc.html')
         ]},
         { label: 'Storage', items: [
           mk('archive', 'Archive', 'M3 5h18v4H3zM5 9v10h14V9M10 13h4', ''),

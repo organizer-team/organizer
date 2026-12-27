@@ -11,8 +11,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { Link } from 'react-router';
 import { useApi } from '../../api/context.tsx';
 import { useAuthors } from '../../api/authors.ts';
+import { isUndoable, useLastCompletion, useUndoCompletion } from '../../api/completions.ts';
 import { useMe, useSpaces } from '../../api/hooks.ts';
-import { addedAgo } from '../../lib/inbox-meta.ts';
+import { addedAgo, shortDateTime } from '../../lib/inbox-meta.ts';
 import { entityKey, listKey } from '../../api/keys.ts';
 import { conflictOf, useMembers } from '../../api/para.ts';
 import {
@@ -26,7 +27,13 @@ import {
   useTaskLinks,
   type Owner,
 } from '../../api/task.ts';
-import { formatDate, formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
+import {
+  daysFromToday,
+  formatDate,
+  formatTime24,
+  formatWeekdayDate,
+  todayLocal,
+} from '../../lib/dates.ts';
 import { markPending } from '../../lib/optimistic.ts';
 import { describeRule } from '../../lib/repeat.ts';
 import { useCanEdit } from '../../lib/role.ts';
@@ -68,6 +75,7 @@ function useTaskSaver(spaceId: string, id: string) {
   const api = useApi();
   const qc = useQueryClient();
   const nameOf = useUserName(spaceId);
+  const undoCompletion = useUndoCompletion(spaceId);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const key = entityKey('task', id);
 
@@ -158,15 +166,7 @@ function useTaskSaver(spaceId: string, id: string) {
           action: completion
             ? {
                 label: 'Undo',
-                onClick: () => {
-                  api
-                    .request('POST', `/api/tasks/${id}/completions/${completion.id}/undo`, {
-                      body: { baseVersion: r.task.version },
-                      schema: Task,
-                    })
-                    .catch(() => showUpdateFailed())
-                    .finally(() => void refreshTask(qc, spaceId, id));
-                },
+                onClick: () => void undoCompletion(id, completion.id, r.task.version),
               }
             : undefined,
         });
@@ -183,6 +183,86 @@ function useTaskSaver(spaceId: string, id: string) {
 
 interface Versioned {
   version: number;
+}
+
+/** "today, 15:30", "yesterday, 15:30", else "Thu 8 Jan, 15:30" (device zone). */
+export function lastDoneWhen(instant: string, now = new Date()): string {
+  const days = daysFromToday(todayLocal(new Date(instant)), now);
+  if (days === 0) return `today, ${formatTime24(instant)}`;
+  if (days === -1) return `yesterday, ${formatTime24(instant)}`;
+  return shortDateTime(instant);
+}
+
+/**
+ * The routine's "Last done …" line under Repeat: when and by whom, with "Undo" while that completion
+ * can be undone (`onUndo` given: an editor), else the hint "Changed since; use History".
+ */
+export function LastDoneLine({
+  completedAt,
+  by,
+  undoable,
+  onUndo,
+  pending = false,
+}: {
+  completedAt: string;
+  by: string;
+  undoable: boolean;
+  onUndo?: () => void;
+  pending?: boolean;
+}) {
+  return (
+    <p
+      data-testid="last-done"
+      className="mt-1 flex flex-wrap items-center gap-x-2 pl-[124px] text-sm"
+    >
+      <span>
+        Last done {lastDoneWhen(completedAt)} by {by}
+      </span>
+      {onUndo &&
+        (undoable ? (
+          <Button variant="link" size="inline" disabled={pending} onClick={onUndo}>
+            Undo
+          </Button>
+        ) : (
+          <span className="text-xs text-muted">Changed since; use History</span>
+        ))}
+    </p>
+  );
+}
+
+/** `LastDoneLine` of a routine from `completions?limit=1`; nothing before the first completion. */
+function LastDone({
+  task,
+  spaceId,
+  readOnly,
+  nameOf,
+}: {
+  task: Task;
+  spaceId: string;
+  readOnly: boolean;
+  nameOf: (id: string) => string;
+}) {
+  const last = useLastCompletion(task.id);
+  const undoCompletion = useUndoCompletion(spaceId);
+  const [pending, setPending] = useState(false);
+  const c = last.data;
+  if (!c) return null;
+  return (
+    <LastDoneLine
+      completedAt={c.completedAt}
+      by={c.completedBy === null ? 'Deleted user' : nameOf(c.completedBy)}
+      undoable={isUndoable(task, c)}
+      pending={pending}
+      onUndo={
+        readOnly
+          ? undefined
+          : () => {
+              setPending(true);
+              void undoCompletion(task.id, c.id, task.version).finally(() => setPending(false));
+            }
+      }
+    />
+  );
 }
 
 /** The "Changed by <name>" hint of a field whose value changed elsewhere while it had focus. */
@@ -1075,6 +1155,14 @@ function TaskBody({
                 }}
               />
             </AnchoredPopover>
+          )}
+          {(task.repeatRule !== null || task.repeatCount > 0) && (
+            <LastDone
+              task={task}
+              spaceId={spaceId}
+              readOnly={readOnly}
+              nameOf={(id) => (id === me.data?.id ? 'you' : author(id).name)}
+            />
           )}
         </div>
         <div className="relative" ref={linksAnchor}>

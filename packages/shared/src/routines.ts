@@ -27,12 +27,19 @@ export const TaskCompletion = z.object({
 });
 export type TaskCompletion = z.infer<typeof TaskCompletion>;
 
+/**
+ * An entry of `GET /api/tasks/:id/completions`: a completion plus `taskVersion`, the task version it
+ * produced (read only); undoable only while it is the latest and the task is still at that version.
+ */
+export const TaskCompletionEntry = TaskCompletion.extend({ taskVersion: z.number().int() });
+export type TaskCompletionEntry = z.infer<typeof TaskCompletionEntry>;
+
 /** The answer of complete: the task, and the logged completion (null for a task that does not repeat). */
 export const CompleteTaskResult = z.object({ task: Task, completion: TaskCompletion.nullable() });
 export type CompleteTaskResult = z.infer<typeof CompleteTaskResult>;
 
 /** `GET /api/tasks/:id/completions`: newest first. */
-export const TaskCompletionsPage = page(TaskCompletion);
+export const TaskCompletionsPage = page(TaskCompletionEntry);
 export type TaskCompletionsPage = z.infer<typeof TaskCompletionsPage>;
 
 /** `POST /api/tasks/:id/completions/:cid/undo` body. */

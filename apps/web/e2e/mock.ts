@@ -745,6 +745,61 @@ async function contentRoute(
     state.writes.push({ method, path, body });
     return { status: 200, body: fullTask(t) };
   }
+  // routines (a daily rule only): complete logs a completion and moves the due date one day; only the
+  // latest completion is undone, and only while the task is at the version it produced
+  const completed = /^\/api\/tasks\/([^/]+)\/complete$/.exec(path);
+  if (completed && method === 'POST') {
+    const t = state.tasks.find((x) => x.id === completed[1]);
+    if (!t) return { status: 404, body: { error: 'not_found' } };
+    state.writes.push({ method, path, body });
+    t.version = Number(t.version) + 1;
+    if (!t.repeatRule) {
+      t.status = 'done';
+      t.done = true;
+      return { status: 200, body: { task: fullTask(t), completion: null } };
+    }
+    const due = (t.dueDate as string | null) ?? (body as { completedOn: string }).completedOn;
+    const log = (t.completionLog ?? []) as Record<string, unknown>[];
+    const completion = {
+      id: `00000000-0000-4000-8000-${String(8000 + log.length + 1).padStart(12, '0')}`,
+      completedAt: new Date(state.now ?? Date.now()).toISOString(),
+      completedBy: '00000000-0000-4000-8000-0000000000aa',
+      dueDate: t.dueDate ?? null,
+      nextDueDate: addDaysIso(due, 1),
+      taskVersion: t.version,
+    };
+    t.completionLog = [completion, ...log];
+    t.dueDate = completion.nextDueDate;
+    const answer: Record<string, unknown> = { ...completion };
+    delete answer.taskVersion; // the complete answer has no taskVersion (list entries only)
+    return { status: 200, body: { task: fullTask(t), completion: answer } };
+  }
+  const completionList = /^\/api\/tasks\/([^/]+)\/completions$/.exec(path);
+  if (completionList && method === 'GET') {
+    const t = state.tasks.find((x) => x.id === completionList[1]);
+    if (!t) return { status: 404, body: { error: 'not_found' } };
+    const limit = Number(url.searchParams.get('limit') ?? 100);
+    const log = (t.completionLog ?? []) as Record<string, unknown>[];
+    return { status: 200, body: { items: log.slice(0, limit), nextCursor: null } };
+  }
+  const undoDone = /^\/api\/tasks\/([^/]+)\/completions\/([^/]+)\/undo$/.exec(path);
+  if (undoDone && method === 'POST') {
+    const t = state.tasks.find((x) => x.id === undoDone[1]);
+    const log = (t?.completionLog ?? []) as Record<string, unknown>[];
+    const c = log.find((x) => x.id === undoDone[2]);
+    if (!t || !c) return { status: 404, body: { error: 'not_found' } };
+    state.writes.push({ method, path, body });
+    const baseVersion = (body as { baseVersion: number }).baseVersion;
+    if (log[0] !== c || c.taskVersion !== t.version || baseVersion !== t.version)
+      return {
+        status: 409,
+        body: { error: 'conflict', current: fullTask(t), conflictingFields: ['version'] },
+      };
+    t.completionLog = log.slice(1);
+    t.dueDate = c.dueDate;
+    t.version = Number(t.version) + 1;
+    return { status: 200, body: fullTask(t) };
+  }
   const taskRead = (t: Record<string, unknown>) => fullTask(t);
   const docs = documentRoute(state, method, path, body);
   if (docs) return docs;
@@ -761,7 +816,7 @@ async function contentRoute(
       dueDate: t.dueDate ?? null,
       completedAt: t.completedAt ?? null,
       completedBy: t.completedBy ?? null,
-      isRoutine: false,
+      isRoutine: Boolean(t.repeatRule),
       assignee: null,
       version: t.version,
       home: t.home ?? 'inbox',
@@ -799,6 +854,25 @@ async function contentRoute(
         .filter((t) => types.includes('tasks') && t.dueDate === d)
         .filter((t) => q.get('showDone') !== 'false' || t.status !== 'done')
         .map(agendaTask),
+      ...state.tasks
+        .filter(() => types.includes('tasks') && q.get('showDone') !== 'false')
+        .flatMap((t) =>
+          ((t.completionLog ?? []) as Record<string, unknown>[])
+            .filter((c) => String(c.completedAt).slice(0, 10) === d)
+            .map((c) => ({
+              kind: 'routine_completion',
+              id: c.id,
+              taskId: t.id,
+              title: t.title,
+              done: true,
+              isRoutine: true,
+              completedAt: c.completedAt,
+              completedBy: c.completedBy,
+              dueDate: c.dueDate,
+              home: t.home ?? 'inbox',
+              links: [],
+            })),
+        ),
     ];
     // Now: timed occurrences of today in progress at the mock's clock
     const todayRows = day(today);

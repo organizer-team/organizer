@@ -5,6 +5,7 @@ import {
   CompleteTaskResult,
   CompletionParams,
   TaskCompletion,
+  TaskCompletionEntry,
   TaskCompletionsPage,
   UndoCompletionBody,
 } from './routines.js';
@@ -47,6 +48,7 @@ const completion = {
   dueDate: '2027-01-01',
   nextDueDate: '2027-01-02',
 };
+const entry = { ...completion, taskVersion: 4 };
 
 describe('routine schemas', () => {
   it('RepeatRule: the grammar of @organizer/rules', () => {
@@ -124,9 +126,15 @@ describe('routine schemas', () => {
     expect(
       TaskCompletion.safeParse({ ...completion, nextDueDate: null, completedBy: null }).success,
     ).toBe(true);
-    expect(TaskCompletionsPage.parse({ items: [completion], nextCursor: 'x' }).items).toHaveLength(
-      1,
+    // the complete answer's completion has no taskVersion; list entries require it
+    expect(TaskCompletion.parse(entry)).toEqual(completion);
+    expect(TaskCompletionEntry.parse(entry)).toEqual(entry);
+    expect(TaskCompletionEntry.safeParse(completion).success).toBe(false);
+    expect(TaskCompletionEntry.safeParse({ ...entry, taskVersion: 1.5 }).success).toBe(false);
+    expect(TaskCompletionsPage.safeParse({ items: [completion], nextCursor: null }).success).toBe(
+      false,
     );
+    expect(TaskCompletionsPage.parse({ items: [entry], nextCursor: 'x' }).items).toHaveLength(1);
     expect(UndoCompletionBody.safeParse({ baseVersion: 3 }).success).toBe(true);
     expect(UndoCompletionBody.safeParse({ baseVersion: 0 }).success).toBe(false);
     expect(CompletionParams.safeParse({ id, cid: id }).success).toBe(true);

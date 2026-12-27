@@ -416,7 +416,8 @@ project|area }], completedAt, version, createdAt, updatedAt }` (`completedAt` nu
   with a supplied date: COUNT, or the `by_schedule` date null): done, rule null, logged with
   `nextDueDate` null. A task that does not repeat: like PATCH `status: done` (field merge),
   `completion: null`; but if its rule was removed since `baseVersion`: 409 conflict with `current`. `GET /api/tasks/:id/completions` (any member) → paginated `{ id, completedAt,
-completedBy, dueDate, nextDueDate }` newest first (`completedAt desc, id desc`);
+completedBy, dueDate, nextDueDate, taskVersion }` (`taskVersion` read only: the task version that
+  completion produced) newest first (`completedAt desc, id desc`);
   `POST /api/tasks/:id/completions/:cid/undo` `{ baseVersion }` → Task (not the latest, the version moved
   on or a stale `baseVersion`: 409 conflict with `current`, `conflictingFields: ["version"]`; unknown 404).
   Both write the task through the normal triggers: a revision (completion: `dueDate`, `repeatCount`) and

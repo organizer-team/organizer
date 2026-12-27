@@ -1,5 +1,43 @@
 # Changelog
 
+## 2026-12-27 · Web: undo a routine completion from Agenda and from the task panel
+
+Not committed yet.
+
+**Changes**
+
+- API (additive, no migration): every entry of `GET /api/tasks/:id/completions` has `taskVersion` (the
+  task version that completion produced; Zod `TaskCompletionEntry` in `@organizer/shared`,
+  `toCompletionEntry` in `apps/api/src/content/routines.ts`); the `completion` of `POST …/complete` is
+  unchanged. CLAUDE.md route description updated.
+- Web: new `apps/web/src/api/completions.ts` (query key `['task', id, 'completions']` under the task key,
+  so `task.updated` refreshes it; the undoable rule: latest completion and `taskVersion` = task
+  `version`; `useUndoCompletion`: one place for the undo, "Completion undone", the 409 message "Can't
+  undo: the task changed after this completion. Use History." and the refresh). The "Task completed"
+  toast Undo uses it.
+- Agenda: the completion row's check mark is a button "Undo completion of <title>" (prefetch on
+  hover/focus, fresh fetch on click; blocked: `aria-disabled` with the tooltip); viewers keep the plain mark.
+- Task panel (routines): under Repeat "Last done <day, clock> by <you|name>" with an Undo button, or the
+  hint "Changed since; use History"; hidden when read only (viewers, archived).
+- Fix: completing a task writes the returned task into its cache (a stale cached version made the
+  Agenda undo look blocked).
+- Tests: API `taskVersion` checks, shared schema tests, Agenda and panel unit tests, live test,
+  stories `UndoCompletion.stories.tsx`, e2e `routine-undo.spec.ts` (mock: daily rule, completions, undo).
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (56 s); editor 11, auth 27, tokens 136, rules 213, db 8,
+  shared 210, api 464 (33 files), web 577 (45 files), collab 45 passed; 0 failed, 0 skipped.
+- `pnpm --filter @organizer/web e2e`: exit 0 (43 s); 136 passed, 3 skipped, 0 failed.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`: exit 0 (developer). Strict review: approved.
+
+**Open**
+
+- Review notes (minor): a blocked-looking Agenda mark during a background refetch ignores the click;
+  the panel undo is not queued behind an in-flight field save; `useToggleTask` writes the cache without
+  a version check; a failed fetch on click does not refresh; the 409 test does not assert the refresh.
+- Storybook a11y run (`test-storybook`) not run.
+
 ## 2026-12-27 · Web: one set of form controls, one page width, one header-action style
 
 Not committed yet.

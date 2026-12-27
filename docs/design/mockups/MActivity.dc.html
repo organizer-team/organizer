@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile Activity</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding-top: 50px; display: flex; flex-direction: column; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative; overflow: hidden">
+  <div style="flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 16px">
+    <button style="display: flex; align-items: center; gap: 8px; min-height: 44px; border: none; background: none; font: inherit; color: inherit; padding: 0">
+      <span style="width: 28px; height: 28px; border-radius: 8px; background: #3550C0; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">F</span>
+      <span style="font-size: 17px; font-weight: 600">Family</span><span style="color: #6B5C7A">▾</span>
+    </button>
+  </div>
+  <div style="flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 6px 16px 10px; overflow: hidden; white-space: nowrap">
+    <a href="MProjects.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Projects</a>
+    <a href="MAreas.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Areas</a>
+    <a href="MResources.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Resources</a>
+    <a href="MTasksList.dc.html" style="flex: none; padding: 8px 14px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3D8E8; font-size: 14px; color: inherit; text-decoration: none">Tasks</a>
+    <span style="flex: none; padding: 8px 14px; border-radius: 999px; background: #3550C0; color: #FFFFFF; font-size: 14px; font-weight: 600">Activity</span>
+  </div>
+  <h1 style="flex: none; margin: 4px 16px 10px; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Activity</h1>
+  <div role="group" aria-label="Filters" style="flex: none; display: flex; gap: 8px; padding: 0 16px 12px; overflow: hidden">
+    <sc-for list="{{filters}}" as="f" hint-placeholder-count="3">
+      <button style="flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid #E3D8E8; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600; color: #2E1F3F">{{f}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+    </sc-for>
+  </div>
+  <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 14px; padding: 0 16px 100px">
+    <sc-for list="{{days}}" as="g" hint-placeholder-count="2">
+      <section style="flex: none">
+        <h2 style="margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">{{g.label}}</h2>
+        <ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF; overflow: hidden">
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+            <li style="display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 12px; box-sizing: border-box; border-bottom: 1px solid #F3EDF5">
+              <span style="width: 18px; height: 18px; border-radius: 5px; background: #3550C0; color: #FFFFFF; display: flex; align-items: center; justify-content: center; flex: none"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+                <span style="font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.title}}</span>
+                <span style="font-size: 12px; color: #6B5C7A">{{r.meta}}</span>
+              </span>
+              <sc-if value="{{r.undo}}" hint-placeholder-val="{{false}}">
+                <button aria-label="Undo completion of {{r.title}}" style="flex: none; min-height: 36px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600; color: #3550C0">Undo</button>
+              </sc-if>
+            </li>
+          </sc-for>
+        </ul>
+      </section>
+    </sc-for>
+  </div>
+  <div style="position: absolute; left: 16px; bottom: 24px"><dc-import name="TabBar" active="home" hint-size="358px,64px"></dc-import></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      filters: ['Me', 'Completions', 'Any time'],
+      days: [
+        { label: 'Today · Sun 27 Dec', rows: [
+          { title: 'Water the plants ↻', meta: '19:29 · next Tue 29 Dec', undo: true },
+          { title: 'Call the bike shop', meta: '12:10 · Inbox', undo: true },
+          { title: 'Water the plants ↻', meta: '08:02 · next Mon 28 Dec', undo: false }
+        ]},
+        { label: 'Yesterday · Sat 26 Dec', rows: [
+          { title: 'Shortlist three flats', meta: '16:45 · Move to Rotterdam-Zuid', undo: false },
+          { title: 'Water the plants ↻', meta: '08:10 · next Sun 27 Dec', undo: false }
+        ]}
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

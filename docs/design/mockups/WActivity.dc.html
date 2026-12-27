@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Activity</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}</style>
+</helmet>
+<div style="width: 100%; min-height: 1000px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F">
+  <dc-import name="Sidebar" active="activity" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+    <header style="display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 28px 48px 18px; border-bottom: 1px solid #EEE6F0">
+      <h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Activity</h1>
+      <span style="font-size: 14px; color: #6B5C7A">{{summary}}</span>
+    </header>
+    <div style="display: flex; flex-direction: column; gap: 20px; padding: 20px 48px 40px; max-width: 860px">
+      <div role="group" aria-label="Filters" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+        <sc-for list="{{filters}}" as="f" hint-placeholder-count="4">
+          <button style="{{f.style}}"><span style="color: #6B5C7A; font-weight: 400">{{f.label}}</span><span>{{f.value}}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+        </sc-for>
+        <sc-if value="{{showReset}}" hint-placeholder-val="{{true}}">
+          <button style="border: none; background: none; font: inherit; font-size: 13px; color: #3550C0; padding: 0 6px; min-height: 36px">Reset to default</button>
+        </sc-if>
+      </div>
+      <sc-for list="{{days}}" as="g" hint-placeholder-count="3">
+        <section>
+          <h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: {{g.ink}}">{{g.label}}</h2>
+          <ul style="list-style: none; margin: 0; padding: 0; border-radius: 12px; background: #FFFFFF; border: 1px solid #EEE6F0; overflow: hidden">
+            <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3">
+              <li style="display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 16px; box-sizing: border-box; border-bottom: 1px solid #F3EDF5">
+                <span style="width: 44px; font-size: 13px; color: #6B5C7A; font-weight: 500; flex: none">{{r.time}}</span>
+                <span style="width: 26px; height: 26px; border-radius: 7px; background: {{r.iconBg}}; color: {{r.iconInk}}; display: flex; align-items: center; justify-content: center; flex: none">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{r.icon}}"></path></svg>
+                </span>
+                <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+                  <span style="font-size: 15px"><span style="color: #6B5C7A">{{r.verb}}</span> <a href="#" style="color: #2E1F3F; text-decoration: none; font-weight: 500">{{r.title}}</a></span>
+                  <span style="font-size: 13px; color: #6B5C7A">{{r.meta}}</span>
+                </span>
+                <sc-if value="{{r.who}}" hint-placeholder-val="{{false}}">
+                  <span title="{{r.whoName}}" style="width: 24px; height: 24px; border-radius: 50%; background: {{r.whoBg}}; color: #FFFFFF; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex: none">{{r.who}}</span>
+                </sc-if>
+                <sc-if value="{{r.undo}}" hint-placeholder-val="{{true}}">
+                  <button aria-label="Undo completion of {{r.title}}" style="min-height: 36px; padding: 0 12px; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600; color: #3550C0; flex: none">Undo</button>
+                </sc-if>
+                <sc-if value="{{r.locked}}" hint-placeholder-val="{{false}}">
+                  <span style="font-size: 12px; color: #6B5C7A; flex: none">Undo the later one first</span>
+                </sc-if>
+              </li>
+            </sc-for>
+          </ul>
+        </section>
+      </sc-for>
+      <p role="status" style="margin: 0; font-size: 13px; color: #6B5C7A; text-align: center">Loading earlier activity…</p>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"variant":{"editor":"enum","options":["completions","all"],"default":"completions"},"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const all = (this.props.variant ?? 'completions') === 'all';
+    const fBase = 'display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; font: inherit; font-size: 13px; font-weight: 600; ';
+    const fOn = fBase + 'border: 1px solid #3550C0; background: #E8ECFA; color: #26399A;';
+    const fOff = fBase + 'border: 1px solid #E3D8E8; background: #FFFFFF; color: #2E1F3F;';
+    const filters = [
+      { label: 'Space', value: 'Family', style: fOff },
+      { label: 'Who', value: all ? 'Everyone' : 'Me', style: all ? fOn : fOff },
+      { label: 'What', value: all ? 'All changes' : 'Completions', style: all ? fOn : fOff },
+      { label: 'Period', value: 'Any time', style: fOff }
+    ];
+    const ICON = {
+      done: 'M5 12l4 4 10-10', edit: 'M4 20h4l10-10-4-4L4 16zM13 7l4 4',
+      link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
+      trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', create: 'M12 5v14M5 12h14'
+    };
+    const STY = {
+      done: ['#E8ECFA', '#3550C0'], edit: ['#F6F2F8', '#5B4C6A'], link: ['#FFF5E6', '#9A6A1F'],
+      trash: ['#FBEAF0', '#A8436A'], create: ['#E7F3EC', '#2F7A55']
+    };
+    const PEOPLE = { SZ: ['Sergey (you)', '#C4567A'], AN: ['Anna', '#8B6BB0'], MK: ['Mark', '#3550C0'] };
+    const row = (time, kind, verb, title, meta, o) => {
+      o = o || {};
+      const p = all ? (o.who || 'SZ') : '';
+      return { time, verb, title, meta, icon: ICON[kind], iconBg: STY[kind][0], iconInk: STY[kind][1],
+        undo: !!o.undo, locked: !!o.locked, who: p, whoName: p ? PEOPLE[p][0] : '', whoBg: p ? PEOPLE[p][1] : '' };
+    };
+    const C = (time, title, meta, o) => row(time, 'done', 'Completed', title, meta, o);
+    const today = all ? [
+      C('19:29', 'Water the plants ↻', 'Due Mon 28 Dec → next Tue 29 Dec · Home', { undo: true }),
+      row('17:05', 'link', 'Linked', 'Book viewing at Hillevliet', 'to project Move to Rotterdam-Zuid', { who: 'AN' }),
+      row('15:40', 'edit', 'Edited', 'Lunch with Anna', 'Time, location · Family', { who: 'AN' }),
+      C('12:10', 'Call the bike shop', 'Inbox', { who: 'MK', undo: true }),
+      row('11:02', 'create', 'Created', 'Holiday packing list', 'Document · Resources'),
+      C('08:02', 'Water the plants ↻', 'Due Sun 27 Dec → next Mon 28 Dec · Home', { locked: true })
+    ] : [
+      C('19:29', 'Water the plants ↻', 'Due Mon 28 Dec → next Tue 29 Dec · Home', { undo: true }),
+      C('12:10', 'Call the bike shop', 'Inbox', { undo: true }),
+      C('08:02', 'Water the plants ↻', 'Due Sun 27 Dec → next Mon 28 Dec · Home', { locked: true })
+    ];
+    const yesterday = all ? [
+      C('16:45', 'Shortlist three flats', 'Move to Rotterdam-Zuid'),
+      row('14:20', 'trash', 'Moved to Trash', 'Old shopping list', 'Document · Inbox', { who: 'AN' }),
+      C('08:10', 'Water the plants ↻', 'Due Sat 26 Dec → next Sun 27 Dec · Home')
+    ] : [
+      C('16:45', 'Shortlist three flats', 'Move to Rotterdam-Zuid'),
+      C('08:10', 'Water the plants ↻', 'Due Sat 26 Dec → next Sun 27 Dec · Home')
+    ];
+    const thu = [ C('09:30', 'Pay rent ↻', 'Due Thu 24 Dec → next Sun 24 Jan · Home', all ? { who: 'AN' } : {}) ];
+    return {
+      filters, showReset: all,
+      summary: all ? 'Everyone in Family · all changes' : 'My completions in Family',
+      days: [
+        { label: 'Today · Sun 27 Dec', ink: '#2E1F3F', rows: today },
+        { label: 'Yesterday · Sat 26 Dec', ink: '#6B5C7A', rows: yesterday },
+        { label: 'Thu 24 Dec', ink: '#6B5C7A', rows: thu }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

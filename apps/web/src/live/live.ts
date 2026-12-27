@@ -93,6 +93,7 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
         entityKey(kind, id),
       ];
     case 'task':
+      // `entityKey` is a prefix: the task's links, revisions and completions (`taskCompletionsKey`) too
       return [
         ...lists(spaceId, 'tasks', 'projects', 'areas', 'counts', 'agenda', 'calendar', ...storage),
         entityKey('task', id),

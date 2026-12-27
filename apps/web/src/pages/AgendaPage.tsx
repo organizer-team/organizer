@@ -8,6 +8,7 @@ import type {
 import { CalendarDays, Check, Flag, Repeat, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   agendaPrefsKey,
   defaultAgendaFilters,
@@ -20,6 +21,16 @@ import { useMe } from '../api/hooks.ts';
 import { itemsOf, useAreasList, useMembers, useProjectsList } from '../api/para.ts';
 import { useFormerMembers } from '../api/people.ts';
 import { useQuickCheck } from '../api/tasks.ts';
+import {
+  CANT_UNDO,
+  isUndoable,
+  lastCompletionQuery,
+  taskQuery,
+  useUndoCompletion,
+} from '../api/completions.ts';
+import { useApi } from '../api/context.tsx';
+import { Tooltip } from '../components/ui/tooltip.tsx';
+import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button, HeaderAction } from '../components/ui/button.tsx';
@@ -669,23 +680,133 @@ function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }
   );
 }
 
+const completedMark =
+  'flex size-[18px] items-center justify-center rounded-[5px] bg-primary text-on-primary';
+
+/**
+ * The check mark of a routine completion (editors): a button that undoes it. The task and its latest
+ * completion are read on hover or focus (and again on click); once known and not undoable (not the
+ * latest, or the task changed since) it is disabled with the reason.
+ */
+export function UndoCompletionMark({
+  title,
+  undoable,
+  pending = false,
+  onPrefetch,
+  onUndo,
+}: {
+  title: string;
+  /** null: not known yet. */
+  undoable: boolean | null;
+  pending?: boolean;
+  onPrefetch?: () => void;
+  onUndo: () => void;
+}) {
+  const hintId = useId();
+  const blocked = undoable === false;
+  const button = (
+    <Button
+      variant={null}
+      size={null}
+      aria-label={`Undo completion of ${title}`}
+      aria-disabled={blocked || pending ? 'true' : undefined}
+      aria-describedby={blocked ? hintId : undefined}
+      onPointerEnter={onPrefetch}
+      onFocus={onPrefetch}
+      onClick={() => {
+        if (blocked || pending) return;
+        onUndo();
+      }}
+      className={cn(
+        completedMark,
+        '[&_svg]:size-3',
+        blocked || pending ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:opacity-80',
+      )}
+    >
+      <Check aria-hidden="true" className="size-3" />
+      {blocked && (
+        <span id={hintId} className="sr-only">
+          {CANT_UNDO}
+        </span>
+      )}
+    </Button>
+  );
+  // always inside the Tooltip (closed unless blocked), so the button is not remounted and keeps focus
+  return (
+    <Tooltip label={CANT_UNDO} disabled={!blocked}>
+      {button}
+    </Tooltip>
+  );
+}
+
+function CompletionMark({
+  completion,
+  spaceId,
+}: {
+  completion: AgendaRoutineCompletion;
+  spaceId: string;
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const undoCompletion = useUndoCompletion(spaceId);
+  const [armed, setArmed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const taskQ = useQuery({ ...taskQuery(api, completion.taskId), enabled: armed });
+  const lastQ = useQuery({ ...lastCompletionQuery(api, completion.taskId), enabled: armed });
+  const known = armed && taskQ.data !== undefined && lastQ.data !== undefined;
+  const undoable = known
+    ? isUndoable(taskQ.data, lastQ.data.items[0] ?? null, completion.id)
+    : null;
+  const undo = async () => {
+    setPending(true);
+    setArmed(true);
+    try {
+      const [task, page] = await Promise.all([
+        // always read fresh on click: the undo is decided on the server's current state
+        qc.fetchQuery({ ...taskQuery(api, completion.taskId), staleTime: 0 }),
+        qc.fetchQuery({ ...lastCompletionQuery(api, completion.taskId), staleTime: 0 }),
+      ]);
+      if (!isUndoable(task, page.items[0] ?? null, completion.id)) {
+        showToast(CANT_UNDO, { tone: 'error' });
+        return;
+      }
+      await undoCompletion(completion.taskId, completion.id, task.version);
+    } catch {
+      showUpdateFailed();
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <UndoCompletionMark
+      title={completion.title}
+      undoable={undoable}
+      pending={pending}
+      onPrefetch={() => setArmed(true)}
+      onUndo={() => void undo()}
+    />
+  );
+}
+
 function CompletionRow({
   completion,
+  canEdit,
   taskLink,
   doneBy,
 }: RowProps & { completion: AgendaRoutineCompletion }) {
+  const { spaceId = '' } = useParams();
   const l = taskLink(completion.taskId);
   return (
     <RowShell
       time=""
       marker={
-        <span
-          role="img"
-          aria-label="Completed"
-          className="flex size-[18px] items-center justify-center rounded-[5px] bg-primary text-on-primary"
-        >
-          <Check aria-hidden="true" className="size-3" />
-        </span>
+        canEdit ? (
+          <CompletionMark completion={completion} spaceId={spaceId} />
+        ) : (
+          <span role="img" aria-label="Completed" className={completedMark}>
+            <Check aria-hidden="true" className="size-3" />
+          </span>
+        )
       }
       title={
         <>

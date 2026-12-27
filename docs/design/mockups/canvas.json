@@ -1,638 +1,673 @@
 {
-  "v": 3,
-  "attachments": {},
-  "boards": {
-    "Calendar.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Calendar week",
-      "w": 1440,
-      "x": 6080,
-      "y": 0
-    },
-    "Editor.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Document editor",
-      "w": 1440,
-      "x": 7600,
-      "y": 0
-    },
-    "MAdd.dc.html": {
-      "h": 844,
-      "title": "Mobile · Add menu",
-      "w": 390,
-      "x": 6080,
-      "y": 9421
-    },
-    "MAgendaFilter.dc.html": {
-      "h": 844,
-      "title": "Mobile · Agenda filter sheet",
-      "w": 390,
-      "x": 5170,
-      "y": 1360
-    },
-    "MAgendaFilterPeople.dc.html": {
-      "h": 844,
-      "title": "Mobile · Agenda filter: Pick… people",
-      "w": 390,
-      "x": 5640,
-      "y": 1360
-    },
-    "MAgendaFilterScope.dc.html": {
-      "h": 844,
-      "title": "Mobile · Agenda filter: Projects & areas",
-      "w": 390,
-      "x": 6110,
-      "y": 1360
-    },
-    "MAgendaNow.dc.html": {
-      "h": 844,
-      "title": "Mobile · Agenda at 15:30 (Now block)",
-      "w": 390,
-      "x": 4230,
-      "y": 1360
-    },
-    "MAgendaNowBottom.dc.html": {
-      "h": 844,
-      "title": "Mobile · Agenda 15:30, scrolled to bottom",
-      "w": 390,
-      "x": 4700,
-      "y": 1360
-    },
-    "MArchive.dc.html": {
-      "h": 844,
-      "title": "Mobile · Archive",
-      "w": 390,
-      "x": 7020,
-      "y": 9421
-    },
-    "MArea.dc.html": {
-      "h": 844,
-      "title": "Mobile · Area page",
-      "w": 390,
-      "x": 7520,
-      "y": 1360
-    },
-    "MAreas.dc.html": {
-      "h": 844,
-      "is_interactive": true,
-      "title": "Mobile · Areas (detailed, manual)",
-      "w": 390,
-      "x": 6580,
-      "y": 1360
-    },
-    "MAreasCompact.dc.html": {
-      "h": 844,
-      "title": "Mobile · Areas (compact)",
-      "w": 390,
-      "x": 7050,
-      "y": 1360
-    },
-    "MCalendar.dc.html": {
-      "h": 844,
-      "title": "Mobile · Calendar day",
-      "w": 390,
-      "x": 1410,
-      "y": 1360
-    },
-    "MEditor.dc.html": {
-      "h": 844,
-      "title": "Mobile · Document editor",
-      "w": 390,
-      "x": 1880,
-      "y": 1360
-    },
-    "MInbox.dc.html": {
-      "h": 844,
-      "title": "Mobile · Inbox",
-      "w": 390,
-      "x": 0,
-      "y": 1360
-    },
-    "MProject.dc.html": {
-      "h": 844,
-      "title": "Mobile · Project",
-      "w": 390,
-      "x": 470,
-      "y": 1360
-    },
-    "MProjects.dc.html": {
-      "h": 844,
-      "is_interactive": true,
-      "title": "Mobile · Projects (detailed, manual)",
-      "w": 390,
-      "x": 2350,
-      "y": 1360
-    },
-    "MProjectsCompact.dc.html": {
-      "h": 844,
-      "title": "Mobile · Projects (compact)",
-      "w": 390,
-      "x": 2820,
-      "y": 1360
-    },
-    "MProjectsSort.dc.html": {
-      "h": 844,
-      "title": "Mobile · Projects sort sheet",
-      "w": 390,
-      "x": 3290,
-      "y": 1360
-    },
-    "MRepeat.dc.html": {
-      "h": 844,
-      "is_interactive": true,
-      "title": "Repeat · Weekly (interactive)",
-      "w": 390,
-      "x": 1410,
-      "y": 2650
-    },
-    "MRepeatCustom.dc.html": {
-      "h": 844,
-      "title": "Repeat · Custom, every 2 weeks",
-      "w": 390,
-      "x": 2820,
-      "y": 2650
-    },
-    "MRepeatDaily.dc.html": {
-      "h": 844,
-      "title": "Repeat · Daily (from completion)",
-      "w": 390,
-      "x": 940,
-      "y": 2650
-    },
-    "MRepeatMonthly.dc.html": {
-      "h": 844,
-      "title": "Repeat · Monthly, ends on date",
-      "w": 390,
-      "x": 1880,
-      "y": 2650
-    },
-    "MRepeatNone.dc.html": {
-      "h": 844,
-      "title": "Repeat · None",
-      "w": 390,
-      "x": 470,
-      "y": 2650
-    },
-    "MRepeatYearly.dc.html": {
-      "h": 844,
-      "title": "Repeat · Yearly (ask me)",
-      "w": 390,
-      "x": 2350,
-      "y": 2650
-    },
-    "MResources.dc.html": {
-      "h": 844,
-      "title": "Mobile · Resources folder",
-      "w": 390,
-      "x": 6550,
-      "y": 9421
-    },
-    "MSearch.dc.html": {
-      "h": 844,
-      "title": "Mobile · Search",
-      "w": 390,
-      "x": 5500,
-      "y": 8000
-    },
-    "MSettings.dc.html": {
-      "h": 844,
-      "title": "Mobile · Profile & settings",
-      "w": 390,
-      "x": 7990,
-      "y": 1360
-    },
-    "MSignIn.dc.html": {
-      "h": 844,
-      "title": "Mobile · Sign in",
-      "w": 390,
-      "x": 4560,
-      "y": 8000
-    },
-    "MSpaces.dc.html": {
-      "h": 844,
-      "title": "Mobile · Space switcher",
-      "w": 390,
-      "x": 5030,
-      "y": 8000
-    },
-    "MTaskDetail.dc.html": {
-      "h": 844,
-      "title": "Mobile · Task details",
-      "w": 390,
-      "x": 0,
-      "y": 2650
-    },
-    "MTaskDetailRoutine.dc.html": {
-      "h": 844,
-      "title": "Task details · routine",
-      "w": 390,
-      "x": 3290,
-      "y": 2650
-    },
-    "MTaskLink.dc.html": {
-      "h": 844,
-      "title": "Task details · Linked to picker",
-      "w": 390,
-      "x": 3760,
-      "y": 2650
-    },
-    "MTasks.dc.html": {
-      "h": 844,
-      "title": "Mobile · Agenda",
-      "w": 390,
-      "x": 940,
-      "y": 1360
-    },
-    "MTasksList.dc.html": {
-      "h": 844,
-      "is_interactive": true,
-      "title": "Mobile · Tasks (sortable)",
-      "w": 390,
-      "x": 3760,
-      "y": 1360
-    },
-    "MTrash.dc.html": {
-      "h": 844,
-      "title": "Mobile · Trash",
-      "w": 390,
-      "x": 7490,
-      "y": 9421
-    },
-    "Main.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Inbox (app shell)",
-      "w": 1440,
-      "x": 0,
-      "y": 0
-    },
-    "Project.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Project page",
-      "w": 1440,
-      "x": 1520,
-      "y": 0
-    },
-    "Sidebar.dc.html": {
-      "h": 900,
-      "title": "Component · Sidebar",
-      "w": 248,
-      "x": 0,
-      "y": 5200
-    },
-    "Styles.dc.html": {
-      "h": 900,
-      "title": "Style × theme comparison",
-      "w": 1440,
-      "x": 0,
-      "y": 3950
-    },
-    "TabBar.dc.html": {
-      "h": 64,
-      "title": "Component · Mobile tab bar",
-      "w": 358,
-      "x": 328,
-      "y": 5200
-    },
-    "TaskDetail.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Task details panel",
-      "w": 1440,
-      "x": 4560,
-      "y": 0
-    },
-    "TaskLink.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Task Link to project/area",
-      "w": 1440,
-      "x": 18240,
-      "y": 0
-    },
-    "TaskRepeat.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Task Repeat popover",
-      "w": 1440,
-      "x": 15200,
-      "y": 0
-    },
-    "Tasks.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "is_interactive": true,
-      "title": "Web · Tasks view",
-      "w": 1440,
-      "x": 3040,
-      "y": 0
-    },
-    "TasksCompact.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Tasks (compact)",
-      "w": 1440,
-      "x": 3360,
-      "y": 6500
-    },
-    "WAdd.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · New menu",
-      "w": 1440,
-      "x": 0,
-      "y": 9421
-    },
-    "WAgenda.dc.html": {
-      "expand": "fill",
-      "h": 1000,
-      "title": "Web · Agenda (15:30, filters panel)",
-      "w": 1440,
-      "x": 9120,
-      "y": 0
-    },
-    "WArchive.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Archive",
-      "w": 1440,
-      "x": 3040,
-      "y": 9421
-    },
-    "WArea.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Area page",
-      "w": 1440,
-      "x": 13680,
-      "y": 0
-    },
-    "WAreas.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Areas",
-      "w": 1440,
-      "x": 12160,
-      "y": 0
-    },
-    "WAreasCompact.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Areas (compact)",
-      "w": 1440,
-      "x": 6400,
-      "y": 6500
-    },
-    "WProjects.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "is_interactive": true,
-      "title": "Web · Projects (sort, compact/detailed)",
-      "w": 1440,
-      "x": 10640,
-      "y": 0
-    },
-    "WProjectsCompact.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Projects (compact)",
-      "w": 1440,
-      "x": 4880,
-      "y": 6500
-    },
-    "WResources.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Resources folder",
-      "w": 1440,
-      "x": 1520,
-      "y": 9421
-    },
-    "WSearch.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Search (⌘K)",
-      "w": 1440,
-      "x": 3040,
-      "y": 8000
-    },
-    "WSettings.dc.html": {
-      "expand": "fill",
-      "h": 1100,
-      "title": "Web · Profile & settings",
-      "w": 1440,
-      "x": 16720,
-      "y": 0
-    },
-    "WSideCollapsed.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Sidebar collapsed (⌘\\)",
-      "w": 1440,
-      "x": 0,
-      "y": 6500
-    },
-    "WSideDrawer.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · 720 px, drawer open",
-      "w": 720,
-      "x": 2560,
-      "y": 6500
-    },
-    "WSideNarrow.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · 960 px, auto-collapsed",
-      "w": 960,
-      "x": 1520,
-      "y": 6500
-    },
-    "WSignIn.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Sign in",
-      "w": 1440,
-      "x": 0,
-      "y": 8000
-    },
-    "WSpaces.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Space switcher",
-      "w": 1440,
-      "x": 1520,
-      "y": 8000
-    },
-    "WTrash.dc.html": {
-      "expand": "fill",
-      "h": 900,
-      "title": "Web · Trash",
-      "w": 1440,
-      "x": 4560,
-      "y": 9421
-    }
+ "v": 3,
+ "attachments": {},
+ "boards": {
+  "Calendar.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Calendar week",
+   "w": 1440,
+   "x": 6080,
+   "y": 0
   },
-  "createdOnFiles": {
-    "at": "2026-12-20T17:35:00Z",
-    "v": 1
+  "Editor.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Document editor",
+   "w": 1440,
+   "x": 7600,
+   "y": 0
   },
-  "designSystems": [],
-  "launch": {
-    "view": "canvas"
+  "MAdd.dc.html": {
+   "h": 844,
+   "title": "Mobile · Add menu",
+   "w": 390,
+   "x": 6080,
+   "y": 9421
   },
-  "noteOrder": [
-    "t_web",
-    "t_mob",
-    "t_sty",
-    "t_cmp",
-    "n_tok",
-    "t_rep",
-    "t_side",
-    "t_b2",
-    "t_b1"
-  ],
-  "notes": {
-    "n_tok": {
-      "size": 24,
-      "text": "All colours come from semantic tokens (surface, sidebar, ink, muted, primary, accent, danger). Each Style × Theme pair maps them to its own values; components never use raw hex. Calm is the default style.",
-      "w": 420,
-      "x": 1540,
-      "y": 3950
-    },
-    "t_b1": {
-      "kind": "title1",
-      "maxW": 5890,
-      "text": "Missing screens · batch 1: sign in, spaces, search",
-      "w": 240,
-      "x": 0,
-      "y": 7700
-    },
-    "t_b2": {
-      "kind": "title1",
-      "maxW": 7880,
-      "text": "Missing screens · batch 2: add, resources, archive, trash",
-      "w": 240,
-      "x": 0,
-      "y": 9121
-    },
-    "t_cmp": {
-      "kind": "title1",
-      "maxW": 1440,
-      "text": "Shared components",
-      "w": 240,
-      "x": 0,
-      "y": 4900
-    },
-    "t_mob": {
-      "kind": "title1",
-      "maxW": 8000,
-      "text": "Mobile · 390 × 844 · Calm, light",
-      "w": 240,
-      "x": 0,
-      "y": 1060
-    },
-    "t_rep": {
-      "kind": "title1",
-      "maxW": 3680,
-      "text": "Mobile · Task Repeat options",
-      "w": 240,
-      "x": 0,
-      "y": 2350
-    },
-    "t_side": {
-      "kind": "title1",
-      "maxW": 7840,
-      "text": "Web · Sidebar states and compact views",
-      "w": 240,
-      "x": 0,
-      "y": 6200
-    },
-    "t_sty": {
-      "kind": "title1",
-      "maxW": 1440,
-      "text": "Styles: Calm / Vivid × Light / Dark",
-      "w": 240,
-      "x": 0,
-      "y": 3650
-    },
-    "t_web": {
-      "kind": "title1",
-      "maxW": 8000,
-      "text": "Web · 1440 · Calm, light",
-      "w": 240,
-      "x": 0,
-      "y": -300
-    }
+  "MAgendaFilter.dc.html": {
+   "h": 844,
+   "title": "Mobile · Agenda filter sheet",
+   "w": 390,
+   "x": 5170,
+   "y": 1360
   },
-  "order": [
-    "Main.dc.html",
-    "Project.dc.html",
-    "Tasks.dc.html",
-    "TaskDetail.dc.html",
-    "Calendar.dc.html",
-    "Editor.dc.html",
-    "WAgenda.dc.html",
-    "WProjects.dc.html",
-    "WAreas.dc.html",
-    "WArea.dc.html",
-    "MInbox.dc.html",
-    "MProject.dc.html",
-    "MProjects.dc.html",
-    "MProjectsCompact.dc.html",
-    "MProjectsSort.dc.html",
-    "MTasksList.dc.html",
-    "MTasks.dc.html",
-    "MAgendaNow.dc.html",
-    "MAgendaNowBottom.dc.html",
-    "MAgendaFilter.dc.html",
-    "MAgendaFilterPeople.dc.html",
-    "MAgendaFilterScope.dc.html",
-    "MTaskDetail.dc.html",
-    "MCalendar.dc.html",
-    "MEditor.dc.html",
-    "Styles.dc.html",
-    "Sidebar.dc.html",
-    "TabBar.dc.html",
-    "MRepeatNone.dc.html",
-    "MRepeatDaily.dc.html",
-    "MRepeat.dc.html",
-    "MRepeatMonthly.dc.html",
-    "MRepeatYearly.dc.html",
-    "MRepeatCustom.dc.html",
-    "MTaskDetailRoutine.dc.html",
-    "MAreas.dc.html",
-    "MAreasCompact.dc.html",
-    "MArea.dc.html",
-    "TaskRepeat.dc.html",
-    "WSettings.dc.html",
-    "MSettings.dc.html",
-    "WSideCollapsed.dc.html",
-    "WSideNarrow.dc.html",
-    "WSideDrawer.dc.html",
-    "TasksCompact.dc.html",
-    "WProjectsCompact.dc.html",
-    "WAreasCompact.dc.html",
-    "TaskLink.dc.html",
-    "MTaskLink.dc.html",
-    "WSignIn.dc.html",
-    "WSpaces.dc.html",
-    "WSearch.dc.html",
-    "MSignIn.dc.html",
-    "MSpaces.dc.html",
-    "MSearch.dc.html",
-    "WAdd.dc.html",
-    "WResources.dc.html",
-    "WArchive.dc.html",
-    "WTrash.dc.html",
-    "MAdd.dc.html",
-    "MResources.dc.html",
-    "MArchive.dc.html",
-    "MTrash.dc.html"
-  ],
-  "pages": [],
-  "title": "Organizer key screens"
+  "MAgendaFilterPeople.dc.html": {
+   "h": 844,
+   "title": "Mobile · Agenda filter: Pick… people",
+   "w": 390,
+   "x": 5640,
+   "y": 1360
+  },
+  "MAgendaFilterScope.dc.html": {
+   "h": 844,
+   "title": "Mobile · Agenda filter: Projects & areas",
+   "w": 390,
+   "x": 6110,
+   "y": 1360
+  },
+  "MAgendaNow.dc.html": {
+   "h": 844,
+   "title": "Mobile · Agenda at 15:30 (Now block)",
+   "w": 390,
+   "x": 4230,
+   "y": 1360
+  },
+  "MAgendaNowBottom.dc.html": {
+   "h": 844,
+   "title": "Mobile · Agenda 15:30, scrolled to bottom",
+   "w": 390,
+   "x": 4700,
+   "y": 1360
+  },
+  "MArchive.dc.html": {
+   "h": 844,
+   "title": "Mobile · Archive",
+   "w": 390,
+   "x": 7020,
+   "y": 9421
+  },
+  "MArea.dc.html": {
+   "h": 844,
+   "title": "Mobile · Area page",
+   "w": 390,
+   "x": 7520,
+   "y": 1360
+  },
+  "MAreas.dc.html": {
+   "h": 844,
+   "is_interactive": true,
+   "title": "Mobile · Areas (detailed, manual)",
+   "w": 390,
+   "x": 6580,
+   "y": 1360
+  },
+  "MAreasCompact.dc.html": {
+   "h": 844,
+   "title": "Mobile · Areas (compact)",
+   "w": 390,
+   "x": 7050,
+   "y": 1360
+  },
+  "MCalendar.dc.html": {
+   "h": 844,
+   "title": "Mobile · Calendar day",
+   "w": 390,
+   "x": 1410,
+   "y": 1360
+  },
+  "MEditor.dc.html": {
+   "h": 844,
+   "title": "Mobile · Document editor",
+   "w": 390,
+   "x": 1880,
+   "y": 1360
+  },
+  "MInbox.dc.html": {
+   "h": 844,
+   "title": "Mobile · Inbox",
+   "w": 390,
+   "x": 0,
+   "y": 1360
+  },
+  "MProject.dc.html": {
+   "h": 844,
+   "title": "Mobile · Project",
+   "w": 390,
+   "x": 470,
+   "y": 1360
+  },
+  "MProjects.dc.html": {
+   "h": 844,
+   "is_interactive": true,
+   "title": "Mobile · Projects (detailed, manual)",
+   "w": 390,
+   "x": 2350,
+   "y": 1360
+  },
+  "MProjectsCompact.dc.html": {
+   "h": 844,
+   "title": "Mobile · Projects (compact)",
+   "w": 390,
+   "x": 2820,
+   "y": 1360
+  },
+  "MProjectsSort.dc.html": {
+   "h": 844,
+   "title": "Mobile · Projects sort sheet",
+   "w": 390,
+   "x": 3290,
+   "y": 1360
+  },
+  "MRepeat.dc.html": {
+   "h": 844,
+   "is_interactive": true,
+   "title": "Repeat · Weekly (interactive)",
+   "w": 390,
+   "x": 1410,
+   "y": 2650
+  },
+  "MRepeatCustom.dc.html": {
+   "h": 844,
+   "title": "Repeat · Custom, every 2 weeks",
+   "w": 390,
+   "x": 2820,
+   "y": 2650
+  },
+  "MRepeatDaily.dc.html": {
+   "h": 844,
+   "title": "Repeat · Daily (from completion)",
+   "w": 390,
+   "x": 940,
+   "y": 2650
+  },
+  "MRepeatMonthly.dc.html": {
+   "h": 844,
+   "title": "Repeat · Monthly, ends on date",
+   "w": 390,
+   "x": 1880,
+   "y": 2650
+  },
+  "MRepeatNone.dc.html": {
+   "h": 844,
+   "title": "Repeat · None",
+   "w": 390,
+   "x": 470,
+   "y": 2650
+  },
+  "MRepeatYearly.dc.html": {
+   "h": 844,
+   "title": "Repeat · Yearly (ask me)",
+   "w": 390,
+   "x": 2350,
+   "y": 2650
+  },
+  "MResources.dc.html": {
+   "h": 844,
+   "title": "Mobile · Resources folder",
+   "w": 390,
+   "x": 6550,
+   "y": 9421
+  },
+  "MSearch.dc.html": {
+   "h": 844,
+   "title": "Mobile · Search",
+   "w": 390,
+   "x": 5500,
+   "y": 8000
+  },
+  "MSettings.dc.html": {
+   "h": 844,
+   "title": "Mobile · Profile & settings",
+   "w": 390,
+   "x": 7990,
+   "y": 1360
+  },
+  "MSignIn.dc.html": {
+   "h": 844,
+   "title": "Mobile · Sign in",
+   "w": 390,
+   "x": 4560,
+   "y": 8000
+  },
+  "MSpaces.dc.html": {
+   "h": 844,
+   "title": "Mobile · Space switcher",
+   "w": 390,
+   "x": 5030,
+   "y": 8000
+  },
+  "MTaskDetail.dc.html": {
+   "h": 844,
+   "title": "Mobile · Task details",
+   "w": 390,
+   "x": 0,
+   "y": 2650
+  },
+  "MTaskDetailRoutine.dc.html": {
+   "h": 844,
+   "title": "Task details · routine",
+   "w": 390,
+   "x": 3290,
+   "y": 2650
+  },
+  "MTaskLink.dc.html": {
+   "h": 844,
+   "title": "Task details · Linked to picker",
+   "w": 390,
+   "x": 3760,
+   "y": 2650
+  },
+  "MTasks.dc.html": {
+   "h": 844,
+   "title": "Mobile · Agenda",
+   "w": 390,
+   "x": 940,
+   "y": 1360
+  },
+  "MTasksList.dc.html": {
+   "h": 844,
+   "is_interactive": true,
+   "title": "Mobile · Tasks (sortable)",
+   "w": 390,
+   "x": 3760,
+   "y": 1360
+  },
+  "MTrash.dc.html": {
+   "h": 844,
+   "title": "Mobile · Trash",
+   "w": 390,
+   "x": 7490,
+   "y": 9421
+  },
+  "Main.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Inbox (app shell)",
+   "w": 1440,
+   "x": 0,
+   "y": 0
+  },
+  "Project.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Project page",
+   "w": 1440,
+   "x": 1520,
+   "y": 0
+  },
+  "Sidebar.dc.html": {
+   "h": 900,
+   "title": "Component · Sidebar",
+   "w": 248,
+   "x": 0,
+   "y": 5200
+  },
+  "Styles.dc.html": {
+   "h": 900,
+   "title": "Style × theme comparison",
+   "w": 1440,
+   "x": 0,
+   "y": 3950
+  },
+  "TabBar.dc.html": {
+   "h": 64,
+   "title": "Component · Mobile tab bar",
+   "w": 358,
+   "x": 328,
+   "y": 5200
+  },
+  "TaskDetail.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Task details panel",
+   "w": 1440,
+   "x": 4560,
+   "y": 0
+  },
+  "TaskLink.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Task Link to project/area",
+   "w": 1440,
+   "x": 18240,
+   "y": 0
+  },
+  "TaskRepeat.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Task Repeat popover",
+   "w": 1440,
+   "x": 15200,
+   "y": 0
+  },
+  "Tasks.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "is_interactive": true,
+   "title": "Web · Tasks view",
+   "w": 1440,
+   "x": 3040,
+   "y": 0
+  },
+  "TasksCompact.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Tasks (compact)",
+   "w": 1440,
+   "x": 3360,
+   "y": 6500
+  },
+  "WAdd.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · New menu",
+   "w": 1440,
+   "x": 0,
+   "y": 9421
+  },
+  "WAgenda.dc.html": {
+   "expand": "fill",
+   "h": 1000,
+   "title": "Web · Agenda (15:30, filters panel)",
+   "w": 1440,
+   "x": 9120,
+   "y": 0
+  },
+  "WArchive.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Archive",
+   "w": 1440,
+   "x": 3040,
+   "y": 9421
+  },
+  "WArea.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Area page",
+   "w": 1440,
+   "x": 13680,
+   "y": 0
+  },
+  "WAreas.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Areas",
+   "w": 1440,
+   "x": 12160,
+   "y": 0
+  },
+  "WAreasCompact.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Areas (compact)",
+   "w": 1440,
+   "x": 6400,
+   "y": 6500
+  },
+  "WProjects.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "is_interactive": true,
+   "title": "Web · Projects (sort, compact/detailed)",
+   "w": 1440,
+   "x": 10640,
+   "y": 0
+  },
+  "WProjectsCompact.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Projects (compact)",
+   "w": 1440,
+   "x": 4880,
+   "y": 6500
+  },
+  "WResources.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Resources folder",
+   "w": 1440,
+   "x": 1520,
+   "y": 9421
+  },
+  "WSearch.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Search (⌘K)",
+   "w": 1440,
+   "x": 3040,
+   "y": 8000
+  },
+  "WSettings.dc.html": {
+   "expand": "fill",
+   "h": 1100,
+   "title": "Web · Profile & settings",
+   "w": 1440,
+   "x": 16720,
+   "y": 0
+  },
+  "WSideCollapsed.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Sidebar collapsed (⌘\\)",
+   "w": 1440,
+   "x": 0,
+   "y": 6500
+  },
+  "WSideDrawer.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · 720 px, drawer open",
+   "w": 720,
+   "x": 2560,
+   "y": 6500
+  },
+  "WSideNarrow.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · 960 px, auto-collapsed",
+   "w": 960,
+   "x": 1520,
+   "y": 6500
+  },
+  "WSignIn.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Sign in",
+   "w": 1440,
+   "x": 0,
+   "y": 8000
+  },
+  "WSpaces.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Space switcher",
+   "w": 1440,
+   "x": 1520,
+   "y": 8000
+  },
+  "WTrash.dc.html": {
+   "expand": "fill",
+   "h": 900,
+   "title": "Web · Trash",
+   "w": 1440,
+   "x": 4560,
+   "y": 9421
+  },
+  "WActivity.dc.html": {
+   "expand": "fill",
+   "h": 1000,
+   "title": "Web · Activity (default: me, completions)",
+   "w": 1440,
+   "x": 0,
+   "y": 10865
+  },
+  "WActivityAll.dc.html": {
+   "expand": "fill",
+   "h": 1000,
+   "title": "Web · Activity (everyone, all types)",
+   "w": 1440,
+   "x": 1520,
+   "y": 10865
+  },
+  "MActivity.dc.html": {
+   "h": 844,
+   "title": "Mobile · Activity",
+   "w": 390,
+   "x": 3040,
+   "y": 10865
+  }
+ },
+ "createdOnFiles": {
+  "at": "2026-12-20T17:35:00Z",
+  "v": 1
+ },
+ "designSystems": [],
+ "launch": {
+  "view": "canvas"
+ },
+ "noteOrder": [
+  "t_web",
+  "t_mob",
+  "t_sty",
+  "t_cmp",
+  "n_tok",
+  "t_rep",
+  "t_side",
+  "t_b2",
+  "t_b1",
+  "t_act"
+ ],
+ "notes": {
+  "n_tok": {
+   "size": 24,
+   "text": "All colours come from semantic tokens (surface, sidebar, ink, muted, primary, accent, danger). Each Style × Theme pair maps them to its own values; components never use raw hex. Calm is the default style.",
+   "w": 420,
+   "x": 1540,
+   "y": 3950
+  },
+  "t_b1": {
+   "kind": "title1",
+   "maxW": 5890,
+   "text": "Missing screens · batch 1: sign in, spaces, search",
+   "w": 240,
+   "x": 0,
+   "y": 7700
+  },
+  "t_b2": {
+   "kind": "title1",
+   "maxW": 7880,
+   "text": "Missing screens · batch 2: add, resources, archive, trash",
+   "w": 240,
+   "x": 0,
+   "y": 9121
+  },
+  "t_cmp": {
+   "kind": "title1",
+   "maxW": 1440,
+   "text": "Shared components",
+   "w": 240,
+   "x": 0,
+   "y": 4900
+  },
+  "t_mob": {
+   "kind": "title1",
+   "maxW": 8000,
+   "text": "Mobile · 390 × 844 · Calm, light",
+   "w": 240,
+   "x": 0,
+   "y": 1060
+  },
+  "t_rep": {
+   "kind": "title1",
+   "maxW": 3680,
+   "text": "Mobile · Task Repeat options",
+   "w": 240,
+   "x": 0,
+   "y": 2350
+  },
+  "t_side": {
+   "kind": "title1",
+   "maxW": 7840,
+   "text": "Web · Sidebar states and compact views",
+   "w": 240,
+   "x": 0,
+   "y": 6200
+  },
+  "t_sty": {
+   "kind": "title1",
+   "maxW": 1440,
+   "text": "Styles: Calm / Vivid × Light / Dark",
+   "w": 240,
+   "x": 0,
+   "y": 3650
+  },
+  "t_web": {
+   "kind": "title1",
+   "maxW": 8000,
+   "text": "Web · 1440 · Calm, light",
+   "w": 240,
+   "x": 0,
+   "y": -300
+  },
+  "t_act": {
+   "kind": "title1",
+   "maxW": 3260,
+   "text": "Activity · completions feed with filters",
+   "w": 240,
+   "x": 0,
+   "y": 10565
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Project.dc.html",
+  "Tasks.dc.html",
+  "TaskDetail.dc.html",
+  "Calendar.dc.html",
+  "Editor.dc.html",
+  "WAgenda.dc.html",
+  "WProjects.dc.html",
+  "WAreas.dc.html",
+  "WArea.dc.html",
+  "MInbox.dc.html",
+  "MProject.dc.html",
+  "MProjects.dc.html",
+  "MProjectsCompact.dc.html",
+  "MProjectsSort.dc.html",
+  "MTasksList.dc.html",
+  "MTasks.dc.html",
+  "MAgendaNow.dc.html",
+  "MAgendaNowBottom.dc.html",
+  "MAgendaFilter.dc.html",
+  "MAgendaFilterPeople.dc.html",
+  "MAgendaFilterScope.dc.html",
+  "MTaskDetail.dc.html",
+  "MCalendar.dc.html",
+  "MEditor.dc.html",
+  "Styles.dc.html",
+  "Sidebar.dc.html",
+  "TabBar.dc.html",
+  "MRepeatNone.dc.html",
+  "MRepeatDaily.dc.html",
+  "MRepeat.dc.html",
+  "MRepeatMonthly.dc.html",
+  "MRepeatYearly.dc.html",
+  "MRepeatCustom.dc.html",
+  "MTaskDetailRoutine.dc.html",
+  "MAreas.dc.html",
+  "MAreasCompact.dc.html",
+  "MArea.dc.html",
+  "TaskRepeat.dc.html",
+  "WSettings.dc.html",
+  "MSettings.dc.html",
+  "WSideCollapsed.dc.html",
+  "WSideNarrow.dc.html",
+  "WSideDrawer.dc.html",
+  "TasksCompact.dc.html",
+  "WProjectsCompact.dc.html",
+  "WAreasCompact.dc.html",
+  "TaskLink.dc.html",
+  "MTaskLink.dc.html",
+  "WSignIn.dc.html",
+  "WSpaces.dc.html",
+  "WSearch.dc.html",
+  "MSignIn.dc.html",
+  "MSpaces.dc.html",
+  "MSearch.dc.html",
+  "WAdd.dc.html",
+  "WResources.dc.html",
+  "WArchive.dc.html",
+  "WTrash.dc.html",
+  "MAdd.dc.html",
+  "MResources.dc.html",
+  "MArchive.dc.html",
+  "MTrash.dc.html",
+  "WActivity.dc.html",
+  "WActivityAll.dc.html",
+  "MActivity.dc.html"
+ ],
+ "pages": [],
+ "title": "Organizer key screens"
 }
