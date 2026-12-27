@@ -50,6 +50,7 @@ import {
   Unavailable,
 } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
+import { ConfirmDialog } from '../ui/confirm.tsx';
 import { AnchoredPopover } from '../ui/popover.tsx';
 import { Sheet } from '../ui/sheet.tsx';
 import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
@@ -221,7 +222,13 @@ export interface EventPanelProps {
 export function EventPanel(props: EventPanelProps) {
   const { eventId, onClose } = props;
   const ref = useRef<HTMLElement>(null);
-  const { requestClose, dialog } = useDiscardGuard(ref, onClose);
+  const { requestClose: guardedClose, dialog } = useDiscardGuard(ref, onClose);
+  /** A new event's close: saves its typed title first (set by `NewEventBody`). */
+  const newClose = useRef<(() => void) | null>(null);
+  const requestClose = () => {
+    if (eventId === NEW_EVENT && newClose.current) newClose.current();
+    else guardedClose();
+  };
   const [view, setView] = useState<{ id: string; sub: 'main' | 'repeat' | 'links' }>({
     id: eventId,
     sub: 'main',
@@ -257,7 +264,7 @@ export function EventPanel(props: EventPanelProps) {
       }
     >
       {eventId === NEW_EVENT ? (
-        <NewEventBody {...props} />
+        <NewEventBody {...props} closeRef={newClose} />
       ) : (
         <EventBody key={eventId} {...props} sub={sub} setSub={setSub} />
       )}
@@ -435,19 +442,81 @@ function TimeFields({
 
 const valid = (t: EventTimes) => (t.allDay ? t.endDate >= t.startDate : t.end >= t.start);
 
-/** Add → Event, Calendar drag or tap: an empty panel with the times; created on the first title. */
-function NewEventBody({ spaceId, owner, prefill, initialTitle, onCreated }: EventPanelProps) {
+export const DISCARD_NEW_EVENT = 'Discard new event?';
+
+/**
+ * Add → Event, Calendar drag or tap, the Inbox capture: an empty panel with the times; created on
+ * the first title (Enter or blur). Closing with a typed title that was not saved yet (the Inbox
+ * capture's carried title) creates the event first; when that is not possible (the times are
+ * invalid, the create fails) it asks "Discard new event?" (Cancel keeps the panel open).
+ */
+function NewEventBody({
+  spaceId,
+  owner,
+  prefill,
+  initialTitle,
+  onCreated,
+  onClose,
+  closeRef,
+}: EventPanelProps & { closeRef: { current: (() => void) | null } }) {
   const create = useCreateEvent(spaceId);
   const [times, setTimes] = useState<EventTimes>(
     () => prefill ?? { allDay: false, ...nextHourRange() },
   );
+  const [asking, setAsking] = useState(false);
   const alive = useRef(true);
+  /** The title in the field, saved or not. */
+  const draft = useRef(initialTitle ?? '');
+  /** A create was started (Enter, blur or close): closing never starts a second one. */
+  const started = useRef(false);
+  /** The create started by Enter or blur: resolves true when it succeeded. */
+  const inflight = useRef<Promise<boolean> | null>(null);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
     };
   }, []);
+  const linkTo = owner ? { linkTo: [owner] } : {};
+  const close = () => {
+    const title = draft.current.trim();
+    // a click on Close or the overlay blurs the field first, which starts the create: wait for it
+    if (inflight.current) {
+      void inflight.current.then((ok) => {
+        if (!alive.current) return;
+        if (ok) onClose();
+        else {
+          started.current = true;
+          setAsking(true);
+        }
+      });
+      return;
+    }
+    if (started.current || title === '') return onClose();
+    if (!valid(times)) {
+      started.current = true;
+      return setAsking(true);
+    }
+    started.current = true;
+    create.mutate(
+      { title, times, ...linkTo },
+      {
+        onSuccess: () => {
+          if (alive.current) onClose();
+        },
+        // `started` stays set while the question is open (its focus change blurs the field)
+        onError: () => {
+          if (alive.current) setAsking(true);
+        },
+      },
+    );
+  };
+  useEffect(() => {
+    closeRef.current = close;
+    return () => {
+      closeRef.current = null;
+    };
+  });
   return (
     <div className="flex flex-col gap-3">
       <TitleField
@@ -457,22 +526,48 @@ function NewEventBody({ spaceId, owner, prefill, initialTitle, onCreated }: Even
         initialDraft={initialTitle}
         autoFocus
         changedBy={() => ''}
+        onDraft={(text) => (draft.current = text)}
         onSave={(title) => {
-          if (!valid(times)) return;
-          create.mutate(
-            { title, times, ...(owner ? { linkTo: [owner] } : {}) },
-            {
-              onSuccess: (e) => {
-                if (alive.current) onCreated?.(e.id);
-              },
+          // null keeps the typed title in the field ("Not saved"): invalid times, a failed create,
+          // or a create already started by the close
+          if (!valid(times) || started.current) return Promise.resolve(null);
+          started.current = true;
+          const run = create.mutateAsync({ title, times, ...linkTo }).then(
+            (e) => {
+              if (alive.current) onCreated?.(e.id);
+              return true;
+            },
+            () => {
+              started.current = false;
+              return false;
             },
           );
+          inflight.current = run;
+          void run.finally(() => {
+            if (inflight.current === run) inflight.current = null;
+          });
+          return run.then((ok) => (ok ? undefined : null));
         }}
       />
       <TimeFields times={times} readOnly={create.isPending} onChange={setTimes} />
       <p className="text-sm text-muted">
         {create.isPending ? 'Creating…' : 'Enter a title to create the event.'}
       </p>
+      <ConfirmDialog
+        open={asking}
+        title={DISCARD_NEW_EVENT}
+        description="The event could not be created. If you close the panel now, its title is lost."
+        confirmLabel="Discard"
+        destructive
+        onConfirm={() => {
+          setAsking(false);
+          onClose();
+        }}
+        onCancel={() => {
+          started.current = false;
+          setAsking(false);
+        }}
+      />
     </div>
   );
 }

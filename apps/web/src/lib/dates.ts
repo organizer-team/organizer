@@ -68,3 +68,9 @@ export function formatDue(date: string, now = new Date()): string {
   if (n > 1 && n < 7) return weekdayShort(date);
   return formatDate(date, now);
 }
+
+/** The local time of an instant (device zone) as "14:05": 24-hour, as everywhere in the app. */
+export function formatTime24(at: Date | string | number): string {
+  const d = at instanceof Date ? at : new Date(at);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}

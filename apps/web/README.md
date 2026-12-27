@@ -363,14 +363,17 @@ No third-party scripts; set on the web server (header), for example:
 
 ```
 Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-<hash of the inline theme script in index.html>';
-  style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self';
+  style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.googleusercontent.com https://avatars.githubusercontent.com; font-src 'self';
   connect-src 'self' <API origin> https://auth.zettelkast.com; frame-ancestors 'none';
   base-uri 'self'; form-action 'self' https://auth.zettelkast.com
 ```
 
 `connect-src`: only the app itself, the API (if on another origin; also SSE) and the collab
-`wss://` origin (`VITE_COLLAB_URL`, when not same origin) and Keycloak (discovery, token, revoke, end-session). `img-src https:` is for
-avatar URLs from the identity provider (`picture`). Recompute the script hash when the inline script
+`wss://` origin (`VITE_COLLAB_URL`, when not same origin) and Keycloak (discovery, token, revoke, end-session). `img-src` allows only
+the avatar hosts of the identity providers (`picture`: Google `*.googleusercontent.com`, GitHub
+`avatars.githubusercontent.com`) besides `'self'` and `data:`; an avatar from another host does not
+load and `Avatar` shows the initials (`onError`). Add a host here and in both Caddyfiles for a new
+identity provider. Recompute the script hash when the inline script
 in `index.html` changes.
 
 ## Design tokens, Theme and Style

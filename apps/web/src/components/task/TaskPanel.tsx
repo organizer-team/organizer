@@ -272,6 +272,7 @@ export function TitleField({
   autoFocus,
   placeholder = 'Task title',
   initialDraft,
+  onDraft,
 }: {
   task: Pick<Task, 'title' | 'version'>;
   placeholder?: string;
@@ -281,6 +282,8 @@ export function TitleField({
   autoFocus?: boolean;
   /** A new object's title typed elsewhere (the Inbox capture): shown and saved like an edit. */
   initialDraft?: string;
+  /** The text in the field as the user types it (a new object's panel saves it on close). */
+  onDraft?: (text: string) => void;
 }) {
   const [focused, setFocused] = useState(false);
   const [seed, setSeed] = useState(initialDraft || undefined);
@@ -345,7 +348,11 @@ export function TitleField({
           setHint(null);
           at.current = { value, version: task.version, skip: false };
         }}
-        onChange={(e) => setDraft(e.target.value.replace(/\n/g, ''))}
+        onChange={(e) => {
+          const text = e.target.value.replace(/\n/g, '');
+          setDraft(text);
+          onDraft?.(text);
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
@@ -356,6 +363,7 @@ export function TitleField({
             e.stopPropagation();
             at.current.skip = true;
             setDraft(unsaved ?? task.title);
+            onDraft?.(unsaved ?? task.title);
             setError(null);
             e.currentTarget.blur();
           }

@@ -76,9 +76,19 @@ async function readShared(): Promise<User | null> {
   return isOlder(received, stored) ? stored : received;
 }
 
-/** The shared user, or null once this tab is signed out (its localStorage view may lag). */
+/**
+ * Set when this tab starts a sign-out (sign out, everywhere, switch account, deletion): from then on
+ * no refresh runs and no refresh result or failure counts, so a refresh queued behind the Web Lock
+ * never shows "Session expired" after the user is gone. Cleared by a completed sign-in.
+ */
+let signingOut = false;
+
+/** Counts the sign-outs (this tab's and the ones other tabs announced): a refresh that outlived one is void. */
+let signOutGeneration = 0;
+
+/** The shared user, or null once this tab is signed out or signing out (its localStorage view may lag). */
 async function currentUser(): Promise<User | null> {
-  return tabUser === null ? null : readShared();
+  return tabUser === null || signingOut ? null : readShared();
 }
 
 let warnedNoOffline = false;
@@ -97,32 +107,61 @@ function checkOfflineAccess(u: User): void {
 
 const locks = () => (navigator as { locks?: LockManagerLike }).locks;
 
+/** The longest wait for the revocation fetch, and for the refresh lock before it, in sign-out. */
+const REVOKE_TIMEOUT_MS = 5_000;
+
+/** Revokes one refresh token at Keycloak's revocation endpoint (RFC 7009). */
+async function revokeToken(token: string): Promise<RevokeResult> {
+  let endpoint: string;
+  try {
+    endpoint = (await userManager.metadataService.getRevocationEndpoint(false)) as string;
+  } catch {
+    endpoint = revocationEndpointOf(config.oidcAuthority);
+  }
+  return revokeRefreshToken({
+    revocationEndpoint: endpoint,
+    clientId: config.oidcClientId,
+    token,
+    fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS) }),
+  });
+}
+
 /**
  * Revokes the stored refresh token (the offline session) at Keycloak, best effort, under the refresh
  * lock so it is the latest (a rotated one would leave the session alive). Never throws.
  */
 async function revokeStored(): Promise<RevokeResult> {
+  let gaveUp = false;
   const run = async (): Promise<RevokeResult> => {
+    // the lock came after the wait was given up: the sign-out went on without it
+    if (gaveUp) return 'failed';
     const token = (await readShared())?.refresh_token;
     if (!token) return 'ok';
-    let endpoint: string;
-    try {
-      endpoint = (await userManager.metadataService.getRevocationEndpoint(false)) as string;
-    } catch {
-      endpoint = revocationEndpointOf(config.oidcAuthority);
-    }
-    return revokeRefreshToken({
-      revocationEndpoint: endpoint,
-      clientId: config.oidcClientId,
-      token,
-      fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(5_000) }),
-    });
+    return revokeToken(token);
   };
+  const l = locks();
+  if (!l) return run().catch(() => 'failed' as const);
+  // a refresh holding the lock (a slow token endpoint) must not keep the user from signing out
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<RevokeResult>((resolve) => {
+    timer = setTimeout(() => {
+      gaveUp = true;
+      resolve('failed');
+    }, REVOKE_TIMEOUT_MS);
+  });
   try {
-    const l = locks();
-    return await (l ? l.request(REFRESH_LOCK, run) : run());
+    return await Promise.race([
+      l.request(REFRESH_LOCK, () => {
+        // acquired in time: the fetch has its own timeout
+        if (!gaveUp) clearTimeout(timer);
+        return run();
+      }),
+      timeout,
+    ]);
   } catch {
     return 'failed';
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -131,6 +170,8 @@ async function revokeStored(): Promise<RevokeResult> {
  * for the sign-in screen (sign-out only: the other paths do not land there).
  */
 async function dropSession(note: boolean): Promise<void> {
+  signingOut = true;
+  signOutGeneration += 1;
   if ((await revokeStored()) === 'failed' && note) setSignOutNote();
   clearRecent();
   await userManager.removeUser();
@@ -144,11 +185,19 @@ const refreshOnce = createSingleRefresher<User>({
   readStored: currentUser,
   refresh: async (stored) => {
     if (!stored.refresh_token) throw new Error('no refresh token');
+    const generation = signOutGeneration;
     // signinSilent reads localStorage: never let it reuse the rotated refresh token of a lagging view
     if (stored === received) await userManager.storeUser(stored);
     // With a refresh token signinSilent runs the refresh_token grant (no iframe) and stores the user.
     const u = await userManager.signinSilent();
     if (!u) throw new Error('refresh returned no user');
+    if (signingOut || generation !== signOutGeneration) {
+      // a sign-out began meanwhile (its lock wait timed out): never sign in again with this token;
+      // drop what signinSilent stored and revoke the rotated refresh token (best effort)
+      await userManager.removeUser();
+      if (u.refresh_token) await revokeToken(u.refresh_token).catch(() => undefined);
+      return null;
+    }
     checkOfflineAccess(u);
     received = null;
     channel?.post({ type: 'refreshed', user: u.toStorageString() });
@@ -166,14 +215,16 @@ export async function refreshAccessToken(staleToken: string | null): Promise<str
   const forToken = staleToken ?? (await currentUser())?.access_token ?? null;
   try {
     const u = await refreshOnce(staleToken);
-    // signed out meanwhile: never load the user again
-    if (tabUser === null) return null;
+    // signed out (or signing out) meanwhile: never load the user again
+    if (tabUser === null || signingOut) return null;
     if (u && u.access_token !== tabUser?.access_token) {
       // refreshed by another tab: let react-oidc-context see it in this tab too
       await userManager.events.load(u);
     }
     return u?.access_token ?? null;
   } catch (err) {
+    // the session is being dropped on purpose: a refresh failure then is no "Session expired"
+    if (signingOut) return null;
     // a newer user was stored meanwhile (a sign-in, another tab): the failure belongs to an older
     // token (its refresh token is dead or rotated); use the current one, never "session expired"
     const now = await currentUser();
@@ -193,6 +244,7 @@ export async function getAccessToken(): Promise<string | null> {
 
 /** Another tab signed out: so does this one, without reading localStorage (it may lag). */
 async function applySignedOut(): Promise<void> {
+  signOutGeneration += 1;
   received = null;
   await userManager.events.unload();
 }
@@ -328,6 +380,7 @@ function SessionBridge({ children }: { children: ReactNode }) {
       signOut: async () => {
         // revokes the offline token (best effort), removes the stored user and tells the other tabs
         // first (also if the redirect then fails), then end-session with id_token_hint
+        signingOut = true;
         const user = await userManager.getUser();
         await dropSession(true);
         try {
@@ -358,6 +411,7 @@ function SessionBridge({ children }: { children: ReactNode }) {
             try {
               const u = await userManager.signinRedirectCallback(url);
               checkOfflineAccess(u);
+              signingOut = false;
               received = null;
               resetAppStatus();
               // the other tabs (maybe showing "session expired") take the new user at once

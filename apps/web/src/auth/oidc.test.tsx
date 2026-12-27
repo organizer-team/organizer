@@ -18,6 +18,8 @@ let discoveryFails = false;
 let refreshes: string[] = [];
 /** When set, the token endpoint waits for it and then answers 400 invalid_grant. */
 let refreshRejectAfter: Promise<void> | null = null;
+/** When set, the token endpoint waits for it and then answers with fresh tokens. */
+let refreshAnswerAfter: Promise<void> | null = null;
 /** Every network call: `discovery`, `token:<grant_type>`, `revoke`. */
 let calls: string[] = [];
 /** The tokens revoked (form `token`) and their `token_type_hint`. */
@@ -71,6 +73,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     });
   }
   const n = refreshes.length;
+  if (refreshAnswerAfter) await refreshAnswerAfter;
   const u = JSON.parse(userString(n, nowSec() + n)) as Record<string, unknown>;
   return json({ ...u, profile: undefined, expires_at: undefined, expires_in: expiresIn });
 }
@@ -128,6 +131,7 @@ beforeEach(async () => {
   discoveryFails = false;
   refreshes = [];
   refreshRejectAfter = null;
+  refreshAnswerAfter = null;
   calls = [];
   revoked = [];
   revokeAnswer = 200;
@@ -461,6 +465,22 @@ describe('offline sessions (offline_access)', () => {
   it('sign-out revokes the refresh token, then clears local state, then end-session', async () => {
     const b = await openTab('b');
     const order: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const res = await fakeFetch(input, init);
+        if (String(input).endsWith('/revoke')) order.push('revoke');
+        return res;
+      }),
+    );
+    const post = BroadcastChannel.prototype.postMessage;
+    vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockImplementation(function (
+      this: BroadcastChannel,
+      message: unknown,
+    ) {
+      if ((message as { type?: string }).type === 'signed_out') order.push('broadcast');
+      post.call(this, message);
+    });
     vi.spyOn(b.oidc.userManager, 'removeUser').mockImplementation(async () => {
       order.push('remove');
       localStorage.removeItem(key);
@@ -471,7 +491,7 @@ describe('offline sessions (offline_access)', () => {
     });
     await act(() => b.session().signOut());
     expect(revoked).toEqual(['refresh-0:refresh_token:organizer']);
-    expect(order).toEqual(['remove', 'end-session:true']);
+    expect(order).toEqual(['revoke', 'remove', 'broadcast', 'end-session:true']);
     expect(calls.indexOf('revoke')).toBeGreaterThan(-1);
     expect(sessionStorage.getItem('organizer.signout-note')).toBeNull();
     expect(b.state()).toBe('out');
@@ -541,5 +561,100 @@ describe('offline sessions (offline_access)', () => {
     await act(() => b.session().switchAccount());
     expect(revoked).toEqual(['refresh-0:refresh_token:organizer']);
     expect(localStorage.getItem(key)).toBeNull();
+  });
+
+  it('a refresh failing after the sign-out started does not show "Session expired"', async () => {
+    let release!: () => void;
+    refreshRejectAfter = new Promise((r) => (release = r));
+    const b = await openTab('b');
+    const { getAppStatus } = await import('../lib/status.ts');
+    vi.spyOn(b.oidc.userManager, 'signoutRedirect').mockResolvedValue();
+    // the refresh holds the lock; the sign-out (revoke) queues behind it
+    const pending = b.oidc.refreshAccessToken('access-0');
+    await waitFor(() => expect(refreshes).toEqual(['refresh-0']));
+    const out = b.session().signOut();
+    release();
+    let token: string | null = 'x';
+    await act(async () => {
+      token = await pending;
+      await out;
+    });
+    expect(token).toBeNull();
+    expect(getAppStatus().sessionExpired).toBe(false);
+    expect(b.state()).toBe('out');
+    expect(revoked).toEqual(['refresh-0:refresh_token:organizer']);
+  });
+
+  it('a refresh queued behind the sign-out never runs and shows no "Session expired"', async () => {
+    const b = await openTab('b');
+    const { getAppStatus } = await import('../lib/status.ts');
+    vi.spyOn(b.oidc.userManager, 'signoutRedirect').mockResolvedValue();
+    let token: string | null = 'x';
+    await act(async () => {
+      const out = b.session().signOut();
+      const queued = b.oidc.refreshAccessToken('access-0');
+      token = await queued;
+      await out;
+    });
+    await deliver();
+    expect(token).toBeNull();
+    expect(refreshes).toEqual([]);
+    expect(revoked).toEqual(['refresh-0:refresh_token:organizer']);
+    expect(getAppStatus().sessionExpired).toBe(false);
+    expect(b.state()).toBe('out');
+  });
+
+  it('a refresh that outlives the 5 s lock wait never signs the user in again', async () => {
+    let answer!: () => void;
+    refreshAnswerAfter = new Promise((r) => (answer = r));
+    const b = await openTab('b');
+    vi.spyOn(b.oidc.userManager, 'signoutRedirect').mockResolvedValue();
+    // the refresh holds the lock while the token endpoint is slow
+    const pending = b.oidc.refreshAccessToken('access-0');
+    await waitFor(() => expect(refreshes).toEqual(['refresh-0']));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const out = b.session().signOut();
+    await vi.advanceTimersByTimeAsync(5_100);
+    vi.useRealTimers();
+    await act(() => out);
+    expect(localStorage.getItem(key)).toBeNull();
+    // the token endpoint answers at last (after about 6 s)
+    answer();
+    let token: string | null = 'x';
+    await act(async () => {
+      token = await pending;
+    });
+    await deliver();
+    expect(token).toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(revoked).toEqual(['refresh-1:refresh_token:organizer']);
+    expect(b.state()).toBe('out');
+  });
+
+  it('the wait for the refresh lock in sign-out is bounded by 5 s', async () => {
+    const b = await openTab('b');
+    // another tab's refresh holds the lock and never lets go
+    Object.defineProperty(navigator, 'locks', {
+      value: { request: () => new Promise(() => {}) } satisfies LockManagerLike,
+      configurable: true,
+    });
+    const end = vi.spyOn(b.oidc.userManager, 'signoutRedirect').mockResolvedValue();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let done = false;
+    const out = b
+      .session()
+      .signOut()
+      .then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    vi.useRealTimers();
+    await act(() => out);
+    expect(done).toBe(true);
+    expect(end).toHaveBeenCalled();
+    expect(revoked).toEqual([]);
+    expect(localStorage.getItem(key)).toBeNull();
+    const { takeSignOutNote, SIGNOUT_REVOKE_FAILED } = await import('./signout-note.ts');
+    expect(takeSignOutNote()).toBe(SIGNOUT_REVOKE_FAILED);
   });
 });

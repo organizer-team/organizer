@@ -21,8 +21,11 @@ export interface SingleRefresherOptions<U extends StoredSession> {
   locks: LockManagerLike | undefined;
   /** Reads the stored (shared) session, or null when signed out. */
   readStored: () => Promise<U | null>;
-  /** Runs the refresh-token grant for the stored session just read and stores the result. */
-  refresh: (stored: U) => Promise<U>;
+  /**
+   * Runs the refresh-token grant for the stored session just read and stores the result; null when
+   * the session ended meanwhile (signed out).
+   */
+  refresh: (stored: U) => Promise<U | null>;
   lockName?: string;
 }
 

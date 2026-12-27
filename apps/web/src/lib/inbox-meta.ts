@@ -1,4 +1,5 @@
 import type { InboxItem } from '@organizer/shared';
+import { formatTime24 } from './dates.ts';
 
 // The meta line of an Inbox row (Main.dc.html): "Task · added 10 min ago by you",
 // "Document · added 1 h ago by Anna", "Event · Thu 8 Jan, 15:30 · added yesterday",
@@ -51,12 +52,7 @@ export function shortDate(date: string): string {
 /** An instant → "Thu 8 Jan, 15:30" in the device zone. */
 export function shortDateTime(instant: string): string {
   const at = new Date(instant);
-  const time = new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(at);
-  return `${parts(at)}, ${time}`;
+  return `${parts(at)}, ${formatTime24(at)}`;
 }
 
 /**
