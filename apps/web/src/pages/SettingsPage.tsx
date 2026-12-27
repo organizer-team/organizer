@@ -12,6 +12,7 @@ import { SignOutButton } from '../components/SignOutButton.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { cn } from '../lib/utils.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 function Choice<T extends string>({
@@ -389,10 +390,10 @@ export function SettingsIndex() {
   const wide = useMediaQuery('(min-width: 768px)');
   if (wide) return <Navigate to="/settings/profile" replace />;
   return (
-    <>
+    <Page width="medium">
       <PageHeader title="Profile &amp; settings" />
       <SectionNav list />
-    </>
+    </Page>
   );
 }
 
@@ -408,7 +409,7 @@ export function SettingsPage() {
   if (!entry) return <Navigate to="/settings/profile" replace />;
   const View = sectionViews[entry.id];
   return (
-    <>
+    <Page width="medium">
       <PageHeader
         title="Profile &amp; settings"
         before={
@@ -428,6 +429,6 @@ export function SettingsPage() {
           <View />
         </div>
       </div>
-    </>
+    </Page>
   );
 }

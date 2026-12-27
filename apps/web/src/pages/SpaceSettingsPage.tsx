@@ -22,6 +22,7 @@ import { LoadMore } from '../components/SortableList.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { showToast } from '../lib/toast.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Space settings (SP-*, MB-*, IV-*; plan section 5, step 7, phase 2): name, members with roles,
@@ -29,7 +30,7 @@ import { PageHeader } from './PageHeader.tsx';
 
 const inputClass =
   'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink';
-const sectionClass = 'mt-10 flex max-w-2xl flex-col gap-4';
+const sectionClass = 'mt-10 flex flex-col gap-4';
 const h2Class = 'text-[17px] font-semibold text-ink';
 
 export const inviteStatusLabel: Record<Invite['status'], string> = {
@@ -46,11 +47,11 @@ export function SpaceSettingsPage() {
   if (!space) return null;
   const owner = space.role === 'owner';
   return (
-    <>
+    <Page width="narrow">
       <PageHeader title="Space settings" />
       <NameSection spaceId={spaceId} name={space.name} version={space.version} owner={owner} />
       {space.isPersonal ? (
-        <p className="mt-8 max-w-2xl text-sm text-muted">
+        <p className="mt-8 text-sm text-muted">
           Personal spaces can’t be shared. Create a new space to work with others. Your personal
           space can’t be deleted.
         </p>
@@ -61,7 +62,7 @@ export function SpaceSettingsPage() {
           <DangerSection spaceId={spaceId} name={space.name} owner={owner} />
         </>
       )}
-    </>
+    </Page>
   );
 }
 
@@ -86,7 +87,7 @@ function NameSection({
   }
   const t = draft.trim();
   return (
-    <section aria-labelledby={`${id}-h`} className="flex max-w-2xl flex-col gap-2">
+    <section aria-labelledby={`${id}-h`} className="flex flex-col gap-2">
       <h2 id={`${id}-h`} className={h2Class}>
         Name
       </h2>

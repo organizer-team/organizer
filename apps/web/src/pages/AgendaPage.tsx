@@ -30,6 +30,7 @@ import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { addDays, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // The Agenda (plan section 5, step 5; NV-13, NV-14; WAgenda.dc.html): Now, Overdue, Today, Tomorrow
@@ -145,7 +146,7 @@ function AgendaContent({ base }: { base: string }) {
   const tomorrow = addDays(today, 1);
 
   return (
-    <>
+    <Page width="wide">
       <PageHeader
         title="Agenda"
         subtitle={longDate(today)}
@@ -193,7 +194,7 @@ function AgendaContent({ base }: { base: string }) {
             </div>
           ) : data ? (
             <div className="flex flex-col gap-[18px]">
-              {empty && <p className="py-6 text-center text-muted">Nothing planned for today.</p>}
+              {empty && <p className="px-4 py-2 text-muted">Nothing planned for today.</p>}
               {data.now.length > 0 && (
                 <NowCard events={data.now} eventLink={eventLink} nowMs={nowMs} />
               )}
@@ -263,7 +264,7 @@ function AgendaContent({ base }: { base: string }) {
                   ))}
                 </Section>
               )}
-              <p className="text-center text-[13px] text-muted">
+              <p className="px-4 text-[13px] text-muted">
                 That’s everything up to tomorrow.{' '}
                 <Link
                   to={`/s/${spaceId}/calendar`}
@@ -287,7 +288,7 @@ function AgendaContent({ base }: { base: string }) {
       {!wide && filtersOpen && <FiltersSheet onClose={closeFilters}>{panel}</FiltersSheet>}
 
       <AskDateDialog task={quick.asking} onClose={quick.cancel} onConfirm={quick.confirm} />
-    </>
+    </Page>
   );
 }
 
@@ -420,7 +421,7 @@ function Section({
     <section aria-label={label}>
       <h2 className={cn('mb-2 text-xs font-semibold tracking-wider uppercase', tone)}>{title}</h2>
       {children.length === 0 ? (
-        <p className="text-sm text-muted">{emptyText}</p>
+        <p className="px-4 text-sm text-muted">{emptyText}</p>
       ) : (
         <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border-card bg-surface-raised">
           {children}

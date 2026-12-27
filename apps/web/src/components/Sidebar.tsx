@@ -366,45 +366,49 @@ export function Sidebar({
               aria-labelledby={rail ? undefined : `nav-${section.label}`}
               className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
             >
-              {section.entries.map(({ path, title, icon: Icon }) => (
-                <li key={path}>
-                  {item(
-                    title,
-                    <SidebarLink
-                      to={`/s/${spaceId}/${path}`}
-                      onClick={onNavigate}
-                      aria-label={rail ? title : undefined}
-                      aria-describedby={
-                        !rail && counts?.[path] !== undefined ? `count-desc-${path}` : undefined
-                      }
-                      className={row}
-                      activeClassName={activeClass}
-                    >
-                      <Icon
-                        aria-hidden="true"
-                        className={cn('shrink-0', rail ? 'size-5' : 'size-[18px]')}
-                        strokeWidth={1.8}
-                      />
-                      {!rail && <span className="flex-1">{title}</span>}
-                      {!rail && counts?.[path] !== undefined && (
-                        <span
-                          data-testid={`count-${path}`}
+              {section.entries.map(({ path, title, icon: Icon }) => {
+                // a count of 0 is not shown (nor described): an empty list needs no number
+                const count = counts?.[path] === 0 ? undefined : counts?.[path];
+                return (
+                  <li key={path}>
+                    {item(
+                      title,
+                      <SidebarLink
+                        to={`/s/${spaceId}/${path}`}
+                        onClick={onNavigate}
+                        aria-label={rail ? title : undefined}
+                        aria-describedby={
+                          !rail && count !== undefined ? `count-desc-${path}` : undefined
+                        }
+                        className={row}
+                        activeClassName={activeClass}
+                      >
+                        <Icon
                           aria-hidden="true"
-                          className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
-                        >
-                          {counts[path]}
-                        </span>
-                      )}
-                    </SidebarLink>,
-                  )}
-                  {!rail && counts?.[path] !== undefined && (
-                    // the count for screen readers: the link's description, its name stays the title
-                    <span id={`count-desc-${path}`} hidden>
-                      {countText(path, counts[path])}
-                    </span>
-                  )}
-                </li>
-              ))}
+                          className={cn('shrink-0', rail ? 'size-5' : 'size-[18px]')}
+                          strokeWidth={1.8}
+                        />
+                        {!rail && <span className="flex-1">{title}</span>}
+                        {!rail && count !== undefined && (
+                          <span
+                            data-testid={`count-${path}`}
+                            aria-hidden="true"
+                            className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
+                          >
+                            {count}
+                          </span>
+                        )}
+                      </SidebarLink>,
+                    )}
+                    {!rail && count !== undefined && (
+                      // the count for screen readers: the link's description, its name stays the title
+                      <span id={`count-desc-${path}`} hidden>
+                        {countText(path, count)}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}

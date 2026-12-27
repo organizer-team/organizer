@@ -6,9 +6,9 @@ export function PageTitle({ children }: { children: ReactNode }) {
 }
 
 /**
- * The page's header band (mockup `Main`): title, optional subtitle and actions, a divider under it
- * across the whole main area (it cancels the main area's padding). It must be a direct child of
- * `main` (the page's first element): the negative margins assume the main area's padding.
+ * The page's header band (mockup `Main`): title, optional subtitle and actions, a divider under it.
+ * It is the first element of a `Page` container, so the actions end at the content's right edge and
+ * the divider spans the container only (the negative top margin assumes the main area's padding).
  */
 export function PageHeader({
   title,
@@ -31,12 +31,7 @@ export function PageHeader({
   subtitleInline?: boolean;
 }) {
   return (
-    <header
-      className={cn(
-        '-mx-6 -mt-8 mb-5 border-b border-border px-6 pt-7 pb-5 md:-mx-12 md:px-12',
-        className,
-      )}
-    >
+    <header className={cn('-mt-8 mb-5 border-b border-border pt-7 pb-5', className)}>
       {before}
       <div className="flex flex-wrap items-center gap-4">
         <div
@@ -50,7 +45,11 @@ export function PageHeader({
             <p className={cn('text-sm text-muted', !subtitleInline && 'mt-1')}>{subtitle}</p>
           )}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        {actions && (
+          <div data-testid="page-header-actions" className="flex flex-wrap items-center gap-2">
+            {actions}
+          </div>
+        )}
       </div>
       {children}
     </header>

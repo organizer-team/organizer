@@ -21,6 +21,7 @@ import { addedAgo } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { showToast } from '../lib/toast.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Trash (TR-*, ADR-024, plan section 5, step 7): entries newest first with who deleted them, when and
@@ -93,7 +94,7 @@ export function TrashPage() {
     );
 
   return (
-    <>
+    <Page width="regular">
       <PageHeader
         title="Trash"
         subtitle="Items are deleted forever 30 days after they were moved here. Contents of a deleted folder or area come back with it."
@@ -239,6 +240,6 @@ export function TrashPage() {
           setAsking(null);
         }}
       />
-    </>
+    </Page>
   );
 }

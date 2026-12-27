@@ -207,6 +207,37 @@ test('capture', async ({ page }) => {
   await page.screenshot({ path: `${OUT}/editor.app.png`, animations: 'disabled', caret: 'hide' });
 });
 
+// Wide windows (2026-12-27): the same screens at 1920 × 1080, `<screen>.app-1920.png` (no mockup).
+test('capture at 1920 px', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const wide = async (path: string, heading: string | RegExp, name: string) => {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1, name: heading }).first()).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({
+      path: `${OUT}/${name}.app-1920.png`,
+      animations: 'disabled',
+      caret: 'hide',
+    });
+  };
+  await wide(`${S}/inbox`, 'Inbox', 'inbox');
+  await wide(`${S}/agenda`, 'Agenda', 'agenda');
+  await wide(`${S}/tasks`, 'Tasks', 'tasks');
+  await wide(`${S}/projects`, 'Projects', 'projects');
+  await wide(`${S}/projects/${projects[0]!.id}`, 'Move to Rotterdam-Zuid', 'project');
+  await wide('/settings/appearance', /settings/i, 'settings');
+  await wide(`${S}/resources`, 'Resources', 'resources');
+  await wide(`${S}/calendar`, /\d{4}$/, 'calendar');
+  await page.goto(`${S}/documents/00000000-0000-4000-8000-000000005001`);
+  await expect(page.getByRole('status', { name: 'Connection: Connected' })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({
+    path: `${OUT}/editor.app-1920.png`,
+    animations: 'disabled',
+    caret: 'hide',
+  });
+});
+
 test('capture sign-in', async ({ browser }) => {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },

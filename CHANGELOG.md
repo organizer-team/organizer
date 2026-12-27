@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-27 · Web: one centred page container for header and content; wide-screen alignment
+
+Not committed yet.
+
+**Changes**
+
+- New `apps/web/src/components/Page.tsx` (`<Page width>`, widths in `pageWidths`): a container centred in
+  the area right of the sidebar (`mx-auto w-full`, the main area's padding as the minimum side space).
+  `narrow` 672 px (Space settings, Deleted spaces), `regular` 864 px (Inbox, Archive, Trash, Search,
+  placeholders), `medium` 932 px (Settings), `document` 760 px (Document page, `wide` while version
+  history is open), `wide` 1100 px (Agenda, Projects/Areas, project/area pages, Tasks, Resources; fills
+  the 1096 px main area at 1440 px), `full` (Calendar, no cap). Every in-shell screen uses it.
+- `PageHeader`: title, subtitle, actions and divider sit inside the container (no negative side
+  margins), so header actions line up with the content's right edge. Document top bar: History and the
+  menu pushed right (`ml-auto`).
+- Empty states and helper lines (Agenda "Nothing planned for today." and the line under it, Agenda
+  section empty text, Search hint) are left-aligned at the row inset (`px-4`); boxed empty cards stay
+  centred.
+- Sidebar: a count of 0 is hidden (number, screen-reader description, `aria-describedby`).
+- Single-column pages (864/932/672 px) are now centred at 1440 px too, so their 1440 baselines changed on
+  purpose (inbox, archive, trash, search, settings, settings-appearance, add-menu; agenda: helper
+  lines); `wide` pages are unchanged at 1440.
+- Tests: `Page.test.tsx`, `Sidebar.test.tsx` (zero count); e2e 1920×1080 snapshots for Inbox, Agenda,
+  Tasks, Projects, project page, Settings, Resources, Calendar (`visual.spec.ts`) and the document page
+  (`documents.spec.ts`), with a header/container right-edge check (≤ 1 px) at 1440 and 1920
+  (`e2e/layout.ts`); `inbox.spec.ts` expects zero counts hidden. Comparison pairs regenerated, plus
+  `<screen>.app-1920.png` in `docs/design/compare/` (git-ignored, on disk only).
+
+**Verified**
+
+- `pnpm test` exit 0 (web 44 files / 544 passed; api 215 passed, 249 skipped without `DB_TEST_ADMIN_URL`;
+  collab 11 passed, 34 skipped); `pnpm lint`, `pnpm typecheck`, `pnpm format:check` exit 0;
+  `pnpm --filter @organizer/web test-storybook` exit 0 (482 passed);
+  `pnpm --filter @organizer/web e2e` exit 0 (125 passed, 3 skipped). Strict review: approved.
+
+**Open**
+
+- `docs/design/compare/` is in `.gitignore`: the 1920 captures are not tracked.
+- Review notes not done: the Settings alignment check cannot fail (no header actions); the Inbox helper
+  line has no row inset; the document loading skeleton and the unavailable/error screens render outside
+  `Page` (width jump on load); Archive, Trash, Search, Areas and space settings have no alignment check.
+
 ## 2026-12-27 · Web: small fixes and doc updates after the offline-sessions rollout
 
 Not committed yet.

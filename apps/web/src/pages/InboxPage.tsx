@@ -49,6 +49,7 @@ import { Button } from '../components/ui/button.tsx';
 import { inboxMeta } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Inbox (IN-01…IN-06, plan section 5, step 7): everything new lands here; triage with Link to…
@@ -248,7 +249,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   };
 
   return (
-    <>
+    <Page width="regular">
       <PageHeader
         title="Inbox"
         subtitle={
@@ -273,7 +274,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         }
       />
       {canEdit && (
-        <div className="max-w-[864px]">
+        <div>
           <InboxQuickAdd
             spaceId={spaceId}
             onEvent={(title) =>
@@ -283,7 +284,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         </div>
       )}
 
-      <section aria-label="Inbox items" className="mt-4 max-w-[864px]">
+      <section aria-label="Inbox items" className="mt-4">
         {list.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
             Loading…
@@ -399,7 +400,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
           </div>
         )}
       </section>
-      <div className="mt-4 flex max-w-[864px] items-start gap-3">
+      <div className="mt-4 flex items-start gap-3">
         <p className="flex-1 text-[13px] text-muted">
           Items created without a location land here. Move them to Resources, or link them to a
           project or area.
@@ -446,7 +447,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
           if (dialog) run(dialog.items, { kind: 'move', folderId, folderTitle });
         }}
       />
-    </>
+    </Page>
   );
 }
 

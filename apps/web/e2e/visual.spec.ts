@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectHeaderAligned } from './layout.ts';
 import {
   FAMILY,
   e2eArea,
@@ -221,4 +222,39 @@ test.describe('screens', () => {
     await snap(page, 'sign-in');
     await page.close();
   });
+});
+
+// Wide windows (2026-12-27): the page header and the content share one centred container, so the
+// last header action ends at the content's right edge (the document page: e2e/documents.spec.ts).
+const wideScreens: [string, string, string | RegExp][] = [
+  ['inbox', `${S}/inbox`, 'Inbox'],
+  ['agenda', `${S}/agenda`, 'Agenda'],
+  ['tasks', `${S}/tasks`, 'Tasks'],
+  ['projects', `${S}/projects`, 'Projects'],
+  ['project', `${S}/projects/${projects[0]!.id}`, 'Move to Rotterdam-Zuid'],
+  ['settings', '/settings', /settings/i],
+  ['resources', `${S}/resources`, 'Resources'],
+  ['calendar', `${S}/calendar`, /\d{4}$/],
+];
+
+test.describe('wide window (1920 px)', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+  for (const [name, path, heading] of wideScreens)
+    test(name, async ({ page }) => {
+      await open(page, path, heading);
+      if (name === 'agenda')
+        await expect(page.getByRole('complementary', { name: 'Filters' })).toBeVisible();
+      if (name === 'resources') await expect(page.getByText('Recipes').first()).toBeVisible();
+      await snap(page, `${name}-1920`);
+    });
+});
+
+test.describe('header aligned with the content', () => {
+  for (const width of [1440, 1920])
+    for (const [name, path, heading] of wideScreens)
+      test(`${name} at ${width} px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: width === 1920 ? 1080 : 900 });
+        await open(page, path, heading);
+        await expectHeaderAligned(page);
+      });
 });

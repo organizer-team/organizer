@@ -124,8 +124,9 @@ test('sidebar counts: shown right of the entries, updated after a task is create
   const api = await openInbox(page);
   const nav = page.getByRole('navigation', { name: 'Sidebar' });
   await expect(nav.getByTestId('count-inbox')).toHaveText('4');
-  await expect(nav.getByTestId('count-tasks')).toHaveText('0');
-  await expect(nav.getByTestId('count-projects')).toHaveText('0');
+  // a count of 0 is hidden
+  await expect(nav.getByTestId('count-tasks')).toHaveCount(0);
+  await expect(nav.getByTestId('count-projects')).toHaveCount(0);
 
   const input = page.getByLabel('Add to Inbox');
   await input.fill('Buy stamps');

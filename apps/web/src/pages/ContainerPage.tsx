@@ -43,6 +43,7 @@ import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { DeadlineBadge, EntryMenu } from './ContainersPage.tsx';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 import { TaskRowMenu } from './TasksPage.tsx';
 
@@ -156,7 +157,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   };
 
   return (
-    <>
+    <Page width="wide">
       <PageHeader
         title={object.title}
         before={
@@ -520,7 +521,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         page={{ type: kind, id }}
         exclude={isProject ? linkedAreas.map((a) => a.id) : linkedProjects.map((p) => p.id)}
       />
-    </>
+    </Page>
   );
 }
 

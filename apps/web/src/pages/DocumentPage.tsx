@@ -1,3 +1,4 @@
+import { Page } from '../components/Page.tsx';
 import { DocumentMeta, type CollabReply, type ItemLinksResponse } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useQueryClient } from '@tanstack/react-query';
@@ -480,9 +481,13 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
   const selected = revisionList.find((r) => r.version === preview);
 
   return (
-    <div className="flex flex-col gap-4">
+    // the history panel beside the editor needs the wide container while it is open
+    <Page width={historyOpen ? 'wide' : 'document'} className="flex flex-col gap-4">
       {leaveGuard}
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface py-3 text-[13px]">
+      <div
+        data-testid="page-header"
+        className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface py-3 text-[13px]"
+      >
         <DocumentBreadcrumb
           spaceId={spaceId}
           title={doc.title}
@@ -497,7 +502,12 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
           />
         )}
         <PresenceAvatars peers={peers} />
-        <Button variant="outline" size="sm" onClick={() => setHistoryOpen(true)}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="ml-auto"
+          onClick={() => setHistoryOpen(true)}
+        >
           History
         </Button>
         <DocumentMenu
@@ -663,6 +673,6 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
           if (v !== null) void restore(v);
         }}
       />
-    </div>
+    </Page>
   );
 }

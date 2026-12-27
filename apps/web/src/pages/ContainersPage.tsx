@@ -35,6 +35,7 @@ import {
 import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Projects (decision 1, PA-17) and Areas (decision 2, PA-18) screens.
@@ -182,7 +183,7 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
       : 'flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised';
 
   return (
-    <>
+    <Page width="wide">
       <PageHeader
         title={isProject ? 'Projects' : 'Areas'}
         subtitle={active.data ? counts : undefined}
@@ -287,7 +288,7 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
         target={archiving}
         onClose={() => setArchiving(null)}
       />
-    </>
+    </Page>
   );
 }
 

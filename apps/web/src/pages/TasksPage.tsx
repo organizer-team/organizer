@@ -19,6 +19,7 @@ import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { NewButton } from '../components/ui/new-button.tsx';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Tasks screen (decision 5, TK-07): status groups, sort, filters (Overdue / Today toggles and the
@@ -191,165 +192,167 @@ function TasksContent({ spaceId }: { spaceId: string }) {
 
   return (
     <PanelLayout base={base}>
-      <PageHeader
-        title="Tasks"
-        actions={
-          <NewButton
-            label="New task"
-            canEdit={canEdit}
-            onClick={() => void navigate(`${base}/new`, { state: { panel: true } })}
-          />
-        }
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <SortMenu
-          sorts={sorts}
-          labels={sortLabels}
-          value={prefs.sort}
-          onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
-          direction={{
-            value: prefs.order,
-            labels: dir,
-            onChange: (order) => setPrefs({ order }),
-          }}
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`Direction: ${dir[prefs.order]}`}
-          onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
-        >
-          <ArrowDownUp aria-hidden="true" />
-          {dir[prefs.order]}
-        </Button>
-        <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
-          <button
-            type="button"
-            className={segmentedItem(prefs.view === 'compact')}
-            aria-pressed={prefs.view === 'compact'}
-            onClick={() => setPrefs({ view: 'compact' })}
-          >
-            Compact
-          </button>
-          <button
-            type="button"
-            className={segmentedItem(prefs.view === 'descriptions')}
-            aria-pressed={prefs.view === 'descriptions'}
-            onClick={() => setPrefs({ view: 'descriptions' })}
-          >
-            With descriptions
-          </button>
-        </div>
-      </div>
-      <div role="group" aria-label="Filters" className="mt-3 flex flex-wrap items-center gap-2">
-        {chip('Overdue', 'overdue', counts.data?.tasksOverdue)}
-        {chip('Today', 'today', counts.data?.tasksToday)}
-        <button
-          type="button"
-          className={pillClass(mine)}
-          aria-pressed={mine}
-          onClick={() => setPrefs({ assignees: mine ? [] : ['me'] })}
-        >
-          Assigned to me
-        </button>
-        <span aria-hidden="true" className="mx-1 h-[22px] w-px bg-border" />
-        <FilterMenu
-          name="Status"
-          multiple
-          options={statusValues.map((v) => ({ value: v, label: statusLabels[v] }))}
-          selected={prefs.statuses}
-          onChange={(v) =>
-            setPrefs({
-              statuses: v.length === 3 ? [] : statusValues.filter((s) => v.includes(s)),
-            })
+      <Page width="wide">
+        <PageHeader
+          title="Tasks"
+          actions={
+            <NewButton
+              label="New task"
+              canEdit={canEdit}
+              onClick={() => void navigate(`${base}/new`, { state: { panel: true } })}
+            />
           }
         />
-        <FilterMenu
-          name="Assignee"
-          multiple
-          options={assigneeOptions}
-          selected={assignees}
-          onChange={(assignees) => setPrefs({ assignees })}
-        />
-        <FilterMenu
-          name="Project"
-          options={projectList.map((p) => ({ value: p.id, label: p.title }))}
-          selected={filters.projectId ? [filters.projectId] : []}
-          onChange={(v) => setPrefs({ projectId: v[0] ?? null })}
-          empty={projects.isPending ? 'Loading…' : 'No active projects.'}
-        />
-        {filtered && (
-          <Button variant="ghost" size="sm" onClick={clearFilters}>
-            Clear
-          </Button>
-        )}
-      </div>
-
-      {canEdit && (
-        <div className="mt-4">
-          <QuickAddTask
-            spaceId={spaceId}
-            defaults={quick.today ? { dueDate: todayLocal() } : {}}
-            onOpen={(t) => {
-              const l = link(t.id);
-              void navigate(l.to, { state: l.state, replace: l.replace });
+        <div className="flex flex-wrap items-center gap-3">
+          <SortMenu
+            sorts={sorts}
+            labels={sortLabels}
+            value={prefs.sort}
+            onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
+            direction={{
+              value: prefs.order,
+              labels: dir,
+              onChange: (order) => setPrefs({ order }),
             }}
           />
-        </div>
-      )}
-
-      <section aria-label="Tasks" className="mt-4">
-        {list.isPending ? (
-          <p aria-busy="true" className="py-8 text-center text-muted">
-            Loading…
-          </p>
-        ) : list.isError && !list.data ? (
-          <div className="flex flex-col items-center gap-3 py-8 text-center">
-            <p>Couldn’t load the tasks.</p>
-            <Button variant="outline" onClick={() => void list.refetch()}>
-              Retry
-            </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Direction: ${dir[prefs.order]}`}
+            onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
+          >
+            <ArrowDownUp aria-hidden="true" />
+            {dir[prefs.order]}
+          </Button>
+          <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
+            <button
+              type="button"
+              className={segmentedItem(prefs.view === 'compact')}
+              aria-pressed={prefs.view === 'compact'}
+              onClick={() => setPrefs({ view: 'compact' })}
+            >
+              Compact
+            </button>
+            <button
+              type="button"
+              className={segmentedItem(prefs.view === 'descriptions')}
+              aria-pressed={prefs.view === 'descriptions'}
+              onClick={() => setPrefs({ view: 'descriptions' })}
+            >
+              With descriptions
+            </button>
           </div>
-        ) : (
-          <>
-            {openCount === 0 && (
-              <div
-                role="status"
-                className="mb-6 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-10 text-center text-muted"
-              >
-                <p>No open tasks</p>
-                {filtered && (
-                  <Button variant="outline" size="sm" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                )}
-              </div>
-            )}
-            {items.length > 0 && (
-              <TaskGroups
-                spaceId={spaceId}
-                items={items}
-                canEdit={canEdit}
-                descriptions={prefs.view === 'descriptions'}
-                onCheck={onCheck}
-              />
-            )}
-          </>
+        </div>
+        <div role="group" aria-label="Filters" className="mt-3 flex flex-wrap items-center gap-2">
+          {chip('Overdue', 'overdue', counts.data?.tasksOverdue)}
+          {chip('Today', 'today', counts.data?.tasksToday)}
+          <button
+            type="button"
+            className={pillClass(mine)}
+            aria-pressed={mine}
+            onClick={() => setPrefs({ assignees: mine ? [] : ['me'] })}
+          >
+            Assigned to me
+          </button>
+          <span aria-hidden="true" className="mx-1 h-[22px] w-px bg-border" />
+          <FilterMenu
+            name="Status"
+            multiple
+            options={statusValues.map((v) => ({ value: v, label: statusLabels[v] }))}
+            selected={prefs.statuses}
+            onChange={(v) =>
+              setPrefs({
+                statuses: v.length === 3 ? [] : statusValues.filter((s) => v.includes(s)),
+              })
+            }
+          />
+          <FilterMenu
+            name="Assignee"
+            multiple
+            options={assigneeOptions}
+            selected={assignees}
+            onChange={(assignees) => setPrefs({ assignees })}
+          />
+          <FilterMenu
+            name="Project"
+            options={projectList.map((p) => ({ value: p.id, label: p.title }))}
+            selected={filters.projectId ? [filters.projectId] : []}
+            onChange={(v) => setPrefs({ projectId: v[0] ?? null })}
+            empty={projects.isPending ? 'Loading…' : 'No active projects.'}
+          />
+          {filtered && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Clear
+            </Button>
+          )}
+        </div>
+
+        {canEdit && (
+          <div className="mt-4">
+            <QuickAddTask
+              spaceId={spaceId}
+              defaults={quick.today ? { dueDate: todayLocal() } : {}}
+              onOpen={(t) => {
+                const l = link(t.id);
+                void navigate(l.to, { state: l.state, replace: l.replace });
+              }}
+            />
+          </div>
         )}
-        <LoadMore
-          hasMore={list.hasNextPage}
-          loading={list.isFetchingNextPage}
-          onLoad={() => void list.fetchNextPage()}
+
+        <section aria-label="Tasks" className="mt-4">
+          {list.isPending ? (
+            <p aria-busy="true" className="py-8 text-center text-muted">
+              Loading…
+            </p>
+          ) : list.isError && !list.data ? (
+            <div className="flex flex-col items-center gap-3 py-8 text-center">
+              <p>Couldn’t load the tasks.</p>
+              <Button variant="outline" onClick={() => void list.refetch()}>
+                Retry
+              </Button>
+            </div>
+          ) : (
+            <>
+              {openCount === 0 && (
+                <div
+                  role="status"
+                  className="mb-6 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-10 text-center text-muted"
+                >
+                  <p>No open tasks</p>
+                  {filtered && (
+                    <Button variant="outline" size="sm" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  )}
+                </div>
+              )}
+              {items.length > 0 && (
+                <TaskGroups
+                  spaceId={spaceId}
+                  items={items}
+                  canEdit={canEdit}
+                  descriptions={prefs.view === 'descriptions'}
+                  onCheck={onCheck}
+                />
+              )}
+            </>
+          )}
+          <LoadMore
+            hasMore={list.hasNextPage}
+            loading={list.isFetchingNextPage}
+            onLoad={() => void list.fetchNextPage()}
+          />
+        </section>
+        <AskDateDialog
+          task={asking}
+          onClose={() => setAsking(null)}
+          onConfirm={(nextDueDate) => {
+            if (asking) toggle.mutate({ task: asking, nextDueDate });
+            setAsking(null);
+          }}
         />
-      </section>
-      <AskDateDialog
-        task={asking}
-        onClose={() => setAsking(null)}
-        onConfirm={(nextDueDate) => {
-          if (asking) toggle.mutate({ task: asking, nextDueDate });
-          setAsking(null);
-        }}
-      />
+      </Page>
     </PanelLayout>
   );
 }

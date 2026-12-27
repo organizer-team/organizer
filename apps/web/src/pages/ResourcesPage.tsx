@@ -34,6 +34,7 @@ import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { resourceMeta } from '../lib/resource-meta.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Resources (RS-*, plan section 5, step 7): the folder tree with a breadcrumb, subfolders first, then
@@ -208,7 +209,7 @@ function ResourcesContent({
   const dir = prefs.sort === 'manual' ? null : directionLabels[prefs.sort];
 
   return (
-    <>
+    <Page width="wide">
       <PageHeader
         title={title}
         before={
@@ -454,7 +455,7 @@ function ResourcesContent({
             });
         }}
       />
-    </>
+    </Page>
   );
 }
 

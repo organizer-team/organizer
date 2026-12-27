@@ -8,11 +8,11 @@ import { TooltipProvider } from './ui/tooltip.tsx';
 const S = sampleSpaces[1]!.id;
 const counts = { inbox: 4, projects: 4, areas: 5, tasks: 8 };
 
-function renderSidebar(collapsed = false) {
+function renderSidebar(collapsed = false, shown: Partial<Record<string, number>> = counts) {
   return render(
     <TooltipProvider>
       <MemoryRouter initialEntries={[`/s/${S}/inbox`]}>
-        <Sidebar spaceId={S} spaces={sampleSpaces} collapsed={collapsed} counts={counts} />
+        <Sidebar spaceId={S} spaces={sampleSpaces} collapsed={collapsed} counts={shown} />
       </MemoryRouter>
     </TooltipProvider>,
   );
@@ -43,6 +43,19 @@ describe('Sidebar counts (Sidebar.dc.html)', () => {
     renderSidebar(true);
     expect(screen.queryByTestId('count-inbox')).toBeNull();
     expect(screen.getByRole('link', { name: 'Inbox' })).not.toHaveAccessibleDescription();
+  });
+
+  it('hides a count of 0 and its description, keeps the others', () => {
+    renderSidebar(false, { inbox: 0, projects: 0, areas: 2, tasks: 0 });
+    expect(screen.queryByTestId('count-inbox')).toBeNull();
+    expect(screen.queryByTestId('count-projects')).toBeNull();
+    expect(screen.queryByTestId('count-tasks')).toBeNull();
+    expect(screen.getByTestId('count-areas')).toHaveTextContent('2');
+    expect(screen.getByRole('link', { name: 'Inbox' })).not.toHaveAccessibleDescription();
+    expect(screen.getByRole('link', { name: 'Inbox' })).not.toHaveAttribute('aria-describedby');
+    expect(screen.getByRole('link', { name: 'Areas' })).toHaveAccessibleDescription(
+      '2 active areas',
+    );
   });
 });
 

@@ -53,6 +53,7 @@ import {
   type WeekStart,
 } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // The Calendar (plan section 5, step 5; EV-07…EV-11): Week (default), Month and Day, view and date
@@ -172,7 +173,7 @@ function CalendarContent({ base }: { base: string }) {
   };
 
   return (
-    <>
+    <Page width="full">
       <PageHeader
         subtitleInline
         title={formatMonth(view === 'week' ? days[0]! : date)}
@@ -292,7 +293,7 @@ function CalendarContent({ base }: { base: string }) {
           setAsking(null);
         }}
       />
-    </>
+    </Page>
   );
 }
 

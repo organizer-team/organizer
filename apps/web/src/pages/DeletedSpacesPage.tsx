@@ -1,3 +1,4 @@
+import { Page } from '../components/Page.tsx';
 import { useRestoreSpace, useTrashedSpaces } from '../api/people.ts';
 import { formatStamp } from '../components/task/TaskPanel.tsx';
 import { Button } from '../components/ui/button.tsx';
@@ -8,7 +9,7 @@ export function DeletedSpacesPage() {
   const trashed = useTrashedSpaces();
   const restore = useRestoreSpace();
   return (
-    <>
+    <Page width="narrow">
       <PageTitle>Deleted spaces</PageTitle>
       <p className="mt-2 text-sm text-muted">Deleted spaces are removed forever after 30 days.</p>
       {trashed.isPending ? (
@@ -24,7 +25,7 @@ export function DeletedSpacesPage() {
       ) : (
         <ul
           aria-label="Deleted spaces"
-          className="mt-6 flex max-w-2xl flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
+          className="mt-6 flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
         >
           {trashed.data.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
@@ -43,6 +44,6 @@ export function DeletedSpacesPage() {
           ))}
         </ul>
       )}
-    </>
+    </Page>
   );
 }

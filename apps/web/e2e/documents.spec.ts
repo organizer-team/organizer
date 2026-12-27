@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { startRelay, type Relay } from './collab-relay.ts';
+import { expectHeaderAligned } from './layout.ts';
 import {
   e2eDocument,
   e2eProject,
@@ -140,3 +141,37 @@ test('a viewer cannot type', async ({ browser }) => {
   await expect(text).not.toContainText('nope');
   await ctx.close();
 });
+
+// Wide windows (2026-12-27): the sticky top bar spans the editor container (760 px, centred), its
+// last action ends at the container's right edge; visual snapshots at 1440 and 1920 px.
+for (const [width, height] of [
+  [1440, 900],
+  [1920, 1080],
+] as const)
+  test(`document page layout at ${width} px`, async ({ browser }) => {
+    const ctx = await browser.newContext({
+      viewport: { width, height },
+      locale: 'en-US',
+      timezoneId: 'UTC',
+      reducedMotion: 'reduce',
+    });
+    const page = await ctx.newPage();
+    await page.clock.setFixedTime(new Date('2026-12-22T10:00:00.000Z'));
+    await signedIn(page);
+    await mockOidc(page);
+    const api = await mockApi(page, { relay });
+    api.documents.push(e2eDocument(40, `Moving checklist ${width}`));
+    await page.goto(`/s/${FAMILY}/documents/${String(api.documents[0]!.id)}`);
+    await connected(page);
+    await expect(page.getByRole('textbox', { name: 'Title' })).toHaveValue(
+      `Moving checklist ${width}`,
+    );
+    await expectHeaderAligned(page);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page).toHaveScreenshot(width === 1440 ? 'document.png' : 'document-1920.png', {
+      animations: 'disabled',
+      caret: 'hide',
+      maxDiffPixels: 200,
+    });
+    await ctx.close();
+  });

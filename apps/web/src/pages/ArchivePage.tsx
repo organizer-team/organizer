@@ -13,6 +13,7 @@ import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Archive (AR-*, ADR-021, plan section 5, step 7): archived projects, areas, folders and items grouped
@@ -82,7 +83,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
   const nameOf = (id: string) =>
     id === me.data?.id ? 'you' : members.data?.find((m) => m.userId === id)?.name;
   return (
-    <>
+    <Page width="regular">
       <PageHeader
         title="Archive"
         subtitle="Finished things you want to keep. Read-only until you unarchive them. Kept forever."
@@ -159,7 +160,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
           onLoad={() => void list.fetchNextPage()}
         />
       </section>
-    </>
+    </Page>
   );
 }
 

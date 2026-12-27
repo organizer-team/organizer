@@ -8,6 +8,7 @@ import { LoadMore } from '../components/SortableList.tsx';
 import { KindIcon } from '../components/storage/pickers.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { pushRecent } from '../lib/recent.ts';
+import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Search results (SR-*, NV-05): the query in the URL (`?q=`), type and place filters, "All spaces",
@@ -119,7 +120,7 @@ export function SearchPage() {
   );
 
   return (
-    <>
+    <Page width="regular">
       <PageHeader title="Search" />
       <label className="flex max-w-xl flex-col gap-1 text-sm">
         <span className="sr-only">Search</span>
@@ -152,7 +153,7 @@ export function SearchPage() {
       )}
       <section aria-label="Search results" className="mt-4">
         {!searchable(q) ? (
-          <p className="py-8 text-center text-muted">Type at least 2 characters to search.</p>
+          <p className="px-4 py-2 text-muted">Type at least 2 characters to search.</p>
         ) : search.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
             Searching…
@@ -223,6 +224,6 @@ export function SearchPage() {
           />
         )}
       </section>
-    </>
+    </Page>
   );
 }
