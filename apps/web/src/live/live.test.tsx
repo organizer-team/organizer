@@ -27,12 +27,12 @@ function stale(qc: ReturnType<typeof createQueryClient>, key: readonly unknown[]
 }
 
 describe('applyLiveMessage', () => {
-  it('a project change invalidates the lists and its page', () => {
+  it('a project change invalidates the lists, the counts and its page', () => {
     const qc = createQueryClient();
     qc.setQueryData([...listKey(S, 'projects'), { sort: 'manual' }], { pages: [], pageParams: [] });
     qc.setQueryData([...listKey(S, 'areas'), {}], { pages: [], pageParams: [] });
     qc.setQueryData(entityKey('project', P), project(1));
-    qc.setQueryData([...listKey(S, 'counts')], { inbox: 1 });
+    qc.setQueryData([...listKey(S, 'counts')], { inbox: 1, projects: 1, areas: 0, tasks: 0 });
     applyLiveMessage(
       qc,
       { type: 'project.updated', id: P, spaceId: S, version: 2 },
@@ -41,7 +41,8 @@ describe('applyLiveMessage', () => {
     expect(stale(qc, [...listKey(S, 'projects'), { sort: 'manual' }])).toBe(true);
     expect(stale(qc, [...listKey(S, 'areas'), {}])).toBe(true);
     expect(stale(qc, entityKey('project', P))).toBe(true);
-    expect(stale(qc, listKey(S, 'counts'))).toBe(false);
+    // the sidebar counts active projects and areas
+    expect(stale(qc, listKey(S, 'counts'))).toBe(true);
   });
 
   it('a task change refreshes counts and the cards', () => {
@@ -55,6 +56,19 @@ describe('applyLiveMessage', () => {
     );
     expect(stale(qc, listKey(S, 'counts'))).toBe(true);
     expect(stale(qc, [...listKey(S, 'projects'), {}])).toBe(true);
+  });
+
+  it('a folder change refreshes the counts and the Tasks view', () => {
+    const qc = createQueryClient();
+    qc.setQueryData(listKey(S, 'counts'), { inbox: 1 });
+    qc.setQueryData([...listKey(S, 'tasks'), {}], { pages: [], pageParams: [] });
+    applyLiveMessage(
+      qc,
+      { type: 'folder.deleted', id: P, spaceId: S, version: 2 },
+      { meId: undefined },
+    );
+    expect(stale(qc, listKey(S, 'counts'))).toBe(true);
+    expect(stale(qc, [...listKey(S, 'tasks'), {}])).toBe(true);
   });
 
   it('own edit: skipped while a mutation of that entity is pending', async () => {

@@ -330,7 +330,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** to filter the Agenda, **so that** it shows only what matters to me.
 
 **Acceptance criteria**
-1. **Given** I am on Agenda, **when** I tap the filter icon, **then** filters open (mobile: bottom sheet; web: side panel) with: Show Tasks / Events / Project deadlines; Tasks assigned to Anyone / Me / Pick…; Projects & areas; Show done tasks; Show past events; Show tomorrow.
+1. **Given** I am on Agenda, **when** I tap the filter icon, **then** filters open (mobile: bottom sheet; web: overlay sheet) with: Show Tasks / Events / Project deadlines; Tasks assigned to Anyone / Me / Pick…; Projects & areas; Show done tasks; Show past events; Show tomorrow.
 2. **Given** I choose "Pick…", **when** the assignee picker opens, **then** I can select several members, "Unassigned" and former members (marked "(former member)"); events are never filtered by person.
 3. **Given** I open "Projects & areas", **when** the picker opens, **then** I can search, multi-select projects and areas, use "Select all" and select "Not linked (Inbox, Resources)" for items linked to no project or area; a project deadline shows when its project is selected.
 4. **Given** I change a filter, **when** it applies, **then** the list updates at once and the choice is saved on this device.
@@ -1013,7 +1013,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** to open a task and see all its details, **so that** I can understand and update it.
 
 **Acceptance criteria**
-1. **Given** I click a task in any list, **when** it opens, **then** on the web a side panel shows it next to the list (the list stays visible); on mobile a full screen opens without the tab bar (NV-08).
+1. **Given** I click a task in any list, **when** it opens, **then** on the web an overlay sheet shows it over the list (the list stays visible); on mobile a full screen opens without the tab bar (NV-08).
 2. **Given** the task is open, **when** it loads, **then** I see title, status, assignee, due date, repeat (TK-09), description, home (breadcrumbs), "Linked to" with every linked project (▸) and area (◆) and "+ Link" (PA-07, PA-09), "Created by <name> on <date>" and "Updated <relative time>", and a "…" menu with Move to…, Copy link, Version history, Delete.
 3. **Given** I am a viewer, **when** I open a task, **then** all fields are read only and the menu shows only Copy link and Version history.
 4. **Given** someone else changes a field, **when** the live update arrives, **then** the field updates in the open panel unless I am editing that field right now (then Live updates & conflicts applies).
@@ -1211,7 +1211,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **As a** member, **I want** to open an event and change it, **so that** its details stay correct.
 
 **Acceptance criteria**
-1. **Given** I open an event, **when** it loads (web: side panel; mobile: full screen), **then** I see title, date and time (in my zone, with the event's zone if different), repeat rule text, location (if set), description, home breadcrumbs, linked projects/areas (PA-09), "Created by" / "Updated", and a "…" menu (Move to…, Link to project/area, Copy link, Archive, Version history, Delete).
+1. **Given** I open an event, **when** it loads (web: overlay sheet; mobile: full screen), **then** I see title, date and time (in my zone, with the event's zone if different), repeat rule text, location (if set), description, home breadcrumbs, linked projects/areas (PA-09), "Created by" / "Updated", and a "…" menu (Move to…, Link to project/area, Copy link, Archive, Version history, Delete).
 2. **Given** I am an editor or owner, **when** I edit a field and confirm, **then** it is saved and shown to everyone live.
 3. **Given** another member changed a different field at the same time, **when** both are saved, **then** both changes are kept.
 4. **Given** another member saved the same field after I started editing it, **when** I save, **then** I see the conflict choice "Keep theirs / Use mine".
@@ -2069,7 +2069,7 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 | S-17 | Archive section | both | PA-12 |
 | S-18 | Document editor (web; mobile WebView) | both | DC-01–DC-11, MB-01 |
 | S-19 | Task list rows and quick add (shared component) | both | TK-01, TK-03, MB-05 |
-| S-20 | Task details (side panel / full screen) | both | TK-02–TK-06, TK-08, TK-09–TK-11, PA-09 |
+| S-20 | Task details (overlay sheet / full screen) | both | TK-02–TK-06, TK-08, TK-09–TK-11, PA-09 |
 | S-21 | "Tasks" view with filters, sort menu, Compact / With descriptions | both | TK-07 |
 | S-22 | Calendar: month / week / day | both | EV-07, EV-08, EV-09, EV-11 |
 | S-23 | Event form and event details | both | EV-01–EV-06, EV-10, PA-09 |
@@ -2087,7 +2087,7 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 | S-35 | Share to Organizer sheet | mobile | MB-07 |
 | S-36 | Empty states for first use | both | ON-03, PA-02 |
 | S-37 | Agenda (Now block, Overdue / Today / Tomorrow, NOW line) | both | NV-13 |
-| S-38 | Agenda filters (mobile bottom sheet / web side panel) | both | NV-14 |
+| S-38 | Agenda filters (mobile bottom sheet / web overlay sheet) | both | NV-14 |
 | S-39 | Assignee picker and project/area multi-select picker (filters) | both | NV-14, TK-07 |
 | S-40 | Projects / Areas list variants: sort menu with direction, Compact / Detailed | both | PA-17, PA-18 |
 | S-41 | Area page (badge, Projects block, Tasks / Docs / Events tabs or columns) | both | PA-06 |

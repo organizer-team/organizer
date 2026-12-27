@@ -1,10 +1,10 @@
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { ArrowDownUp, MoreHorizontal, Repeat } from 'lucide-react';
+import { ArrowDownUp, MoreHorizontal } from 'lucide-react';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMe } from '../api/hooks.ts';
-import { itemsOf, useMembers, useProjectsList } from '../api/para.ts';
+import { itemsOf, useCounts, useMembers, useProjectsList } from '../api/para.ts';
 import { useSetTaskStatus } from '../api/task.ts';
 import { useTasksList, useToggleTask, type TaskFilters, type TaskSort } from '../api/tasks.ts';
 import { Avatar } from '../components/Avatar.tsx';
@@ -14,10 +14,11 @@ import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { Button, pillClass, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
 import { FilterMenu, SortMenu, type FilterOption } from '../components/ui/menus.tsx';
-import { formatDate, todayLocal } from '../lib/dates.ts';
+import { formatDate, formatDue, todayLocal } from '../lib/dates.ts';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
+import { NewButton } from '../components/ui/new-button.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
 // Tasks screen (decision 5, TK-07): status groups, sort, filters (Overdue / Today toggles and the
@@ -110,6 +111,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
   const [quick, setQuick] = useState({ overdue: false, today: false });
   const me = useMe();
   const members = useMembers(spaceId);
+  const counts = useCounts(spaceId);
   const projects = useProjectsList(spaceId, { status: 'active', sort: 'title', order: 'asc' });
   const projectList = itemsOf(projects.data);
   // a stored project that is no longer active in this space: the filter is dropped
@@ -160,6 +162,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
   const openCount = items.filter((t) => t.status !== 'done').length;
 
   const myId = me.data?.id;
+  const mine = assignees.length === 1 && assignees[0] === 'me';
   const assigneeOptions: FilterOption[] = [
     { value: 'me', label: 'Me' },
     { value: 'none', label: 'Unassigned' },
@@ -174,7 +177,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
     else toggle.mutate({ task });
   };
 
-  const chip = (label: string, key: keyof typeof quick) => (
+  const chip = (label: string, key: keyof typeof quick, count: number | undefined) => (
     <button
       type="button"
       className={pillClass(quick[key])}
@@ -182,12 +185,22 @@ function TasksContent({ spaceId }: { spaceId: string }) {
       onClick={() => setQuick((q) => ({ ...q, [key]: !q[key] }))}
     >
       {label}
+      {count !== undefined && ` · ${count}`}
     </button>
   );
 
   return (
     <PanelLayout base={base}>
-      <PageHeader title="Tasks" />
+      <PageHeader
+        title="Tasks"
+        actions={
+          <NewButton
+            label="New task"
+            canEdit={canEdit}
+            onClick={() => void navigate(`${base}/new`, { state: { panel: true } })}
+          />
+        }
+      />
       <div className="flex flex-wrap items-center gap-3">
         <SortMenu
           sorts={sorts}
@@ -229,8 +242,16 @@ function TasksContent({ spaceId }: { spaceId: string }) {
         </div>
       </div>
       <div role="group" aria-label="Filters" className="mt-3 flex flex-wrap items-center gap-2">
-        {chip('Overdue', 'overdue')}
-        {chip('Today', 'today')}
+        {chip('Overdue', 'overdue', counts.data?.tasksOverdue)}
+        {chip('Today', 'today', counts.data?.tasksToday)}
+        <button
+          type="button"
+          className={pillClass(mine)}
+          aria-pressed={mine}
+          onClick={() => setPrefs({ assignees: mine ? [] : ['me'] })}
+        >
+          Assigned to me
+        </button>
         <span aria-hidden="true" className="mx-1 h-[22px] w-px bg-border" />
         <FilterMenu
           name="Status"
@@ -459,24 +480,6 @@ function TaskRow({
           >
             {task.title}
           </Link>
-          {task.repeatRule && (
-            <Repeat aria-label="Repeats" className="size-3 shrink-0 text-muted" />
-          )}
-          {task.links.length > 0 ? (
-            task.links.map((l) => (
-              <Link
-                key={l.id}
-                to={`/s/${spaceId}/${l.kind === 'project' ? 'projects' : 'areas'}/${l.id}`}
-                className="shrink-0 rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft hover:underline"
-              >
-                {l.title}
-              </Link>
-            ))
-          ) : (
-            <span className="shrink-0 rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft">
-              {place}
-            </span>
-          )}
         </div>
         {descriptions && task.description !== '' && (
           <p className="line-clamp-2 text-[13px] whitespace-pre-line text-muted">
@@ -484,16 +487,45 @@ function TaskRow({
           </p>
         )}
       </div>
-      {task.dueDate && (
-        <span
-          className={cn(
-            'shrink-0 text-[13px]',
-            overdue ? 'font-semibold text-danger' : 'text-muted',
-          )}
-        >
-          {overdue ? 'Overdue · ' : ''}
-          {formatDate(task.dueDate)}
+      <span className="flex shrink-0 flex-wrap justify-end gap-1">
+        {(task.links.length > 0
+          ? task.links.map((l) => ({
+              key: l.id,
+              title: l.title,
+              to: `/s/${spaceId}/${l.kind === 'project' ? 'projects' : 'areas'}/${l.id}`,
+            }))
+          : [{ key: 'home', title: place, to: null as string | null }]
+        ).map((c, i) => {
+          const text = `${task.repeatRule && i === 0 ? 'Routine · ' : ''}${c.title}`;
+          const cls = 'rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft';
+          return c.to ? (
+            <Link key={c.key} to={c.to} className={cn(cls, 'hover:underline')}>
+              {text}
+            </Link>
+          ) : (
+            <span key={c.key} className={cls}>
+              {text}
+            </span>
+          );
+        })}
+      </span>
+      {task.done && task.completedAt ? (
+        <span className="shrink-0 text-[13px] text-muted">
+          <span className="sr-only">Done </span>
+          {formatDate(todayLocal(new Date(task.completedAt)))}
         </span>
+      ) : (
+        !task.done &&
+        task.dueDate && (
+          <span
+            className={cn(
+              'shrink-0 text-[13px]',
+              overdue ? 'font-semibold text-danger' : 'text-muted',
+            )}
+          >
+            {overdue ? `Overdue · ${formatDate(task.dueDate)}` : formatDue(task.dueDate)}
+          </span>
+        )
       )}
       {task.assignee && (
         <span title={task.assignee.name}>

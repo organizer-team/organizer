@@ -1,7 +1,7 @@
 import { DocumentMeta, type CollabReply, type ItemLinksResponse } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useApi } from '../api/context.tsx';
@@ -311,7 +311,8 @@ export function DocumentBreadcrumb({
         : from
           ? [{ to: from.path, label: from.label }]
           : [];
-  const crumbs = [{ to: root, label: spaceName }, ...trail];
+  // Editor.dc.html: "Resources / Home / title"; the space only when there is no other place
+  const crumbs = trail.length > 0 ? trail : [{ to: root, label: spaceName }];
   return (
     <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
       <ol className="flex flex-wrap items-center gap-1 text-muted">
@@ -320,7 +321,7 @@ export function DocumentBreadcrumb({
             <Link to={c.to} className="truncate rounded px-0.5 hover:text-ink hover:underline">
               {c.label}
             </Link>
-            <ChevronRight aria-hidden="true" className="size-3 shrink-0" />
+            <span aria-hidden="true">/</span>
           </li>
         ))}
         <li aria-current="page" className="min-w-0 truncate px-0.5 text-ink">
@@ -582,6 +583,7 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
           <LinkChips
             spaceId={spaceId}
             links={links.data}
+            prefix="word"
             onEdit={canEdit && !archived ? () => setLinking(true) : undefined}
           />
         </div>

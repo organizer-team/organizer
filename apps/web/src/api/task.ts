@@ -3,6 +3,7 @@ import {
   ItemLinksResponse,
   Link,
   ResolveResult,
+  RevisionsPage,
   Task,
   type AreaLinksResponse,
   type LinkedItem,
@@ -10,7 +11,13 @@ import {
   type TaskListEntry,
   type TaskStatus,
 } from '@organizer/shared';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { applyOptimistic, markPending, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
@@ -176,6 +183,7 @@ export function useCreateTask(spaceId: string) {
         links: [],
         status: 'todo',
         done: false,
+        completedAt: null,
         dueDate: v.dueDate ?? null,
         home: v.linkTo && v.linkTo.length > 0 ? 'resources' : 'inbox',
         folderId: null,
@@ -369,4 +377,23 @@ export function useToggleItemLink(
 /** The task panel's link editor (`useToggleItemLink` for a task). */
 export function useToggleTaskLink(spaceId: string, taskId: string) {
   return useToggleItemLink(spaceId, 'task', taskId);
+}
+
+export const taskRevisionsKey = (id: string) => [...entityKey('task', id), 'revisions'] as const;
+
+/** `GET /api/tasks/:id/revisions`, newest first, 100 per page ("Load more"). */
+export function useTaskRevisions(id: string, enabled: boolean) {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: taskRevisionsKey(id),
+    enabled: enabled && id !== '' && id !== NEW_TASK,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      api.request(
+        'GET',
+        `/api/tasks/${id}/revisions${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`,
+        { schema: RevisionsPage },
+      ),
+    getNextPageParam: (last) => last.nextCursor,
+  });
 }

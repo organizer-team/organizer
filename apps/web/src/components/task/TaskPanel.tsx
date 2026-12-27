@@ -10,6 +10,9 @@ import { MoreHorizontal, Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useApi } from '../../api/context.tsx';
+import { useAuthors } from '../../api/authors.ts';
+import { useMe, useSpaces } from '../../api/hooks.ts';
+import { addedAgo } from '../../lib/inbox-meta.ts';
 import { entityKey, listKey } from '../../api/keys.ts';
 import { conflictOf, useMembers } from '../../api/para.ts';
 import {
@@ -23,7 +26,7 @@ import {
   useTaskLinks,
   type Owner,
 } from '../../api/task.ts';
-import { todayLocal } from '../../lib/dates.ts';
+import { formatDate, formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
 import { markPending } from '../../lib/optimistic.ts';
 import { describeRule } from '../../lib/repeat.ts';
 import { useCanEdit } from '../../lib/role.ts';
@@ -39,9 +42,13 @@ import { Linkified } from './Linkified.tsx';
 import { RepeatEditor, type RepeatResult } from './RepeatEditor.tsx';
 import { AnchoredPopover } from '../ui/popover.tsx';
 import { Sheet } from '../ui/sheet.tsx';
+import { TaskHistory } from './TaskHistory.tsx';
 
 // The task card (plan section 5, step 4; TK-01…TK-12, LK-*, LU-01…LU-06): one panel opened over the
 // Tasks, project and area screens. Every field saves on its own (one PATCH with `baseVersion` each).
+
+/** The sheet's view: the fields, the repeat or link editor, or the history. */
+type Sub = 'main' | 'repeat' | 'links' | 'history';
 
 export const DESCRIPTION_DEBOUNCE_MS = 1000;
 
@@ -264,6 +271,7 @@ export function TitleField({
   changedBy,
   autoFocus,
   placeholder = 'Task title',
+  initialDraft,
 }: {
   task: Pick<Task, 'title' | 'version'>;
   placeholder?: string;
@@ -271,8 +279,11 @@ export function TitleField({
   onSave: (title: string, baseVersion: number) => Promise<unknown> | void;
   changedBy: () => string;
   autoFocus?: boolean;
+  /** A new object's title typed elsewhere (the Inbox capture): shown and saved like an edit. */
+  initialDraft?: string;
 }) {
   const [focused, setFocused] = useState(false);
+  const [seed, setSeed] = useState(initialDraft || undefined);
   /** The title on its way to the server: shown until the save settles. */
   const [pending, setPending] = useState<string | null>(null);
   const [draft, setDraft] = useState(task.title);
@@ -281,7 +292,7 @@ export function TitleField({
   /** A title the server refused: kept (shown) until Retry, Use theirs or a new edit. */
   const [unsaved, setUnsaved] = useState<string | null>(null);
   const at = useRef({ value: task.title, version: task.version, skip: false });
-  const shown = focused ? draft : (unsaved ?? pending ?? task.title);
+  const shown = focused ? draft : (unsaved ?? pending ?? seed ?? task.title);
 
   const send = (t: string, version: number) => {
     setPending(t);
@@ -329,7 +340,8 @@ export function TitleField({
           // nothing; an edit saves over the latest version (or Retry)
           const value = unsaved ?? pending ?? task.title;
           setFocused(true);
-          setDraft(value);
+          setDraft(seed ?? value);
+          setSeed(undefined);
           setHint(null);
           at.current = { value, version: task.version, skip: false };
         }}
@@ -618,6 +630,21 @@ export function Unavailable({ id }: { id: string }) {
   );
 }
 
+/**
+ * The sheet's footer (TaskDetail.dc.html): "Created 12 Dec by Anna · edited 5 min ago" (the edit part
+ * only after a change).
+ */
+export function createdLine(
+  task: Pick<Task, 'createdAt' | 'createdBy' | 'updatedAt' | 'version'>,
+  name: (id: string) => string,
+  now = new Date(),
+): string {
+  const day = formatDate(todayLocal(new Date(task.createdAt)), now);
+  const by = task.createdBy ? ` by ${name(task.createdBy)}` : '';
+  const edited = task.version > 1 ? ` · edited ${addedAgo(task.updatedAt, now)}` : '';
+  return `Created ${day}${by}${edited}`;
+}
+
 export function formatStamp(at: string): string {
   return new Date(at).toLocaleString('en-US', {
     month: 'short',
@@ -651,12 +678,12 @@ export function TaskPanel(props: TaskPanelProps) {
   const ref = useRef<HTMLElement>(null);
   const { requestClose, dialog } = useDiscardGuard(ref, onClose);
   // the editor view belongs to one task: a swap starts on the fields again
-  const [view, setView] = useState<{ id: string; sub: 'main' | 'repeat' | 'links' }>({
+  const [view, setView] = useState<{ id: string; sub: Sub }>({
     id: taskId,
     sub: 'main',
   });
   const sub = view.id === taskId ? view.sub : 'main';
-  const setSub = (s: 'main' | 'repeat' | 'links') => setView({ id: taskId, sub: s });
+  const setSub = (s: Sub) => setView({ id: taskId, sub: s });
 
   useEffect(() => {
     // focus into the panel on open and on a swap (the empty panel focuses its title itself)
@@ -680,7 +707,21 @@ export function TaskPanel(props: TaskPanelProps) {
       onKeyDown={onKeyDown}
       header={
         <>
-          <span className="flex-1">Task</span>
+          {taskId === NEW_TASK ? (
+            <span className="flex-1">Task</span>
+          ) : (
+            <TaskBreadcrumb taskId={taskId} />
+          )}
+          {taskId !== NEW_TASK && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={sub === 'history'}
+              onClick={() => setSub(sub === 'history' ? 'main' : 'history')}
+            >
+              History
+            </Button>
+          )}
           <Button variant="ghost" size="icon" aria-label="Close task" onClick={requestClose}>
             <X aria-hidden="true" />
           </Button>
@@ -694,6 +735,31 @@ export function TaskPanel(props: TaskPanelProps) {
       )}
       {dialog}
     </Sheet>
+  );
+}
+
+/**
+ * The sheet header's breadcrumb (TaskDetail.dc.html): the space, then the task's home (Inbox or
+ * Resources) and its folders, root first.
+ */
+export function TaskBreadcrumb({ taskId }: { taskId: string }) {
+  const taskQ = useTask(taskId);
+  const linksQ = useTaskLinks(taskId, taskQ.data !== undefined);
+  const spaces = useSpaces();
+  const space = spaces.data?.find((x) => x.id === taskQ.data?.spaceId);
+  const home = linksQ.data?.home;
+  const parts = [
+    ...(space ? [space.name] : []),
+    ...(home ? [home.type === 'inbox' ? 'Inbox' : 'Resources'] : []),
+    ...(home?.folderPath.map((f) => f.title) ?? []),
+  ];
+  return (
+    <nav
+      aria-label="Task location"
+      className="min-w-0 flex-1 truncate text-sm font-normal text-muted"
+    >
+      {parts.length > 0 ? parts.join(' / ') : 'Task'}
+    </nav>
   );
 }
 
@@ -740,8 +806,8 @@ function TaskBody({
   sub,
   setSub,
 }: TaskPanelProps & {
-  sub: 'main' | 'repeat' | 'links';
-  setSub: (s: 'main' | 'repeat' | 'links') => void;
+  sub: Sub;
+  setSub: (s: Sub) => void;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -752,6 +818,8 @@ function TaskBody({
   const members = useMembers(spaceId);
   const canEdit = useCanEdit(spaceId);
   const nameOf = useUserName(spaceId);
+  const author = useAuthors(spaceId);
+  const me = useMe();
   const { save, complete } = useTaskSaver(spaceId, taskId);
   const [asking, setAsking] = useState(false);
   const ids = { status: useId(), due: useId(), assignee: useId() };
@@ -800,6 +868,9 @@ function TaskBody({
   const memberList = members.data ?? [];
   const formerAssignee =
     task.assigneeId !== null && !memberList.some((m) => m.userId === task.assigneeId);
+
+  if (sub === 'history')
+    return <TaskHistory task={task} canRestore={!readOnly} onBack={() => setSub('main')} />;
 
   return (
     <>
@@ -908,20 +979,41 @@ function TaskBody({
             ))}
           </select>
         </Row>
-        <Row label="Due date" htmlFor={ids.due}>
-          <input
-            id={ids.due}
-            type="date"
-            value={task.dueDate ?? ''}
-            disabled={readOnly}
-            onChange={(e) => {
-              const v = e.target.value;
-              // a typed year passes through 0002, 0020, 0202: save only a complete date
-              if (v === '') void save({ dueDate: null });
-              else if (Number(v.slice(0, 4)) >= 1000) void save({ dueDate: v });
-            }}
-            className={fieldClass}
-          />
+        <Row label="Due" htmlFor={ids.due}>
+          {/* TaskDetail.dc.html shows "Thu 18 Dec": the native date field stays (labelled, typed into,
+              its picker), its own text hidden under that text until it has the focus */}
+          <span className="relative inline-flex">
+            <input
+              id={ids.due}
+              type="date"
+              value={task.dueDate ?? ''}
+              disabled={readOnly}
+              onChange={(e) => {
+                const v = e.target.value;
+                // a typed year passes through 0002, 0020, 0202: save only a complete date
+                if (v === '') void save({ dueDate: null });
+                else if (Number(v.slice(0, 4)) >= 1000) void save({ dueDate: v });
+              }}
+              className={cn(fieldClass, 'peer text-transparent focus:text-ink')}
+            />
+            <span
+              aria-hidden="true"
+              data-testid="due-text"
+              className={cn(
+                'pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm peer-focus:hidden',
+                task.dueDate === null
+                  ? 'text-muted'
+                  : !task.done && task.dueDate < todayLocal()
+                    ? 'font-semibold text-danger'
+                    : 'text-ink',
+              )}
+            >
+              {task.dueDate === null ? 'No date' : formatWeekdayDate(task.dueDate)}
+            </span>
+          </span>
+          {!task.done && task.dueDate !== null && task.dueDate < todayLocal() && (
+            <span className="ml-2 text-sm font-semibold text-danger">overdue</span>
+          )}
         </Row>
         <Row label="Assignee" htmlFor={ids.assignee}>
           <select
@@ -980,7 +1072,7 @@ function TaskBody({
           )}
         </div>
         <div className="relative" ref={linksAnchor}>
-          <Row label="Links">
+          <Row label="Linked to">
             <LinkChips
               spaceId={spaceId}
               links={linksQ.data}
@@ -1014,10 +1106,7 @@ function TaskBody({
       />
 
       <p className="text-xs text-muted">
-        Created {formatStamp(task.createdAt)}
-        {task.createdBy ? ` by ${nameOf(task.createdBy)}` : ''} · Updated{' '}
-        {formatStamp(task.updatedAt)}
-        {task.updatedBy ? ` by ${nameOf(task.updatedBy)}` : ''}
+        {createdLine(task, (id) => (id === me.data?.id ? 'you' : author(id).name))}
       </p>
 
       <AskDateDialog
@@ -1036,12 +1125,24 @@ export function LinkChips({
   spaceId,
   links,
   onEdit,
+  prefix = 'icon',
 }: {
   spaceId: string;
   links: ItemLinksResponse | undefined;
   onEdit?: () => void;
+  /** `icon`: "▸ Project", "◆ Area" (TaskDetail.dc.html); `word`: "Project · X" (Editor.dc.html). */
+  prefix?: 'icon' | 'word';
 }) {
   const all = [...(links?.projects ?? []), ...(links?.areas ?? [])];
+  const label = (l: (typeof all)[number]) =>
+    prefix === 'word' ? (
+      `${l.type === 'project' ? 'Project' : 'Area'} · ${l.title}`
+    ) : (
+      <>
+        <span aria-hidden="true">{l.type === 'project' ? '▸ ' : '◆ '}</span>
+        {l.title}
+      </>
+    );
   return (
     <ul className="flex flex-wrap items-center gap-1.5">
       {all.map((l) => (
@@ -1049,26 +1150,30 @@ export function LinkChips({
           <Link
             to={`/s/${spaceId}/${l.type === 'project' ? 'projects' : 'areas'}/${l.id}`}
             className={cn(
-              'rounded-full border border-border px-2 py-0.5 text-xs hover:border-border-strong',
-              l.archived && 'text-muted',
+              'rounded-md px-2 py-0.5 text-xs hover:underline',
+              l.type === 'project'
+                ? 'bg-primary-soft text-on-primary-soft'
+                : 'bg-plum-soft text-on-plum-soft',
+              l.archived && 'opacity-70',
             )}
           >
-            {l.title}
+            {label(l)}
           </Link>
         </li>
       ))}
       {all.length === 0 && !onEdit && <li className="text-sm text-muted">None</li>}
       {onEdit && (
         <li>
-          <Button
-            variant="ghost"
-            size="sm"
+          <button
+            type="button"
             data-link-edit=""
             aria-haspopup="dialog"
+            aria-label={all.length === 0 ? 'Add link' : 'Edit link'}
             onClick={onEdit}
+            className="rounded-md border border-dashed border-border-strong px-2 py-0.5 text-xs text-primary hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus-ring"
           >
-            {all.length === 0 ? 'Add link' : 'Edit links'}
-          </Button>
+            <span aria-hidden="true">+ </span>Link
+          </button>
         </li>
       )}
     </ul>

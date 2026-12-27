@@ -51,13 +51,16 @@ export function SignInScreen({ onSignIn, pending = null, message = null }: SignI
             </Button>
           ))}
         </div>
-        <p className="flex gap-4 text-[13px] text-muted">
-          <Link className="underline underline-offset-4 hover:text-ink" to="/terms">
+        <p className="text-xs text-muted">
+          By continuing you agree to the{' '}
+          <Link className="text-primary underline hover:text-ink" to="/terms">
             Terms
+          </Link>{' '}
+          and{' '}
+          <Link className="text-primary underline hover:text-ink" to="/privacy">
+            Privacy policy
           </Link>
-          <Link className="underline underline-offset-4 hover:text-ink" to="/privacy">
-            Privacy
-          </Link>
+          .
         </p>
       </div>
     </main>

@@ -42,7 +42,9 @@ describe('Settings', () => {
   it('shows the app version in About', async () => {
     mockMatchMedia();
     renderAt('/settings/about');
-    expect(await screen.findByText('Version dev')).toBeInTheDocument();
+    expect(await screen.findByText(/^Organizer dev ·/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy');
+    expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms');
   });
 
   it('/settings redirects to Profile on a wide screen; the section nav switches routes', async () => {

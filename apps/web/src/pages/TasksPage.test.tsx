@@ -27,12 +27,20 @@ function renderTasks(spaceId = personalSpace.id) {
       <RouterProvider router={router} />
     </AppProviders>,
   );
+  return { router };
 }
 
 /** Pages of the Tasks view by cursor; every request recorded. */
-function tasksApi(pages: TaskListEntry[][], spaceId = personalSpace.id) {
+function tasksApi(
+  pages: TaskListEntry[][],
+  spaceId = personalSpace.id,
+  chips: { tasksOverdue?: number; tasksToday?: number } = {},
+) {
   const seen: URL[] = [];
   server.use(
+    http.get(`${API}/api/spaces/${spaceId}/counts`, () =>
+      HttpResponse.json({ inbox: 0, projects: 0, areas: 0, tasks: 0, ...chips }),
+    ),
     http.get(`${API}/api/spaces/${spaceId}/members`, () => HttpResponse.json({ members: [] })),
     http.get(`${API}/api/spaces/${spaceId}/tasks`, ({ request }) => {
       const url = new URL(request.url);
@@ -238,6 +246,65 @@ describe('Tasks screen', () => {
     const row = (await screen.findByText('Task 1')).closest('li')!;
     expect(row).toHaveClass('items-center');
     expect(row.querySelector('p')).toBeNull();
+  });
+
+  it('row parts (Tasks.dc.html): "Routine · <place>" chip, "Today" due date', async () => {
+    tasksApi([
+      [
+        taskEntry(1, {
+          dueDate: todayLocal(),
+          repeatRule: 'FREQ=WEEKLY',
+          repeatMode: 'by_schedule',
+          links: [{ id: uuid(2001), title: 'Home', kind: 'area' }],
+        }),
+      ],
+    ]);
+    renderTasks();
+    const row = (await screen.findByText('Task 1')).closest('li')!;
+    expect(within(row).getByRole('link', { name: 'Routine · Home' })).toBeInTheDocument();
+    expect(within(row).getByText('Today')).toBeInTheDocument();
+  });
+
+  it('Overdue and Today chips show the counts from /counts (tz); done rows show the completion date', async () => {
+    tasksApi(
+      [
+        [
+          taskEntry(1, {
+            status: 'done',
+            done: true,
+            dueDate: '2020-01-01',
+            completedAt: '2026-12-16T10:00:00.000Z',
+          }),
+          taskEntry(2, { dueDate: '2020-01-05' }),
+        ],
+      ],
+      personalSpace.id,
+      { tasksOverdue: 2, tasksToday: 3 },
+    );
+    renderTasks();
+    expect(await screen.findByRole('button', { name: 'Overdue · 2' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Today · 3' })).toBeInTheDocument();
+    const done = screen.getByText('Task 1').closest('li')!;
+    expect(within(done).getByText('16 Dec', { exact: false })).toBeInTheDocument();
+    expect(within(done).queryByText(/Overdue/)).toBeNull();
+    const open = screen.getByText('Task 2').closest('li')!;
+    expect(within(open).getByText('Overdue · 5 Jan 2020')).toBeInTheDocument();
+  });
+
+  it('"Assigned to me" filters by me; New task opens the empty card', async () => {
+    const seen = tasksApi([[taskEntry(1)]]);
+    const { router } = renderTasks();
+    await screen.findByText('Task 1');
+    await userEvent.click(screen.getByRole('button', { name: 'Assigned to me' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('assignee')).toBe('me'));
+    expect(screen.getByRole('button', { name: 'Assigned to me' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'New task' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${personalSpace.id}/tasks/new`),
+    );
   });
 
   it('overdue due dates in the danger colour', async () => {

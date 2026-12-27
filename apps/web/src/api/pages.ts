@@ -118,6 +118,25 @@ export function useLinkProjectArea(spaceId: string, page: { type: ContainerKind;
   });
 }
 
+/** Links an existing item (document, task, event) to the page's project or area (`POST /api/links`). */
+export function useLinkItem(spaceId: string, page: { type: ContainerKind; id: string }) {
+  const api = useApi();
+  const refresh = useRefresh(spaceId, page.type, page.id);
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { type: 'document' | 'task' | 'event'; id: string }) =>
+      api.request('POST', '/api/links', {
+        body: { from: { type: page.type, id: page.id }, to: { type: v.type, id: v.id } },
+        schema: Link,
+      }),
+    onError: () => showUpdateFailed(),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: [...entityKey(page.type, page.id), 'links'] });
+      await refresh();
+    },
+  });
+}
+
 type LinksData = ProjectLinksResponse | AreaLinksResponse;
 
 /**

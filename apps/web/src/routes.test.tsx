@@ -246,6 +246,12 @@ describe('routes', () => {
     saveReturnTo('/settings');
     const router = renderAt('/signin?again=1');
     expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+    // WSignIn.dc.html: the agreement line
+    expect(screen.getByText(/By continuing you agree to the/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute(
+      'href',
+      '/privacy',
+    );
     await act(() => new Promise((r) => setTimeout(r, 20)));
     expect(router.state.location.pathname).toBe('/signin');
     expect(takeReturnTo()).toBe('/settings');
@@ -447,7 +453,7 @@ describe('routes', () => {
     const menu = await screen.findByRole('menu');
     const items = within(menu).getAllByRole('menuitemradio');
     expect(items.map((i) => i.textContent)).toEqual([
-      'PPersonalPersonal · 1 member',
+      'PPersonal (personal)Only you',
       'BBook clubViewer · 12 members',
       'FFamilyOwner · 4 members',
       'WWorkEditor · 2 members',

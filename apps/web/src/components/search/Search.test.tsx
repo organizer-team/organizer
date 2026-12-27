@@ -12,7 +12,7 @@ import { clearRecent, pushRecent, readRecent, RECENT_KEY, RECENT_MAX } from '../
 import { filterResults, placeOf, SearchPage } from '../../pages/SearchPage.tsx';
 import { API, server, testApi } from '../../test/msw.ts';
 import { switchTarget } from '../Sidebar.tsx';
-import { SearchPalette } from './SearchPalette.tsx';
+import { paletteMeta, SearchPalette } from './SearchPalette.tsx';
 
 const S = personalSpace.id;
 const FAMILY = sampleSpaces[1]!.id;
@@ -108,9 +108,11 @@ describe('Search palette', () => {
     const urls = searchServer([hit(1), hit(2, { spaceId: FAMILY, spaceName: 'Family' })]);
     const router = renderWith('/', <Palette run={() => {}} />, '/');
     await userEvent.type(await screen.findByRole('combobox', { name: 'Search' }), 'milk');
-    const results = await screen.findByRole('group', { name: 'Results' });
+    const results = await screen.findByRole('group', { name: 'Titles' });
     await within(results).findByText('milk');
-    expect(within(results).getAllByRole('option')).toHaveLength(2); // one result + See all
+    expect(within(results).getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option', { name: 'See all results' })).toBeInTheDocument();
+    expect(screen.getByText('Items in Trash are not searched.')).toBeInTheDocument();
     expect(urls[0]!.searchParams.get('spaceId')).toBe(S);
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${id(1)}`));
@@ -206,6 +208,42 @@ describe('Search results page', () => {
     expect(
       await screen.findByText('Type 3+ characters to search document text'),
     ).toBeInTheDocument();
+  });
+
+  it('paletteMeta: kind · space › folders · archived, or the snippet', () => {
+    expect(paletteMeta(hit(1, { homePath: [{ id: id(5), title: 'Home' }] }))).toMatch(/ › Home$/);
+    expect(paletteMeta(hit(2, { archived: true }))).toMatch(/ · archived$/);
+    expect(paletteMeta(hit(3, { snippet: { text: 'the old flat', match: [8, 12] } }))).toBe(
+      '…the old flat…',
+    );
+    // an open task due before today: "· overdue" (WSearch.dc.html)
+    expect(paletteMeta(hit(4, { dueDate: '2026-12-01', done: false }), '2026-12-22')).toBe(
+      'Task · Personal · overdue',
+    );
+    expect(paletteMeta(hit(5, { dueDate: '2026-12-01', done: true }), '2026-12-22')).toBe(
+      'Task · Personal',
+    );
+  });
+
+  it('palette chips: This space by default, All spaces shows other spaces, kind chips filter', async () => {
+    searchServer([
+      hit(1),
+      hit(2, { spaceId: FAMILY, spaceName: 'Family' }),
+      hit(3, { type: 'document', title: 'Buy milk doc' }),
+    ]);
+    renderWith('/', <Palette run={() => {}} />, '/');
+    await userEvent.type(await screen.findByRole('combobox', { name: 'Search' }), 'milk');
+    const titles = await screen.findByRole('group', { name: 'Titles' });
+    await waitFor(() => expect(within(titles).getAllByRole('option')).toHaveLength(2));
+    const filters = screen.getByRole('group', { name: 'Search filters' });
+    expect(within(filters).getByRole('button', { name: 'This space' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await userEvent.click(within(filters).getByRole('button', { name: 'All spaces' }));
+    expect(within(titles).getAllByRole('option')).toHaveLength(3);
+    await userEvent.click(within(filters).getByRole('button', { name: 'Documents' }));
+    expect(within(titles).getAllByRole('option')).toHaveLength(1);
   });
 
   it('placeOf and filterResults', () => {

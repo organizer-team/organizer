@@ -99,10 +99,15 @@ export function ProfileSection() {
           url={me.data.avatarUrl}
           className="bg-accent-solid text-on-accent"
         />
-        <span className="text-sm text-muted">Your picture comes from your sign-in account.</span>
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate text-sm font-semibold text-ink">{me.data.email}</span>
+          <span className="text-sm text-muted">
+            Photo and email come from your sign-in provider
+          </span>
+        </span>
       </div>
       <label htmlFor={id} className="flex flex-col gap-1 text-sm font-medium">
-        Display name
+        Display name in Organizer
         <input
           id={id}
           value={value}
@@ -121,10 +126,6 @@ export function ProfileSection() {
       <p className="text-xs text-muted">
         Leave it empty to use the name from your sign-in account.
       </p>
-      <div className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Email</span>
-        <span className="text-muted">{me.data.email}</span>
-      </div>
     </section>
   );
 }
@@ -249,7 +250,7 @@ function AppearanceSection() {
         value={style}
         onChange={setStyle}
         options={[
-          { value: 'calm', label: 'Calm' },
+          { value: 'calm', label: 'Calm · default' },
           { value: 'vivid', label: 'Vivid' },
         ]}
       />
@@ -299,15 +300,18 @@ function AccountSection() {
       <h2 id="account" className="text-[17px] font-semibold text-ink">
         Account
       </h2>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="text-sm text-ink">Sign out on this device</span>
         <Button variant="outline" onClick={() => void session.signOut()}>
-          Sign out everywhere
+          Sign out
         </Button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <span className="text-sm text-ink">Delete your account and your personal space</span>
         <Button variant="destructive" onClick={() => setDeleting(true)}>
           Delete account
         </Button>
       </div>
-      <p className="text-xs text-muted">Sign out ends your sign-in session in every tab.</p>
       <DeleteAccountDialog open={deleting} onClose={() => setDeleting(false)} />
     </section>
   );
@@ -319,7 +323,16 @@ function AboutSection() {
       <h2 id="about" className="text-[17px] font-semibold text-ink">
         About
       </h2>
-      <p className="text-sm text-muted">Version {config.appVersion}</p>
+      <p className="text-sm text-muted">
+        Organizer {config.appVersion} ·{' '}
+        <Link to="/privacy" className="text-primary underline">
+          Privacy
+        </Link>{' '}
+        ·{' '}
+        <Link to="/terms" className="text-primary underline">
+          Terms
+        </Link>
+      </p>
     </section>
   );
 }

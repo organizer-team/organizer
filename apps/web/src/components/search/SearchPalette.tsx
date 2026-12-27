@@ -3,9 +3,10 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from '
 import { useNavigate } from 'react-router';
 import { itemsOf } from '../../api/para.ts';
 import { itemUrl, normalizeQuery, searchable, useSearch } from '../../api/people.ts';
+import { todayLocal } from '../../lib/dates.ts';
 import { pushRecent, readRecent, type RecentItem } from '../../lib/recent.ts';
 import { cn } from '../../lib/utils.ts';
-import { KindIcon } from '../storage/pickers.tsx';
+import { KindIcon, kindLabels } from '../storage/pickers.tsx';
 import { Modal } from '../ui/dialog.tsx';
 
 // The search palette (NV-05, SR-*): Cmd/Ctrl+K or the sidebar's Search. Empty: recent items of this
@@ -52,6 +53,29 @@ interface Option {
   run: () => void;
 }
 
+/**
+ * A result's meta line (WSearch.dc.html): "Document · Family › Home", "Task · Book club · archived";
+ * a document-text match shows its snippet instead.
+ */
+export function paletteMeta(r: SearchItem, today = todayLocal()): string {
+  if (r.snippet && !r.archived) return `…${r.snippet.text}…`;
+  const place = [r.spaceName, ...r.homePath.map((h) => h.title)].join(' › ');
+  // "Task · Family › Move to Rotterdam-Zuid · overdue": an open task due before today
+  const overdue = r.type === 'task' && !r.done && !!r.dueDate && r.dueDate < today;
+  return [kindLabels[r.type], place, r.archived ? 'archived' : '', overdue ? 'overdue' : '']
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** The palette's kind chips (WSearch.dc.html); none pressed: every kind. */
+const paletteTypes = [
+  ['task', 'Tasks'],
+  ['document', 'Documents'],
+  ['event', 'Events'],
+  ['project', 'Projects'],
+] as const;
+type PaletteType = (typeof paletteTypes)[number][0];
+
 export function SearchPalette({
   open,
   onOpenChange,
@@ -68,11 +92,14 @@ export function SearchPalette({
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const [recent, setRecent] = useState<RecentItem[]>([]);
+  const [allSpaces, setAllSpaces] = useState(false);
+  const [types, setTypes] = useState<PaletteType[]>([]);
   const debounced = useDebounced(q, 200);
   const search = useSearch(debounced, spaceId, 20, open);
   const typing = q.trim() !== '';
   const results = itemsOf<SearchItem>(search.data)
-    .filter((r) => r.spaceId === spaceId)
+    .filter((r) => allSpaces || r.spaceId === spaceId)
+    .filter((r) => types.length === 0 || types.includes(r.type as PaletteType))
     .slice(0, PALETTE_RESULTS);
   const textSearched = search.data?.pages[0]?.textSearched ?? true;
 
@@ -85,8 +112,29 @@ export function SearchPalette({
       setRecent(readRecent().filter((r) => r.spaceId === spaceId));
       setQ('');
       setActive(0);
+      setAllSpaces(false);
+      setTypes([]);
     }
   }
+  const chip = (label: string, pressed: boolean, onClick: () => void) => (
+    <button
+      key={label}
+      type="button"
+      aria-pressed={pressed}
+      onClick={() => {
+        onClick();
+        setActive(0);
+      }}
+      className={cn(
+        'rounded-full px-2.5 py-1 text-xs',
+        pressed
+          ? 'bg-primary font-semibold text-on-primary'
+          : 'border border-border-strong bg-surface-raised text-ink',
+      )}
+    >
+      {label}
+    </button>
+  );
 
   const close = () => onOpenChange(false);
   const openItem = (i: { type: string; id: string; title: string; spaceId: string }) => {
@@ -101,32 +149,33 @@ export function SearchPalette({
 
   const row = (type: string, title: ReactNode, sub?: string) => (
     <>
-      <KindIcon kind={type as 'task'} />
-      <span className="min-w-0 flex-1 truncate">{title}</span>
-      {sub && <span className="truncate text-xs text-muted">{sub}</span>}
+      <KindIcon kind={type as 'task'} tile />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{title}</span>
+        {sub && <span className="truncate text-xs text-muted">{sub}</span>}
+      </span>
     </>
   );
 
+  const resultOption = (r: SearchItem): Option => ({
+    key: `r:${r.type}:${r.id}`,
+    node: row(r.type, <Highlight text={r.title || 'Untitled'} q={debounced} />, paletteMeta(r)),
+    run: () => openItem(r),
+  });
+  // WSearch.dc.html: Titles, In document text (a snippet), Archived
+  const titleHits = results.filter((r) => !r.archived && !r.snippet);
+  const textHits = results.filter((r) => !r.archived && r.snippet);
+  const archivedHits = results.filter((r) => r.archived);
   const sections: { label: string; options: Option[] }[] = typing
     ? [
+        { label: 'Titles', options: titleHits.map(resultOption) },
+        { label: 'In document text', options: textHits.map(resultOption) },
+        { label: 'Archived', options: archivedHits.map(resultOption) },
         {
-          label: 'Results',
-          options: [
-            ...results.map((r) => ({
-              key: `r:${r.type}:${r.id}`,
-              node: row(
-                r.type,
-                <Highlight text={r.title || 'Untitled'} q={debounced} />,
-                [...r.homePath.map((h) => h.title), r.archived ? 'Archived' : '']
-                  .filter(Boolean)
-                  .join(' › '),
-              ),
-              run: () => openItem(r),
-            })),
-            ...(searchable(q)
-              ? [{ key: 'see-all', node: <span>See all results</span>, run: seeAll }]
-              : []),
-          ],
+          label: 'More',
+          options: searchable(q)
+            ? [{ key: 'see-all', node: <span>See all results</span>, run: seeAll }]
+            : [],
         },
       ]
     : [
@@ -186,6 +235,15 @@ export function SearchPalette({
         onKeyDown={onKeyDown}
         className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-ink"
       />
+      <div role="group" aria-label="Search filters" className="flex flex-wrap gap-1.5">
+        {chip('All spaces', allSpaces, () => setAllSpaces(true))}
+        {chip('This space', !allSpaces, () => setAllSpaces(false))}
+        {paletteTypes.map(([t, label]) =>
+          chip(label, types.includes(t), () =>
+            setTypes((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t])),
+          ),
+        )}
+      </div>
       <div id={listId} role="listbox" aria-label="Suggestions" className="max-h-96 overflow-y-auto">
         {sections.map((s) =>
           s.options.length === 0 ? null : (
@@ -223,7 +281,9 @@ export function SearchPalette({
           <p className="px-2 py-2 text-sm text-muted">Type at least 2 characters.</p>
         )}
         {typing && searchable(debounced) && search.isSuccess && results.length === 0 && (
-          <p className="px-2 py-2 text-sm text-muted">No matches in this space.</p>
+          <p className="px-2 py-2 text-sm text-muted">
+            {allSpaces ? 'No matches.' : 'No matches in this space.'}
+          </p>
         )}
         {typing && search.isError && (
           <p role="alert" className="px-2 py-2 text-sm text-danger">
@@ -233,7 +293,17 @@ export function SearchPalette({
         {typing && search.isSuccess && !textSearched && (
           <p className="px-2 py-2 text-xs text-muted">Type 3+ characters to search document text</p>
         )}
+        {typing && (
+          <p className="px-2 py-2 text-center text-xs text-muted">
+            Items in Trash are not searched.
+          </p>
+        )}
       </div>
+      <p aria-hidden="true" className="flex gap-4 border-t border-border pt-2 text-xs text-muted">
+        <span>↑↓ to move</span>
+        <span>↵ to open</span>
+        <span>Esc to close</span>
+      </p>
     </Modal>
   );
 }

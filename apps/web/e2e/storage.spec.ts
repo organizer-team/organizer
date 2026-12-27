@@ -155,7 +155,8 @@ test('Link & file moves the item to Resources; one Undo unlinks it and brings it
   });
   await page.goto(`/s/${FAMILY}/inbox`);
   const list = page.getByRole('region', { name: 'Inbox items' });
-  await list.getByRole('button', { name: 'Link & file' }).click({ force: true });
+  await list.getByRole('button', { name: 'Actions for Buy seeds' }).click({ force: true });
+  await page.getByRole('menuitem', { name: 'Link & file' }).click();
   await page
     .getByRole('dialog', { name: 'Link & file “Buy seeds”' })
     .getByRole('button', { name: 'Garden' })
@@ -215,7 +216,8 @@ test('delete a folder and restore it from the Trash', async ({ page }) => {
   await page.goto(`/s/${FAMILY}/trash`);
   const trash = page.getByRole('region', { name: 'Trash entries' });
   await expect(trash.getByText('Drafts')).toBeVisible();
-  await expect(trash.getByText(/Deleted by you · .+ · 30 days left/)).toBeVisible();
+  await expect(trash.getByText(/deleted by you/)).toBeVisible();
+  await expect(trash.getByText('30 days left')).toBeVisible();
   await trash.getByRole('button', { name: 'Restore Drafts' }).click();
   await expect(page.getByText('“Drafts” restored')).toBeVisible();
   await expect(page.getByText('Trash is empty.')).toBeVisible();

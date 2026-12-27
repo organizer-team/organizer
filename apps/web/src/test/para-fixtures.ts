@@ -73,6 +73,7 @@ export function taskEntry(n: number, over: Partial<TaskListEntry> = {}): TaskLis
     title: `Task ${n}`,
     description: '',
     links: [],
+    completedAt: null,
     status: 'todo',
     done: false,
     dueDate: null,

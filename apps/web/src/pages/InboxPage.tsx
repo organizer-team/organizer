@@ -1,11 +1,32 @@
 import type { InboxItem } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { Archive, FolderCheck, FolderInput, Inbox, Link2, ListChecks, Plus, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import {
+  Archive,
+  ChevronDown,
+  FolderCheck,
+  FolderInput,
+  Inbox,
+  Link2,
+  ListChecks,
+  Plus,
+  X,
+} from 'lucide-react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
 import { listKey } from '../api/keys.ts';
-import { itemsOf } from '../api/para.ts';
+import { useMe } from '../api/hooks.ts';
+import { itemsOf, useCounts, useMembers } from '../api/para.ts';
+import { useFormerMembers } from '../api/people.ts';
 import {
   refOf,
   refreshStorage,
@@ -20,13 +41,12 @@ import { LoadMore } from '../components/SortableList.tsx';
 import {
   FolderPickerDialog,
   KindIcon,
-  kindLabels,
   LinkToDialog,
   RowMenu,
 } from '../components/storage/pickers.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
-import { formatDate } from '../lib/dates.ts';
+import { inboxMeta } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { cn } from '../lib/utils.ts';
 import { PageHeader } from './PageHeader.tsx';
@@ -76,6 +96,19 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  /** The keyboard help (behind the "?" button and the `?` key). */
+  const [help, setHelp] = useState(false);
+  const counts = useCounts(spaceId);
+  const me = useMe();
+  const members = useMembers(spaceId);
+  const former = useFormerMembers(spaceId);
+  const names = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const f of former.data ?? []) m.set(f.userId, f.name);
+    for (const x of members.data ?? []) m.set(x.userId, x.name);
+    return m;
+  }, [members.data, former.data]);
+  const inboxCount = counts.data?.inbox;
 
   // drop selected ids that left the list (archived elsewhere, live updates)
   const ids = items.map((i) => i.id);
@@ -147,6 +180,11 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       const { items: rows, cursor: at, canEdit: edit } = keyState.current;
       const h = handlers.current;
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === '?') {
+        e.preventDefault();
+        setHelp((v) => !v);
+        return;
+      }
       const index = rows.findIndex((r) => r.id === at);
       const focusRow = (id: string) => {
         setCursor(id);
@@ -213,6 +251,11 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     <>
       <PageHeader
         title="Inbox"
+        subtitle={
+          inboxCount === undefined
+            ? undefined
+            : `${inboxCount} ${inboxCount === 1 ? 'item' : 'items'} waiting to be sorted · newest first`
+        }
         actions={
           canEdit && items.length > 0 ? (
             selecting ? (
@@ -233,7 +276,9 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         <div className="max-w-[864px]">
           <InboxQuickAdd
             spaceId={spaceId}
-            onEvent={() => void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })}
+            onEvent={(title) =>
+              void navigate(eventPanelUrl(base, 'new'), { state: { panel: true, title } })
+            }
           />
         </div>
       )}
@@ -276,6 +321,8 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 onLinkFile={() => setDialog({ kind: 'linkFile', items: targetsFor(item) })}
                 onMove={() => setDialog({ kind: 'move', items: targetsFor(item) })}
                 onArchive={() => run(targetsFor(item), { kind: 'archive' })}
+                onDelete={() => run(targetsFor(item), { kind: 'trash' })}
+                meta={inboxMeta(item, { meId: me.data?.id, names })}
               />
             ))}
           </ul>
@@ -352,10 +399,30 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
           </div>
         )}
       </section>
-      {canEdit && (
-        <p className="mt-4 hidden text-[13px] text-muted md:block">
+      <div className="mt-4 flex max-w-[864px] items-start gap-3">
+        <p className="flex-1 text-[13px] text-muted">
+          Items created without a location land here. Move them to Resources, or link them to a
+          project or area.
+        </p>
+        {canEdit && (
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label="Keyboard shortcuts"
+            aria-expanded={help}
+            aria-controls="inbox-keys"
+            title="Keyboard shortcuts (?)"
+            className="hidden size-7 text-[13px] md:inline-flex"
+            onClick={() => setHelp((v) => !v)}
+          >
+            ?
+          </Button>
+        )}
+      </div>
+      {canEdit && help && (
+        <p id="inbox-keys" className="mt-2 hidden text-[13px] text-muted md:block">
           Keys: J/K next/previous · X select · L link · Shift+L link &amp; file · M move · E archive
-          · Enter open · Esc clear
+          · Enter open · Esc clear · ? this help
         </p>
       )}
 
@@ -397,6 +464,8 @@ function InboxRow({
   onLinkFile,
   onMove,
   onArchive,
+  onDelete,
+  meta,
 }: {
   item: InboxItem;
   spaceId: string;
@@ -411,6 +480,9 @@ function InboxRow({
   onLinkFile: () => void;
   onMove: () => void;
   onArchive: () => void;
+  onDelete: () => void;
+  /** The meta line ("Task · added 10 min ago by you"). */
+  meta: string;
 }) {
   const chips = item.links;
   const title = titleOf(item.title, item.type);
@@ -455,10 +527,7 @@ function InboxRow({
         >
           {title}
         </Link>
-        <span className="truncate text-[13px] text-muted">
-          {kindLabels[item.type]}
-          {item.type === 'task' && item.dueDate ? ` · due ${formatDate(item.dueDate)}` : ''}
-        </span>
+        <span className="truncate text-[13px] text-muted">{meta}</span>
       </div>
       {chips.length > 0 && (
         <ul aria-label={`Links of ${title}`} className="flex shrink-0 flex-wrap gap-1">
@@ -474,47 +543,16 @@ function InboxRow({
       )}
       {canEdit && (
         <>
-          <div className="hidden gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 md:flex">
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="Link to…"
-              title="Link to… (L)"
-              onClick={onLink}
-            >
-              <Link2 aria-hidden="true" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="Link & file"
-              title="Link & file (Shift+L)"
-              onClick={onLinkFile}
-            >
-              <FolderCheck aria-hidden="true" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="Archive"
-              title="Archive (E)"
-              onClick={onArchive}
-            >
-              <Archive aria-hidden="true" />
-            </Button>
-          </div>
           <Button size="sm" variant="outline" title="Move to… (M)" onClick={onMove}>
-            <FolderInput aria-hidden="true" />
-            Move
+            Move to…
           </Button>
           <RowMenu
             title={title}
-            className="md:hidden"
             actions={[
               { label: 'Link to…', onSelect: onLink },
               { label: 'Link & file', onSelect: onLinkFile },
-              { label: 'Move to…', onSelect: onMove },
               { label: 'Archive', onSelect: onArchive },
+              { label: 'Delete', onSelect: onDelete },
             ]}
           />
         </>
@@ -523,39 +561,63 @@ function InboxRow({
   );
 }
 
+/** What the capture field creates (the "Task ▾" dropdown). */
+export type CaptureType = 'task' | 'document' | 'event';
+
+const captureLabels: Record<CaptureType, string> = {
+  task: 'Task',
+  document: 'Document',
+  event: 'Event',
+};
+
 /**
- * The Inbox's add row: Enter adds a task; "/doc Title" adds a document; "/event" opens the new event
- * panel. Shift+Enter adds and opens it.
+ * The Inbox's capture field (Main.dc.html): Enter creates the type chosen in the dropdown on the
+ * right (Task adds a task; Document adds a document and opens the editor; Event opens the new event
+ * sheet). The prefixes "/doc Title" and "/event" still work. Shift+Enter adds a task and opens it.
  */
-export function InboxQuickAdd({ spaceId, onEvent }: { spaceId: string; onEvent: () => void }) {
+export function InboxQuickAdd({
+  spaceId,
+  onEvent,
+}: {
+  spaceId: string;
+  /** Opens the new event sheet with the typed text as its title (may be empty). */
+  onEvent: (title: string) => void;
+}) {
   const id = useId();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const createTask = useCreateTask(spaceId);
   const createDoc = useCreateDocument(spaceId);
   const [text, setText] = useState('');
+  const [type, setType] = useState<CaptureType>('task');
+  const inputRef = useRef<HTMLInputElement>(null);
   const base = `/s/${spaceId}/inbox`;
   const taskLink = usePanelLink(base);
 
   const submit = (openIt: boolean) => {
     const raw = text.trim();
-    if (!raw) return;
-    if (/^\/event(\s|$)/i.test(raw)) {
+    if (type === 'event' || /^\/event(\s|$)/i.test(raw)) {
+      if (!raw && type !== 'event') return;
+      const title = raw.replace(/^\/event(\s|$)/i, '').trim();
       setText('');
-      onEvent();
+      onEvent(title);
       return;
     }
-    const doc = /^\/doc(\s|$)/i.exec(raw);
-    const title = doc ? raw.slice(doc[0].length).trim() : raw;
+    const prefix = /^\/doc(\s|$)/i.exec(raw);
+    const doc = prefix !== null || type === 'document';
+    if (!raw && !doc) return;
+    const title = prefix ? raw.slice(prefix[0].length).trim() : raw;
     setText('');
     const back = () => setText((t) => (t === '' ? raw : t));
     if (doc) {
+      // the dropdown's Document always opens the editor; the prefix only with Shift+Enter
+      const openDoc = openIt || type === 'document';
       createDoc.mutate(
         { title },
         {
           onSuccess: (d) => {
             void refreshStorage(qc, spaceId);
-            if (openIt)
+            if (openDoc)
               void navigate(documentPath(spaceId, d.id), {
                 state: { from: { path: base, label: 'Inbox' }, focusTitle: title === '' },
               });
@@ -586,21 +648,54 @@ export function InboxQuickAdd({ spaceId, onEvent }: { spaceId: string; onEvent: 
     submit(e.shiftKey);
   };
 
+  const item =
+    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised px-3.5 focus-within:outline-2 focus-within:outline-focus-ring">
+    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised pr-1.5 pl-3.5 focus-within:outline-2 focus-within:outline-focus-ring">
       <label htmlFor={id} className="sr-only">
         Add to Inbox
       </label>
       <Plus aria-hidden="true" className="size-[18px] shrink-0 text-primary" />
       <input
+        ref={inputRef}
         id={id}
         value={text}
-        placeholder="Add a task (Enter) · /doc Title · /event"
+        placeholder="Capture a task, note or event… (Enter to save)"
         maxLength={TITLE_MAX + 7}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         className="min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-muted"
       />
+      <Menu.Root>
+        <Menu.Trigger asChild>
+          <button
+            type="button"
+            aria-label={`Type: ${captureLabels[type]}`}
+            className="flex min-h-9 shrink-0 items-center gap-0.5 rounded-md px-2 text-[13px] text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+          >
+            {captureLabels[type]}
+            <ChevronDown aria-hidden="true" className="size-3.5" />
+          </button>
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Content
+            align="end"
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              inputRef.current?.focus();
+            }}
+            className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
+          >
+            <Menu.RadioGroup value={type} onValueChange={(v) => setType(v as CaptureType)}>
+              {(Object.keys(captureLabels) as CaptureType[]).map((t) => (
+                <Menu.RadioItem key={t} value={t} className={item}>
+                  {captureLabels[t]}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
+          </Menu.Content>
+        </Menu.Portal>
+      </Menu.Root>
     </div>
   );
 }

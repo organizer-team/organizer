@@ -30,6 +30,13 @@ export default meta;
 type Story = StoryObj<typeof Sidebar>;
 
 export const Expanded: Story = {};
+/** Right-aligned counts of Inbox, Projects, Areas and Tasks (Sidebar.dc.html); hidden in the rail. */
+export const WithCounts: Story = {
+  args: { counts: { inbox: 4, projects: 4, areas: 5, tasks: 8 } },
+};
+export const RailWithCounts: Story = {
+  args: { collapsed: true, counts: { inbox: 4, projects: 4, areas: 5, tasks: 8 } },
+};
 export const CollapsedRail: Story = { args: { collapsed: true } };
 export const ActiveSpaceEntry: Story = { parameters: { path: at('projects') } };
 export const ActiveViewsEntry: Story = { parameters: { path: at('calendar') } };

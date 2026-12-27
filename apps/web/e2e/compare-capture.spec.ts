@@ -35,6 +35,20 @@ const tasks = [
   { ...e2eTask(2, 'Book viewing at Hillevliet'), dueDate: TODAY },
   e2eTask(3, 'Give notice to landlord'),
 ];
+const ts = '2026-12-20T09:00:00.000Z';
+const purge = '2027-01-19T09:00:00.000Z';
+const hit = (n: number, type: string, title: string, extra: Record<string, unknown> = {}) => ({
+  type,
+  id: `00000000-0000-4000-8000-0000000090${String(n).padStart(2, '0')}`,
+  spaceId: FAMILY,
+  spaceName: 'Family',
+  title,
+  home: 'inbox',
+  folderId: null,
+  homePath: [],
+  archived: false,
+  ...extra,
+});
 const events = [e2eEvent(1, 'Viewing: Hillevliet 14', `${TODAY}T18:00`, `${TODAY}T18:45`)];
 
 let relay: Relay;
@@ -61,18 +75,72 @@ test.beforeEach(async ({ page }) => {
     relay,
     inbox: e2eInbox(),
     documents: [e2eDocument(1, 'Moving checklist')],
+    archive: [
+      {
+        type: 'project',
+        id: '00000000-0000-4000-8000-000000008000',
+        title: 'Kitchen renovation 2025',
+        archivedAt: ts,
+        archivedBy: null,
+      },
+      {
+        type: 'document',
+        id: '00000000-0000-4000-8000-000000008001',
+        title: 'Wedding seating plan',
+        archivedAt: ts,
+        archivedBy: null,
+      },
+      {
+        type: 'task',
+        id: '00000000-0000-4000-8000-000000008004',
+        title: 'Find a flatmate',
+        archivedAt: ts,
+        archivedBy: null,
+      },
+    ],
+    trash: [
+      {
+        type: 'document',
+        id: '00000000-0000-4000-8000-000000008002',
+        title: 'Old packing list',
+        deletedAt: ts,
+        deletedBy: null,
+        purgeAt: purge,
+      },
+      {
+        type: 'task',
+        id: '00000000-0000-4000-8000-000000008003',
+        title: 'Call the plumber',
+        deletedAt: ts,
+        deletedBy: null,
+        purgeAt: purge,
+      },
+    ],
+    search: [
+      hit(1, 'document', 'Flat viewing checklist', { home: 'resources' }),
+      hit(2, 'task', 'Shortlist three flats', { dueDate: '2026-12-20', done: false }),
+      hit(3, 'project', 'Move to Rotterdam-Zuid', { home: 'project' }),
+      hit(4, 'document', 'Moving budget notes', {
+        snippet: { text: 'deposit for the new flat is two months', match: [20, 24] },
+      }),
+      hit(5, 'task', 'Find a flatmate', { archived: true, dueDate: null, done: false }),
+    ],
     resources: [
       {
         ...e2eArea(9, 'Recipes'),
         entry: 'folder',
         id: '00000000-0000-4000-8000-000000008010',
         parentId: null,
+        folderCount: 0,
+        itemCount: 0,
       },
       {
         ...e2eArea(10, 'Manuals'),
         entry: 'folder',
         id: '00000000-0000-4000-8000-000000008011',
         parentId: null,
+        folderCount: 0,
+        itemCount: 0,
       },
     ],
   });
@@ -109,6 +177,27 @@ test('capture', async ({ page }) => {
   await shot(page, `${S}/inbox`, 'Inbox', 'inbox');
   await shot(page, `${S}/projects/${projects[0]!.id}`, 'Move to Rotterdam-Zuid', 'project');
   await shot(page, `${S}/areas/${areas[0]!.id}`, 'Home', 'area');
+  await shot(page, `${S}/projects`, 'Projects', 'projects');
+  await shot(page, `${S}/areas`, 'Areas', 'areas');
+  await shot(page, `${S}/calendar`, /\d{4}$/, 'calendar');
+  await shot(page, `${S}/archive`, 'Archive', 'archive');
+  await shot(page, `${S}/trash`, 'Trash', 'trash');
+  await shot(page, '/settings/profile', /settings/i, 'settings-profile');
+  await shot(page, `${S}/inbox`, 'Inbox', 'search', async () => {
+    await page
+      .getByRole('button', { name: /^Search/ })
+      .first()
+      .click();
+    await page.getByRole('combobox', { name: 'Search' }).fill('flat');
+    await expect(page.getByText('Shortlist three flats').first()).toBeVisible();
+  });
+  await shot(page, `${S}/inbox`, 'Inbox', 'spaces', async () => {
+    await page
+      .getByRole('button', { name: /Family/ })
+      .first()
+      .click();
+    await expect(page.getByRole('menu')).toBeVisible();
+  });
   await page.goto(`${S}/documents/00000000-0000-4000-8000-000000005001`);
   const text = page.getByRole('combobox', { name: 'Document text' });
   await expect(page.getByRole('status', { name: 'Connection: Connected' })).toBeVisible();
@@ -116,4 +205,19 @@ test('capture', async ({ page }) => {
   await page.keyboard.type('Boxes, tape, labels. Book the van for Saturday.');
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: `${OUT}/editor.app.png`, animations: 'disabled', caret: 'hide' });
+});
+
+test('capture sign-in', async ({ browser }) => {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    locale: 'en-US',
+    timezoneId: 'UTC',
+  });
+  await page.clock.setFixedTime(new Date(NOW));
+  await mockOidc(page);
+  await page.goto('/signin');
+  await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: `${OUT}/sign-in.app.png`, animations: 'disabled', caret: 'hide' });
+  await page.close();
 });

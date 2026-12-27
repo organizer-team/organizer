@@ -1,14 +1,17 @@
 import type { ArchiveEntry } from '@organizer/shared';
 import { Archive } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { documentPath } from '../api/documents.ts';
-import { itemsOf } from '../api/para.ts';
+import { useMe } from '../api/hooks.ts';
+import { itemsOf, useMembers } from '../api/para.ts';
 import { titleOf, useArchive, useUnarchive } from '../api/storage.ts';
 import { LoadMore } from '../components/SortableList.tsx';
-import { KindIcon } from '../components/storage/pickers.tsx';
-import { formatStamp } from '../components/task/TaskPanel.tsx';
+import { useDebounced } from '../components/search/SearchPalette.tsx';
+import { KindIcon, kindLabels } from '../components/storage/pickers.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { PageHeader } from './PageHeader.tsx';
 
@@ -17,14 +20,44 @@ import { PageHeader } from './PageHeader.tsx';
 // items open read only (their own pages and panels show "archived and read only").
 
 type Kind = ArchiveEntry['type'];
-const groups: { kind: Kind; label: string }[] = [
-  { kind: 'project', label: 'Projects' },
-  { kind: 'area', label: 'Areas' },
-  { kind: 'folder', label: 'Folders' },
-  { kind: 'document', label: 'Documents' },
-  { kind: 'task', label: 'Tasks' },
-  { kind: 'event', label: 'Events' },
+/** WArchive.dc.html: Projects, Areas, Folders, then every item kind together as "Items". */
+const groups: { kinds: Kind[]; label: string }[] = [
+  { kinds: ['project'], label: 'Projects' },
+  { kinds: ['area'], label: 'Areas' },
+  { kinds: ['folder'], label: 'Folders' },
+  { kinds: ['document', 'task', 'event'], label: 'Items' },
 ];
+
+const dayMonth = (instant: string) => formatDate(todayLocal(new Date(instant)));
+
+/**
+ * WArchive.dc.html meta lines: "Completed · archived 2 Nov by you" (project), "Archived 1 Dec · 14
+ * linked items" (area), "Task · done · archived 20 Nov", "Event · 12 Oct · archived 13 Oct",
+ * "Document · archived 3 Mar" (by whom only when known; parts the server does not send are left out).
+ */
+export function archiveMeta(e: ArchiveEntry, name: (id: string) => string | undefined): string {
+  const who = e.archivedBy ? name(e.archivedBy) : undefined;
+  const archived = `archived ${dayMonth(e.archivedAt)}${who ? ` by ${who}` : ''}`;
+  if (e.type === 'area') {
+    const n = e.linkCount;
+    return [
+      `A${archived.slice(1)}`,
+      n === undefined ? null : `${n} linked ${n === 1 ? 'item' : 'items'}`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  if (e.type === 'project' && e.status)
+    return `${e.status === 'completed' ? 'Completed' : 'Active'} · ${archived}`;
+  const parts: string[] = [kindLabels[e.type]];
+  if (e.type === 'task' && e.done) parts.push('done');
+  if (e.type === 'event') {
+    if (e.allDay && e.startDate) parts.push(formatDate(e.startDate));
+    else if (e.startsAt) parts.push(dayMonth(e.startsAt));
+  }
+  parts.push(archived);
+  return parts.join(' · ');
+}
 
 export function ArchivePage() {
   const { spaceId = '' } = useParams();
@@ -37,15 +70,32 @@ export function ArchivePage() {
 }
 
 function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
-  const list = useArchive(spaceId);
+  const [q, setQ] = useState('');
+  // like the search palette: one request after typing pauses
+  const debounced = useDebounced(q.trim(), 250);
+  const list = useArchive(spaceId, debounced);
   const canEdit = useCanEdit(spaceId);
   const unarchive = useUnarchive(spaceId);
   const entries = itemsOf<ArchiveEntry>(list.data);
+  const me = useMe();
+  const members = useMembers(spaceId);
+  const nameOf = (id: string) =>
+    id === me.data?.id ? 'you' : members.data?.find((m) => m.userId === id)?.name;
   return (
     <>
       <PageHeader
         title="Archive"
-        subtitle="Archived things are read only and hidden from every other view. Unarchive to work on them again."
+        subtitle="Finished things you want to keep. Read-only until you unarchive them. Kept forever."
+        actions={
+          <input
+            type="search"
+            aria-label="Filter archive"
+            placeholder="Filter archive"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            className="h-9 w-60 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
+          />
+        }
       />
       <section aria-label="Archived" className="mt-6">
         {list.isPending ? (
@@ -62,25 +112,27 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
         ) : entries.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
             <Archive aria-hidden="true" className="size-8 text-accent" />
-            <p className="text-muted">Nothing archived.</p>
+            <p className="text-muted">{q.trim() ? 'Nothing matches.' : 'Nothing archived.'}</p>
           </div>
         ) : (
           <div className="flex flex-col gap-6">
             {groups.map((g) => {
-              const rows = entries.filter((e) => e.type === g.kind);
+              const rows = entries.filter((e) => g.kinds.includes(e.type));
               if (rows.length === 0) return null;
               return (
-                <section key={g.kind} aria-label={g.label}>
+                <section key={g.label} aria-label={g.label}>
                   <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
-                    {g.label} <span className="font-normal text-muted">{rows.length}</span>
+                    {g.label} · {rows.length}
                   </h2>
                   <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
                     {rows.map((e) => (
                       <li key={e.id} className="flex min-h-[54px] items-center gap-3 px-4 py-1.5">
                         <KindIcon kind={e.type} tile />
-                        <EntryTitle entry={e} spaceId={spaceId} base={base} />
-                        <span className="hidden text-xs text-muted sm:inline">
-                          Archived {formatStamp(e.archivedAt)}
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <EntryTitle entry={e} spaceId={spaceId} base={base} />
+                          <span className="truncate text-xs text-muted">
+                            {archiveMeta(e, nameOf)}
+                          </span>
                         </span>
                         {canEdit && (
                           <Button

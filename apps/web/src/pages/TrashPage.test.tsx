@@ -9,7 +9,7 @@ import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixt
 import { API, server, testApi } from '../test/msw.ts';
 import { uuid } from '../test/para-fixtures.ts';
 import { trashEntry } from '../test/storage-fixtures.ts';
-import { TrashPage, trashMeta } from './TrashPage.tsx';
+import { daysLeftLabel, TrashPage, trashMeta } from './TrashPage.tsx';
 
 const S = personalSpace.id;
 const FAMILY = sampleSpaces[1]!.id; // owner
@@ -93,18 +93,17 @@ const sample = () => [
 ];
 
 describe('Trash', () => {
-  it('"Deleted by · when · N days left"; folders count the items inside', async () => {
+  it('"<Kind> · deleted by · ago", the days left; folders count the items inside', async () => {
     trashServer(sample());
     renderTrash();
     const list = await screen.findByRole('region', { name: 'Trash entries' });
     const rows = await within(list).findAllByRole('listitem');
-    await waitFor(() => expect(rows[0]).toHaveTextContent('Deleted by Sam Lee'));
-    expect(rows[1]).toHaveTextContent('Deleted by you');
-    expect(rows[1]).toHaveTextContent('3 items inside');
+    await waitFor(() => expect(rows[0]).toHaveTextContent('Task · deleted by Sam Lee'));
+    expect(rows[1]).toHaveTextContent('Folder with 3 items · deleted by you');
     const now = Date.parse('2026-12-25T10:00:00.000Z');
-    expect(trashMeta(sample()[0]!, 'Sam Lee', now)).toMatch(
-      /^Deleted by Sam Lee · .+ · 25 days left$/,
-    );
+    expect(trashMeta(sample()[0]!, 'Sam Lee', now)).toMatch(/^Task · deleted by Sam Lee · .+ ago$/);
+    expect(daysLeftLabel(sample()[0]!, now)).toBe('25 days left');
+    expect(screen.getByText(/^Viewers can see the trash but cannot restore\./)).toBeVisible();
   });
 
   it('empty: "Trash is empty."', async () => {

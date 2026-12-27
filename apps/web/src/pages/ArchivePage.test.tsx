@@ -9,7 +9,7 @@ import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixt
 import { API, server, testApi } from '../test/msw.ts';
 import { uuid } from '../test/para-fixtures.ts';
 import { archiveEntry } from '../test/storage-fixtures.ts';
-import { ArchivePage } from './ArchivePage.tsx';
+import { archiveMeta, ArchivePage } from './ArchivePage.tsx';
 
 const S = personalSpace.id;
 
@@ -57,8 +57,55 @@ const sample = () => [
   archiveEntry('project', 1),
 ];
 
+describe('archiveMeta (WArchive.dc.html)', () => {
+  const at = '2026-11-02T10:00:00.000Z';
+  const year = new Date().getFullYear() === 2026 ? '' : ' 2026';
+  const name = (id: string) => (id === uuid(1) ? 'you' : undefined);
+  const e = (type: ArchiveEntry['type'], over: Partial<ArchiveEntry> = {}): ArchiveEntry => ({
+    type,
+    id: uuid(9),
+    title: 'X',
+    archivedAt: at,
+    archivedBy: null,
+    ...over,
+  });
+  it('per kind: status, linked items, done, event date', () => {
+    expect(archiveMeta(e('project', { status: 'completed', archivedBy: uuid(1) }), name)).toBe(
+      `Completed · archived 2 Nov${year} by you`,
+    );
+    expect(archiveMeta(e('area', { linkCount: 14 }), name)).toBe(
+      `Archived 2 Nov${year} · 14 linked items`,
+    );
+    expect(archiveMeta(e('task', { done: true }), name)).toBe(
+      `Task · done · archived 2 Nov${year}`,
+    );
+    expect(
+      archiveMeta(e('event', { allDay: true, startDate: '2026-10-12', startsAt: at }), name),
+    ).toBe(`Event · 12 Oct${year} · archived 2 Nov${year}`);
+    expect(archiveMeta(e('document'), name)).toBe(`Document · archived 2 Nov${year}`);
+    // an older server without the fields
+    expect(archiveMeta(e('project'), name)).toBe(`Project · archived 2 Nov${year}`);
+  });
+});
+
 describe('Archive', () => {
-  it('grouped by kind (Projects, Areas, Folders, Documents, Tasks, Events), newest first', async () => {
+  it('the filter asks once after typing pauses (debounced)', async () => {
+    archiveServer(sample());
+    const queries: string[] = [];
+    server.use(
+      http.get(`${API}/api/spaces/:id/archive`, ({ request }) => {
+        queries.push(new URL(request.url).searchParams.get('q') ?? '');
+        return HttpResponse.json({ items: [], nextCursor: null });
+      }),
+    );
+    renderArchive();
+    await waitFor(() => expect(queries).toEqual(['']));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Filter archive' }), 'proj');
+    await waitFor(() => expect(queries).toContain('proj'));
+    expect(queries).toEqual(['', 'proj']);
+  });
+
+  it('grouped (Projects, Areas, Folders, Items), newest first, with the archived meta line', async () => {
     archiveServer(sample());
     renderArchive();
     const projects = await screen.findByRole('region', { name: 'Projects' });
@@ -69,8 +116,10 @@ describe('Archive', () => {
     ).toEqual([expect.stringContaining('Project 4'), expect.stringContaining('Project 1')]);
     const names = screen
       .getAllByRole('heading', { level: 2 })
-      .map((h) => h.textContent?.replace(/\d+$/, '').trim());
-    expect(names).toEqual(['Projects', 'Folders', 'Documents', 'Tasks']);
+      .map((h) => h.textContent?.replace(/ · \d+$/, '').trim());
+    expect(names).toEqual(['Projects', 'Folders', 'Items']);
+    expect(within(projects).getAllByText(/^Project · archived /)).toHaveLength(2);
+    expect(screen.getByRole('searchbox', { name: 'Filter archive' })).toBeInTheDocument();
     expect(within(projects).getByRole('link', { name: 'Project 4' })).toHaveAttribute(
       'href',
       `/s/${S}/projects/${uuid(6004)}`,

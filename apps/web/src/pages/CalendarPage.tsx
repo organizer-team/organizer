@@ -174,7 +174,15 @@ function CalendarContent({ base }: { base: string }) {
   return (
     <>
       <PageHeader
-        title="Calendar"
+        subtitleInline
+        title={formatMonth(view === 'week' ? days[0]! : date)}
+        subtitle={
+          view === 'week'
+            ? `Week ${isoWeek(days[0]!)}`
+            : view === 'day'
+              ? formatDay(date)
+              : undefined
+        }
         actions={
           canEdit && (
             <Button onClick={() => onCreate()}>
@@ -185,21 +193,20 @@ function CalendarContent({ base }: { base: string }) {
         }
       />
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => go({ date: today })}>
-          Today
-        </Button>
         <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => step(-1)}>
           <ChevronLeft aria-hidden="true" />
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => go({ date: today })}>
+          Today
         </Button>
         <Button variant="ghost" size="icon" aria-label="Next" onClick={() => step(1)}>
           <ChevronRight aria-hidden="true" />
         </Button>
-        <h2
-          aria-live="polite"
-          className="min-w-0 flex-1 font-heading text-lg font-semibold text-heading"
-        >
+        {/* the range is announced on every step; the visible title is the month (Calendar.dc.html) */}
+        <h2 aria-live="polite" className="sr-only">
           {title}
         </h2>
+        <span className="flex-1" />
         <div
           role="group"
           aria-label="View"
@@ -305,6 +312,24 @@ function useNowMinutes(): { date: string; minutes: number } {
   return now;
 }
 
+/** A project deadline in the all-day band (Calendar.dc.html "⚑ Deadline: …"): read only, no drag. */
+function DeadlineChip({ project }: { project: CalendarResponse['projects'][number] }) {
+  const { spaceId = '' } = useParams();
+  return (
+    <Link
+      to={`/s/${spaceId}/projects/${project.id}`}
+      data-deadline-chip={project.id}
+      aria-label={`Project deadline: ${project.title}`}
+      className={cn(
+        'block truncate rounded-md bg-danger-bg px-1.5 py-0.5 text-xs font-medium text-danger hover:underline',
+        project.status === 'completed' && 'line-through opacity-70',
+      )}
+    >
+      <span aria-hidden="true">⚑ </span>Deadline: {project.title}
+    </Link>
+  );
+}
+
 function TaskChip({
   task,
   canDrag,
@@ -378,6 +403,16 @@ interface CreateState {
   endMin: number;
   y: number;
   moved: boolean;
+}
+
+/** The ISO 8601 week number of a `YYYY-MM-DD` date ("Week 52"). */
+export function isoWeek(date: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  const t = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const yearStart = Date.UTC(t.getUTCFullYear(), 0, 1);
+  return Math.ceil(((t.getTime() - yearStart) / 86_400_000 + 1) / 7);
 }
 
 /** Week and Day: the top band and the time grid. */
@@ -783,6 +818,13 @@ function TimeGrid({
               className="flex min-h-6 flex-col gap-0.5 px-0.5"
               {...dropProps(d, data, canDrag, onMoveTask)}
             >
+              {data.projects
+                .filter((p) => p.deadline === d)
+                .map((p) => (
+                  <li key={`deadline:${p.id}`}>
+                    <DeadlineChip project={p} />
+                  </li>
+                ))}
               {tasksOn(d).map((t) => (
                 <li key={t.id}>
                   <TaskChip task={t} canDrag={canDrag} taskLink={taskLink} />
@@ -937,6 +979,11 @@ function MonthGrid({
                 </span>
               </button>
             ))}
+            {data.projects
+              .filter((p) => p.deadline === d)
+              .map((p) => (
+                <DeadlineChip key={`deadline:${p.id}`} project={p} />
+              ))}
             {data.tasks
               .filter((t) => t.dueDate === d)
               .map((t) => (

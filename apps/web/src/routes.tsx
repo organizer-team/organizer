@@ -10,6 +10,8 @@ import {
 } from 'react-router';
 import { documentPath, useCreateDocument } from './api/documents.ts';
 import { useFolderActions } from './api/storage.ts';
+import { useCounts } from './api/para.ts';
+import { useTrashedSpaces } from './api/people.ts';
 import { useCreateSpace, useMe, useSpaces } from './api/hooks.ts';
 import { saveReturnTo } from './auth/return-to.ts';
 import { useSession } from './auth/session.tsx';
@@ -184,6 +186,8 @@ function ShellLayout() {
   const spaceId =
     params.spaceId ?? pickHomeSpace(list, readLastSpaceId())?.id ?? me.data?.personalSpaceId ?? '';
   const known = list.some((s) => s.id === spaceId);
+  const counts = useCounts(spaceId, known);
+  const trashedSpaces = useTrashedSpaces();
   const location = useLocation();
   const role = list.find((s) => s.id === spaceId)?.role;
   const canCreate = role === 'owner' || role === 'editor';
@@ -310,6 +314,8 @@ function ShellLayout() {
         onNewArea: canCreate ? () => setNewContainer('area') : undefined,
         onNewFolder: canCreate ? newFolder : undefined,
         onSearch: () => setSearching(true),
+        counts: counts.data,
+        deletedSpacesCount: trashedSpaces.data?.length,
         onCreateSpace: () => {
           create.reset();
           setCreating(true);

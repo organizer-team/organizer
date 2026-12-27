@@ -3,13 +3,11 @@ import { BlockNoteView } from '@blocknote/mantine';
 import { editorTheme } from './theme.ts';
 import { useCreateBlockNote } from '@blocknote/react';
 import { schema } from '@organizer/editor/schema';
-import { FormerMembersResponse, type RevisionSummary } from '@organizer/shared';
-import { useQuery } from '@tanstack/react-query';
+import { type RevisionSummary } from '@organizer/shared';
 import { X } from 'lucide-react';
-import { useApi } from '../../api/context.tsx';
+import { useAuthors } from '../../api/authors.ts';
 import { useRevisionContent, useRevisions } from '../../api/documents.ts';
-import { listKey } from '../../api/keys.ts';
-import { itemsOf, useMembers } from '../../api/para.ts';
+import { itemsOf } from '../../api/para.ts';
 import { cn } from '../../lib/utils.ts';
 import { Avatar } from '../Avatar.tsx';
 import { formatStamp } from '../task/TaskPanel.tsx';
@@ -17,31 +15,6 @@ import { Button } from '../ui/button.tsx';
 
 /** The disabled restore's reason (another user is connected; ADR-018). */
 export const OTHERS_EDITING = 'Others are editing — restore when you’re alone';
-
-interface Author {
-  id: string;
-  name: string;
-  avatarUrl: string | null;
-}
-
-/** Names of revision authors: current and former members; an unknown id is "Deleted user". */
-export function useAuthors(spaceId: string): (id: string) => Author {
-  const api = useApi();
-  const members = useMembers(spaceId);
-  const former = useQuery({
-    queryKey: [...listKey(spaceId, 'members'), 'former'],
-    queryFn: () =>
-      api.request('GET', `/api/spaces/${spaceId}/members?former=true`, {
-        schema: FormerMembersResponse,
-      }),
-    select: (r) => r.members,
-  });
-  return (id) => {
-    const m =
-      members.data?.find((x) => x.userId === id) ?? former.data?.find((x) => x.userId === id);
-    return { id, name: m?.name ?? 'Deleted user', avatarUrl: m?.avatarUrl ?? null };
-  };
-}
 
 const fieldLabels: Record<string, string> = {
   title: 'Title',

@@ -55,7 +55,7 @@ async function connected(page: Page) {
 test('create a document from a project page, type, reload: content kept', async ({ browser }) => {
   const { ctx, page, api } = await openPage(browser);
   await page.goto(`/s/${FAMILY}/projects/${String(api.projects[0]!.id)}`);
-  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('button', { name: 'New document' }).click();
   await expect(page).toHaveURL(/\/documents\//);
   await expect(page.getByRole('textbox', { name: 'Title' })).toBeFocused();
   await page.keyboard.type('Seeds');

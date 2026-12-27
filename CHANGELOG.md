@@ -1,5 +1,56 @@
 # Changelog
 
+## 2026-12-27 · Web: detail pass against the mockups (rows, headers, filters, counts)
+
+Not committed yet.
+
+**Changes**
+
+- API (additive; new query parameters optional, mobile unaffected): `GET /api/spaces/:id/counts` →
+  `{ inbox, projects, areas, tasks }`, with `?tz=` also `tasksOverdue`, `tasksToday`; agenda task, event and
+  completion items carry `home`; `TaskListEntry.completedAt`; Resources folder entries `folderCount`,
+  `itemCount` and item entries `links`; project/area link entries per kind (task `dueDate`, `repeatRule`,
+  `assigneeId`; document `updatedAt`; event `startsAt`, `endsAt`, `allDay`, `startDate`; an area's project
+  `deadline`); `ArchiveEntry` `status`, `linkCount` (non-trashed links), `done`, event start; search task
+  `dueDate`, `done`. No schema change. CLAUDE.md API reference updated.
+- Agenda (`WAgenda`): date inline in the title, only "Open Calendar", no quick add; dated section headings;
+  three-part rows (time / date / "Today"; checkbox, event bar or deadline flag, repeat icon; status and
+  location meta); NOW line; filters panel Show / Tasks assigned to (former members) / Projects & Areas / Show
+  done, past, tomorrow / Reset, saved per device and space; footer line.
+- Inbox (`Main`): subtitle with the count; capture placeholder and "Task ▾" type menu (Event carries the typed
+  title into the sheet); rows in one card with icon tile, meta ("Task · added 10 min ago by you"),
+  "Move to…" and a "⋯" menu (Link to…, Link & file, Archive, Delete with Undo); footer; keyboard help behind
+  "?".
+- Sidebar: counts for Inbox, Projects, Areas, Tasks (screen-reader descriptions, hidden in the rail),
+  refreshed by live events (projects, areas and folders now invalidate them too).
+- Every other web screen: texts, meta lines, badges, labels and empty states per mockup (checklist:
+  `docs/design/detail-pass-checklist.md`); app-wide day-month dates (`lib/dates.ts`); task sheet breadcrumb and
+  History (revisions with restore); Resources folder cards "3 folders, 8 items"; Calendar deadline chips;
+  search palette filter chips; "Link existing" for documents on project and area pages.
+- A11y: no opacity on muted text, link-variant buttons underlined, accessible names contain the visible text
+  ("Edit link", "New document").
+- `docs/user-stories.md`: "side panel" → "overlay sheet" at lines 333, 1016, 1214, 2072, 2090 (1117 had none).
+- Tests: API DB tests for every addition; component tests and stories; e2e `agenda-filters.spec.ts`,
+  `inbox.spec.ts`, updated storage/task-card/documents specs; visual snapshots regenerated (17); comparison
+  capture extended to 20 pairs (`docs/design/compare/`, gitignored).
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm test` with `DB_TEST_ADMIN_URL` (scratch postgres:16): exit 0, 57 s; editor 11, auth 26, tokens 136,
+  rules 213, db 8, shared 205, api 464, web 511, collab 45 passed, 0 failed, 0 skipped.
+- `pnpm --filter @organizer/web e2e`: exit 0, 92 passed, 2 skipped (compare capture), 27 s.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 23 files, 482 passed, 25 s.
+- `db/run.sh` not run: no SQL changed. Strict review: approved in round 2.
+
+**Open**
+
+- Left out: "Signed in with Google" (provider not available reliably); "· Anna" last editor on document rows
+  (no `updatedBy` in link lists); the sole-owner sentence in Settings stays in the delete dialog.
+- No project/area colour exists: event bars use the default token; the deadline flag uses `text-accent`.
+- Review minors: the title carried into a new event is lost if the sheet is closed without Enter or blur;
+  task history times use the locale clock (12-hour in en-US).
+
 ## 2026-12-26 · Web: structural alignment with the mockups (task sheet, filters, settings routes)
 
 Not committed yet.

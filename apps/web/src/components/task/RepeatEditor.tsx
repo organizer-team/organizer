@@ -2,8 +2,9 @@ import type { RepeatMode } from '@organizer/shared';
 import { WEEKDAYS } from '@organizer/rules';
 import { ChevronLeft } from 'lucide-react';
 import { useId, useState } from 'react';
-import { formatDate, todayLocal } from '../../lib/dates.ts';
+import { formatDate, formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
 import {
+  describeRule,
   draftFromTask,
   modeLabels,
   monthlyLabels,
@@ -239,7 +240,7 @@ export function RepeatEditor({
         <>
           {!isEvent && (
             <fieldset className="flex flex-col gap-1 text-sm">
-              <legend className="mb-1 font-medium">Next due date counted</legend>
+              <legend className="mb-1 font-medium">After you mark it Done, next due date</legend>
               {modes.map((m) => (
                 <label key={m} className="flex items-center gap-2">
                   <input
@@ -265,7 +266,13 @@ export function RepeatEditor({
                     checked={draft.end === e}
                     onChange={() => set({ end: e })}
                   />
-                  {e === 'never' ? 'Never' : e === 'date' ? 'On date' : 'After'}
+                  {e === 'never'
+                    ? 'Never'
+                    : e === 'date'
+                      ? 'On date'
+                      : draft.end === 'count'
+                        ? 'After'
+                        : 'After N times'}
                 </label>
                 {e === 'date' && draft.end === 'date' && (
                   <input
@@ -296,6 +303,21 @@ export function RepeatEditor({
           </fieldset>
 
           <section aria-label={isEvent ? 'Next dates' : 'Next due dates'} className="text-sm">
+            {rule && (
+              // TaskRepeat.dc.html: "Every week on Mon and Thu · next due Thu 24 Dec"
+              <p
+                data-testid="repeat-summary"
+                className="mb-2 rounded-lg bg-primary-soft px-3 py-2 text-on-primary-soft"
+              >
+                <span className="font-semibold">{describeRule(rule)}</span>
+                {mode !== 'ask' && preview[0] && (
+                  <>
+                    {' · '}
+                    {isEvent ? 'next' : 'next due'} {formatWeekdayDate(preview[0])}
+                  </>
+                )}
+              </p>
+            )}
             <h3 className="mb-1 font-medium">{isEvent ? 'Next dates' : 'Next due dates'}</h3>
             {mode === 'ask' ? (
               <p className="text-muted">You’ll pick each next date</p>
@@ -333,7 +355,7 @@ export function RepeatEditor({
             )
           }
         >
-          Done
+          {popover ? 'Save' : 'Done'}
         </Button>
       </div>
     </section>

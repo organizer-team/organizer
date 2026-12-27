@@ -18,7 +18,14 @@ import { toInstant } from '../lib/time.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
 import { mockMatchMedia } from '../test-media.ts';
-import { AgendaPage, endsInText } from './AgendaPage.tsx';
+import {
+  AgendaPage,
+  endsInText,
+  headingDate,
+  longDate,
+  shortDate,
+  withNowLine,
+} from './AgendaPage.tsx';
 
 const S = personalSpace.id;
 const at = (local: string) => toInstant(local).toISOString();
@@ -36,6 +43,7 @@ export function agendaTask(n: number, over: Partial<AgendaTask> = {}): AgendaTas
     isRoutine: false,
     assignee: null,
     version: 1,
+    home: 'inbox',
     links: [],
     ...over,
   };
@@ -62,6 +70,7 @@ export function agendaEvent(
     ended: false,
     dayIndex: 1,
     dayCount: 1,
+    home: 'inbox',
     links: [],
     ...over,
   };
@@ -77,6 +86,7 @@ const completion = (n: number, time: string): AgendaRoutineCompletion => ({
   completedAt: at(time),
   completedBy: sampleMe.id,
   dueDate: '2026-12-25',
+  home: 'inbox',
   links: [],
 });
 
@@ -106,19 +116,37 @@ function agendaServer(answer: () => AgendaResponse, spaceId = S) {
       queries.push(new URL(request.url).searchParams);
       return HttpResponse.json(answer());
     }),
-    http.get(`${API}/api/spaces/${spaceId}/members`, () =>
-      HttpResponse.json({
-        members: [
-          {
-            userId: sampleMe.id,
-            name: 'Alex Morgan',
-            email: 'a@x.test',
-            avatarUrl: null,
-            role: 'owner',
-          },
-          { userId: uuid(77), name: 'Sam Lee', email: 's@x.test', avatarUrl: null, role: 'editor' },
-        ],
-      }),
+    http.get(`${API}/api/spaces/${spaceId}/members`, ({ request }) =>
+      new URL(request.url).searchParams.get('former') === 'true'
+        ? HttpResponse.json({
+            members: [
+              {
+                userId: uuid(88),
+                name: 'Jan de Vries',
+                email: 'j@x.test',
+                avatarUrl: null,
+                leftAt: '2026-12-01T00:00:00Z',
+              },
+            ],
+          })
+        : HttpResponse.json({
+            members: [
+              {
+                userId: sampleMe.id,
+                name: 'Alex Morgan',
+                email: 'a@x.test',
+                avatarUrl: null,
+                role: 'owner',
+              },
+              {
+                userId: uuid(77),
+                name: 'Sam Lee',
+                email: 's@x.test',
+                avatarUrl: null,
+                role: 'editor',
+              },
+            ],
+          }),
     ),
     http.get(`${API}/api/spaces/${spaceId}/projects`, () =>
       HttpResponse.json({
@@ -175,6 +203,7 @@ const section = (name: string) => screen.findByRole('region', { name });
 const rowTexts = (el: HTMLElement) =>
   within(el)
     .getAllByRole('listitem')
+    .filter((li) => !li.hasAttribute('data-now-line'))
     .map((li) => li.textContent ?? '');
 
 afterEach(() => {
@@ -199,7 +228,12 @@ describe('Agenda', () => {
         holiday,
         deadline(1, '2026-12-25'),
         breakfast,
-        agendaTask(1, { done: true, status: 'done', completedAt: at('2026-12-25T08:00') }),
+        agendaTask(1, {
+          done: true,
+          status: 'done',
+          completedAt: at('2026-12-25T08:00'),
+          completedBy: sampleMe.id,
+        }),
         completion(2, '2026-12-25T08:30'),
         meeting,
         agendaTask(3, { title: 'Open task' }),
@@ -208,12 +242,12 @@ describe('Agenda', () => {
     }));
     renderAgenda();
     const now = await section('Now');
-    expect(within(now).getByRole('link', { name: 'Open Event 1' })).toBeInTheDocument();
+    expect(within(now).getByRole('link', { name: 'Event 1' })).toBeInTheDocument();
     const today = await section('Today');
     const rows = rowTexts(today);
     expect(rows.map((r) => r.replace(/\s+/g, ' '))).toEqual([
       expect.stringContaining('Christmas'),
-      expect.stringContaining('Deadline: Project 1'),
+      expect.stringContaining('Project 1'),
       expect.stringContaining('Event 2'),
       expect.stringContaining('Task 1'),
       expect.stringContaining('Routine 2'),
@@ -221,7 +255,9 @@ describe('Agenda', () => {
       expect.stringContaining('Open task'),
     ]);
     expect(rows[0]).toContain('All day');
-    expect(rows[2]).toContain('7:00 AM – 7:30 AM');
+    expect(rows[1]).toContain('Project deadline');
+    expect(rows[2]).toContain('07:00–07:30');
+    expect(rows[2]).toContain('Ended · Inbox');
     // the past event is muted, the done task struck through, the completion has its time
     expect(within(today).getByRole('link', { name: 'Event 2' }).closest('li')).toHaveAttribute(
       'data-ended',
@@ -229,9 +265,10 @@ describe('Agenda', () => {
     );
     expect(within(today).getByRole('link', { name: 'Task 1' })).toHaveClass('line-through');
     expect(within(today).getByRole('checkbox', { name: 'Done: Task 1' })).toBeChecked();
-    expect(rows[4]).toContain('8:30 AM');
+    expect(rows[3]).toContain('Done 08:00 by you · Inbox');
+    expect(rows[4]).toContain('Done 08:30 by you');
     expect(within(today).getByRole('link', { name: 'Routine 2' })).toHaveClass('line-through');
-    // Now duplicates the current event: it is in both sections (Now links it through "Open")
+    // Now duplicates the current event: it is in both sections
     expect(within(today).getByRole('link', { name: 'Event 1' })).toBeInTheDocument();
     expect(within(await section('Now')).getByText('Event 1')).toBeInTheDocument();
     expect(rowTexts(await section('Tomorrow'))).toEqual([expect.stringContaining('Tomorrow task')]);
@@ -245,7 +282,8 @@ describe('Agenda', () => {
     renderAgenda();
     const sec = await section('Overdue');
     expect(within(sec).getAllByRole('listitem')).toHaveLength(50);
-    expect(within(sec).getByRole('heading')).toHaveTextContent('Overdue 73');
+    expect(within(sec).getByRole('heading')).toHaveTextContent(/^Overdue$/);
+    expect(within(sec).getAllByRole('listitem')[0]).toHaveTextContent('1 Dec');
     expect(within(sec).getByRole('link', { name: '23 more' })).toBeInTheDocument();
   });
 
@@ -253,36 +291,73 @@ describe('Agenda', () => {
     agendaServer(() => empty);
     renderAgenda();
     expect(await screen.findByText('Nothing planned for today.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Add task for today')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Calendar' })).toHaveAttribute(
-      'href',
-      `/s/${S}/calendar`,
-    );
+    // no quick add, no New event: only Open Calendar in the header (and the footer link)
+    expect(screen.queryByLabelText('Add task for today')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New event' })).toBeNull();
+    for (const l of screen.getAllByRole('link', { name: 'Open Calendar' }))
+      expect(l).toHaveAttribute('href', `/s/${S}/calendar`);
+    expect(screen.getByText(/That’s everything up to tomorrow\./)).toBeInTheDocument();
   });
 
-  it('sends the device zone; filters change the request and are stored per device', async () => {
+  it('sends the device zone; each filter control changes the request and is stored', async () => {
     const { queries } = agendaServer(() => empty);
     renderAgenda();
     await waitFor(() => expect(queries.length).toBeGreaterThan(0));
-    expect(queries[0]!.get('tz')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    expect(queries[0]!.get('assignees')).toBeNull();
+    const q0 = queries[0]!;
+    expect(q0.get('tz')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    for (const k of ['types', 'assignees', 'links', 'showDone', 'showPast', 'showTomorrow'])
+      expect(q0.get(k)).toBeNull();
     const panel = screen.getByRole('complementary', { name: 'Filters' });
-    await userEvent.click(within(panel).getByRole('radio', { name: 'Me' }));
-    await waitFor(() => expect(queries.at(-1)!.get('assignees')).toBe('me'));
-    await userEvent.click(await screen.findByRole('checkbox', { name: 'Sam Lee' }));
-    await waitFor(() => expect(queries.at(-1)!.get('assignees')).toBe(uuid(77)));
-    await userEvent.click(await screen.findByRole('button', { name: 'Select all projects' }));
-    await waitFor(() => expect(queries.at(-1)!.get('links')).toBe(uuid(1001)));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Show Tomorrow' }));
-    await waitFor(() => expect(queries.at(-1)!.get('showTomorrow')).toBe('false'));
+    const last = () => queries.at(-1)!;
+    // Show chips: multi, at least one stays on
+    await userEvent.click(within(panel).getByRole('button', { name: /Events/ }));
+    await waitFor(() => expect(last().get('types')).toBe('tasks,deadlines'));
+    await userEvent.click(within(panel).getByRole('button', { name: /Project deadlines/ }));
+    await waitFor(() => expect(last().get('types')).toBe('tasks'));
+    expect(within(panel).getByRole('button', { name: /Tasks/ })).toBeDisabled();
+    await userEvent.click(within(panel).getByRole('button', { name: /Events/ }));
+    await waitFor(() => expect(last().get('types')).toBe('tasks,events'));
+    // Tasks assigned to: Me first, the members, Unassigned, former members
+    await within(panel).findByRole('checkbox', { name: 'Jan de Vries · former' });
+    await within(panel).findByRole('checkbox', { name: 'Sam Lee' });
+    const names = within(panel)
+      .getAllByRole('checkbox')
+      .slice(0, 4)
+      .map((b) => b.closest('label')?.textContent);
+    expect(names).toEqual(['Me', 'Sam Lee', 'Unassigned', 'Jan de Vries · former']);
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Sam Lee' }));
+    await waitFor(() => expect(last().get('assignees')).toBe(`me,unassigned,${uuid(88)}`));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Sam Lee' }));
+    await waitFor(() => expect(last().get('assignees')).toBeNull());
+    // Projects & areas: the dropdown
+    await userEvent.click(within(panel).getByRole('button', { name: 'Projects and areas: All' }));
+    await userEvent.click(await within(panel).findByRole('checkbox', { name: 'Garden' }));
+    await waitFor(() => expect(last().get('links')).toBe(uuid(1001)));
+    expect(
+      within(panel).getByRole('button', { name: 'Projects and areas: Garden' }),
+    ).toBeInTheDocument();
+    // the three checkboxes
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Show done tasks' }));
+    await waitFor(() => expect(last().get('showDone')).toBe('false'));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Show past events' }));
+    await waitFor(() => expect(last().get('showPast')).toBe('false'));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'Show tomorrow' }));
+    await waitFor(() => expect(last().get('showTomorrow')).toBe('false'));
     expect(JSON.parse(localStorage.getItem(agendaPrefsKey(S)) ?? '{}')).toEqual({
-      people: { kind: 'members', ids: [uuid(77)] },
+      kinds: { tasks: true, events: true, deadlines: false },
+      assignees: null,
       links: [uuid(1001)],
+      showDone: false,
+      showPast: false,
       showTomorrow: false,
     });
+    // Reset
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(last().get('types')).toBeNull());
+    expect(last().get('showDone')).toBeNull();
   });
 
-  it('stored filters are used on the next visit; Tomorrow hidden when off', async () => {
+  it('stored filters are used on the next visit (the old People value too); Tomorrow hidden when off', async () => {
     localStorage.setItem(
       agendaPrefsKey(S),
       JSON.stringify({ people: { kind: 'me' }, links: null, showTomorrow: false }),
@@ -296,14 +371,89 @@ describe('Agenda', () => {
     expect(queries[0]!.get('assignees')).toBe('me');
     expect(queries[0]!.get('showTomorrow')).toBe('false');
     expect(screen.queryByRole('region', { name: 'Tomorrow' })).toBeNull();
-    expect(screen.getByRole('radio', { name: 'Me' })).toBeChecked();
+    expect(await screen.findByRole('checkbox', { name: 'Me' })).toBeChecked();
+    expect(await screen.findByRole('checkbox', { name: 'Sam Lee' })).not.toBeChecked();
+    // Me is the only ticked entry: it cannot be unticked
+    expect(screen.getByRole('checkbox', { name: 'Me' })).toBeDisabled();
+  });
+
+  it('rows in three parts: time, marker and title, meta', async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+    });
+    vi.setSystemTime(new Date(2026, 11, 25, 15, 30, 0));
+    const garden = [{ id: uuid(1001), title: 'Garden', kind: 'project' as const }];
+    const viewing = agendaEvent(1, '2026-12-25T15:00', '2026-12-25T16:00', {
+      links: garden,
+      recurring: true,
+    });
+    agendaServer(() => ({
+      ...empty,
+      now: [viewing],
+      overdue: [
+        agendaTask(1, { dueDate: '2026-12-18', title: 'Late task', links: garden }),
+        { ...deadline(2, '2026-12-20'), title: 'Tax return' },
+      ],
+      overdueTotal: 2,
+      today: [
+        agendaTask(3, {
+          title: 'Bike shop',
+          done: true,
+          status: 'done',
+          completedAt: at('2026-12-25T11:15'),
+          completedBy: uuid(77),
+        }),
+        viewing,
+        agendaTask(4, { title: 'Packing list', home: 'resources' }),
+      ],
+      tomorrow: [agendaTask(5, { dueDate: '2026-12-26', title: 'Book viewing' })],
+    }));
+    renderAgenda();
+    const overdue = await section('Overdue');
+    const [late, tax] = within(overdue).getAllByRole('listitem');
+    expect(late).toHaveTextContent('18 Dec');
+    expect(late).toHaveTextContent('Garden');
+    expect(tax).toHaveTextContent('20 Dec');
+    expect(within(tax!).getByRole('img', { name: 'Project deadline' })).toBeInTheDocument();
+    expect(tax).toHaveTextContent('Project deadline');
+    const today = await section('Today');
+    expect(within(today).getByRole('heading')).toHaveTextContent('Today · Fri 25 Dec');
+    expect(await within(today).findByText('Done 11:15 by Sam Lee · Inbox')).toBeInTheDocument();
+    const items = within(today).getAllByRole('listitem');
+    expect(items.map((li) => li.textContent?.replace(/\s+/g, ' '))).toEqual([
+      expect.stringContaining('Bike shop'),
+      expect.stringContaining('15:00–16:00'),
+      'NOW 15:30',
+      expect.stringContaining('Today'),
+    ]);
+    expect(items[1]).toHaveTextContent('Now · Garden');
+    expect(within(items[1]!).getByRole('img', { name: 'Repeats' })).toBeInTheDocument();
+    expect(items[3]).toHaveTextContent('Resources');
+    const tomorrow = await section('Tomorrow');
+    expect(within(tomorrow).getByRole('heading')).toHaveTextContent('Tomorrow · Sat 26 Dec');
+    expect(
+      within(tomorrow).getByRole('listitem').querySelector('[data-part="time"]'),
+    ).toHaveTextContent(/^$/);
+    expect(screen.getByText('Friday 25 December')).toBeInTheDocument();
+  });
+
+  it('date helpers and the NOW line position', () => {
+    expect(longDate('2026-12-22')).toBe('Tuesday 22 December');
+    expect(headingDate('2026-12-22')).toBe('Tue 22 Dec');
+    expect(shortDate('2026-12-18')).toBe('18 Dec');
+    const t = Date.parse(at('2026-12-25T12:00'));
+    const early = agendaEvent(1, '2026-12-25T09:00', '2026-12-25T10:00');
+    const later = agendaEvent(2, '2026-12-25T13:00', '2026-12-25T14:00');
+    const open = agendaTask(3);
+    const line = withNowLine([early, later, open], t);
+    expect(line[1]).not.toHaveProperty('kind');
+    expect(withNowLine([early, open], t)[2]).toBe(open);
+    expect(withNowLine([], t)).toEqual([]);
   });
 
   it('below 1280 px the filters open in an overlay from the Filters button; Esc closes it', async () => {
-    localStorage.setItem(
-      agendaPrefsKey(S),
-      JSON.stringify({ people: { kind: 'me' }, links: null, showTomorrow: true }),
-    );
+    localStorage.setItem(agendaPrefsKey(S), JSON.stringify({ assignees: ['me'] }));
     const { queries } = agendaServer(() => empty);
     const panelLoads: string[] = [];
     server.events.on('request:start', ({ request }) => {
@@ -319,7 +469,7 @@ describe('Agenda', () => {
     expect(button).toHaveTextContent('1');
     await userEvent.click(button);
     const sheet = await screen.findByRole('dialog', { name: 'Filters' });
-    expect(within(sheet).getByRole('radio', { name: 'Me' })).toBeChecked();
+    expect(await within(sheet).findByRole('checkbox', { name: 'Me' })).toBeChecked();
     await waitFor(() => expect(panelLoads).toContain('members'));
     server.events.removeAllListeners('request:start');
     await userEvent.click(within(sheet).getByRole('button', { name: 'Reset' }));
@@ -329,7 +479,7 @@ describe('Agenda', () => {
     expect(button).toHaveFocus();
   });
 
-  it('the NOW card shows the current event, the time left and an Open action', async () => {
+  it('the NOW card shows the current event, the time left, the place and its location', async () => {
     vi.useFakeTimers({
       shouldAdvanceTime: true,
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
@@ -341,12 +491,14 @@ describe('Agenda', () => {
     agendaServer(() => ({ ...empty, now: [meeting], today: [meeting] }));
     const { router } = renderAgenda();
     const now = await section('Now');
-    expect(within(now).getByRole('heading')).toHaveTextContent('Now · 9:30 AM');
-    expect(now).toHaveTextContent('9:00 AM – 10:00 AM · ends in 30 min · Room 4');
-    // one link per card: the title is plain text, "Open" opens the event
+    expect(within(now).getByRole('heading')).toHaveTextContent('Now · 09:30');
+    expect(now).toHaveTextContent('09:00–10:00 · ends in 30 min · Room 4');
+    expect(now).toHaveTextContent('Inbox');
+    // one link per card: the title opens the event
     expect(within(now).getAllByRole('link')).toHaveLength(1);
-    expect(within(now).getByText('Event 1').closest('a')).toBeNull();
-    await userEvent.click(within(now).getByRole('link', { name: 'Open Event 1' }));
+    // the NOW line in Today
+    expect(within(await section('Today')).getByText('NOW 09:30')).toBeInTheDocument();
+    await userEvent.click(within(now).getByRole('link', { name: 'Event 1' }));
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/s/${S}/agenda/events/${meeting.id}`),
     );
@@ -370,7 +522,7 @@ describe('Agenda', () => {
       vi.advanceTimersByTime(61_000);
     });
     await waitFor(() => expect(queries.length).toBe(2));
-    expect(screen.getByText('Dec 26')).toBeInTheDocument();
+    expect(screen.getByText('Saturday 26 December')).toBeInTheDocument();
   });
 
   it('re-queries when the next timed event of today ends', async () => {
@@ -489,7 +641,7 @@ describe('Agenda', () => {
     expect(await screen.findByText('This item is in the trash')).toBeInTheDocument();
   });
 
-  it('viewer: no checkbox, no quick add, no New event', async () => {
+  it('viewer: no checkbox', async () => {
     const viewerSpace = sampleSpaces[2]!.id;
     agendaServer(() => ({ ...empty, today: [agendaTask(1)] }), viewerSpace);
     renderAgenda(viewerSpace);

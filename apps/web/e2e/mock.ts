@@ -167,6 +167,11 @@ export interface ApiState {
   failWith?: number;
   /** The mock's clock (ISO instant) for the agenda's today; default the real time (visual snapshots freeze it). */
   now?: string;
+  /** Space members (`GET …/members`) and former members (`?former=true`); default none. */
+  members: Record<string, unknown>[];
+  formerMembers: Record<string, unknown>[];
+  /** `GET /api/search` hits (Zod `SearchItem`), answered for any `q`; default none. */
+  search: Record<string, unknown>[];
 }
 
 export async function mockApi(
@@ -188,6 +193,9 @@ export async function mockApi(
     trash?: Record<string, unknown>[];
     resources?: Record<string, unknown>[];
     now?: string;
+    members?: Record<string, unknown>[];
+    formerMembers?: Record<string, unknown>[];
+    search?: Record<string, unknown>[];
   } = {},
 ): Promise<ApiState> {
   const state: ApiState = {
@@ -226,6 +234,9 @@ export async function mockApi(
     resources: init.resources ?? [],
     failWith: init.failWith,
     now: init.now,
+    members: init.members ?? [],
+    formerMembers: init.formerMembers ?? [],
+    search: init.search ?? [],
   };
   if (init.relay)
     init.relay.bumpVersion = (id) => {
@@ -289,6 +300,11 @@ export async function mockApi(
     }
     if (path === '/api/spaces' && req.method() === 'GET')
       return json(route, 200, { spaces: state.spaces });
+    // the space switcher's "Deleted spaces" count
+    if (path === '/api/spaces/trash' && req.method() === 'GET')
+      return json(route, 200, { spaces: [] });
+    if (path === '/api/search' && req.method() === 'GET')
+      return json(route, 200, { items: state.search, nextCursor: null, textSearched: true });
     if (path === '/api/spaces' && req.method() === 'POST') {
       const { name } = req.postDataJSON() as { name: string };
       const id = `00000000-0000-4000-8000-${String(state.spaces.length + 10).padStart(12, '0')}`;
@@ -346,6 +362,7 @@ export function e2eTask(n: number, title: string) {
     assignee: null,
     repeatRule: null,
     repeatMode: 'by_schedule',
+    completedAt: null,
     version: 1,
     createdAt: TS,
     updatedAt: TS,
@@ -490,7 +507,32 @@ async function contentRoute(
   }
   if (/^\/api\/spaces\/[^/]+\/inbox$/.test(path) && method === 'GET') return page(state.inbox);
   if (/^\/api\/spaces\/[^/]+\/counts$/.test(path) && method === 'GET')
-    return { status: 200, body: { inbox: state.inbox.length } };
+    return {
+      status: 200,
+      body: {
+        inbox: state.inbox.length,
+        projects: state.projects.filter((p) => p.status !== 'completed').length,
+        areas: state.areas.length,
+        tasks: state.tasks.filter((t) => t.status !== 'done').length,
+      },
+    };
+  // Inbox row menu: Delete (to the Trash) and its Undo (restore) of an Inbox item
+  const itemDelete = /^\/api\/(tasks|documents|events)\/([^/]+)$/.exec(path);
+  if (itemDelete && method === 'DELETE' && state.inbox.some((i) => i.id === itemDelete[2])) {
+    const gone = state.inbox.find((i) => i.id === itemDelete[2])!;
+    state.inbox = state.inbox.filter((i) => i !== gone);
+    state.trash.push(gone);
+    state.writes.push({ method, path, body: null });
+    return { status: 200, body: {} };
+  }
+  const itemRestore = /^\/api\/(tasks|documents|events)\/([^/]+)\/restore$/.exec(path);
+  if (itemRestore && method === 'POST' && state.trash.some((i) => i.id === itemRestore[2])) {
+    const back = state.trash.find((i) => i.id === itemRestore[2])!;
+    state.trash = state.trash.filter((i) => i !== back);
+    state.inbox.unshift(back);
+    state.writes.push({ method, path, body });
+    return { status: 200, body: back };
+  }
   if (/^\/api\/spaces\/[^/]+\/archive$/.test(path) && method === 'GET') return page(state.archive);
   if (/^\/api\/spaces\/[^/]+\/trash$/.test(path) && method === 'GET') return page(state.trash);
   if (/^\/api\/spaces\/[^/]+\/resources$/.test(path) && method === 'GET')
@@ -504,7 +546,13 @@ async function contentRoute(
           .map((f) => ({ id: f.id, parentId: null, title: f.title, position: f.position })),
       },
     };
-  if (/^\/api\/spaces\/[^/]+\/members$/.test(path)) return { status: 200, body: { members: [] } };
+  if (/^\/api\/spaces\/[^/]+\/members$/.test(path))
+    return {
+      status: 200,
+      body: {
+        members: url.searchParams.get('former') === 'true' ? state.formerMembers : state.members,
+      },
+    };
   if (path === '/api/projects' && method === 'POST') {
     const b = body as {
       spaceId: string;
@@ -692,32 +740,63 @@ async function contentRoute(
       status: t.status,
       done: t.status === 'done',
       dueDate: t.dueDate ?? null,
-      completedAt: null,
-      completedBy: null,
+      completedAt: t.completedAt ?? null,
+      completedBy: t.completedBy ?? null,
       isRoutine: false,
       assignee: null,
       version: t.version,
-      links: [],
+      home: t.home ?? 'inbox',
+      links: t.agendaLinks ?? [],
     });
+    // the filters the e2e checks on the rows (types, showDone, showPast); assignees and links are
+    // checked on the request
+    const q = url.searchParams;
+    const types = (q.get('types') ?? 'tasks,events,deadlines').split(',');
     const day = (d: string) => [
-      ...occurrences(state, d, addDaysIso(d, 1)).map((o) => ({
-        ...o,
-        kind: 'event',
-        id: o.eventId,
-        ended: String(o.endsAt) <= nowIso && d === today,
-        dayIndex: 1,
-        dayCount: 1,
-        links: [],
-      })),
-      ...state.tasks.filter((t) => t.dueDate === d).map(agendaTask),
+      ...occurrences(state, d, addDaysIso(d, 1))
+        .map((o) => ({
+          ...o,
+          kind: 'event',
+          id: o.eventId,
+          ended: String(o.endsAt) <= nowIso && d === today,
+          dayIndex: 1,
+          dayCount: 1,
+          home: 'inbox',
+          links: [],
+        }))
+        .filter(() => types.includes('events'))
+        .filter((e) => q.get('showPast') !== 'false' || !e.ended),
+      ...state.projects
+        .filter((p) => types.includes('deadlines') && p.deadline === d)
+        .map((p) => ({
+          kind: 'project_deadline',
+          id: p.id,
+          title: p.title,
+          deadline: p.deadline,
+          status: p.status ?? 'active',
+          links: [],
+        })),
+      ...state.tasks
+        .filter((t) => types.includes('tasks') && t.dueDate === d)
+        .filter((t) => q.get('showDone') !== 'false' || t.status !== 'done')
+        .map(agendaTask),
     ];
+    // Now: timed occurrences of today in progress at the mock's clock
+    const todayRows = day(today);
+    const nowRows = todayRows.filter(
+      (r) =>
+        r.kind === 'event' &&
+        !(r as { allDay?: boolean }).allDay &&
+        String((r as { startsAt?: string }).startsAt) <= nowIso &&
+        String((r as { endsAt?: string }).endsAt) > nowIso,
+    );
     return {
       status: 200,
       body: {
-        now: [],
+        now: nowRows,
         overdue: [],
         overdueTotal: 0,
-        today: day(today),
+        today: todayRows,
         tomorrow: url.searchParams.get('showTomorrow') === 'false' ? [] : day(tomorrow),
         truncated: { today: false, tomorrow: false },
       },

@@ -108,12 +108,20 @@ describe('Projects screen', () => {
     expect(await screen.findByText('2 active · 1 completed')).toBeInTheDocument();
     const card = screen.getAllByRole('article')[0]!;
     expect(within(card).getByText('Project 1')).toBeInTheDocument();
-    expect(within(card).getByText('Overdue · Jan 1, 2020')).toHaveClass('text-danger');
+    expect(within(card).getByText('Overdue · 1 Jan 2020')).toHaveClass('text-danger');
     expect(within(card).getByText('Overdue task')).toBeInTheDocument();
     expect(within(card).getByText('+12 more open tasks')).toBeInTheDocument();
     expect(within(card).getByText('Health')).toBeInTheDocument();
     expect(within(card).getByText('3 docs')).toBeInTheDocument();
     expect(within(card).getByText('1 event')).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: '+12 more open tasks' })).toHaveAttribute(
+      'href',
+      `/s/${personalSpace.id}/projects/${uuid(1001)}`,
+    );
+    // the second card: no deadline pill, no zero counts in the footer
+    const second = screen.getAllByRole('article')[1]!;
+    expect(within(second).getByText('No deadline')).toBeInTheDocument();
+    expect(within(second).queryByText('0 docs')).toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();
     // Completed: collapsed by default
     const toggle = screen.getByRole('button', { name: /Completed \(1\)/ });
@@ -483,7 +491,8 @@ describe('Areas screen', () => {
     expect(screen.getByText('1 area')).toBeInTheDocument();
     const chips = screen.getByRole('list', { name: 'Projects' });
     expect(within(chips).getByText('Run a 10k')).toBeInTheDocument();
-    expect(within(chips).getByText(/Apr 10/)).toBeInTheDocument();
+    expect(within(chips).getByText(/10 Apr/)).toBeInTheDocument();
+    expect(within(chips).getByText(/no deadline/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /^Sort:/ }));
     const options = (await screen.findAllByRole('menuitemradio')).map((o) => o.textContent);
     await userEvent.keyboard('{Escape}');

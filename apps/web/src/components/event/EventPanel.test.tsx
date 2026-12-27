@@ -1,5 +1,5 @@
 import type { CalendarEvent } from '@organizer/shared';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -527,7 +527,7 @@ describe('EventPanel', () => {
     );
     await userEvent.click(within(p).getByRole('radio', { name: 'Weekly' }));
     expect(within(p).queryByRole('radio', { name: 'Ask me' })).toBeNull();
-    await userEvent.click(within(p).getByRole('button', { name: 'Done' }));
+    await userEvent.click(within(p).getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 3, rrule: 'FREQ=WEEKLY;BYDAY=FR' }),
     );
@@ -735,6 +735,26 @@ describe('EventPanel', () => {
     );
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5900)}`),
+    );
+  });
+
+  it('new event with a title from the Inbox capture: shown, Enter creates it', async () => {
+    const { calls } = eventServer(sampleEvent());
+    const router = renderAt(`/s/${S}/calendar`);
+    await screen.findByText('calendar screen');
+    await act(() =>
+      router.navigate(`/s/${S}/calendar/events/new`, { state: { panel: true, title: 'Dentist' } }),
+    );
+    const p = await panel();
+    const title = within(p).getByLabelText('Title');
+    await waitFor(() => expect(title).toHaveValue('Dentist'));
+    await userEvent.type(title, '{Enter}');
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        method: 'POST',
+        path: '/api/events',
+        body: { title: 'Dentist' },
+      }),
     );
   });
 

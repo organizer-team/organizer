@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../../App.tsx';
 import { entityKey } from '../../api/keys.ts';
 import {
@@ -19,6 +19,7 @@ import { TasksPage } from '../../pages/TasksPage.tsx';
 import { API, server, testApi } from '../../test/msw.ts';
 import { area, fullTask, project, taskEntry, uuid } from '../../test/para-fixtures.ts';
 import { newTaskPath, panelBase, TaskPanelRoute } from './PanelLayout.tsx';
+import { createdLine } from './TaskPanel.tsx';
 
 const S = personalSpace.id;
 const OTHER = '00000000-0000-4000-8000-0000000000bb';
@@ -60,6 +61,9 @@ function taskServer(initial: Task[], spaceId = S) {
     // the Tasks screen's Project filter
     http.get(`${API}/api/spaces/${spaceId}/projects`, () =>
       HttpResponse.json({ items: [], nextCursor: null }),
+    ),
+    http.get(`${API}/api/spaces/${spaceId}/counts`, () =>
+      HttpResponse.json({ inbox: 0, projects: 0, areas: 0, tasks: 0 }),
     ),
     http.get(`${API}/api/spaces/${spaceId}/members`, () =>
       HttpResponse.json({
@@ -322,9 +326,13 @@ describe('autosave per field', () => {
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, status: 'in_progress' }),
     );
-    fireEvent.change(within(p).getByLabelText('Due date'), { target: { value: '2030-01-02' } });
+    fireEvent.change(within(p).getByLabelText('Due'), { target: { value: '2030-01-02' } });
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 2, dueDate: '2030-01-02' }),
+    );
+    // the field shows "Wed 2 Jan 2030" over the native date text (TaskDetail.dc.html)
+    await waitFor(() =>
+      expect(within(p).getByTestId('due-text')).toHaveTextContent(/^\S+ 2 Jan 2030$/),
     );
     await within(p).findByRole('option', { name: 'Sam Lee' });
     await userEvent.selectOptions(within(p).getByLabelText('Assignee'), OTHER);
@@ -541,7 +549,7 @@ describe('autosave per field', () => {
     expect(title).toHaveAttribute('readonly');
     const p = await panel();
     expect(within(p).getByLabelText('Status')).toBeDisabled();
-    expect(within(p).getByLabelText('Due date')).toBeDisabled();
+    expect(within(p).getByLabelText('Due')).toBeDisabled();
     await userEvent.click(within(p).getByRole('button', { name: /Actions for/ }));
     expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual([
       'Copy link',
@@ -579,7 +587,7 @@ describe('autosave per field', () => {
 describe('repeat editor in the panel', () => {
   const due = () => fullTask(taskEntry(1), { dueDate: '2030-01-18' }); // a Friday, the third
 
-  it('Monthly "on the third Friday": Done sends the whole rule in one PATCH', async () => {
+  it('Monthly "on the third Friday": Save sends the whole rule in one PATCH', async () => {
     const { calls } = taskServer([due()]);
     renderAt(`/s/${S}/tasks/${due().id}`);
     await userEvent.click(
@@ -592,8 +600,8 @@ describe('repeat editor in the panel', () => {
       within(preview)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(['Jan 18, 2030', 'Feb 15, 2030', 'Mar 15, 2030']);
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    ).toEqual(['18 Jan 2030', '15 Feb 2030', '15 Mar 2030']);
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: 'PATCH',
@@ -656,7 +664,7 @@ describe('repeat editor in the panel', () => {
       await within(await panel()).findByRole('button', { name: 'Repeat: Weekly on Mon' }),
     );
     await userEvent.click(screen.getByRole('radio', { name: 'None' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({
         baseVersion: 1,
@@ -724,6 +732,18 @@ describe('link editor', () => {
     await userEvent.click(await within(await panel()).findByRole('button', { name: 'Add link' }));
     const box = await screen.findByRole('checkbox', { name: /Project 1/ });
     expect(screen.getByRole('checkbox', { name: /Area 1/ })).toBeInTheDocument();
+    // not linked yet: grouped under Projects and Areas (TaskLink.dc.html)
+    expect(
+      within(screen.getByRole('region', { name: 'Projects' })).getByRole('checkbox', {
+        name: /Project 1/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Areas' })).getByRole('checkbox', {
+        name: /Area 1/,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Link to project or area…')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Search projects and areas'), 'area');
     expect(screen.queryByRole('checkbox', { name: /Project 1/ })).toBeNull();
     await userEvent.clear(screen.getByLabelText('Search projects and areas'));
@@ -838,6 +858,63 @@ describe('quick add', () => {
     await waitFor(() => expect(input).toHaveValue('Oops'));
     expect(screen.queryByRole('link', { name: 'Oops' })).toBeNull();
   });
+});
+
+describe('task history restore errors', () => {
+  for (const [status, error, text] of [
+    [409, 'conflict', /This task changed meanwhile/],
+    [422, 'use_complete', /Use Complete for a repeating task/],
+  ] as const) {
+    it(`${error}: a specific message and the task is fetched again`, async () => {
+      taskServer([t1()]);
+      let gets = 0;
+      server.use(
+        http.get(`${API}/api/tasks/:id`, () => {
+          gets += 1;
+          return HttpResponse.json(t1());
+        }),
+        http.get(`${API}/api/tasks/:id/revisions`, () =>
+          HttpResponse.json({
+            items: [
+              {
+                version: 2,
+                authorIds: [OTHER],
+                changedFields: ['dueDate'],
+                createdAt: '2026-12-20T10:00:00Z',
+                kind: 'edit',
+              },
+              {
+                version: 1,
+                authorIds: [sampleMe.id],
+                changedFields: [],
+                createdAt: '2026-12-12T10:00:00Z',
+                kind: 'edit',
+              },
+            ],
+            nextCursor: null,
+          }),
+        ),
+        http.post(`${API}/api/tasks/:id/revisions/:version/restore`, () =>
+          HttpResponse.json(
+            error === 'conflict'
+              ? { error, current: t1(), conflictingFields: ['dueDate'] }
+              : { error },
+            { status },
+          ),
+        ),
+      );
+      renderAt(`/s/${S}/tasks/${t1().id}`);
+      const sheet = await panel();
+      await titleBox();
+      await userEvent.click(within(sheet).getByRole('button', { name: 'History' }));
+      const history = await within(sheet).findByRole('region', { name: 'Task history' });
+      const restore = await within(history).findByRole('button', { name: /Restore the version/ });
+      const before = gets;
+      await userEvent.click(restore);
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      await waitFor(() => expect(gets).toBeGreaterThan(before));
+    });
+  }
 });
 
 describe('global Add → Task', () => {
@@ -970,7 +1047,7 @@ describe('review fixes', () => {
   it('due date: a partly typed year is not saved', async () => {
     const { calls } = taskServer([t1()]);
     renderAt(`/s/${S}/tasks/${t1().id}`);
-    const due = await within(await panel()).findByLabelText('Due date');
+    const due = await within(await panel()).findByLabelText('Due');
     fireEvent.change(due, { target: { value: '0002-01-05' } });
     fireEvent.change(due, { target: { value: '0020-01-05' } });
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
@@ -1056,5 +1133,117 @@ describe('review fixes', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks`);
     expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull();
+  });
+});
+
+describe('sheet header (TaskDetail.dc.html)', () => {
+  it('shows the breadcrumb: space / home / folders', async () => {
+    taskServer([t1()]);
+    server.use(
+      http.get(`${API}/api/tasks/:id/links`, () =>
+        HttpResponse.json({
+          home: { type: 'resources', folderPath: [{ id: uuid(7001), title: 'House' }] },
+          projects: [],
+          areas: [],
+        }),
+      ),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const nav = await within(await panel()).findByRole('navigation', { name: 'Task location' });
+    await waitFor(() => expect(nav).toHaveTextContent(`${personalSpace.name} / Resources / House`));
+  });
+
+  it('History lists the revisions and restores an older one', async () => {
+    const { calls } = taskServer([t1()]);
+    server.use(
+      http.get(`${API}/api/tasks/:id/revisions`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              version: 2,
+              authorIds: [OTHER],
+              changedFields: ['dueDate'],
+              createdAt: '2026-12-20T10:00:00Z',
+              kind: 'edit',
+            },
+            {
+              version: 1,
+              authorIds: [sampleMe.id],
+              changedFields: [],
+              createdAt: '2026-12-12T10:00:00Z',
+              kind: 'edit',
+            },
+          ],
+          nextCursor: null,
+        }),
+      ),
+      http.post(`${API}/api/tasks/:id/revisions/:version/restore`, async ({ request }) => {
+        calls.push({
+          method: 'POST',
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        });
+        return HttpResponse.json({ ...t1(), version: 3 });
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const sheet = await panel();
+    await titleBox();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'History' }));
+    const history = await within(sheet).findByRole('region', { name: 'Task history' });
+    expect(await within(history).findByText(/Due date · Sam Lee/)).toBeVisible();
+    expect(within(history).getByText(/Created · Alex Morgan/)).toBeVisible();
+    const restore = within(history).getAllByRole('button', { name: /Restore the version/ });
+    expect(restore).toHaveLength(1);
+    expect(restore[0]).toHaveAccessibleName(/^Restore the version of \S+ 12 Dec( 2026)?, \d/);
+    await userEvent.click(restore[0]!);
+    await waitFor(() =>
+      expect(calls.find((c) => c.path.endsWith('/revisions/1/restore'))?.body).toEqual({
+        baseVersion: t1().version,
+      }),
+    );
+    expect(await titleBox()).toHaveValue('Task 1');
+  });
+});
+
+/** Runs `fn` with the device locale forced to en-US (whose default order is "Dec 3"). */
+function inEnUS<T>(fn: () => T): T {
+  const Real = Intl.DateTimeFormat;
+  const spy = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function (
+    l?: string | string[],
+    o?: Intl.DateTimeFormatOptions,
+  ) {
+    return new Real(l ?? 'en-US', o);
+  } as unknown as typeof Intl.DateTimeFormat);
+  try {
+    return fn();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe('createdLine', () => {
+  it('reads "Created <day> by <name> · edited <ago>"', () => {
+    const now = new Date(2026, 11, 22, 12, 0);
+    const line = inEnUS(() =>
+      createdLine(
+        {
+          createdAt: new Date(2026, 11, 12, 9, 0).toISOString(),
+          createdBy: 'u1',
+          updatedAt: new Date(2026, 11, 22, 11, 55).toISOString(),
+          version: 3,
+        },
+        () => 'Anna',
+        now,
+      ),
+    );
+    expect(line).toBe('Created 12 Dec by Anna · edited 5 min ago');
+    expect(
+      createdLine(
+        { createdAt: now.toISOString(), createdBy: null, updatedAt: now.toISOString(), version: 1 },
+        () => 'x',
+        now,
+      ),
+    ).not.toMatch(/edited|by/);
   });
 });
