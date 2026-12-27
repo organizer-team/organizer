@@ -5,6 +5,7 @@ import { itemsOf, useAreasList, useProjectsList } from '../../api/para.ts';
 import { useToggleItemLink } from '../../api/task.ts';
 import { formatDate, todayLocal } from '../../lib/dates.ts';
 import { Button } from '../ui/button.tsx';
+import { Checkbox, SearchInput } from '../ui/field.tsx';
 
 interface Option {
   type: 'project' | 'area';
@@ -75,8 +76,7 @@ export function LinkEditor({
   const row = (o: Option, grouped = false) => (
     <li key={`${o.type}-${o.id}`}>
       <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={local[o.id] ?? o.linkId !== null}
           disabled={o.linkId?.startsWith('pending-') ?? false}
           onChange={() => {
@@ -119,13 +119,11 @@ export function LinkEditor({
       <label htmlFor={id} className="sr-only">
         Search projects and areas
       </label>
-      <input
+      <SearchInput
         id={id}
-        type="search"
         value={q}
         placeholder="Link to project or area…"
         onChange={(e) => setQ(e.target.value)}
-        className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
       />
       {current.length > 0 && (
         <section aria-label="Linked">
@@ -160,7 +158,7 @@ export function LinkEditor({
             Links don’t move the item: it stays where it is stored. Unlinking never deletes it.
           </p>
           <div className="flex justify-end">
-            <Button variant="outline" size="sm" onClick={onBack}>
+            <Button variant="secondary" size="sm" onClick={onBack}>
               Done
             </Button>
           </div>

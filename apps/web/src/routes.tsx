@@ -70,7 +70,7 @@ function SpaceAccessLost() {
     <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-surface px-6 text-center text-ink">
       <h1 className="font-heading text-3xl font-semibold text-heading">No access to this space</h1>
       <p className="max-w-md text-muted">You were removed from this space or it was deleted.</p>
-      <Button asChild size="lg">
+      <Button asChild>
         <a href="/">Go to my spaces</a>
       </Button>
     </main>

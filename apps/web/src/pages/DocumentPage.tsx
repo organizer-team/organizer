@@ -40,6 +40,7 @@ import { OpenInTrash } from '../components/storage/OpenInTrash.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { cn } from '../lib/utils.ts';
 import { onLiveMessage } from '../live/live.ts';
+import { TextInput } from '../components/ui/field.tsx';
 
 // The document page (plan section 5, step 6; DC-01…DC-10, VH-04, VH-05, CE-01): full width, the
 // title (metadata, PATCH with `baseVersion`), links, the connection state, the people in the
@@ -171,7 +172,8 @@ export function DocumentTitle({
       <label htmlFor="document-title" className="sr-only">
         Title
       </label>
-      <input
+      <TextInput
+        variant="inline"
         id="document-title"
         value={shown}
         readOnly={readOnly}
@@ -207,7 +209,7 @@ export function DocumentTitle({
           setPending(t);
           void onSave(t, at.current.version).finally(() => setPending(null));
         }}
-        className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 font-heading text-[40px] leading-[1.15] font-semibold text-heading placeholder:text-muted hover:border-border focus:border-border-strong focus:outline-none"
+        className="font-heading text-[40px] leading-[1.15] font-semibold text-heading"
       />
     </>
   );
@@ -358,7 +360,7 @@ export function DocumentPage() {
     return (
       <div className="flex flex-col items-center gap-3 py-12 text-center">
         <p>Couldn’t open this document</p>
-        <Button variant="outline" onClick={() => void docQ.refetch()}>
+        <Button variant="secondary" onClick={() => void docQ.refetch()}>
           Retry
         </Button>
       </div>
@@ -503,7 +505,7 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
         )}
         <PresenceAvatars peers={peers} />
         <Button
-          variant="outline"
+          variant="secondary"
           size="sm"
           className="ml-auto"
           onClick={() => setHistoryOpen(true)}

@@ -19,9 +19,17 @@ import {
   useAreasList,
   useDeleteContainer,
   useProjectLinks,
+  conflictOf,
   useProjectsList,
+  useUpdateContainer,
   type ContainerKind,
 } from '../api/para.ts';
+import { Area, Project } from '@organizer/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import { entityKey } from '../api/keys.ts';
+import { markPending } from '../lib/optimistic.ts';
+import { useUserName } from '../components/ContainerDialogs.tsx';
+import { TitleField } from '../components/task/TaskPanel.tsx';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
 import { isNotFound, useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
 import { useQuickCheck } from '../api/tasks.ts';
@@ -35,17 +43,19 @@ import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { SortableList } from '../components/SortableList.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { Modal } from '../components/ui/dialog.tsx';
 import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
 import { linkedDocumentMeta, linkedEventMeta, linkedTaskMeta } from '../lib/container-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
-import { showUpdateFailed } from '../lib/toast.ts';
+import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { DeadlineBadge, EntryMenu } from './ContainersPage.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 import { TaskRowMenu } from './TasksPage.tsx';
+import { Checkbox, TextInput } from '../components/ui/field.tsx';
+import { Select } from '../components/ui/select.tsx';
 
 // The project page (decision 3) and the area page (decision 2).
 
@@ -115,7 +125,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
     return (
       <div className="flex flex-col items-center gap-3 py-8 text-center">
         <p>Couldn’t load this {noun}.</p>
-        <Button variant="outline" onClick={() => void objectQ.refetch()}>
+        <Button variant="secondary" onClick={() => void objectQ.refetch()}>
           Retry
         </Button>
       </div>
@@ -160,6 +170,11 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
     <Page width="wide">
       <PageHeader
         title={object.title}
+        titleEditor={
+          canEdit && !object.archivedAt ? (
+            <ContainerTitle kind={kind} spaceId={spaceId} object={object} />
+          ) : undefined
+        }
         before={
           <nav aria-label="Breadcrumb" className="mb-2 text-sm text-muted">
             <Link to={listPath} className="hover:underline">
@@ -171,10 +186,9 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         }
         actions={
           canEdit && (
-            <div className="flex items-center gap-2">
+            <>
               {project && (
-                <Button
-                  variant="outline"
+                <HeaderAction
                   disabled={status.isPending}
                   onClick={() =>
                     status.mutate({
@@ -184,10 +198,12 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                   }
                 >
                   {project.status === 'active' ? 'Complete' : 'Reopen'}
-                </Button>
+                </HeaderAction>
               )}
               <EntryMenu
+                inHeader
                 title={object.title}
+                editLabel="Edit details"
                 onEdit={() => setEditing(true)}
                 onArchive={() => setArchiving(true)}
                 onDelete={() => {
@@ -195,7 +211,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                   void navigate(listPath);
                 }}
               />
-            </div>
+            </>
           )
         }
       >
@@ -218,13 +234,9 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               ))}
               {canEdit && (
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => setLinking(true)}
-                    className="rounded-full border border-dashed border-border-strong px-2.5 py-1 text-[13px] text-primary hover:bg-surface"
-                  >
+                  <Button variant="chip" size="chip" type="button" onClick={() => setLinking(true)}>
                     <span aria-hidden="true">+ </span>Link area
-                  </button>
+                  </Button>
                 </li>
               )}
             </ul>
@@ -322,8 +334,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               <div className="flex min-h-10 items-center gap-2 py-1">
                 {handle}
                 {canEdit ? (
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     className="size-4"
                     checked={t.status === 'done'}
                     aria-label={`Done: ${t.title}`}
@@ -498,6 +509,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         open={editing}
         onOpenChange={setEditing}
         editing={editing ? object : null}
+        withTitle={false}
       />
       <ArchiveDialog
         kind={kind}
@@ -624,13 +636,13 @@ function ItemSection({
             <label htmlFor={id} className="sr-only">
               {label}
             </label>
-            <input
+            <TextInput
               id={id}
               value={text}
               placeholder={`+ ${label}`}
               maxLength={200}
               onChange={(e) => setText(e.target.value)}
-              className="min-w-0 flex-1 h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
+              className="min-w-0 flex-1"
             />
             <Button type="submit" size="sm" variant="secondary" aria-label={`Add to ${title}`}>
               <Plus aria-hidden="true" />
@@ -648,13 +660,15 @@ function HeaderButton({
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { children: React.ReactNode }) {
   return (
-    <button
+    <Button
+      variant="link"
+      size="inline"
       type="button"
       {...props}
       className="rounded px-1 text-[13px] font-medium text-primary hover:underline disabled:opacity-50"
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -691,13 +705,12 @@ function LinkItemDialog({
         <label htmlFor={id} className="text-sm font-medium">
           Find a document
         </label>
-        <input
+        <TextInput
           id={id}
           value={q}
           autoFocus
           placeholder="Type a title…"
           onChange={(e) => setQ(e.target.value)}
-          className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
         />
         {searchable(q) && !search.isPending && hits.length === 0 && (
           <p className="text-sm text-muted">No documents found.</p>
@@ -705,6 +718,7 @@ function LinkItemDialog({
         <ul aria-label="Documents" className="flex max-h-64 flex-col overflow-y-auto">
           {hits.map((h) => (
             <li key={h.id}>
+              {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface"
@@ -780,18 +794,12 @@ function LinkDialog({
             <label htmlFor={id} className="text-sm font-medium">
               {isProject ? 'Area' : 'Project'}
             </label>
-            <select
+            <Select
               id={id}
-              value={choice || options[0]?.id}
-              onChange={(e) => setChoice(e.target.value)}
-              className="h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink"
-            >
-              {options.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.title}
-                </option>
-              ))}
-            </select>
+              value={choice || options[0]?.id || ''}
+              onValueChange={setChoice}
+              options={options.map((o) => ({ value: o.id, label: o.title }))}
+            />
           </>
         )}
         <div className="flex justify-end gap-2">
@@ -804,5 +812,84 @@ function LinkDialog({
         </div>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * The title saver of a project or area page, with the task sheet's rules (`useTaskSaver`): one
+ * save at a time; the base is the newer of the version at focus and the version our own last title
+ * save produced (so back-to-back saves never conflict with each other, while someone else's change
+ * since the focus still does); the object is marked pending while a save is in flight (a live
+ * refetch does not overwrite it); a 409 puts `current` in the cache, says who changed it and
+ * refetches.
+ */
+function useContainerTitleSaver(kind: ContainerKind, spaceId: string, id: string) {
+  const update = useUpdateContainer(spaceId, kind, id);
+  const qc = useQueryClient();
+  const nameOf = useUserName(spaceId);
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const own = useRef(0);
+  const key = entityKey(kind, id);
+  return (title: string, baseVersion: number): Promise<Project | Area | null> => {
+    const job = async () => {
+      const unmark = markPending(kind, id);
+      try {
+        const r = await update.mutateAsync({
+          baseVersion: Math.max(baseVersion, own.current),
+          changes: { title },
+        });
+        if (r) own.current = r.version;
+        return r;
+      } catch (e) {
+        const c = conflictOf(e, kind === 'project' ? Project : Area);
+        if (c) {
+          qc.setQueryData(key, c.current);
+          showToast(`Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`, {
+            tone: 'error',
+          });
+        } else showUpdateFailed();
+        void qc.invalidateQueries({ queryKey: key, exact: true });
+        return null;
+      } finally {
+        unmark();
+      }
+    };
+    const p = chain.current.then(job, job);
+    chain.current = p.catch(() => undefined);
+    return p;
+  };
+}
+
+/**
+ * The page title of a project or area, edited in place like the task and document titles
+ * (`TitleField`: saved on blur and Enter, Esc reverts, an empty title is refused, a refused save
+ * keeps the text with "Not saved — Retry / Use theirs"); `PATCH /api/projects|areas/:id
+ * { title, baseVersion }` through `useContainerTitleSaver`.
+ */
+function ContainerTitle({
+  kind,
+  spaceId,
+  object,
+}: {
+  kind: ContainerKind;
+  spaceId: string;
+  object: Project | Area;
+}) {
+  const save = useContainerTitleSaver(kind, spaceId, object.id);
+  const nameOf = useUserName(spaceId);
+  return (
+    // the inline field's padding sits outside the text column: the text starts where every title does
+    <div className="-mx-3">
+      <TitleField
+        id={`${kind}-title`}
+        task={object}
+        readOnly={false}
+        maxLength={200}
+        placeholder={kind === 'project' ? 'Project title' : 'Area title'}
+        className="font-heading text-3xl leading-tight font-semibold text-heading"
+        changedBy={() => nameOf(object.updatedBy)}
+        onSave={save}
+      />
+    </div>
   );
 }

@@ -24,12 +24,12 @@ import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { showToast } from '../lib/toast.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
+import { TextInput } from '../components/ui/field.tsx';
+import { Select } from '../components/ui/select.tsx';
 
 // Space settings (SP-*, MB-*, IV-*; plan section 5, step 7, phase 2): name, members with roles,
 // former members, invites (owners), leave and delete. A personal space has only its name.
 
-const inputClass =
-  'h-9 rounded-lg border border-border-strong bg-surface-raised px-3 text-sm text-ink';
 const sectionClass = 'mt-10 flex flex-col gap-4';
 const h2Class = 'text-[17px] font-semibold text-ink';
 
@@ -47,21 +47,23 @@ export function SpaceSettingsPage() {
   if (!space) return null;
   const owner = space.role === 'owner';
   return (
-    <Page width="narrow">
+    <Page width="wide">
       <PageHeader title="Space settings" />
-      <NameSection spaceId={spaceId} name={space.name} version={space.version} owner={owner} />
-      {space.isPersonal ? (
-        <p className="mt-8 text-sm text-muted">
-          Personal spaces can’t be shared. Create a new space to work with others. Your personal
-          space can’t be deleted.
-        </p>
-      ) : (
-        <>
-          <MembersSection spaceId={spaceId} owner={owner} />
-          {owner && <InvitesSection spaceId={spaceId} />}
-          <DangerSection spaceId={spaceId} name={space.name} owner={owner} />
-        </>
-      )}
+      <div className="max-w-[672px]">
+        <NameSection spaceId={spaceId} name={space.name} version={space.version} owner={owner} />
+        {space.isPersonal ? (
+          <p className="mt-8 text-sm text-muted">
+            Personal spaces can’t be shared. Create a new space to work with others. Your personal
+            space can’t be deleted.
+          </p>
+        ) : (
+          <>
+            <MembersSection spaceId={spaceId} owner={owner} />
+            {owner && <InvitesSection spaceId={spaceId} />}
+            <DangerSection spaceId={spaceId} name={space.name} owner={owner} />
+          </>
+        )}
+      </div>
     </Page>
   );
 }
@@ -101,16 +103,16 @@ function NameSection({
         <label htmlFor={id} className="sr-only">
           Space name
         </label>
-        <input
+        <TextInput
           id={id}
           value={draft}
           maxLength={100}
           readOnly={!owner}
           onChange={(e) => setDraft(e.target.value)}
-          className={`${inputClass} min-w-0 flex-1`}
+          className="min-w-0 flex-1"
         />
         {owner && (
-          <Button type="submit" size="sm" disabled={!t || t === name || rename.isPending}>
+          <Button type="submit" disabled={!t || t === name || rename.isPending}>
             Rename
           </Button>
         )}
@@ -156,23 +158,16 @@ function MembersSection({ spaceId, owner }: { spaceId: string; owner: boolean })
                   <span className="truncate text-xs text-muted">{m.email}</span>
                 </div>
                 {owner ? (
-                  <select
+                  <Select<SpaceRole>
                     aria-label={`Role of ${m.name}`}
                     value={m.role}
-                    onChange={(e) =>
-                      actions.setRole.mutate({
-                        userId: m.userId,
-                        role: e.target.value as SpaceRole,
-                      })
-                    }
-                    className={inputClass}
-                  >
-                    {(['owner', 'editor', 'viewer'] as const).map((r) => (
-                      <option key={r} value={r}>
-                        {roleLabel[r]}
-                      </option>
-                    ))}
-                  </select>
+                    className="w-32"
+                    onValueChange={(role) => actions.setRole.mutate({ userId: m.userId, role })}
+                    options={(['owner', 'editor', 'viewer'] as const).map((r) => ({
+                      value: r,
+                      label: roleLabel[r],
+                    }))}
+                  />
                 ) : (
                   <span className="text-sm text-muted">{roleLabel[m.role]}</span>
                 )}
@@ -277,28 +272,31 @@ function InvitesSection({ spaceId }: { spaceId: string }) {
       >
         <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
           Email
-          <input
+          <TextInput
             id={`${id}-email`}
             type="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className={inputClass}
           />
         </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Role
-          <select
-            aria-label="Invite role"
+        <div className="flex flex-col gap-1 text-sm">
+          <label id={`${id}-role-label`} htmlFor={`${id}-role`}>
+            Role
+          </label>
+          <Select<InviteRole>
+            id={`${id}-role`}
+            labelId={`${id}-role-label`}
             value={role}
-            onChange={(e) => setRole(e.target.value as InviteRole)}
-            className={inputClass}
-          >
-            <option value="editor">Editor</option>
-            <option value="viewer">Viewer</option>
-          </select>
-        </label>
-        <Button type="submit" size="sm" disabled={create.isPending || email.trim() === ''}>
+            className="w-32"
+            onValueChange={setRole}
+            options={[
+              { value: 'editor', label: 'Editor' },
+              { value: 'viewer', label: 'Viewer' },
+            ]}
+          />
+        </div>
+        <Button type="submit" disabled={create.isPending || email.trim() === ''}>
           Create invite link
         </Button>
       </form>
@@ -312,15 +310,9 @@ function InvitesSection({ spaceId }: { spaceId: string }) {
         <div className="flex flex-col gap-2 rounded-md border border-border bg-surface-raised p-3">
           <span className="text-sm">Copy the link now — it is shown only once.</span>
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              aria-label="Invite link"
-              readOnly
-              value={link}
-              className={`${inputClass} min-w-0 flex-1`}
-            />
+            <TextInput aria-label="Invite link" readOnly value={link} className="min-w-0 flex-1" />
             <Button
-              size="sm"
-              variant="outline"
+              variant="secondary"
               onClick={() =>
                 void navigator.clipboard
                   ?.writeText(link)
@@ -416,11 +408,11 @@ function DangerSection({
         Leave or delete
       </h2>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => setAsking('leave')}>
+        <Button variant="secondary" onClick={() => setAsking('leave')}>
           Leave space
         </Button>
         {owner && (
-          <Button variant="destructive" onClick={() => setAsking('delete')}>
+          <Button variant="danger" onClick={() => setAsking('delete')}>
             Delete space
           </Button>
         )}
@@ -468,7 +460,7 @@ function DangerSection({
       >
         <label className="flex flex-col gap-1 text-sm">
           Space name
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} className={inputClass} />
+          <TextInput value={typed} onChange={(e) => setTyped(e.target.value)} />
         </label>
       </ConfirmDialog>
     </section>

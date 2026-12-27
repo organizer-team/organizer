@@ -15,7 +15,7 @@ import {
 } from '../api/storage.ts';
 import { LoadMore } from '../components/SortableList.tsx';
 import { KindIcon, kindLabels } from '../components/storage/pickers.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { addedAgo } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
@@ -94,19 +94,19 @@ export function TrashPage() {
     );
 
   return (
-    <Page width="regular">
+    <Page width="wide">
       <PageHeader
         title="Trash"
         subtitle="Items are deleted forever 30 days after they were moved here. Contents of a deleted folder or area come back with it."
         actions={
           isOwner && (
-            <Button
-              variant="outline"
+            <HeaderAction
               disabled={entries.length === 0 || empty.isPending}
               onClick={() => setAsking({ kind: 'empty' })}
             >
+              <Trash2 aria-hidden="true" />
               Empty trash
-            </Button>
+            </HeaderAction>
           )
         }
       />
@@ -118,7 +118,7 @@ export function TrashPage() {
         ) : list.isError && !list.data ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t load the Trash.</p>
-            <Button variant="outline" onClick={() => void list.refetch()}>
+            <Button variant="secondary" onClick={() => void list.refetch()}>
               Retry
             </Button>
           </div>
@@ -156,7 +156,7 @@ export function TrashPage() {
                   {canEdit && (
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant="secondary"
                       aria-label={`Restore ${title}`}
                       onClick={() => onRestore(e)}
                     >

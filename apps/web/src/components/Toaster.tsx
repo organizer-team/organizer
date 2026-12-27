@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import { dismissToast, useToasts, type Toast } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
+import { Button } from './ui/button.tsx';
 
 /** The toast stack (bottom centre): a polite status region, errors in an alert region. */
 export function Toaster() {
@@ -40,25 +41,29 @@ function ToastView({ toast: t }: { toast: Toast }) {
     >
       <span>{t.message}</span>
       {t.action && (
-        <button
+        <Button
+          variant="link"
+          size="inline"
           type="button"
-          className="font-semibold underline underline-offset-2"
+          className="font-semibold text-current underline underline-offset-2"
           onClick={() => {
             dismissToast(t.id);
             t.action?.onClick();
           }}
         >
           {t.action.label}
-        </button>
+        </Button>
       )}
-      <button
+      <Button
+        variant="ghost"
+        size="icon"
         type="button"
         aria-label="Dismiss"
-        className="opacity-70 hover:opacity-100"
+        className="size-6 text-current opacity-70 hover:bg-transparent hover:opacity-100"
         onClick={() => dismissToast(t.id)}
       >
         <X aria-hidden="true" className="size-4" />
-      </button>
+      </Button>
     </div>
   );
 }

@@ -13,7 +13,7 @@ export function OpenInTrash({ id }: { id: string }) {
   const canEdit = useCanEdit(spaceId);
   if (!spaceId || !canEdit) return null;
   return (
-    <Button asChild variant="outline">
+    <Button asChild variant="secondary">
       <Link to={`/s/${spaceId}/trash`}>Open in trash</Link>
     </Button>
   );

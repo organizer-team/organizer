@@ -8,6 +8,7 @@ import {
   type Layout,
 } from '../lib/sidebar.ts';
 import { Sidebar, type SidebarProps } from './Sidebar.tsx';
+import { Button } from './ui/button.tsx';
 
 export interface AppShellProps {
   spaceId: string;
@@ -67,11 +68,15 @@ export function AppShell({
       <div className="flex min-h-dvh flex-col bg-surface text-ink">
         <header className="flex items-center gap-2.5 border-b border-border bg-sidebar-field px-6 py-2 text-sidebar-ink">
           <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
-            <Dialog.Trigger
-              aria-label="Open navigation"
-              className="flex size-11 items-center justify-center rounded-[10px] border border-sidebar-border bg-sidebar-card text-sidebar-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-focus-ring"
-            >
-              <Menu aria-hidden="true" className="size-[18px]" />
+            <Dialog.Trigger asChild>
+              <Button
+                variant="secondary"
+                size={null}
+                aria-label="Open navigation"
+                className="size-11 border-sidebar-border bg-sidebar-card text-sidebar-ink focus-visible:outline-sidebar-focus-ring [&_svg]:size-[18px]"
+              >
+                <Menu aria-hidden="true" />
+              </Button>
             </Dialog.Trigger>
             <Dialog.Portal>
               <Dialog.Overlay

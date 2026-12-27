@@ -1,4 +1,13 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { LayerContext } from './layer.tsx';
 import { createPortal } from 'react-dom';
 
 const FOCUSABLE =
@@ -56,6 +65,15 @@ export function Sheet({
 }) {
   // the page under the sheet does not scroll while it is open
   const prevOverflow = useRef<string>('');
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  // one stable ref callback: the sheet's own ref and the layer floating lists go into
+  const setRoot = useCallback(
+    (el: HTMLDivElement | null) => {
+      (sheetRef as RefObject<HTMLDivElement | null>).current = el;
+      setLayer(el);
+    },
+    [sheetRef],
+  );
   useEffect(() => {
     prevOverflow.current = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -72,7 +90,7 @@ export function Sheet({
         onClick={onRequestClose}
       />
       <div
-        ref={sheetRef as RefObject<HTMLDivElement | null>}
+        ref={setRoot}
         role="dialog"
         aria-modal="true"
         aria-label={label}
@@ -88,7 +106,7 @@ export function Sheet({
           {header}
         </div>
         <div className="relative flex flex-1 flex-col gap-[18px] overflow-y-auto p-5">
-          {children}
+          <LayerContext.Provider value={layer}>{children}</LayerContext.Provider>
         </div>
       </div>
     </>,

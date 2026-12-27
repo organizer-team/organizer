@@ -1,5 +1,6 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { LayerContext } from './layer.tsx';
 import { cn } from '../../lib/utils.ts';
 
 /** A centred modal dialog (Radix: focus trap, Escape, aria-modal). */
@@ -21,12 +22,14 @@ export function Modal({
   dismissible?: boolean;
   className?: string;
 }) {
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   const block = dismissible ? undefined : (e: Event) => e.preventDefault();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-ink/50" />
         <DialogPrimitive.Content
+          ref={setLayer}
           onEscapeKeyDown={block}
           onPointerDownOutside={block}
           onInteractOutside={block}
@@ -45,7 +48,7 @@ export function Modal({
           ) : (
             <DialogPrimitive.Description className="sr-only">{title}</DialogPrimitive.Description>
           )}
-          {children}
+          <LayerContext.Provider value={layer}>{children}</LayerContext.Provider>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

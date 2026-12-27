@@ -44,10 +44,8 @@ export function MissingEmailScreen() {
         </p>
       )}
       <div className="flex flex-wrap justify-center gap-2">
-        <Button size="lg" onClick={switchAccount}>
-          Try another account
-        </Button>
-        <SignOutButton size="lg" variant="outline" onSignOut={() => session.signOut()} />
+        <Button onClick={switchAccount}>Try another account</Button>
+        <SignOutButton variant="secondary" onSignOut={() => session.signOut()} />
       </div>
     </main>
   );

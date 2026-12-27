@@ -17,6 +17,7 @@ import {
   uuid,
 } from '../test/para-fixtures.ts';
 import { AreaPage, ProjectPage } from './ContainerPage.tsx';
+import { listboxOf } from '../test/select.ts';
 
 const linked = (n: number, type: 'task' | 'document' | 'event', position: string) => ({
   linkId: uuid(7000 + n),
@@ -488,6 +489,183 @@ describe('Project page', () => {
     expect(screen.queryByLabelText('Add task')).toBeNull();
     expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Link area' })).toBeNull();
+    // the title is a plain heading, no field
+    expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+  });
+});
+
+describe('Project title, edited in place', () => {
+  function titleApi(reply: (body: Record<string, unknown>) => Response | Promise<Response>) {
+    const { p } = projectApi();
+    const patches: Record<string, unknown>[] = [];
+    let current: Record<string, unknown> = p;
+    server.use(
+      http.get(`${API}/api/projects/${p.id}`, () => HttpResponse.json(current)),
+      http.patch(`${API}/api/projects/${p.id}`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        patches.push(body);
+        const res = await reply(body);
+        const json = (await res.clone().json()) as Record<string, unknown>;
+        // the server's state after the reply: the saved object, or the conflict's `current`
+        if (res.ok) current = json;
+        else if (res.status === 409) current = json.current as Record<string, unknown>;
+        return res;
+      }),
+    );
+    return { p, patches };
+  }
+  const ok = (p: ReturnType<typeof plainProject>) => (body: Record<string, unknown>) =>
+    HttpResponse.json({ ...p, title: body.title, version: p.version + 1 });
+
+  async function field(p: { id: string }) {
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    return screen.findByRole('textbox', { name: 'Title' });
+  }
+
+  it('saves on blur with the base version', async () => {
+    const holder: { p?: ReturnType<typeof plainProject> } = {};
+    const { p, patches } = titleApi((b) => ok(holder.p!)(b));
+    holder.p = p;
+    const title = await field(p);
+    expect(title).toHaveValue('Project 1');
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Garden');
+    await userEvent.tab();
+    await waitFor(() => expect(patches).toEqual([{ baseVersion: 3, title: 'Garden' }]));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Garden' })).toBeInTheDocument();
+  });
+
+  it('saves on Enter', async () => {
+    const holder: { p?: ReturnType<typeof plainProject> } = {};
+    const { p, patches } = titleApi((b) => ok(holder.p!)(b));
+    holder.p = p;
+    const title = await field(p);
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Shed{Enter}');
+    await waitFor(() => expect(patches).toEqual([{ baseVersion: 3, title: 'Shed' }]));
+  });
+
+  it('Esc reverts without saving', async () => {
+    const { p, patches } = titleApi(() => HttpResponse.json({}, { status: 500 }));
+    const title = await field(p);
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Nope{Escape}');
+    expect(title).toHaveValue('Project 1');
+    expect(patches).toEqual([]);
+  });
+
+  it('409: the typed title stays with "Not saved", Use theirs shows the current one', async () => {
+    const holder: { p?: ReturnType<typeof plainProject> } = {};
+    const { p } = titleApi(() =>
+      HttpResponse.json(
+        {
+          error: 'conflict',
+          current: { ...holder.p!, title: 'Their title', version: 4 },
+          conflictingFields: ['title'],
+        },
+        { status: 409 },
+      ),
+    );
+    holder.p = p;
+    const title = await field(p);
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine{Enter}');
+    expect(await screen.findByText(/your change was not applied/)).toBeInTheDocument();
+    expect(title).toHaveValue('Mine');
+    await userEvent.click(await screen.findByRole('button', { name: 'Use theirs for the title' }));
+    expect(title).toHaveValue('Their title');
+  });
+
+  it('two saves back to back: the second waits and carries the version of the first', async () => {
+    const holder: { p?: ReturnType<typeof plainProject>; v: number } = { v: 3 };
+    const { p, patches } = titleApi(async (b) => {
+      await delay(patches.length === 1 ? 150 : 0);
+      holder.v += 1;
+      return HttpResponse.json({ ...holder.p!, title: b.title, version: holder.v });
+    });
+    holder.p = p;
+    const title = await field(p);
+    await userEvent.clear(title);
+    await userEvent.type(title, 'First{Enter}');
+    // the first reply is still on its way
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Second{Enter}');
+    await waitFor(() =>
+      expect(patches).toEqual([
+        { baseVersion: 3, title: 'First' },
+        { baseVersion: 4, title: 'Second' },
+      ]),
+    );
+    expect(screen.queryByText(/your change was not applied/)).toBeNull();
+  });
+
+  it('an empty title is refused: an error, no PATCH, the old title back', async () => {
+    const { p, patches } = titleApi(() => HttpResponse.json({}, { status: 500 }));
+    const title = await field(p);
+    await userEvent.clear(title);
+    await userEvent.tab();
+    expect(await screen.findByRole('alert')).toHaveTextContent('A title is required');
+    expect(patches).toEqual([]);
+    expect(title).toHaveValue('Project 1');
+  });
+
+  it('Enter then blur sends exactly one PATCH', async () => {
+    const holder: { p?: ReturnType<typeof plainProject> } = {};
+    const { p, patches } = titleApi((b) => ok(holder.p!)(b));
+    holder.p = p;
+    const title = await field(p);
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Once{Enter}');
+    await userEvent.tab();
+    await waitFor(() => expect(patches).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(patches).toHaveLength(1);
+  });
+
+  it('Retry after a 409 saves over the current version (4)', async () => {
+    const holder: { p?: ReturnType<typeof plainProject> } = {};
+    let conflict = true;
+    const { p, patches } = titleApi((b) => {
+      if (conflict) {
+        conflict = false;
+        return HttpResponse.json(
+          {
+            error: 'conflict',
+            current: { ...holder.p!, title: 'Their title', version: 4 },
+            conflictingFields: ['title'],
+          },
+          { status: 409 },
+        );
+      }
+      return HttpResponse.json({ ...holder.p!, title: b.title, version: 5 });
+    });
+    holder.p = p;
+    const title = await field(p);
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Mine{Enter}');
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry saving the title' }));
+    await waitFor(() => expect(patches.at(-1)).toEqual({ baseVersion: 4, title: 'Mine' }));
+  });
+
+  it('archived: a plain heading, no field', async () => {
+    const p = plainProject(
+      project(1, { spaceId: personalSpace.id, archivedAt: '2030-01-01T00:00:00.000Z' }),
+    );
+    projectApi();
+    server.use(http.get(`${API}/api/projects/${p.id}`, () => HttpResponse.json(p)));
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Project 1' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+  });
+
+  it('the details dialog edits description and deadline, not the title', async () => {
+    const { p } = projectApi();
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Project 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit details' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit project details' });
+    expect(within(dialog).queryByLabelText('Title')).toBeNull();
+    expect(within(dialog).getByLabelText('Description')).toHaveValue('Plan it');
   });
 });
 
@@ -542,8 +720,8 @@ describe('Area page', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Link project' });
     const select = await within(dialog).findByLabelText('Project');
     expect(
-      within(select)
-        .getAllByRole('option')
+      within(listboxOf(select))
+        .getAllByRole('option', { hidden: true })
         .map((o) => o.textContent),
     ).toEqual(['Swim']);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Link' }));

@@ -1,0 +1,239 @@
+import { CalendarDays, ChevronDown, Clock, Search } from 'lucide-react';
+import { forwardRef, type ComponentProps, type ReactNode } from 'react';
+import { cn } from '../../lib/utils.ts';
+
+/**
+ * The one spec of every form control (Styles.dc.html, the mockups' fields): 40 px high (36 px
+ * `compact`, toolbars only), a 1 px `border-strong` border and 11 px padding, so the text starts
+ * 12 px inside the outer edge; 14 px text; the mockups' control radius (8 px); `surface-raised`
+ * fill; the `focus-ring` outline of the buttons; `muted` placeholder; disabled at half opacity and
+ * not-allowed; read only on the `surface` fill. An icon sits 12 px inside the left edge (16 px
+ * wide) and the text moves past it (12 + 16 + 8 = 36 px).
+ */
+export const FIELD_INSET = 12;
+
+export const fieldFrame =
+  'rounded-lg border border-border-strong bg-surface-raised text-sm text-ink transition-colors placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger';
+export const fieldSize = { md: 'h-10', compact: 'h-9' } as const;
+export const fieldPad = 'px-[11px]';
+const readOnlyLook = 'read-only:bg-surface';
+const withIcon = 'pl-[35px]';
+const iconClass = 'pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted';
+
+/**
+ * The borderless "inline edit" look (a title in a sheet, a document or a project page): the same
+ * padding and a transparent border, so the text sits where it sits in any other field; the border
+ * and the fill show on hover and focus only, so nothing moves.
+ */
+export const inlineFrame =
+  'w-full rounded-lg border border-transparent bg-transparent px-[11px] py-1 text-ink transition-colors placeholder:text-muted hover:border-border hover:bg-surface-raised focus:border-border-strong focus:bg-surface-raised focus:outline-none read-only:hover:border-transparent read-only:hover:bg-transparent';
+
+/** Inside a compound frame that already has the border and the padding (the Inbox quick add). */
+export const bareFrame =
+  'min-w-0 flex-1 border-0 bg-transparent p-0 text-ink outline-none placeholder:text-muted';
+
+type FieldOptions = {
+  /** 36 px instead of 40 px (toolbars). */
+  compact?: boolean;
+  /** An icon 12 px inside the left edge; the text moves past it. */
+  icon?: ReactNode;
+  /** Marks the field invalid (`aria-invalid`, the danger border). */
+  invalid?: boolean;
+  /**
+   * `field` the framed control; `inline` the borderless inline-edit title; `bare` no frame at all
+   * (only inside a compound control that draws it).
+   */
+  variant?: 'field' | 'inline' | 'bare';
+};
+
+export type TextInputProps = Omit<ComponentProps<'input'>, 'size'> & FieldOptions;
+
+function inputClass(variant: FieldOptions['variant'], compact?: boolean, icon?: boolean) {
+  if (variant === 'inline') return inlineFrame;
+  if (variant === 'bare') return bareFrame;
+  return cn(
+    'w-full min-w-0',
+    fieldFrame,
+    fieldSize[compact ? 'compact' : 'md'],
+    fieldPad,
+    readOnlyLook,
+    icon && withIcon,
+  );
+}
+
+/** A single-line text field (also `type="email"`, `"number"`, …). */
+export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
+  { compact, icon, invalid, variant = 'field', className, type = 'text', ...props },
+  ref,
+) {
+  const input = (
+    <input
+      ref={ref}
+      type={type}
+      aria-invalid={invalid || props['aria-invalid'] ? true : undefined}
+      data-control={variant === 'bare' ? undefined : 'field'}
+      className={cn(inputClass(variant, compact, icon !== undefined), !icon && className)}
+      {...props}
+    />
+  );
+  if (!icon) return input;
+  return (
+    <span className={cn('relative flex min-w-0', className)}>
+      <span aria-hidden="true" data-field-icon="" className={iconClass}>
+        {icon}
+      </span>
+      {input}
+    </span>
+  );
+});
+
+export type TextAreaProps = ComponentProps<'textarea'> & Omit<FieldOptions, 'icon' | 'compact'>;
+
+/** A multi-line field: the same padding on every side, at least three lines. */
+export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(
+  { invalid, variant = 'field', className, rows = 3, ...props },
+  ref,
+) {
+  return (
+    <textarea
+      ref={ref}
+      rows={rows}
+      aria-invalid={invalid || props['aria-invalid'] ? true : undefined}
+      data-control={variant === 'bare' ? undefined : 'field'}
+      className={cn(
+        variant === 'inline'
+          ? cn(inlineFrame, 'resize-none')
+          : variant === 'bare'
+            ? bareFrame
+            : cn(
+                'block min-h-[84px] w-full min-w-0 resize-y p-[11px] leading-5',
+                fieldFrame,
+                readOnlyLook,
+              ),
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
+type DateProps = Omit<TextInputProps, 'type' | 'icon' | 'variant'> & { showIcon?: boolean };
+
+/** A date field (`YYYY-MM-DD`, the browser's own picker). */
+export const DateInput = forwardRef<HTMLInputElement, DateProps>(function DateInput(
+  { showIcon = false, ...props },
+  ref,
+) {
+  return (
+    <TextInput ref={ref} type="date" icon={showIcon ? <CalendarDays /> : undefined} {...props} />
+  );
+});
+
+/** A time field (`HH:mm`). */
+export const TimeInput = forwardRef<HTMLInputElement, DateProps>(function TimeInput(
+  { showIcon = false, ...props },
+  ref,
+) {
+  return <TextInput ref={ref} type="time" icon={showIcon ? <Clock /> : undefined} {...props} />;
+});
+
+/** A local date and time field (`YYYY-MM-DDTHH:mm`). */
+export const DateTimeInput = forwardRef<HTMLInputElement, DateProps>(function DateTimeInput(
+  { showIcon = false, ...props },
+  ref,
+) {
+  return (
+    <TextInput
+      ref={ref}
+      type="datetime-local"
+      icon={showIcon ? <CalendarDays /> : undefined}
+      {...props}
+    />
+  );
+});
+
+/** A search field: the magnifier 12 px inside the left edge. */
+export const SearchInput = forwardRef<HTMLInputElement, Omit<TextInputProps, 'icon'>>(
+  function SearchInput({ type = 'search', ...props }, ref) {
+    return <TextInput ref={ref} type={type} icon={<Search />} {...props} />;
+  },
+);
+
+export type FieldButtonProps = ComponentProps<'button'> & {
+  compact?: boolean;
+  icon?: ReactNode;
+  /** The chevron at the right end (a field that opens a menu or a popover). */
+  chevron?: boolean;
+  /** Shown in the placeholder colour (nothing chosen yet). */
+  placeholder?: boolean;
+};
+
+/**
+ * A picker-style field (Repeat, Projects & Areas): a button that looks exactly like a text field,
+ * its value at the same 12 px inset.
+ */
+export const FieldButton = forwardRef<HTMLButtonElement, FieldButtonProps>(function FieldButton(
+  {
+    compact,
+    icon,
+    chevron = true,
+    placeholder = false,
+    className,
+    children,
+    type = 'button',
+    ...props
+  },
+  ref,
+) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      data-control="field"
+      className={cn(
+        'relative flex w-full min-w-0 items-center gap-2 text-left',
+        fieldFrame,
+        fieldSize[compact ? 'compact' : 'md'],
+        fieldPad,
+        'hover:border-ink',
+        icon !== undefined && withIcon,
+        chevron && 'pr-9',
+        placeholder && 'text-muted',
+        className,
+      )}
+      {...props}
+    >
+      {icon !== undefined && (
+        <span aria-hidden="true" data-field-icon="" className={cn(iconClass, '[&_svg]:size-4')}>
+          {icon}
+        </span>
+      )}
+      <span data-field-text="" className="min-w-0 flex-1 truncate">
+        {children}
+      </span>
+      {chevron && (
+        <ChevronDown
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted"
+        />
+      )}
+    </button>
+  );
+});
+
+const choiceClass =
+  'size-4 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring disabled:cursor-not-allowed disabled:opacity-50';
+
+/** A checkbox (native, the primary accent, the shared focus ring). */
+export const Checkbox = forwardRef<HTMLInputElement, Omit<ComponentProps<'input'>, 'type'>>(
+  function Checkbox({ className, ...props }, ref) {
+    return <input ref={ref} type="checkbox" className={cn(choiceClass, className)} {...props} />;
+  },
+);
+
+/** A radio button (native, the primary accent, the shared focus ring). */
+export const Radio = forwardRef<HTMLInputElement, Omit<ComponentProps<'input'>, 'type'>>(
+  function Radio({ className, ...props }, ref) {
+    return <input ref={ref} type="radio" className={cn(choiceClass, className)} {...props} />;
+  },
+);

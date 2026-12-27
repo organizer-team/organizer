@@ -1,5 +1,72 @@
 # Changelog
 
+## 2026-12-27 · Web: one set of form controls, one page width, one header-action style
+
+Not committed yet.
+
+**Changes**
+
+- New shared controls in `apps/web/src/components/ui/`: `field.tsx` (`TextInput`, `TextArea`,
+  `DateInput`, `TimeInput`, `DateTimeInput`, `SearchInput`, `FieldButton`, `Checkbox`, `Radio`; variants
+  `field`, `inline` (borderless title, border and fill on hover/focus only), `bare`), `select.tsx`
+  (styled ARIA select-only combobox: keyboard, typeahead open or closed, `labelId`, Escape closes only
+  the list also inside a Radix Modal, safe inside a `<label>`), `field-row.tsx` (`FieldRow`: 112 px
+  label column, 12 px gap, rows ≥ 40 px). Spec: height 40 px (`compact` 36), 1 px `border-strong` +
+  11 px padding = 12 px text inset, 14 px text, radius 8 px, `surface-raised` fill, `focus-ring`
+  outline, `text-muted` placeholder, `danger` border when invalid, 50 % disabled, `surface` read only;
+  icons 16 px at 12 px, text at 36 px; TextArea ≥ 3 rows.
+- `Button`: variants `primary`, `secondary` (outline), `ghost`, `danger`, `link`, `chip`; sizes `md` 40
+  (default), `sm` 32, `icon` 32, `icon-md` 40, `chip` 28, `inline`; `data-variant` / `data-size`
+  (`none` for null). `HeaderAction` (secondary, md, `data-header-action`, `icon` form 40 px square) for
+  every page-header action (Open Calendar, Select, New project/area/task/event/folder, Empty trash,
+  Complete/Reopen, the "…" menu); New folder moved into the Resources header. Segmented items and pills
+  32 px. `PageHeader`: a non-inline subtitle sits under the title row, so actions centre on the title.
+- Project and area page titles are edited in place (`TitleField`, `inline` variant; `PageHeader`
+  `titleEditor`, the `h1` kept visually hidden): save on blur or Enter, Esc reverts, empty title refused,
+  `PATCH { title, baseVersion }` through `useContainerTitleSaver` (one save at a time, base = the newer
+  of the focus version and our own last save, `markPending`, 409: cache `current`, toast, "Not saved —
+  Retry / Use theirs"); viewers and archived rows get the plain heading. The page's menu entry is "Edit
+  details" (`ContainerDialog withTitle={false}`: description, deadline, areas); the list pages keep
+  "Edit" with the title.
+- `Select` list in a portal (`ui/layer.tsx`: `Modal` and `Sheet` provide their content element, else
+  `document.body`), `position: fixed` placed from the trigger (origin measured, so a translated Modal
+  works), flips up, follows scroll, resize and option changes, closes when the field scrolls out of view;
+  it floats over the sheet without growing its scroll area. Escape is stopped only when it closes this
+  list; a click on the field's label closes an open list; no ids written onto foreign labels. Invite
+  Role: one accessible name ("Role", `label[for]`).
+- Every raw `input`, `select`, `textarea` and `button` in `apps/web/src` replaced (task and event
+  sheets, Repeat and Link editors, quick add, create dialogs, palette, pickers, document title,
+  Settings, Space settings, project/area pages, Inbox, Agenda, Tasks, Archive, Search, Calendar,
+  Sidebar, Toaster, …). ESLint `no-restricted-syntax` fails on JSX `input|select|textarea|button` in
+  `apps/web/src` outside `components/ui/` and tests; 10 whole-row targets (calendar blocks, history
+  rows, picker rows, "Add document" rows) carry `-- raw button: row target`.
+- `Page.tsx`: only `wide` (1100), `document`, `full`; every in-shell page is `wide` (Space settings and
+  Deleted spaces: a left-aligned 672 px box inside).
+- Tests: `controls.test.tsx` (15), Storybook "UI/Form controls" (Form Controls, Field Rows, four Theme ×
+  Style panels), `e2e/consistency.spec.ts` (field text inset 12 ± 1 px and shared column edge on the task
+  sheet, event sheet, Settings → Profile, New project dialog; title x equal on 10 pages at 1440 and
+  1920; header actions 40 px, secondary, centred on the title, at the right edge, exact ordered list per
+  page; the task sheet's scroll height unchanged with an open list, which follows a scroll; the Link
+  area dialog's list under its field, also after a reopen); `ContainerPage.test.tsx` (inline title:
+  blur, Enter, Esc, empty, archived, Enter + blur one PATCH, back-to-back saves, 409 and Retry);
+  `chooseOption` helper
+  for the new Select; visual and document snapshots regenerated; comparison pairs re-captured.
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check` exit 0; `pnpm test` exit 0 (web 45 files / 566
+  passed; api 215 passed, 249 skipped and collab 11 passed, 34 skipped without `DB_TEST_ADMIN_URL`);
+  `pnpm --filter @organizer/web test-storybook` exit 0 (24 files / 483 passed);
+  `pnpm --filter @organizer/web e2e` exit 0 (135 passed, 3 skipped). Strict review: approved.
+
+**Open**
+
+- Kept by decision: Assignee is a `Select` (not a `FieldButton`), task-sheet Projects & Areas stay chips.
+- `docs/design/compare/` is in `.gitignore`: the comparison pairs are on disk only.
+- "Creation action last" cannot fail on a real page yet: no header has a "New …" action next to another.
+- Review notes not done: on a reopen the flip-up height is measured at the previous width; a list
+  whose field scrolled out of view sits at the origin for one frame before it closes.
+
 ## 2026-12-27 · Web: one centred page container for header and content; wide-screen alignment
 
 Not committed yet.

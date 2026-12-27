@@ -20,10 +20,8 @@ export function AccountDeletedScreen() {
         it too.
       </p>
       <div className="flex flex-wrap justify-center gap-2">
-        <Button size="lg" onClick={() => void session.deleteAccount()}>
-          Delete sign-in account
-        </Button>
-        <SignOutButton size="lg" variant="outline" onSignOut={() => session.signOut()} />
+        <Button onClick={() => void session.deleteAccount()}>Delete sign-in account</Button>
+        <SignOutButton variant="secondary" onSignOut={() => session.signOut()} />
       </div>
     </main>
   );

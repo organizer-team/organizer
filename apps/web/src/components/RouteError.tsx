@@ -11,9 +11,7 @@ export function RouteErrorScreen({ onReload }: { onReload?: () => void }) {
       <p role="alert" className="max-w-md text-muted">
         This screen could not be shown. Reload to try again.
       </p>
-      <Button size="lg" onClick={onReload ?? (() => window.location.reload())}>
-        Reload
-      </Button>
+      <Button onClick={onReload ?? (() => window.location.reload())}>Reload</Button>
     </div>
   );
 }

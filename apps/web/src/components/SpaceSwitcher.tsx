@@ -2,6 +2,8 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import type { SpaceListEntry, SpaceRole } from '@organizer/shared';
 import { Check, ChevronsUpDown, Plus, Settings, Trash2 } from 'lucide-react';
 import { forwardRef, type ComponentProps } from 'react';
+import { Button } from './ui/button.tsx';
+import { cn } from '../lib/utils.ts';
 
 export const roleLabel: Record<SpaceRole, string> = {
   owner: 'Owner',
@@ -35,7 +37,16 @@ export interface SpaceSwitcherProps {
 
 const Trigger = forwardRef<HTMLButtonElement, ComponentProps<'button'>>(
   function Trigger(props, ref) {
-    return <button ref={ref} type="button" {...props} />;
+    return (
+      <Button
+        variant="ghost"
+        size={null}
+        ref={ref}
+        type="button"
+        {...props}
+        className={cn('justify-start text-left font-normal whitespace-normal', props.className)}
+      />
+    );
   },
 );
 

@@ -50,8 +50,7 @@ export function SignInScreen({
           {providers.map(({ idp, label }) => (
             <Button
               key={idp}
-              size="lg"
-              variant="outline"
+              variant="secondary"
               className={cn(
                 'h-12 w-full rounded-xl text-[15px] font-semibold',
                 idp === 'github' &&

@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { RepeatEditor, repeatChange } from './RepeatEditor.tsx';
+import { chooseOption } from '../../test/select.ts';
 
 const task = { repeatRule: null, repeatMode: 'by_schedule' as const, dueDate: '2030-01-18' };
 
@@ -130,7 +131,7 @@ describe('RepeatEditor', () => {
     const every = screen.getByLabelText('Every');
     await userEvent.clear(every);
     await userEvent.type(every, '3');
-    await userEvent.selectOptions(screen.getByLabelText('Unit'), 'days');
+    await chooseOption(screen.getByLabelText('Unit'), 'days');
     expect(preview()).toEqual(['18 Jan 2030', '21 Jan 2030', '24 Jan 2030']);
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(

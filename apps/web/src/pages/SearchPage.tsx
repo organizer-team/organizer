@@ -10,6 +10,7 @@ import { Button } from '../components/ui/button.tsx';
 import { pushRecent } from '../lib/recent.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
+import { SearchInput } from '../components/ui/field.tsx';
 
 // Search results (SR-*, NV-05): the query in the URL (`?q=`), type and place filters, "All spaces",
 // cursor loading and the hint when document text was not searched.
@@ -120,17 +121,15 @@ export function SearchPage() {
   );
 
   return (
-    <Page width="regular">
+    <Page width="wide">
       <PageHeader title="Search" />
       <label className="flex max-w-xl flex-col gap-1 text-sm">
         <span className="sr-only">Search</span>
-        <input
-          type="search"
+        <SearchInput
           aria-label="Search"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Search titles and document text"
-          className="rounded-md border border-border-strong bg-surface px-3 py-2 text-ink"
         />
       </label>
       <div className="mt-4 flex flex-wrap items-center gap-1">
@@ -161,7 +160,7 @@ export function SearchPage() {
         ) : search.isError && !isFetchNextPageError ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <p>Couldn’t search.</p>
-            <Button variant="outline" onClick={() => void search.refetch()}>
+            <Button variant="secondary" onClick={() => void search.refetch()}>
               Retry
             </Button>
           </div>
@@ -212,7 +211,7 @@ export function SearchPage() {
         {isFetchNextPageError && !isFetchingNextPage ? (
           <div role="alert" className="mt-4 flex items-center justify-center gap-3 text-sm">
             <span>Couldn’t load more</span>
-            <Button variant="outline" size="sm" onClick={() => void fetchNextPage()}>
+            <Button variant="secondary" size="sm" onClick={() => void fetchNextPage()}>
               Retry
             </Button>
           </div>
