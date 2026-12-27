@@ -1,5 +1,5 @@
 import type { LinkedItem } from '@organizer/shared';
-import { daysFromToday, formatDate, todayLocal, weekdayShort } from './dates.ts';
+import { daysFromToday, formatDate, formatTime24, todayLocal, weekdayShort } from './dates.ts';
 import { addedAgo, shortDate } from './inbox-meta.ts';
 import { describeRule } from './repeat.ts';
 
@@ -50,12 +50,7 @@ export function linkedDocumentMeta(item: LinkedItem, now = new Date()): string {
   return `Edited ${ago > 0 && ago < 7 ? weekdayShort(day) : formatDate(day, now)}`;
 }
 
-const hhmm = (d: Date) =>
-  new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(d);
+const hhmm = (d: Date) => formatTime24(d);
 
 /** A linked event's date column ("Thu 7 Jan") and time ("09:00–10:00", "All day"); null without data. */
 export function linkedEventMeta(item: LinkedItem): { date: string; time: string } | null {

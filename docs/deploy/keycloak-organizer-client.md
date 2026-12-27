@@ -75,12 +75,12 @@ comes from the realm's Offline Session Idle / Offline Session Max, not from SSO 
 a user stays signed in after a long time without activity. Sign-out revokes the token at
 `<issuer>/protocol/openid-connect/revoke`.
 
-- [ ] **Client scope `offline_access` assigned to the client as Optional.**
+- [x] **Client scope `offline_access` assigned to the client as Optional.**
       Where: Clients → `organizer` → tab **Client scopes** → **Add client scope** → tick
       `offline_access` → **Add** → **Optional** (if it is already listed, its **Assigned type**
       column must read `Optional`).
       Check: the list on that tab shows `offline_access` with assigned type `Optional`.
-- [ ] **Users of organizer have the realm role `offline_access`.** Normally it is a composite of the
+- [x] **Users of organizer have the realm role `offline_access`.** Normally it is a composite of the
       default roles; otherwise add it there (or grant it to the users of organizer).
       Where: Realm settings → tab **User registration** → **Default roles** (`default-roles-myapps`)
       → **Assign role** → filter by realm roles → `offline_access` → **Assign**.
@@ -88,12 +88,12 @@ a user stays signed in after a long time without activity. Sign-out revokes the 
       user → **Scope parameter**: add `offline_access` → **Generated access token**: `"scope"` contains
       `offline_access` (and `aud` still contains `organizer`, `resource_access.organizer.roles` still
       contains `user`).
-- [ ] **Offline Session Idle: 30 days** (proposed). A refresh within that time keeps the offline
+- [x] **Offline Session Idle: 30 days**. A refresh within that time keeps the offline
       session alive; the web refreshes about every 5 minutes while open.
       Where: Realm settings → tab **Sessions** → section **Offline session settings** → **Offline
       Session Idle** `30 Days` → **Save**.
       Check: the field reads `30 Days` after reloading the page.
-- [ ] **Offline Session Max Limited: On**, **Offline Session Max: 90 days** (proposed): the longest an
+- [x] **Offline Session Max Limited: On**, **Offline Session Max: 90 days**: the longest an
       offline session lives, whatever the activity; then the user signs in again.
       Where: Realm settings → tab **Sessions** → section **Offline session settings** → switch
       **Offline Session Max Limited** On → **Offline Session Max** `90 Days` → **Save**.
@@ -102,6 +102,11 @@ a user stays signed in after a long time without activity. Sign-out revokes the 
       clients that request `offline_access`; SSO Session Idle / Max are not changed by this section.
       Clients → `organizer` → **Advanced** → **Advanced settings**: **Client Offline Session Idle** /
       **Client Offline Session Max** stay empty (inherit the realm values).
+      Confirmed by the realm administrator 2026-12-27 (these four boxes; Evaluate showed
+      `offline_access` in `scope`).
+- [x] **Sign-out revokes only this device's offline session.** Verified on the production realm
+      2026-12-27: with two browsers signed in with offline tokens, signing out in one (revoke +
+      end-session) did not affect the other.
 - [ ] **Where a user sees and revokes organizer's offline sessions:** the account console
       `<issuer>/account/` → **Applications** (`<issuer>/account/applications`): Organizer is listed
       with "Offline access"; **Remove access** revokes its offline sessions on every device. The web

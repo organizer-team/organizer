@@ -746,7 +746,7 @@ Decision:
 
 - Organizer requests the scope `offline_access` (`OIDC_SCOPE` in `@organizer/shared` `oidc.ts`); its
   refresh token is then a Keycloak offline token bound to an offline session, whose lifetime is the
-  realm's Offline Session Idle (proposed 30 days) and Offline Session Max (proposed 90 days, limited).
+  realm's Offline Session Idle (30 days) and Offline Session Max (90 days, limited; set on the realm 2026-12-27).
   Those settings apply only to clients that request offline access.
 - Renewal uses only the `refresh_token` grant at the token endpoint (oidc-client-ts `signinSilent` with a
   stored refresh token; never an iframe or `prompt=none`), so it does not depend on the SSO session.
@@ -756,6 +756,9 @@ Decision:
 - Sign out revokes the refresh token at the revocation endpoint (RFC 7009, `token_type_hint=refresh_token`,
   `revokeRefreshToken` in `@organizer/shared`) before end-session; a failed revoke does not block the
   local sign-out (a note on the sign-in screen). Switch account and account deletion revoke too.
+  Verified on the production realm (2026-12-27): with two browsers signed in with offline tokens,
+  signing out in one (revoke + end-session) did not affect the other; the revocation endpoint revoked
+  only that device's offline session.
 - "Sign out everywhere" revokes this device's token and opens the Keycloak account console
   (Applications), where the user removes Organizer's offline access on all devices. Keycloak's Account
   REST API could do it without an administrator, but it needs a token with audience `account` and the
@@ -774,7 +777,13 @@ Mitigations:
   `unsafe-inline` or `unsafe-eval` for scripts, `object-src 'none'`, `base-uri 'self'`,
   `frame-ancestors 'none'`; `connect-src 'self' wss://organizer.zettelkast.com https://auth.zettelkast.com`
   limits where a script can send data (the revocation endpoint is on the Keycloak origin already
-  listed, so the CSP is unchanged).
+  listed, so the CSP is unchanged). `img-src 'self' data: https://*.googleusercontent.com
+  https://avatars.githubusercontent.com` (the avatar hosts of the two identity providers) closes
+  exfiltration through image requests to any other host. Residual risk: image requests to any
+  `*.googleusercontent.com` subdomain or to `avatars.githubusercontent.com` stay possible, and
+  whoever can serve or observe content on those hosts could see the request URLs (data an injected
+  script puts in them); `style-src 'unsafe-inline'` also lets injected styles load images, within
+  the same `img-src`.
 - Refresh-token rotation with reuse detection (Revoke Refresh Token On, Max Reuse 0): a stolen token
   that is used once makes the next refresh of either party fail, which ends the session.
 - Revocation on sign-out (and account switch or deletion), and "Sign out everywhere" through the account

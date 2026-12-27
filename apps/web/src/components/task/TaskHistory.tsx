@@ -6,7 +6,7 @@ import { useApi } from '../../api/context.tsx';
 import { entityKey } from '../../api/keys.ts';
 import { itemsOf } from '../../api/para.ts';
 import { refreshTask, useTaskRevisions } from '../../api/task.ts';
-import { formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
+import { formatTime24, formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
 import { showToast, showUpdateFailed } from '../../lib/toast.ts';
 import { Button } from '../ui/button.tsx';
 
@@ -37,8 +37,7 @@ export function describeTaskRevision(r: RevisionSummary): string {
 /** "Thu 3 Dec, 14:05" (day before month, as everywhere in the app). */
 const stamp = (at: string) => {
   const d = new Date(at);
-  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-  return `${formatWeekdayDate(todayLocal(d))}, ${time}`;
+  return `${formatWeekdayDate(todayLocal(d))}, ${formatTime24(d)}`;
 };
 
 /**

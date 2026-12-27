@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useSession } from '../auth/session.tsx';
 import { config } from '../config.ts';
 import { Button } from './ui/button.tsx';
+import { SignOutButton } from './SignOutButton.tsx';
 
 /** The API answered 403 `missing_email`: the token has no email address (ON-02 c2). */
 export const isMissingEmail = (err: unknown) =>
@@ -46,9 +47,7 @@ export function MissingEmailScreen() {
         <Button size="lg" onClick={switchAccount}>
           Try another account
         </Button>
-        <Button size="lg" variant="outline" onClick={() => void session.signOut()}>
-          Sign out
-        </Button>
+        <SignOutButton size="lg" variant="outline" onSignOut={() => session.signOut()} />
       </div>
     </main>
   );

@@ -1,5 +1,54 @@
 # Changelog
 
+## 2026-12-27 · Web: small fixes and doc updates after the offline-sessions rollout
+
+Not committed yet.
+
+**Changes**
+
+- Docs: ADR-027 and the "Offline sessions" checklist (`docs/deploy/keycloak-organizer-client.md`) record
+  the verified result on the production realm: signing out in one browser (revoke + end-session) did not
+  affect another; the revocation endpoint revokes only that device's offline session. Ticked: client
+  scope `offline_access` Optional, realm role `offline_access` in the default roles, Offline Session Idle
+  30 days, Offline Session Max Limited On / 90 days (the account-console box stays open).
+- CSP (`deploy/Caddyfile.organizer`, `deploy/Caddyfile.local`, `apps/web/README.md`, ADR-027): `img-src
+  'self' data: https://*.googleusercontent.com https://avatars.githubusercontent.com` (was `https:`);
+  ADR-027 states the residual risk (image requests to those hosts; `style-src 'unsafe-inline'`). An
+  avatar from another host shows the initials.
+- Sign-out (`apps/web/src/auth/oidc.tsx`, `refresher.ts`): no refresh runs and no refresh result shows
+  "Session expired" once sign-out started; the wait for the refresh lock is bounded by 5 s (then the
+  revoke counts as failed and the local sign-out goes on); a refresh that answers after a sign-out (this
+  tab or another, a sign-out generation counter) removes the stored user and revokes its rotated token.
+  New `SignOutButton`: "Signing out…", disabled while pending (Settings, missing email, account deleted,
+  no access screens).
+- Event panel: closing a new event with an unsaved typed title (e.g. carried from the Inbox capture)
+  creates it, waiting for a create already started by blur; invalid times or a failed create ask
+  "Discard new event?".
+- `lib/dates.ts` `formatTime24` (HH:mm): task history, `inbox-meta.ts` and `container-meta.ts` use it.
+- Tests: `oidc.test.tsx` (order test records the revoke; no dialog after sign-out with a queued refresh;
+  5 s lock bound; late refresh after sign-out), `SignOutButton.test.tsx`, `EventPanel.test.tsx`,
+  `TaskPanel.test.tsx` (14:05), `dates.test.ts`; e2e `offline-session.spec.ts`: without `offline_access`
+  granted the normal refresh token keeps the app usable (mock `scope` option).
+
+**Verified**
+
+- `pnpm test` exit 0 (29.7 s): web 536 passed; shared 210, rules 213, tokens 136, auth 27, editor 11
+  passed; api 215 passed, 249 skipped; collab 11 passed, 34 skipped; db 8 skipped (no
+  `DB_TEST_ADMIN_URL`; no API change).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check` exit 0.
+- `pnpm --filter @organizer/web e2e` exit 0: 99 passed, 2 skipped (28.1 s).
+- `pnpm --filter @organizer/web test-storybook` exit 0: 482 passed (25.5 s).
+- Strict review: round 1 rejected (late refresh after a bounded sign-out wait), round 2 approved.
+
+**Open**
+
+- The account-console (Applications) box of the checklist is still to verify.
+- No test yet for the cross-tab path of the late-refresh cleanup; the late `removeUser()` could remove a
+  sign-in made meanwhile in another tab (tiny window).
+- Event panel: closing with X during a successful create navigates to the new event, then to the close
+  target (untested; consider skipping the navigation when a close is waiting).
+- Collab cursors receive `avatarUrl`; not checked whether they draw it as an image under the new CSP.
+
 ## 2026-12-27 · Web: long-lived sign-in with offline tokens (`offline_access`)
 
 Not committed yet.

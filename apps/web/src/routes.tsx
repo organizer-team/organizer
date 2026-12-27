@@ -129,7 +129,7 @@ function RequireAuth() {
   if (!session.signedIn)
     return location.pathname.startsWith('/invite/') ? <InviteSignInPrompt /> : <RedirectToSignIn />;
   if (status.noAccess) {
-    return <NoAccessScreen onSignOut={() => void session.signOut()} />;
+    return <NoAccessScreen onSignOut={() => session.signOut()} />;
   }
   return (
     <>

@@ -758,6 +758,76 @@ describe('EventPanel', () => {
     );
   });
 
+  /** Opens the new-event panel the way the Inbox capture does, with a carried title. */
+  async function openCaptured(router: ReturnType<typeof renderAt>, title: string) {
+    await screen.findByText('calendar screen');
+    await act(() =>
+      router.navigate(`/s/${S}/calendar/events/new`, { state: { panel: true, title } }),
+    );
+    const p = await panel();
+    await waitFor(() => expect(within(p).getByLabelText('Title')).toHaveValue(title));
+    return p;
+  }
+
+  it('a carried title is saved when the panel is closed without Enter or blur', async () => {
+    const { calls } = eventServer(sampleEvent());
+    const router = renderAt(`/s/${S}/calendar`);
+    const p = await openCaptured(router, 'Dentist');
+    // Esc on the sheet (not in the field): the field never blurs before the close
+    fireEvent.keyDown(p, { key: 'Escape' });
+    await waitFor(() =>
+      expect(calls).toEqual([
+        expect.objectContaining({
+          method: 'POST',
+          path: '/api/events',
+          body: expect.objectContaining({ title: 'Dentist' }),
+        }),
+      ]),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar`));
+    expect(screen.queryByRole('dialog', { name: 'Discard new event?' })).toBeNull();
+  });
+
+  it('a carried title that cannot be saved asks "Discard new event?" on close', async () => {
+    eventServer(sampleEvent());
+    server.use(
+      http.post(`${API}/api/events`, () =>
+        HttpResponse.json({ error: 'internal_error' }, { status: 500 }),
+      ),
+    );
+    const router = renderAt(`/s/${S}/calendar`);
+    const p = await openCaptured(router, 'Dentist');
+    fireEvent.keyDown(p, { key: 'Escape' });
+    const ask = await screen.findByRole('dialog', { name: 'Discard new event?' });
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Discard new event?' })).toBeNull(),
+    );
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/new`);
+    expect(within(p).getByLabelText('Title')).toHaveValue('Dentist');
+    await userEvent.click(within(p).getByRole('button', { name: 'Close event' }));
+    const again = await screen.findByRole('dialog', { name: 'Discard new event?' });
+    await userEvent.click(within(again).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar`));
+  });
+
+  it('Close clicked while the blur-started create fails asks "Discard new event?"', async () => {
+    eventServer(sampleEvent());
+    server.use(
+      http.post(`${API}/api/events`, () =>
+        HttpResponse.json({ error: 'internal_error' }, { status: 500 }),
+      ),
+    );
+    const router = renderAt(`/s/${S}/calendar`);
+    const p = await openCaptured(router, 'Dentist');
+    // the click blurs the title (the create starts), then closes
+    await userEvent.click(within(p).getByRole('button', { name: 'Close event' }));
+    const ask = await screen.findByRole('dialog', { name: 'Discard new event?' });
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/new`);
+    await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(within(p).getByLabelText('Title')).toHaveValue('Dentist');
+  });
+
   it('project page: Add event opens the panel; the new event is linked to the project', async () => {
     const p = plainProject(project(1));
     server.use(

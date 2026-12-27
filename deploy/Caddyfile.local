@@ -8,7 +8,7 @@
 :5173 {
 	encode zstd gzip
 	header {
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-LIqkK0TXjoXNqQiuIVyVAKTtnq+j9xiZUnboCQnjCII='; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self' ws://localhost:5173 https://auth.zettelkast.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://auth.zettelkast.com; object-src 'none'"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-LIqkK0TXjoXNqQiuIVyVAKTtnq+j9xiZUnboCQnjCII='; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.googleusercontent.com https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self' ws://localhost:5173 https://auth.zettelkast.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://auth.zettelkast.com; object-src 'none'"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}

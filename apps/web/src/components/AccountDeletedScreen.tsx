@@ -1,6 +1,7 @@
 import { ApiError } from '@organizer/shared';
 import { useSession } from '../auth/session.tsx';
 import { Button } from './ui/button.tsx';
+import { SignOutButton } from './SignOutButton.tsx';
 
 /** The API answered 403 `account_deleted`: this sign-in belongs to a deleted Organizer account. */
 export const isAccountDeleted = (err: unknown) =>
@@ -22,9 +23,7 @@ export function AccountDeletedScreen() {
         <Button size="lg" onClick={() => void session.deleteAccount()}>
           Delete sign-in account
         </Button>
-        <Button size="lg" variant="outline" onClick={() => void session.signOut()}>
-          Sign out
-        </Button>
+        <SignOutButton size="lg" variant="outline" onSignOut={() => session.signOut()} />
       </div>
     </main>
   );

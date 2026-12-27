@@ -1204,6 +1204,33 @@ describe('sheet header (TaskDetail.dc.html)', () => {
     );
     expect(await titleBox()).toHaveValue('Task 1');
   });
+
+  it('History shows 24-hour times (14:05, never 2:05 PM)', async () => {
+    taskServer([t1()]);
+    server.use(
+      http.get(`${API}/api/tasks/:id/revisions`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              version: 1,
+              authorIds: [sampleMe.id],
+              changedFields: [],
+              createdAt: new Date(2026, 11, 3, 14, 5).toISOString(),
+              kind: 'edit',
+            },
+          ],
+          nextCursor: null,
+        }),
+      ),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const sheet = await panel();
+    await titleBox();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'History' }));
+    const history = await within(sheet).findByRole('region', { name: 'Task history' });
+    expect(await within(history).findByText(/, 14:05$/)).toBeVisible();
+    expect(history).not.toHaveTextContent(/PM|AM/);
+  });
 });
 
 /** Runs `fn` with the device locale forced to en-US (whose default order is "Dec 3"). */

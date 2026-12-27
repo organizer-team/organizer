@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { useSession } from '../auth/session.tsx';
 import { config } from '../config.ts';
 import { Button } from '../components/ui/button.tsx';
+import { SignOutButton } from '../components/SignOutButton.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { cn } from '../lib/utils.ts';
@@ -302,9 +303,7 @@ function AccountSection() {
       </h2>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-sm text-ink">Sign out on this device</span>
-        <Button variant="outline" onClick={() => void session.signOut()}>
-          Sign out
-        </Button>
+        <SignOutButton variant="outline" onSignOut={() => session.signOut()} />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -314,9 +313,9 @@ function AccountSection() {
             Organizer’s sessions on your other devices.
           </span>
         </div>
-        <Button variant="outline" onClick={() => void session.signOutEverywhere()}>
+        <SignOutButton variant="outline" onSignOut={() => session.signOutEverywhere()}>
           Sign out everywhere
-        </Button>
+        </SignOutButton>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <span className="text-sm text-ink">Delete your account and your personal space</span>

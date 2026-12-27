@@ -70,6 +70,8 @@ export async function mockOidc(
     ssoExpired?: boolean;
     /** The revocation endpoint's status (default 200). */
     revokeStatus?: number;
+    /** The scope the token endpoint grants (default with `offline_access`). */
+    scope?: string;
   } = {},
 ): Promise<OidcMock> {
   const seen: OidcMock = { authorize: [], grants: [], logout: [], revoke: [] };
@@ -106,7 +108,7 @@ export async function mockOidc(
         return json(route, 400, { error: 'invalid_grant' });
       if (grant !== 'refresh_token' && opts.ssoExpired)
         return json(route, 400, { error: 'invalid_grant' });
-      return json(route, 200, tokens(opts.expiresIn ?? 300));
+      return json(route, 200, tokens(opts.expiresIn ?? 300, opts.scope));
     }
     if (url.pathname.endsWith('/revoke')) {
       seen.revoke.push(new URLSearchParams(req.postData() ?? ''));
