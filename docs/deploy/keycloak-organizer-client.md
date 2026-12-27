@@ -107,15 +107,18 @@ a user stays signed in after a long time without activity. Sign-out revokes the 
 - [x] **Sign-out revokes only this device's offline session.** Verified on the production realm
       2026-12-27: with two browsers signed in with offline tokens, signing out in one (revoke +
       end-session) did not affect the other.
-- [ ] **Where a user sees and revokes organizer's offline sessions:** the account console
-      `<issuer>/account/` → **Applications** (`<issuer>/account/applications`): Organizer is listed
-      with "Offline access"; **Remove access** revokes its offline sessions on every device. The web
+- [x] **Where a user sees and revokes organizer's offline sessions:** the account console
+      `<issuer>/account/` → **Applications** (`<issuer>/account/applications`; the user signs in to
+      the account console first): Organizer is listed as "Internal, Offline access"; **End
+      application session** revokes its offline sessions on every device. The web
       app's Settings → Account → **Sign out everywhere** opens this page. (**Device activity** lists
       SSO sessions, not offline tokens.) Administrators: Users → the user → tab **Sessions** shows
       offline sessions too (type `Offline`), each with **Sign out**.
       Check: after a sign-in to Organizer, the Applications page lists Organizer with offline
-      access; after **Remove access**, Organizer's next refresh fails and it shows "Session expired".
-- [ ] **Check after applying:** sign in to Organizer, then in the browser devtools the stored user
+      access; after **End application session**, Organizer's next refresh fails and it shows
+      "Session expired". Verified 2026-12-27: the page and the Organizer entry with offline access
+      are shown as described.
+- [x] **Check after applying:** sign in to Organizer, then in the browser devtools the stored user
       (localStorage `oidc.user:…`) has `scope` containing `offline_access` (without it the app logs
       once "offline_access was not granted" in the console and works with the SSO session's
       lifetime). Sign out → the network log shows a `POST …/protocol/openid-connect/revoke` (200)
