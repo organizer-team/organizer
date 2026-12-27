@@ -21,3 +21,4 @@ export * from './search.js';
 export * from './trash.js';
 export * from './client.js';
 export * from './live-client.js';
+export * from './oidc.js';

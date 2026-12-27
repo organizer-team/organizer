@@ -203,7 +203,7 @@ test('403 missing_email: the missing-email screen, no Retry', async ({ page }) =
     /\/account$/,
   );
   await expect(page.getByRole('button', { name: 'Try another account' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
 });
 

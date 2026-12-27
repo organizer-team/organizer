@@ -47,6 +47,23 @@ describe('createAccessTokenVerifier', () => {
     expect(claims.sub).toBe('user-1');
   });
 
+  it('accepts an access token issued with an offline token (offline_access in scope) unchanged', async () => {
+    const { verifier, sign } = await setup();
+    const base = { email: 'a@b.c', name: 'A', email_verified: true };
+    const online = await verifier.verify(await sign({ ...base, scope: 'openid profile email' }));
+    const offline = await verifier.verify(
+      await sign({
+        ...base,
+        scope: 'openid profile email offline_access',
+        realm_access: { roles: ['offline_access', 'default-roles-myapps'] },
+      }),
+    );
+    expect(offline.aud).toEqual(['organizer', 'account']);
+    expect(offline.azp).toBe('organizer');
+    expect(offline.resource_access).toEqual({ organizer: { roles: ['user'] } });
+    expect(toAuthUser(offline)).toEqual(toAuthUser(online));
+  });
+
   it('rejects a token without the client role user with reason no_access', async () => {
     const { verifier, sign } = await setup();
     for (const resource_access of [

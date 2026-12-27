@@ -42,7 +42,16 @@ variable has a dev default for http://localhost:5173:
 ## Sign-in and session
 
 - `oidc-client-ts` + `react-oidc-context` (`src/auth/oidc.tsx`); screens only use `useSession()`
-  (`src/auth/session.tsx`). Scope `openid profile email`; `kc_idp_hint=google|github` per button.
+  (`src/auth/session.tsx`). Scope `openid profile email offline_access` (`OIDC_SCOPE` in
+  `@organizer/shared` `oidc.ts`); `kc_idp_hint=google|github` per button.
+- Sign-in lifetime (ADR-027): with `offline_access` the refresh token is an offline token, bound to
+  a Keycloak offline session instead of the SSO session. A refresh (the `refresh_token` grant at the
+  token endpoint only, never an iframe or `prompt=none`) therefore works after hours of inactivity or
+  a sleeping device, until the realm's Offline Session Idle (time without a refresh) or Offline Session
+  Max passes, or the session is revoked; then the refresh fails with `invalid_grant` and the app
+  shows "Session expired" as before. If Keycloak does not grant `offline_access` (token `scope`
+  without it), the app keeps the normal refresh token (lifetime = the SSO session) and logs one
+  console warning per page session; sign-in never fails because of it.
 - Tokens live in localStorage (`oidc.user:<authority>:organizer`), shared by the tabs. Automatic silent
   renew is off: the app renews 60 s before expiry under one Web Lock (`organizer.token-refresh`,
   `src/auth/refresher.ts`) and skips its refresh when the stored access token is no longer the one it
@@ -53,7 +62,13 @@ variable has a dev default for http://localhost:5173:
 - A failed refresh (online) shows "Session expired" with "Sign in again" (the current URL is the
   return target). Any protected URL opened while signed out goes to `/signin` and is reopened after
   the callback (`organizer.returnTo`, same-origin paths only, valid for less than
-  1 hour). Sign-out: end-session with `id_token_hint` and `post_logout_redirect_uri`.
+  1 hour). Sign-out: the refresh token is revoked at Keycloak's revocation endpoint (discovery
+  `revocation_endpoint`, `token_type_hint=refresh_token`; `revokeRefreshToken` in `@organizer/shared`,
+  under the refresh Web Lock so it is the latest token), then the stored user is removed, the other
+  tabs are told, then end-session with `id_token_hint` and `post_logout_redirect_uri`. A failed
+  revoke (network, non-2xx, 5 s timeout) never blocks the sign-out: a note waits in sessionStorage
+  (`organizer.signout-note`, `src/auth/signout-note.ts`) and the sign-in screen shows it once.
+  "Try another account" and account deletion revoke the same way (no note) before dropping the tokens.
 - API client: `createApiClient` in `@organizer/shared` (`client.ts`, no DOM or React; reusable by the
   mobile app): 401 → one refresh (for the token that request used) → one retry → session
   expired; 403 `no_access` → the "No access" screen; 503 `auth_unavailable` → "Can't reach the server, retrying…" (after `Retry-After`); a
@@ -315,7 +330,10 @@ Structure as in `docs/design/mockups/` (pairs in `docs/design/compare/`):
   the space, `personal_space`).
 - Profile & settings `/settings`: display name autosaved (600 ms after typing and on blur; empty =
   the sign-in name, `displayName: null`), avatar and email from the sign-in account; Sign out
-  everywhere (Keycloak end-session); Delete account: explanation, the spaces from
+  (this device: revoke, end-session); Sign out everywhere (`Session.signOutEverywhere()`: revokes this
+  device's token, signs out locally and opens the Keycloak account console's Applications page,
+  `<authority>/account/applications`, where the user ends Organizer's offline sessions on the other
+  devices; organizer tokens cannot call Keycloak's Account REST API, ADR-027); Delete account: explanation, the spaces from
   `GET /api/me/deletion-check` block it, the email typed (case-insensitive), `DELETE /api/me`, then
   `Session.deleteAccount()` drops our tokens only and starts an auth request with
   `kc_action=delete_account`. The callback with `kc_action_status=cancelled|error` shows "Your sign-in
@@ -351,7 +369,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-<hash of 
 ```
 
 `connect-src`: only the app itself, the API (if on another origin; also SSE) and the collab
-`wss://` origin (`VITE_COLLAB_URL`, when not same origin) and Keycloak (discovery, token, end-session). `img-src https:` is for
+`wss://` origin (`VITE_COLLAB_URL`, when not same origin) and Keycloak (discovery, token, revoke, end-session). `img-src https:` is for
 avatar URLs from the identity provider (`picture`). Recompute the script hash when the inline script
 in `index.html` changes.
 

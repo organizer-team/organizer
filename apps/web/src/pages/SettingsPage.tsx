@@ -307,6 +307,18 @@ function AccountSection() {
         </Button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-sm text-ink">Sign out everywhere</span>
+          <span className="text-sm text-muted">
+            Signs out here, then opens your sign-in account’s Applications page, where you can end
+            Organizer’s sessions on your other devices.
+          </span>
+        </div>
+        <Button variant="outline" onClick={() => void session.signOutEverywhere()}>
+          Sign out everywhere
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <span className="text-sm text-ink">Delete your account and your personal space</span>
         <Button variant="destructive" onClick={() => setDeleting(true)}>
           Delete account

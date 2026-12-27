@@ -1,5 +1,51 @@
 # Changelog
 
+## 2026-12-27 · Web: long-lived sign-in with offline tokens (`offline_access`)
+
+Not committed yet.
+
+**Changes**
+
+- Web (`apps/web/src/auth/oidc.tsx`): requests `openid profile email offline_access`, so the refresh token
+  is an offline token (lifetime: the realm's Offline Session Idle / Max, not SSO Session Idle); refresh,
+  rotation, the single-refresher Web Lock and the stale-token checks are unchanged; `invalid_grant` still
+  shows "Session expired". Not granted: works with the normal refresh token, one console warning.
+- Sign out: revokes the refresh token (`revocation_endpoint`, `token_type_hint=refresh_token`, 5 s
+  timeout, under the refresher's lock), then removes the user, tells the other tabs, then end-session with
+  `id_token_hint`; a failed revoke never blocks it and the sign-in screen shows a note once
+  (`signout-note.ts`, sessionStorage across the redirect). Switch account and delete account also revoke.
+- Settings → Account: "Sign out everywhere" revokes this device's token, signs out locally and opens the
+  account console's Applications page (`<issuer>/account/applications`), one explanatory sentence. The
+  Account REST API is not used (needs the `account` audience and `manage-account`).
+- `packages/shared` `oidc.ts`: `OIDC_SCOPE`, `hasOfflineAccess`, `revocationEndpointOf`,
+  `accountApplicationsUrl`, `revokeRefreshToken` (for the future mobile client).
+- API: unchanged; `packages/auth` test: a token with `offline_access` in `scope` is accepted, same user.
+- Docs: "Offline sessions" checklist in `docs/deploy/keycloak-organizer-client.md`; ADR-027 (offline tokens
+  in browser storage); `apps/web/README.md`; CLAUDE.md Auth.
+- Tests: unit tests in `oidc.test.tsx` and `packages/shared/src/oidc.test.ts`; Playwright
+  `e2e/offline-session.spec.ts` (2 h idle with the SSO session gone refreshes silently; sign-out calls
+  revoke; a failed revoke still signs out with the note); `auth.spec.ts` expects the new scope.
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check` exit 0.
+- `pnpm test` exit 0 (30 s): web 526 passed; shared 210, auth 27, rules 213, tokens 136, editor 11 passed;
+  api 215 passed, 249 skipped; collab 11 passed, 34 skipped; db 8 skipped (no `DB_TEST_ADMIN_URL`).
+- After the e2e fix: `pnpm --filter @organizer/web test` exit 0 (526 passed, 24 s);
+  `pnpm --filter @organizer/web e2e` exit 0: 98 passed, 2 skipped (27.8 s).
+- Strict review: approved, minor comments only.
+
+**Open**
+
+- To check on the real realm: Keycloak's revocation endpoint may revoke every offline session of the
+  client for that user (sign-out on one device would end the others); test with two browsers before
+  release and record the result in ADR-027. The account console URL and some checklist labels are
+  unverified.
+- Review minors: the lock is released before the user is removed (a queued refresh may flash "Session
+  expired"); the Web Lock wait is not bounded by the 5 s timeout and the button shows no pending state;
+  ADR-027 overstates the CSP (`img-src https:` still allows exfiltration); the sign-out order test does not
+  record the revoke; the mock's `scope` parameter is unused (no fallback e2e).
+
 ## 2026-12-27 · Web: no second "Session expired" right after signing in again
 
 Not committed yet.

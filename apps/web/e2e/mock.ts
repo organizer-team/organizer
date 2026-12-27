@@ -2,7 +2,7 @@ import type { Page, Route } from '@playwright/test';
 import type { Relay } from './collab-relay.ts';
 
 /**
- * A mocked Keycloak (discovery, authorize, token, end-session) and API for the e2e tests: no real
+ * A mocked Keycloak (discovery, authorize, token, revoke, end-session) and API for the e2e tests: no real
  * Keycloak in CI. The app is built with these URLs (playwright.config.ts `webServer.env`).
  */
 export const AUTHORITY = 'https://auth.e2e.test/realms/myapps';
@@ -31,7 +31,7 @@ async function json(route: Route, status: number, body: unknown) {
   });
 }
 
-function tokens(expiresIn: number) {
+function tokens(expiresIn: number, scope = 'openid profile email offline_access') {
   const now = Math.floor(Date.now() / 1000);
   const claims = {
     iss: AUTHORITY,
@@ -46,7 +46,7 @@ function tokens(expiresIn: number) {
     refresh_token: `refresh-${now}-${Math.random()}`,
     token_type: 'Bearer',
     expires_in: expiresIn,
-    scope: 'openid profile email',
+    scope,
   };
 }
 
@@ -57,13 +57,22 @@ export interface OidcMock {
   grants: string[];
   /** End-session requests seen. */
   logout: URLSearchParams[];
+  /** Revocation requests seen (their form). */
+  revoke: URLSearchParams[];
 }
 
 export async function mockOidc(
   page: Page,
-  opts: { expiresIn?: number; refreshFails?: boolean } = {},
+  opts: {
+    expiresIn?: number;
+    refreshFails?: boolean;
+    /** The SSO session is gone: only refresh_token grants (offline tokens) succeed. */
+    ssoExpired?: boolean;
+    /** The revocation endpoint's status (default 200). */
+    revokeStatus?: number;
+  } = {},
 ): Promise<OidcMock> {
-  const seen: OidcMock = { authorize: [], grants: [], logout: [] };
+  const seen: OidcMock = { authorize: [], grants: [], logout: [], revoke: [] };
   await page.route(`${AUTHORITY}/**`, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -75,6 +84,7 @@ export async function mockOidc(
         authorization_endpoint: `${base}/auth`,
         token_endpoint: `${base}/token`,
         end_session_endpoint: `${base}/logout`,
+        revocation_endpoint: `${base}/revoke`,
         userinfo_endpoint: `${base}/userinfo`,
         jwks_uri: `${base}/certs`,
         code_challenge_methods_supported: ['S256'],
@@ -82,6 +92,7 @@ export async function mockOidc(
     }
     if (url.pathname.endsWith('/auth')) {
       seen.authorize.push(url.searchParams);
+      if (opts.ssoExpired) return route.fulfill({ status: 200, body: 'Keycloak login page' });
       const back = new URL(url.searchParams.get('redirect_uri')!);
       back.searchParams.set('code', 'code-1');
       back.searchParams.set('state', url.searchParams.get('state')!);
@@ -93,7 +104,13 @@ export async function mockOidc(
       seen.grants.push(grant);
       if (grant === 'refresh_token' && opts.refreshFails)
         return json(route, 400, { error: 'invalid_grant' });
+      if (grant !== 'refresh_token' && opts.ssoExpired)
+        return json(route, 400, { error: 'invalid_grant' });
       return json(route, 200, tokens(opts.expiresIn ?? 300));
+    }
+    if (url.pathname.endsWith('/revoke')) {
+      seen.revoke.push(new URLSearchParams(req.postData() ?? ''));
+      return route.fulfill({ status: opts.revokeStatus ?? 200, headers: cors });
     }
     if (url.pathname.endsWith('/logout')) {
       seen.logout.push(url.searchParams);

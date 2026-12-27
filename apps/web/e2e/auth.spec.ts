@@ -15,7 +15,7 @@ test('sign-in button → callback → shell with the real user and spaces', asyn
   expect(q.get('kc_idp_hint')).toBe('github');
   expect(q.get('code_challenge_method')).toBe('S256');
   expect(q.get('client_id')).toBe('organizer');
-  expect(q.get('scope')).toBe('openid profile email');
+  expect(q.get('scope')).toBe('openid profile email offline_access');
   expect(oidc.grants).toEqual(['authorization_code']);
   await expect(page.getByText('Alex Morgan')).toBeVisible();
   await expect(page.getByText('alex@example.com')).toBeVisible();
@@ -143,7 +143,7 @@ test('sign out ends the session at Keycloak with id_token_hint', async ({ page }
   const oidc = await mockOidc(page);
   await mockApi(page);
   await page.goto('/settings/account');
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect.poll(() => oidc.logout.length).toBe(1);
   await expect(page).toHaveURL(/\/signin$/);
   expect(await page.evaluate((k) => localStorage.getItem(k), USER_KEY)).toBeNull();
@@ -156,7 +156,7 @@ test('sign out in one tab signs out the other tab', async ({ page, context }) =>
   const oidc = await mockOidc(page);
   await mockApi(page);
   await page.goto('/settings/account');
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
 
   // the second tab is signed in through the shared localStorage only: it must not seed it again
   const other = await context.newPage();
@@ -166,7 +166,7 @@ test('sign out in one tab signs out the other tab', async ({ page, context }) =>
   await expect(other.getByRole('heading', { level: 1, name: 'Tasks' })).toBeVisible();
   await other.evaluate(() => Object.assign(window, { e2eSameDocument: true }));
 
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(other).toHaveURL(/\/signin$/);
   await expect(other.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
   // it followed the other tab: no reload, no request of its own

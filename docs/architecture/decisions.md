@@ -731,3 +731,54 @@ route, median of 5), limits 10 / 100, in ms:
 
 `ab` is unchanged (its title pass fills the page, so the text pass never ran); the data is regenerated
 by the seed scripts with random words, so absolute numbers differ from the table above.
+
+## ADR-027: Offline tokens in browser storage
+
+- Status: Accepted (2026-12-27); implemented (2026-12-27)
+- Date: 2026-12-27
+
+Context: users of the web app (and later the mobile app) must not sign in again after 30 minutes
+without activity. The realm-wide SSO Session Idle (30 min) stays unchanged. The web is a public client
+(Authorization Code + PKCE, no backend for frontend) that keeps its tokens in localStorage, shared by
+the tabs (refresh under one Web Lock).
+
+Decision:
+
+- Organizer requests the scope `offline_access` (`OIDC_SCOPE` in `@organizer/shared` `oidc.ts`); its
+  refresh token is then a Keycloak offline token bound to an offline session, whose lifetime is the
+  realm's Offline Session Idle (proposed 30 days) and Offline Session Max (proposed 90 days, limited).
+  Those settings apply only to clients that request offline access.
+- Renewal uses only the `refresh_token` grant at the token endpoint (oidc-client-ts `signinSilent` with a
+  stored refresh token; never an iframe or `prompt=none`), so it does not depend on the SSO session.
+  `invalid_grant` (offline session revoked or expired) shows "Session expired" as before.
+- When Keycloak does not grant `offline_access`, the normal refresh token is used (lifetime the SSO
+  session) and one console warning is logged; sign-in never breaks.
+- Sign out revokes the refresh token at the revocation endpoint (RFC 7009, `token_type_hint=refresh_token`,
+  `revokeRefreshToken` in `@organizer/shared`) before end-session; a failed revoke does not block the
+  local sign-out (a note on the sign-in screen). Switch account and account deletion revoke too.
+- "Sign out everywhere" revokes this device's token and opens the Keycloak account console
+  (Applications), where the user removes Organizer's offline access on all devices. Keycloak's Account
+  REST API could do it without an administrator, but it needs a token with audience `account` and the
+  role `manage-account`; organizer tokens carry neither (the audience mapper adds `organizer`), and
+  adding them would let an exfiltrated organizer token manage the Keycloak account. Not used.
+- Access tokens are unchanged (same `aud`, `azp`, client role `user`; `scope` additionally lists
+  `offline_access`); the API needs no change.
+
+Risk: the offline token sits in localStorage, readable by any script running in the page. An XSS
+could exfiltrate a token that stays valid for up to Offline Session Max (instead of the SSO session),
+also after the tab is closed.
+
+Mitigations:
+
+- Strict Content Security Policy (`deploy/Caddyfile.organizer`): `script-src 'self'` plus one hash, no
+  `unsafe-inline` or `unsafe-eval` for scripts, `object-src 'none'`, `base-uri 'self'`,
+  `frame-ancestors 'none'`; `connect-src 'self' wss://organizer.zettelkast.com https://auth.zettelkast.com`
+  limits where a script can send data (the revocation endpoint is on the Keycloak origin already
+  listed, so the CSP is unchanged).
+- Refresh-token rotation with reuse detection (Revoke Refresh Token On, Max Reuse 0): a stolen token
+  that is used once makes the next refresh of either party fail, which ends the session.
+- Revocation on sign-out (and account switch or deletion), and "Sign out everywhere" through the account
+  console.
+- Offline Session Max bounds the life of any token; Offline Session Idle ends unused ones.
+- Revisit if the client gets a backend (BFF with httpOnly cookies) or when the mobile app keeps the
+  token in the platform's secure storage instead.

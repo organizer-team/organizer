@@ -67,6 +67,61 @@ Needed by the web sign-in (Authorization Code + PKCE, `apps/web`) and by the API
       Recorded 2026-12-26: SSO Session Idle 30 min, SSO Session Max 10 h (realm values, shared with
       the other apps on the realm); client overrides empty.
 
+## Offline sessions
+
+The web client requests the scope `openid profile email offline_access`, so its refresh token is an
+**offline token** bound to an offline session (ADR-027 in `docs/architecture/decisions.md`). Its lifetime
+comes from the realm's Offline Session Idle / Offline Session Max, not from SSO Session Idle / Max, so
+a user stays signed in after a long time without activity. Sign-out revokes the token at
+`<issuer>/protocol/openid-connect/revoke`.
+
+- [ ] **Client scope `offline_access` assigned to the client as Optional.**
+      Where: Clients → `organizer` → tab **Client scopes** → **Add client scope** → tick
+      `offline_access` → **Add** → **Optional** (if it is already listed, its **Assigned type**
+      column must read `Optional`).
+      Check: the list on that tab shows `offline_access` with assigned type `Optional`.
+- [ ] **Users of organizer have the realm role `offline_access`.** Normally it is a composite of the
+      default roles; otherwise add it there (or grant it to the users of organizer).
+      Where: Realm settings → tab **User registration** → **Default roles** (`default-roles-myapps`)
+      → **Assign role** → filter by realm roles → `offline_access` → **Assign**.
+      Check: Clients → `organizer` → tab **Client scopes** → sub-tab **Evaluate** → **Users**: pick a
+      user → **Scope parameter**: add `offline_access` → **Generated access token**: `"scope"` contains
+      `offline_access` (and `aud` still contains `organizer`, `resource_access.organizer.roles` still
+      contains `user`).
+- [ ] **Offline Session Idle: 30 days** (proposed). A refresh within that time keeps the offline
+      session alive; the web refreshes about every 5 minutes while open.
+      Where: Realm settings → tab **Sessions** → section **Offline session settings** → **Offline
+      Session Idle** `30 Days` → **Save**.
+      Check: the field reads `30 Days` after reloading the page.
+- [ ] **Offline Session Max Limited: On**, **Offline Session Max: 90 days** (proposed): the longest an
+      offline session lives, whatever the activity; then the user signs in again.
+      Where: Realm settings → tab **Sessions** → section **Offline session settings** → switch
+      **Offline Session Max Limited** On → **Offline Session Max** `90 Days` → **Save**.
+      Check: both values remain after reloading the page.
+      Note: Offline Session Idle and Offline Session Max apply only to offline sessions, that is to
+      clients that request `offline_access`; SSO Session Idle / Max are not changed by this section.
+      Clients → `organizer` → **Advanced** → **Advanced settings**: **Client Offline Session Idle** /
+      **Client Offline Session Max** stay empty (inherit the realm values).
+- [ ] **Where a user sees and revokes organizer's offline sessions:** the account console
+      `<issuer>/account/` → **Applications** (`<issuer>/account/applications`): Organizer is listed
+      with "Offline access"; **Remove access** revokes its offline sessions on every device. The web
+      app's Settings → Account → **Sign out everywhere** opens this page. (**Device activity** lists
+      SSO sessions, not offline tokens.) Administrators: Users → the user → tab **Sessions** shows
+      offline sessions too (type `Offline`), each with **Sign out**.
+      Check: after a sign-in to Organizer, the Applications page lists Organizer with offline
+      access; after **Remove access**, Organizer's next refresh fails and it shows "Session expired".
+- [ ] **Check after applying:** sign in to Organizer, then in the browser devtools the stored user
+      (localStorage `oidc.user:…`) has `scope` containing `offline_access` (without it the app logs
+      once "offline_access was not granted" in the console and works with the SSO session's
+      lifetime). Sign out → the network log shows a `POST …/protocol/openid-connect/revoke` (200)
+      before the end-session redirect.
+
+Rollout order: the client works in both orders. Deployed before the Keycloak changes, Keycloak does
+not grant `offline_access` (the client scope is not assigned), the token keeps the normal refresh
+token and only a console warning is logged. Recommended: apply this section in Keycloak first, then
+deploy, so every sign-in after the deploy gets an offline token at once. Users signed in before the
+deploy keep their normal refresh token until they sign in again.
+
 ## Identity providers (`kc_idp_hint`)
 
 The sign-in screen sends `kc_idp_hint=google` or `kc_idp_hint=github`, so the identity provider aliases

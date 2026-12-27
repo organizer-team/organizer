@@ -18,6 +18,14 @@ let discoveryFails = false;
 let refreshes: string[] = [];
 /** When set, the token endpoint waits for it and then answers 400 invalid_grant. */
 let refreshRejectAfter: Promise<void> | null = null;
+/** Every network call: `discovery`, `token:<grant_type>`, `revoke`. */
+let calls: string[] = [];
+/** The tokens revoked (form `token`) and their `token_type_hint`. */
+let revoked: string[] = [];
+/** The revocation endpoint's answer: a status, or 'network' (fetch rejects). */
+let revokeAnswer: number | 'network' = 200;
+/** The scope the token endpoint grants. */
+let grantedScope = 'openid profile email offline_access';
 
 function userString(n: number, iat: number, extra: object = {}) {
   const claims = { iss: 'x', sub: 'sub-1', aud: 'organizer', iat, exp: iat + 3600 };
@@ -26,7 +34,7 @@ function userString(n: number, iat: number, extra: object = {}) {
     access_token: `access-${n}`,
     refresh_token: `refresh-${n}`,
     token_type: 'Bearer',
-    scope: 'openid profile email',
+    scope: grantedScope,
     profile: claims,
     expires_at: nowSec() + 3600,
     ...extra,
@@ -38,9 +46,22 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
   if (url.endsWith('/.well-known/openid-configuration')) {
+    calls.push('discovery');
     if (discoveryFails) throw new TypeError('Failed to fetch');
-    return json({ issuer: 'x', token_endpoint: 'https://kc.test/token' });
+    return json({
+      issuer: 'x',
+      token_endpoint: 'https://kc.test/token',
+      revocation_endpoint: 'https://kc.test/revoke',
+    });
   }
+  const form = new URLSearchParams(String(init?.body));
+  if (url.endsWith('/protocol/openid-connect/revoke') || url === 'https://kc.test/revoke') {
+    calls.push('revoke');
+    if (revokeAnswer === 'network') throw new TypeError('Failed to fetch');
+    revoked.push(`${form.get('token')}:${form.get('token_type_hint')}:${form.get('client_id')}`);
+    return new Response(null, { status: revokeAnswer });
+  }
+  calls.push(`token:${form.get('grant_type')}`);
   refreshes.push(new URLSearchParams(String(init?.body)).get('refresh_token') ?? '');
   if (refreshRejectAfter) {
     await refreshRejectAfter;
@@ -107,6 +128,11 @@ beforeEach(async () => {
   discoveryFails = false;
   refreshes = [];
   refreshRejectAfter = null;
+  calls = [];
+  revoked = [];
+  revokeAnswer = 200;
+  grantedScope = 'openid profile email offline_access';
+  sessionStorage.clear();
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   Object.defineProperty(navigator, 'locks', { value: fakeLocks(), configurable: true });
   await seed();
@@ -399,5 +425,121 @@ describe('session expired after a new sign-in', () => {
       localStorage.removeItem('oidc.user:https://old.example/realms/x:organizer');
       localStorage.removeItem('organizer.legacy');
     }
+  });
+});
+
+describe('offline sessions (offline_access)', () => {
+  it('requests the offline_access scope', async () => {
+    const { userManager } = await import('./oidc.tsx');
+    expect(userManager.settings.scope).toBe('openid profile email offline_access');
+  });
+
+  it('after hours of sleep (SSO session gone) the offline token refreshes via the token endpoint only', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    localStorage.setItem(key, userString(0, T1_IAT, { expires_at: nowSec() + 300 }));
+    const b = await openTab('b');
+    // the device sleeps for 2 hours: the access token and the SSO session are long expired
+    vi.setSystemTime(Date.now() + 2 * 3600_000);
+    await act(() => vi.advanceTimersByTimeAsync(300_000));
+    await waitFor(() => expect(refreshes).toEqual(['refresh-0']));
+    const { getAppStatus } = await import('../lib/status.ts');
+    expect(getAppStatus().sessionExpired).toBe(false);
+    expect(await b.oidc.getAccessToken()).toBe('access-1');
+    expect(calls.filter((c) => c !== 'discovery')).toEqual(['token:refresh_token']);
+  });
+
+  it('invalid_grant on refresh (offline session revoked or expired) shows "Session expired"', async () => {
+    refreshRejectAfter = Promise.resolve();
+    const b = await openTab('b');
+    const { getAppStatus } = await import('../lib/status.ts');
+    await act(async () => {
+      await expect(b.oidc.refreshAccessToken('access-0')).rejects.toThrow();
+    });
+    expect(getAppStatus().sessionExpired).toBe(true);
+  });
+
+  it('sign-out revokes the refresh token, then clears local state, then end-session', async () => {
+    const b = await openTab('b');
+    const order: string[] = [];
+    vi.spyOn(b.oidc.userManager, 'removeUser').mockImplementation(async () => {
+      order.push('remove');
+      localStorage.removeItem(key);
+      await b.oidc.userManager.events.unload();
+    });
+    vi.spyOn(b.oidc.userManager, 'signoutRedirect').mockImplementation(async () => {
+      order.push(`end-session:${calls.includes('revoke')}`);
+    });
+    await act(() => b.session().signOut());
+    expect(revoked).toEqual(['refresh-0:refresh_token:organizer']);
+    expect(order).toEqual(['remove', 'end-session:true']);
+    expect(calls.indexOf('revoke')).toBeGreaterThan(-1);
+    expect(sessionStorage.getItem('organizer.signout-note')).toBeNull();
+    expect(b.state()).toBe('out');
+  });
+
+  it.each([500, 'network'] as const)(
+    'a failed revoke (%s) does not block the sign-out and leaves the note',
+    async (answer) => {
+      revokeAnswer = answer;
+      const b = await openTab('b');
+      const end = vi.spyOn(b.oidc.userManager, 'signoutRedirect').mockResolvedValue();
+      await act(() => b.session().signOut());
+      expect(end).toHaveBeenCalled();
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(b.state()).toBe('out');
+      const { takeSignOutNote, SIGNOUT_REVOKE_FAILED } = await import('./signout-note.ts');
+      // this page load (the /signin shown before the redirect) shows it and keeps it for the next
+      expect(takeSignOutNote()).toBe(SIGNOUT_REVOKE_FAILED);
+      expect(takeSignOutNote()).toBe(SIGNOUT_REVOKE_FAILED);
+      // the page loaded after the end-session redirect takes it once
+      vi.resetModules();
+      const next = await import('./signout-note.ts');
+      expect(next.takeSignOutNote()).toBe(SIGNOUT_REVOKE_FAILED);
+      expect(next.takeSignOutNote()).toBeNull();
+    },
+  );
+
+  it('without offline_access granted it keeps working with the normal refresh token, warning once', async () => {
+    grantedScope = 'openid profile email';
+    localStorage.setItem(key, userString(0, T1_IAT));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const b = await openTab('b');
+      await act(() => b.oidc.refreshAccessToken('access-0'));
+      await act(() => b.oidc.refreshAccessToken('access-1'));
+      expect(refreshes).toEqual(['refresh-0', 'refresh-1']);
+      expect(await b.oidc.getAccessToken()).toBe('access-2');
+      expect(warn.mock.calls.filter(([m]) => String(m).includes('offline_access'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('sign out everywhere revokes this device and opens the account console', async () => {
+    const assign = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, 'location', {
+      value: { ...original, assign, pathname: '/', href: original.href, origin: original.origin },
+      configurable: true,
+    });
+    try {
+      const b = await openTab('b');
+      await act(() => b.session().signOutEverywhere());
+      expect(revoked).toEqual(['refresh-0:refresh_token:organizer']);
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(assign).toHaveBeenCalledWith(
+        'https://auth.zettelkast.com/realms/myapps/account/applications',
+      );
+    } finally {
+      Object.defineProperty(window, 'location', { value: original, configurable: true });
+    }
+  });
+
+  it('switching account revokes the token too (best effort)', async () => {
+    const b = await openTab('b');
+    vi.spyOn(b.oidc.userManager, 'signinRedirect').mockResolvedValue();
+    await act(() => b.session().switchAccount());
+    expect(revoked).toEqual(['refresh-0:refresh_token:organizer']);
+    expect(localStorage.getItem(key)).toBeNull();
   });
 });

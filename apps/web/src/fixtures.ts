@@ -91,6 +91,7 @@ export function fakeSession(overrides: Partial<Session> = {}): Session {
     signedIn: true,
     signIn: async () => {},
     signOut: async () => {},
+    signOutEverywhere: async () => {},
     completeSignIn: async () => true,
     deleteAccount: async () => {},
     switchAccount: async () => {},

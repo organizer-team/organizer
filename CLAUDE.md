@@ -664,6 +664,16 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   every request gets 401. `azp` must be `organizer`; RS256 only; `typ`, if present, must be `Bearer`; client role
   `user` required (403 `no_access`). The whole client checklist (public client, PKCE S256, redirect URIs, rotation):
   `docs/deploy/keycloak-organizer-client.md`.
+- Offline sessions (ADR-027): the web requests `openid profile email offline_access` (`OIDC_SCOPE`,
+  `@organizer/shared` `oidc.ts`, also for the future mobile app), so its refresh token is an offline
+  token (lifetime: realm Offline Session Idle / Max, not the SSO session); refresh only through the
+  token endpoint; `invalid_grant` still shows "Session expired". Without `offline_access` granted the
+  normal refresh token is used (one console warning). Sign out revokes the refresh token
+  (`revokeRefreshToken`, `token_type_hint=refresh_token`; a failure only leaves a note) before
+  end-session; switch account and account deletion revoke too; "Sign out everywhere" (Settings →
+  Account) revokes this device and opens the account console's Applications page (no admin-free API
+  for the other devices). Access tokens are unchanged (API: same `aud`, `azp`, roles). Checklist:
+  `docs/deploy/keycloak-organizer-client.md` "Offline sessions".
 - Token verification (`createAccessTokenVerifier`, `discoverJwksUri`, `toAuthUser`) lives in `@organizer/auth`
   (no Fastify, reusable by `apps/collab`); the Fastify plugin is `apps/api/src/plugins/auth.ts`.
 - Tests mint tokens locally (`apps/api/src/auth.test.ts`): RSA keys from jose `generateKeyPair`, a local JWKS

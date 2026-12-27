@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { takeReturnTo } from '../auth/return-to.ts';
 import { useSession, type IdentityProvider } from '../auth/session.tsx';
+import { takeSignOutNote } from '../auth/signout-note.ts';
 import { Logo } from '../components/Logo.tsx';
 import { cn } from '../lib/utils.ts';
 import { Button } from '../components/ui/button.tsx';
@@ -12,10 +13,17 @@ export interface SignInScreenProps {
   pending?: IdentityProvider | null;
   /** Shown above the buttons (a sign-in that did not complete, offline). */
   message?: string | null;
+  /** An information line above the buttons (a sign-out that could not revoke the session). */
+  note?: string | null;
 }
 
 /** S-01: logo, wordmark, tagline, the two providers, Terms and Privacy. */
-export function SignInScreen({ onSignIn, pending = null, message = null }: SignInScreenProps) {
+export function SignInScreen({
+  onSignIn,
+  pending = null,
+  message = null,
+  note = null,
+}: SignInScreenProps) {
   const providers: { idp: IdentityProvider; label: string }[] = [
     { idp: 'google', label: 'Continue with Google' },
     { idp: 'github', label: 'Continue with GitHub' },
@@ -28,6 +36,11 @@ export function SignInScreen({ onSignIn, pending = null, message = null }: SignI
         <p className="text-[15px] text-muted">
           Notes, tasks and events — for you and the people you share with.
         </p>
+        {note && (
+          <p role="status" className="w-full rounded-md bg-surface px-4 py-3 text-sm text-muted">
+            {note}
+          </p>
+        )}
         {message && (
           <p role="alert" className="w-full rounded-md bg-danger-bg px-4 py-3 text-sm text-danger">
             {message}
@@ -75,6 +88,8 @@ export function SignInPage() {
   const [message, setMessage] = useState<string | null>(
     params.get('error') ? 'Sign-in failed. Please try again.' : null,
   );
+  // taken once per mount (StrictMode: the initializer may run twice, the second read finds nothing)
+  const [note] = useState<string | null>(() => takeSignOutNote());
   const navigate = useNavigate();
   const again = params.get('again') !== null;
   const leaving = !session.isLoading && session.signedIn && !again;
@@ -100,5 +115,5 @@ export function SignInPage() {
       setMessage('Sign-in failed. Please try again.');
     });
   };
-  return <SignInScreen onSignIn={onSignIn} pending={pending} message={message} />;
+  return <SignInScreen onSignIn={onSignIn} pending={pending} message={message} note={note} />;
 }

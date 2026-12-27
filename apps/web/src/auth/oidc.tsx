@@ -1,17 +1,28 @@
+import {
+  OIDC_SCOPE,
+  accountApplicationsUrl,
+  hasOfflineAccess,
+  revocationEndpointOf,
+  revokeRefreshToken,
+  type RevokeResult,
+} from '@organizer/shared';
 import { User, UserManager, WebStorageStateStore } from 'oidc-client-ts';
 import { clearRecent } from '../lib/recent.ts';
 import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { AuthProvider, useAuth } from 'react-oidc-context';
 import { config } from '../config.ts';
 import { resetAppStatus, setAppStatus } from '../lib/status.ts';
-import { createSingleRefresher, type LockManagerLike } from './refresher.ts';
+import { REFRESH_LOCK, createSingleRefresher, type LockManagerLike } from './refresher.ts';
 import { openSessionChannel, type SessionChannel, type SessionEvent } from './session-channel.ts';
 import { SessionContext, type IdentityProvider, type Session } from './session.tsx';
+import { clearSignOutNote, setSignOutNote } from './signout-note.ts';
 
 /**
  * oidc-client-ts for the public client `organizer` (Authorization Code + PKCE S256, no client
  * secret). The user (tokens) lives in localStorage, shared by the tabs; automatic silent renew is
  * off: `scheduleRefresh` renews ~60 s before expiry through the single refresher (Web Lock).
+ * The scope includes `offline_access` (ADR-027): the refresh token is an offline token, so a refresh
+ * works after the SSO session ended (only the token endpoint is used, never an iframe).
  */
 export const userManager = new UserManager({
   authority: config.oidcAuthority,
@@ -19,7 +30,7 @@ export const userManager = new UserManager({
   redirect_uri: config.oidcRedirectUri,
   post_logout_redirect_uri: config.oidcPostLogoutUri,
   response_type: 'code',
-  scope: 'openid profile email',
+  scope: OIDC_SCOPE,
   automaticSilentRenew: false,
   monitorSession: false,
   loadUserInfo: false,
@@ -70,9 +81,66 @@ async function currentUser(): Promise<User | null> {
   return tabUser === null ? null : readShared();
 }
 
+let warnedNoOffline = false;
+
+/**
+ * Keycloak may not grant `offline_access` (the realm role is missing): the normal refresh token then
+ * works until the SSO session ends. Warns once per page session; never fails the sign-in.
+ */
+function checkOfflineAccess(u: User): void {
+  if (warnedNoOffline || hasOfflineAccess(u.scope)) return;
+  warnedNoOffline = true;
+  console.warn(
+    'offline_access was not granted: the sign-in lasts only as long as the Keycloak SSO session.',
+  );
+}
+
+const locks = () => (navigator as { locks?: LockManagerLike }).locks;
+
+/**
+ * Revokes the stored refresh token (the offline session) at Keycloak, best effort, under the refresh
+ * lock so it is the latest (a rotated one would leave the session alive). Never throws.
+ */
+async function revokeStored(): Promise<RevokeResult> {
+  const run = async (): Promise<RevokeResult> => {
+    const token = (await readShared())?.refresh_token;
+    if (!token) return 'ok';
+    let endpoint: string;
+    try {
+      endpoint = (await userManager.metadataService.getRevocationEndpoint(false)) as string;
+    } catch {
+      endpoint = revocationEndpointOf(config.oidcAuthority);
+    }
+    return revokeRefreshToken({
+      revocationEndpoint: endpoint,
+      clientId: config.oidcClientId,
+      token,
+      fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(5_000) }),
+    });
+  };
+  try {
+    const l = locks();
+    return await (l ? l.request(REFRESH_LOCK, run) : run());
+  } catch {
+    return 'failed';
+  }
+}
+
+/**
+ * Revokes, then drops our tokens and tells the other tabs; with `note` a failed revoke leaves a note
+ * for the sign-in screen (sign-out only: the other paths do not land there).
+ */
+async function dropSession(note: boolean): Promise<void> {
+  if ((await revokeStored()) === 'failed' && note) setSignOutNote();
+  clearRecent();
+  await userManager.removeUser();
+  received = null;
+  channel?.post({ type: 'signed_out' });
+}
+
 /** Exactly one refresher per browser (see refresher.ts). */
 const refreshOnce = createSingleRefresher<User>({
-  locks: (navigator as { locks?: LockManagerLike }).locks,
+  locks: locks(),
   readStored: currentUser,
   refresh: async (stored) => {
     if (!stored.refresh_token) throw new Error('no refresh token');
@@ -81,6 +149,7 @@ const refreshOnce = createSingleRefresher<User>({
     // With a refresh token signinSilent runs the refresh_token grant (no iframe) and stores the user.
     const u = await userManager.signinSilent();
     if (!u) throw new Error('refresh returned no user');
+    checkOfflineAccess(u);
     received = null;
     channel?.post({ type: 'refreshed', user: u.toStorageString() });
     return u;
@@ -257,27 +326,29 @@ function SessionBridge({ children }: { children: ReactNode }) {
         await userManager.signinRedirect({ extraQueryParams: { kc_idp_hint: idp } });
       },
       signOut: async () => {
-        // removes the stored user and tells the other tabs first (also if the redirect then fails),
-        // then end-session with id_token_hint
+        // revokes the offline token (best effort), removes the stored user and tells the other tabs
+        // first (also if the redirect then fails), then end-session with id_token_hint
         const user = await userManager.getUser();
-        clearRecent();
-        await userManager.removeUser();
-        received = null;
-        channel?.post({ type: 'signed_out' });
-        await userManager.signoutRedirect({ id_token_hint: user?.id_token });
+        await dropSession(true);
+        try {
+          await userManager.signoutRedirect({ id_token_hint: user?.id_token });
+        } catch (err) {
+          clearSignOutNote();
+          throw err;
+        }
+      },
+      signOutEverywhere: async () => {
+        // this device's token is revoked; the other devices' offline sessions are revoked by the
+        // user in the account console (no admin-free API for that, ADR-027)
+        await dropSession(true);
+        window.location.assign(accountApplicationsUrl(config.oidcAuthority));
       },
       deleteAccount: async () => {
-        clearRecent();
-        await userManager.removeUser();
-        received = null;
-        channel?.post({ type: 'signed_out' });
+        await dropSession(false);
         await userManager.signinRedirect({ extraQueryParams: { kc_action: 'delete_account' } });
       },
       switchAccount: async () => {
-        clearRecent();
-        await userManager.removeUser();
-        received = null;
-        channel?.post({ type: 'signed_out' });
+        await dropSession(false);
         await userManager.signinRedirect({ prompt: 'login' });
       },
       completeSignIn: (url: string) => {
@@ -286,6 +357,7 @@ function SessionBridge({ children }: { children: ReactNode }) {
           p = (async () => {
             try {
               const u = await userManager.signinRedirectCallback(url);
+              checkOfflineAccess(u);
               received = null;
               resetAppStatus();
               // the other tabs (maybe showing "session expired") take the new user at once
