@@ -244,6 +244,7 @@ export interface Revisions {
   snapshot: Json;
   source: Generated<RevisionSource>;
   space_id: string;
+  undid_version: number | null;
   version: number;
 }
 
@@ -335,6 +336,12 @@ export interface Tasks {
   version: Generated<number>;
 }
 
+export interface UndoMarks {
+  task_id: string;
+  txid: Int8;
+  undid_version: number;
+}
+
 export interface Users {
   avatar_url: string | null;
   created_at: Generated<Timestamp>;
@@ -367,5 +374,6 @@ export interface DB {
   spaces: Spaces;
   task_completions: TaskCompletions;
   tasks: Tasks;
+  undo_marks: UndoMarks;
   users: Users;
 }

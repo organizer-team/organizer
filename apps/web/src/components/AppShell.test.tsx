@@ -35,6 +35,7 @@ describe('AppShell', () => {
       'Resources',
       'Tasks',
       'Calendar',
+      'Activity',
       'Archive',
       'Trash',
       'AMAlex Morganalex@example.com',

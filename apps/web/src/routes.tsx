@@ -39,6 +39,7 @@ import { useLiveState, useLiveUpdates } from './live/live.ts';
 import { navEntries } from './nav.ts';
 import { CallbackPage } from './pages/CallbackPage.tsx';
 import { LegalPage } from './pages/LegalPage.tsx';
+import { ActivityPage } from './pages/ActivityPage.tsx';
 import { AgendaPage } from './pages/AgendaPage.tsx';
 import { CalendarPage } from './pages/CalendarPage.tsx';
 import { AreaPage, ProjectPage } from './pages/ContainerPage.tsx';
@@ -83,6 +84,7 @@ const screens: Record<string, ComponentType> = {
   tasks: TasksPage,
   agenda: AgendaPage,
   calendar: CalendarPage,
+  activity: ActivityPage,
   inbox: InboxPage,
   resources: ResourcesPage,
   archive: ArchivePage,
@@ -407,6 +409,7 @@ export const routes: RouteObject[] = withErrorBoundaries([
                 if (
                   entry.path === 'agenda' ||
                   entry.path === 'calendar' ||
+                  entry.path === 'activity' ||
                   entry.path === 'inbox' ||
                   entry.path === 'resources' ||
                   entry.path === 'archive'

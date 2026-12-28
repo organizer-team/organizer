@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view, the task sheet (details, repeat and link editors, quick add), Agenda, Calendar (week, month, day; drag to move and resize), the event panel (recurring scopes), the document page (BlockNote co-editing over collab, version history), Inbox, Resources, Archive, Trash, search (palette and results), space settings with members and invites, the invite screen, profile and account deletion, settings section routes (`/settings/profile|appearance|calendar|account|about`), and live updates and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view, the task sheet (details, repeat and link editors, quick add), Agenda, Activity (`/s/:spaceId/activity`: feed with filters and undo), Calendar (week, month, day; drag to move and resize), the event panel (recurring scopes), the document page (BlockNote co-editing over collab, version history), Inbox, Resources, Archive, Trash, search (palette and results), space settings with members and invites, the invite screen, profile and account deletion, settings section routes (`/settings/profile|appearance|calendar|account|about`), and live updates and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -155,6 +155,13 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   `item_links_event_idx` (`where <col> is not null`). Under RLS the planner cannot use the expression index
   `item_links_target_idx` (`coalesce` is not leakproof), so queries filter the plain columns (`task_id = any(…)`,
   an OR across the three for mixed items); `apps/api/src/link-index.db.test.ts` checks the plans as `organizer_app`.
+- Activity feed (0004, ADR-028): indexes `task_completions_feed_idx`, `link_log_feed_idx`
+  (`space_id, created/completed_at desc, id desc`), the partial `revisions_done_task_idx` (task revisions
+  done or with `undid_version`) and `revisions_undid_idx` (`entity_id, undid_version`); column
+  `revisions.undid_version` (null except on the revision `undo_task_completion` produces: the task version
+  the undone completion produced), set as that row is inserted: `undo_task_completion` writes
+  `undo_marks` (owner only, no grants; the `restore_marks` pattern) and `write_revision` reads it;
+  revisions are never updated; `apps/api/src/activity-index.db.test.ts` checks the plans.
 
 ## Conventions
 
@@ -385,6 +392,30 @@ kind: project|area }]` (direct links to active projects and areas; a deadline: i
   `showDone=false` (no done tasks, no completions), `showPast=false` (no ended events), `showTomorrow=false`
   (`tomorrow: []`); booleans `true|false` only, else 400. Active rows only (`activeInList`); a constant
   number of queries.
+- Activity (`apps/api/src/routes/activity.ts`, helpers `content/activity.ts`, shapes in `@organizer/shared`
+  `activity.ts`; ADR-028, AC-01–AC-05): `GET /api/activity?spaceId=&allSpaces=&who=&types=&from=&to=&tz=
+&limit=&cursor=` (any member; `spaceId` required unless `allSpaces=true` (else 400), of a space I am not a member of 404; `allSpaces=true`: every live
+  space of mine, `spaceId` ignored; a former member sees nothing) → paginated `ActivityEntry` `{ id, kind,
+at, actors: [{ id, name, avatarUrl }], spaceId, spaceName, target: { type, id, title, state }, details,
+undo, undoBlockedByLater }`. `who` comma list `me`, user ids (former members too), by actor; `types`
+  comma list of kinds (absent: all; `completion` includes `completion_undone`); `from`/`to` local dates in
+  `tz` (required with them; `to` exclusive, after `from`). Sources (one UNION ALL, each by space through
+  its feed index): rank 0 `c:<uuid>` routine completions (`task_completions`, actor `completed_by`), rank
+  1 `r:<id>` revisions (actors `author_ids`), rank 2 `l:<id>` `link_log` (actor `created_by`); order
+  `at desc, rank, id desc`, cursor `[at, rank, id]`. Kinds: `completion` `{ isRoutine, dueDate,
+nextDueDate, completionId? }` (routine from its log row; one-off: a task revision done whose previous
+  one was not done and not a routine, no restore; a since-undone routine completion: its revision,
+  `completionId: null`), `completion_undone` `{ isRoutine: true, dueDate (returned to), completionId:
+null }` (the revision of `undo_task_completion`, `revisions.undid_version` set; the revision with the
+  undone version is the `completion`), `created` (version 1),
+  `edited` `{ changedFields, restoredFrom? }` (also the one-off undo by PATCH), `link` `{ op, owner, other
+}`, `trash` / `archive` `{ op }`; a revision a log row produced and one without changed fields are not
+  shown. `target.state` as now under RLS: `live` | `archived` (openable), `trashed`, `deleted` (purged or
+  not visible: title "Deleted"). `undo` (editors and owners, live task; else null): routine `{ kind:
+"routine", taskId, completionId, baseVersion }` for the latest completion while the task is at the version
+  it produced (an older one `undoBlockedByLater: true`), one-off `{ kind: "task", taskId, baseVersion,
+status }` while the task is at the completion's version and done (`PATCH` with the previous status);
+  every other entry `undo: null`. A constant number of queries per page.
 - Tasks view (`content/tasks-list.ts`, para-model i.5, TK-07): `GET /api/spaces/:id/tasks?status=&assignee=
 &dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&repeating=&sort=&order=` (any
   member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,

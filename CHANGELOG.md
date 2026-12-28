@@ -1,5 +1,43 @@
 # Changelog
 
+## 2026-12-28 · Activity: rebased onto capture-classify; Who menu across all my spaces
+
+Not committed yet.
+
+**Changes**
+
+- `feat/activity` rebased onto `main` (capture-classify design). Conflicts were in docs only: decision 56
+  replaces its reserved line in `docs/user-stories.md`; ADR-028 sits before ADR-029; the three Activity
+  entries (2026-12-27) sit below the 2026-12-28 design entries.
+- Web: under "All my spaces" the Who menu lists the members and former members of every space in
+  `GET /api/spaces` (deduplicated; a current member wins over a former one). New hook `usePeopleOfSpaces`
+  in `apps/web/src/api/people.ts`, which shares the cache with `useMembers` / `useFormerMembers`. Chosen
+  people are pruned only against that same list, and only once every query has data. New test in
+  `ActivityPage.test.tsx`.
+- CHANGELOG: the commit lines of the three 2026-12-27 Activity entries said "Not committed yet." (they never
+  named `c8b6552`); they now read `Commit: 3b46189 (feat/activity).`, the rebased commit. Every other
+  hash-like string in CHANGELOG.md, docs/ and CLAUDE.md was checked against `git log --all`: real commit
+  hashes are on this branch; the rest are UUID fragments or words, not commits.
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (50 s); editor 11, auth 27, tokens 136, rules 213, db 8,
+  shared 217, api 475, web 595, collab 45 passed; 0 failed, 0 skipped.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (4 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (3 s).
+- Strict review: approved (1 round; minor comments only).
+- After the hash fix: `pnpm format:check` exit 0 (10 s); `pnpm --filter @organizer/web e2e` exit 0 (43 s),
+  138 passed, 3 skipped, 0 failed; `pnpm --filter @organizer/web test-storybook` exit 0 (28 s), 26 files,
+  495 passed.
+
+**Open**
+
+- Review minors: a members request that fails leaves pruning off in "all" mode (fails safe); results are
+  paired by index with casts (`useQueries` `combine` would be cleaner); no tests yet for dedup across
+  spaces or for no pruning while loading.
+- Earlier open items still stand: undos made before 0004 show as "Edited"; the undone-completion part
+  grows with the number of undos; `allSpaces=true` performance with broad filters.
+
 ## 2026-12-28 · Design: layout of linked inbox entries on project and area pages (docs only)
 
 Not committed yet.
@@ -119,6 +157,163 @@ Not committed yet.
   (default home of a typed create with no place), ADR-038 (required fields of the target kind), ADR-039
   (type changes in the Activity feed, after ADR-028 is merged).
 - ADR-028 and decision 56 live on the unmerged `feat/activity`; renumber here if that changes.
+
+## 2026-12-27 · Activity follow-up 2: mark undos without updating old revisions
+
+Commit: 3b46189 (feat/activity).
+
+**Changes**
+
+- Schema, in the uncommitted migration `0004_activity_feed_idx.sql` (not in `main`), with `db/schema.sql` and
+  codegen: `revisions.completion_undo` is replaced by `revisions.undid_version int`. It is null except on
+  the revision that `undo_task_completion` produces, where it holds the task version the undone
+  completion produced.
+  - Revisions are insert-only again: no existing revision row is ever updated. The exception added by
+    the previous entry is removed from CLAUDE.md Domain rules and ADR-028.
+  - The mark is passed like restore marks (0002): `undo_task_completion` (its baseline body plus the
+    mark) inserts an `undo_marks (txid, task_id, undid_version)` row before its `update tasks` and
+    deletes it after. `write_revision` reads the mark for `txid_current()` and the task and writes
+    `undid_version` in its INSERT.
+  - `undo_marks` is owner-only: no grants, so 42501 for `organizer_app`, `organizer_collab` and
+    `organizer_auth`.
+  - New partial index `revisions_undid_idx (entity_id, undid_version)`; the predicate of
+    `revisions_done_task_idx` also covers undo rows.
+- API (`content/activity.ts`): `undid_version` set → `completion_undone`; the revision a later undo names
+  → a routine `completion` without undo.
+  - Each row is classified once (lateral subqueries).
+  - `types=completion` reads two ordered parts: done or undo revisions, and, only when completions are
+    requested, the revisions undos name, limited to the page size. The plan is a Merge Append: about
+    2.1 s → about 50 ms on 5 000 done revisions plus 200 undos, as `organizer_app` (ADR-028).
+- Docs: CLAUDE.md (Schema changes 0004, the Activity route), ADR-028, `docs/database/README.md`
+  (`undo_marks`, and `restore_marks` in the table list).
+- Tests:
+  - `db/tests.sql`: the marker only on the undo's own revision, equal to the completion's
+    `task_version`; older revision rows unchanged (md5 of their row text before and after); 42501
+    on `update revisions set undid_version`, and on insert and select of `undo_marks` for the three roles.
+  - API: paging `types=completion&limit=1` across three undone routine completions and one-off
+    completions returns every entry once, in order.
+  - Plan test: `revisions_undid_idx` and `revisions_done_task_idx`.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (65 s); editor 11, auth 27, tokens 136, rules 213, db 8,
+  shared 217, api 475, web 594, collab 45 passed; 0 failed.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (6 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (5 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `pnpm --filter @organizer/web e2e`: exit 0 (46 s); 138 passed, 3 skipped, 0 failed. `pnpm --filter
+  @organizer/web test-storybook`: exit 0 (31 s); 495 passed. Both were run before the last round, which
+  changed only `content/activity.ts` and an API test.
+- Strict review: approved (2 rounds).
+
+**Open**
+
+- The `types=completion` part that finds undone completions grows with the number of undos in a space.
+- Undos made before 0004 have no marker and still show as "Edited".
+- `allSpaces=true` performance with broad filters; the Who menu under "All my spaces".
+
+## 2026-12-27 · Activity follow-up: undone routine completions, Activity in CLAUDE.md
+
+Commit: 3b46189 (feat/activity).
+
+**Changes**
+
+- Schema, in the uncommitted migration `0004_activity_feed_idx.sql` (not in `main`), with `db/schema.sql` and
+  codegen (`packages/db/src/types.ts`):
+  - New column `revisions.completion_undo` (`completed` | `undone` | null, CHECK
+    `revisions_completion_undo_check`).
+  - `undo_task_completion` is replaced with the same body plus one update: after deleting the
+    completion it marks the revision that completion produced `completed` and the undo's own revision
+    `undone`. This is the only update ever made to an existing revision; no snapshot field changes and
+    `organizer_app` has only SELECT.
+  - The partial index `revisions_done_task_idx` also covers marked rows.
+  - These replace the earlier entry's "codegen unchanged".
+- API: new entry kind `completion_undone` `{ isRoutine: true, dueDate, completionId: null }` with
+  `undo: null`, included in `types=completion`. The revision a now-undone completion produced shows as
+  a routine `completion` (`completionId` null, no undo) instead of "Edited" (manager). The one-off
+  undo (PATCH of the status) stays `edited`. Zod `ActivityKind` gains the kind (`types` up to 7).
+- Web: the row "Undid completion <title>" (muted circle tile, no check mark, no Undo), with a unit test
+  and the story `CompletionUndone`.
+- Docs: CLAUDE.md now describes the `GET /api/activity` route (after Agenda), migration 0004 under
+  Schema changes, the Activity page in the summary, and the revision-update exception in Domain rules.
+  ADR-028 is updated.
+- Tests:
+  - `db/tests.sql`: the marker is set on exactly the two versions, and an update as `organizer_app`
+    gives 42501.
+  - API: complete and undo a routine (order, undo null, `types=completion`, who); undo of a final
+    `COUNT=1` completion; `types=completion_undone` alone; the one-off undo stays `edited`.
+  - Shared schema tests.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (65 s); editor 11, auth 27, tokens 136, rules 213, db 8,
+  shared 217, api 474, web 594, collab 45 passed; 0 failed.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (6 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (5 s).
+- `pnpm --filter @organizer/web e2e`: exit 0 (46 s); 138 passed, 3 skipped, 0 failed.
+- `pnpm --filter @organizer/web test-storybook`: exit 0 (30 s); 495 passed (before the last tests-only round).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. Strict review: approved.
+
+**Open**
+
+- Undos made before 0004 have no marker and still show as "Edited"; no backfill is possible because
+  their completion rows are deleted.
+- Still open from the Activity entry: `allSpaces=true` performance with broad filters; the Who menu
+  under "All my spaces". Its "undone completion shows as Edited" and "CLAUDE.md" items are resolved here.
+
+## 2026-12-27 · Activity page: one feed of completions and changes, with filters, infinite scroll and undo of task completions
+
+Commit: 3b46189 (feat/activity).
+
+**Changes**
+
+- API: `GET /api/activity?spaceId=&allSpaces=&who=&types=&from=&to=&tz=&limit=&cursor=`
+  (`apps/api/src/routes/activity.ts`, `content/activity.ts`; Zod `ActivityEntry`, `ActivityPage` in
+  `@organizer/shared` `activity.ts`). It reads one UNION ALL per page under RLS from three sources:
+  routine completions (`task_completions`, rank 0, `c:`), revisions (rank 1, `r:`) and `link_log` (rank 2, `l:`).
+  - Order `at desc, rank, id`; the cursor is a union by rank, so a forged one is 400.
+  - Revisions are classified in this order: hidden if a completion produced them, then created (v1),
+    trash, archive, one-off completion, edited (non-empty `changedFields`, restores with `restoredFrom`).
+  - `target.state` is `live|archived|trashed|deleted`. Undo is computed per entry (routine: latest
+    completion at the task's version; one-off: task still at the completion's version and done), with
+    `undoBlockedByLater`. A non-member gets 404.
+  - 5 queries per page.
+- Migration `0004_activity_feed_idx.sql` (+ `db/schema.sql`) adds `task_completions_feed_idx`,
+  `link_log_feed_idx` and the partial `revisions_done_task_idx`; codegen unchanged. Plan test
+  `activity-index.db.test.ts`.
+- Web: page Activity at `/s/:spaceId/activity` (`ActivityPage.tsx`, `lib/activity.ts`, `api/activity.ts`;
+  sidebar VIEWS under Calendar, rail, drawer).
+  - Filters for Space, Who, What and Period, remembered in localStorage (`organizer.activity.filters`), with Reset.
+  - Infinite scroll grouped by local day; footers "Loading earlier activity…", "That's everything",
+    and a Retry when a page fails.
+  - Undo through `api/completions.ts`. A one-off completion first checks the task's version, then
+    PATCHes the status back.
+  - Rows open their target. Live messages invalidate the feed and refetch every loaded page (manager);
+    `document.content` and `invite.*` are ignored.
+- Docs: ADR-028 in `docs/architecture/decisions.md`. In `docs/user-stories.md`: decision 56, epic
+  Activity AC-01–AC-05, and Activity as the last chip of the mobile Home menu (mockup `MActivity.dc.html`).
+- Mockups `docs/design/mockups/WActivity.dc.html`, `WActivityAll.dc.html`, `MActivity.dc.html` and
+  `Sidebar.dc.html` were already on `main` and are the design source.
+- Tests: API `activity.db.test.ts` (sources, filters, paging with ties, RLS, former member, undo rules,
+  400s), shared schema tests, web unit tests (filters, grouping across pages, undo, blocked hint, 409,
+  retry), stories `Activity.stories.tsx`, e2e `activity.spec.ts`. 26 visual reference screenshots
+  were updated for the new sidebar item.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (56 s); editor 11, auth 27, tokens 136, rules 213, db 8,
+  shared 216, api 472 (35 files), web 593 (47 files), collab 45 passed; 0 failed, 0 skipped.
+  After the last test edit: `pnpm --filter @organizer/api test` exit 0 (16 s), 472 passed (35 files).
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (4 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (10 s).
+- `pnpm --filter @organizer/web e2e`: exit 0 (42 s); 138 passed, 3 skipped, 0 failed.
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0. Strict review: approved (2 rounds).
+- `pnpm --filter @organizer/web test-storybook` (a11y): exit 0 (29 s); 494 passed (26 files).
+
+**Open**
+
+- `allSpaces=true` with broad filters reads and sorts every matching row of each space per page
+  (follow-up: a per-space LATERAL with a limit).
+- Undoing a routine completion makes its revision show as "Edited".
+- Under "All my spaces" the Who menu lists only the current space's members.
+- CLAUDE.md does not yet describe `GET /api/activity`, the Activity page or migration 0004.
 
 ## 2026-12-27 · Web: undo a routine completion from Agenda and from the task panel
 

@@ -7,13 +7,20 @@ import {
   InvitesPage,
   Invite,
   Member,
+  MembersResponse,
   SearchPage,
   SpaceSummary,
   TrashedSpacesResponse,
   type InviteRole,
   type SpaceRole,
 } from '@organizer/shared';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { showToast } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
 import { meKey, spacesKey } from './hooks.ts';
@@ -166,6 +173,47 @@ export function useFormerMembers(spaceId: string, enabled = true) {
         })
       ).members,
   });
+}
+
+/** Current and former members of several spaces (one request each, the same cache entries as
+ * `useMembers` and `useFormerMembers`), deduplicated by user: a current member wins over a former
+ * one. `loading` while any request has no data yet. */
+export function usePeopleOfSpaces(spaceIds: string[], enabled = true) {
+  const api = useApi();
+  const results = useQueries({
+    queries: spaceIds.flatMap((spaceId) => [
+      {
+        enabled,
+        queryKey: membersKey(spaceId),
+        queryFn: () =>
+          api.request('GET', `/api/spaces/${spaceId}/members`, { schema: MembersResponse }),
+      },
+      {
+        enabled,
+        queryKey: [...membersKey(spaceId), 'former'],
+        queryFn: async () =>
+          (
+            await api.request('GET', `/api/spaces/${spaceId}/members?former=true`, {
+              schema: FormerMembersResponse,
+            })
+          ).members,
+      },
+    ]),
+  });
+  const loading = results.some((r) => r.data === undefined);
+  const members = new Map<string, { userId: string; name: string }>();
+  const former = new Map<string, { userId: string; name: string }>();
+  results.forEach((r, i) => {
+    if (!r.data) return;
+    const list =
+      i % 2 === 0
+        ? (r.data as MembersResponse).members
+        : (r.data as FormerMembersResponse['members']);
+    for (const m of list)
+      (i % 2 === 0 ? members : former).set(m.userId, { userId: m.userId, name: m.name });
+  });
+  for (const id of members.keys()) former.delete(id);
+  return { loading, members: [...members.values()], former: [...former.values()] };
 }
 
 export function useMemberActions(spaceId: string) {

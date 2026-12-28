@@ -567,6 +567,8 @@ create table task_completions (
   foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade
 );
 create index task_completions_task_idx on task_completions (task_id, completed_at desc, id desc);
+-- the Activity feed by space, newest first (0004, ADR-028)
+create index task_completions_feed_idx on task_completions (space_id, completed_at desc, id desc);
 
 -- Events (para-model f.2, ADR-023): a timed event keeps its wall clock (start_local, end_local) in its
 -- IANA timezone; an all-day event has plain dates (start_date, end_date, end inclusive; the same dates
@@ -727,6 +729,8 @@ create table link_log (
 );
 create index link_log_owner_idx  on link_log (owner_id, created_at desc, id);
 create index link_log_target_idx on link_log (target_id, created_at desc, id);
+-- the Activity feed by space, newest first (0004, ADR-028)
+create index link_log_feed_idx on link_log (space_id, created_at desc, id desc);
 
 -- ---------------------------------------------------------------- revision log
 
@@ -754,9 +758,29 @@ create table revisions (
   source         revision_source not null default 'user',
   restored_from  int,                      -- set when a rollback re-applied this version number
   created_at     timestamptz not null default now(),
+  -- the undo of a routine completion (0004, ADR-028): on the revision undo_task_completion produces,
+  -- the task version the undone completion produced; null on every other revision. Set only as the
+  -- row is inserted (write_revision, from undo_marks); a revision row is never updated.
+  undid_version  int,
   unique (entity_id, version)
 );
 create index revisions_feed_idx on revisions (space_id, created_at desc);
+-- the Activity feed's completions filter: done task revisions and undo revisions (0004, ADR-028)
+create index revisions_done_task_idx on revisions (space_id, created_at desc, id desc)
+  where entity_type = 'task' and ((snapshot ->> 'status') = 'done' or undid_version is not null);
+-- the Activity feed: the undo revision of a task version (is this revision an undone completion?)
+create index revisions_undid_idx on revisions (entity_id, undid_version)
+  where undid_version is not null;
+
+-- Undo marks (0004, ADR-028): write_revision sets revisions.undid_version only for a task row marked
+-- here in the same transaction. Written and removed only by undo_task_completion (security definer);
+-- no role but the owner has any privilege on it, so no client can forge the mark.
+create table undo_marks (
+  txid          bigint not null,
+  task_id       uuid not null,
+  undid_version int not null,
+  primary key (txid, task_id)
+);
 
 -- Restore marks (review item 16, 2026-12-26): write_revision records op restore and restored_from only
 -- for a row a trusted path marked in this table in the same transaction. Before, it read the GUCs
@@ -1136,6 +1160,7 @@ declare
   v_restored int;
   v_created_by uuid;
   v_contributors uuid[];
+  v_undid int;
   -- A genuine checkpoint: this function is security definer, so is_checkpoint() alone would be true
   -- for any caller that sets app.checkpoint. Only document_content_guard (invoker's rights, where
   -- is_checkpoint() cannot be forged) clears the flag in a checkpoint, so that transition proves it.
@@ -1160,6 +1185,12 @@ begin
   if tg_op = 'UPDATE' then
     select m.version into v_restored from restore_marks m
      where m.txid = txid_current() and m.entity_type = v_type and m.entity_id = new.id;
+  end if;
+
+  -- the undo of a routine completion: only for a task row marked by undo_task_completion (undo_marks)
+  if tg_op = 'UPDATE' and v_type = 'task' then
+    select m.undid_version into v_undid from undo_marks m
+     where m.txid = txid_current() and m.task_id = new.id;
   end if;
 
   v_op := case
@@ -1197,12 +1228,13 @@ begin
   end if;
 
   insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, content,
-                         changed_fields, author_ids, contributor_ids, created_by, source, restored_from)
+                         changed_fields, author_ids, contributor_ids, created_by, source, restored_from,
+                         undid_version)
   values (new.space_id, v_type, new.id, new.version, v_op,
           v_new - 'ydoc' - 'has_unversioned_changes' - 'unversioned_contributor_ids'
                 - 'content' - 'plain_text' - 'content_updated_at',
           case when v_type = 'document' and v_cp then v_new -> 'content' end,
-          v_changed, v_authors, v_contributors, v_created_by, v_source, v_restored);
+          v_changed, v_authors, v_contributors, v_created_by, v_source, v_restored, v_undid);
   return null;
 end $$;
 
@@ -1450,6 +1482,9 @@ begin
   end if;
   v_b := v_c.before_state;
   perform set_config('app.completing', 'on', true);
+  -- the undo's revision records the version the completion produced (undo_marks, 0004)
+  insert into undo_marks (txid, task_id, undid_version) values (txid_current(), p_task, v_c.task_version)
+    on conflict (txid, task_id) do update set undid_version = excluded.undid_version;
   update tasks set status = (v_b ->> 'status')::task_status,
                    due_date = (v_b ->> 'due_date')::date,
                    completed_at = (v_b ->> 'completed_at')::timestamptz,
@@ -1458,6 +1493,7 @@ begin
                    repeat_count = (v_b ->> 'repeat_count')::int
    where id = p_task returning version into v_version;
   perform set_config('app.completing', '', true);
+  delete from undo_marks where txid = txid_current() and task_id = p_task;
   delete from task_completions where id = p_completion;
   return v_version;
 end $$;
