@@ -19,7 +19,7 @@ Layout on the server (all in `/srv/organizer`, owned by the deploy user, who is 
 Containers: `organizer-db` (postgres:16, volume `organizer_pgdata`, network `organizer_internal`
 only, no published port), `organizer-api` (:3000), `organizer-collab` (:1234), `organizer-web`
 (:8080, Caddy serving the static build); api, collab and web are also on `edge`, where the shared
-Caddy reaches them by name. Images: `ghcr.io/organizer-team/organizer-{api,collab,web}:<tag>`, built by
+Caddy reaches them by name. Images: `ghcr.io/zettelkast/organizer-{api,collab,web}:<tag>`, built by
 the `Images` workflow (tags: full git SHA, `latest` for main, `v*`).
 
 Disk is tight: never `docker system prune` / `docker image prune -a`. `deploy.sh` removes only
@@ -32,7 +32,7 @@ organizer's own older image tags by name (keeps the current and the previous dep
 2. **Keycloak.** Go through every check in [`keycloak-organizer-client.md`](keycloak-organizer-client.md).
 3. **GHCR access.** The packages are private by default: on the server, as the deploy user,
    `docker login ghcr.io -u <github user>` with a classic personal access token that has only
-   `read:packages` (or make the three packages public in GitHub → organizer-team → Packages).
+   `read:packages` (or make the three packages public in GitHub → zettelkast → Packages).
 4. **Directories and files.** As the deploy user:
    ```sh
    sudo install -d -o <deploy user> -g <deploy user> -m 750 /srv/organizer
@@ -171,6 +171,21 @@ organizer's own older image tags by name (keeps the current and the previous dep
 5. `deploy.sh` holds a lock (`/srv/organizer/.deploy.lock`, `flock`): a second deploy while one runs
    stops at once.
 
+## Organization rename
+
+The images are `ghcr.io/<owner>/organizer-<app>`. The workflows derive `<owner>` from the lowercased
+`github.repository_owner`; the server reads it from `IMAGE_OWNER` in `/srv/organizer/.env` (default
+`zettelkast`). GHCR does not redirect a renamed owner, so after a GitHub organization rename:
+
+1. Run the `Images` workflow (a push to main) so the images exist under the new owner.
+2. Copy the new `deploy/deploy.sh` and `deploy/docker-compose.yml` to `/srv/organizer`.
+3. Set `IMAGE_OWNER=<new owner>` (lowercase) in `/srv/organizer/.env`.
+4. Check GHCR access as the deploy user: `docker login ghcr.io -u <github user>` with a token that
+   has `read:packages` for the new owner, then
+   `docker manifest inspect ghcr.io/<new owner>/organizer-api:<tag>` (must not fail).
+5. Deploy (the `Deploy` workflow, or `/srv/organizer/deploy.sh <tag>`). Old images under the previous
+   owner are not removed by `deploy.sh`: remove them by name (`docker image rm`), never `prune`.
+
 ## Rotating secrets
 
 - **Database passwords** (one at a time; the old one works until changed):
@@ -189,8 +204,8 @@ organizer's own older image tags by name (keeps the current and the previous dep
 ## Disk housekeeping
 
 - `df -h /` (alert from `check.sh` above 85%); `docker system df` to see usage (read only).
-- Organizer's images: `docker image ls 'ghcr.io/organizer-team/*'`; remove a tag by name with
-  `docker image rm ghcr.io/organizer-team/organizer-api:<tag>`. Never `prune`.
+- Organizer's images: `docker image ls 'ghcr.io/zettelkast/*'`; remove a tag by name with
+  `docker image rm ghcr.io/zettelkast/organizer-api:<tag>`. Never `prune`.
 - Container logs are capped (json-file, 10 MB × 5 per container).
 - Backups: 7 daily, 4 weekly, 3 pre-migration dumps locally; `du -sh backups/*`.
 - Postgres: `docker exec organizer-db psql -U postgres -d organizer -c "select pg_size_pretty(pg_database_size('organizer'))"`.

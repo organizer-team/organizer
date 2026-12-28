@@ -1,8 +1,9 @@
 name: Images
 
 # Builds the three production images (api, collab, web). Pull requests: build only (no push).
-# Pushes to main and v* tags: push to GHCR as ghcr.io/organizer-team/organizer-<app> with the tags
-# <full git sha>, latest (main only) and the git tag (v* only).
+# Pushes to main and v* tags: push to GHCR as ghcr.io/<owner>/organizer-<app> with the tags
+# <full git sha>, latest (main only) and the git tag (v* only). <owner> is the lowercased
+# github.repository_owner (GHCR needs lowercase), so an organization rename needs no edit here.
 
 on:
   pull_request:
@@ -62,11 +63,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image owner
+        id: owner
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
       - name: Image tags
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ghcr.io/organizer-team/organizer-${{ matrix.app }}
+          images: ghcr.io/${{ steps.owner.outputs.owner }}/organizer-${{ matrix.app }}
           tags: |
             type=sha,format=long,prefix=
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}

@@ -22,7 +22,13 @@ case "$tag" in
   '' | *[!A-Za-z0-9._-]*) die "usage: deploy.sh <tag> (letters, digits, . _ - only)" ;;
 esac
 health_timeout=${HEALTH_TIMEOUT_SEC:-180}
-repos="ghcr.io/organizer-team/organizer-api ghcr.io/organizer-team/organizer-collab ghcr.io/organizer-team/organizer-web"
+# GHCR owner (lowercase), the same variable docker-compose.yml reads.
+owner=${IMAGE_OWNER:-zettelkast}
+case "$owner" in
+  '' | *[!a-z0-9._-]*) die "IMAGE_OWNER must be lowercase letters, digits, . _ - (got: $owner)" ;;
+esac
+export IMAGE_OWNER="$owner"
+repos="ghcr.io/$owner/organizer-api ghcr.io/$owner/organizer-collab ghcr.io/$owner/organizer-web"
 history="${ORGANIZER_DIR:?}/deploy-history"
 previous=${ORGANIZER_TAG:-}
 dump=""

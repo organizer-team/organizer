@@ -34,7 +34,7 @@ services:
 
   api:
     <<: *defaults
-    image: ghcr.io/organizer-team/organizer-api:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    image: ghcr.io/${IMAGE_OWNER:-zettelkast}/organizer-api:${ORGANIZER_TAG:?set ORGANIZER_TAG}
     container_name: organizer-api
     env_file: api.env
     environment:
@@ -55,7 +55,7 @@ services:
 
   collab:
     <<: *defaults
-    image: ghcr.io/organizer-team/organizer-collab:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    image: ghcr.io/${IMAGE_OWNER:-zettelkast}/organizer-collab:${ORGANIZER_TAG:?set ORGANIZER_TAG}
     container_name: organizer-collab
     env_file: collab.env
     environment:
@@ -74,7 +74,7 @@ services:
 
   web:
     <<: *defaults
-    image: ghcr.io/organizer-team/organizer-web:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    image: ghcr.io/${IMAGE_OWNER:-zettelkast}/organizer-web:${ORGANIZER_TAG:?set ORGANIZER_TAG}
     container_name: organizer-web
     networks: [edge]
     stop_grace_period: 10s
@@ -87,7 +87,7 @@ services:
 
   # One-off: `docker compose --profile tools run --rm migrate` (deploy.sh does it).
   migrate:
-    image: ghcr.io/organizer-team/organizer-api:${ORGANIZER_TAG:?set ORGANIZER_TAG}
+    image: ghcr.io/${IMAGE_OWNER:-zettelkast}/organizer-api:${ORGANIZER_TAG:?set ORGANIZER_TAG}
     profiles: [tools]
     env_file: migrate.env
     environment:

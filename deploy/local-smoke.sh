@@ -46,7 +46,7 @@ case "${1:-}" in
     compose --profile tools down -v --remove-orphans
     docker network rm "$net" >/dev/null 2>&1 || true
     for r in api collab web; do
-      docker image rm "ghcr.io/organizer-team/organizer-$r:local" >/dev/null 2>&1 || true
+      docker image rm "ghcr.io/${IMAGE_OWNER:-zettelkast}/organizer-$r:local" >/dev/null 2>&1 || true
     done
     ;;
   *)
