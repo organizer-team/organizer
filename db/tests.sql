@@ -3614,8 +3614,9 @@ begin
                            where table_schema = 'public' and table_name = 'events' and column_name = 'description')
                      = 'text',
                      'start_local is a timestamp without zone; description is plain text');
+  -- 0006 (dormant guard, capture-classify.md 2.3 layer 2): the predicate also excludes dormant rows
   perform test.check((select indexdef from pg_indexes where indexname = 'events_range_idx')
-                     like '%(space_id, start_at, recurrence_end_at) WHERE ((deleted_at IS NULL) AND (archived_at IS NULL))',
+                     like '%(space_id, start_at, recurrence_end_at) WHERE ((deleted_at IS NULL) AND (archived_at IS NULL) AND (NOT dormant))',
                      'events_range_idx is (space_id, start_at, recurrence_end_at) over active rows');
   -- local date-time UNTIL forms (valid and malformed): the shared RRULE vectors, checked above
   perform test.check(has_column_privilege('organizer_app', 'public.events', 'start_local', 'insert')
@@ -4808,6 +4809,246 @@ begin
   perform test.check(not exists (select 1 from revisions where entity_id in (pr, ar) and 'activity_at' = any (changed_fields)),
                      'activity_at never appears in changed_fields');
   perform test.as_admin();
+end $$;
+
+-- ---------------------------------------------------------------- entity registry and dormant rows (0006)
+-- capture-classify.md 2.1–2.3 (PR 3). No kind change exists yet (PR 8), so a dormant row is made here
+-- by the superuser with session_replication_role = replica: ordinary triggers (t0_entity, bump, revision,
+-- notify, t9_one_live) and the foreign-key checks do not fire for those two inserts only, so t0_entity
+-- stays strict for every other insert. The rows satisfy the invariant: the registry kind's row is live,
+-- the other kind's row of the id is dormant (home inbox, no folder, not archived, not trashed).
+do $$
+declare sp uuid; p uuid; a uuid; f uuid; d1 uuid; t2 uuid; v int; n int; st text; r record;
+begin
+  perform test.as_admin();
+  insert into spaces (title, created_by) values ('Registry', test.id('a')) returning id into sp;
+  perform test.as_user('a');
+  insert into projects (space_id, title) values (sp, 'Reg project') returning id into p;
+  insert into areas (space_id, title) values (sp, 'Reg area') returning id into a;
+  insert into folders (space_id, title) values (sp, 'Reg folder') returning id into f;
+  insert into documents (space_id, title) values (sp, 'Reg live doc') returning id into d1;
+  insert into tasks (space_id, title, repeat_rule, repeat_start, due_date)
+  values (sp, 'Reg live task', 'FREQ=DAILY', current_date, current_date) returning id into t2;
+
+  -- t0_entity: one registry row per insert, kind from the table, version 1, readable by members
+  perform test.check((select array_agg(kind::text || ':' || version order by kind) from entities
+                       where id in (p, a, f, d1, t2) and space_id = sp)
+                     = array['document:1', 'task:1', 'project:1', 'area:1', 'folder:1'],
+                     't0_entity registers every new id with its kind and version 1 (members read entities)');
+  -- RLS on entities: members only
+  perform test.as_user('b');
+  perform test.check((select count(*) from entities where space_id = sp) = 0
+                     and (select count(*) from entities where id in (p, a, f, d1, t2)) = 0,
+                     'a non-member reads no registry row of the space (RLS)');
+  perform test.as_admin();
+  perform test.add_member(sp, test.id('c'), 'viewer');
+  perform test.as_user('c');
+  perform test.check((select count(*) from entities where id in (p, a, f, d1, t2)) = 5, 'a viewer reads the registry rows');
+  perform test.as_admin();
+  delete from space_members where space_id = sp and user_id = test.id('c');
+  perform test.as_user('c');
+  perform test.check((select count(*) from entities where space_id = sp) = 0, 'a removed member reads no registry row');
+  -- entity_bump_version under an app.user_id that may not edit the space (the table owner bypasses RLS)
+  perform test.as_admin();
+  perform set_config('app.user_id', test.id('b')::text, true);
+  perform test.fails(format('update tasks set title = ''Not mine'' where id = %L', t2),
+                     'entity_bump_version refuses a bump for a user who is not an editor of the space', '42501');
+  perform set_config('app.user_id', '', true);
+  perform test.as_user('a');
+  perform test.fails_c(format('insert into tasks (id, space_id, title) values (%L, %L, ''Same id'')', p, sp),
+                       't0_entity refuses an insert with an id already in the registry (other kind)', '42501', 'entity_exists');
+  perform test.fails_c(format('insert into documents (id, space_id, title) values (%L, %L, ''Same id'')', d1, sp),
+                       't0_entity refuses an insert with an id already in the registry (same kind)', '42501', 'entity_exists');
+  perform test.fails_c(format('insert into events (id, space_id, title, start_local, end_local, timezone, start_at, end_at)
+                               values (%L, %L, ''Same id'', ''2026-01-01T10:00'', ''2026-01-01T11:00'', ''UTC'',
+                                       ''2026-01-01T10:00Z'', ''2026-01-01T11:00Z'')', d1, sp),
+                       't0_entity refuses an events insert with an id already in the registry', '42501', 'entity_exists');
+  -- organizer_app never writes the registry, the dormant flag or the counter
+  perform test.fails(format('update entities set version = 9 where id = %L', d1),
+                     'organizer_app cannot update entities', '42501', 'permission denied');
+  perform test.fails(format('insert into entities (space_id, kind) values (%L, ''task'')', sp),
+                     'organizer_app cannot insert into entities', '42501', 'permission denied');
+  perform test.fails(format('delete from entities where id = %L', d1),
+                     'organizer_app cannot delete from entities', '42501', 'permission denied');
+  perform test.fails(format('update tasks set dormant = true where id = %L', t2),
+                     'organizer_app cannot update dormant', '42501', 'permission denied');
+  perform test.fails(format('insert into tasks (space_id, title, dormant) values (%L, ''x'', true)', sp),
+                     'organizer_app cannot insert dormant', '42501', 'permission denied');
+  perform test.fails(format('select entity_bump_version(%L)', d1),
+                     'entity_bump_version refuses a direct call (only bump_version, a trigger)', '42501');
+
+  -- ADR-035: the registry row is the counter, the kind row a copy
+  update tasks set title = 'Reg live task 2' where id = t2;
+  perform test.check((select t.version = 2 and e.version = 2 from tasks t join entities e using (id) where t.id = t2),
+                     'an update bumps entities.version and copies it to the row');
+  update tasks set due_date = due_date where id = t2;
+  perform test.check((select t.version = 2 and e.version = 2 from tasks t join entities e using (id) where t.id = t2),
+                     'an update without a change bumps neither');
+  v := restore_revision('task', t2, 1);
+  perform test.check(v = 3 and (select t.version = 3 and e.version = 3 from tasks t join entities e using (id) where t.id = t2),
+                     'restore_revision returns the new version; registry and row equal');
+
+  -- the dormant rows: a task row of the document's id, a document row of the task's id
+  perform test.as_admin();
+  perform set_config('session_replication_role', 'replica', true);
+  insert into tasks (id, space_id, title, dormant, repeat_rule, repeat_start, due_date)
+  values (d1, sp, 'Zqdormant task', true, 'FREQ=DAILY', current_date, current_date);
+  insert into documents (id, space_id, title, plain_text, dormant) values (t2, sp, 'Zqdormant doc', 'zqdormant text', true);
+  perform set_config('session_replication_role', 'origin', true);
+  perform test.fails_c(format('insert into tasks (id, space_id, title, dormant, home, folder_id) values (gen_random_uuid(), %L, ''x'', true, ''resources'', %L)', sp, f),
+                       'a dormant row has no home of its own (CHECK tasks_dormant_check)', '23514', 'tasks_dormant_check');
+
+  -- layer 1, RLS
+  perform test.as_user('a');
+  perform test.check((select count(*) from tasks where id = d1) = 0 and (select count(*) from documents where id = t2) = 0,
+                     'a dormant row is invisible to organizer_app');
+  perform test.check((select count(*) from documents where id = d1) = 1 and (select count(*) from tasks where id = t2) = 1,
+                     'the live row of the id stays visible');
+  perform test.zero_rows(format('update tasks set title = ''Woken?'' where id = %L', d1),
+                         'an update of a dormant task changes nothing');
+  perform test.zero_rows(format('update documents set title = ''Woken?'' where id = %L', t2),
+                         'an update of a dormant document changes nothing');
+  perform test.check(item_state('task', d1) is null and item_state('document', d1) = 'live'
+                     and entity_state('document', t2) is null,
+                     'item_state and entity_state see only the live row');
+
+  -- layer 3, the functions
+  perform test.check((select count(*) from search_candidates('%Zqdormant%', 'title', 101)) = 0
+                     and (select count(*) from search_candidates('%zqdormant text%', 'text', 101)) = 0,
+                     'search_candidates finds no title or text of a dormant row');
+  perform test.check((select array_agg(type::text) from search_candidates('%Reg live%', 'title', 101)) @> array['document', 'task']
+                     and (select count(*) from search_candidates('%Reg live%', 'title', 101)) = 2,
+                     'search_candidates finds the live rows once');
+  perform test.check((select array_agg(state order by id) from resolve_items(array[d1, t2])) = array['visible', 'visible'],
+                     'resolve_items still answers one visible row per id (regression check)');
+  perform test.fails_c(format('select complete_task(%L, 1, current_date + 1, false)', d1),
+                       'complete_task on a dormant task: not found', 'P0002', 'not_found');
+  perform test.fails_c(format('select undo_task_completion(%L, gen_random_uuid(), 1)', d1),
+                       'undo_task_completion on a dormant task: not found', 'P0002', 'not_found');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, p, d1),
+                       't5_link_check: a dormant task is no link end', 'P0002', 'not_found');
+  perform test.fails_c(format('select delete_forever(''task'', %L)', d1),
+                       'delete_forever of a dormant row: not found', 'P0002', 'not_found');
+  perform test.as_admin();
+  perform test.check(collab_check_access(test.id('a'), t2) is null and collab_check_access(test.id('a'), d1) = 'owner',
+                     'collab_check_access: no access to a dormant document, the live one as before');
+  perform test.fails(format('select * from collab_load_document(%L)', t2), 'collab_load_document: a dormant document is not found', 'P0002');
+  perform test.fails(format('select collab_lock_document_version(%L)', t2), 'collab_lock_document_version: not found', 'P0002');
+  perform test.fails(format('select collab_load_content_at(%L, 1)', t2), 'collab_load_content_at: not found', 'P0002');
+  perform test.fails(format('select collab_store_document(%L, ''\x00''::bytea, ''[]''::jsonb, '''')', t2),
+                     'collab_store_document: a dormant document is not found', 'P0002');
+  perform test.fails(format('select collab_create_checkpoint(%L, null, ''{}'')', t2),
+                     'collab_create_checkpoint: a dormant document is not found', 'P0002');
+
+  -- the invariant (t9_one_live, at commit) and the kinds (t1_entity_kind, t2_entity_kind)
+  perform test.fails_c(format('update tasks set dormant = false where id = %L', d1),
+                       't9_one_live: two live rows of one id fail at commit', '23514', 'entity_one_live');
+  perform test.fails_c(format('update documents set dormant = true where id = %L', d1),
+                       't9_one_live: no live row of the registry kind fails at commit', '23514', 'entity_one_live');
+  perform test.fails_c(format('update entities set kind = ''area'' where id = %L', p),
+                       'the kind of a project is immutable', '55000', 'entity_kind_immutable');
+  perform test.fails_c(format('update entities set kind = ''project'' where id = %L', a),
+                       'the kind of an area is immutable', '55000', 'entity_kind_immutable');
+  perform test.fails_c(format('update entities set kind = ''document'' where id = %L', f),
+                       'the kind of a folder is immutable', '55000', 'entity_kind_immutable');
+  perform test.fails_c(format('update entities set kind = ''project'' where id = %L', d1),
+                       'a switchable kind never becomes a project', '55000', 'entity_kind_immutable');
+  perform test.fails_c(format('update entities set kind = ''task'' where id = %L', d1),
+                       'no kind change before change_item_kind (t2_entity_kind refuses)', '55000', 'entity_kind_change');
+
+  -- list_trash and delete forever: the registry row and every kind row go
+  perform test.as_user('a');
+  update documents set deleted_at = now() where id = d1;
+  perform test.check((select count(*) from list_trash(sp) l where l.id = d1) = 1
+                     and (select entity_type from list_trash(sp) l where l.id = d1) = 'document',
+                     'list_trash still lists a trashed id once, as its live kind (regression check; a dormant row is never trashed)');
+  perform delete_forever('document', d1);
+  perform test.as_admin();
+  perform test.check(not exists (select 1 from entities where id = d1) and not exists (select 1 from documents where id = d1)
+                     and not exists (select 1 from tasks where id = d1) and not exists (select 1 from revisions where entity_id = d1),
+                     'delete_forever removes the registry row, the live and the dormant row and the revisions');
+  perform test.as_user('a');
+  update tasks set deleted_at = now() where id = t2;
+  perform test.as_admin();
+  update tasks set deleted_at = now() - interval '20000 days' where id = t2;
+  perform purge_trash(interval '19999 days');
+  perform test.check(not exists (select 1 from entities where id = t2) and not exists (select 1 from tasks where id = t2)
+                     and not exists (select 1 from documents where id = t2),
+                     'purge_trash removes the registry row and every kind row');
+  -- a hard delete of a kind row (table owner) takes its registry row along (t9_entity_gone)
+  delete from projects where id = p;
+  perform test.check(not exists (select 1 from entities where id = p), 'a deleted kind row leaves no registry row');
+  delete from spaces where id = sp;
+  perform test.check(not exists (select 1 from entities where space_id = sp), 'deleting a space removes its registry rows');
+end $$;
+
+-- The guard lint (capture-classify.md 2.3): every security definer function whose source names an item
+-- table (documents, tasks, events, inbox_entries) also names `dormant` or `entities` (it reads items
+-- with RLS bypassed, so it must filter explicitly). `/* */` and `--` comments are stripped first, so a comment
+-- cannot satisfy it. Allow-list, with the reason per function:
+-- - delete_account: clears the user from documents.unversioned_contributor_ids on every row of the id,
+--   dormant ones included on purpose (no user id is kept anywhere).
+create function test.guard_lint_misses() returns text[] language sql as $$
+  select coalesce(array_agg(p.proname::text order by p.proname), '{}')
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.prosecdef
+     and regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g')
+         ~ '\m(documents|tasks|events|inbox_entries)\M'
+     and regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g')
+         !~ '\m(dormant|entities)\M'
+     and p.proname <> all (array['delete_account']::name[])   -- the allow-list (see above)
+$$;
+do $$
+declare v_probe text[];
+begin
+  perform test.check(test.guard_lint_misses() = '{}',
+                     'every security definer function that reads documents, tasks or events filters dormant rows');
+  -- the lint catches a definer function without the filter (created and rolled back)
+  begin
+    create function public.zz_guard_probe() returns bigint language sql security definer
+      as 'select count(*) from public.tasks';
+    v_probe := test.guard_lint_misses();
+    raise exception 'probe rolled back';
+  exception when raise_exception then null;
+  end;
+  perform test.check(v_probe = array['zz_guard_probe'], 'the guard lint reports a definer function that reads tasks unfiltered');
+  -- a mention inside a block comment (also over several lines) does not satisfy it
+  begin
+    create function public.zz_guard_probe2() returns bigint language sql security definer
+      as 'select count(*) /* dormant */ from public.tasks /* not
+          entities */';
+    v_probe := test.guard_lint_misses();
+    raise exception 'probe rolled back';
+  exception when raise_exception then null;
+  end;
+  perform test.check(v_probe = array['zz_guard_probe2'], 'the guard lint ignores dormant inside a /* */ comment');
+end $$;
+
+-- Registry consistency over everything the tests above did (creates, edits, restores, completions,
+-- checkpoints, moves, trash, purge): every row of the six tables has its registry row of its kind, every
+-- registry row its kind's live row, and the live row's version equals entities.version (ADR-035).
+do $$
+begin
+  perform test.check(not exists (
+      select 1 from (select id, 'project'::entity_kind k, version from projects
+                     union all select id, 'area', version from areas
+                     union all select id, 'folder', version from folders
+                     union all select id, 'document', version from documents where not dormant
+                     union all select id, 'task', version from tasks where not dormant
+                     union all select id, 'event', version from events where not dormant) x
+      left join entities e on e.id = x.id
+     where e.id is null or e.kind <> x.k or e.version <> x.version),
+    'every live row has its registry row, of its kind, with the same version');
+  perform test.check(not exists (
+      select 1 from entities e
+       where not exists (select 1 from projects x where x.id = e.id) and not exists (select 1 from areas x where x.id = e.id)
+         and not exists (select 1 from folders x where x.id = e.id) and not exists (select 1 from documents x where x.id = e.id)
+         and not exists (select 1 from tasks x where x.id = e.id) and not exists (select 1 from events x where x.id = e.id)),
+    'no registry row without a kind row');
+  perform test.check((select count(*) from pg_trigger where tgname in ('t3_bump_update', 't9_revision_update', 't9_notify_update')
+                        and tgrelid in ('documents'::regclass, 'tasks'::regclass, 'events'::regclass)
+                        and pg_get_triggerdef(oid) like '%WHEN ((NOT new.dormant))%') = 9,
+                     'the update firings of bump, revision and notify skip dormant rows (WHEN (not new.dormant))');
 end $$;
 
 select 'ALL TESTS PASSED' as result;

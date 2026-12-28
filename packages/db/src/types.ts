@@ -6,6 +6,8 @@
 
 import type { ColumnType } from 'kysely';
 
+export type EntityKind = 'area' | 'document' | 'event' | 'folder' | 'inbox' | 'project' | 'task';
+
 export type EntityType =
   'area' | 'document' | 'event' | 'folder' | 'inbox' | 'project' | 'space' | 'task';
 
@@ -76,6 +78,7 @@ export interface Documents {
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
+  dormant: Generated<boolean>;
   folder_id: string | null;
   has_unversioned_changes: Generated<boolean>;
   home: Generated<ItemHome>;
@@ -103,6 +106,15 @@ export interface Documents {
   ydoc: Buffer | null;
 }
 
+export interface Entities {
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  kind: EntityKind;
+  kind_changed_at: Timestamp | null;
+  space_id: string;
+  version: Generated<number>;
+}
+
 export interface Events {
   all_day: Generated<boolean>;
   archived_at: Timestamp | null;
@@ -116,6 +128,7 @@ export interface Events {
   deleted_at: Timestamp | null;
   deleted_by: string | null;
   description: Generated<string>;
+  dormant: Generated<boolean>;
   end_at: Timestamp;
   end_date: string | null;
   end_local: string | null;
@@ -314,6 +327,7 @@ export interface Tasks {
   deleted_at: Timestamp | null;
   deleted_by: string | null;
   description: Generated<string>;
+  dormant: Generated<boolean>;
   due_date: string | null;
   folder_id: string | null;
   home: Generated<ItemHome>;
@@ -361,6 +375,7 @@ export interface DB {
   areas: Areas;
   deleted_accounts: DeletedAccounts;
   documents: Documents;
+  entities: Entities;
   events: Events;
   folders: Folders;
   item_links: ItemLinks;

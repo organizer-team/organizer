@@ -1,5 +1,79 @@
 # Changelog
 
+## 2026-12-28 · Capture-classify PR 3: entity registry and dormant guard (migration 0006)
+
+Not committed yet.
+
+**Changes**
+
+- Migration `db/migrations/0006_entity_registry.sql` (capture-classify §2.1–2.3, §14 PR 3; ADR-029,
+  ADR-030, ADR-035):
+  - **Registry.** It creates `entities` and backfills one row per project, area, folder, document, task
+    and event (the kind comes from the table, the version from the row). Each of the six tables gets the
+    composite FK `(space_id, id) → entities on delete cascade`. RLS on `entities`: `organizer_app` may only
+    SELECT, and only in spaces where it is a member.
+  - **Dormant rows.** `dormant` (+ CHECK §2.2) is added on documents, tasks and events. Every row is live,
+    and `organizer_app` cannot write the column. `not dormant` is added to the select and update policies,
+    and to the list, search and trigram indexes (same names), `events_range_idx` included (Sergey,
+    2026-12-28; the one `tests.sql` assertion on its definition text was updated, with a note why).
+  - **Triggers.**
+    - `t0_entity` registers a new id and refuses an existing id with 42501 `entity_exists`.
+    - `t1_entity_kind`: the kind of a project, area or folder cannot change (55000).
+    - `t2_entity_kind` is a stub that refuses every kind change until PR 8.
+    - `t9_one_live` is a deferred constraint trigger, 23514 `entity_one_live`.
+    - `t9_entity_gone` removes the registry row once the last kind row is deleted.
+    - `t3_bump`, `t9_revision` and `t9_notify` are split so that their UPDATE firing has
+      `WHEN (not new.dormant)`.
+  - **Versions** (Sergey, 2026-12-28). `entities.version` is the counter. The per-kind `version` columns
+    stay as a copy, written by `bump_version` through the new security definer
+    `entity_bump_version`. That function locks the registry row (no key update), runs only inside a
+    trigger, and requires an editor when `app.user_id` is set. The API sees the same versions as before.
+    Recorded in ADR-035 and capture-classify §2.1.
+  - **Functions** (§2.3 item 3): the definer and invoker functions now filter explicitly
+    (`not dormant` / `join entities`). Delete forever removes the `entities` row, and the cascade removes
+    every kind row. Lock order: kind rows, then registry rows, also in the folder branch of
+    `trash_remove_entry`.
+- `db/schema.sql` mirrors the migration. `pnpm db:codegen` added `Entities`, `EntityKind` and `dormant`;
+  no TypeScript change was needed.
+- Tests:
+  - `db/tests.sql` (new section; existing checks unchanged):
+    - a dormant row is invisible to `organizer_app` and cannot be updated;
+    - inserting an existing id is refused (tasks, documents, events);
+    - the definer functions ignore dormant rows;
+    - `t9_one_live` fires at commit;
+    - kinds that cannot change are refused;
+    - delete forever removes the registry row and every kind row;
+    - RLS on `entities` for non-members and removed members;
+    - `entity_bump_version` refuses a non-editor;
+    - the pg_proc guard lint (`--` and `/* */` comments stripped, with a probe that a `/* dormant */`
+      comment does not satisfy it; allow-list: `delete_account`, with its reason);
+    - `entities.version` equals the row's version at the end.
+  - `apps/api/src/entity-version.db.test.ts`: proves the registry lock, and that a concurrent second
+    writer waits for it.
+- Docs: CLAUDE.md ("Schema changes" bullet, a Domain rules bullet), ADR-035 consequences,
+  capture-classify §2.1–2.3, `docs/database/README.md` (a section on 0006).
+
+**Verified**
+
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (4 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (4 s).
+  `pnpm db:codegen`: exit 0, no further change.
+- `pnpm lint` exit 0 (19 s), `pnpm typecheck` exit 0 (29 s), `pnpm format:check` exit 0 (11 s).
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (60 s). Passed: editor 11, auth 27, tokens 136, rules 213,
+  db 8, shared 217, api 479, web 595, collab 45. 0 failed, 0 skipped. The plan tests
+  (`link-index`, `activity-index`) are unchanged; the events, agenda and calendar range tests pass.
+- Strict review: approved after 3 rounds. Round 1 had one blocker (no negative RLS test on `entities`),
+  fixed together with the minor findings; round 3 reviewed the `events_range_idx` and lint follow-up.
+
+**Open**
+
+- Dormant rows still fire `t9_notify` on insert and delete (delete forever also sends a `.deleted` for the
+  dormant kind). This is for PR 8 (§2.2 note).
+- Minor items from the review:
+  - the guard lint also strips `/*` and `--` inside string literals (it can only report too much, never
+    miss a function);
+  - the non-editor test of `entity_bump_version` checks only the SQLSTATE; a constraint name would make
+    it stricter.
+
 ## 2026-12-28 · Capture-classify PR 2: enum values (migration 0005)
 
 Not committed yet.
