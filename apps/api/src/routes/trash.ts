@@ -7,6 +7,7 @@ import {
   EntityParams,
   EventTrashPreview,
   FolderTrashPreview,
+  InboxEntryTrashPreview,
   ProjectTrashPreview,
   SpaceParams,
   TaskTrashPreview,
@@ -20,6 +21,7 @@ import { z } from 'zod';
 import { decodeCursor, toPage } from '../content/cursor.js';
 import { toArea, toFolder, toProject } from '../content/para-map.js';
 import {
+  firstLineExpr,
   ITEM_KINDS,
   parse,
   requireLiveSpace,
@@ -30,7 +32,7 @@ import {
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
 import { notFound } from '../errors.js';
-import { toDocument, toEvent, toTask } from './content.js';
+import { toDocument, toEvent, toInboxEntry, toTask } from './content.js';
 import { currentUser } from './me.js';
 
 /**
@@ -60,6 +62,7 @@ interface TrashRow {
   deleted_by: string | null;
   purge_at: Date;
   items_inside: number | null;
+  first_line: string | null;
   at_text: string;
 }
 
@@ -73,6 +76,7 @@ interface PreviewLinkRow {
   title: string;
   status: string | null;
   archived: boolean;
+  first_line?: string | null;
 }
 
 const toPreviewLink = (r: PreviewLinkRow) => ({
@@ -83,6 +87,7 @@ const toPreviewLink = (r: PreviewLinkRow) => ({
   id: r.id,
   title: r.title,
   ...(r.status === null ? {} : { status: r.status }),
+  ...(r.type === 'inbox' ? { firstLine: r.first_line ?? '' } : {}),
   archived: r.archived,
 });
 
@@ -94,7 +99,8 @@ async function previewItems(
 ): Promise<PreviewLinkRow[]> {
   const part = (kind: ItemKind) => sql`
     select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, t.title,
-           null::text as status, item_state(${kind}::entity_type, t.id) = 'archived' as archived
+           null::text as status, item_state(${kind}::entity_type, t.id) = 'archived' as archived,
+           ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
       from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId}
        and coalesce(item_state(${kind}::entity_type, t.id) in ('live', 'archived'), false)`;
@@ -137,7 +143,9 @@ export function registerTrashRoutes(app: FastifyInstance, db: Kysely<DB>): void 
       await requireLiveSpace(trx, id);
       // itemsInside only for the rows of this page (trash_items_inside walks a folder's subtree)
       const { rows } = await sql<TrashRow>`
-        select p.*, case when p.entity_type = 'folder' then trash_items_inside(p.id) end as items_inside
+        select p.*, case when p.entity_type = 'folder' then trash_items_inside(p.id) end as items_inside,
+               (select ${firstLineExpr()} from inbox_entries t
+                 where p.entity_type = 'inbox' and t.id = p.id) as first_line
           from (select x.entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.purge_at,
                        ${utcText(sql`x.deleted_at`)} as at_text
                   from list_trash(${id}, ${q.section ?? null}::text, ${q.q ?? null}::text) x
@@ -165,6 +173,7 @@ export function registerTrashRoutes(app: FastifyInstance, db: Kysely<DB>): void 
           deletedBy: r.deleted_by,
           purgeAt: iso(r.purge_at),
           ...(r.items_inside === null ? {} : { itemsInside: r.items_inside }),
+          ...(r.entity_type === 'inbox' ? { firstLine: r.first_line ?? '' } : {}),
         }),
         (r) => [r.at_text, r.id],
       ),
@@ -178,6 +187,7 @@ export function registerTrashRoutes(app: FastifyInstance, db: Kysely<DB>): void 
     ['document', 'documents', toDocument, DocumentTrashPreview],
     ['task', 'tasks', toTask, TaskTrashPreview],
     ['event', 'events', toEvent, EventTrashPreview],
+    ['inbox', 'inbox-entries', toInboxEntry, InboxEntryTrashPreview],
   ] as const;
   for (const [kind, path, toApi, Preview] of routes) {
     const map = toApi as (row: RowOf[Kind]) => unknown;

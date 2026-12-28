@@ -41,7 +41,11 @@ describe('CreateLinkBody', () => {
     const body = { from: { type: 'project', id }, to: { id: id2 } };
     expect(CreateLinkBody.safeParse(body).success).toBe(true);
     expect(LinkBatchBody.safeParse({ add: [body] }).success).toBe(true);
+    // 0009: projects and areas link inbox entries (ADR-036); an unknown kind is still refused
     expect(CreateLinkBody.safeParse({ ...body, to: { type: 'inbox', id: id2 } }).success).toBe(
+      true,
+    );
+    expect(CreateLinkBody.safeParse({ ...body, to: { type: 'space', id: id2 } }).success).toBe(
       false,
     );
   });

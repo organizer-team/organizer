@@ -5,7 +5,12 @@ import { formatTime24 } from './dates.ts';
 // "Document · added 1 h ago by Anna", "Event · Thu 8 Jan, 15:30 · added yesterday",
 // "Task · due Mon 22 Dec · added 2 days ago". Dates in the device locale and zone.
 
-const kindWord = { task: 'Task', document: 'Document', event: 'Event' } as const;
+const kindWord = {
+  task: 'Task',
+  document: 'Document',
+  event: 'Event',
+  inbox: 'Inbox entry',
+} as const;
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

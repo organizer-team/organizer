@@ -1,3 +1,4 @@
+import { inboxEntryLabel } from '@organizer/shared';
 import type { SearchItem } from '@organizer/shared';
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
@@ -163,7 +164,7 @@ export function SearchPalette({
 
   const resultOption = (r: SearchItem): Option => ({
     key: `r:${r.type}:${r.id}`,
-    node: row(r.type, <Highlight text={r.title || 'Untitled'} q={debounced} />, paletteMeta(r)),
+    node: row(r.type, <Highlight text={inboxEntryLabel(r)} q={debounced} />, paletteMeta(r)),
     run: () => openItem(r),
   });
   // WSearch.dc.html: Titles, In document text (a snippet), Archived
@@ -187,7 +188,7 @@ export function SearchPalette({
           label: 'Recent',
           options: recent.map((r) => ({
             key: `recent:${r.id}`,
-            node: row(r.type, r.title || 'Untitled'),
+            node: row(r.type, inboxEntryLabel(r)),
             run: () => openItem(r),
           })),
         },

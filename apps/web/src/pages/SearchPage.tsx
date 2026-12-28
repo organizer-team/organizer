@@ -1,3 +1,4 @@
+import { inboxEntryLabel } from '@organizer/shared';
 import type { SearchItem } from '@organizer/shared';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -183,7 +184,7 @@ export function SearchPage() {
                     }
                     className="truncate text-[15px] text-ink hover:underline"
                   >
-                    <Highlight text={r.title || 'Untitled'} q={q} />
+                    <Highlight text={inboxEntryLabel(r)} q={q} />
                   </Link>
                   <span className="truncate text-xs text-muted">
                     {[

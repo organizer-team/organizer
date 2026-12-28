@@ -285,6 +285,7 @@ async function loadTargets(
           document: 'documents',
           task: 'tasks',
           event: 'events',
+          inbox: 'inbox_entries',
         }[type],
       );
       parts.push(sql`select ${type}::text as type, t.id, t.title,

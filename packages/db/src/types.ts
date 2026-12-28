@@ -177,6 +177,27 @@ export interface Folders {
   version: Generated<number>;
 }
 
+export interface InboxEntries {
+  archived_at: Timestamp | null;
+  archived_by: string | null;
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  deleted_at: Timestamp | null;
+  deleted_by: string | null;
+  dormant: Generated<boolean>;
+  folder_id: string | null;
+  home: Generated<ItemHome>;
+  home_changed_at: Generated<Timestamp>;
+  id: Generated<string>;
+  position: Generated<string>;
+  space_id: string;
+  text: Generated<string>;
+  title: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+  version: Generated<number>;
+}
+
 export interface ItemLinks {
   area_id: string | null;
   created_at: Generated<Timestamp>;
@@ -382,6 +403,7 @@ export interface DB {
   entities: Entities;
   events: Events;
   folders: Folders;
+  inbox_entries: InboxEntries;
   item_links: ItemLinks;
   link_log: LinkLog;
   project_areas: ProjectAreas;

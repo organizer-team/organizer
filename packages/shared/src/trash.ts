@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CalendarEvent, DocumentMeta, ListQuery, page, Task } from './content.js';
+import { CalendarEvent, DocumentMeta, InboxEntry, ListQuery, page, Task } from './content.js';
 import { LinkedArea, LinkedItem, LinkedProject } from './links.js';
 import { Area, Folder, Project } from './para.js';
 
@@ -37,7 +37,15 @@ export const TrashQuery = ListQuery.extend({
 export type TrashQuery = z.infer<typeof TrashQuery>;
 
 /** The trash kinds (every content kind) and their path segment in `/api/trash/<kind>/:id`. */
-export const TrashKind = z.enum(['project', 'area', 'folder', 'document', 'task', 'event']);
+export const TrashKind = z.enum([
+  'project',
+  'area',
+  'folder',
+  'document',
+  'task',
+  'event',
+  'inbox',
+]);
 export type TrashKind = z.infer<typeof TrashKind>;
 
 /**
@@ -51,6 +59,8 @@ export const TrashItem = z.object({
   deletedAt: Timestamp,
   deletedBy: z.uuid().nullable(),
   purgeAt: Timestamp,
+  /** Inbox entries: the first non-blank line of the text (for an entry without a title). */
+  firstLine: z.string().optional(),
   /** Folders only: the items hidden in it (not those trashed separately). */
   itemsInside: z.number().int().min(0).optional(),
 });
@@ -95,6 +105,9 @@ export const TaskTrashPreview = Task.extend(TrashInfo);
 export type TaskTrashPreview = z.infer<typeof TaskTrashPreview>;
 export const EventTrashPreview = CalendarEvent.extend(TrashInfo);
 export type EventTrashPreview = z.infer<typeof EventTrashPreview>;
+/** `GET /api/trash/inbox-entries/:id`: the inbox entry and trash info. */
+export const InboxEntryTrashPreview = InboxEntry.extend(TrashInfo);
+export type InboxEntryTrashPreview = z.infer<typeof InboxEntryTrashPreview>;
 
 /**
  * `POST /api/spaces/:id/trash/empty`: how many entries were removed, and the entries skipped because

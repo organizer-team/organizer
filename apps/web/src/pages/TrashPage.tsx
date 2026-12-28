@@ -7,7 +7,7 @@ import { itemsOf, useMembers } from '../api/para.ts';
 import {
   daysLeft,
   ParentTrashed,
-  titleOf,
+  labelOf,
   useDeleteForever,
   useEmptyTrash,
   useRestore,
@@ -130,7 +130,7 @@ export function TrashPage() {
         ) : (
           <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
             {entries.map((e) => {
-              const title = titleOf(e.title, e.type);
+              const title = labelOf(e);
               return (
                 <li
                   key={`${e.type}:${e.id}`}
@@ -198,7 +198,7 @@ export function TrashPage() {
                 asking.folderTitle
                   ? `The folder “${asking.folderTitle}” is in the Trash.`
                   : 'A folder above it is in the Trash.'
-              } Restore “${titleOf(asking.entry.title, asking.entry.type)}” to the Inbox instead?`
+              } Restore “${labelOf(asking.entry)}” to the Inbox instead?`
             : undefined
         }
         confirmLabel="Restore to Inbox"
@@ -212,7 +212,7 @@ export function TrashPage() {
         open={asking?.kind === 'forever'}
         title={
           asking?.kind === 'forever'
-            ? `Delete “${titleOf(asking.entry.title, asking.entry.type)}” forever?`
+            ? `Delete “${labelOf(asking.entry)}” forever?`
             : 'Delete forever?'
         }
         description={

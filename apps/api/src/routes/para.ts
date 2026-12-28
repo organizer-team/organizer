@@ -53,7 +53,7 @@ import {
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
 import { ApiError, crossSpace, editConflict, forbidden, notFound } from '../errors.js';
-import { checkPosition, toDocument, toEvent, toTask } from './content.js';
+import { checkPosition, toDocument, toEvent, toInboxEntry, toTask } from './content.js';
 import { currentUser } from './me.js';
 
 /**
@@ -75,7 +75,12 @@ const TimeCursor = z.tuple([
 const utcText = (col: RawBuilder<unknown>) =>
   sql<string>`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
-const ITEM_MAP = { document: toDocument, task: toTask, event: toEvent } as const;
+const ITEM_MAP = {
+  document: toDocument,
+  task: toTask,
+  event: toEvent,
+  inbox: toInboxEntry,
+} as const;
 
 /** Loads items of mixed kinds by id and maps them in the given order, each with its `type`. */
 async function loadTyped(
@@ -342,7 +347,7 @@ export function registerParaRoutes(
 
   // ------------------------------------------------------------ space lists
 
-  // Inbox: documents, tasks and events with home = 'inbox', newest arrival first
+  // Inbox: documents, tasks, events and inbox entries with home = 'inbox', newest arrival first
   // (home_changed_at desc, then id), paginated.
   app.get('/api/spaces/:id/inbox', async (request) => {
     const me = currentUser(request);
@@ -360,6 +365,7 @@ export function registerParaRoutes(
         ${liveFoldersCte(id)}
         select x.type, x.id, x.at_text from (
           ${part('document')} union all ${part('task')} union all ${part('event')}
+          union all ${part('inbox')}
         ) x
         ${
           after === undefined
@@ -413,7 +419,8 @@ export function registerParaRoutes(
          where t.space_id = ${id} and t.home = 'inbox' and ${activeInList(kind)}`;
       const { rows } = await sql<{ inbox: number; projects: number; areas: number; tasks: number }>`
         ${liveFoldersCte(id)}
-        select ((${part('document')}) + (${part('task')}) + (${part('event')}))::int as inbox,
+        select ((${part('document')}) + (${part('task')}) + (${part('event')})
+                + (${part('inbox')}))::int as inbox,
                (select count(*) from projects t
                  where t.space_id = ${id} and t.status = 'active'
                    and ${activeInList('project')})::int as projects,

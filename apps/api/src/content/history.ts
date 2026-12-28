@@ -95,6 +95,8 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     exceptions: 'exceptions',
     location: 'location',
   },
+  // inbox entries (0009): home and folder never change (always the Inbox)
+  inbox: { title: 'title', text: 'text', deleted_at: 'deletedAt', archived_at: 'archivedAt' },
 };
 
 /** Column names → API field names (unknown columns dropped, duplicates removed, order kept). */
@@ -261,7 +263,7 @@ export interface HistoryRow extends RevisionRow {
   n: string;
   at: string;
   op: 'linked' | 'unlinked' | null;
-  t_type: 'project' | 'area' | 'document' | 'task' | 'event' | null;
+  t_type: 'project' | 'area' | 'document' | 'task' | 'event' | 'inbox' | null;
   t_id: string | null;
   log_by: string | null;
 }

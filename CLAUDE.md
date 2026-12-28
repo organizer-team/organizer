@@ -109,15 +109,15 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   (a rule with BYDAY, BYMONTHDAY or an Nth weekday: only the time-of-day difference, keys keep their
   dates; all-day there: no shift).
 - Search (para-model i.6, NV-05): a literal, case-insensitive substring (`ILIKE '%q%'`, `\`, `%`, `_`
-  escaped; `pg_trgm` trigram indexes on the six titles and `documents.plain_text`; no `tsvector`) of the
-  titles of projects, areas, folders, documents, tasks, events and of document text, across every space
+  escaped; `pg_trgm` trigram indexes on the seven titles, `documents.plain_text` and `inbox_entries.text`; no `tsvector`) of the
+  titles of projects, areas, folders, documents, tasks, events, inbox entries and of document and inbox entry text, across every space
   the user is a member of (any role). Trash is excluded (own, under a trashed folder, a trashed space);
   archived rows are included with `archived: true` (own or under an archived folder). Under RLS the
   planner cannot use the trigram indexes (`ILIKE` is not leakproof), so the ids of a page come from
   `search_candidates` (ADR-026; security definer, `organizer_app` only, `search_path` pinned): the
   caller's live spaces only from `app.user_id` and `space_members` (never an argument), ids only
-  (`type, id, updated_at, rank`), the route's visibility, one pass at a time (`title`: six kinds,
-  `text`: documents whose title does not match), `rank, updated_at desc, id, type`, stopping after the
+  (`type, id, updated_at, rank`), the route's visibility, one pass at a time (`title`: seven kinds,
+  `text`: documents and inbox entries whose title does not match, merged by rank, updated_at, id), `rank, updated_at desc, id, type`, stopping after the
   limit (at most 101; the text pass refuses a pattern without a run of 3 letters or digits, 22023
   `search_text_too_short`). The route then reads those rows by id under RLS; never search content
   tables directly.
@@ -128,13 +128,19 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   They stay readable by id (`archivedAt`, `archivedBy`) and are hidden from every working view; archiving
   and unarchiving are revisions. Completing a project and archiving it are separate.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events, projects, areas and folders are edited with a `baseVersion` and a field-level conflict check, not co-edited.
+- Inbox entries (capture-classify §4, ADR-036, 0009): table `inbox_entries` (kind `inbox`): `title`
+  (trimmed, ≤ 200, may be empty), `text` (plain, ≤ 10 000), `home` always `inbox`, `folder_id` always null
+  (CHECK `inbox_entries_home_check`), `dormant`; RLS, triggers (registry, versions, revisions,
+  `inbox.*` notifications, archive, trash) like tasks. Projects and areas may link them (`link_check`),
+  folders never; `link_log.target_type` `inbox`. Shown as the title, else the first line of the text,
+  else "Untitled" (`inboxEntryLabel` in `@organizer/shared`; lists carry `firstLine`).
 - Entity registry (ADR-029, ADR-035, capture-classify.md 2.1–2.3): every project, area, folder, document,
-  task and event id has one `entities` row (kind, version); `t0_entity` registers each insert and refuses
+  task, event and inbox entry id has one (seven kinds) `entities` row (kind, version); `t0_entity` registers each insert and refuses
   (42501 `entity_exists`) an id already registered; `organizer_app` only reads it (RLS: members). The kind
   of a project, area or folder is immutable (55000); kind changes are refused until `change_item_kind`
   (PR 8). `entities.version` is the counter; the per-kind `version` is a copy written by `bump_version`
   (registry row locked). Delete forever deletes the `entities` row (the cascade removes every kind row).
-  `dormant` (documents, tasks, events) is trigger-maintained, never written by `organizer_app`; a dormant
+  `dormant` (documents, tasks, events, inbox entries) is trigger-maintained, never written by `organizer_app`; a dormant
   row is hidden by RLS, the partial indexes and an explicit filter in every function reading items
   (`tests.sql` lint over security definer functions), makes no version, revision or notification; a
   deferred `t9_one_live` keeps exactly one live row per id, of the registry kind.
@@ -199,6 +205,12 @@ kind_changed_at, created_at)`, one row per project, area, folder, document, task
   `trash_section(item_home)`: an item's Trash and Archive section is its home (`inbox`, `resources`,
   `tasks`, `calendar`); folders are `resources`. Not
   additive for rollback: only the pre-migration dump restores an older release (runbook).
+- Inbox entries (0009): table `inbox_entries`, indexes `inbox_entries_inbox_idx`, `…_title_trgm_idx`,
+  `…_text_trgm_idx`, `…_search_idx` (`where not dormant and deleted_at is null`), helper
+  `entity_table(entity_type)`; added to `entity_unregister`, `entity_check_one_live`, `item_state`,
+  `item_is_active`, `entity_state`, `resolve_items`, `search_candidates` (title pass; text pass over
+  documents and inbox entries), `list_trash`, `delete_forever`, `empty_trash`, `purge_trash`, `archive_container`,
+  `restore_revision`, `link_check`, `link_write_log` and the dormant guard lint of `tests.sql`.
 - Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
   `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
   later capture-classify PRs (an enum value cannot be used in the transaction that added it).
@@ -608,6 +620,15 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   (GET by id) includes archived rows; lists, Inbox, counts, Resources (an archived folder: 404), the
   folder tree, projects and areas exclude them (`activeInList`). Creating or moving into an archived
   folder: 409 `archived`.
+- Inbox entry routes (`routes/content.ts`, shapes `InboxEntry`, `CreateInboxEntryBody`,
+  `UpdateInboxEntryBody` in `@organizer/shared` `content.ts`): `POST /api/inbox-entries { spaceId, title?,
+text?, linkTo? }` → 201 (`linkTo` projects and areas only, the entry stays in the Inbox, any invalid target
+  fails the whole create; `home` / `folderId` 400); `GET|PATCH (baseVersion, title, text)|DELETE
+/api/inbox-entries/:id`, restore, archive, unarchive, `…/links`, revisions and restore of a version like
+  the other kinds; trash preview and delete forever `/api/trash/inbox-entries/:id`. Type `inbox` in the Inbox
+  list, `counts.inbox`, search (`SearchItem.type`), resolve, Trash and Archive (section `inbox`),
+  project and area link lists, `POST /api/links` (`to.type: inbox`, not from a folder), the Activity
+  feed and live `inbox.*` (op as for the content kinds). No entry page in the web yet (PR 12).
 - Search routes (`apps/api/src/routes/search.ts`, helpers `content/search.ts`, shapes in `@organizer/shared`
   `search.ts`; para-model i.6, i.7): `GET /api/search?q=&spaceId=&limit=&cursor=` (`q` 2–200 characters,
   code points, not trimmed, else 400; `spaceId` a uuid: that space's matches come first, no filter) →

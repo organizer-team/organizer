@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router';
 import { documentPath } from '../api/documents.ts';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useMembers } from '../api/para.ts';
-import { titleOf, useArchive, useUnarchive } from '../api/storage.ts';
+import { labelOf, useArchive, useUnarchive } from '../api/storage.ts';
 import { LoadMore } from '../components/SortableList.tsx';
 import { useDebounced } from '../components/search/SearchPalette.tsx';
 import { KindIcon, kindLabels } from '../components/storage/pickers.tsx';
@@ -24,9 +24,11 @@ import { SearchInput } from '../components/ui/field.tsx';
 type Kind = ArchiveEntry['type'];
 /**
  * WArchive.dc.html groups; tasks and events are not Resources (2026-12-28), so items are split by
- * kind: Projects, Areas, Folders, Documents, Tasks, Calendar.
+ * kind: Inbox (inbox entries, 0009; first, like the API's sections), Projects, Areas, Folders,
+ * Documents, Tasks, Calendar.
  */
 const groups: { kinds: Kind[]; label: string }[] = [
+  { kinds: ['inbox'], label: 'Inbox' },
   { kinds: ['project'], label: 'Projects' },
   { kinds: ['area'], label: 'Areas' },
   { kinds: ['folder'], label: 'Folders' },
@@ -144,7 +146,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
                           <Button
                             size="sm"
                             variant="secondary"
-                            aria-label={`Unarchive ${titleOf(e.title, e.type)}`}
+                            aria-label={`Unarchive ${labelOf(e)}`}
                             disabled={unarchive.isPending && unarchive.variables?.id === e.id}
                             onClick={() => unarchive.mutate(e)}
                           >
@@ -184,9 +186,11 @@ function EntryTitle({
 }) {
   const taskLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
-  const label = titleOf(entry.title, entry.type);
+  const label = labelOf(entry);
   const from = { from: { path: base, label: 'Archive' } };
   switch (entry.type) {
+    // folders and inbox entries (no page of their own yet, PR 12): the label only
+    case 'inbox':
     case 'folder':
       return <span className="min-w-0 flex-1 truncate text-[15px] text-ink">{label}</span>;
     case 'document':

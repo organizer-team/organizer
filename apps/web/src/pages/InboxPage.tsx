@@ -29,6 +29,7 @@ import { itemsOf, useCounts, useMembers } from '../api/para.ts';
 import { useFormerMembers } from '../api/people.ts';
 import {
   canFile,
+  labelOf,
   refOf,
   refreshStorage,
   titleOf,
@@ -121,6 +122,8 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     setSelected(new Set([...selected].filter((id) => shown.has(id))));
 
   const open = (item: InboxItem) => {
+    // an inbox entry opens nothing yet (the capture UI is PR 12)
+    if (item.type === 'inbox') return;
     if (item.type === 'document') {
       void navigate(documentPath(spaceId, item.id), {
         state: { from: { path: base, label: 'Inbox' } },
@@ -496,16 +499,11 @@ function InboxRow({
   meta: string;
 }) {
   const chips = item.links;
-  const title = titleOf(item.title, item.type);
+  const title = labelOf(item);
   const taskLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
-  const l =
-    item.type === 'document'
-      ? { to: documentPath(spaceId, item.id), state: { from: { path: base, label: 'Inbox' } } }
-      : item.type === 'task'
-        ? taskLink(item.id)
-        : eventLink(item.id);
-  const replace = 'replace' in l ? l.replace : false;
+  const titleClass =
+    'truncate text-[15px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus-ring';
   return (
     <li
       data-selected={selected || undefined}
@@ -526,17 +524,22 @@ function InboxRow({
       )}
       <KindIcon kind={item.type} tile />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <Link
-          to={l.to}
-          state={l.state}
-          replace={replace}
-          data-open={item.id}
-          {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
-          {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
-          className="truncate text-[15px] font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
-        >
-          {title}
-        </Link>
+        {item.type === 'inbox' ? (
+          // an inbox entry opens nothing yet (PR 12): its label, focusable for the keyboard (J/K)
+          <span tabIndex={0} data-open={item.id} data-inbox-entry={item.id} className={titleClass}>
+            {title}
+          </span>
+        ) : (
+          <ItemTitleLink
+            item={item}
+            spaceId={spaceId}
+            base={base}
+            title={title}
+            className={titleClass}
+            taskLink={taskLink}
+            eventLink={eventLink}
+          />
+        )}
         <span className="truncate text-[13px] text-muted">{meta}</span>
       </div>
       {chips.length > 0 && (
@@ -562,7 +565,8 @@ function InboxRow({
             title={title}
             actions={[
               { label: 'Link to…', onSelect: onLink },
-              { label: 'Link & file', onSelect: onLinkFile },
+              // an inbox entry cannot be filed (it stays in the Inbox)
+              ...(item.type === 'inbox' ? [] : [{ label: 'Link & file', onSelect: onLinkFile }]),
               { label: 'Archive', onSelect: onArchive },
               { label: 'Delete', onSelect: onDelete },
             ]}
@@ -570,6 +574,46 @@ function InboxRow({
         </>
       )}
     </li>
+  );
+}
+
+/** The title of a document, task or event row: a link that opens it (the editor or the sheet). */
+function ItemTitleLink({
+  item,
+  spaceId,
+  base,
+  title,
+  className,
+  taskLink,
+  eventLink,
+}: {
+  item: Exclude<InboxItem, { type: 'inbox' }>;
+  spaceId: string;
+  base: string;
+  title: string;
+  className: string;
+  taskLink: ReturnType<typeof usePanelLink>;
+  eventLink: ReturnType<typeof usePanelLink>;
+}) {
+  const l =
+    item.type === 'document'
+      ? { to: documentPath(spaceId, item.id), state: { from: { path: base, label: 'Inbox' } } }
+      : item.type === 'task'
+        ? taskLink(item.id)
+        : eventLink(item.id);
+  const replace = 'replace' in l ? l.replace : false;
+  return (
+    <Link
+      to={l.to}
+      state={l.state}
+      replace={replace}
+      data-open={item.id}
+      {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
+      {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
+      className={cn(className, 'hover:underline')}
+    >
+      {title}
+    </Link>
   );
 }
 

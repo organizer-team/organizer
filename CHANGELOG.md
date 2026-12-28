@@ -1,8 +1,91 @@
 # Changelog
 
-## 2026-12-28 · Deploy: GitHub organization renamed to zettelkast (image owner from one variable)
+## 2026-12-28 · Capture-classify PR 7: inbox entries (migration 0009)
 
 Not committed yet.
+
+**Changes**
+
+- Migration `db/migrations/0009_inbox_entries.sql` (capture-classify §2, §4, §11, §12; ADR-031,
+  ADR-036, ADR-038): table `inbox_entries` (title trimmed, may be empty, ≤ 200; text plain ≤ 10 000;
+  home always `inbox`, `folder_id` always null (`inbox_entries_home_check`); `dormant` with its CHECK;
+  common columns; composite FK to `entities`), RLS from the item-table loop (`not dormant`),
+  column-level INSERT/UPDATE grants (no `home`, `folder_id`, `dormant`, `version`, `*_by`), no DELETE;
+  the item trigger set (`t0_entity`, version copy, revisions, notify `inbox.*`, archive, trash,
+  `WHEN (not new.dormant)` firings); list, title and text trigram indexes `where not dormant and
+  deleted_at is null`. Added to `entity_unregister`, `entity_check_one_live`, `item_state`,
+  `item_is_active`, `entity_state`, `resolve_items`, `search_candidates` (title pass; text pass over
+  documents and inbox entries whose title does not match), `list_trash`, `delete_forever`,
+  `empty_trash`, `purge_trash`, `archive_container`, `restore_revision` (inbox branch; an unknown kind
+  now raises 22023), `link_check` (project and area owners accept kind `inbox`; folders still live
+  documents in Resources only) and `link_write_log` (`target_type` `inbox`). New helper
+  `entity_table(entity_type)` (fixed names, quoted with `%I`). Mirrored in `db/schema.sql`;
+  `packages/db/src/types.ts` regenerated; `db/tests.sql`: RLS, dormant guard, CHECKs, link rules,
+  the guard lint message.
+- API (`@organizer/shared`: `InboxEntry`, code-point limits for title and text): `POST
+  /api/inbox-entries { spaceId, title?, text?, linkTo? }` → 201 (always in the Inbox; `linkTo`
+  projects and areas only, in the same transaction, any invalid target fails the whole create;
+  `home`, `folderId`, `position` 400); `GET | PATCH | DELETE /api/inbox-entries/:id`, restore,
+  archive, unarchive, links, revisions and version restore like the other kinds; Trash
+  `/api/trash/inbox-entries/:id`. The new kind (`type: "inbox"`, list and search shapes with a
+  server-computed `firstLine`) in the Inbox list, `counts.inbox`, search (with snippets),
+  `POST /api/items/resolve`, Trash and Archive (section `inbox`), project and area link lists,
+  `POST /api/links` and the batch, Activity and the live messages `inbox.*`.
+- Web (minimal, no creation UI): rows of type inbox in the Inbox, search, Trash, Archive (new group
+  "Inbox", first), Activity and project and area pages ("Inbox · N" section when entries are linked,
+  each row "In Inbox" → the Inbox page), labelled by `inboxEntryLabel` (title, else first line of the
+  text, else "Untitled"); a row opens nothing yet (search and Activity go to the Inbox page); no
+  "Link & file" for entries; `inbox.*` refetches the lists and counts. Unit tests and the stories
+  "Inbox Entries" (light calm, dark vivid).
+- Docs: `CLAUDE.md` (0009 bullet, inbox entries in Domain rules, registry seven kinds, search,
+  routes). No runbook change: 0009 only adds objects.
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after the review fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (4 s).
+- `pnpm test`: exit 0 (61 s): api 492/492, web 602/602, shared 224/224, rules 213/213, tokens
+  136/136, collab 45/45, auth 27/27, db 13/13, editor 11/11; none skipped.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 26 files, 498/498 (28 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 138 passed, 3 skipped (42 s).
+- `pnpm lint` exit 0 (16 s); `pnpm typecheck` exit 0 (27 s); `pnpm format:check` exit 0 (11 s).
+- strict-reviewer: APPROVED, no blockers; four minors applied (restore of an unknown kind raises,
+  plural Trash path, code-point limits, `CLAUDE.md` wording).
+
+**Open**
+
+- Activity shows an untitled entry as "Untitled" (the feed has no `firstLine`); Trash `q` matches
+  titles only, so an untitled entry cannot be found by its text.
+- Test gaps: search text-pass paging across documents and inbox entries; create with an archived
+  `linkTo` target (409); a stream-level test that `inbox.*` reaches `GET /api/stream`.
+- One trimming rule for the first line (SQL `firstLineExpr` vs JS `firstLineOf`).
+- Creation UI, opening an entry, type change and Send: PR 8 and PR 12.
+
+## 2026-12-28 · CHANGELOG: commit lines of PR 4, PR 5+6 and the org rename
+
+Not committed yet.
+
+**Changes**
+
+- `CHANGELOG.md`: "Not committed yet." replaced by the commit line in three committed entries: PR 4
+  (`Commit: 097e049 (feat/cc-item-links).`), PR 5+6 (`Commit: ce53a8e, ed3ddfc (feat/cc-homes).`)
+  and the org rename (`Commit: 1fc19b6 (chore/org-rename).`). Nothing else in them changed.
+
+**Verified**
+
+- The commits from `git log` (`097e049 feat(db): item_links.item_id`, `ce53a8e feat: homes per kind…`,
+  `ed3ddfc test(web): Move dialog stories…`, `1fc19b6 chore(deploy): image owner zettelkast…`);
+  `git diff CHANGELOG.md` outside the new entries changes only those three lines.
+
+**Open**
+
+- The entry "CHANGELOG: commit lines of the capture-classify entries" (shipped in 097e049) still says
+  "Not committed yet."; not in this task's list, left unchanged.
+
+## 2026-12-28 · Deploy: GitHub organization renamed to zettelkast (image owner from one variable)
+
+Commit: 1fc19b6 (chore/org-rename).
 
 **Changes**
 
@@ -45,7 +128,7 @@ Not committed yet.
 
 ## 2026-12-28 · Capture-classify PR 5+6: homes per kind, data migration, API homes (migration 0008)
 
-Not committed yet.
+Commit: ce53a8e, ed3ddfc (feat/cc-homes).
 
 **Changes**
 
@@ -144,7 +227,7 @@ Storybook follow-up (CI failure in the storybook chromium project):
 
 ## 2026-12-28 · Capture-classify PR 4: `item_links.item_id` (migration 0007)
 
-Not committed yet.
+Commit: 097e049 (feat/cc-item-links).
 
 **Changes**
 

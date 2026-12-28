@@ -12,6 +12,7 @@ import { sql, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { invalidRequest } from '../errors.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
+import { firstLineExpr } from './store.js';
 
 /**
  * Global search (para-model i.6, NV-05) and batch resolve (i.7, DC-11). Both run in `withUserTx`:
@@ -60,6 +61,7 @@ interface SearchRow {
   folder_id: string | null;
   due_date: string | null;
   task_status: string | null;
+  first_line: string | null;
   home_path: { id: string; title: string }[];
   /** The snippet window (code points), the match's offset in it (code points), or nulls. */
   snippet_text: string | null;
@@ -143,7 +145,8 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
            ${folder === null ? sql`null::uuid` : sql.ref(`t.${folder}`)} as folder_id,
            ${home === 'column' ? sql`t.home::text` : sql`${home}::text`} as home,
            ${type === 'task' ? sql`t.due_date::text` : sql`null::text`} as due_date,
-           ${type === 'task' ? sql`t.status::text` : sql`null::text`} as task_status
+           ${type === 'task' ? sql`t.status::text` : sql`null::text`} as task_status,
+           ${type === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
       from ${sql.table(table)} t where t.id = any(${ids}::uuid[])`;
   const { rows } = await sql<SearchRow>`
     with recursive page (ord, type, id) as (
@@ -152,15 +155,24 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
     ),
     hits as materialized (
       select p.ord, x.type, x.id, x.space_id, x.title, x.folder_id, x.home, x.due_date, x.task_status,
-             entity_state(x.type::entity_type, x.id) as state
+             x.first_line, entity_state(x.type::entity_type, x.id) as state
         from page p
         join (${part('project', 'projects', null, 'project')}
               union all ${part('area', 'areas', null, 'area')}
               union all ${part('folder', 'folders', 'parent_id', 'resources')}
               union all ${part('document', 'documents', 'folder_id', 'column')}
               union all ${part('task', 'tasks', 'folder_id', 'column')}
-              union all ${part('event', 'events', 'folder_id', 'column')}) x
+              union all ${part('event', 'events', 'folder_id', 'column')}
+              union all ${part('inbox', 'inbox_entries', 'folder_id', 'column')}) x
           on x.id = p.id and x.type = p.type
+    ),
+    -- the searched text of the page's documents (plain_text) and inbox entries (text, 0009)
+    bodies as materialized (
+      select b.id, b.plain_text as body from documents b
+       where b.id in (select id from hits where type = 'document')
+      union all
+      select b.id, b.text from inbox_entries b
+       where b.id in (select id from hits where type = 'inbox')
     ),
     up (start_id, id, parent_id, title, depth) as (
       select f.id, f.id, f.parent_id, f.title, 0 from folders f
@@ -177,26 +189,26 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
              case when ${L} >= ${W} then x.pos
                   else greatest(1, least(x.pos - (${W} - ${L}) / 2, x.len - ${W} + 1)) end as ws
         from hits h
-        join documents d on d.id = h.id
-        cross join lateral (select strpos(lower(d.plain_text), lower(${q.q})) as pos,
-                                   char_length(d.plain_text) as len) x
-       where h.type = 'document' and x.pos > 0
-         and char_length(lower(left(d.plain_text, x.pos - 1))) = x.pos - 1
-         and substr(d.plain_text, x.pos, ${L}) ilike ${pattern} escape '\\'
+        join bodies d on d.id = h.id
+        cross join lateral (select strpos(lower(d.body), lower(${q.q})) as pos,
+                                   char_length(d.body) as len) x
+       where x.pos > 0
+         and char_length(lower(left(d.body, x.pos - 1))) = x.pos - 1
+         and substr(d.body, x.pos, ${L}) ilike ${pattern} escape '\\'
     )
     select h.ord, h.type, h.id, h.space_id, s.title as space_name, h.title, h.state,
-           h.home, h.folder_id, h.due_date, h.task_status,
+           h.home, h.folder_id, h.due_date, h.task_status, h.first_line,
            coalesce((select json_agg(json_build_object('id', up.id, 'title', up.title)
                                      order by up.depth desc)
                        from up where up.start_id = h.folder_id), '[]'::json) as home_path,
-           substr(d.plain_text, sn.ws, ${W}) as snippet_text,
+           substr(d.body, sn.ws, ${W}) as snippet_text,
            sn.pos - sn.ws as match_at,
-           case when sn.ws > 1 then substr(d.plain_text, sn.ws - 1, 1) else '' end as before_char,
-           substr(d.plain_text, sn.ws + ${W}, 1) as after_char
+           case when sn.ws > 1 then substr(d.body, sn.ws - 1, 1) else '' end as before_char,
+           substr(d.body, sn.ws + ${W}, 1) as after_char
       from hits h
       join spaces s on s.id = h.space_id
       left join snip sn on sn.id = h.id
-      left join documents d on d.id = sn.id
+      left join bodies d on d.id = sn.id
      where h.state in ('live', 'archived')
      order by h.ord`.execute(trx);
 
@@ -222,6 +234,7 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
       homePath: r.home_path,
       archived: r.state === 'archived',
       ...(r.type === 'task' ? { dueDate: r.due_date, done: r.task_status === 'done' } : {}),
+      ...(r.type === 'inbox' ? { firstLine: r.first_line ?? '' } : {}),
       ...(snippet === undefined ? {} : { snippet }),
     };
   });
@@ -305,7 +318,8 @@ export async function resolveItems(
       state: string | null;
     }>`${part('project', 'projects')} union all ${part('area', 'areas')}
        union all ${part('folder', 'folders')} union all ${part('document', 'documents')}
-       union all ${part('task', 'tasks')} union all ${part('event', 'events')}`.execute(trx);
+       union all ${part('task', 'tasks')} union all ${part('event', 'events')}
+       union all ${part('inbox', 'inbox_entries')}`.execute(trx);
     for (const r of rows) found.set(r.id, r);
   }
   const stateOf = new Map(states.map((s) => [s.id, s.state]));

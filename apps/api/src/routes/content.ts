@@ -4,6 +4,7 @@ import {
   CalendarEvent,
   CreateDocumentBody,
   CreateEventBody,
+  CreateInboxEntryBody,
   CreateTaskBody,
   DocumentMeta,
   DocumentRevision,
@@ -20,6 +21,8 @@ import {
   OccurrenceResult,
   FolderRevision,
   HistoryPage,
+  InboxEntry,
+  InboxEntryRevision,
   ListQuery,
   MoveItemBody,
   ProjectRevision,
@@ -27,6 +30,7 @@ import {
   RestoredDocument,
   RestoredEvent,
   RestoredFolder,
+  RestoredInboxEntry,
   RestoredProject,
   RestoredTask,
   RestoreBody,
@@ -40,6 +44,7 @@ import {
   TasksListResponse,
   UpdateDocumentBody,
   UpdateEventBody,
+  UpdateInboxEntryBody,
   UpdateTaskBody,
   type ItemHome,
   type LinkTarget,
@@ -167,6 +172,19 @@ export const toEvent = (r: RowOf['event']): CalendarEvent =>
     position: r.position,
   });
 
+/**
+ * An inbox entry (capture-classify.md 4): always in the Inbox, no folder; title (may be empty) and
+ * plain text. Also maps a revision snapshot.
+ */
+export const toInboxEntry = (r: RowOf['inbox']): InboxEntry =>
+  InboxEntry.parse({
+    ...base(r),
+    home: 'inbox',
+    folderId: null,
+    title: r.title,
+    text: r.text,
+  });
+
 /** API field of a PATCH body → the columns it writes (for the conflict check). */
 export const FIELD_COLUMNS = {
   document: { title: ['title'] },
@@ -186,6 +204,7 @@ export const FIELD_COLUMNS = {
   },
   // the derived start_at, end_at, recurrence_end_at never appear in changed_fields
   event: EVENT_FIELD_COLUMNS,
+  inbox: { title: ['title'], text: ['text'] },
 } as const satisfies Record<ItemKind, Record<string, readonly string[]>>;
 
 /**
@@ -259,6 +278,9 @@ const cond = (enabled: boolean, fragment: () => RawBuilder<unknown>) =>
 
 const INBOX: Home = { home: 'inbox', folderId: null };
 
+/** The typed item kinds (documents, tasks, events): placed and moved between homes; inbox entries never move. */
+type TypedKind = Exclude<ItemKind, 'inbox'>;
+
 /**
  * The home a create or move body asks for (b.5, b.6, capture-classify.md 3): a document's folder
  * (`folderId`), the Resources root (`home: "resources"`), the Inbox (`home: "inbox"`), a task's Tasks
@@ -267,7 +289,7 @@ const INBOX: Home = { home: 'inbox', folderId: null };
  * null) or a home that is not the Inbox or its own, a document with `tasks` / `calendar`: 400.
  */
 export function requestedHome(
-  kind: ItemKind,
+  kind: TypedKind,
   body: { home?: ItemHome; folderId?: string | null },
   fallback: Home,
 ): Home {
@@ -287,7 +309,7 @@ export function requestedHome(
  */
 async function placeNew(
   trx: Transaction<DB>,
-  kind: ItemKind,
+  kind: TypedKind,
   body: {
     spaceId: string;
     home?: ItemHome;
@@ -322,7 +344,7 @@ async function linkNew(
  * its last sibling; the same home without one keeps the position. The update writes a revision (the
  * entity triggers). 404 not visible, 403 viewer, 409 parent_trashed, 422 cross_space.
  */
-export async function moveItem<K extends ItemKind>(
+export async function moveItem<K extends TypedKind>(
   trx: Transaction<DB>,
   kind: K,
   id: string,
@@ -370,6 +392,7 @@ export function registerContentRoutes(
     ['document', 'documents', toDocument, DocumentRevision, RestoredDocument],
     ['task', 'tasks', toTask, TaskRevision, RestoredTask],
     ['event', 'events', toEvent, EventRevision, RestoredEvent],
+    ['inbox', 'inbox-entries', toInboxEntry, InboxEntryRevision, RestoredInboxEntry],
   ] as const;
   for (const [kind, path, toApi, Detail, Restored] of routes) {
     const map = toApi as (row: RowOf[Kind]) => unknown;
@@ -636,6 +659,48 @@ export function registerContentRoutes(
       ),
     );
     return toTask(row);
+  });
+
+  // ------------------------------------------------------------ inbox entries
+
+  // Capture (capture-classify.md 4, 5.1): always into the Inbox (`home`, `folderId` 400). `linkTo`
+  // (projects and areas, decided 2026-12-28): links added in the same transaction, the entry stays in
+  // the Inbox; any invalid target (404, 422 cross_space, 409) fails the whole create.
+  app.post('/api/inbox-entries', async (request, reply) => {
+    const me = currentUser(request);
+    const body = parse(CreateInboxEntryBody, request.body);
+    const row = await tx(me.id, async (trx) => {
+      await requireLiveSpace(trx, body.spaceId);
+      const position = await appendPosition(trx, 'inbox', body.spaceId, INBOX);
+      const row = await trx
+        .insertInto('inbox_entries')
+        .values({
+          space_id: body.spaceId,
+          title: body.title ?? '',
+          text: body.text ?? '',
+          position,
+        })
+        .returningAll()
+        .executeTakeFirstOrThrow();
+      await linkNew(trx, 'inbox', row.id, body.linkTo);
+      return row;
+    });
+    return reply.code(201).send(toInboxEntry(row));
+  });
+
+  app.patch('/api/inbox-entries/:id', async (request) => {
+    const me = currentUser(request);
+    const { id } = parse(EntityParams, request.params);
+    const body = parse(UpdateInboxEntryBody, request.body);
+    const row = await tx(me.id, (trx) =>
+      patchRow(trx, 'inbox', id, body, FIELD_COLUMNS.inbox, toInboxEntry, async () => {
+        const set: Record<string, unknown> = {};
+        if (body.title !== undefined) set.title = body.title;
+        if (body.text !== undefined) set.text = body.text;
+        return set;
+      }),
+    );
+    return toInboxEntry(row);
   });
 
   // ------------------------------------------------------------ events
