@@ -33,7 +33,7 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - PARA model (ADR-019, `docs/architecture/para-model.md`): a space (table `spaces`) holds projects, areas
   (flat), folders (Resources, nested, at most 20 levels) and items (document, task, event). Every item has
   exactly one home: the Inbox (`home = 'inbox'`) or Resources (`home = 'resources'`, `folder_id` null = the
-  Resources root); new items go to the Inbox. Projects, areas and folders link items (`item_links`) and
+  Resources root); new items go to the Inbox. Projects, areas and folders link items (`item_links`, the item by id: `item_id`, 0007) and
   projects link areas (`project_areas`); links are not entities. Each user has a personal space.
 - A personal space is single-user, enforced in the schema: `is_personal` is set only by the sign-up trigger
   (a client insert with it is rejected by RLS, and it is immutable); its only member is its creator as owner
@@ -161,10 +161,9 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   called as a top-level statement, nothing after it, as the API does; a superuser session may add frames;
   or by `collab_create_checkpoint`); the GUCs `app.revision_op` / `app.restored_from` are no longer read. TEMP on
   the database is revoked from PUBLIC.
-- Item link lookups by target (0003): partial indexes `item_links_document_idx`, `item_links_task_idx`,
-  `item_links_event_idx` (`where <col> is not null`). Under RLS the planner cannot use the expression index
-  `item_links_target_idx` (`coalesce` is not leakproof), so queries filter the plain columns (`task_id = any(…)`,
-  an OR across the three for mixed items); `apps/api/src/link-index.db.test.ts` checks the plans as `organizer_app`.
+- Item link lookups by target (0003, historical): partial indexes on the three old target columns, because under
+  RLS the planner cannot use an expression index (`coalesce` is not leakproof). Replaced in 0007 by
+  `item_links_item_idx`: filter the plain column `item_id = any(…)`.
 - Activity feed (0004, ADR-028): indexes `task_completions_feed_idx`, `link_log_feed_idx`
   (`space_id, created/completed_at desc, id desc`), the partial `revisions_done_task_idx` (task revisions
   done or with `undid_version`) and `revisions_undid_idx` (`entity_id, undid_version`); column
@@ -180,6 +179,15 @@ kind_changed_at, created_at)`, one row per project, area, folder, document, task
   `t9_notify_update` (the UPDATE firings, `WHEN (not new.dormant)`); `not dormant` in the item policies
   and list/trigram/search indexes (same names); `entity_bump_version`;
   `apps/api/src/entity-version.db.test.ts` checks the registry lock across sessions.
+- Item links by id (0007, capture-classify.md 11, 14 PR 4): `item_links.item_id` (not null, composite FK
+  `item_links_item_fkey` `(space_id, item_id)` → `entities`, on delete cascade) replaces `document_id`,
+  `task_id`, `event_id` (dropped with `item_links_one_target`, `item_links_target_idx` and the 0003
+  indexes); pair index `item_links_pair_idx` `(coalesce(project_id, area_id, folder_id), item_id)`, lookup
+  index `item_links_item_idx (item_id)` (plain column, usable under RLS: queries filter
+  `item_id = any(…)`; `apps/api/src/link-index.db.test.ts` checks the plans as `organizer_app`).
+  `link_check`, `link_write_log` (`link_log.target_type` = the registry kind at the time of the change),
+  `archive_candidates` and `archive_container` take the kind from `entities`; a non-item id is 404
+  `not_found`. Not additive: rollback across it only by the pre-migration dump (runbook).
 - Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
   `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
   later capture-classify PRs (an enum value cannot be used in the transaction that added it).
@@ -514,10 +522,11 @@ position }] }` (whole active tree, not paginated); `…/counts?tz=` → `{ inbox
   one visible/active expression of `content/store.ts` (`visibleExpr`, `activeInList`).
 - Link routes (`apps/api/src/routes/links.ts`, helpers `content/links.ts`, shapes in `@organizer/shared`
   `links.ts`; ADR-020, para-model i.1, i.2): `POST /api/links` `{ from: { type: project|area|folder, id },
-to: { type: area|document|task|event, id }, position? }` → 201 Link `{ id, spaceId, from, to, position,
-toPosition? }` (area only from a project, else 400; `toPosition` = the area's side of project ↔ area; no
+to: { type?: area|document|task|event, id }, position? }` → 201 Link `{ id, spaceId, from, to, position,
+toPosition? }` (`to.type` optional, 2026-12-28: absent, the kind comes from the registry; given and not
+  the target's live kind 404 `not_found`; responses always carry the live kind; area only from a project, else 400; `toPosition` = the area's side of project ↔ area; no
   position: appended to the owner, both sides for project ↔ area, a folder's shared order of subfolders,
-  items and links; a viewer 403 before any other check of the target); `POST /api/links/batch` `{ add: [{ from, to }], remove: [linkId] }` (≤ 100, else 400)
+  items and links; a viewer 403 before any other check of the target); `POST /api/links/batch` `{ add: [{ from, to }], remove: [linkId] }` (`to` as above, `type` optional) (≤ 100, else 400)
   → `{ results: [{ ok: true, link? } | { error }] }` in order (adds, then removes), each in its own
   savepoint (a viewer gets `forbidden` per entry); `PATCH /api/links/:id` `{ position }`, project ↔ area
   `{ side: project|area, position }` (side required there, forbidden otherwise: 400; last write wins, not

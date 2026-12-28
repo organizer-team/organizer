@@ -1482,23 +1482,20 @@ begin
   perform test.fails(format('update project_areas set area_id = %L where id = %L', ar, l),
                      'only the positions of a link can be updated', '42501', 'permission denied');
 
-  insert into item_links (space_id, project_id, task_id) values (sp, pr, t);
-  insert into item_links (space_id, area_id, task_id) values (sp, ar, t);
-  insert into item_links (space_id, folder_id, task_id, position) values (sp, f, t, 'a5');
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, t),
+  insert into item_links (space_id, project_id, item_id) values (sp, pr, t);
+  insert into item_links (space_id, area_id, item_id) values (sp, ar, t);
+  insert into item_links (space_id, folder_id, item_id, position) values (sp, f, t, 'a5');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr, t),
                        'an item is linked to a container at most once (t5_link_check)', '23505', 'already_linked');
-  perform test.fails_c(format('insert into item_links (space_id, task_id) values (%L, %L)', sp, t),
+  perform test.fails_c(format('insert into item_links (space_id, item_id) values (%L, %L)', sp, t),
                        'an item link needs an owner', '23514', 'item_links_one_owner');
-  perform test.fails_c(format('insert into item_links (space_id, project_id, area_id, task_id) values (%L, %L, %L, %L)', sp, pr, ar, t),
+  perform test.fails_c(format('insert into item_links (space_id, project_id, area_id, item_id) values (%L, %L, %L, %L)', sp, pr, ar, t),
                        'an item link has exactly one owner', '23514', 'item_links_one_owner');
-  perform test.fails_c(format('insert into item_links (space_id, project_id) values (%L, %L)', sp, pr),
-                       'an item link needs a target', '23514', 'item_links_one_target');
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id, document_id) values (%L, %L, %L, %L)',
-                              sp, pr, t, test.id('doc')),
-                       'an item link has exactly one target', '23514', 'item_links_one_target');
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, other_t),
+  perform test.fails(format('insert into item_links (space_id, project_id) values (%L, %L)', sp, pr),
+                     'an item link needs a target (item_id not null)', '23502', 'item_id');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr, other_t),
                        'an item cannot be linked to a project of another space', '23514', 'cross_space');
-  perform test.fails(format('update item_links set task_id = %L where task_id = %L and project_id = %L', other_t, t, pr),
+  perform test.fails(format('update item_links set item_id = %L where item_id = %L and project_id = %L', other_t, t, pr),
                      'only the position of an item link can be updated', '42501', 'permission denied');
   perform test.fails(format('update projects set space_id = %L where id = %L', test.id('space_a'), pr),
                      'a project cannot move to another space', '23514', 'space_id is immutable');
@@ -1529,7 +1526,7 @@ begin
   perform test.fails(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)',
                             sp, test.id('link_project'), test.id('link_area')),
                      'a non-member cannot insert project_areas (its ends are invisible: not_found)', 'P0002', 'link end not found');
-  perform test.fails(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)',
+  perform test.fails(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)',
                             sp, test.id('link_folder'), test.id('task_team')),
                      'a non-member cannot insert item_links (its ends are invisible: not_found)', 'P0002', 'link end not found');
 end $$;
@@ -1539,14 +1536,14 @@ do $$
 declare sp uuid := test.id('space_team');
 begin
   perform test.check((select count(*) from project_areas where id = test.id('link_pa')) = 1
-                     and (select count(*) from item_links where task_id = test.id('link_task')) = 3,
+                     and (select count(*) from item_links where item_id = test.id('link_task')) = 3,
                      'a viewer reads links');
-  perform test.fails(format('insert into item_links (space_id, area_id, task_id) values (%L, %L, %L)',
+  perform test.fails(format('insert into item_links (space_id, area_id, item_id) values (%L, %L, %L)',
                             sp, test.id('link_area'), test.id('task_team')),
                      'a viewer cannot link', '42501', 'row-level security policy');
   perform test.zero_rows(format('update project_areas set area_position = ''a3'' where id = %L', test.id('link_pa')),
                          'a viewer cannot reorder links');
-  perform test.zero_rows(format('delete from item_links where task_id = %L', test.id('link_task')),
+  perform test.zero_rows(format('delete from item_links where item_id = %L', test.id('link_task')),
                          'a viewer cannot unlink');
 end $$;
 
@@ -1554,10 +1551,10 @@ select test.as_user('c');
 do $$
 declare n int;
 begin
-  update item_links set position = 'a1' where task_id = test.id('link_task') and project_id = test.id('link_project');
+  update item_links set position = 'a1' where item_id = test.id('link_task') and project_id = test.id('link_project');
   get diagnostics n = row_count;
   perform test.check(n = 1, 'an editor reorders an item link');
-  delete from item_links where task_id = test.id('link_task') and area_id = test.id('link_area');
+  delete from item_links where item_id = test.id('link_task') and area_id = test.id('link_area');
   get diagnostics n = row_count;
   perform test.check(n = 1, 'an editor unlinks');
   perform test.check((select home from tasks where id = test.id('link_task')) = 'resources',
@@ -1568,7 +1565,7 @@ select test.as_admin();
 do $$
 begin
   delete from tasks where id = test.id('link_task');
-  perform test.check(not exists (select 1 from item_links where task_id = test.id('link_task')),
+  perform test.check(not exists (select 1 from item_links where item_id = test.id('link_task')),
                      'deleting an item deletes its links');
   delete from areas where id = test.id('link_area');
   perform test.check(not exists (select 1 from project_areas where id = test.id('link_pa')),
@@ -1603,37 +1600,37 @@ begin
                        'project-project links do not exist', 'P0002', 'not_found');
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, ar, ar2),
                        'area-area links do not exist', 'P0002', 'not_found');
-  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, g),
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, g),
                        'folder-folder links do not exist', 'P0002', 'not_found');
-  perform test.fails_c(format('insert into item_links (space_id, area_id, document_id) values (%L, %L, %L)', sp, ar, ar2),
+  perform test.fails_c(format('insert into item_links (space_id, area_id, item_id) values (%L, %L, %L)', sp, ar, ar2),
                        'an area is not an item target', 'P0002', 'not_found');
 
   -- folder targets: only items in Resources that do not live directly in that folder
-  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, t_inbox),
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t_inbox),
                        'a folder cannot link an Inbox item', '23514', 'link_folder_target');
-  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, t_in),
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t_in),
                        'a folder cannot link an item that lives in it', '23514', 'link_folder_target');
-  insert into item_links (space_id, folder_id, task_id) values (sp, f, t) returning id into l;
-  insert into item_links (space_id, folder_id, task_id) values (sp, f, t_sub);
-  insert into item_links (space_id, project_id, task_id) values (sp, pr, t_sub);
+  insert into item_links (space_id, folder_id, item_id) values (sp, f, t) returning id into l;
+  insert into item_links (space_id, folder_id, item_id) values (sp, f, t_sub);
+  insert into item_links (space_id, project_id, item_id) values (sp, pr, t_sub);
   perform test.check((select count(*) from item_links where folder_id = f) = 2,
                      'a folder links items of the Resources root and of other folders');
 
   -- trashed ends (itself, its folder chain) cannot be linked; existing links stay
   update tasks set deleted_at = now() where id = t_sub;
-  perform test.fails_c(format('insert into item_links (space_id, area_id, task_id) values (%L, %L, %L)', sp, ar, t_sub),
+  perform test.fails_c(format('insert into item_links (space_id, area_id, item_id) values (%L, %L, %L)', sp, ar, t_sub),
                        'a trashed item cannot be linked', 'P0002', 'not_found');
-  perform test.check((select count(*) from item_links where task_id = t_sub) = 2,
+  perform test.check((select count(*) from item_links where item_id = t_sub) = 2,
                      'links of an item stay when it is trashed');
   update projects set deleted_at = now() where id = pr2;
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr2, ar),
                        'a trashed project cannot be linked', 'P0002', 'not_found');
-  perform test.fails_c(format('insert into item_links (space_id, project_id, document_id) values (%L, %L, %L)', sp, pr2, d),
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr2, d),
                        'a trashed project cannot link an item', 'P0002', 'not_found');
   update folders set deleted_at = now() where id = g;
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, t_sub2),
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr, t_sub2),
                        'an item under a trashed folder cannot be linked', 'P0002', 'not_found');
-  perform test.fails_c(format('insert into item_links (space_id, folder_id, document_id) values (%L, %L, %L)', sp, sub, d),
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, sub, d),
                        'a folder under a trashed folder cannot link', 'P0002', 'not_found');
   update folders set deleted_at = null where id = g;
   update tasks set home = 'inbox', folder_id = null where id = t;
@@ -2133,27 +2130,27 @@ begin
   insert into areas (space_id, title) values (sp, 'Arch live area') returning id into ar2;
   insert into folders (space_id, title) values (sp, 'Arch link folder') returning id into f;
   insert into tasks (space_id, home, title) values (sp, 'resources', 'Arch link task') returning id into t;
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr, t),
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr, t),
                        'no link from an archived project', '55000', 'archived');
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr2, ar),
                        'no link to an archived area', '55000', 'archived');
-  insert into item_links (space_id, area_id, task_id) values (sp, ar2, t) returning id into l;
+  insert into item_links (space_id, area_id, item_id) values (sp, ar2, t) returning id into l;
   update tasks set archived_at = now() where id = t;
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr2, t),
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr2, t),
                        'no link to an archived item', '55000', 'archived');
   update folders set archived_at = now() where id = f;
   update tasks set archived_at = null where id = t;
-  perform test.fails_c(format('insert into item_links (space_id, folder_id, task_id) values (%L, %L, %L)', sp, f, t),
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t),
                        'no link from an archived folder', '55000', 'archived');
   update tasks set home = 'resources', folder_id = (select id from folders where title = 'Arch Sub' and space_id = sp) where id = t;
   update folders set archived_at = now() where id = test.id('arch_f');
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr2, t),
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr2, t),
                        'no link to an item under an archived folder', '55000', 'archived');
   delete from item_links where id = l;
   perform test.check(not exists (select 1 from item_links where id = l), 'a link to an archived end can be removed');
   update folders set archived_at = null where id in (f, test.id('arch_f'));
   update tasks set deleted_at = now() where id = t;
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, pr2, t),
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr2, t),
                        'a trashed end is still not found', 'P0002', 'not_found');
 end $$;
 
@@ -2183,11 +2180,11 @@ begin
   insert into tasks (space_id, home, title) values (sp, 'resources', 'Shared with archived') returning id into s_arch;
   insert into tasks (space_id, home, title) values (sp, 'resources', 'Folder link only') returning id into f_only;
   insert into tasks (space_id, title) values (sp, 'Trashed') returning id into trashed;
-  insert into item_links (space_id, project_id, task_id)
+  insert into item_links (space_id, project_id, item_id)
     select sp, pr, x from unnest(array[u_res, u_inbox, s_task, s_arch, f_only, trashed]) x;
-  insert into item_links (space_id, project_id, task_id) values (sp, other, s_task);
-  insert into item_links (space_id, area_id, task_id) values (sp, other_arch, s_arch);
-  insert into item_links (space_id, folder_id, task_id) values (sp, f, f_only);
+  insert into item_links (space_id, project_id, item_id) values (sp, other, s_task);
+  insert into item_links (space_id, area_id, item_id) values (sp, other_arch, s_arch);
+  insert into item_links (space_id, folder_id, item_id) values (sp, f, f_only);
   update areas set archived_at = now() where id = other_arch;
   update tasks set deleted_at = now() where id = trashed;
   select * into r from archive_preview('project', pr);
@@ -2224,7 +2221,7 @@ begin
   insert into areas (space_id, title) values (sp, 'Dialog area') returning id into ar;
   insert into tasks (space_id, home, title) values (sp, 'resources', 'A') returning id into a;
   insert into tasks (space_id, title) values (sp, 'B') returning id into b;
-  insert into item_links (space_id, area_id, task_id) values (sp, ar, a), (sp, ar, b), (sp, ar, test.id('dialog_s_task'));
+  insert into item_links (space_id, area_id, item_id) values (sp, ar, a), (sp, ar, b), (sp, ar, test.id('dialog_s_task'));
   select * into r from archive_container('area', ar, 1, 'archive');
   perform test.check(r.affected = 2 and r.shared = 1, 'archive_container archive: two affected, one shared');
   perform test.check((select archived_at is not null from tasks where id = a) and (select archived_at is not null from tasks where id = b)
@@ -2236,7 +2233,7 @@ begin
   insert into folders (space_id, title) values (sp, 'Dialog F2') returning id into s;
   insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', s, 'C') returning id into a;
   insert into tasks (space_id, title) values (sp, 'D') returning id into b;
-  insert into item_links (space_id, project_id, task_id) values (sp, pr, a), (sp, pr, b);
+  insert into item_links (space_id, project_id, item_id) values (sp, pr, a), (sp, pr, b);
   select * into r from archive_container('project', pr, 1, 'inbox');
   perform test.check(r.affected = 1 and r.shared = 0, 'archive_container inbox: one moved (the Inbox item already is there)');
   perform test.check((select home = 'inbox' and folder_id is null and archived_at is null and version = 2 from tasks where id = a)
@@ -2496,8 +2493,8 @@ begin
   insert into tasks (space_id, title) values (sp, 'Linked inbox task') returning id into t_link;
   insert into tasks (space_id, title) values (sp, 'Percent task') returning id into t_pct;
   insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar);
-  insert into item_links (space_id, project_id, task_id) values (sp, pr, t_link);
-  insert into item_links (space_id, area_id, task_id) values (sp, ar, t_hidden);
+  insert into item_links (space_id, project_id, item_id) values (sp, pr, t_link);
+  insert into item_links (space_id, area_id, item_id) values (sp, ar, t_hidden);
   update tasks set archived_at = now() where id = t_sep;
   update folders set archived_at = now() where id = sub2;
   update tasks set deleted_at = now() - interval '3 minutes' where id = t_sep;
@@ -2698,7 +2695,7 @@ begin
                        'delete_space_forever of a live space: not_in_trash', '55000', 'not_in_trash');
   perform test.fails_c(format('select delete_space_forever(%L, ''Personal'')', test.id('space_a')),
                        'delete_space_forever of a personal space (never in the trash): not_in_trash', '55000', 'not_in_trash');
-  insert into item_links (space_id, area_id, task_id) values (sp, test.id('tr_ar'), test.id('tr_link'));
+  insert into item_links (space_id, area_id, item_id) values (sp, test.id('tr_ar'), test.id('tr_link'));
   update spaces set deleted_at = now() where id = sp;
 end $$;
 select test.as_user('c');
@@ -3026,7 +3023,7 @@ begin
   insert into projects (space_id, title) values (test.id('space_team'), 'Old project') returning id into pr;
   insert into areas (space_id, title) values (test.id('space_team'), 'Old area') returning id into ar;
   insert into project_areas (space_id, project_id, area_id) values (test.id('space_team'), pr, ar);
-  insert into item_links (space_id, project_id, task_id) values (test.id('space_team'), pr, test.id('task_p'));
+  insert into item_links (space_id, project_id, item_id) values (test.id('space_team'), pr, test.id('task_p'));
   update projects set deleted_at = now() - interval '40 days' where id = pr;
   update areas set deleted_at = now() - interval '40 days' where id = ar;
   update folders set deleted_at = now() - interval '40 days' where id = test.id('folder_p');
@@ -3036,7 +3033,7 @@ begin
   insert into tasks (space_id, home, folder_id, title)
     values (old_space, 'resources', (select id from folders where space_id = old_space), 'In old space') returning id into old_task;
   insert into projects (space_id, title) values (old_space, 'Old space project');
-  insert into item_links (space_id, project_id, task_id)
+  insert into item_links (space_id, project_id, item_id)
     values (old_space, (select id from projects where space_id = old_space), old_task);
   update spaces set deleted_at = now() - interval '40 days' where id = old_space;
   perform purge_trash(interval '30 days');
@@ -3547,7 +3544,7 @@ begin
     returning id into t;
   update tasks set title = 'by Xavier 2' where id = t;
   insert into projects (space_id, title) values (test.id('space_team'), 'by Xavier') returning id into pr;
-  insert into item_links (space_id, project_id, task_id) values (test.id('space_team'), pr, t) returning id into l;
+  insert into item_links (space_id, project_id, item_id) values (test.id('space_team'), pr, t) returning id into l;
   perform set_config('t.link_x', l::text, false);
   update tasks set deleted_at = now() where id = t;
   perform set_config('t.task_x', t::text, false);
@@ -3579,7 +3576,7 @@ begin
   perform set_config('app.user_id', test.id('b')::text, false);
   insert into projects (space_id, title) values (sp_b, 'Bob P') returning id into pr;
   insert into tasks (space_id, title) values (sp_b, 'Bob T') returning id into t;
-  insert into item_links (space_id, project_id, task_id) values (sp_b, pr, t) returning id into l;
+  insert into item_links (space_id, project_id, item_id) values (sp_b, pr, t) returning id into l;
   perform set_config('app.user_id', '', false);
   perform test.check(exists (select 1 from link_log where link_id = l), 'Bob''s link is logged');
   perform test.delete_account(test.id('b'));
@@ -4762,7 +4759,7 @@ begin
   perform test.as_user('a');
   select version, updated_at into v, upd from projects where id = pr;
   select count(*) into revs from revisions where entity_id = pr;
-  insert into item_links (space_id, project_id, task_id) values (sp, pr, t) returning id into lk;
+  insert into item_links (space_id, project_id, item_id) values (sp, pr, t) returning id into lk;
   perform test.check((select activity_at > '2001-01-01' from projects where id = pr), 'adding an item link moves the project''s activity_at');
   perform test.check((select version = v and updated_at = upd from projects where id = pr)
                      and (select count(*) from revisions where entity_id = pr) = revs,
@@ -4781,7 +4778,7 @@ begin
   perform test.reset_activity('areas', array[ar]);
   perform test.as_user('a');
   select version into v from areas where id = ar;
-  insert into item_links (space_id, area_id, task_id) values (sp, ar, t) returning id into lk;
+  insert into item_links (space_id, area_id, item_id) values (sp, ar, t) returning id into lk;
   perform test.check((select activity_at > '2001-01-01' and version = v from areas where id = ar),
                      'adding an item link moves the area''s activity_at, version unchanged');
   perform test.as_admin();
@@ -4925,8 +4922,12 @@ begin
                        'complete_task on a dormant task: not found', 'P0002', 'not_found');
   perform test.fails_c(format('select undo_task_completion(%L, gen_random_uuid(), 1)', d1),
                        'undo_task_completion on a dormant task: not found', 'P0002', 'not_found');
-  perform test.fails_c(format('insert into item_links (space_id, project_id, task_id) values (%L, %L, %L)', sp, p, d1),
-                       't5_link_check: a dormant task is no link end', 'P0002', 'not_found');
+  -- 0007: a link is to the id; its kind is the live one (the document), never the dormant task row
+  insert into item_links (space_id, project_id, item_id) values (sp, p, d1);
+  perform test.check((select target_type = 'document' from link_log
+                       where owner_id = p and target_id = d1 and op = 'linked'),
+                     't5_link_check / t9_log: a link to an id with a dormant task row targets its live kind');
+  delete from item_links where project_id = p and item_id = d1;
   perform test.fails_c(format('select delete_forever(''task'', %L)', d1),
                        'delete_forever of a dormant row: not found', 'P0002', 'not_found');
   perform test.as_admin();

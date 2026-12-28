@@ -496,6 +496,44 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     }
   });
 
+  it('to.type is optional (the live kind from the registry); a wrong one is 404', async () => {
+    const w = await world('untyped');
+    let res = await call('POST', '/api/links', w.editor, {
+      from: P(w.project.id),
+      to: { id: w.task.id },
+    });
+    expect(res.statusCode).toBe(201);
+    expect((res.json() as LinkJson).to).toEqual(T(w.task.id));
+    res = await call('POST', '/api/links', w.editor, {
+      from: P(w.project.id),
+      to: { id: w.a1.id },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({ to: A(w.a1.id), toPosition: 'a0' });
+    expect(
+      err(await call('POST', '/api/links', w.editor, { from: F(w.f.id), to: { id: w.a2.id } })),
+    ).toEqual([400, { error: 'invalid_request' }]);
+    for (const to of [T(w.doc.id), { type: 'event', id: w.task.id }, { id: w.project.id }]) {
+      expect(err(await call('POST', '/api/links', w.editor, { from: A(w.a1.id), to }))).toEqual([
+        404,
+        { error: 'not_found' },
+      ]);
+    }
+    res = await call('POST', '/api/links/batch', w.editor, {
+      add: [
+        { from: A(w.a1.id), to: { id: w.doc.id } },
+        { from: A(w.a1.id), to: T(w.event.id) },
+      ],
+    });
+    const { results } = res.json() as { results: { link?: LinkJson; error?: string }[] };
+    expect(results[0]!.link).toMatchObject({ from: A(w.a1.id), to: D(w.doc.id) });
+    expect(results[1]).toEqual({ error: 'not_found' });
+    const items = (await call('GET', `/api/areas/${w.a1.id}/links`, w.viewer)).json() as {
+      items: { type: string; id: string }[];
+    };
+    expect(items.items.map((i) => [i.type, i.id])).toEqual([['document', w.doc.id]]);
+  });
+
   it('history merges revisions and link entries; undo of linked and unlinked', async () => {
     const w = await world('hist');
     const stranger = await mint('hist-stranger');
@@ -691,7 +729,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       ids((res.json() as { items: { id: string }[] }).items),
     ]).toEqual([[w.project.id], [w.event.id]]);
     expect(
-      (await q('select count(*)::int as n from item_links where task_id = $1', [deep.id])).rows[0]
+      (await q('select count(*)::int as n from item_links where item_id = $1', [deep.id])).rows[0]
         .n,
     ).toBe(1);
     for (const url of [

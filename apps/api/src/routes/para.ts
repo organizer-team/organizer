@@ -451,7 +451,7 @@ export function registerParaRoutes(
       // as when its item moves to the Inbox). The root has no links.
       const linkPart = (kind: ItemKind) => sql`
         select 'link'::text as type, l.id, l.position, t.id as item_id, ${kind}::text as link_type
-          from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+          from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
          where l.folder_id = ${folderId}::uuid and t.home = 'resources'
            and t.folder_id is distinct from l.folder_id and ${activeInList(kind)}`;
       const { rows } = await sql<{
@@ -595,8 +595,8 @@ export function registerParaRoutes(
 }
 
 /**
- * The query of `inboxLinksOf`: one `= any(…)` per target column, ORed (leakproof, so the partial
- * indexes `item_links_document_idx`, `…_task_idx`, `…_event_idx` are usable under RLS: a BitmapOr).
+ * The query of `inboxLinksOf`: `item_id = any(…)` (a plain column, leakproof, so
+ * `item_links_item_idx` is usable under RLS).
  */
 export function inboxLinksQuery(spaceId: string, itemIds: string[]) {
   return sql<{ item_id: string } & TaskListLink>`
@@ -606,11 +606,10 @@ export function inboxLinksQuery(spaceId: string, itemIds: string[]) {
       union all
       select t.id, t.title, 'area' from areas t
        where t.space_id = ${spaceId} and ${activeInList('area')})
-    select coalesce(l.document_id, l.task_id, l.event_id) as item_id, o.id, o.title, o.kind
+    select l.item_id, o.id, o.title, o.kind
       from item_links l join owners o on o.id = coalesce(l.project_id, l.area_id)
-     where l.document_id = any(${itemIds}::uuid[]) or l.task_id = any(${itemIds}::uuid[])
-        or l.event_id = any(${itemIds}::uuid[])
-     order by item_id, l.position collate "C", o.id`;
+     where l.item_id = any(${itemIds}::uuid[])
+     order by l.item_id, l.position collate "C", o.id`;
 }
 
 /**

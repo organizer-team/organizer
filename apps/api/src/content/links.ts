@@ -15,22 +15,44 @@ import { after, appendInResources, getLive, requireLiveSpace, type ItemKind } fr
 export type ProjectAreaRow = Selectable<ProjectAreas>;
 export type ItemLinkRow = Selectable<ItemLinks>;
 
-/** A link as stored: in `project_areas` or in `item_links`. */
+/**
+ * A link as stored: in `project_areas` or in `item_links` (with `kind`, the item's live kind from
+ * the registry: the target is the id `item_id`, 0007).
+ */
 export type FoundLink =
-  { table: 'project_areas'; row: ProjectAreaRow } | { table: 'item_links'; row: ItemLinkRow };
+  | { table: 'project_areas'; row: ProjectAreaRow }
+  | { table: 'item_links'; row: ItemLinkRow; kind: ItemKind };
 
 const OWNER_COLS = ['project_id', 'area_id', 'folder_id'] as const;
-const TARGET_COLS = ['document_id', 'task_id', 'event_id'] as const;
-const colType = (col: string) => col.slice(0, -3) as 'project' | 'area' | 'folder' | ItemKind;
+const colType = (col: string) => col.slice(0, -3) as LinkFrom['type'];
 
 /** The owner and target of an item link. */
-function itemLinkEnds(row: ItemLinkRow) {
+function itemLinkEnds(row: ItemLinkRow, kind: ItemKind) {
   const ownerCol = OWNER_COLS.find((c) => row[c] !== null)!;
-  const targetCol = TARGET_COLS.find((c) => row[c] !== null)!;
   return {
-    from: { type: colType(ownerCol) as LinkFrom['type'], id: row[ownerCol]! },
-    to: { type: colType(targetCol) as LinkTo['type'], id: row[targetCol]! },
+    from: { type: colType(ownerCol), id: row[ownerCol]! },
+    to: { type: kind, id: row.item_id },
   };
+}
+
+/** The live kind of an id in the registry (`entities`, RLS: members), or undefined. */
+async function registryKind(trx: Transaction<DB>, id: string): Promise<string | undefined> {
+  const row = await trx
+    .selectFrom('entities')
+    .select('kind')
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return row?.kind;
+}
+
+/** An item link row with its item's live kind (404 when the registry row is not visible). */
+async function withKind(
+  trx: Transaction<DB>,
+  row: ItemLinkRow,
+): Promise<{ table: 'item_links'; row: ItemLinkRow; kind: ItemKind }> {
+  const kind = await registryKind(trx, row.item_id);
+  if (kind !== 'document' && kind !== 'task' && kind !== 'event') throw notFound();
+  return { table: 'item_links', row, kind };
 }
 
 /** API shape (`Link`): `position` in the owner; `toPosition` only for project ↔ area. */
@@ -49,7 +71,7 @@ export function toLink(link: FoundLink): Link {
   return {
     id: link.row.id,
     spaceId: link.row.space_id,
-    ...itemLinkEnds(link.row),
+    ...itemLinkEnds(link.row, link.kind),
     position: link.row.position,
   };
 }
@@ -61,17 +83,18 @@ export async function findLink(trx: Transaction<DB>, id: string): Promise<FoundL
     .selectAll()
     .where('id', '=', id)
     .executeTakeFirst();
-  const found: FoundLink | undefined = pa
-    ? { table: 'project_areas', row: pa }
-    : await trx
-        .selectFrom('item_links')
-        .selectAll()
-        .where('id', '=', id)
-        .executeTakeFirst()
-        .then((row) => (row ? { table: 'item_links' as const, row } : undefined));
-  if (!found) throw notFound();
-  await requireLiveSpace(trx, found.row.space_id);
-  return found;
+  if (pa) {
+    await requireLiveSpace(trx, pa.space_id);
+    return { table: 'project_areas', row: pa };
+  }
+  const row = await trx
+    .selectFrom('item_links')
+    .selectAll()
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!row) throw notFound();
+  await requireLiveSpace(trx, row.space_id);
+  return withKind(trx, row);
 }
 
 /** SQL: the greatest valid key of `column` over the rows of `table` matching `col = id`. */
@@ -122,6 +145,8 @@ async function requireEditor(trx: Transaction<DB>, spaceId: string): Promise<voi
  * the link is appended at the end of the owner (project ↔ area: on both sides). The database rejects
  * a duplicate (409 already_linked), an archived end (409 archived: itself or under an archived
  * folder), a folder link to an item outside Resources or in that folder (422) and a viewer (403).
+ * `to.type` is optional: the target's kind comes from the registry (`entities`); a given type that is
+ * not the live kind is 404, like an invisible target.
  */
 export async function addLink(
   trx: Transaction<DB>,
@@ -132,10 +157,16 @@ export async function addLink(
   if (to.type === 'area' && from.type !== 'project') throw invalidRequest();
   const owner = await getLive(trx, from.type, from.id);
   await requireEditor(trx, owner.space_id); // a viewer: 403 before any 404/409/422 of the target
-  const target = await getLive(trx, to.type, to.id);
+  const kind = await registryKind(trx, to.id);
+  if (kind !== 'area' && kind !== 'document' && kind !== 'task' && kind !== 'event') {
+    throw notFound();
+  }
+  if (to.type !== undefined && to.type !== kind) throw notFound();
+  if (kind === 'area' && from.type !== 'project') throw invalidRequest();
+  const target = await getLive(trx, kind, to.id);
   if (owner.space_id !== target.space_id) throw crossSpace();
   const spaceId = owner.space_id;
-  if (to.type === 'area') {
+  if (kind === 'area') {
     const row = await trx
       .insertInto('project_areas')
       .values({
@@ -154,12 +185,12 @@ export async function addLink(
     .values({
       space_id: spaceId,
       [`${from.type}_id`]: from.id,
-      [`${to.type}_id`]: to.id,
+      item_id: to.id,
       position: position ?? (await appendInOwner(trx, from, spaceId)),
     })
     .returningAll()
     .executeTakeFirstOrThrow();
-  return { table: 'item_links', row };
+  return { table: 'item_links', row, kind };
 }
 
 /** Removes a link: 404 if not visible, 403 if not allowed (a viewer). The database logs it. */
@@ -202,7 +233,7 @@ export async function moveLink(
     .returningAll()
     .executeTakeFirst();
   if (!row) throw forbidden();
-  return { table: 'item_links', row };
+  return { table: 'item_links', row, kind: found.kind };
 }
 
 /**
@@ -225,11 +256,13 @@ export async function undoLinkLog(trx: Transaction<DB>, logId: number): Promise<
   // A viewer may read the log but not undo: 403 whatever the link's state (RLS also refuses the write).
   await requireEditor(trx, log.space_id);
   const from = { type: log.owner_type, id: log.owner_id } as LinkFrom;
-  const to = { type: log.target_type, id: log.target_id } as LinkTo;
+  // An item is re-added by id: its kind is the live one now (a link survives a type change, 0007).
+  const to: LinkTo =
+    log.target_type === 'area' ? { type: 'area', id: log.target_id } : { id: log.target_id };
   if (log.op === 'unlinked') return addLink(trx, from, to);
   // The link this entry added (by id): gone, even if the pair was linked again since, is 409.
   const deleted = await trx
-    .deleteFrom(to.type === 'area' ? 'project_areas' : 'item_links')
+    .deleteFrom(log.target_type === 'area' ? 'project_areas' : 'item_links')
     .where('id', '=', log.link_id)
     .returning('id')
     .executeTakeFirst();

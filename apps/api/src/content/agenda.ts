@@ -99,14 +99,10 @@ const liveOwners = (spaceId: string) => sql`
   select t.id, t.title, 'area' as kind from areas t
    where t.space_id = ${spaceId} and ${activeInList('area')}`;
 
-/** SQL: the link filter (`links`, `notLinked`) for an item column of `item_links` and its id. */
-function linkFilter(
-  q: AgendaQuery,
-  column: 'task_id' | 'event_id',
-  itemId: RawBuilder<unknown>,
-): RawBuilder<unknown> {
+/** SQL: the link filter (`links`, `notLinked`) for an item id (`item_links.item_id`). */
+function linkFilter(q: AgendaQuery, itemId: RawBuilder<unknown>): RawBuilder<unknown> {
   if (q.links === undefined && q.notLinked !== true) return sql`true`;
-  const col = sql.ref(`l.${column}`);
+  const col = sql`l.item_id`;
   const parts: RawBuilder<unknown>[] = [];
   if (q.links !== undefined) {
     parts.push(sql`exists (select 1 from item_links l
@@ -220,7 +216,7 @@ export async function loadAgenda(
     const from = sql`from tasks t left join users u on u.id = t.assignee_id
        where t.space_id = ${spaceId} and ${activeInList('task')}
          and ${personFilter(q, userId, sql`t.assignee_id`)}
-         and ${linkFilter(q, 'task_id', sql`t.id`)}`;
+         and ${linkFilter(q, sql`t.id`)}`;
     const done = showDone ? sql`` : sql`and t.status <> 'done'`;
     ({ rows: taskRows } = await sql<TaskRow>`
       ${cte}
@@ -252,7 +248,7 @@ export async function loadAgenda(
            and c.completed_at >= ${todayStart}::timestamptz
            and c.completed_at < ${tomorrowStart}::timestamptz
            and ${personFilter(q, userId, sql`c.completed_by`, false)}
-           and ${linkFilter(q, 'task_id', sql`t.id`)}
+           and ${linkFilter(q, sql`t.id`)}
          order by c.completed_at, c.id limit ${cap}`.execute(trx));
     }
   }
@@ -295,9 +291,9 @@ export async function loadAgenda(
     const { rows } = await sql<LinkRow>`
       with live_owners (id, title, kind) as (${liveOwners(spaceId)})
       select x.item_id, x.id, x.title, x.kind from (
-        select coalesce(l.task_id, l.event_id) as item_id, o.id, o.title, o.kind
+        select l.item_id, o.id, o.title, o.kind
           from item_links l join live_owners o on o.id = coalesce(l.project_id, l.area_id)
-         where l.task_id = any(${taskIds}::uuid[]) or l.event_id = any(${eventIds}::uuid[])
+         where l.item_id = any(${[...taskIds, ...eventIds]}::uuid[])
         union all
         select pa.project_id, o.id, o.title, o.kind
           from project_areas pa join live_owners o on o.id = pa.area_id

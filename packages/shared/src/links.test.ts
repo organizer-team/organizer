@@ -37,6 +37,15 @@ describe('CreateLinkBody', () => {
     ).toBe(ok);
   });
 
+  it('takes to.type as optional (the API reads the kind from the registry)', () => {
+    const body = { from: { type: 'project', id }, to: { id: id2 } };
+    expect(CreateLinkBody.safeParse(body).success).toBe(true);
+    expect(LinkBatchBody.safeParse({ add: [body] }).success).toBe(true);
+    expect(CreateLinkBody.safeParse({ ...body, to: { type: 'inbox', id: id2 } }).success).toBe(
+      false,
+    );
+  });
+
   it('takes an optional position and nothing else', () => {
     const pair = { from: { type: 'project', id }, to: { type: 'task', id: id2 } };
     expect(CreateLinkBody.safeParse({ ...pair, position: 'a1' }).success).toBe(true);

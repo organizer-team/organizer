@@ -203,7 +203,7 @@ async function copyLinks(trx: Transaction<DB>, fromId: string, toId: string): Pr
     folder_id: string | null;
   }>`
     select project_id, area_id, folder_id from item_links
-     where event_id = ${fromId} order by created_at, id`.execute(trx);
+     where item_id = ${fromId} order by created_at, id`.execute(trx);
   for (const r of rows) {
     const from: LinkFrom = r.project_id
       ? { type: 'project', id: r.project_id }

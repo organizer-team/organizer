@@ -1,8 +1,82 @@
 # Changelog
 
-## 2026-12-28 · Capture-classify PR 3: entity registry and dormant guard (migration 0006)
+## 2026-12-28 · Capture-classify PR 4: `item_links.item_id` (migration 0007)
 
 Not committed yet.
+
+**Changes**
+
+- Migration `db/migrations/0007_item_links_item_id.sql` (capture-classify §11, §14 PR 4, §16 item 4):
+  `link_check` and `link_write_log` (and `archive_container`) read `item_id` and take the kind from
+  `entities` (`link_log.target_type` stays the kind at the time of the change; a delete whose registry
+  row is already gone by cascade is not logged, as before 0007 when the end was gone); then `item_id uuid
+  not null` (composite FK `item_links_item_fkey` (space_id, item_id) → `entities` on delete cascade),
+  filled from `coalesce(document_id, task_id, event_id)`; the pair unique index rebuilt as
+  `(coalesce(project_id, area_id, folder_id), item_id)`; new `item_links_item_idx (item_id)`;
+  `archive_candidates` (LANGUAGE sql, checked at create) rewritten after the column exists; dropped
+  `document_id`, `task_id`, `event_id`, `item_links_one_target`, `item_links_target_idx` and the three
+  0003 partial indexes; INSERT on `item_id` granted to `organizer_app`. `notify_link_change` unchanged
+  (it never read the target). No behaviour change (the folder "documents only" rule is PR 5).
+  Mirrored in `db/schema.sql` (two stale comments fixed); `packages/db/src/types.ts` regenerated.
+- `db/tests.sql`: "needs a target" expects 23502 on `item_id`; the "exactly one target" case removed;
+  the dormant case now links the id (a link is to the id) and checks `link_log.target_type = 'document'`.
+- API: every `item_links` query reads and writes `item_id` (`content/links.ts`, `agenda.ts`,
+  `para-lists.ts`, `series.ts`, `tasks-list.ts`, routes `archive`, `links`, `para`, `trash`); lists join
+  the per-kind table on `item_id` under RLS, so `type` is the live kind. `POST /api/links` and the batch
+  add: `to.type` optional (Zod in `@organizer/shared` `links.ts`); given, it must equal `entities.kind`,
+  else 404 `not_found`; absent, the kind comes from the registry. Responses keep `to.type`. Undo of an
+  `unlinked` entry re-adds by id.
+- Tests: `apps/api/src/link-index.db.test.ts` rewritten first: plans must use `item_links_item_idx` as
+  `organizer_app`; `links.db.test.ts`: link and batch add without `to.type`, wrong `to.type` 404;
+  `events.db.test.ts`, `archive.db.test.ts`, `packages/shared/src/links.test.ts` adapted.
+- Docs: `docs/deploy/runbook.md` Rollback: after 0007 only the pre-migration dump restores (not
+  `deploy.sh --no-migrate`); `CLAUDE.md` 0007 bullet, 0003 bullet marked historical, `item_id` and the
+  optional `to.type` in Domain rules and link routes.
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set:
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (4 s; re-run after
+  the comment fix: ok).
+- `pnpm lint` exit 0 (17 s); `pnpm typecheck` exit 0 (30 s); `pnpm format:check` exit 0 (11 s).
+- `pnpm test`: exit 0 (65 s): api 37 files 480/480, web 47 files 595/595, shared 218/218, rules 213/213,
+  tokens 136/136, collab 45/45, auth 27/27, editor 11/11, db 8/8; none skipped.
+- strict-reviewer: APPROVED, no blockers.
+
+**Open**
+
+- `docs/architecture/para-model.md` (lines ~286, ~460) still shows the old target columns and
+  `item_links_target_idx` in its design SQL.
+- `db/tests.sql` dormant case: no check yet that deleting the link writes an `unlinked` `link_log` row with
+  `target_type = 'document'`.
+- PR 5/8: a link whose id takes a non-item kind (`inbox`, after `change_item_kind`) gets 404 on
+  `DELETE /api/links/:id` and is refused by `link_check`; `link_check` reads `entities.kind` without
+  locking it (unreachable today: kind changes are refused).
+
+## 2026-12-28 · CHANGELOG: commit lines of the capture-classify entries
+
+Not committed yet.
+
+**Changes**
+
+- `CHANGELOG.md`: "Not committed yet." replaced by the commit line in the already committed entries:
+  the four design entries of 2026-12-28 (`Commit: 0073981 (docs/capture-classify).`), PR 2
+  (`Commit: 2ad4a8e (feat/cc-enums).`) and PR 3 (`Commit: db27cb2 (feat/cc-registry).`). Nothing
+  else in them changed (the one sanctioned edit of older entries).
+
+**Verified**
+
+- `git show 0073981 -- CHANGELOG.md` adds exactly those four design headings; `git diff CHANGELOG.md`
+  outside the new entries changes only those six lines.
+
+**Open**
+
+- None.
+
+## 2026-12-28 · Capture-classify PR 3: entity registry and dormant guard (migration 0006)
+
+Commit: db27cb2 (feat/cc-registry).
 
 **Changes**
 
@@ -76,7 +150,7 @@ Not committed yet.
 
 ## 2026-12-28 · Capture-classify PR 2: enum values (migration 0005)
 
-Not committed yet.
+Commit: 2ad4a8e (feat/cc-enums).
 
 **Changes**
 
@@ -148,7 +222,7 @@ Not committed yet.
 
 ## 2026-12-28 · Design: layout of linked inbox entries on project and area pages (docs only)
 
-Not committed yet.
+Commit: 0073981 (docs/capture-classify).
 
 **Changes**
 
@@ -171,7 +245,7 @@ Not committed yet.
 
 ## 2026-12-28 · Design: linked inbox entries in an "Inbox" group (docs only)
 
-Not committed yet.
+Commit: 0073981 (docs/capture-classify).
 
 **Changes**
 
@@ -198,7 +272,7 @@ Not committed yet.
 
 ## 2026-12-28 · Design: capture-classify ADR-035–039 accepted (docs only)
 
-Not committed yet.
+Commit: 0073981 (docs/capture-classify).
 
 **Changes**
 
@@ -233,7 +307,7 @@ Not committed yet.
 
 ## 2026-12-28 · Design: capture first, classify later (docs only)
 
-Not committed yet.
+Commit: 0073981 (docs/capture-classify).
 
 **Changes**
 

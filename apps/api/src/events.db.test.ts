@@ -1216,7 +1216,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
           (
             await db<{ o: string }>(
               `select coalesce(project_id, area_id, folder_id)::text as o from item_links
-                where event_id = $1 order by 1`,
+                where item_id = $1 order by 1`,
               [id],
             )
           ).map((r) => r.o);
@@ -1348,7 +1348,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
         const n = split(res).newSeries!;
         const owners = await db<{ o: string }>(
           `select coalesce(project_id, area_id, folder_id)::text as o from item_links
-            where event_id = $1`,
+            where item_id = $1`,
           [n.id],
         );
         expect(owners.map((r) => r.o)).toEqual([p2.id]);
@@ -1358,7 +1358,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
         );
         expect(
           (
-            await db('select 1 from item_links where event_id = $1 and project_id = $2', [
+            await db('select 1 from item_links where item_id = $1 and project_id = $2', [
               n.id,
               p1.id,
             ])

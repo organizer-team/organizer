@@ -111,7 +111,7 @@ async function linkedItems(
            ${kind === 'event' ? sql`t.end_at` : sql`null::timestamptz`} as ends_at,
            ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
            ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date
-      from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+      from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${activeInList(kind)}`;
   const { rows } = await sql<LinkedRow>`
     ${liveFoldersCte(spaceId)}
@@ -135,7 +135,7 @@ async function hiddenArchivedItems(
 ): Promise<number> {
   const part = (kind: ItemKind) => sql`
     select count(*) as n
-      from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+      from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${archivedInList(kind)}`;
   const { rows } = await sql<{ n: number }>`
     ${liveFoldersCte(spaceId)}
@@ -308,7 +308,7 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
                  t.title, ${owner === 'project' ? sql`t.status::text` : sql`null::text`} as status,
                  t.archived_at is not null as archived
             from item_links l join ${sql.table(TABLE[owner])} t on t.id = ${sql.ref(`l.${owner}_id`)}
-           where ${sql.ref(`l.${kind}_id`)} = ${id} and t.deleted_at is null
+           where l.item_id = ${id} and t.deleted_at is null
            order by l.created_at, l.id`;
         const { rows: projects } = await ends('project').execute(trx);
         const { rows: areas } = await ends('area').execute(trx);

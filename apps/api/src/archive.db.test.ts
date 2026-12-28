@@ -912,7 +912,7 @@ describe.skipIf(!adminUrl)(
         //    X as shared: nothing is archived but A
         await asEditor(c1);
         await c1.query(
-          `insert into item_links (space_id, project_id, task_id) values ($1, $2, $3)`,
+          `insert into item_links (space_id, project_id, item_id) values ($1, $2, $3)`,
           [t.space, b.id, x.id],
         );
         await asEditor(c2);
@@ -948,7 +948,7 @@ describe.skipIf(!adminUrl)(
         await asEditor(c1);
         const pid1 = await pidOf(c1);
         const link = c1
-          .query(`insert into item_links (space_id, project_id, task_id) values ($1, $2, $3)`, [
+          .query(`insert into item_links (space_id, project_id, item_id) values ($1, $2, $3)`, [
             t.space,
             d.id,
             y.id,

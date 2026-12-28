@@ -198,7 +198,7 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         const areaIds = owners.filter((r) => r.type === 'area').map((r) => r.id);
         const countPart = (kind: 'document' | 'task' | 'event') => sql`
           select coalesce(l.project_id, l.area_id) as owner
-            from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+            from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
            where (l.project_id = any(${projectIds}::uuid[]) or l.area_id = any(${areaIds}::uuid[]))
              and t.deleted_at is null
              and (t.folder_id is null or t.folder_id in (select id from folder_flags where not trashed))`;

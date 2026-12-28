@@ -181,14 +181,12 @@ export interface ItemLinks {
   area_id: string | null;
   created_at: Generated<Timestamp>;
   created_by: ColumnType<string | null, never, never>;
-  document_id: string | null;
-  event_id: string | null;
   folder_id: string | null;
   id: Generated<string>;
+  item_id: string;
   position: Generated<string>;
   project_id: string | null;
   space_id: string;
-  task_id: string | null;
 }
 
 export interface LinkLog {
