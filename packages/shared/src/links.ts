@@ -14,10 +14,17 @@ export type LinkToType = z.infer<typeof LinkToType>;
 
 export const LinkFrom = z.strictObject({ type: LinkFromType, id: z.uuid() });
 export type LinkFrom = z.infer<typeof LinkFrom>;
-export const LinkTo = z.strictObject({ type: LinkToType, id: z.uuid() });
+/**
+ * The target of a new link. `type` is optional (2026-12-28): given, it must be the target's live
+ * kind (else 404); absent, the API takes the kind from the registry (`entities`).
+ */
+export const LinkTo = z.strictObject({ type: LinkToType.optional(), id: z.uuid() });
 export type LinkTo = z.infer<typeof LinkTo>;
 
-/** Allowed pairs: project → area, and project, area or folder → document, task or event. */
+/**
+ * Allowed pairs: project → area, and project, area or folder → document, task or event. Without
+ * `to.type` the API checks the pair once it knows the kind.
+ */
 export const linkPairAllowed = (b: { from: LinkFrom; to: LinkTo }) =>
   b.to.type === 'area' ? b.from.type === 'project' : true;
 

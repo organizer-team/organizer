@@ -170,11 +170,11 @@ export async function listTasks(
   if (q.repeating === false) where.push(sql`t.repeat_rule is null`);
   if (q.projectId !== undefined) {
     where.push(sql`exists (select 1 from item_links l
-                            where l.task_id = t.id and l.project_id = ${q.projectId}::uuid)`);
+                            where l.item_id = t.id and l.project_id = ${q.projectId}::uuid)`);
   }
   if (q.areaId !== undefined) {
     where.push(sql`exists (select 1 from item_links l
-                            where l.task_id = t.id and l.area_id = ${q.areaId}::uuid)`);
+                            where l.item_id = t.id and l.area_id = ${q.areaId}::uuid)`);
   }
   if (q.folderId !== undefined) {
     where.push(
@@ -241,21 +241,21 @@ export async function listTasks(
 }
 
 /**
- * The query of `linksOf`: filters `l.task_id = any(…)` (leakproof, so `item_links_task_idx` is usable
- * under RLS; an index on coalesce() is not).
+ * The query of `linksOf`: filters `l.item_id = any(…)` (a plain column, leakproof, so
+ * `item_links_item_idx` is usable under RLS; an index on coalesce() is not).
  */
 export function taskLinksQuery(spaceId: string, taskIds: string[]) {
-  return sql<{ task_id: string } & TaskListLink>`
+  return sql<{ item_id: string } & TaskListLink>`
     with owners (id, title, kind) as (
       select t.id, t.title, 'project' from projects t
        where t.space_id = ${spaceId} and ${activeInList('project')}
       union all
       select t.id, t.title, 'area' from areas t
        where t.space_id = ${spaceId} and ${activeInList('area')})
-    select l.task_id, o.id, o.title, o.kind
+    select l.item_id, o.id, o.title, o.kind
       from item_links l join owners o on o.id = coalesce(l.project_id, l.area_id)
-     where l.task_id = any(${taskIds}::uuid[])
-     order by l.task_id, l.position collate "C", o.id`;
+     where l.item_id = any(${taskIds}::uuid[])
+     order by l.item_id, l.position collate "C", o.id`;
 }
 
 /** The direct links of the tasks to active projects and areas (link position, then owner id). */
@@ -268,9 +268,9 @@ async function linksOf(
   if (taskIds.length === 0) return out;
   const { rows } = await taskLinksQuery(spaceId, taskIds).execute(trx);
   for (const r of rows) {
-    const list = out.get(r.task_id) ?? [];
+    const list = out.get(r.item_id) ?? [];
     list.push({ id: r.id, title: r.title, kind: r.kind });
-    out.set(r.task_id, list);
+    out.set(r.item_id, list);
   }
   return out;
 }

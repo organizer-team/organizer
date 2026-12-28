@@ -95,7 +95,7 @@ async function previewItems(
   const part = (kind: ItemKind) => sql`
     select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, t.title,
            null::text as status, item_state(${kind}::entity_type, t.id) = 'archived' as archived
-      from item_links l join ${sql.table(TABLE[kind])} t on t.id = ${sql.ref(`l.${kind}_id`)}
+      from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId}
        and coalesce(item_state(${kind}::entity_type, t.id) in ('live', 'archived'), false)`;
   const { rows } = await sql<PreviewLinkRow>`

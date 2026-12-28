@@ -156,6 +156,11 @@ organizer's own older image tags by name (keeps the current and the previous dep
    ```
    `deploy.sh --no-migrate` starts the old images, waits for health and records the tag in `.env` and
    `deploy-history`. The roles are cluster-wide and unchanged.
+
+   **Not additive:** migration `0007_item_links_item_id` drops `item_links.document_id`, `task_id` and
+   `event_id` (replaced by `item_id`). A release from before it cannot run on the migrated schema, so
+   rolling back across this migration is only by restoring the pre-migration dump above, never by
+   `deploy.sh --no-migrate <previous tag>` alone.
 4. The previous images are still on the server (the last 2 are kept); an older tag is pulled again.
    A rollback reuses the old built image; the database image `postgres:16` is pulled by tag on the server.
 5. `deploy.sh` holds a lock (`/srv/organizer/.deploy.lock`, `flock`): a second deploy while one runs

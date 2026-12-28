@@ -181,9 +181,9 @@ async function loadCards(
   const { rows } = await sql<CardRow>`
     ${liveFoldersCte(spaceId)}
     select o.id as owner_id, ot.open_tasks, ot.open_task_count,
-           (select count(*)::int from item_links l join documents t on t.id = l.document_id
+           (select count(*)::int from item_links l join documents t on t.id = l.item_id
              where ${owned} and ${activeInList('document')}) as doc_count,
-           (select count(*)::int from item_links l join events t on t.id = l.event_id
+           (select count(*)::int from item_links l join events t on t.id = l.item_id
              where ${owned} and ${activeInList('event')}
                and (t.recurrence_end_at is null or t.recurrence_end_at > ${dayStart}::timestamptz))
              as upcoming_event_count,
@@ -198,7 +198,7 @@ async function loadCards(
                           filter (where x.rn <= 10), '[]'::json) as open_tasks
           from (select t.id, t.title, t.due_date, t.repeat_rule,
                        row_number() over (order by t.due_date nulls last, t.id) as rn
-                  from item_links l join tasks t on t.id = l.task_id
+                  from item_links l join tasks t on t.id = l.item_id
                  where ${owned} and t.status <> 'done' and ${activeInList('task')}) x
       ) ot`.execute(trx);
   for (const r of rows) {

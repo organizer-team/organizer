@@ -717,37 +717,29 @@ create table project_areas (
 create index project_areas_area_idx on project_areas (area_id, area_position);
 create index project_areas_project_idx on project_areas (project_id, project_position);
 
--- Container (project, area or folder) -> item (document, task or event): exactly one of each.
+-- Container (project, area or folder) -> item (document, task or event): exactly one owner; the item
+-- is the id (item_id, 0007), whatever its kind (entities), so a link survives a type change.
 create table item_links (
   id          uuid primary key default gen_random_uuid(),
   space_id    uuid not null,
   project_id  uuid,
   area_id     uuid,
   folder_id   uuid,
-  document_id uuid,
-  task_id     uuid,
-  event_id    uuid,
   position    text not null default 'a0' collate "C" check (is_valid_position(position)),  -- order in the owner
   created_by  uuid default app_user_id() references users (id) on delete set null,
   created_at  timestamptz not null default now(),
+  item_id     uuid not null,
   constraint item_links_one_owner check (num_nonnulls(project_id, area_id, folder_id) = 1),
-  constraint item_links_one_target check (num_nonnulls(document_id, task_id, event_id) = 1),
   foreign key (space_id, project_id)  references projects  (space_id, id) on delete cascade,
   foreign key (space_id, area_id)     references areas     (space_id, id) on delete cascade,
   foreign key (space_id, folder_id)   references folders   (space_id, id) on delete cascade,
-  foreign key (space_id, document_id) references documents (space_id, id) on delete cascade,
-  foreign key (space_id, task_id)     references tasks     (space_id, id) on delete cascade,
-  foreign key (space_id, event_id)    references events    (space_id, id) on delete cascade
+  constraint item_links_item_fkey foreign key (space_id, item_id) references entities (space_id, id) on delete cascade
 );
--- uuids are unique across tables, so coalesce() is a safe pair key
-create unique index item_links_pair_idx on item_links
-  (coalesce(project_id, area_id, folder_id), coalesce(document_id, task_id, event_id));
+-- uuids are unique across tables, so coalesce() of the owner columns is a safe owner key
 create index item_links_owner_idx on item_links (coalesce(project_id, area_id, folder_id), position);
-create index item_links_target_idx on item_links (coalesce(document_id, task_id, event_id));
--- per-column target indexes (0003): usable under RLS, unlike the coalesce() one
-create index item_links_document_idx on item_links (document_id) where document_id is not null;
-create index item_links_task_idx on item_links (task_id) where task_id is not null;
-create index item_links_event_idx on item_links (event_id) where event_id is not null;
+-- 0007: the pair key and the lookup by item; item_id is a plain column, usable under RLS
+create unique index item_links_pair_idx on item_links (coalesce(project_id, area_id, folder_id), item_id);
+create index item_links_item_idx on item_links (item_id);
 
 -- Link changes (para-model g, ADR-020): one row per add ('linked') or remove ('unlinked') of a link,
 -- written only by the security definer trigger t9_log on project_areas and item_links (position
@@ -3516,7 +3508,8 @@ end $$;
 --   folder, else 23514 link_folder_target (API 422 invalid_request);
 -- - a pair is linked at most once, else 23505 already_linked (API 409; the unique index
 --   item_links_pair_idx and the unique constraint of project_areas back it up under concurrency).
--- The allowed pairs (project-area, project/area/folder-item) are the table shapes themselves.
+-- The allowed pairs: project-area is project_areas; item_links targets an item_id whose registry kind
+-- must be document, task or event (checked here).
 create function link_check() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
@@ -3539,16 +3532,21 @@ begin
     v_target_type := 'area';
     v_target := new.area_id;
   else
-    if num_nonnulls(v_row ->> 'project_id', v_row ->> 'area_id', v_row ->> 'folder_id') <> 1
-       or num_nonnulls(v_row ->> 'document_id', v_row ->> 'task_id', v_row ->> 'event_id') <> 1 then
-      return new;   -- the CHECKs item_links_one_owner / item_links_one_target reject it
+    if num_nonnulls(v_row ->> 'project_id', v_row ->> 'area_id', v_row ->> 'folder_id') <> 1 then
+      return new;   -- the CHECK item_links_one_owner rejects it
     end if;
     v_owner_type := case when v_row ->> 'project_id' is not null then 'project'
                          when v_row ->> 'area_id' is not null then 'area' else 'folder' end;
     v_owner := coalesce(v_row ->> 'project_id', v_row ->> 'area_id', v_row ->> 'folder_id')::uuid;
-    v_target_type := case when v_row ->> 'document_id' is not null then 'document'
-                          when v_row ->> 'task_id' is not null then 'task' else 'event' end;
-    v_target := coalesce(v_row ->> 'document_id', v_row ->> 'task_id', v_row ->> 'event_id')::uuid;
+    v_target := (v_row ->> 'item_id')::uuid;
+    if v_target is null then
+      return new;   -- NOT NULL rejects it
+    end if;
+    -- the item's live kind (0007; the registry, RLS: members); not an item kind: no such link end
+    select e.kind::text::entity_type into v_target_type from entities e where e.id = v_target;
+    if v_target_type is null or v_target_type not in ('document', 'task', 'event') then
+      raise exception 'link end not found' using errcode = 'P0002', constraint = 'not_found';
+    end if;
   end if;
   if v_owner is null or v_target is null then
     return new;   -- NOT NULL rejects it
@@ -3585,7 +3583,7 @@ begin
   else
     v_dup := exists (select 1 from item_links
                       where coalesce(project_id, area_id, folder_id) = v_owner
-                        and coalesce(document_id, task_id, event_id) = v_target);
+                        and item_id = v_target);
   end if;
   if v_dup then
     raise exception 'already linked' using errcode = '23505', constraint = 'already_linked';
@@ -3626,12 +3624,12 @@ begin
     v_owner_type := case when v_row ->> 'project_id' is not null then 'project'
                          when v_row ->> 'area_id' is not null then 'area' else 'folder' end;
     v_owner := coalesce(v_row ->> 'project_id', v_row ->> 'area_id', v_row ->> 'folder_id')::uuid;
-    v_target_type := case when v_row ->> 'document_id' is not null then 'document'
-                          when v_row ->> 'task_id' is not null then 'task' else 'event' end;
-    v_target := coalesce(v_row ->> 'document_id', v_row ->> 'task_id', v_row ->> 'event_id')::uuid;
+    v_target := (v_row ->> 'item_id')::uuid;
+    -- the kind at the time of the change (0007): the item's registry row
+    select e.kind::text::entity_type into v_target_type from entities e where e.id = v_target;
   end if;
   if tg_op = 'DELETE' then
-    if not exists (select 1 from spaces where id = v_space) then
+    if not exists (select 1 from spaces where id = v_space) or v_target_type is null then
       return null;
     end if;
     -- the target's live row (0006; a dormant row is not the item); owners have no dormant rows
@@ -3713,10 +3711,9 @@ create function archive_candidates(p_owner uuid)
 returns table (item_type entity_type, item_id uuid, is_shared boolean)
 language sql stable set search_path = pg_catalog, public, pg_temp as $$
   with linked as (
-    select case when l.document_id is not null then 'document'
-                when l.task_id is not null then 'task' else 'event' end::entity_type as item_type,
-           coalesce(l.document_id, l.task_id, l.event_id) as item_id
+    select e.kind::text::entity_type as item_type, l.item_id
       from public.item_links l
+      join public.entities e on e.id = l.item_id
      where coalesce(l.project_id, l.area_id) = p_owner
   ),
   active as (
@@ -3725,7 +3722,7 @@ language sql stable set search_path = pg_catalog, public, pg_temp as $$
   shared as (
     select distinct k.item_id
       from active k
-      join public.item_links o on coalesce(o.document_id, o.task_id, o.event_id) = k.item_id
+      join public.item_links o on o.item_id = k.item_id
                               and coalesce(o.project_id, o.area_id) is not null
                               and coalesce(o.project_id, o.area_id) <> p_owner
       left join public.projects p on p.id = o.project_id
@@ -3808,10 +3805,9 @@ begin
   end if;
 
   for r in select x.t, x.id
-             from (select case when l.document_id is not null then 'documents'
-                               when l.task_id is not null then 'tasks' else 'events' end as t,
-                          coalesce(l.document_id, l.task_id, l.event_id) as id
-                     from item_links l where coalesce(l.project_id, l.area_id) = p_id) x
+             from (select e.kind::text || 's' as t, l.item_id as id
+                     from item_links l join entities e on e.id = l.item_id
+                    where coalesce(l.project_id, l.area_id) = p_id) x
             order by x.id loop
     execute format('select 1 from %I where id = $1 and not dormant for update', r.t) using r.id;
   end loop;
@@ -4026,7 +4022,7 @@ grant select, delete on project_areas, item_links to organizer_app;
 grant insert (id, space_id, project_id, area_id, project_position, area_position)
   on project_areas to organizer_app;
 grant update (project_position, area_position) on project_areas to organizer_app;
-grant insert (id, space_id, project_id, area_id, folder_id, document_id, task_id, event_id, position)
+grant insert (id, space_id, project_id, area_id, folder_id, position, item_id)
   on item_links to organizer_app;
 grant update (position) on item_links to organizer_app;
 -- space_members: no INSERT (members only through invites); UPDATE of role only, so a membership
