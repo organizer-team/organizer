@@ -1,5 +1,125 @@
 # Changelog
 
+## 2026-12-28 · Design: layout of linked inbox entries on project and area pages (docs only)
+
+Not committed yet.
+
+**Changes**
+
+- `docs/user-stories.md`: decision 64 (Sergey, 2026-12-28): the project page type filter is All / Inbox /
+  Tasks / Documents / Events ("Inbox" = neutral entries only); the area page shows linked neutral entries
+  in an "Inbox · N" strip above the columns (web) / tabs (mobile), only when N > 0, expandable; configured
+  but unsent typed items show under their own type, marked "In Inbox". Amended notes on PA-04 c2 and
+  PA-06 c1; CC-06 c5 and its note; decision 63 points to 64; epic heading "decisions 57–64".
+- `docs/architecture/capture-classify.md`: header and section 11 describe decision 64.
+
+**Verified**
+
+- `grep -rn "57–63" docs`: no match. `git status --short`: only `docs/` and this file.
+- `npx -y pnpm@12.28.0 format:check`: exit 0; `docs/` is prettier-ignored. No test suite applies.
+- Strict review: approved (round 1), no findings.
+
+**Open**
+
+- None for decisions 63 and 64.
+
+## 2026-12-28 · Design: linked inbox entries in an "Inbox" group (docs only)
+
+Not committed yet.
+
+**Changes**
+
+- `docs/user-stories.md`: decision 63 (Sergey, 2026-12-28): on a project or area page, linked inbox
+  entries are shown in their own group "Inbox", each row marked "In Inbox" (like unsent tasks and events),
+  opening the Inbox at the item; a UI decision of its own. Amended notes on PA-04 c1 and PA-06 c1; CC-06
+  c5 and its note; the epic heading now "decisions 57–63".
+- `docs/architecture/decisions.md`: ADR-036 no longer names a "Notes" group; it points to decision 63.
+- `docs/architecture/capture-classify.md`: header and section 11 note on the "Inbox" group (decision 63,
+  not ADR-036).
+
+**Verified**
+
+- `grep -rn '"Notes"\|Notes group\|Notes" group' docs`: no match. `git status --short`: only `docs/` and
+  this file.
+- `npx -y pnpm@12.28.0 format:check`: exit 0; `docs/` is prettier-ignored. No test suite applies.
+- Strict review: approved (round 1), with 2 minors left open (below).
+
+**Open**
+
+- Not decided: whether the project page type filter (PA-04 c2) gets an "Inbox" choice or the group shows
+  only under "All"; where the "Inbox" group goes on the area page (PA-06 c1: a fourth tab/column or a
+  section above).
+
+## 2026-12-28 · Design: capture-classify ADR-035–039 accepted (docs only)
+
+Not committed yet.
+
+**Changes**
+
+- `docs/architecture/decisions.md`: ADR-035 to ADR-039 Accepted (Sergey, 2026-12-28), each with the
+  chosen option, consequences and the options considered: one version counter per item
+  (`entities.version`); links the current kind does not allow kept and hidden, shown again when it
+  returns; a typed create with no place goes to its kind's home, only Capture to the Inbox; empty title →
+  first line, else "Untitled", an event without a date → all-day on the client's today ("In Inbox" while
+  unsent), inbox text ≤ 10 000; Activity entry `kind_changed { from, to, restoredFrom? }` with undo
+  `{ kind: "kind_change", itemId, toKind, baseVersion }` only for the latest type change and only while the
+  item is at the version it produced (`undoBlockedByLater`), the item stays in the Inbox, after
+  feat/activity merges. ADR-019 and ADR-033 notes updated.
+- `docs/architecture/capture-classify.md`: no open or conditional wording left; the earlier design
+  choices recorded as accepted; section 10 the Activity entry; risks (registry row lock, stale undo); new
+  PR 14 "Activity: type changes", Mobile now PR 15; an undated task stays undated (only events get
+  today).
+- `docs/user-stories.md`: CC-03 c9 and CC-05 c6 (ADR-038), CC-05 and CC-08 notes on the Activity entry
+  (the Activity epic is on feat/activity), CC-06 and CC-08 c4, notes on decision 25, NV-06 c2, EV-01 c4.
+  `docs/architecture/README.md`, `para-model.md`: "Proposed" removed.
+
+**Verified**
+
+- `grep -rn "Proposed" docs`: only `docs/web-gaps.md` (unrelated). `git status --short`: only `docs/` and
+  this file.
+- `npx -y pnpm@12.28.0 format:check`: exit 0; `docs/` is prettier-ignored. No test suite applies.
+- Strict review: round 1 rejected (an undated task wrongly made an event; fixed), round 2 approved.
+
+**Open**
+
+- The Activity "Type changed" entry and its stories are written when feat/activity (ADR-028) merges.
+- ADR-028 and decision 56 live on the unmerged feat/activity; renumber here if that changes.
+
+## 2026-12-28 · Design: capture first, classify later (docs only)
+
+Not committed yet.
+
+**Changes**
+
+- New `docs/architecture/capture-classify.md`: entity registry `entities (id, space_id, kind)` and
+  dormant rows (`dormant`, the guard in RLS, partial indexes and every security definer function, with the
+  tests that prove it); kind `inbox` (title + plain text, share to Organizer); homes `inbox`, `resources`
+  (folders and documents only), `tasks`, `calendar`; classify in the Inbox and Send; type change (back to
+  the Inbox, `kind_marks`: one version, one revision with `kind`, one `entity.kind_changed`); carry-over
+  table; escalation to a new project or area; history across kinds; search, archive, trash, collab,
+  permissions; the production migration (`system_marks`: system revisions without authors); risks; a
+  plan of ordered PRs with scope and "done when".
+- `docs/architecture/decisions.md`: ADR-029–034 Accepted (decisions 1–12 of 2026-12-27/28), ADR-035–039
+  Proposed; notes on ADR-019 and ADR-020. `docs/architecture/README.md` links them.
+- `docs/architecture/para-model.md`, `docs/database/README.md`: superseded/amended notes (homes, b.1, b.3,
+  b.4, b.6, i.1, item links). `docs/user-stories.md`: decisions 57–62 (56 reserved for feat/activity),
+  notes on decisions 21–23, 25, 36, 46, NV-06, PA-01/02/04/06/08/09/11, TK-01, EV-01, MB-07; new epic
+  "Capture & classify" CC-01–CC-08. Nothing deleted.
+
+**Verified**
+
+- `git status --short`: only files under `docs/` and this file changed.
+- `npx -y pnpm@12.28.0 format:check`: exit 0 ("All matched files use Prettier code style!"); `docs/` is in
+  `.prettierignore`, so it does not check these files. No test suite applies (no code).
+- Strict review: rejected twice, approved in round 3; its two last minor notes applied.
+
+**Open**
+
+- Proposed: ADR-035 (version line per id), ADR-036 (links of a kind that does not allow them), ADR-037
+  (default home of a typed create with no place), ADR-038 (required fields of the target kind), ADR-039
+  (type changes in the Activity feed, after ADR-028 is merged).
+- ADR-028 and decision 56 live on the unmerged `feat/activity`; renumber here if that changes.
+
 ## 2026-12-27 · Web: undo a routine completion from Agenda and from the task panel
 
 Not committed yet.

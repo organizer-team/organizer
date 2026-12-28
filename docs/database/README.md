@@ -226,6 +226,11 @@ passwords and has no guest mode.
   insert and whenever `home` changes (Inbox order, newest arrival first) and cannot be written otherwise.
   `position` is the order in the home. There are no `area_id`, `parent_document_id`, `parent_task_id` or
   `links` columns any more.
+  Superseded 2026-12-28 (design, not implemented) by ADR-029 and ADR-030 in
+  [`../architecture/decisions.md`](../architecture/decisions.md) ([`capture-classify.md`](../architecture/capture-classify.md)):
+  every item is registered in `entities (id, space_id, kind)` and its kind can change (dormant rows); a new
+  kind `inbox_entries`; homes `inbox`, `resources` (documents only), `tasks`, `calendar`; tasks and events
+  have no `folder_id`.
 - Reserved columns (kept for later features): `documents.labels`, `documents.is_pinned`, `tasks.labels`,
   `events.reminders`, `events.attendee_ids`, `events.labels`. Reserved, not used by the API; clients must
   not display or write them (column comments in `schema.sql`). They appear only in the column grants,
@@ -245,6 +250,9 @@ passwords and has no guest mode.
     back it up under concurrency; the API maps all three to 409 `already_linked`). Existing links are never
     checked again: they stay when an end is trashed or moves to the Inbox, and the list queries hide them.
     The allowed pairs are the table shapes (project ↔ area, project/area/folder → item).
+    Superseded 2026-12-28 (design, not implemented) by ADR-029 and ADR-034: the target becomes one column
+    `item_id` referencing `entities` (the pair index no longer relies on uuids being unique across the
+    item tables), and a folder links only a live document in Resources.
   - `t9_log` (`link_write_log`, security definer, after insert or delete, not on position updates): one
     `link_log` row (`op` `linked` | `unlinked`, `owner_type`/`owner_id` = project, area or folder,
     `target_type`/`target_id` = area for `project_areas`, else the item, `link_id`, `created_by` =

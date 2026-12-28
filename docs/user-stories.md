@@ -3,6 +3,7 @@
 Status: work in progress. Epics done: Onboarding & sign-in, Navigation & app shell, Spaces & sharing, PARA structure, Documents & co-editing, Tasks (incl. routines), Events, Trash, Version history, Live updates & conflicts, Connection & errors, Mobile specifics, Settings & account. All epics written.
 Sections: decisions · epics and stories · v1 scope summary · backend changes · screen list · resolved and open questions.
 **Note:** the PARA model (decision 21) replaces the generic "areas" model.
+**Note (2026-12-28):** "Capture first, classify later" (decisions 57–62, epic "Capture & classify") changes the Inbox, the homes and folder links; superseded criteria are marked in place and kept.
 
 ## Decisions made while writing stories
 
@@ -30,15 +31,20 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 21. **PARA data model (decided 2026-12-12) — changes the implemented backend (generic nested areas are replaced):**
     - Space sections: **Inbox** (system), **Projects**, **Areas**, **Resources**, **Archive** (system), **Trash** (system). Archive and Trash mirror the sections (Inbox, Projects, Areas, Resources).
     - **Every item (task, document, event) has exactly one home:** Inbox, the Resources root, or a Folder in Resources.
+      *Superseded 2026-12-28 (decision 58, ADR-030):* homes are now Inbox, Resources (folders and documents only), Tasks and Calendar; tasks and events never live in Resources.
     - **Folders** exist only in Resources and can nest; a folder holds items and links to other items in Resources.
+      *Superseded 2026-12-28 (decision 61, ADR-034):* a folder holds documents and links to documents only.
     - **Projects** and **Areas** hold no items of their own, only **links**. A project links to areas and to items; an area links to projects and to items. Links are **many-to-many**; removing a link never deletes the item.
     - **Project fields:** title, description, optional deadline (date only, independent of linked tasks/events), status Active / Completed. Completing and archiving are separate actions; archiving is manual. An Active project past its deadline shows "Overdue"; a Completed one does not.
     - **Area fields:** title, description; no deadline.
     - **Routines** are tasks with a repeat rule (same rule options as recurring events). One current task; on Done the completion is logged and the task gets its next due date and returns to To do. Setting "Next due date": By schedule (default) / From completion date / Ask me (date picker on Done, suggestion = scheduled date, closing it = schedule). The next due date can always be edited manually. Completion history is shown on the task. (Recurring tasks move from Could to Must.)
 22. **Backend change — Archive:** any project, area, folder, task, document or event can be archived (`archived_at`), with no expiry. Archived items are hidden from Projects, Areas, Resources, Tasks and Calendar, read only until "Unarchive", and found in search with an "Archived" label. Editors and owners archive/unarchive. Archiving a project or area keeps its links and asks what to do with linked items no other active project/area links to: "Keep them in Resources" / "Archive them too" / "Move them to Inbox"; items still linked elsewhere are left alone (the dialog shows how many).
+    *Amended 2026-12-28 (decision 58):* the first option reads "Keep them where they are" (tasks and events no longer live in Resources).
 23. **Backend change — Inbox:** each space has a system Inbox (can't be renamed or deleted, first in the sidebar, shows a count). Everything created without a chosen place goes to Inbox. The Inbox view offers per-item actions: Move to…, Link to project/area, Archive, Delete, and Done for tasks. Items stay in Inbox until processed.
+    *Superseded 2026-12-28 (decisions 57–59, ADR-030):* the Inbox holds unsorted captures (kind Inbox entry) and configured but unsent items; processing is classify, then Send; "Move to…" a folder applies to documents only.
 24. The "Areas" epic was replaced by "PARA structure" (PA-01–PA-13); NV-01, NV-03, NV-06, TK-01, ON-03 were updated for the PARA model.
 25. Items created inside a project or area are stored in the Resources root and linked to it at once; the home can be changed to a folder when creating.
+    *Superseded 2026-12-28 (decision 58, ADR-030, ADR-037):* a task created there goes to Tasks, an event to the Calendar, a document to the Resources root (or a chosen folder), each linked at once.
 26. Ordering (replaces decision 18): manual drag-and-drop order in each folder and the Resources root (items and subfolders), in each project and area (order of its links, per project/area — **backend: position on the link**), and for the Projects and Areas lists. Inbox is sorted by arrival, newest first.
 27. Trash with links (assumption, not asked): deleting a project or area never deletes linked items; deleting an item hides it from every project/area that links to it, and restoring it brings the links back.
 28. Calendar shows events, tasks with a due date (checkbox, can be completed in place) and project deadlines (flag); each type can be hidden by a filter. No backend change beyond date-range queries.
@@ -50,6 +56,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 34. Offline field edits (tasks, events, projects, areas, folders) stay on screen as "Not saved yet" and are sent on reconnect with the normal conflict check; nothing is stored on the device; create/delete are not queued.
 35. **Backend change (small):** the API reports the minimum supported client version (CE-07).
 36. "Share to Organizer" (share sheet → Inbox) is Should for mobile v1 (MB-07).
+    *Amended 2026-12-28 (decision 57):* the share creates an Inbox entry (no type choice).
 37. **Backend change:** deleting an account keeps content in shared spaces; author/assignee shows "Deleted user"; name, email and avatar are removed; the personal space goes to trash.
 38. **Backend change (decided 2026-12-12):** deleting an account also deletes the Keycloak user (realm `myapps`, shared with other apps): right after the Organizer data is deleted, the user confirms on Keycloak's own "Delete account" page; the delete screen warns about it (ST-06).
 39. **Backend change (decided 2026-12-12):** owners can delete a space forever from Deleted spaces, confirmed by typing its name (TR-04); the 30-day purge stays.
@@ -60,6 +67,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 44. (decided 2026-12-22) No progress indicators anywhere (no bars, no "3 of 7 done"); plain task counts are fine. PA-15 (project progress) moves to Won't.
 45. (decided 2026-12-22) Projects list (PA-17) and Areas list (PA-18): sorts Manual (default; the order is shared with everyone in the space), Deadline (projects only), Title, Recently updated, Date created, with a direction toggle hidden for Manual; drag handles only in Manual; views Compact and Detailed. Sort, direction and view are remembered per device per list.
 46. (decided 2026-12-22) Area page: "Area · ongoing" badge, description, a Projects block (+ Link project), then Tasks / Docs / Events (mobile tabs, web columns); items created there go to the Resources root and are linked (decision 25).
+    *Superseded in part 2026-12-28 (decision 58):* items created there go to their kind's home (task → Tasks, event → Calendar, document → the Resources root) and are linked.
 47. (decided 2026-12-22) Tasks view: the same five sorts (Deadline is "Due date") applied inside each status group, with a direction toggle; views Compact and With descriptions (up to 2 lines). (Manual: not in this view, answered open question 22 / decision 51.)
 48. (decided 2026-12-22) Task details: repeat editor (mobile pushed screen, web popover) with Frequency None / Daily / Weekly (weekdays) / Monthly (day of month only) / Yearly (date) / Custom (every N days/weeks/months/years), Ends Never / On date / After N times, "After you mark it Done, next due date" By schedule / From completion / Ask me, and a summary line; no backend change; "Nth weekday of the month" for routines is Won't (Nth weekday: reversed by decision 54). "Linked to" shows all links (projects ▸, areas ◆); "+ Link" opens a picker with search, a Linked section on top, then Projects and Areas; ticking links or unlinks at once.
 49. (decided 2026-12-22) Profile & settings (replaces "Settings"): Profile, Appearance (Theme Light / Dark / System and the new Style Calm (default) / Vivid, two independent axes), Calendar (first day of week), Account (sign out, delete account), About. Style is stored per account in `users.settings`, like Theme (backend change, item 17).
@@ -69,6 +77,15 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 53. (decided 2026-12-22) Navigation entries (open questions 20, 21, 24, 27): Space settings open from the space switcher on both platforms (web menu, mobile sheet), with no sidebar or Home chip entry; on mobile Archive and Trash also open from the switcher sheet (after Space settings, before Deleted spaces). Web sidebar entries only open their screen; the folder tree with drag-and-drop lives on the Resources screen.
 54. (decided 2026-12-22) One repeat editor for events and routines (open question 25): Monthly offers "On day N" and "On the Nth <weekday>" (1st–4th or last). `@organizer/rules` (`grammar.ts`, `byNthDay`) and `is_valid_rrule` are shared by `tasks.repeat_rule` and `events.rrule`, so routines offer it too; this reverses the "Nth weekday" Won't of decision 48.
 55. (decided 2026-12-22) Viewers (open question 28): the mobile Add tab stays visible but disabled; a tap shows "You can view this space but not add to it". Web "New" is the same (disabled, with that text as tooltip).
+56. (reserved: taken on the branch `feat/activity`.)
+57. (decided 2026-12-28) **Capture first, classify later.** A new item kind **Inbox entry** (title and plain text only, no attachments) is created without choosing a type ("Capture"); Share to Organizer creates one (the page title as the title, the link in the text). Every item has one id forever, registered in `entities`; its type can change between Inbox entry, document, task and event at any time, and switching back restores the earlier values without loss (dormant rows). Projects, areas and folders never change type. **Backend change** (ADR-029, ADR-030; design `docs/architecture/capture-classify.md`).
+58. (decided 2026-12-28) **Homes:** Inbox, Resources (folders and documents only), Tasks, Calendar. Tasks and events no longer live in Resources or folders. Direct creation in Tasks, the Calendar or a folder needs no Inbox step (replaces the home rules of decisions 21, 23, 25 for tasks and events).
+59. (decided 2026-12-28) **Two-step classification in the Inbox:** (1) set the type and fill its fields, the item stays in the Inbox; (2) "Send" moves it to its home (task → Tasks, event → Calendar, document → the Resources root or a chosen folder). Configured but unsent dated items appear in Tasks, Agenda, Calendar and the counts with an "In Inbox" marker that opens the Inbox. Changing the type of an item that was already sent moves it back to the Inbox.
+60. (decided 2026-12-28) **Carry-over on the first change to a type** (into empty fields only; later the earlier values win): title always; text ↔ text (Inbox entry text or document text → task/event description, cut at 10 000 characters with a warning; a description → document paragraphs, one per line); date ↔ date (task due date → all-day event that day; event start date → task due date). Times, repeat rules and event exceptions are not carried over (ADR-031).
+61. (decided 2026-12-28) **Escalation and folders:** from any item I can create a new project or area linked to it; the item keeps its type, home and content (an Inbox entry first becomes a document); nothing turns back into a note (ADR-032). Folders link only documents; existing folder links to tasks and events are removed by the migration (logged in the link history). The future widgets epic must let a document embed a live list of tasks and events (ADR-034).
+62. (decided 2026-12-28) **History across types:** a version records the item's type; restoring a version of another type changes the type back and moves the item to the Inbox (ADR-033).
+63. (decided 2026-12-28) **Linked Inbox entries on project and area pages:** shown in their own group "Inbox", each row marked "In Inbox" (as unsent tasks and events, decision 59/ADR-030), opening the Inbox at the item. (layout: decision 64)
+64. (decided 2026-12-28) **Layout of linked Inbox entries:** on a project page the type filter is All / Inbox / Tasks / Documents / Events; "Inbox" shows only neutral Inbox entries linked to the project; configured but unsent tasks, documents and events show under their own type, marked "In Inbox" (decision 59). On an area page (web and mobile) linked neutral Inbox entries appear in a compact "Inbox · N" strip above the three columns (web) / tabs (mobile), shown only when N > 0 and expandable into a list; configured but unsent typed items show in their own column or tab, marked "In Inbox".
 
 ---
 
@@ -247,7 +264,9 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I am an editor or owner, **when** I press "New" (web: in the sidebar) or the Add (+) tab (mobile), **then** I can choose Project, Area, Folder, Document, Task or Event.
+   *Superseded 2026-12-28 (decision 57):* the choices start with "Capture" (an Inbox entry); see CC-01.
 2. **Given** a Resources folder is open, **when** I create a document, task or event, **then** its home is that folder; on a project or area page it is created in the Resources root and linked (decision 25); anywhere else it goes to Inbox. Folders are created in the open folder or the Resources root.
+   *Superseded 2026-12-28 (decision 58, ADR-037):* in a folder only a document is created there; a task goes to Tasks and an event to the Calendar, linked when created on a project or area page; Capture goes to the Inbox.
 3. **Given** I create a document, **when** it is created, **then** it opens with the cursor in the title. For a task or event, the create form opens.
 4. **Given** I am a viewer, **when** I look at the shell, **then** "New" is disabled (web: tooltip; mobile: the Add tab stays visible but disabled) and a tap or hover shows "You can view this space but not add to it" (decision 55).
 5. **Given** the open folder, project or area was archived or deleted by someone else, **when** I try to create inside it, **then** I see "<name> is no longer available" and nothing is created.
@@ -557,6 +576,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 2. **Given** I open Projects, **when** the list shows, **then** I see Active projects (in the chosen sort, PA-17) and a collapsed "Completed (N)" group; each project shows its deadline and "Overdue" when it applies.
 3. **Given** I open Areas, **when** the list shows, **then** I see the areas in the chosen sort (PA-18).
 4. **Given** I open Resources, **when** the tree shows, **then** I see folders (nested, expandable) and items in the Resources root in manual order, each with a type icon.
+   *Superseded 2026-12-28 (decision 58):* Resources shows folders and documents only.
 5. **Given** Inbox is empty, **when** I look at the sidebar, **then** no count is shown.
 6. **Given** another member creates, renames, moves, archives or deletes something, **when** the live update arrives, **then** the open screen updates without losing my scroll position.
 7. **Given** a screen fails to load, **when** I open it, **then** I see "Couldn't load" with "Retry" and the sidebar keeps working.
@@ -572,10 +592,14 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I open Inbox, **when** it loads, **then** I see all items whose home is Inbox, newest first, each with type icon, title, created by and when; tasks also show status, assignee and due date.
+   *Superseded 2026-12-28 (decisions 57, 59):* the Inbox also shows Inbox entries (title and first line of text) and configured items with their type; see CC-03.
 2. **Given** I am an editor or owner, **when** I hover or long-press an item, **then** I get the actions Move to… (a Resources folder or the Resources root), Link to project/area, Archive, Delete, and Done for tasks.
+   *Superseded 2026-12-28 (decision 59):* the actions are Set type, Send (configured items), Change type, Link to project/area, Create project/area from this (CC-07), Archive, Delete, Done for tasks; Move to… a folder only for documents.
 3. **Given** I move an item out of Inbox, **when** the move succeeds, **then** it leaves the list, the count drops, and I see "Moved to <place>" with "Undo".
+   *Superseded 2026-12-28 (decision 59):* an item leaves the Inbox by Send (CC-04).
 4. **Given** I only link an Inbox item to a project, **when** the link is saved, **then** the item stays in Inbox (its home is unchanged) and shows the project chip.
 5. **Given** Inbox is empty, **when** it loads, **then** I see "Inbox zero. Nothing to sort." and, for editors and owners, "New task" / "New document" / "New event".
+   *Amended 2026-12-28 (decision 57):* the empty state offers "Capture".
 6. **Given** I am a viewer, **when** I open Inbox, **then** I see the items without processing actions.
 7. **Given** someone else processes an item, **when** the live update arrives, **then** it leaves my list.
 8. **Given** an action fails, **when** the server returns an error, **then** the item stays and I see "Couldn't <action>. Try again."
@@ -606,8 +630,11 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I open a project, **when** it loads, **then** I see title, status, deadline, description, linked areas as chips, and the list of linked items in the project's manual order (tasks with status, assignee, due date; events with date and time; documents), and a "…" menu (Mark completed / Reopen, Archive, Version history, Delete).
+   *Amended 2026-12-28 (decision 63):* linked Inbox entries are listed in their own group "Inbox", each row marked "In Inbox" (opens the Inbox at the item).
 2. **Given** I choose a type filter (All / Tasks / Documents / Events), **when** it applies, **then** only that type is shown, in manual order.
+   *Amended 2026-12-28 (decision 64):* the filter is All / Inbox / Tasks / Documents / Events; "Inbox" shows only neutral Inbox entries linked to the project; configured but unsent tasks, documents and events show under their own type, marked "In Inbox".
 3. **Given** I am an editor or owner, **when** I use "Add task" / "New document" / "New event" on the page, **then** the item is created in the Resources root and linked to the project (decision 25); the form lets me pick a folder instead.
+   *Superseded 2026-12-28 (decision 58):* a task goes to Tasks, an event to the Calendar, a document to the Resources root (a folder can be chosen for documents only), each linked to the project.
 4. **Given** I choose "Link existing item", **when** I search and pick items, **then** they are linked and appear at the end of the list.
 5. **Given** I choose "Unlink" on an item, **when** I confirm, **then** the link is removed and the item stays where it lives; I see "Unlinked" with "Undo".
 6. **Given** I drag a linked item, **when** I drop it, **then** the new order is saved for this project only (PA-08 rules for concurrent reordering apply).
@@ -638,7 +665,10 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I open an area, **when** it loads, **then** I see the title with the badge "Area · ongoing", the description, a "Projects" block (linked projects with status and deadline, and "+ Link project" for editors and owners), then the linked items as Tasks / Docs / Events (mobile: tabs; web: three columns), each in this area's manual order, and a "…" menu (Archive, Version history, Delete).
+   *Amended 2026-12-28 (decision 63):* linked Inbox entries are listed in their own group "Inbox", each row marked "In Inbox" (opens the Inbox at the item).
+   *Amended 2026-12-28 (decision 64):* that group is a compact "Inbox · N" strip above the three columns (web) / tabs (mobile), shown only when N > 0 and expandable into a list; configured but unsent typed items show in their own column or tab, marked "In Inbox".
 2. **Given** I am an editor or owner, **when** I use "+ Link project" or "Link existing item", **then** I can search and link; "New project" here creates a project already linked to this area; new tasks, documents and events (from the Tasks, Docs or Events part) are created in the Resources root and linked (decision 25).
+   *Superseded 2026-12-28 (decision 58):* new tasks go to Tasks, events to the Calendar, documents to the Resources root, each linked.
 3. **Given** I unlink a project or item, **when** I confirm, **then** only the link is removed, with "Undo".
 4. **Given** I drag entries within a list, **when** I drop, **then** the order is saved for this area only.
 5. **Given** "Hide completed projects" is on (default), **when** the page shows, **then** Completed projects are hidden behind "Show N completed".
@@ -674,11 +704,14 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I open Resources, **when** it loads, **then** I see folders and root items in manual order; opening a folder shows its subfolders, items and links to items elsewhere in Resources (links marked with a link icon).
+   *Superseded 2026-12-28 (decisions 58, 61):* folders hold subfolders, documents and links to documents only.
 2. **Given** I choose "New folder" (in the root or inside a folder), **when** I type a title (1–200) and confirm, **then** the folder is created at the end; an empty title cancels.
 3. **Given** I rename a folder, **when** I save, **then** everyone sees the new name live; concurrent rename shows the conflict choice.
 4. **Given** I choose "Move to…" on an item or folder, **when** the dialog opens, **then** it shows Inbox (items only), the Resources root and the folder tree; a folder and its descendants are disabled as targets for itself.
+   *Superseded 2026-12-28 (decision 58):* "Move to…" with folders is offered for documents and folders only; tasks and events move only between the Inbox and their home.
 5. **Given** I drag items or folders within a list (web: also in the folder tree on the Resources screen; mobile: long-press), **when** I drop, **then** the new order or new parent is saved and everyone sees it live; two people reordering at once both apply without a conflict dialog.
 6. **Given** I choose "Add link here" in a folder, **when** I pick an item from Resources, **then** a link to it appears in the folder; removing the link never moves or deletes the item.
+   *Superseded 2026-12-28 (decision 61):* only documents can be linked into a folder.
 7. **Given** the target folder was archived or deleted meanwhile, **when** I move something into it, **then** I see "That folder is no longer available" and nothing moves.
 8. **Given** a folder is empty, **when** I open it, **then** I see "This folder is empty" and create actions (editors and owners).
 9. **Given** I am a viewer, **when** I browse Resources, **then** create, move, rename and drag are not available.
@@ -692,6 +725,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I open a task, document or event, **when** it loads, **then** I see its home as breadcrumbs (Inbox, or Resources › folder › …) and a "Linked to" row with chips for every linked project (▸) and area (◆), and "+ Link" for editors and owners (PA-07).
+   *Superseded 2026-12-28 (decision 58):* the home is Inbox, Tasks, Calendar or Resources › folder › … (documents); an unsent item shows "In Inbox".
 2. **Given** I click a chip, **when** I have access, **then** that project or area opens.
 3. **Given** a linked project is Completed, **when** I look at the chips, **then** its chip shows a check mark.
 4. **Given** an item is linked to an archived project, **when** I look at the chips, **then** that chip is greyed with "Archived".
@@ -720,6 +754,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Acceptance criteria**
 1. **Given** I choose "Archive" on a task, document, event or folder, **when** I confirm, **then** it goes to Archive (a folder takes its contents with it), disappears from Inbox, Resources, project/area pages, Tasks and Calendar for everyone, and I see "Archived" with "Undo".
 2. **Given** I choose "Archive" on a project or area, **when** the dialog opens, **then** it says "N linked items are not used by any other active project or area" and offers: Keep them in Resources (default) / Archive them too / Move them to Inbox; it also says "M items are linked elsewhere and stay as they are".
+   *Amended 2026-12-28 (decision 58):* the first option reads "Keep them where they are".
 3. **Given** I confirm the project/area dialog, **when** it succeeds, **then** the project or area is archived with its links kept, and the chosen action is applied to the N items.
 4. **Given** an archived item is opened, **when** it shows, **then** it is read only with the banner "Archived on <date> by <name>" and "Unarchive" (editors and owners).
 5. **Given** I press "Unarchive", **when** it succeeds, **then** the item returns to its home (or to Inbox if its home folder is gone or archived) with its links; an unarchived project or area comes back with all its links.
@@ -807,6 +842,120 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 - Moving items between spaces.
 - Folders inside projects or areas.
 - Progress indicators for projects or areas (bars, "7/12 done"; was PA-15, decision 44).
+
+---
+
+## Epic: Capture & classify (decisions 57–64)
+
+Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids CC-01 onwards.
+
+### CC-01 Capture without choosing a type
+**As an** editor or owner, **I want** to write down anything at once without deciding what it is, **so that** capturing never slows me down.
+
+**Acceptance criteria**
+1. **Given** I am an editor or owner, **when** I choose "Capture" (web: first entry of "New", shortcut `N`; mobile: first entry of the Add tab) or type in the quick-add row at the top of the Inbox, **then** a small form opens with Title and Text (plain text, no attachments) and focus in Title.
+2. **Given** I typed a title or text, **when** I press Enter in the title (web) or "Save", **then** an Inbox entry is created in the active space's Inbox, appears at the top of the Inbox for everyone live, and the Inbox count grows.
+3. **Given** both fields are empty or whitespace only, **when** I save, **then** nothing is created.
+4. **Given** the text is longer than 10 000 characters, **when** I type or paste, **then** input stops at the limit and I see "Text is limited to 10 000 characters".
+5. **Given** the entry has no title, **when** it is listed, **then** it shows the first line of its text, else "Untitled".
+6. **Given** I am a viewer, **when** I look at the shell, **then** "Capture" is disabled like "New" (decision 55).
+7. **Given** creation fails or I am offline, **when** I save, **then** my text stays in the form and I see "Couldn't save. Try again."
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change: kind `inbox` (`inbox_entries`, `POST /api/inbox-entries`). The quick-add shortcuts of the Inbox (`/doc`, `/event`) still create typed, unsent items.
+
+### CC-02 Share to Organizer as an Inbox entry
+**As a** mobile user, **I want** to share a page or text into my Inbox without choosing a type, **so that** I keep it in two taps.
+
+**Acceptance criteria**
+1. **Given** I share a URL from another app, **when** I choose Organizer, **then** the sheet shows Title (prefilled with the page title, else the URL's host), Text (the shared text with the link on its own line) and Space (default: last used; spaces where I am a viewer are not offered).
+2. **Given** I tap "Save", **when** it succeeds, **then** an Inbox entry is created with that title and text and the sheet closes with "Saved to Inbox".
+3. **Given** I share plain text without a link, **when** the sheet opens, **then** Title is the first line (up to 200 characters) and Text the whole text (up to 10 000).
+4. **Given** I am signed out, offline, or saving fails, **when** I tap "Save", **then** I see the messages of MB-07 (c4, c5) and the content stays while the sheet is open.
+
+**Platform:** mobile · **Priority:** Should
+**Notes:** Replaces the type choice of MB-07 (decision 57).
+
+### CC-03 Set the type of an Inbox item
+**As an** editor or owner, **I want** to turn an Inbox item into a document, task or event and fill in its fields while it stays in the Inbox, **so that** I can prepare it before filing it.
+
+**Acceptance criteria**
+1. **Given** an Inbox item, **when** I choose "Set type" (web: row menu or `T`; mobile: swipe or long-press), **then** I can pick Document, Task or Event (and Inbox entry for an item that has another type).
+2. **Given** I pick a type the item never had, **when** it changes, **then** the title and text are carried over (Inbox entry text → description; description → document paragraphs), a task's due date becomes the date of an all-day event and an event's start date becomes a task's due date (decision 60), and the item's form opens in the Inbox.
+3. **Given** the text is longer than 10 000 characters and becomes a description, **when** the type changes, **then** I see "The text was cut to 10 000 characters" and the full text stays in the earlier type.
+4. **Given** I pick a type the item had before, **when** it changes, **then** its earlier values for that type come back unchanged (nothing is carried over).
+5. **Given** a configured event, or a configured task with a due date, **when** I open Tasks, Agenda or the Calendar, **then** it is listed there with an "In Inbox" marker that opens the Inbox at the item, and it counts in the task counts; a configured task without a due date stays only in the Inbox.
+6. **Given** someone changed the item since I opened it, **when** I set the type, **then** I see the conflict message and the type is not changed.
+7. **Given** the item is archived, **when** I open its menu, **then** "Set type" is not offered.
+8. **Given** I am a viewer, **when** I open an Inbox item, **then** no type actions are shown.
+9. **Given** I make an item an event and it has no date to carry over, **when** the type changes, **then** it becomes an all-day event on today (my device's zone) with the "In Inbox" marker; an empty title becomes the first line of the text, else "Untitled" (ADR-038, as CC-05 c6).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change: `POST /api/items/:id/kind`, live message `entity.kind_changed`.
+
+### CC-04 Send an item to its home
+**As an** editor or owner, **I want** to send a configured item to where it belongs, **so that** my Inbox empties as I decide.
+
+**Acceptance criteria**
+1. **Given** a configured item in the Inbox, **when** I choose "Send", **then** a task goes to Tasks, an event to the Calendar, and for a document I pick the Resources root (default) or a folder; the item leaves the Inbox, the count drops and I see "Sent to <place>" with "Undo" (back to the Inbox).
+2. **Given** an Inbox entry without a type, **when** I look at its actions, **then** "Send" is disabled with "Set a type first".
+3. **Given** I select several configured items, **when** I choose "Send", **then** each goes to its home; items that cannot be sent stay with the reason, the others are sent, and one "Undo" covers them.
+4. **Given** the chosen folder was archived or deleted meanwhile, **when** I send, **then** I see "That folder is no longer available" and the document stays in the Inbox.
+5. **Given** someone else sent or changed the type of the item, **when** the live update arrives, **then** my Inbox updates.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Backend change: `POST /api/items/:id/send` and a batch route.
+
+### CC-05 Change the type of a filed item
+**As an** editor or owner, **I want** to change a task into an event (or any type into another) after it was filed, **so that** I can fix a wrong choice without retyping.
+
+**Acceptance criteria**
+1. **Given** a document, task or event outside the Inbox, **when** I choose "Change type" in its menu, **then** I see "It will move back to the Inbox" and can pick the new type.
+2. **Given** I confirm, **when** the change succeeds, **then** the item moves to the Inbox with its new type, its links, id and link URL stay the same, and I see "Moved to Inbox" with "Undo" (Undo changes the type back; the item stays in the Inbox until I send it again).
+3. **Given** I have the item open (panel or document page), **when** anyone changes its type, **then** the screen switches to the new type in place; a document open in the editor closes its editing session after saving my last edits.
+4. **Given** a task with a repeat rule or an event with exceptions changes type, **when** I change it back later, **then** the rule and exceptions are back.
+5. **Given** the item is archived or in the trash, **when** I open its menu, **then** "Change type" is not offered.
+6. **Given** I change an item to an event and it has no date, **when** the change succeeds, **then** it becomes an all-day event today (my device's time zone) and shows in the Calendar and Agenda marked "In Inbox" (ADR-038); an empty title becomes the first line of the text, else "Untitled".
+
+**Platform:** both · **Priority:** Must
+**Notes:** Activity: the Activity epic is not on this branch (it lives on `feat/activity`); when that branch merges, the Activity epic gets a "Type changed" entry (from → to) with Undo, offered only for the item's latest type change and only while the item is unchanged since; Undo changes the type back and the item stays in the Inbox (ADR-039, the same rule as completions).
+
+### CC-06 One link for an item whatever its type
+**As a** member, **I want** links to an item to keep working when its type changes, **so that** nothing I shared breaks.
+
+**Acceptance criteria**
+1. **Given** a copied link to an item, **when** its type changed since, **then** opening the link shows the item in its current type.
+2. **Given** a document links to the item (`[[…]]`), **when** its type changed, **then** the chip shows the new type icon and title.
+3. **Given** the item is linked to projects and areas, **when** its type changes, **then** the links stay.
+4. **Given** a document linked from a folder becomes a task, **when** I open that folder, **then** the link is not shown (a folder links documents only); it shows again if the item becomes a document in Resources again.
+5. **Given** an item linked to a project or area becomes an Inbox entry, **when** I open that project or area, **then** it is listed in the group "Inbox", marked "In Inbox", and the marker opens the Inbox at the item (decision 63): on a project under the "Inbox" filter (and All), on an area in the "Inbox · N" strip (decision 64).
+
+**Platform:** both · **Priority:** Must
+**Notes:** Criterion 4 follows ADR-036; criterion 5 is decisions 63 and 64 (UI decisions, not part of ADR-036).
+
+### CC-07 Create a project or area from an item
+**As an** editor or owner, **I want** to turn an idea into a new project or area, **so that** the work can grow from it.
+
+**Acceptance criteria**
+1. **Given** any item, **when** I choose "Create project from this" or "Create area from this", **then** the project or area form opens with the item's title.
+2. **Given** I confirm, **when** it is created, **then** the new project or area is linked to the item, its page opens, and the item keeps its type, place and content.
+3. **Given** the item is an Inbox entry, **when** I confirm, **then** it first becomes a document (carry-over, decision 60) and stays in the Inbox.
+4. **Given** I later delete the project or area, **when** it goes to the trash, **then** the item stays and only the link is hidden.
+5. **Given** creation fails, **when** the server returns an error, **then** nothing is created and I see "Couldn't create the project. Try again."
+
+**Platform:** both · **Priority:** Must
+
+### CC-08 History across types
+**As a** member, **I want** an item's history to show every type it had, **so that** I can go back to an earlier form.
+
+**Acceptance criteria**
+1. **Given** an item that changed type, **when** I open Version history, **then** every version shows its type, and the change shows as "Type: Task → Event".
+2. **Given** I restore a version of another type (editor or owner), **when** I confirm, **then** the item gets that type and those values and moves to the Inbox, with "Restored as <type> in the Inbox".
+3. **Given** I restore a version of the same type, **when** I confirm, **then** it behaves as VH-03.
+4. **Given** versions of different types, **when** I read the list, **then** they are numbered in one sequence for the item (ADR-035).
+
+**Platform:** both · **Priority:** Must
+**Notes:** A cross-type restore is one version with "Restored from version N"; in Activity (after `feat/activity` merges) it appears as "Type changed" (ADR-039).
 
 ---
 
@@ -997,6 +1146,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 1. **Given** I am an editor or owner, **when** I click "Add task" at the end of Inbox, a folder, a project or area page, or the "Tasks" view, **then** an input appears with focus.
 2. **Given** I type a title and press Enter, **when** the task is created, **then** it appears at the end of the list with status To do, no assignee and no due date, and the input stays open for the next task.
 3. **Given** I add a task from the "Tasks" view, **when** it is created, **then** its home is Inbox; if exactly one project or area is selected in the filter, it is created in the Resources root and linked to it.
+   *Superseded 2026-12-28 (decision 58):* a task added from the Tasks view goes to Tasks (linked when one project or area is selected); "Add task" at the end of the Inbox creates a configured, unsent task; folders have no "Add task".
 4. **Given** the input is empty or whitespace only, **when** I press Enter, **then** nothing is created; Esc or clicking away closes the input.
 5. **Given** I type more than 200 characters, **when** I type, **then** input stops at the limit.
 6. **Given** a quick filter is active (e.g. "Assigned to me" or "Today"), **when** I add a task, **then** it gets the matching value (assignee = me, due date = today) so it stays visible.
@@ -1196,9 +1346,11 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I choose "New event" (quick create, a project/area page, Inbox, a folder, or the calendar), **when** the form opens, **then** I see Title (required, max 200), Start date/time, End date/time, "All day", Time zone (default: my device's zone), Repeat (default: Does not repeat), Location (optional, plain text, max 200), Description, and Link to project/area.
+   *Superseded 2026-12-28 (decision 58):* "New event" is offered in quick create, a project/area page, the Inbox and the calendar, not in a folder.
 2. **Given** I set Start, **when** End is empty or earlier, **then** End is set to Start + 1 hour (or the same date for all-day).
 3. **Given** End is before Start, **when** I try to save, **then** saving is blocked with "End must be after start".
 4. **Given** a valid form, **when** I press "Create", **then** the event is created (home per NV-06 criterion 2; linked if created on a project/area page), appears in the calendar for everyone live, and I see "Event created".
+   *Superseded 2026-12-28 (decision 58):* the event's home is the Calendar when created in the Calendar or on a project/area page, the Inbox (configured but unsent) when created there; from quick create elsewhere it goes to the Calendar (ADR-037).
 5. **Given** the place I create in was archived or deleted meanwhile, **when** I save, **then** I see "<name> is no longer available" and nothing is created.
 6. **Given** creation fails or I am offline, **when** I save, **then** the form keeps my input and shows "Couldn't create the event. Try again."
 7. **Given** I am a viewer, **when** I look at the calendar or lists, **then** create actions are not shown.
@@ -1858,7 +2010,9 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Acceptance criteria**
 1. **Given** I share text or a URL from another app, **when** I choose Organizer in the share sheet, **then** a small screen shows the content, a title field (prefilled with the page title or first line), type (Document / Task), and space (default: last used).
+   *Superseded 2026-12-28 (decision 57):* no type choice; the screen shows title, text with the link, and space; see CC-02.
 2. **Given** I tap "Save", **when** it succeeds, **then** a document or task is created in that space's Inbox with the shared content (URL as a link), and the sheet closes with "Saved to Inbox".
+   *Superseded 2026-12-28 (decision 57):* an Inbox entry is created (title = page title, text contains the link).
 3. **Given** I am a viewer in the chosen space, **when** I open the space list, **then** that space is not offered.
 4. **Given** I am signed out, **when** I share, **then** I see "Sign in to Organizer first" with "Open Organizer".
 5. **Given** I am offline or saving fails, **when** I tap "Save", **then** I see "Couldn't save. Try again." and the content stays while the sheet is open.
@@ -2028,6 +2182,8 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 1. **PARA data model** (21, 25, 26, 27): Inbox, projects (deadline, status), areas, folders in Resources; item home; many-to-many links with position; replaces generic nested areas.
 2. **Archive** (22): `archived_at` on all entities, archive dialog logic for projects/areas, archived filtering everywhere, search label.
 3. **Inbox** (23): system Inbox per space; default home for new items.
+   *Superseded 2026-12-28:* see item 3a.
+3a. **Capture and classify** (57–62): entity registry with dormant rows, Inbox entry kind, homes Tasks and Calendar, Send, type change, escalation, history across types, folder links to documents only, production migration (`docs/architecture/capture-classify.md`).
 4. **Routines** (21): repeat rule on tasks, completion log, next-due modes.
 5. **Recurring events and time zones** (6, 7): rule storage, occurrence expansion by date range, exceptions, `timezone`.
 6. **Search** (9): global search route across the user's spaces, document text included, archived labelled, trash excluded.

@@ -311,6 +311,10 @@ Decision:
   = the Resources root). `area_id`, `parent_document_id`, `parent_task_id` and the unused `links jsonb` go.
 - Items created without a place go to Inbox; created inside a project or area, to the Resources root, linked
   at once.
+- Superseded 2026-12-28 (in part) by ADR-029 and ADR-030: homes are now `inbox`, `resources` (documents
+  only), `tasks` and `calendar`; tasks and events have no `folder_id`; the kind lives in the registry
+  `entities` and can change; a typed create without a place: ADR-037. The two bullets above
+  stay as the record of the 2026-12-12 decision.
 - Titles are trimmed and 1–200 code points (documents 0–200) also in the database; descriptions are plain
   text up to 10 000.
 - RLS stays per space role: select viewer, insert and update editor; hard deletes only through security
@@ -345,6 +349,9 @@ Decision:
 - `item_links`: one table for project, area and folder links to documents, tasks and events, with exactly
   one owner column and one target column (real composite FKs, cascade on delete), and `position` in the
   owner's order.
+- Superseded 2026-12-28 (in part) by ADR-029 and ADR-034: the target becomes one column `item_id` (FK to
+  the registry `entities`; uuids are no longer assumed unique across the item tables), and folders link
+  only documents.
 - Fractional keys (`is_valid_position`, collate "C") on projects, areas, folders, items and links.
   Reordering and moves do not use `baseVersion`; the last write wins.
 - Links are not versioned with their ends (decided 2026-12-12, decision 40 in the user stories). Adds and
@@ -791,3 +798,239 @@ Mitigations:
 - Offline Session Max bounds the life of any token; Offline Session Idle ends unused ones.
 - Revisit if the client gets a backend (BFF with httpOnly cookies) or when the mobile app keeps the
   token in the platform's secure storage instead.
+
+## ADR-029: Entity registry and dormant rows (type change)
+
+- Status: Accepted (2026-12-28; decisions 1 and 2 of the capture-classify design, accepted by Sergey
+  2026-12-27/28); not implemented
+- Date: 2026-12-28
+
+Context: the user captures first and classifies later, and may change an item's type at any time
+(user stories decisions 57–62). Today an item's kind is the table it lives in, and `item_links` assumes
+that uuids never collide across the item tables. Design: [`capture-classify.md`](capture-classify.md)
+sections 2, 11, 12.
+
+Decision:
+
+- A registry `entities (id, space_id, kind)` holds every project, area, folder, inbox entry, document, task
+  and event. The per-kind tables stay and use the same id (composite FK to `entities (space_id, id)`, on
+  delete cascade). One id forever: links, in-document links, future widgets, URLs and history never change
+  when the type changes. This replaces the "no uuid collisions across tables" assumption of `item_links`.
+- Switchable kinds: `inbox`, `document`, `task`, `event`. On a change the old kind's row is kept and
+  marked `dormant` (trigger-maintained); the new kind's row is created or woken; switching back restores
+  the dormant values without loss. Projects, areas and folders are in the registry with an immutable kind.
+- Every read path excludes dormant rows: RLS policies (`and not dormant`), partial indexes with
+  `not dormant`, and an explicit filter in every security definer function; proven by database tests, a
+  lint over definer functions and a table-driven API test.
+- `item_links` targets the registry id (`item_id`) instead of three per-kind columns.
+
+Consequences: a deferred constraint trigger keeps exactly one live row per id; a dormant row has no home,
+archive or trash state of its own; delete forever removes the registry row and every kind row.
+
+Rejected alternatives: one `items` table with a jsonb body per kind (loses typed columns, CHECKs and the
+existing triggers); deleting the old row on a type change (loses values on switching back); a new id per
+type change with a redirect table (breaks links, URLs and history, against decision 1).
+
+## ADR-030: The `inbox` kind, homes, two-step classification and Send
+
+- Status: Accepted (2026-12-28; decisions 3–7, accepted by Sergey 2026-12-27/28); not implemented
+- Date: 2026-12-28
+
+Context: capturing must not ask for a type; Resources should hold reference material, not tasks and
+events. Design: [`capture-classify.md`](capture-classify.md) sections 3–5.
+
+Decision:
+
+- New kind `inbox`: a neutral entry with a title and plain text only (no attachments). Share to Organizer
+  puts the link into the text and the page title into the title.
+- Homes: `inbox`, `resources` (folders and documents only), `tasks`, `calendar`. Tasks and events can no
+  longer have home `resources` or a `folder_id`.
+- Classification in the Inbox has two steps: (1) set the kind and fill its fields, staying in the Inbox;
+  (2) an explicit Send moves the item to its home (task → tasks, event → calendar, document → the
+  Resources root or a chosen folder). Direct creation in Tasks, the Calendar or a folder stays (no Inbox
+  step).
+- Configured but unsent dated items are visible in Tasks, Agenda, Calendar and the counts, marked
+  "in Inbox" (linking to the Inbox).
+- Changing the type of an already sent item moves it back to the Inbox.
+- Routes: `POST /api/inbox-entries`, `POST /api/items/:id/kind`, `POST /api/items/:id/send` (and a batch);
+  live message `entity.kind_changed { id, spaceId, kind, version }`.
+
+Consequences: supersedes parts of ADR-019 (homes `inbox` | `resources` for every item; "created inside a
+project or area, to the Resources root") and of decisions 21, 23, 25 in the user stories.
+
+Rejected alternatives: a "type" picker at capture (slows capture); classify and move in one step (no
+time to fill fields before the item leaves the Inbox); keeping tasks and events in folders (Resources
+mixes reference and action; replaced by future document widgets, ADR-034).
+
+## ADR-031: Field carry-over on a type change
+
+- Status: Accepted (2026-12-28; decision 8); not implemented
+- Date: 2026-12-28
+
+Decision: on the FIRST change of an id to a kind, values are carried into empty fields only; on later
+changes the dormant values win. Title always; text ↔ text (inbox text or document `plain_text` → task or
+event description, cut at 10 000 with a client warning; task or event description → document blocks, one
+paragraph per line); date ↔ date (task due date → an all-day event on that day; event start date → task
+due date). Time, repeat rules and event exceptions are not carried over. Table:
+[`capture-classify.md`](capture-classify.md) section 6.
+
+Consequences: the API computes the carried values (blocks through `@organizer/editor`), the database
+function only stores them; the answer lists `warnings` (`description_truncated`).
+
+## ADR-032: Escalation to a new project or area
+
+- Status: Accepted (2026-12-28; decision 9); not implemented
+- Date: 2026-12-28
+
+Decision: from any item the user creates a NEW project or area (an inbox entry first becomes a document);
+the source item is linked to it (`item_links`) and keeps its kind, id, home and content. Projects and areas
+are created and deleted explicitly; nothing turns back into a note. Route `POST /api/items/:id/escalate`,
+one transaction. Design: [`capture-classify.md`](capture-classify.md) section 5.5.
+
+Rejected alternative: turning the item itself into a project (projects are not switchable, ADR-029; the
+content would need a new home).
+
+## ADR-033: History across kinds
+
+- Status: Accepted (2026-12-28; decision 10); not implemented
+- Date: 2026-12-28
+
+Decision: snapshots record the kind (`revisions.entity_type`, with `inbox` added). Restoring a revision of
+another kind restores that kind too: it is a type change, so the item goes to the Inbox and
+`entity.kind_changed` is sent. The revision list of an id shows every kind's revisions with `entityKind`.
+Design: [`capture-classify.md`](capture-classify.md) sections 7 and 10. One version line per id (ADR-035).
+
+## ADR-034: Folders link only documents; migration of tasks and events out of Resources
+
+- Status: Accepted (2026-12-28; decisions 11 and 12); not implemented
+- Date: 2026-12-28
+
+Decision:
+
+- Folders link only documents (`t5_link_check`, `link_folder_target`). Requirement recorded for the
+  future widgets epic: a document must be able to embed a live list of tasks and events (this covers
+  "tasks next to notes").
+- Production migration: tasks in Resources (root or folders) → home `tasks`, events → home `calendar`;
+  project and area links kept; folder links to tasks and events removed (each logged in `link_log` as
+  `unlinked`); typed items already in the Inbox stay there as configured but unsent. Tasks and events
+  hidden by a trashed or archived folder chain take that state themselves before they leave the folder.
+  Constraint: a new enum value is added in an earlier migration file than its first use (it cannot be
+  used in the transaction that added it). The moves are system changes (revision source `system`, no
+  author, `updated_by` kept, deleted_by / archived_by copied from the folder), one UPDATE per row, with
+  migration tests. Design: [`capture-classify.md`](capture-classify.md) section 14.
+
+Consequences: supersedes the folder-link part of ADR-020 ("folders hold links to other items in
+Resources") for tasks and events.
+
+## ADR-035: One version line per id across kinds
+
+- Status: Accepted (2026-12-28, Sergey; option 1); not implemented
+- Date: 2026-12-28
+
+Context: `revisions` has `unique (entity_id, version)` and every PATCH carries `baseVersion`. With
+dormant rows one id has up to four rows, each with its own `version`.
+
+Decision: one version counter per item across all its kinds, `entities.version`. Every write of the live
+row takes `entities.version + 1` (`bump_version` reads and bumps the registry row); a woken row continues
+the line; a sleeping row keeps its last version.
+
+Consequences: `unique (entity_id, version)` stays valid; `baseVersion` is the entity version, so a client
+holding an old version of the previous kind gets a normal 409 conflict; history is one version line per id.
+
+Options considered: (1) the shared counter (chosen); (2) per-kind versions with `unique (entity_id,
+entity_type, version)` (rejected: `baseVersion` ambiguous across a type change, every history query needs
+the kind).
+
+## ADR-036: Links of items whose kind changes; links to inbox entries
+
+- Status: Accepted (2026-12-28, Sergey; option 1); not implemented
+- Date: 2026-12-28
+
+Context: links target the id (ADR-029). A document linked from a folder may become a task (folders link
+only documents, ADR-034); a project may be linked to an item that later becomes an inbox entry.
+
+Decision: every link is kept. A link the item's current kind does not allow (a folder link on an item that
+is no longer a live document in Resources) is hidden by the list queries and shows again when the item is
+a document in Resources again. Project and area links accept every switchable kind. How linked inbox entries are
+shown on a project or area page is a separate UI decision (user-stories decision 63, capture-classify.md
+section 11).
+
+Consequences: no link data is lost by a type change; `t5_link_check` allows only documents for new folder
+links; list queries hide, never delete.
+
+Options considered: (1) keep and hide (chosen); (2) like 1, but inbox entries cannot be link targets
+(rejected: needless conversion step). Rejected: removing the links the new kind does not allow on a type
+change (logged in `link_log`, a manual undo on switching back): it contradicts ADR-029 (links never change
+when the type changes).
+
+## ADR-037: Default home of a typed create without a place
+
+- Status: Accepted (2026-12-28, Sergey; option 1); not implemented
+- Date: 2026-12-28
+
+Context: decision 5 keeps direct creation in Tasks, the Calendar and a folder. Today "New → Task" (or
+`POST /api/tasks` without a place) creates in the Inbox; and on a project or area page a new task or
+event goes to the Resources root, which no longer exists for them.
+
+Decision: an item created with a kind but no place goes to its kind's home (task → `tasks`, event →
+`calendar`, document → the Resources root); only Capture (kind `inbox`) goes to the Inbox. On a project or
+area page the item goes to its kind's home and is linked. The API default without `home` follows the same
+rule.
+
+Consequences: NV-06 c2, TK-01 c3, EV-01 c4 and decision 25 follow it; quick-add rows in the Inbox still
+create configured, unsent items there (the place is the Inbox).
+
+Options considered: (1) the kind's home (chosen: choosing a type is classifying); (2) still the Inbox,
+configured but unsent (rejected: an extra Send for an item already classified).
+
+## ADR-038: Required fields of the target kind on a type change; inbox text limit
+
+- Status: Accepted (2026-12-28, Sergey; all three points as recommended); not implemented
+- Date: 2026-12-28
+
+Context: a task and an event need a non-empty title (decision 14); an event needs a start; an inbox
+entry's text needs a limit; a document's `plain_text` can be longer than 10 000.
+
+Decision:
+
+- (a) An empty title becomes the first line of the text (at most 200 characters), else "Untitled".
+- (b) An event without a date source becomes an all-day event on the client's `today` (the device time
+  zone); while unsent it shows in the Calendar and Agenda marked "in Inbox" (decision 6), and the client
+  opens the event fields at once.
+- (c) Inbox entry text is capped at 10 000 code points; a longer document text carried into it is cut with
+  `warnings` (`description_truncated`).
+
+Consequences: a type change never fails for a missing title or date (no `title_required` /
+`date_required` errors).
+
+Options considered: title: 422 `title_required` (rejected); event: 422 `date_required` (rejected); inbox
+text unlimited (rejected).
+
+## ADR-039: Type changes in the activity feed
+
+- Status: Accepted (2026-12-28, Sergey; option 2 with a stricter undo rule); not implemented; built after
+  `feat/activity` (ADR-028) is merged
+- Date: 2026-12-28
+
+Context: the activity feed (ADR-028, on the branch `feat/activity`) lists `edited` entries with
+`changedFields` and offers undo of routine completions only for the latest one while the task is at the
+version it produced (`undoBlockedByLater`).
+
+Decision:
+
+- A type change is a new entry kind `kind_changed` with `details: { from, to, restoredFrom? }`, built from
+  the type change's revision (`changed_fields` contains `kind`; its `entity_type` is `to`, the previous
+  revision's is `from`). It is not shown as `edited`.
+- Undo: `undo: { kind: "kind_change", itemId, toKind: from, baseVersion }` (editors and owners, live item,
+  not archived or trashed), carried out by `POST /api/items/:id/kind { kind: from, baseVersion }`. It only
+  changes the kind back (dormant values win, no `fields`); the item stays in the Inbox.
+- Undo is offered only for the item's **latest** type change and only while the item is unchanged since
+  (its current version is the version that type change produced). An older type change has `undo: null`
+  and `undoBlockedByLater: true`; a type change followed by any other change has `undo: null`. The route
+  re-checks: a stale `baseVersion` is 409 `conflict`. Same rule as completions in the feed.
+
+Consequences: an activity kind and an undo shape for `@organizer/shared` `activity.ts`; one more source
+condition in the feed query; no new table.
+
+Options considered: (1) an `edited` entry with `changedFields: ["kind"]` and no undo (rejected); (2) the
+new kind with undo on every entry (rejected for the stricter latest-only rule).
