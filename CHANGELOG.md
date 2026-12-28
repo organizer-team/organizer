@@ -1,5 +1,43 @@
 # Changelog
 
+## 2026-12-28 · Activity: rebased onto capture-classify; Who menu across all my spaces
+
+Not committed yet.
+
+**Changes**
+
+- `feat/activity` rebased onto `main` (capture-classify design). Conflicts were in docs only: decision 56
+  replaces its reserved line in `docs/user-stories.md`; ADR-028 sits before ADR-029; the three Activity
+  entries (2026-12-27) sit below the 2026-12-28 design entries.
+- Web: under "All my spaces" the Who menu lists the members and former members of every space in
+  `GET /api/spaces` (deduplicated; a current member wins over a former one). New hook `usePeopleOfSpaces`
+  in `apps/web/src/api/people.ts`, which shares the cache with `useMembers` / `useFormerMembers`. Chosen
+  people are pruned only against that same list, and only once every query has data. New test in
+  `ActivityPage.test.tsx`.
+- CHANGELOG: the commit lines of the three 2026-12-27 Activity entries said "Not committed yet." (they never
+  named `c8b6552`); they now read `Commit: 3b46189 (feat/activity).`, the rebased commit. Every other
+  hash-like string in CHANGELOG.md, docs/ and CLAUDE.md was checked against `git log --all`: real commit
+  hashes are on this branch; the rest are UUID fragments or words, not commits.
+
+**Verified**
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (50 s); editor 11, auth 27, tokens 136, rules 213, db 8,
+  shared 217, api 475, web 595, collab 45 passed; 0 failed, 0 skipped.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (4 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (3 s).
+- Strict review: approved (1 round; minor comments only).
+- After the hash fix: `pnpm format:check` exit 0 (10 s); `pnpm --filter @organizer/web e2e` exit 0 (43 s),
+  138 passed, 3 skipped, 0 failed; `pnpm --filter @organizer/web test-storybook` exit 0 (28 s), 26 files,
+  495 passed.
+
+**Open**
+
+- Review minors: a members request that fails leaves pruning off in "all" mode (fails safe); results are
+  paired by index with casts (`useQueries` `combine` would be cleaner); no tests yet for dedup across
+  spaces or for no pruning while loading.
+- Earlier open items still stand: undos made before 0004 show as "Edited"; the undone-completion part
+  grows with the number of undos; `allSpaces=true` performance with broad filters.
+
 ## 2026-12-28 · Design: layout of linked inbox entries on project and area pages (docs only)
 
 Not committed yet.
@@ -122,7 +160,7 @@ Not committed yet.
 
 ## 2026-12-27 · Activity follow-up 2: mark undos without updating old revisions
 
-Not committed yet.
+Commit: 3b46189 (feat/activity).
 
 **Changes**
 
@@ -175,7 +213,7 @@ Not committed yet.
 
 ## 2026-12-27 · Activity follow-up: undone routine completions, Activity in CLAUDE.md
 
-Not committed yet.
+Commit: 3b46189 (feat/activity).
 
 **Changes**
 
@@ -223,7 +261,7 @@ Not committed yet.
 
 ## 2026-12-27 · Activity page: one feed of completions and changes, with filters, infinite scroll and undo of task completions
 
-Not committed yet.
+Commit: 3b46189 (feat/activity).
 
 **Changes**
 

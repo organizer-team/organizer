@@ -18,7 +18,7 @@ import { useUndoActivityCompletion } from '../api/completions.ts';
 import { documentPath } from '../api/documents.ts';
 import { useMe, useSpaces } from '../api/hooks.ts';
 import { useMembers } from '../api/para.ts';
-import { useFormerMembers } from '../api/people.ts';
+import { useFormerMembers, usePeopleOfSpaces } from '../api/people.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { Page } from '../components/Page.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
@@ -74,8 +74,15 @@ export function ActivityContent({ spaceId, base }: { spaceId: string; base: stri
   const qc = useQueryClient();
   const me = useMe();
   const spaces = useSpaces();
-  const members = useMembers(spaceId);
-  const former = useFormerMembers(spaceId);
+  const all = filters.scope === 'all';
+  const members = useMembers(spaceId, !all);
+  const former = useFormerMembers(spaceId, !all);
+  const spaceIds = useMemo(() => (spaces.data ?? []).map((s) => s.id), [spaces.data]);
+  const allPeople = usePeopleOfSpaces(spaceIds, all);
+  // the people the Who menu offers: this space's, or every space's under "All my spaces"
+  const shownMembers = all ? (spaces.data ? allPeople.members : undefined) : members.data;
+  const shownFormer = all ? (spaces.data ? allPeople.former : undefined) : former.data;
+  const peopleLoading = all ? !spaces.data || allPeople.loading : !members.data || !former.data;
   const spaceName = spaces.data?.find((s) => s.id === spaceId)?.name ?? '';
   const entries = useMemo(() => feed.data?.pages.flatMap((p) => p.items) ?? [], [feed.data]);
   const days = groupByDay(entries);
@@ -101,20 +108,23 @@ export function ActivityContent({ spaceId, base }: { spaceId: string; base: stri
     };
   }, [qc, filters.scope, spaceId]);
 
-  // chosen people who are neither members nor former members of this space are dropped (another
-  // space was opened); none left: back to "me"
+  // chosen people the Who menu does not offer (another space was opened) are dropped once every
+  // list has loaded; none left: back to "me"
+  const knownKey = peopleLoading
+    ? null
+    : [...(shownMembers ?? []), ...(shownFormer ?? [])].map((m) => m.userId).join(',');
   useEffect(() => {
-    if (!Array.isArray(filters.who) || !members.data || !former.data) return;
-    const known = new Set([...members.data, ...former.data].map((m) => m.userId));
+    if (!Array.isArray(filters.who) || knownKey === null) return;
+    const known = new Set(knownKey.split(','));
     const kept = filters.who.filter((id) => known.has(id));
     if (kept.length !== filters.who.length) setFilters({ who: kept.length > 0 ? kept : 'me' });
-  }, [filters.who, members.data, former.data, setFilters]);
+  }, [filters.who, knownKey, setFilters]);
 
   const people = [
-    ...(members.data ?? [])
+    ...(shownMembers ?? [])
       .filter((m) => m.userId !== me.data?.id)
       .map((m) => ({ value: m.userId, label: m.name })),
-    ...(former.data ?? []).map((m) => ({ value: m.userId, label: `${m.name} (former)` })),
+    ...(shownFormer ?? []).map((m) => ({ value: m.userId, label: `${m.name} (former)` })),
   ];
   const whoSelected =
     filters.who === 'me' ? ['me'] : filters.who === 'everyone' ? ['everyone'] : filters.who;

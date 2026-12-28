@@ -353,6 +353,40 @@ describe('ActivityPage', () => {
     await waitFor(() => expect(requests.at(-1)!.searchParams.get('who')).toBe(uuid(902)));
   });
 
+  it('all my spaces: the Who menu offers people of other spaces and keeps them', async () => {
+    const OTHER = '00000000-0000-4000-8000-000000000002';
+    const { requests } = activityServer([[]]);
+    server.use(
+      http.get(`${API}/api/spaces/:id/members`, ({ request, params }) =>
+        HttpResponse.json({
+          members:
+            params.id === OTHER && new URL(request.url).searchParams.get('former') !== 'true'
+              ? [
+                  {
+                    userId: uuid(950),
+                    name: 'Bob',
+                    email: 'b@x.test',
+                    avatarUrl: null,
+                    role: 'editor',
+                  },
+                ]
+              : [],
+        }),
+      ),
+    );
+    renderActivity();
+    await userEvent.click(await screen.findByRole('button', { name: /^Space:/ }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'All my spaces' }));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(requests.at(-1)!.searchParams.get('allSpaces')).toBe('true'));
+    await userEvent.click(screen.getByRole('button', { name: 'Who: Me' }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Bob' }));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(requests.at(-1)!.searchParams.get('who')).toBe(uuid(950)));
+    expect(await screen.findByRole('button', { name: 'Who: Bob' })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(ACTIVITY_PREFS_KEY)!).who).toEqual([uuid(950)]);
+  });
+
   it('an undone routine completion reads "Undid completion" with a muted tile and no Undo', async () => {
     activityServer([
       [
