@@ -162,6 +162,9 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   the undone completion produced), set as that row is inserted: `undo_task_completion` writes
   `undo_marks` (owner only, no grants; the `restore_marks` pattern) and `write_revision` reads it;
   revisions are never updated; `apps/api/src/activity-index.db.test.ts` checks the plans.
+- Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
+  `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
+  later capture-classify PRs (an enum value cannot be used in the transaction that added it).
 
 ## Conventions
 

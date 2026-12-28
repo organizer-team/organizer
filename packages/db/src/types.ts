@@ -6,7 +6,8 @@
 
 import type { ColumnType } from 'kysely';
 
-export type EntityType = 'area' | 'document' | 'event' | 'folder' | 'project' | 'space' | 'task';
+export type EntityType =
+  'area' | 'document' | 'event' | 'folder' | 'inbox' | 'project' | 'space' | 'task';
 
 export type Generated<T> =
   T extends ColumnType<infer S, infer I, infer U>
@@ -15,7 +16,7 @@ export type Generated<T> =
 
 export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
 
-export type ItemHome = 'inbox' | 'resources';
+export type ItemHome = 'calendar' | 'inbox' | 'resources' | 'tasks';
 
 export type Json = JsonValue;
 
