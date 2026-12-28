@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the bash -c snippets expand their own arguments
-# Tests of the deploy scripts backup.sh, check.sh and laptop/organizer-backup-pull.sh with fake
+# Tests of the deploy scripts backup.sh, check.sh, deploy.sh (image owner) and laptop/organizer-backup-pull.sh with fake
 # docker, age, rsync, ssh, df and notify-send on PATH (no server, no network, no Docker).
 # Usage: bash deploy/tests/run.sh   (exit 0 only when every check passes)
 set -euo pipefail
@@ -8,7 +8,7 @@ deploy=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
 unset BACKUP_DIR STORAGE_BOX_HOST STORAGE_BOX_USER STORAGE_BOX_PATH STORAGE_BOX_PORT AGE_RECIPIENT \
-  ALERT_EMAIL ORGANIZER_DIR || true
+  ALERT_EMAIL ORGANIZER_DIR IMAGE_OWNER || true
 
 passed=0
 failed=0
@@ -27,7 +27,9 @@ calls="$tmp/calls.log"
 cat >"$bin/docker" <<'SH'
 #!/usr/bin/env bash
 echo "docker $*" >>"$FAKE_CALLS"
+[ "${1:-}" != compose ] || echo "compose-env IMAGE_OWNER=${IMAGE_OWNER:-}" >>"$FAKE_CALLS"
 case "$*" in
+  *'.State.Health'*) echo healthy ;;
   *pg_dump*) [ -z "${FAKE_DUMP_FAIL:-}" ] || exit 2; printf 'PGDMP fake dump\n' ;;
   *pg_restore*) cat >/dev/null ;;
 esac
@@ -383,6 +385,32 @@ check "pull without ORGANIZER_PULL_REMOTE: non-zero" test "$rc" -ne 0
 check "pull without ORGANIZER_PULL_REMOTE: message names it and the README" \
   bash -c 'grep -q "ORGANIZER_PULL_REMOTE is not set" "$1" && grep -q "deploy/laptop/README.md" "$1"' _ "$tmp/out"
 check "pull without ORGANIZER_PULL_REMOTE: rsync not called" bash -c '! grep -q "^rsync " "$1"' _ "$calls"
+
+# --- deploy.sh: image owner --------------------------------------------------------------------
+run_deploy() { ORGANIZER_DIR="$org" HEALTH_TIMEOUT_SEC=5 bash "$deploy/deploy.sh" "$@" >"$tmp/out" 2>&1; }
+
+setup ORGANIZER_TAG=old1
+rc=0; run_deploy new1 || rc=$?
+check "deploy default owner: exit 0" test "$rc" -eq 0
+check "deploy default owner: compose gets IMAGE_OWNER=zettelkast" grep -q '^compose-env IMAGE_OWNER=zettelkast$' "$calls"
+check "deploy default owner: cleans ghcr.io/zettelkast images" grep -q '^docker image ls ghcr.io/zettelkast/organizer-api ' "$calls"
+check "deploy default owner: tag recorded" grep -q '^ORGANIZER_TAG=new1$' "$org/.env"
+
+setup ORGANIZER_TAG=old1 IMAGE_OWNER=neworg
+rc=0; run_deploy new1 || rc=$?
+check "deploy IMAGE_OWNER=neworg: exit 0" test "$rc" -eq 0
+check "deploy IMAGE_OWNER=neworg: compose gets it" grep -q '^compose-env IMAGE_OWNER=neworg$' "$calls"
+check "deploy IMAGE_OWNER=neworg: cleans ghcr.io/neworg images only" \
+  bash -c 'grep -q "^docker image ls ghcr.io/neworg/organizer-web " "$1" && ! grep -q zettelkast "$1"' _ "$calls"
+
+setup ORGANIZER_TAG=old1 IMAGE_OWNER=NewOrg
+rc=0; run_deploy new1 || rc=$?
+check "deploy IMAGE_OWNER not lowercase: non-zero" test "$rc" -ne 0
+check "deploy IMAGE_OWNER not lowercase: nothing pulled" bash -c '! grep -q "^docker compose" "$1"' _ "$calls"
+
+check "docker-compose.yml: every organizer image uses \${IMAGE_OWNER:-zettelkast}" bash -c \
+  'test "$(grep -c "image: ghcr.io/" "$1")" -eq "$(grep -c "image: ghcr.io/\${IMAGE_OWNER:-zettelkast}/organizer-" "$1")"' \
+  _ "$deploy/docker-compose.yml"
 
 printf '\n%s passed, %s failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

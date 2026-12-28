@@ -3,7 +3,9 @@ name: Deploy
 # Deploys an image tag to organizer.zettelkast.com: SSH to the server and run
 # /srv/organizer/deploy.sh <tag> (pull, pre-migration dump, migrate, up -d, health, image cleanup).
 # Manual (workflow_dispatch with a tag: a full git SHA of main or a v* tag) or on a v* tag push
-# (after the Images workflow pushed that tag; the job waits for the images to exist).
+# (after the Images workflow pushed that tag; the job waits for the images
+# ghcr.io/<lowercased repository owner>/organizer-<app> to exist). The server pulls from the owner
+# set by IMAGE_OWNER in /srv/organizer/.env (default zettelkast); keep the two equal.
 
 on:
   workflow_dispatch:
@@ -41,9 +43,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          owner=${GITHUB_REPOSITORY_OWNER,,} # GHCR needs lowercase
           for app in api collab web; do
             for i in $(seq 1 60); do
-              if docker manifest inspect "ghcr.io/organizer-team/organizer-$app:$TAG" >/dev/null 2>&1; then
+              if docker manifest inspect "ghcr.io/$owner/organizer-$app:$TAG" >/dev/null 2>&1; then
                 echo "organizer-$app:$TAG found"; break
               fi
               [ "$i" -lt 60 ] || { echo "organizer-$app:$TAG not found"; exit 1; }

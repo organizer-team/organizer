@@ -1,5 +1,48 @@
 # Changelog
 
+## 2026-12-28 · Deploy: GitHub organization renamed to zettelkast (image owner from one variable)
+
+Not committed yet.
+
+**Changes**
+
+- The organization `organizer-team` is now `zettelkast`; GHCR does not redirect, so Images failed with
+  "denied: not_found: owner not found". Images are `ghcr.io/zettelkast/organizer-{api,collab,web}`;
+  `git grep -i organizer-team` finds nothing.
+- `.github/workflows/images.yml`: step `Image owner` sets `owner=${GITHUB_REPOSITORY_OWNER,,}`
+  (lowercase, GHCR); the metadata image is `ghcr.io/<owner>/organizer-<app>`.
+  `.github/workflows/deploy.yml`: the image wait derives the owner the same way; a header comment
+  says the server's `IMAGE_OWNER` must match the repository owner.
+- `deploy/docker-compose.yml` (all four images, `migrate` included) and `deploy/local-smoke.sh`:
+  `ghcr.io/${IMAGE_OWNER:-zettelkast}/…`. `deploy/deploy.sh`: reads `IMAGE_OWNER` from `.env`
+  (default `zettelkast`), refuses a value outside `[a-z0-9._-]`, exports it for compose and cleans up
+  only that owner's images, by name. `deploy/.env.example` documents `IMAGE_OWNER=zettelkast`.
+- `deploy/tests/run.sh`: first tests of `deploy.sh` (default owner, override, uppercase refused before
+  any compose call, every compose `image:` line uses the variable); the fake docker answers
+  `healthy` and logs `IMAGE_OWNER`.
+- `docs/deploy/runbook.md`: image names and the Packages link updated; new section "Organization
+  rename" (run Images, copy `deploy.sh` and `docker-compose.yml` to `/srv/organizer`, set
+  `IMAGE_OWNER` in lowercase, `docker login ghcr.io` with a `read:packages` token, `docker manifest
+  inspect`, deploy, remove the old owner's images by name; never prune).
+
+**Verified**
+
+- `pnpm deploy:test`: exit 0, "94 passed, 0 failed" (4 s).
+- shellcheck v0.11.0 `-x` on `deploy/deploy.sh`, `deploy/local-smoke.sh`, `deploy/lib.sh`,
+  `deploy/tests/run.sh`: exit 0, no findings (1 s).
+- `pnpm lint` exit 0 (17 s); `pnpm format:check` exit 0 (11 s).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 26 files, 496/496 (36 s).
+- actionlint on both workflows (developer run): exit 0.
+- strict-reviewer: APPROVED, no blockers.
+
+**Open**
+
+- Not run on the server: the runbook's "Organization rename" steps are for the operator.
+- Local `origin` remote still points to `organizer-team/organizer` (GitHub redirects git).
+- Review nits: runbook step 1 could say to deploy a tag that exists under the new owner; no test for
+  `IMAGE_OWNER=` (set but empty); the cleanup test never removes a stale image; `deploy.sh` could log
+  the owner it pulls from, so a mismatch with the repository owner shows in the workflow log.
+
 ## 2026-12-28 · Capture-classify PR 5+6: homes per kind, data migration, API homes (migration 0008)
 
 Not committed yet.
