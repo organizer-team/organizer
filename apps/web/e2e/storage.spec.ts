@@ -21,7 +21,7 @@ test('triage three Inbox items with the keyboard (link & file, move, archive) an
     titles: { [garden.id]: 'Garden' },
     items: [
       storageTask(1, 'Buy seeds'),
-      storageTask(2, 'Book hotel'),
+      storageDoc(2, 'Book hotel'),
       storageTask(3, 'Old receipt'),
     ],
     folders: [travel],
@@ -30,7 +30,7 @@ test('triage three Inbox items with the keyboard (link & file, move, archive) an
   const list = page.getByRole('region', { name: 'Inbox items' });
   await expect(list.getByRole('listitem')).toHaveCount(3);
 
-  // 1. Link & file "Buy seeds" with the Garden project (Shift+L): linked and moved to Resources
+  // 1. Link & file the task "Buy seeds" with the Garden project (Shift+L): linked and sent to Tasks
   await page.keyboard.press('j');
   await expect(list.getByRole('link', { name: 'Buy seeds' })).toBeFocused();
   await page.keyboard.press('Shift+L');
@@ -41,7 +41,7 @@ test('triage three Inbox items with the keyboard (link & file, move, archive) an
   await expect(page.getByText('Linked and filed “Buy seeds” (Garden)')).toBeVisible();
   await expect(list.getByRole('listitem')).toHaveCount(2);
 
-  // 2. Move "Book hotel" to the Travel folder
+  // 2. Move the document "Book hotel" to the Travel folder
   await page.keyboard.press('j');
   await expect(list.getByRole('link', { name: 'Book hotel' })).toBeFocused();
   await page.keyboard.press('m');
@@ -65,31 +65,33 @@ test('triage three Inbox items with the keyboard (link & file, move, archive) an
     .click();
   await expect(list.getByRole('link', { name: 'Old receipt' })).toBeVisible();
 
-  expect(api.items.find((i) => i.title === 'Buy seeds')).toMatchObject({ home: 'resources' });
+  expect(api.items.find((i) => i.title === 'Buy seeds')).toMatchObject({ home: 'tasks' });
   expect(api.links).toHaveLength(1);
   expect(api.items.find((i) => i.title === 'Book hotel')).toMatchObject({ folderId: travel.id });
   expect(api.items.find((i) => i.title === 'Old receipt')).toMatchObject({ archivedAt: null });
 });
 
-test('Inbox: Select → two items → Move from the action bar; Esc leaves selection mode', async ({
+test('Inbox: Select → two documents → Move from the action bar; Esc leaves selection mode', async ({
   page,
 }) => {
   await mockApi(page);
   const travel = storageFolder(1, 'Travel');
   const api = await mockStorage(page, {
-    items: [
-      storageTask(1, 'Buy seeds'),
-      storageTask(2, 'Book hotel'),
-      storageTask(3, 'Old receipt'),
-    ],
+    items: [storageDoc(1, 'Buy seeds'), storageDoc(2, 'Book hotel'), storageTask(3, 'Old receipt')],
     folders: [travel],
   });
   await page.goto(`/s/${FAMILY}/inbox`);
   const list = page.getByRole('region', { name: 'Inbox items' });
   await expect(list.getByRole('listitem')).toHaveCount(3);
   await expect(list.getByRole('checkbox')).toHaveCount(0);
-  // every row has a visible Move button
-  await expect(list.getByRole('button', { name: 'Move' })).toHaveCount(3);
+  // every document row has a visible Move button; a task row none (tasks have no folder)
+  await expect(list.getByRole('button', { name: 'Move' })).toHaveCount(2);
+  await expect(
+    list
+      .getByRole('listitem')
+      .filter({ hasText: 'Old receipt' })
+      .getByRole('button', { name: 'Move' }),
+  ).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Select' }).click();
   await list.getByRole('checkbox', { name: 'Select Buy seeds' }).check();
@@ -144,7 +146,7 @@ test('Link to… keeps the item in the Inbox with its chip; Undo removes the lin
   expect(api.links).toHaveLength(0);
 });
 
-test('Link & file moves the item to Resources; one Undo unlinks it and brings it back', async ({
+test('Link & file sends a task to Tasks; one Undo unlinks it and brings it back', async ({
   page,
 }) => {
   const garden = e2eProject(1, 'Garden');
@@ -162,7 +164,7 @@ test('Link & file moves the item to Resources; one Undo unlinks it and brings it
     .getByRole('button', { name: 'Garden' })
     .click();
   await expect(page.getByText('Inbox is empty — nice')).toBeVisible();
-  expect(api.items[0]).toMatchObject({ home: 'resources', folderId: null });
+  expect(api.items[0]).toMatchObject({ home: 'tasks', folderId: null });
   expect(api.links).toHaveLength(1);
   await page
     .locator('[data-tone="info"]')

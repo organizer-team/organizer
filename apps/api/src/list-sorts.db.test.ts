@@ -552,12 +552,13 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       const ft = await create(t.editor, 'folders', { spaceId: t.space, title: 'Trashed folder' });
       const fa = await create(t.editor, 'folders', { spaceId: t.space, title: 'Archived folder' });
       for (const f of [ft, fa]) {
-        const task = await create(t.editor, 'tasks', {
+        // a document hidden by its folder (tasks are never in folders, 0008)
+        const doc = await create(t.editor, 'documents', {
           spaceId: t.space,
           title: 'in folder',
           folderId: f.id,
         });
-        await link(t.editor, { type: 'project', id: p1.id }, { type: 'task', id: task.id });
+        await link(t.editor, { type: 'project', id: p1.id }, { type: 'document', id: doc.id });
       }
       expect((await call('DELETE', `/api/folders/${ft.id}`, t.editor)).statusCode).toBe(204);
       expect(

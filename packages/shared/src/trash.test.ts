@@ -34,6 +34,8 @@ describe('trash list', () => {
       limit: 100,
     });
     expect(TrashQuery.safeParse({ section: 'archive' }).success).toBe(false);
+    expect(TrashQuery.parse({ section: 'tasks' }).section).toBe('tasks');
+    expect(TrashQuery.parse({ section: 'calendar' }).section).toBe('calendar');
     expect(TrashQuery.safeParse({ q: '' }).success).toBe(false);
     expect(TrashQuery.safeParse({ q: 'a\0b' }).success).toBe(false);
   });

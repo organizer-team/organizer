@@ -9,8 +9,15 @@ import { Area, Folder, Project } from './para.js';
 
 const Timestamp = z.iso.datetime({ offset: true });
 
-/** The trash sections (TR-01): Inbox items, projects, areas, Resources folders and items. */
-export const TrashSection = z.enum(['inbox', 'projects', 'areas', 'resources']);
+/** The trash sections (TR-01): Inbox items, projects, areas, Resources (folders and documents), Tasks, Calendar. */
+export const TrashSection = z.enum([
+  'inbox',
+  'projects',
+  'areas',
+  'resources',
+  'tasks',
+  'calendar',
+]);
 export type TrashSection = z.infer<typeof TrashSection>;
 
 /**

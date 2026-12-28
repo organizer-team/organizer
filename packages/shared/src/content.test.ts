@@ -196,6 +196,44 @@ describe('content request schemas', () => {
     expect(UpdateTaskBody.safeParse({ baseVersion: 1, areaId: space }).success).toBe(false);
   });
 
+  it('create bodies: homes per kind (ADR-037); tasks and events take no folder', () => {
+    const ev = {
+      spaceId: space,
+      title: 'e',
+      timezone: 'Europe/Berlin',
+      startLocal: '2027-01-10T09:00',
+      endLocal: '2027-01-10T10:00',
+    };
+    const task = (b: object) =>
+      CreateTaskBody.safeParse({ spaceId: space, title: 'x', ...b }).success;
+    const event = (b: object) => CreateEventBody.safeParse({ ...ev, ...b }).success;
+    const doc = (b: object) =>
+      CreateDocumentBody.safeParse({ spaceId: space, title: '', ...b }).success;
+    expect([task({}), task({ home: 'inbox' }), task({ home: 'tasks' })]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect([task({ home: 'resources' }), task({ home: 'calendar' })]).toEqual([false, false]);
+    expect([task({ folderId: space }), task({ folderId: null })]).toEqual([false, false]);
+    expect([event({}), event({ home: 'calendar' }), event({ home: 'inbox' })]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect([
+      event({ home: 'resources' }),
+      event({ home: 'tasks' }),
+      event({ folderId: space }),
+    ]).toEqual([false, false, false]);
+    expect([doc({ folderId: space }), doc({ home: 'resources' }), doc({ home: 'inbox' })]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect([doc({ home: 'tasks' }), doc({ home: 'calendar' })]).toEqual([false, false]);
+  });
+
   it('DocumentMeta: an item has a home (inbox or resources) and a nullable folderId', () => {
     const ts = '2027-01-10T00:00:00.000Z';
     const doc = {

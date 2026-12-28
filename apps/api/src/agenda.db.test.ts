@@ -338,7 +338,7 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       await stamp('tasks', o.early.id, berlin(`${TODAY}T12:15`));
       await stamp('task_completions', o.completion.id, berlin(`${TODAY}T12:20`));
 
-      // excluded: archived, trashed, under a trashed folder, another space
+      // excluded: archived, trashed, another space (tasks are never in folders, 0008)
       const arch = await task('x archived', { dueDate: TODAY });
       expect(
         (await call('POST', `/api/tasks/${arch.id}/archive`, t.editor, { baseVersion: 1 }))
@@ -346,9 +346,6 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       ).toBe(200);
       const trashed = await task('x trashed', { dueDate: TODAY });
       expect((await call('DELETE', `/api/tasks/${trashed.id}`, t.editor)).statusCode).toBe(204);
-      const folder = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
-      await task('x in trashed folder', { dueDate: TODAY, folderId: folder.id });
-      expect((await call('DELETE', `/api/folders/${folder.id}`, t.editor)).statusCode).toBe(204);
       const archLate = await task('x archived late', { dueDate: dayOffset(TODAY, -2) });
       expect(
         (await call('POST', `/api/tasks/${archLate.id}/archive`, t.editor, { baseVersion: 1 }))
@@ -464,7 +461,7 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
         completedAt: berlin(`${TODAY}T12:20`),
         completedBy: t.editorId,
         dueDate: TODAY,
-        home: 'inbox',
+        home: 'tasks',
         links: [],
       });
       expect(titles(a.tomorrow)).toEqual([
@@ -499,15 +496,15 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
         links: [{ id: o.p.id, title: 'P late', kind: 'project' }],
       });
       expect(pick(a.today, o.past.id)).toMatchObject({ location: null, links: [] });
-      // home: created with links → the Resources root; without → the Inbox (deadlines have none)
-      expect(pick(a.today, o.running.id).home).toBe('resources');
-      expect(pick(a.today, o.past.id).home).toBe('inbox');
-      expect(pick(a.today, o.open.id).home).toBe('resources');
+      // home: the kind's home (ADR-037: tasks Tasks, events the Calendar; deadlines have none)
+      expect(pick(a.today, o.running.id).home).toBe('calendar');
+      expect(pick(a.today, o.past.id).home).toBe('calendar');
+      expect(pick(a.today, o.open.id).home).toBe('tasks');
       const all = [...a.now, ...a.overdue, ...a.today, ...a.tomorrow];
       expect(all.some((x) => x.kind === 'routine_completion')).toBe(true);
       for (const x of all) {
         if (x.kind === 'project_deadline') expect(x).not.toHaveProperty('home');
-        else expect(['inbox', 'resources']).toContain(x.home);
+        else expect(['inbox', 'tasks', 'calendar']).toContain(x.home);
       }
       expect(pick(a.today, o.open.id).links).toEqual([
         { id: o.p.id, title: 'P late', kind: 'project' },

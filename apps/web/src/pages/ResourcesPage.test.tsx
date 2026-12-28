@@ -14,7 +14,6 @@ import {
   folderNode,
   itemEntry,
   linkEntry,
-  taskItem,
 } from '../test/storage-fixtures.ts';
 import { ResourcesPage, folderCountLabel, sortEntries } from './ResourcesPage.tsx';
 
@@ -82,7 +81,7 @@ function resourcesServer(
     http.post(`${API}/api/:kind/:id/move`, async ({ request }) => {
       await record(request);
       if (errors.itemMove) return HttpResponse.json({ error: errors.itemMove }, { status: 409 });
-      return HttpResponse.json(taskItem(1, { home: 'resources', folderId: F1 }));
+      return HttpResponse.json(docItem(1, { home: 'resources', folderId: F1 }));
     }),
   );
   return { calls };
@@ -110,7 +109,7 @@ function renderAt(path: string) {
 const root = (): ResourceEntry[] => [
   itemEntry(docItem(1, { title: 'Packing' })),
   folderEntry(tree[0]!, { folderCount: 3, itemCount: 8 }),
-  itemEntry(taskItem(2, { title: 'Book flights' })),
+  itemEntry(docItem(2, { title: 'Flight notes' })),
   folderEntry(tree[2]!),
 ];
 
@@ -148,7 +147,7 @@ describe('Resources', () => {
       'Travel',
       'Home',
       'Packing',
-      'Book flights',
+      'Flight notes',
     ]);
     expect(screen.getByRole('heading', { name: 'Resources' })).toBeVisible();
   });
@@ -164,8 +163,7 @@ describe('Resources', () => {
     const items = screen.getByRole('region', { name: 'Items · 2' });
     expect(within(items).getAllByRole('listitem')).toHaveLength(2);
     // row meta and the footer (WResources.dc.html)
-    expect(within(items).getByText(/^Document · /)).toBeInTheDocument();
-    expect(within(items).getByText(/^Task · /)).toBeInTheDocument();
+    expect(within(items).getAllByText(/^Document · /)).toHaveLength(2);
     expect(screen.getByText(/^Resources is where items are stored\./)).toBeInTheDocument();
   });
 
@@ -181,7 +179,7 @@ describe('Resources', () => {
     expect(rows.map((r) => within(r).getAllByRole('link')[0]!.textContent)).toEqual([
       'Home',
       'Travel',
-      'Book flights',
+      'Flight notes',
       'Packing',
     ]);
   });
@@ -308,11 +306,11 @@ describe('Resources', () => {
     const { calls } = resourcesServer({ root: root() });
     renderAt(`/s/${S}/resources`);
     const rows = await contents();
-    drag(rows[3]!, rows[0]!); // Book flights → Travel
-    expect(await screen.findByText('Moved “Book flights” to Travel')).toBeVisible();
+    drag(rows[3]!, rows[0]!); // Flight notes → Travel
+    expect(await screen.findByText('Moved “Flight notes” to Travel')).toBeVisible();
     expect(calls[0]).toEqual({
       method: 'POST',
-      path: `/api/tasks/${uuid(3002)}/move`,
+      path: `/api/documents/${uuid(8002)}/move`,
       body: { folderId: F1 },
     });
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
@@ -382,7 +380,7 @@ describe('Resources', () => {
     expect(sorted.map((e) => (e.entry === 'link' ? e.item.title : e.title))).toEqual([
       'Home',
       'Travel',
-      'Book flights',
+      'Flight notes',
       'Packing',
     ]);
   });

@@ -421,13 +421,15 @@ export function registerParaRoutes(
                  where t.space_id = ${id} and ${activeInList('area')})::int as areas,
                (select count(*) from tasks t
                  where t.space_id = ${id} and t.status in ('todo', 'in_progress')
+                   and not (t.home = 'inbox' and t.due_date is null)
                    and ${activeInList('task')})::int as tasks${chips}`.execute(trx);
       return rows[0] ?? { inbox: 0, projects: 0, areas: 0, tasks: 0 };
     });
     return CountsResponse.parse(counts);
   });
 
-  // Resources: the subfolders, items and (folders only) links of a folder (or the root) in ONE order
+  // Resources: the subfolders, documents and (folders only) links of a folder (or the root) in ONE order
+  // (tasks and events live in Tasks and the Calendar, 0008)
   // by position, id (b.5, PA-01 c4), paginated. 404 if the folder is not visible, not of this space or not active.
   app.get('/api/spaces/:id/resources', async (request) => {
     const me = currentUser(request);
@@ -468,13 +470,8 @@ export function registerParaRoutes(
             from folders t
            where t.space_id = ${id} and t.parent_id is not distinct from ${folderId}::uuid
              and ${activeInList('folder')}
-          union all ${part('document')} union all ${part('task')} union all ${part('event')}
-          ${
-            folderId === null
-              ? sql``
-              : sql`union all ${linkPart('document')} union all ${linkPart('task')}
-                    union all ${linkPart('event')}`
-          }
+          union all ${part('document')}
+          ${folderId === null ? sql`` : sql`union all ${linkPart('document')}`}
         ) x
         ${
           after === undefined
@@ -509,8 +506,7 @@ export function registerParaRoutes(
             select t.parent_id as id, 1 as folders, 0 as items from folders t
              where t.space_id = ${id} and t.parent_id = any(${folderIds}::uuid[])
                and ${activeInList('folder')}
-            union all ${itemPart('document')} union all ${itemPart('task')}
-            union all ${itemPart('event')}
+            union all ${itemPart('document')}
           ) x group by x.id`.execute(trx);
         const countOf = new Map(cs.map((c) => [c.id, c]));
         for (const f of fs) {

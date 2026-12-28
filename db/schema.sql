@@ -487,7 +487,8 @@ create table documents (
   -- a sleeping row of another kind of the id (0006, capture-classify.md 2.2); trigger-maintained
   dormant                 boolean not null default false,
   unique (space_id, id),
-  constraint documents_home_check check (home = 'resources' or folder_id is null),
+  -- homes per kind (0008, capture-classify.md 3)
+  constraint documents_home_check check (home in ('inbox', 'resources') and (home = 'resources' or folder_id is null)),
   foreign key (space_id, folder_id) references folders (space_id, id),
   constraint documents_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade,
   constraint documents_dormant_check check (not dormant or (home = 'inbox' and folder_id is null
@@ -553,7 +554,8 @@ create table tasks (
   unique (space_id, id),
   check ((status = 'done') = (completed_at is not null)),
   constraint routine_needs_start check (repeat_rule is null or repeat_start is not null),  -- due_date may be null ("No date", e.3)
-  constraint tasks_home_check check (home = 'resources' or folder_id is null),
+  -- homes per kind (0008, capture-classify.md 3); folder_id goes in a later migration
+  constraint tasks_home_check check (home in ('inbox', 'tasks') and folder_id is null),
   foreign key (space_id, folder_id) references folders (space_id, id),
   constraint tasks_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade,
   constraint tasks_dormant_check check (not dormant or (home = 'inbox' and folder_id is null
@@ -665,7 +667,8 @@ create table events (
   constraint events_exceptions_check check (jsonb_typeof(exceptions) = 'object'
                                             and jsonb_key_count(exceptions) <= 500
                                             and is_valid_exceptions(exceptions, all_day)),
-  constraint events_home_check check (home = 'resources' or folder_id is null),
+  -- homes per kind (0008, capture-classify.md 3); folder_id goes in a later migration
+  constraint events_home_check check (home in ('inbox', 'calendar') and folder_id is null),
   foreign key (space_id, folder_id) references folders (space_id, id),
   constraint events_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade,
   constraint events_dormant_check check (not dormant or (home = 'inbox' and folder_id is null
@@ -865,6 +868,38 @@ begin
   delete from restore_marks where txid = txid_current();
 end $$;
 
+-- System marks (0008, capture-classify.md 14 PR 5): a change made by the system (a data migration), not
+-- by a user. For a row marked here in the same transaction, bump_version bumps the version but keeps
+-- updated_by, write_revision writes source system with no authors, contributors or creator, and
+-- trash_set_deleted_by / archive_set_archived_by keep a supplied deleted_by / archived_by. No role but
+-- the owner has any privilege on it; the marks are removed before the transaction ends.
+create table system_marks (
+  txid        bigint not null,
+  entity_type entity_type not null,
+  entity_id   uuid not null,
+  primary key (txid, entity_type, entity_id)
+);
+
+-- Marks p_entity as changed by the system in this transaction. Not security definer and executable by
+-- no role (no grant): only the table owner (or a superuser) runs it.
+create function mark_system_change(p_type entity_type, p_entity uuid) returns void
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  insert into system_marks (txid, entity_type, entity_id)
+  values (txid_current(), p_type, p_entity)
+  on conflict do nothing;
+end $$;
+
+-- True if p_entity is marked as a system change in this transaction (the invoker triggers
+-- bump_version, trash_set_deleted_by, archive_set_archived_by and write_revision read the owner-only
+-- table through it). By id alone: an id is unique across every kind (the entities registry,
+-- t0_entity refuses a registered id; spaces are not registered but are uuids too), so the stored
+-- entity_type only documents the mark and every reader agrees.
+create function system_marked(p_entity uuid) returns boolean
+language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+  select exists (select 1 from system_marks where txid = txid_current() and entity_id = p_entity)
+$$;
+
 -- ================================================================ access helpers
 
 create function space_role_of(p_space uuid) returns space_role
@@ -981,7 +1016,10 @@ begin
   if new.deleted_at is null then
     new.deleted_by := null;
   elsif tg_op = 'INSERT' or old.deleted_at is null then
-    new.deleted_by := app_user_id();
+    -- a system change (0008, system_marks) keeps the supplied deleter (the migration copies a folder's)
+    if tg_op = 'INSERT' or not system_marked(new.id) then
+      new.deleted_by := app_user_id();
+    end if;
   else
     -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
     new.deleted_by := case when new.deleted_by is null then null else old.deleted_by end;
@@ -1034,7 +1072,10 @@ begin
   if new.archived_at is null then
     new.archived_by := null;
   elsif tg_op = 'INSERT' or old.archived_at is null then
-    new.archived_by := app_user_id();
+    -- a system change (0008, system_marks) keeps the supplied archiver (the migration copies a folder's)
+    if tg_op = 'INSERT' or not system_marked(new.id) then
+      new.archived_by := app_user_id();
+    end if;
   else
     -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
     new.archived_by := case when new.archived_by is null then null else old.archived_by end;
@@ -1278,7 +1319,12 @@ begin
       new.version := entity_bump_version(new.id);
     end if;
     new.updated_at := now();
-    new.updated_by := coalesce(app_user_id(), old.updated_by);
+    -- a system change (0008, system_marks) is nobody's edit: the last editor stays
+    if tg_table_name <> 'spaces' and system_marked(new.id) then
+      new.updated_by := old.updated_by;
+    else
+      new.updated_by := coalesce(app_user_id(), old.updated_by);
+    end if;
   else
     -- a content-only edit is tracked by content_updated_at (set by collab_store_document)
     new.version := old.version;
@@ -1370,6 +1416,15 @@ begin
   else
     v_created_by := coalesce(app_user_id(), new.updated_by);
     v_contributors := array_remove(array[v_created_by], null);
+  end if;
+
+  -- a system change (0008): only for a row marked by mark_system_change (system_marks, the table
+  -- owner only) in this transaction; authored by nobody, source system
+  if tg_op = 'UPDATE' and system_marked(new.id) then
+    v_source := 'system';
+    v_authors := '{}';
+    v_contributors := '{}';
+    v_created_by := null;
   end if;
 
   insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, content,
@@ -2391,8 +2446,9 @@ begin
     raise exception 'archived objects are read only' using errcode = '55000', constraint = 'archived';
   end if;
 
-  -- an item whose snapshot folder was deleted forever goes to the Inbox
-  v_gone := (p_type in ('document', 'task', 'event')
+  -- a document whose snapshot folder was deleted forever goes to the Inbox (tasks and events have
+  -- no folder since 0008)
+  v_gone := (p_type = 'document'
              and (v_rev.snapshot ->> 'folder_id') is not null
              and not folder_exists((v_rev.snapshot ->> 'folder_id')::uuid))
          or (p_type = 'folder'
@@ -2435,8 +2491,9 @@ begin
            due_date = r.due_date, completed_at = r.completed_at, labels = r.labels,
            repeat_rule = r.repeat_rule, repeat_start = r.repeat_start,
            repeat_mode = coalesce(r.repeat_mode, t.repeat_mode),
-           home = case when v_gone then 'inbox' else r.home end,
-           folder_id = case when v_gone then null else r.folder_id end, position = r.position
+           -- homes per kind (0008): a snapshot from Resources (a folder) restores into Tasks
+           home = case when r.home = 'inbox' then 'inbox' else 'tasks' end::item_home,
+           folder_id = null, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
      where t.id = p_entity and not t.dormant;
   else
@@ -2445,8 +2502,9 @@ begin
            end_date = r.end_date, timezone = r.timezone, rrule = r.rrule,
            exceptions = r.exceptions, location = r.location,
            reminders = r.reminders, attendee_ids = r.attendee_ids,
-           labels = r.labels, home = case when v_gone then 'inbox' else r.home end,
-           folder_id = case when v_gone then null else r.folder_id end, position = r.position
+           -- homes per kind (0008): a snapshot from Resources (a folder) restores into the Calendar
+           labels = r.labels, home = case when r.home = 'inbox' then 'inbox' else 'calendar' end::item_home,
+           folder_id = null, position = r.position
       from jsonb_populate_record(null::events, v_rev.snapshot) r
      where e.id = p_entity and not e.dormant;
   end if;
@@ -3033,10 +3091,18 @@ begin
           p_after_id, p_after_type;
 end $$;
 
+-- The trash section of an item (0008): its home (inbox, resources, tasks, calendar); tasks and events
+-- are not Resources anywhere, the trash included (decided 2026-12-28).
+create function trash_section(p_home item_home) returns text
+language sql immutable set search_path = pg_catalog, public, pg_temp as $$
+  select p_home::text
+$$;
+
 -- The trash of a space (TR-01, para-model d.2): every project, area, folder, document, task and event
 -- of it whose own deleted_at is set (rows hidden by a trashed folder are not listed; they count in the
 -- folder's trash_items_inside, which the API computes only for the rows of the page it returns). Any member (viewers read the trash): raises 42501 for a non-member.
--- section: inbox (items in the Inbox), projects, areas, resources (folders and items in Resources);
+-- section: inbox (items in the Inbox), projects, areas, resources (folders and documents in Resources),
+-- tasks (tasks in Tasks), calendar (events in the Calendar), by trash_section;
 -- NULL lists every section, another value raises 22023. p_q: title contains p_q (case-insensitive,
 -- literal: %, _ and \ are escaped). purge_at = deleted_at + 30 days (purge_trash). Unordered: the API
 -- pages it (deleted_at desc, id).
@@ -3051,7 +3117,7 @@ begin
   if not has_role(p_space, 'viewer') then
     raise exception 'only members can list the trash' using errcode = '42501';
   end if;
-  if p_section is not null and p_section not in ('inbox', 'projects', 'areas', 'resources') then
+  if p_section is not null and p_section not in ('inbox', 'projects', 'areas', 'resources', 'tasks', 'calendar') then
     raise exception 'list_trash: unknown section %', p_section using errcode = '22023';
   end if;
   if p_q is not null then
@@ -3068,13 +3134,13 @@ begin
       select 'folder'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, 'resources'
         from folders x where x.space_id = p_space and x.deleted_at is not null
       union all
-      select 'document'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
+      select 'document'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
         from documents x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
       union all
-      select 'task'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
+      select 'task'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
         from tasks x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
       union all
-      select 'event'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
+      select 'event'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
         from events x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     )
     select e.t, e.id, e.title, e.deleted_at, e.deleted_by, e.sec, e.deleted_at + interval '30 days'
@@ -3504,8 +3570,8 @@ end $$;
 -- - both ends visible and not trashed (entity_state), else P0002 constraint not_found (API 404);
 -- - neither end archived (it or a folder above it), else 55000 constraint archived (API 409; c.2);
 -- - both ends in the link's space, else 23514 cross_space (API 422; the composite FKs also hold it);
--- - a folder links only an item whose home is Resources and that does not live directly in that
---   folder, else 23514 link_folder_target (API 422 invalid_request);
+-- - a folder links only a document whose home is Resources and that does not live directly in that
+--   folder (0008: no tasks or events), else 23514 link_folder_target (API 422 invalid_request);
 -- - a pair is linked at most once, else 23505 already_linked (API 409; the unique index
 --   item_links_pair_idx and the unique constraint of project_areas back it up under concurrency).
 -- The allowed pairs: project-area is project_areas; item_links targets an item_id whose registry kind
@@ -3573,8 +3639,9 @@ begin
   if v_owner_type = 'folder' then
     execute format('select home, folder_id from %I where id = $1%s', v_target_type::text || 's', v_live)
       into v_home, v_folder using v_target;
-    if v_home is distinct from 'resources' or v_folder is not distinct from v_owner then
-      raise exception 'a folder links only items in Resources outside that folder'
+    if v_target_type <> 'document' or v_home is distinct from 'resources'
+       or v_folder is not distinct from v_owner then
+      raise exception 'a folder links only documents in Resources outside that folder'
         using errcode = '23514', constraint = 'link_folder_target';
     end if;
   end if;
@@ -4067,6 +4134,8 @@ revoke execute on function member_key_share(uuid, uuid) from organizer_auth;
 revoke execute on function lock_membership(uuid, uuid) from organizer_auth;
 -- restore marks (write_revision): mark_restore and clear_restore_mark for organizer_app (restore_revision)
 revoke execute on function mark_restore(entity_type, uuid, int), clear_restore_mark() from organizer_auth;
+-- system marks (0008): mark_system_change for the table owner only (the migrations)
+revoke execute on function mark_system_change(entity_type, uuid) from organizer_app, organizer_auth;
 -- Invites: inspect_invite and accept_invite (security definer, trust app.user_id) for organizer_app
 -- only; the shared checks and the mask only inside them.
 revoke execute on function inspect_invite(bytea), accept_invite(bytea), create_invite(uuid, space_role, citext, bytea),

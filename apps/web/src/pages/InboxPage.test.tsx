@@ -262,7 +262,7 @@ describe('Inbox', () => {
     await waitFor(async () => expect(await rows()).toHaveLength(3));
   });
 
-  it('multi-select with Shift+click, Move to… a folder: one toast, one Undo for all', async () => {
+  it('multi-select with Shift+click, Move to… a folder: only the documents move; one Undo', async () => {
     const { calls } = inboxServer(three());
     renderInbox();
     await rows();
@@ -272,22 +272,17 @@ describe('Inbox', () => {
     expect(screen.getByText('3 selected')).toBeVisible();
     const bar = screen.getByRole('toolbar', { name: 'Selection' });
     await userEvent.click(within(bar).getByRole('button', { name: 'Move' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Move 3 items to…' });
+    // tasks and events have no folder (ADR-037): only the document is offered
+    const dialog = await screen.findByRole('dialog', { name: 'Move “Doc 2” to…' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Recipes' }));
-    expect(await screen.findByText('Moved 3 items to Recipes')).toBeVisible();
-    expect(calls.map((c) => c.body)).toEqual([
-      { folderId: uuid(7002) },
-      { folderId: uuid(7002) },
-      { folderId: uuid(7002) },
+    expect(await screen.findByText('Moved “Doc 2” to Recipes')).toBeVisible();
+    expect(calls).toEqual([
+      { method: 'POST', path: `/api/documents/${uuid(8002)}/move`, body: { folderId: uuid(7002) } },
     ]);
     expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(calls).toHaveLength(6));
-    expect(calls.slice(3).map((c) => c.body)).toEqual([
-      { home: 'inbox' },
-      { home: 'inbox' },
-      { home: 'inbox' },
-    ]);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]!.body).toEqual({ home: 'inbox' });
   });
 
   it('Link to… only links: the item stays in the Inbox with the chip; Undo removes the link', async () => {
@@ -327,7 +322,7 @@ describe('Inbox', () => {
     expect(calls.find((c) => c.path.includes(uuid(3001)))).toEqual({
       method: 'POST',
       path: `/api/tasks/${uuid(3001)}/move`,
-      body: { home: 'resources' },
+      body: { home: 'tasks' },
     });
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Task 1' })).toBeNull());
     // the moves first, then ONE batch with both links
@@ -414,10 +409,15 @@ describe('Inbox', () => {
     expect(await screen.findByRole('dialog', { name: 'Link & file “Task 1”' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // M on a task: nothing (no folders for tasks); on a document: the folder picker
     await userEvent.keyboard('m');
-    expect(await screen.findByRole('dialog', { name: 'Move “Task 1” to…' })).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await userEvent.keyboard('j');
+    await userEvent.keyboard('m');
+    expect(await screen.findByRole('dialog', { name: 'Move “Doc 2” to…' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.keyboard('k');
     act(() => document.body.focus());
     await userEvent.keyboard('{Enter}');
     expect(await screen.findByText(`task panel ${uuid(3001)}`)).toBeVisible();
@@ -444,12 +444,16 @@ describe('Inbox', () => {
     await waitFor(() =>
       expect(calls[0]).toMatchObject({
         path: '/api/tasks',
-        body: { spaceId: S, title: 'Buy milk' },
+        // the Inbox capture stays in the Inbox (ADR-037: without home a task goes to Tasks)
+        body: { spaceId: S, title: 'Buy milk', home: 'inbox' },
       }),
     );
     await userEvent.type(input, '/doc Packing list{Enter}');
     await waitFor(() =>
-      expect(calls[1]).toMatchObject({ path: '/api/documents', body: { title: 'Packing list' } }),
+      expect(calls[1]).toMatchObject({
+        path: '/api/documents',
+        body: { title: 'Packing list', home: 'inbox' },
+      }),
     );
     await userEvent.type(input, '/event Dentist{Enter}');
     expect(await screen.findByText('event panel new')).toBeVisible();
@@ -458,10 +462,12 @@ describe('Inbox', () => {
     expect(router.state.location.state).toMatchObject({ panel: true, title: 'Dentist' });
   });
 
-  it('every row has a visible Move to… button for that row', async () => {
+  it('every document row has a visible Move to… button; task and event rows none', async () => {
     inboxServer(three());
     renderInbox();
     const r = await rows();
+    expect(within(r[0]!).queryByRole('button', { name: 'Move to…' })).toBeNull();
+    expect(within(r[2]!).queryByRole('button', { name: 'Move to…' })).toBeNull();
     await userEvent.click(within(r[1]!).getByRole('button', { name: 'Move to…' }));
     expect(await screen.findByRole('dialog', { name: /^Move “.+” to…$/ })).toBeVisible();
   });
@@ -477,8 +483,12 @@ describe('Inbox', () => {
     for (const name of ['Link to…', 'Link & file', 'Move', 'Archive'])
       expect(within(bar).getByRole('button', { name })).toBeDisabled();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select Task 1' }));
-    expect(within(bar).getByRole('button', { name: 'Move' })).toBeEnabled();
     expect(screen.getByText('1 selected')).toBeVisible();
+    // Move needs a document in the selection
+    expect(within(bar).getByRole('button', { name: 'Move' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Doc 2' }));
+    expect(within(bar).getByRole('button', { name: 'Move' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Doc 2' }));
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull());
     expect(screen.queryByRole('checkbox', { name: 'Select Task 1' })).toBeNull();
@@ -523,7 +533,7 @@ describe('Inbox (Main.dc.html details)', () => {
     expect(await screen.findByText('3 items waiting to be sorted · newest first')).toBeVisible();
     expect(
       screen.getByText(
-        'Items created without a location land here. Move them to Resources, or link them to a project or area.',
+        'Items you capture or add here stay here. Move them to Resources, or link them to a project or area.',
       ),
     ).toBeVisible();
   });
@@ -552,7 +562,10 @@ describe('Inbox (Main.dc.html details)', () => {
     expect(screen.getByRole('button', { name: 'Type: Document' })).toHaveTextContent('Document');
     await userEvent.type(input, 'Packing list{Enter}');
     await waitFor(() =>
-      expect(calls[0]).toMatchObject({ path: '/api/documents', body: { title: 'Packing list' } }),
+      expect(calls[0]).toMatchObject({
+        path: '/api/documents',
+        body: { title: 'Packing list', home: 'inbox' },
+      }),
     );
     expect(await screen.findByText(`document panel ${uuid(8050)}`)).toBeVisible();
     await act(() => router.navigate(`/s/${S}/inbox`));

@@ -1,4 +1,4 @@
-import type { DB } from '@organizer/db';
+import type { DB, ItemHome } from '@organizer/db';
 import { instantToLocal } from '@organizer/rules';
 import {
   AGENDA_DAY_MAX,
@@ -58,7 +58,7 @@ interface TaskRow {
   completed_by: string | null;
   is_routine: boolean;
   version: number;
-  home: 'inbox' | 'resources';
+  home: ItemHome;
   assignee_id: string | null;
   assignee_name: string | null;
   assignee_avatar_url: string | null;
@@ -81,7 +81,7 @@ interface CompletionRow {
   completed_at: Date;
   completed_by: string | null;
   due_date: string | null;
-  home: 'inbox' | 'resources';
+  home: ItemHome;
 }
 
 interface LinkRow {
@@ -307,9 +307,9 @@ export async function loadAgenda(
   }
   const linksOf = (id: string) => links.get(id) ?? [];
   // the home of every event (one query; the calendar's occurrences do not carry it)
-  const eventHomes = new Map<string, 'inbox' | 'resources'>();
+  const eventHomes = new Map<string, ItemHome>();
   if (eventIds.length > 0) {
-    const { rows } = await sql<{ id: string; home: 'inbox' | 'resources' }>`
+    const { rows } = await sql<{ id: string; home: ItemHome }>`
       select id, home from events where id = any(${eventIds}::uuid[])`.execute(trx);
     for (const r of rows) eventHomes.set(r.id, r.home);
   }

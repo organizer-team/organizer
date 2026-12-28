@@ -42,6 +42,7 @@ import { cn } from '../../lib/utils.ts';
 import { AskDateDialog, statusLabels } from './AskDateDialog.tsx';
 import { useUserName } from '../ContainerDialogs.tsx';
 import { OpenInTrash } from '../storage/OpenInTrash.tsx';
+import { homeLabel } from '../../api/storage.ts';
 import { Button } from '../ui/button.tsx';
 import { DateInput, FieldButton, TextArea } from '../ui/field.tsx';
 import { FieldRow } from '../ui/field-row.tsx';
@@ -844,7 +845,7 @@ export function TaskBreadcrumb({ taskId }: { taskId: string }) {
   const home = linksQ.data?.home;
   const parts = [
     ...(space ? [space.name] : []),
-    ...(home ? [home.type === 'inbox' ? 'Inbox' : 'Resources'] : []),
+    ...(home ? [homeLabel(home.type)] : []),
     ...(home?.folderPath.map((f) => f.title) ?? []),
   ];
   return (

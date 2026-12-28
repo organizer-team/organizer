@@ -32,8 +32,9 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 
 - PARA model (ADR-019, `docs/architecture/para-model.md`): a space (table `spaces`) holds projects, areas
   (flat), folders (Resources, nested, at most 20 levels) and items (document, task, event). Every item has
-  exactly one home: the Inbox (`home = 'inbox'`) or Resources (`home = 'resources'`, `folder_id` null = the
-  Resources root); new items go to the Inbox. Projects, areas and folders link items (`item_links`, the item by id: `item_id`, 0007) and
+  exactly one home (ADR-037, 0008, per-table CHECKs `<table>_home_check`): the Inbox (`home = 'inbox'`) or
+  its kind's home: documents Resources (`home = 'resources'`, `folder_id` null = the Resources root), tasks
+  `tasks`, events `calendar` (never a folder). Folders link documents only (`link_folder_target`). Projects, areas and folders link items (`item_links`, the item by id: `item_id`, 0007) and
   projects link areas (`project_areas`); links are not entities. Each user has a personal space.
 - A personal space is single-user, enforced in the schema: `is_personal` is set only by the sign-up trigger
   (a client insert with it is rejected by RLS, and it is immutable); its only member is its creator as owner
@@ -188,6 +189,16 @@ kind_changed_at, created_at)`, one row per project, area, folder, document, task
   `link_check`, `link_write_log` (`link_log.target_type` = the registry kind at the time of the change),
   `archive_candidates` and `archive_container` take the kind from `entities`; a non-item id is 404
   `not_found`. Not additive: rollback across it only by the pre-migration dump (runbook).
+- Homes (0008, ADR-037): tasks moved to `tasks`, events to `calendar` (`folder_id` null; trash and
+  archive state copied from the topmost trashed / archived folder of the old chain), folder links to
+  tasks and events deleted (`link_log` `unlinked`, `created_by` null), home CHECKs per table,
+  `t5_link_check` folder rule documents only; system changes: `system_marks` + `mark_system_change`
+  (owner only, no grants; read through `system_marked`, security definer) keep `updated_by`,
+  `deleted_by`, `archived_by` and write a revision with `source = 'system'`, no authors, `created_by`
+  null; `restore_revision` restores an old task/event snapshot in Resources into Tasks / Calendar;
+  `trash_section(item_home)`: an item's Trash and Archive section is its home (`inbox`, `resources`,
+  `tasks`, `calendar`); folders are `resources`. Not
+  additive for rollback: only the pre-migration dump restores an older release (runbook).
 - Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
   `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
   later capture-classify PRs (an enum value cannot be used in the transaction that added it).
@@ -301,16 +312,18 @@ name }] }`; `delete_account` in one transaction: deletes the trashed shared spac
   `@organizer/shared` `content.ts`): `GET /api/spaces/:id/documents`, `…/events?from=&to=` (both required, `to > from`, ≤ 366 days; event rows
   (series, not occurrences: use the calendar) with `start_at < to` and `recurrence_end_at` null, `> from` or
   `start_at >= from`, by start, id) (the trash list is in the Trash routes below);
-  `POST /api/documents|tasks|events` (`spaceId`; optional `home`, `folderId`, `linkTo` (b.6): none → the
-  Inbox, `folderId` → that folder (404 not visible, 422 `cross_space`, 409 `parent_trashed`), `home:
-"resources"` → the Resources root, `home: "inbox"` with a folder or a non-empty `linkTo` 400; `linkTo: [{ type: project|area, id }]` without a
-  place → the Resources root, the links appended in the same transaction (any invalid target, 404 / 422
+  `POST /api/documents|tasks|events` (`spaceId`; optional `home`, `folderId`, `linkTo` (b.6, ADR-037): none → the
+  kind's home (document the Resources root, task `tasks`, event `calendar`), `home: "inbox"` → the Inbox,
+  `folderId` (documents only) → that folder (404 not visible, 422 `cross_space`, 409 `parent_trashed`);
+  a task or event with any `folderId` or a home other than `inbox` or its own 400, `home: "inbox"` with a
+  folder or a non-empty `linkTo` 400; `linkTo: [{ type: project|area, id }]` without a
+  place → the kind's home, the links appended in the same transaction (any invalid target, 404 / 422
   `cross_space` / 409, fails the whole create); `areaId` is gone: 400) → 201;
   `GET|PATCH|DELETE /api/<kind>/:id`, `POST /api/<kind>/:id/restore` (items: optional `{ toInbox: true }`,
   into the Inbox whatever the folder chain; other kinds 400) → 200 object (PATCH never takes
   `position`, `home` or `folderId`: 400; use `…/move`). Every object has
   `id, spaceId, version, createdAt, updatedAt, createdBy, updatedBy, archivedAt, archivedBy`; items also have `home` (`inbox` |
-  `resources`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
+  `resources` | `tasks` | `calendar`) and `folderId` (null = Inbox or the Resources root). Documents are metadata only (title may
   be empty). Tasks expose `status` (`todo|in_progress|done`) and derived `done`, `dueDate` (`YYYY-MM-DD` or
   null), `description` (plain text, ≤ 10 000), `assigneeId`; POST and PATCH take them (`dueAt` 400; a
   non-member assignee 422 `not_a_member`); PATCH `status` sets `completedAt`; `completedBy` (read
@@ -447,7 +460,8 @@ status }` while the task is at the completion's version and done (`PATCH` with t
   every other entry `undo: null`. A constant number of queries per page.
 - Tasks view (`content/tasks-list.ts`, para-model i.5, TK-07): `GET /api/spaces/:id/tasks?status=&assignee=
 &dueBefore=&dueAfter=&noDue=&projectId=|areaId=|folderId=&subfolders=&includeDone=&repeating=&sort=&order=` (any
-  member; active tasks only, `activeInList`) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
+  member; active tasks only, `activeInList`; an Inbox task without a due date is not listed; `folderId`
+  scopes give no tasks since 0008) → paginated `TaskListEntry` `{ id, title, status, done, dueDate,
 home, folderId, homePath: [{ id, title }] (root first, [] in the Inbox or the Resources root), assignee:
 { id, name, avatarUrl, former } | null, repeatRule, repeatMode, description, links: [{ id, title, kind:
 project|area }], completedAt, version, createdAt, updatedAt }` (`completedAt` null when not done; `description` plain text, may be empty; `links` the
@@ -494,12 +508,13 @@ position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder
   (title) never changes home, parent, position or status; `POST /api/projects/:id/complete|reopen`
   `{ baseVersion }` (stale: 409 conflict; reopen appends to Active); moves without `baseVersion` (last write
   wins): `POST /api/documents|tasks|events/:id/move` `{ home?, folderId?, position? }` (neither home nor
-  folder: reorder in place; `folderId: null` without `home`: 400), `POST /api/folders/:id/move` `{ parentId? (null = root), position? }` (422
+  folder: reorder in place; `folderId: null` without `home`: 400; tasks and events only between `inbox`
+  and their own home, a folder or another home 400), `POST /api/folders/:id/move` `{ parentId? (null = root), position? }` (422
   `cycle` / `folder_too_deep`, 409 `parent_trashed`), `POST /api/projects|areas/:id/move` `{ position }`
   (completed project: 422 `invalid_request`); a new home without `position` appends (Resources: folders and
-  items share one order). Lists: `GET /api/spaces/:id/inbox` (items with `type` and `links: [{ id, title, kind: project|area }]`
+  items share one order). Lists: `GET /api/spaces/:id/inbox` (live items with home `inbox`; items with `type` and `links: [{ id, title, kind: project|area }]`
   (direct links to active projects and areas, one more query per page), `home_changed_at desc, id`),
-  `…/resources?folderId=` (`{ entry: "folder" | "item", … }`; a folder entry adds `folderCount` (active
+  `…/resources?folderId=` (folders and documents only; `{ entry: "folder" | "item", … }`; a folder entry adds `folderCount` (active
   subfolders directly inside) and `itemCount` (active items directly inside, its links not counted), an
   item entry `links: [{ id, title, kind: project|area }]` like the Inbox; and for a folder `{ entry: "link", linkId,
 position, item }` while the item is active, in Resources and not directly in that folder, all by `position, id`; folder not active: 404),
@@ -516,7 +531,8 @@ title|updated|created`, default `manual` = position; `order=asc|desc` (ignored f
   `projects: [{ id, title, deadline }]` (area, active not completed); only direct links, active ends
   (`activeInList`); `tz` the client's IANA zone, required with `include` (missing or unknown 400; `today` is no longer read); `…/folders` → `{ folders: [{ id, parentId, title,
 position }] }` (whole active tree, not paginated); `…/counts?tz=` → `{ inbox, projects, areas, tasks }`
-  (active Inbox items, active projects not completed, active areas, open tasks: todo or in progress);
+  (active Inbox items, active projects not completed, active areas, open tasks: todo or in progress,
+  not an unsent Inbox task without a due date);
   with `tz` (IANA, optional, unknown 400) also `tasksOverdue` and `tasksToday` (open tasks due before /
   on today's date in that zone). Every list and get uses the
   one visible/active expression of `content/store.ts` (`visibleExpr`, `activeInList`).
@@ -546,7 +562,7 @@ projects, areas }` (no `hiddenArchivedCount`: an item's chips list archived proj
   `allDay`, `startDate`). Rules in the
   database (`t5_link_check`, locks both ends `for key share`): both ends not trashed (404), neither archived
   (409 `archived`; also a batch entry's `{ error: "archived" }`; removing is allowed), same space (422 `cross_space`), a folder links only
-  items in Resources not directly in it (422 `invalid_request`), no duplicate (409 `already_linked`);
+  documents in Resources not directly in it (422 `invalid_request`; a task or event too, 0008), no duplicate (409 `already_linked`);
   existing links are never rechecked and stay (hidden) when an end is trashed or leaves Resources.
 - History (H1–H4): `GET /api/<kind>/:id/revisions` (any member; paginated like lists, newest first) →
   items `{ version, authorIds, changedFields, createdAt, kind }`, `kind` = `restore` (restored_from set) |
@@ -565,7 +581,8 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   An item whose snapshot folder no longer exists for the user (deleted forever, or in a space they cannot
   see: indistinguishable) is restored into the Inbox and the answer adds `movedToInbox: true`; a folder
   whose snapshot parent is gone goes to the Resources root with `movedToRoot: true` (both absent
-  otherwise; Zod `Restored<Kind>` in `@organizer/shared`). A trashed folder that still exists stays 409
+  otherwise; Zod `Restored<Kind>` in `@organizer/shared`). A task or event snapshot from before 0008 (home
+  Resources, a folder) restores into Tasks / Calendar (`restore_revision`), never a folder. A trashed folder that still exists stays 409
   `parent_trashed`; a visible folder of another space 422 `cross_space`. Restoring an active version of a
   completed project appends it to the Active list.
   Revisions are kept until their object is deleted forever (`delete_forever`, `empty_trash`,
@@ -582,7 +599,8 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   archived itself: 404); an item whose folder chain is archived, trashed or gone returns to the Inbox
   with `movedToInbox: true`, a folder returns with its contents (a folder above it still archived: to
   the Resources root, appended, with `movedToRoot: true`), projects and areas with their links;
-  `GET /api/spaces/:id/archive?section=inbox|projects|areas|resources&q=` (any member; no `section`: all)
+  `GET /api/spaces/:id/archive?section=inbox|projects|areas|resources|tasks|calendar&q=` (any member; no `section`: all;
+  an item's section is its home: `resources` folders and documents, `tasks` tasks in Tasks, `calendar` events in the Calendar)
   → paginated `{ type, id, title, archivedAt, archivedBy }` (per kind also: projects `status`, projects
   and areas `linkCount` (linked items not in the trash, archived ones included), tasks `done`, events
   `startsAt`, `allDay`, `startDate`), newest first (archivedAt desc, id): rows
@@ -595,7 +613,7 @@ target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `Histo
   code points, not trimmed, else 400; `spaceId` a uuid: that space's matches come first, no filter) →
   paginated `SearchItem` `{ type, id, spaceId, spaceName, title, home, folderId, homePath, archived, snippet? }`
   (tasks also `dueDate`, `done`)
-  (`home`: `inbox` | `resources` for items, `resources` for folders, `project` | `area`; `folderId` the
+  (`home`: `inbox` | `resources` | `tasks` | `calendar` for items, `resources` for folders, `project` | `area`; `folderId` the
   item's folder or the folder's parent, null otherwise; an archived row keeps its home with `archived: true`)
   (`homePath`: the folders above it, root first, `[]` for the Inbox, the Resources root, projects and
   areas); the page also has `textSearched` (2026-12-16: document text is searched only when `q` has a
@@ -630,7 +648,8 @@ match }` (documents whose text matches) is up to 160 characters of `plain_text` 
   (`purgeAt` = `deletedAt` + 30 days). Restoring a project, area or folder brings its links back (links are
   kept while an end is trashed); links to items still in the trash come back with those items.
 - Trash routes (`apps/api/src/routes/trash.ts`, shapes in `@organizer/shared` `trash.ts`; ADR-024,
-  para-model d, i.4): `GET /api/spaces/:id/trash?section=inbox|projects|areas|resources&q=` (any member,
+  para-model d, i.4): `GET /api/spaces/:id/trash?section=inbox|projects|areas|resources|tasks|calendar&q=` (an item's section is its
+  home, as in the Archive; no `section`: all; any member,
   viewers read only; `list_trash`; paginated `{ type, id, title, deletedAt, deletedBy, purgeAt,
 itemsInside? }`, newest first (deletedAt desc, id); only rows whose own `deleted_at` is set, rows hidden
   by a trashed folder count in its `itemsInside`; `q`: case-insensitive literal title search);

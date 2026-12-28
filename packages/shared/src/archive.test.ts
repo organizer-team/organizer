@@ -121,6 +121,8 @@ describe('Archive list', () => {
       limit: 5,
     });
     expect(ArchiveQuery.safeParse({ section: 'trash' }).success).toBe(false);
+    expect(ArchiveQuery.parse({ section: 'tasks' }).section).toBe('tasks');
+    expect(ArchiveQuery.parse({ section: 'calendar' }).section).toBe('calendar');
     expect(ArchiveQuery.safeParse({ q: '' }).success).toBe(false);
     expect(ArchiveQuery.safeParse({ q: 'a\0b' }).success).toBe(false);
   });

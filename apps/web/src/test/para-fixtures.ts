@@ -77,7 +77,7 @@ export function taskEntry(n: number, over: Partial<TaskListEntry> = {}): TaskLis
     status: 'todo',
     done: false,
     dueDate: null,
-    home: 'resources',
+    home: 'tasks',
     folderId: null,
     homePath: [],
     assignee: null,

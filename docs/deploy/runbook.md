@@ -161,6 +161,11 @@ organizer's own older image tags by name (keeps the current and the previous dep
    `event_id` (replaced by `item_id`). A release from before it cannot run on the migrated schema, so
    rolling back across this migration is only by restoring the pre-migration dump above, never by
    `deploy.sh --no-migrate <previous tag>` alone.
+
+   **Not additive:** migration `0008_homes` moves every task to the home `tasks` and every event to
+   `calendar` (out of Resources and its folders), deletes folder links to tasks and events and adds
+   home CHECKs that an older release's writes break. After it only the pre-migration dump restores the
+   previous release; `deploy.sh --no-migrate <previous tag>` alone is not a rollback.
 4. The previous images are still on the server (the last 2 are kept); an older tag is pulled again.
    A rollback reuses the old built image; the database image `postgres:16` is pulled by tag on the server.
 5. `deploy.sh` holds a lock (`/srv/organizer/.deploy.lock`, `flock`): a second deploy while one runs

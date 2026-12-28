@@ -3,6 +3,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowDownUp, MoreHorizontal } from 'lucide-react';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { homeLabel } from '../api/storage.ts';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useCounts, useMembers, useProjectsList } from '../api/para.ts';
 import { useSetTaskStatus } from '../api/task.ts';
@@ -456,11 +457,7 @@ function TaskRow({
   const checked = local !== null && local.row === task ? local.done : task.done;
   const overdue = !task.done && task.dueDate !== null && task.dueDate < todayLocal();
   const place =
-    task.homePath.length > 0
-      ? task.homePath.map((f) => f.title).join(' / ')
-      : task.home === 'inbox'
-        ? 'Inbox'
-        : 'Resources';
+    task.homePath.length > 0 ? task.homePath.map((f) => f.title).join(' / ') : homeLabel(task.home);
   return (
     <li className="flex min-h-[52px] items-center gap-3 px-4 py-2">
       {canEdit ? (

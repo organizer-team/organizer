@@ -134,6 +134,14 @@ function Screen() {
   );
 }
 
+function InboxScreen() {
+  return (
+    <PanelLayout base={`/s/${S}/inbox`} home="inbox">
+      <p>inbox screen</p>
+    </PanelLayout>
+  );
+}
+
 function renderAt(path: string, spaceId = S) {
   const fake = fakeApi();
   const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
@@ -150,6 +158,11 @@ function renderAt(path: string, spaceId = S) {
       {
         path: '/s/:spaceId/projects/:id',
         element: <ProjectPage />,
+        children: [{ path: 'events/:eventId', element: <EventPanelRoute /> }],
+      },
+      {
+        path: '/s/:spaceId/inbox',
+        element: <InboxScreen />,
         children: [{ path: 'events/:eventId', element: <EventPanelRoute /> }],
       },
       { path: '*', element: <p>elsewhere</p> },
@@ -754,6 +767,24 @@ describe('EventPanel', () => {
         method: 'POST',
         path: '/api/events',
         body: { title: 'Dentist' },
+      }),
+    );
+  });
+
+  it('new event from the Inbox: created in the Inbox (home inbox, ADR-037)', async () => {
+    const { calls } = eventServer(sampleEvent());
+    const router = renderAt(`/s/${S}/inbox`);
+    await screen.findByText('inbox screen');
+    await act(() =>
+      router.navigate(`/s/${S}/inbox/events/new`, { state: { panel: true, title: 'Dentist' } }),
+    );
+    const title = within(await panel()).getByLabelText('Title');
+    await waitFor(() => expect(title).toHaveValue('Dentist'));
+    await userEvent.type(title, '{Enter}');
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        path: '/api/events',
+        body: { title: 'Dentist', home: 'inbox' },
       }),
     );
   });

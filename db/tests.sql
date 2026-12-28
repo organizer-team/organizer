@@ -632,12 +632,26 @@ declare other_space uuid := test.id('space_team'); x uuid;
 begin
 
   insert into folders (space_id, title) values (other_space, 'Team folder') returning id into x;
-  perform test.fails(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''wrong folder'')',
+  perform test.fails(format('insert into documents (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''wrong folder'')',
                             test.id('space_a'), x),
-                     'task cannot point to a folder of another space', '23503', 'tasks_space_id_folder_id_fkey');
-  perform test.fails(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''inbox'', %L, ''inbox in folder'')',
+                     'document cannot point to a folder of another space', '23503', 'documents_space_id_folder_id_fkey');
+  perform test.fails(format('insert into documents (space_id, home, folder_id, title) values (%L, ''inbox'', %L, ''inbox in folder'')',
                             other_space, x),
-                     'an Inbox item cannot have a folder', '23514', 'tasks_home_check');
+                     'an Inbox item cannot have a folder', '23514', 'documents_home_check');
+  -- homes per kind (0008): tasks inbox | tasks, events inbox | calendar, documents inbox | resources;
+  -- tasks and events never have a folder
+  perform test.fails(format('insert into tasks (space_id, home, title) values (%L, ''resources'', ''task in Resources'')', other_space),
+                     'a task cannot live in Resources', '23514', 'tasks_home_check');
+  perform test.fails(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''tasks'', %L, ''task in folder'')', other_space, x),
+                     'a task cannot live in a folder', '23514', 'tasks_home_check');
+  perform test.fails(format('insert into tasks (space_id, home, title) values (%L, ''calendar'', ''task in Calendar'')', other_space),
+                     'a task cannot live in the Calendar', '23514', 'tasks_home_check');
+  perform test.fails(format('insert into events (space_id, home, title, start_at, end_at, start_local, end_local) values (%L, ''resources'', ''e'', now(), now(), localtimestamp, localtimestamp)', other_space),
+                     'an event cannot live in Resources', '23514', 'events_home_check');
+  perform test.fails(format('insert into events (space_id, home, title, start_at, end_at, start_local, end_local) values (%L, ''tasks'', ''e'', now(), now(), localtimestamp, localtimestamp)', other_space),
+                     'an event cannot live in Tasks', '23514', 'events_home_check');
+  perform test.fails(format('insert into documents (space_id, home, title) values (%L, ''tasks'', ''doc in Tasks'')', other_space),
+                     'a document cannot live in Tasks', '23514', 'documents_home_check');
   perform test.fails(format('update tasks set space_id = %L where id = %L', other_space, test.id('task')),
                      'space_id is immutable', '23514', 'space_id is immutable');
   perform test.fails_c(format('insert into tasks (space_id, title, assignee_id) values (%L, %L, %L)',
@@ -1205,7 +1219,7 @@ begin
                           'document checkpoint notifies document.updated with the new version');
 
   -- task
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Task') returning id into t;
+  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Task') returning id into t;
   perform test.one_notice(test.n('task.created', t, sp, 1), 'task insert notifies task.created');
   update tasks set priority = 3 where id = t;
   perform test.one_notice(test.n('task.updated', t, sp, 2), 'task update notifies task.updated');
@@ -1217,8 +1231,8 @@ begin
   perform test.one_notice(test.n('task.restored', t, sp, 4), 'restoring a task notifies task.restored');
 
   -- event
-  insert into events (space_id, home, folder_id, title, start_at, end_at, start_local, end_local)
-    values (sp, 'resources', f, 'Event', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
+  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
+    values (sp, 'calendar', 'Event', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
   perform test.one_notice(test.n('event.created', e, sp, 1), 'event insert notifies event.created');
   update events set location = 'Room 1' where id = e;
   perform test.one_notice(test.n('event.updated', e, sp, 2), 'event update notifies event.updated');
@@ -1463,7 +1477,8 @@ begin
   insert into projects (space_id, title) values (sp, 'Linked') returning id into pr;
   insert into areas (space_id, title) values (sp, 'Linked') returning id into ar;
   insert into folders (space_id, title) values (sp, 'Linked') returning id into f;
-  insert into tasks (space_id, home, title) values (sp, 'resources', 'Linked') returning id into t;
+  -- a document: folders link documents only (0008)
+  insert into documents (space_id, home, title) values (sp, 'resources', 'Linked') returning id into t;
   select id into other_t from tasks where id = test.id('task');                 -- Alice's personal space
   insert into areas (space_id, title) values (test.id('space_a'), 'Personal area') returning id into other_ar;
 
@@ -1557,14 +1572,14 @@ begin
   delete from item_links where item_id = test.id('link_task') and area_id = test.id('link_area');
   get diagnostics n = row_count;
   perform test.check(n = 1, 'an editor unlinks');
-  perform test.check((select home from tasks where id = test.id('link_task')) = 'resources',
+  perform test.check((select home from documents where id = test.id('link_task')) = 'resources',
                      'unlinking never moves the item');
 end $$;
 
 select test.as_admin();
 do $$
 begin
-  delete from tasks where id = test.id('link_task');
+  delete from documents where id = test.id('link_task');
   perform test.check(not exists (select 1 from item_links where item_id = test.id('link_task')),
                      'deleting an item deletes its links');
   delete from areas where id = test.id('link_area');
@@ -1580,6 +1595,7 @@ select test.as_user('c');
 do $$
 declare sp uuid := test.id('space_team'); pr uuid; pr2 uuid; ar uuid; ar2 uuid; f uuid; g uuid; sub uuid;
         t uuid; t_in uuid; t_inbox uuid; t_sub uuid; t_sub2 uuid; d uuid; l uuid; lpa uuid; n int;
+        t_task uuid; t_event uuid;
 begin
   insert into projects (space_id, title) values (sp, 'Rules') returning id into pr;
   insert into projects (space_id, title) values (sp, 'Rules 2') returning id into pr2;
@@ -1588,12 +1604,24 @@ begin
   insert into folders (space_id, title) values (sp, 'Rules F') returning id into f;
   insert into folders (space_id, title) values (sp, 'Rules G') returning id into g;
   insert into folders (space_id, parent_id, title) values (sp, g, 'Rules Sub') returning id into sub;
-  insert into tasks (space_id, home, title) values (sp, 'resources', 'Root') returning id into t;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'In F') returning id into t_in;
-  insert into tasks (space_id, title) values (sp, 'Inbox') returning id into t_inbox;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub 2') returning id into t_sub2;
+  insert into documents (space_id, home, title) values (sp, 'resources', 'Root') returning id into t;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'In F') returning id into t_in;
+  insert into documents (space_id, title) values (sp, 'Inbox') returning id into t_inbox;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub 2') returning id into t_sub2;
   insert into documents (space_id, home, title) values (sp, 'resources', 'Doc') returning id into d;
+  -- folders link documents only (0008): a task or an event (never in Resources) is refused
+  insert into tasks (space_id, home, title) values (sp, 'tasks', 'A task') returning id into t_task;
+  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
+    values (sp, 'calendar', 'An event', now(), now(), localtimestamp, localtimestamp) returning id into t_event;
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t_task),
+                       'a folder cannot link a task', '23514', 'link_folder_target');
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t_event),
+                       'a folder cannot link an event', '23514', 'link_folder_target');
+  insert into item_links (space_id, project_id, item_id) values (sp, pr, t_task);
+  perform test.check(exists (select 1 from item_links where project_id = pr and item_id = t_task),
+                     'a project still links a task');
+  delete from item_links where project_id = pr and item_id = t_task;
 
   -- only project-area and project/area/folder-item pairs exist: other pairs name a missing end
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr, pr2),
@@ -1617,7 +1645,7 @@ begin
                      'a folder links items of the Resources root and of other folders');
 
   -- trashed ends (itself, its folder chain) cannot be linked; existing links stay
-  update tasks set deleted_at = now() where id = t_sub;
+  update documents set deleted_at = now() where id = t_sub;
   perform test.fails_c(format('insert into item_links (space_id, area_id, item_id) values (%L, %L, %L)', sp, ar, t_sub),
                        'a trashed item cannot be linked', 'P0002', 'not_found');
   perform test.check((select count(*) from item_links where item_id = t_sub) = 2,
@@ -1633,13 +1661,13 @@ begin
   perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, sub, d),
                        'a folder under a trashed folder cannot link', 'P0002', 'not_found');
   update folders set deleted_at = null where id = g;
-  update tasks set home = 'inbox', folder_id = null where id = t;
+  update documents set home = 'inbox', folder_id = null where id = t;
   perform test.check(exists (select 1 from item_links where id = l), 'a folder link stays when its item moves to the Inbox');
 
   -- link_log: written on insert and delete, not on a position change; created_by is the user
   insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar) returning id into lpa;
   perform test.check((select count(*) = 1 and bool_and(op = 'linked' and owner_type = 'folder' and owner_id = f
-                              and target_type = 'task' and target_id = t and created_by = test.id('c') and space_id = sp)
+                              and target_type = 'document' and target_id = t and created_by = test.id('c') and space_id = sp)
                         from link_log where link_id = l),
                      'linking writes a linked row to link_log (owner, target, link, author)');
   perform test.check((select count(*) = 1 and bool_and(owner_type = 'project' and owner_id = pr
@@ -1664,8 +1692,8 @@ begin
                      and (select count(*) from item_links where project_id = pr) = 1
                      and (select count(*) from link_log) = n,
                      'restoring a project version leaves its links and the link log unchanged');
-  update tasks set title = 'Root renamed' where id = t;
-  perform restore_revision('task', t, 1);
+  update documents set title = 'Root renamed' where id = t;
+  perform restore_revision('document', t, 1);
   perform test.check((select count(*) from link_log) = n
                      and not exists (select 1 from item_links where id = l),
                      'restoring an item version does not bring back a removed link');
@@ -1718,21 +1746,21 @@ begin
   insert into folders (space_id, title) values (sp, 'Projects') returning id into p;
   insert into folders (space_id, parent_id, title) values (sp, p, 'Project X') returning id into q;
   insert into documents (space_id, home, folder_id, title) values (sp, 'resources', q, 'Spec') returning id into d;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', q, 'Build X') returning id into t;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', p, 'Plan') returning id into tp;
-  insert into events (space_id, home, folder_id, title, start_at, end_at, start_local, end_local)
-    values (sp, 'resources', q, 'Kickoff', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', q, 'Build X') returning id into t;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', p, 'Plan') returning id into tp;
+  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
+    values (sp, 'calendar', 'Kickoff', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
   insert into folders (space_id, title) values (test.id('space_a'), 'Personal folder') returning id into pf;
   perform set_config('t.folder_p', p::text, false);
   perform set_config('t.folder_q', q::text, false);
   perform set_config('t.doc_q', d::text, false);
-  perform set_config('t.task_q', t::text, false);
-  perform set_config('t.task_p', tp::text, false);
+  perform set_config('t.doc_x', t::text, false);
+  perform set_config('t.doc_plan', tp::text, false);
   perform set_config('t.event_q', e::text, false);
-  perform set_config('t.task_p_arrived', (select home_changed_at::text from tasks where id = tp), false);
+  perform set_config('t.doc_plan_arrived', (select home_changed_at::text from documents where id = tp), false);
   perform test.check(folder_state(p) = 'live' and folder_state(q) = 'live', 'folder_state: live tree');
   perform test.check(folder_state(gen_random_uuid()) is null, 'folder_state: unknown folder is NULL');
-  perform test.check(item_is_active('task', t) and item_is_active('document', d) and item_is_active('event', e)
+  perform test.check(item_is_active('document', t) and item_is_active('document', d) and item_is_active('event', e)
                      and item_is_active('task', test.id('task_team')),
                      'item_is_active: items in a live folder and in the Inbox are active');
   perform test.check(not item_is_active('task', gen_random_uuid()), 'item_is_active: unknown item is not active');
@@ -1743,10 +1771,10 @@ begin
   perform test.fails(format('insert into folders (space_id, parent_id, title) values (%L, %L, ''x'')', sp, pf),
                      'a folder under a parent of another space gets the FK error, not folder_too_deep',
                      '23503', 'folders_space_id_parent_id_fkey');
-  perform test.fails(format('update tasks set folder_id = %L where id = %L', pf, t),
-                     'a task cannot be moved to a folder of another space', '23503', 'tasks_space_id_folder_id_fkey');
-  perform test.fails_c(format('update tasks set home = ''inbox'' where id = %L', t),
-                       'an item in a folder cannot go to the Inbox without leaving the folder', '23514', 'tasks_home_check');
+  perform test.fails(format('update documents set folder_id = %L where id = %L', pf, t),
+                     'a document cannot be moved to a folder of another space', '23503', 'documents_space_id_folder_id_fkey');
+  perform test.fails_c(format('update documents set home = ''inbox'' where id = %L', t),
+                       'an item in a folder cannot go to the Inbox without leaving the folder', '23514', 'documents_home_check');
   perform test.as_admin();
   delete from folders where id = pf;
   perform test.as_user('a');
@@ -1754,18 +1782,18 @@ end $$;
 
 -- home_changed_at follows home (a later transaction, so now() differs)
 do $$
-declare tp uuid := test.id('task_p'); r revisions;
+declare tp uuid := test.id('doc_plan'); r revisions;
 begin
-  update tasks set title = 'Plan 2' where id = tp;
-  perform test.check((select home_changed_at from tasks where id = tp) = current_setting('t.task_p_arrived')::timestamptz,
+  update documents set title = 'Plan 2' where id = tp;
+  perform test.check((select home_changed_at from documents where id = tp) = current_setting('t.doc_plan_arrived')::timestamptz,
                      'home_changed_at does not change while home stays');
-  update tasks set home = 'inbox', folder_id = null where id = tp;
-  perform test.check((select home_changed_at from tasks where id = tp) > current_setting('t.task_p_arrived')::timestamptz,
+  update documents set home = 'inbox', folder_id = null where id = tp;
+  perform test.check((select home_changed_at from documents where id = tp) > current_setting('t.doc_plan_arrived')::timestamptz,
                      'moving an item to another home sets home_changed_at');
   select * into r from revisions where entity_id = tp order by version desc limit 1;
   perform test.check(r.changed_fields = array['folder_id', 'home'],
                      'a home change lists home and folder_id, not home_changed_at: ' || r.changed_fields::text);
-  update tasks set home = 'resources', folder_id = test.id('folder_p') where id = tp;
+  update documents set home = 'resources', folder_id = test.id('folder_p') where id = tp;
 end $$;
 
 select test.as_user('c');
@@ -1781,10 +1809,10 @@ begin
   perform test.check((select deleted_at from folders where id = q) is null, 'subfolders of a trashed folder are not marked');
   perform test.check(folder_state(p) = 'trashed' and folder_state(q) = 'trashed',
                      'a trashed folder and its subfolders are trashed by folder_state');
-  perform test.check(not item_is_active('task', test.id('task_q')) and not item_is_active('task', test.id('task_p'))
-                     and not item_is_active('document', test.id('doc_q')) and not item_is_active('event', test.id('event_q'))
-                     and item_is_active('task', test.id('task_team')),
-                     'tasks, documents and events under a trashed folder are hidden; the Inbox is not');
+  perform test.check(not item_is_active('document', test.id('doc_x')) and not item_is_active('document', test.id('doc_plan'))
+                     and not item_is_active('document', test.id('doc_q'))
+                     and item_is_active('task', test.id('task_team')) and item_is_active('event', test.id('event_q')),
+                     'documents under a trashed folder are hidden; the Inbox and the Calendar are not');
   perform test.check((select count(*) from list_trash(sp) where id = p and entity_type = 'folder' and deleted_by = test.id('c')) = 1
                      and (select count(*) from list_trash(sp) where id = q) = 0,
                      'list_trash lists the trashed folder, not its untouched children');
@@ -1792,13 +1820,13 @@ begin
   perform test.check((select deleted_by from folders where id = p) is null, 'restoring clears deleted_by');
   perform test.check((select op from revisions where entity_id = p order by version desc limit 1) = 'restore',
                      'restoring writes a restore revision');
-  perform test.check(item_is_active('task', test.id('task_q')) and item_is_active('task', test.id('task_p'))
+  perform test.check(item_is_active('document', test.id('doc_x')) and item_is_active('document', test.id('doc_plan'))
                      and folder_state(q) = 'live', 'restoring the folder brings its children back');
 end $$;
 
 -- restore_revision brings the parent folder or the home back, under the same rules as a move
 do $$
-declare p uuid := test.id('folder_p'); q uuid := test.id('folder_q'); t uuid := test.id('task_q'); n int;
+declare p uuid := test.id('folder_p'); q uuid := test.id('folder_q'); t uuid := test.id('doc_x'); n int;
 begin
   update folders set parent_id = null where id = q;
   n := restore_revision('folder', q, 1);
@@ -1813,9 +1841,9 @@ begin
   update folders set parent_id = p where id = q;
   perform test.check((select parent_id from folders where id = q) = p and (select parent_id from folders where id = p) is null,
                      'tree back to root > P > Q');
-  update tasks set home = 'inbox', folder_id = null where id = t;
-  n := restore_revision('task', t, 1);
-  perform test.check((select home = 'resources' and folder_id = q from tasks where id = t),
+  update documents set home = 'inbox', folder_id = null where id = t;
+  n := restore_revision('document', t, 1);
+  perform test.check((select home = 'resources' and folder_id = q from documents where id = t),
                      'restoring an item version brings back its home and folder');
   n := restore_revision('project', test.id('project_launch'), 1);
   perform test.check((select status = 'active' and completed_at is null from projects where id = test.id('project_launch')),
@@ -1844,10 +1872,10 @@ begin
   insert into areas (space_id, title) values (sp, 'Carol area');
   insert into folders (space_id, title) values (sp, 'Carol folder') returning id into x;
   insert into documents (space_id, home, folder_id, title) values (sp, 'resources', x, 'Carol doc');
-  insert into events (space_id, home, folder_id, title, start_at, end_at, start_local, end_local) values (sp, 'resources', x, 'Carol event', now(), now(), localtimestamp, localtimestamp);
+  insert into events (space_id, home, title, start_at, end_at, start_local, end_local) values (sp, 'calendar', 'Carol event', now(), now(), localtimestamp, localtimestamp);
   perform test.check((select count(*) from projects where title = 'Carol project') + (select count(*) from areas where title = 'Carol area')
                      + (select count(*) from folders where id = x) + (select count(*) from documents where folder_id = x)
-                     + (select count(*) from events where folder_id = x) = 5,
+                     + (select count(*) from events where title = 'Carol event') = 5,
                      'editor can insert projects, areas, folders, documents and events');
 end $$;
 
@@ -1858,7 +1886,7 @@ begin
   get diagnostics n1 = row_count;
   update documents set title = 'Carol doc 2' where title = 'Carol doc';
   get diagnostics n2 = row_count;
-  update tasks set title = 'Build X 2' where id = test.id('task_q');
+  update tasks set title = 'Build X 2' where id = test.id('task_team');
   get diagnostics n3 = row_count;
   update events set title = 'Carol event 2' where title = 'Carol event';
   get diagnostics n4 = row_count;
@@ -1867,7 +1895,7 @@ begin
   perform test.check(n1 = 1 and n2 = 1 and n3 = 1 and n4 = 1 and n5 = 1,
                      'editor can update projects, areas, documents, tasks and events');
   perform test.check((select updated_by from areas where title = 'Carol area 2') = test.id('c')
-                     and (select updated_by from tasks where id = test.id('task_q')) = test.id('c'),
+                     and (select updated_by from tasks where id = test.id('task_team')) = test.id('c'),
                      'the trigger still sets updated_by without a column grant');
   perform test.zero_rows(format('update spaces set deleted_at = now() where id = %L', test.id('space_team')),
                          'editor cannot trash the space');
@@ -1893,13 +1921,13 @@ begin
   perform test.zero_rows(format('update folders set title = ''v'' where id = %L', test.id('folder_p')), 'viewer cannot update folders');
   perform test.zero_rows(format('update projects set title = ''v'' where id = %L', test.id('project_launch')), 'viewer cannot update projects');
   perform test.zero_rows(format('update documents set title = ''v'' where id = %L', test.id('doc_q')), 'viewer cannot update documents');
-  perform test.zero_rows(format('update tasks set deleted_at = now() where id = %L', test.id('task_q')), 'viewer cannot trash tasks');
+  perform test.zero_rows(format('update tasks set deleted_at = now() where id = %L', test.id('task_team')), 'viewer cannot trash tasks');
   perform test.zero_rows(format('update events set title = ''v'' where id = %L', test.id('event_q')), 'viewer cannot update events');
   perform test.check((select count(*) from list_trash(sp)) >= 0, 'a viewer can list the trash (read only)');
-  perform test.fails(format('select delete_forever(''task'', %L)', test.id('task_q')),
+  perform test.fails(format('select delete_forever(''document'', %L)', test.id('doc_x')),
                      'a viewer cannot delete forever', '42501', 'only an owner');
   perform test.fails(format('select * from empty_trash(%L)', sp), 'a viewer cannot empty the trash', '42501', 'only an owner');
-  perform test.fails(format('select restore_revision(''task'', %L, 1)', test.id('task_q')),
+  perform test.fails(format('select restore_revision(''document'', %L, 1)', test.id('doc_x')),
                      'viewer cannot restore a version', '42501', 'only owner or editor');
 end $$;
 
@@ -1910,7 +1938,7 @@ do $$
 declare sp uuid := test.id('space_team');
 begin
   update spaces set deleted_at = now() where id = sp;
-  perform test.check(not item_is_active('task', test.id('task_q')) and not item_is_active('task', test.id('task_team'))
+  perform test.check(not item_is_active('document', test.id('doc_x')) and not item_is_active('task', test.id('task_team'))
                      and not item_is_active('document', test.id('doc_q')),
                      'trashing a space hides all its content (also the Inbox)');
   perform create_invite(sp, 'viewer', 'd@x.io', test.h('tok_trashed'));
@@ -1927,7 +1955,7 @@ do $$
 declare sp uuid := test.id('space_team');
 begin
   update spaces set deleted_at = null where id = sp;
-  perform test.check(item_is_active('task', test.id('task_q')) and item_is_active('task', test.id('task_team')),
+  perform test.check(item_is_active('document', test.id('doc_x')) and item_is_active('task', test.id('task_team')),
                      'restoring the space brings its content back');
   perform revoke_invite(sp, test.invite_id('tok_trashed'));
 end $$;
@@ -1967,8 +1995,8 @@ begin
   insert into folders (space_id, title) values (sp, 'Arch F') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Arch Sub') returning id into sub;
   insert into tasks (space_id, title) values (sp, 'Arch inbox task') returning id into t;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Arch in F') returning id into t_f;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Arch in Sub') returning id into t_sub;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Arch in F') returning id into t_f;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Arch in Sub') returning id into t_sub;
   insert into documents (space_id, home, title) values (sp, 'resources', 'Arch doc') returning id into d;
   insert into events (space_id, title, start_at, end_at, start_local, end_local) values (sp, 'Arch event', now(), now(), localtimestamp, localtimestamp) returning id into ev;
   insert into projects (space_id, title) values (sp, 'Arch project') returning id into pr;
@@ -2005,7 +2033,7 @@ begin
   perform test.fails_c(format('select restore_revision(''task'', %L, 1)', t),
                        'restoring a version of an archived object is refused', '55000', 'archived');
   perform set_config('app.system_move', 'on', false);
-  perform test.fails_c(format('update tasks set home = ''resources'' where id = %L', t),
+  perform test.fails_c(format('update tasks set home = ''tasks'' where id = %L', t),
                        'a client setting app.system_move gains nothing', '55000', 'archived');
   perform set_config('app.system_move', '', false);
   -- trashing and restoring an archived row is allowed; it stays archived
@@ -2030,12 +2058,12 @@ do $$
 declare t uuid := test.id('arch_t');
 begin
   update tasks set archived_at = now() where id = t;
-  perform test.fails_c(format('update tasks set home = ''resources'' where id = %L', t),
+  perform test.fails_c(format('update tasks set home = ''tasks'' where id = %L', t),
                        'even the table owner cannot move an archived row without app.system_move', '55000', 'archived');
   perform set_config('app.system_move', 'on', true);
-  update tasks set home = 'resources' where id = t;
+  update tasks set home = 'tasks' where id = t;
   perform set_config('app.system_move', '', true);
-  perform test.check((select home = 'resources' from tasks where id = t), 'app.system_move is honoured for the table owner');
+  perform test.check((select home = 'tasks' from tasks where id = t), 'app.system_move is honoured for the table owner');
   perform set_config('app.system_move', 'on', true);
   perform test.fails_c(format('update tasks set title = ''x'' where id = %L', t),
                        'app.system_move exempts only the home fields', '55000', 'archived');
@@ -2050,42 +2078,42 @@ begin
   update folders set archived_at = now() where id = f;
   perform test.check(folder_state(f) = 'archived' and folder_state(sub) = 'archived',
                      'folder_state: an archived folder and its subfolders are archived');
-  perform test.check(item_state('task', test.id('arch_t_f')) = 'archived' and item_state('task', test.id('arch_t_sub')) = 'archived'
-                     and not item_is_active('task', test.id('arch_t_sub')),
+  perform test.check(item_state('document', test.id('arch_t_f')) = 'archived' and item_state('document', test.id('arch_t_sub')) = 'archived'
+                     and not item_is_active('document', test.id('arch_t_sub')),
                      'items under an archived folder are archived and not active');
-  perform test.check((select archived_at is null from tasks where id = test.id('arch_t_sub')),
+  perform test.check((select archived_at is null from documents where id = test.id('arch_t_sub')),
                      'archiving a folder marks only the folder');
-  perform test.fails_c(format('update tasks set title = ''x'' where id = %L', test.id('arch_t_sub')),
+  perform test.fails_c(format('update documents set title = ''x'' where id = %L', test.id('arch_t_sub')),
                        'an item under an archived folder is read only', '55000', 'archived');
   perform test.fails_c(format('update folders set title = ''x'' where id = %L', sub),
                        'a subfolder of an archived folder is read only', '55000', 'archived');
   perform test.fails_c(format('update folders set parent_id = null where id = %L', sub),
                        'a subfolder of an archived folder cannot be moved out', '55000', 'archived');
-  perform test.fails_c(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''x'')',
+  perform test.fails_c(format('insert into documents (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''x'')',
                               test.id('space_team'), sub),
                        'no new item in an archived folder', '55000', 'archived');
   perform test.fails_c(format('insert into folders (space_id, parent_id, title) values (%L, %L, ''x'')', test.id('space_team'), f),
                        'no new subfolder in an archived folder', '55000', 'archived');
-  perform test.fails_c(format('update tasks set home = ''resources'', folder_id = %L where id = %L', sub, test.id('arch_t')),
+  perform test.fails_c(format('update documents set home = ''resources'', folder_id = %L where id = %L', sub, test.id('arch_d')),
                        'no item moves into an archived folder', '55000', 'archived');
   perform test.fails_c(format('update folders set parent_id = %L where id = %L', f, test.id('folder_p')),
                        'no folder moves into an archived folder', '55000', 'archived');
   perform set_config('app.system_move', 'on', false);
-  perform test.fails_c(format('update tasks set home = ''resources'', folder_id = %L where id = %L', sub, test.id('arch_t')),
+  perform test.fails_c(format('update documents set home = ''resources'', folder_id = %L where id = %L', sub, test.id('arch_d')),
                        'a client setting app.system_move still cannot move an item into an archived folder', '55000', 'archived');
   perform set_config('app.system_move', '', false);
   update folders set deleted_at = now() where id = sub;
-  perform test.check(folder_state(sub) = 'trashed' and item_state('task', test.id('arch_t_sub')) = 'trashed',
+  perform test.check(folder_state(sub) = 'trashed' and item_state('document', test.id('arch_t_sub')) = 'trashed',
                      'folder_state: trashed wins over archived');
   update folders set deleted_at = null where id = sub;
   -- unarchive of an item whose folder is archived: to the Inbox in the same update
-  update tasks set archived_at = now() where id = test.id('arch_t_f');
-  update tasks set archived_at = null, home = 'inbox', folder_id = null where id = test.id('arch_t_f');
-  perform test.check((select home = 'inbox' and folder_id is null and archived_at is null from tasks where id = test.id('arch_t_f'))
-                     and item_is_active('task', test.id('arch_t_f')),
+  update documents set archived_at = now() where id = test.id('arch_t_f');
+  update documents set archived_at = null, home = 'inbox', folder_id = null where id = test.id('arch_t_f');
+  perform test.check((select home = 'inbox' and folder_id is null and archived_at is null from documents where id = test.id('arch_t_f'))
+                     and item_is_active('document', test.id('arch_t_f')),
                      'unarchiving an item whose folder is archived moves it to the Inbox in the same update');
   update folders set archived_at = null where id = f;
-  perform test.check(folder_state(sub) = 'live' and item_is_active('task', test.id('arch_t_sub')),
+  perform test.check(folder_state(sub) = 'live' and item_is_active('document', test.id('arch_t_sub')),
                      'unarchiving the folder brings its contents back');
 end $$;
 
@@ -2094,13 +2122,13 @@ do $$
 declare f uuid; t uuid;
 begin
   insert into folders (space_id, title) values (test.id('space_team'), 'Arch to trash') returning id into f;
-  insert into tasks (space_id, home, folder_id, title) values (test.id('space_team'), 'resources', f, 'Arch then trash') returning id into t;
-  update tasks set archived_at = now() where id = t;
-  update tasks set deleted_at = now() where id = t;
+  insert into documents (space_id, home, folder_id, title) values (test.id('space_team'), 'resources', f, 'Arch then trash') returning id into t;
+  update documents set archived_at = now() where id = t;
+  update documents set deleted_at = now() where id = t;
   update folders set deleted_at = now() where id = f;
-  update tasks set deleted_at = null, home = 'inbox', folder_id = null, position = 'a9' where id = t;
+  update documents set deleted_at = null, home = 'inbox', folder_id = null, position = 'a9' where id = t;
   perform test.check((select deleted_at is null and archived_at is not null and home = 'inbox' and folder_id is null
-                        from tasks where id = t),
+                        from documents where id = t),
                      'restore { toInbox: true } of an archived-then-trashed item: in the Inbox, still archived');
 end $$;
 
@@ -2129,27 +2157,27 @@ begin
   insert into projects (space_id, title) values (sp, 'Arch live project') returning id into pr2;
   insert into areas (space_id, title) values (sp, 'Arch live area') returning id into ar2;
   insert into folders (space_id, title) values (sp, 'Arch link folder') returning id into f;
-  insert into tasks (space_id, home, title) values (sp, 'resources', 'Arch link task') returning id into t;
+  insert into documents (space_id, home, title) values (sp, 'resources', 'Arch link task') returning id into t;
   perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr, t),
                        'no link from an archived project', '55000', 'archived');
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr2, ar),
                        'no link to an archived area', '55000', 'archived');
   insert into item_links (space_id, area_id, item_id) values (sp, ar2, t) returning id into l;
-  update tasks set archived_at = now() where id = t;
+  update documents set archived_at = now() where id = t;
   perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr2, t),
                        'no link to an archived item', '55000', 'archived');
   update folders set archived_at = now() where id = f;
-  update tasks set archived_at = null where id = t;
+  update documents set archived_at = null where id = t;
   perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t),
                        'no link from an archived folder', '55000', 'archived');
-  update tasks set home = 'resources', folder_id = (select id from folders where title = 'Arch Sub' and space_id = sp) where id = t;
+  update documents set home = 'resources', folder_id = (select id from folders where title = 'Arch Sub' and space_id = sp) where id = t;
   update folders set archived_at = now() where id = test.id('arch_f');
   perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr2, t),
                        'no link to an item under an archived folder', '55000', 'archived');
   delete from item_links where id = l;
   perform test.check(not exists (select 1 from item_links where id = l), 'a link to an archived end can be removed');
   update folders set archived_at = null where id in (f, test.id('arch_f'));
-  update tasks set deleted_at = now() where id = t;
+  update documents set deleted_at = now() where id = t;
   perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr2, t),
                        'a trashed end is still not found', 'P0002', 'not_found');
 end $$;
@@ -2174,11 +2202,11 @@ begin
   insert into projects (space_id, title, status, completed_at) values (sp, 'Other (completed)', 'completed', now()) returning id into other;
   insert into areas (space_id, title) values (sp, 'Other archived') returning id into other_arch;
   insert into folders (space_id, title) values (sp, 'Dialog F') returning id into f;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Unique res') returning id into u_res;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Unique res') returning id into u_res;
   insert into tasks (space_id, title) values (sp, 'Unique inbox') returning id into u_inbox;
-  insert into tasks (space_id, home, title) values (sp, 'resources', 'Shared') returning id into s_task;
-  insert into tasks (space_id, home, title) values (sp, 'resources', 'Shared with archived') returning id into s_arch;
-  insert into tasks (space_id, home, title) values (sp, 'resources', 'Folder link only') returning id into f_only;
+  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Shared') returning id into s_task;
+  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Shared with archived') returning id into s_arch;
+  insert into documents (space_id, home, title) values (sp, 'resources', 'Folder link only') returning id into f_only;
   insert into tasks (space_id, title) values (sp, 'Trashed') returning id into trashed;
   insert into item_links (space_id, project_id, item_id)
     select sp, pr, x from unnest(array[u_res, u_inbox, s_task, s_arch, f_only, trashed]) x;
@@ -2202,7 +2230,7 @@ begin
   select * into r from archive_container('project', pr, v + 1, 'keep');
   perform test.check(r.affected = 0 and r.shared = 1, 'archive_container keep: nothing changed, one shared');
   perform test.check((select archived_at is not null and archived_by = test.id('c') from projects where id = pr)
-                     and (select home = 'resources' and folder_id = f and archived_at is null from tasks where id = u_res)
+                     and (select home = 'resources' and folder_id = f and archived_at is null from documents where id = u_res)
                      and (select home = 'inbox' and archived_at is null from tasks where id = u_inbox)
                      and (select count(*) from item_links where project_id = pr) = 6,
                      'archive_container keep: the project is archived, items stay where they are, links are kept');
@@ -2219,7 +2247,7 @@ declare sp uuid := test.id('space_team'); pr uuid; ar uuid; a uuid; b uuid; s uu
 begin
   -- archive: the unique items are archived (one revision each), the shared one is not
   insert into areas (space_id, title) values (sp, 'Dialog area') returning id into ar;
-  insert into tasks (space_id, home, title) values (sp, 'resources', 'A') returning id into a;
+  insert into tasks (space_id, home, title) values (sp, 'tasks', 'A') returning id into a;
   insert into tasks (space_id, title) values (sp, 'B') returning id into b;
   insert into item_links (space_id, area_id, item_id) values (sp, ar, a), (sp, ar, b), (sp, ar, test.id('dialog_s_task'));
   select * into r from archive_container('area', ar, 1, 'archive');
@@ -2231,12 +2259,12 @@ begin
   -- inbox: the unique items move to the Inbox (one revision each)
   insert into projects (space_id, title) values (sp, 'Dialog inbox') returning id into pr;
   insert into folders (space_id, title) values (sp, 'Dialog F2') returning id into s;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', s, 'C') returning id into a;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', s, 'C') returning id into a;
   insert into tasks (space_id, title) values (sp, 'D') returning id into b;
   insert into item_links (space_id, project_id, item_id) values (sp, pr, a), (sp, pr, b);
   select * into r from archive_container('project', pr, 1, 'inbox');
   perform test.check(r.affected = 1 and r.shared = 0, 'archive_container inbox: one moved (the Inbox item already is there)');
-  perform test.check((select home = 'inbox' and folder_id is null and archived_at is null and version = 2 from tasks where id = a)
+  perform test.check((select home = 'inbox' and folder_id is null and archived_at is null and version = 2 from documents where id = a)
                      and (select version = 1 from tasks where id = b),
                      'archive_container inbox: the unique Resources item is in the Inbox, active');
 end $$;
@@ -2244,7 +2272,7 @@ end $$;
 select test.as_user('b');
 select test.fails('select * from archive_container(''area'', (select id from areas where title = ''Arch live area''), 1, ''keep'')',
                   'a viewer cannot archive a project or area', '42501');
-select test.zero_rows(format('update tasks set archived_at = now() where id = %L', test.id('arch_t_f')), 'a viewer cannot archive an item');
+select test.zero_rows(format('update documents set archived_at = now() where id = %L', test.id('arch_t_f')), 'a viewer cannot archive an item');
 
 -- live updates: ops archived and unarchived
 select test.as_admin();
@@ -2257,10 +2285,10 @@ select test.as_user('c');
 do $$
 declare sp uuid := test.id('space_team'); t uuid := test.id('arch_t_f'); f uuid := test.id('arch_sub');
 begin
-  update tasks set archived_at = now() where id = t;
-  perform test.one_notice(test.n('task.archived', t, sp, (select version from tasks where id = t)), 'archiving sends task.archived');
-  update tasks set archived_at = null where id = t;
-  perform test.one_notice(test.n('task.unarchived', t, sp, (select version from tasks where id = t)), 'unarchiving sends task.unarchived');
+  update documents set archived_at = now() where id = t;
+  perform test.one_notice(test.n('document.archived', t, sp, (select version from documents where id = t)), 'archiving sends document.archived');
+  update documents set archived_at = null where id = t;
+  perform test.one_notice(test.n('document.unarchived', t, sp, (select version from documents where id = t)), 'unarchiving sends document.unarchived');
   update folders set archived_at = now() where id = f;
   perform test.one_notice(test.n('folder.archived', f, sp, (select version from folders where id = f)), 'archiving a folder sends folder.archived');
   update folders set archived_at = null where id = f;
@@ -2376,8 +2404,9 @@ end $$;
 
 -- a member who leaves stays the assignee of an archived task (D5: nothing changes it)
 do $$
-declare t uuid := test.id('arch_t_sub');
+declare t uuid;
 begin
+  insert into tasks (space_id, home, title) values (test.id('space_team'), 'tasks', 'Assigned archived') returning id into t;
   perform test.add_member(test.id('space_team'), test.id('d'), 'editor');
   update tasks set assignee_id = test.id('d') where id = t;
   update tasks set archived_at = now() where id = t;
@@ -2398,8 +2427,6 @@ begin
   perform test.add_member(sp, u, 'editor');
   insert into folders (space_id, title) values (sp, 'Arch assignee F') returning id into f;
   insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned', u) returning id into t_arch;
-  insert into tasks (space_id, home, folder_id, title, assignee_id)
-    values (sp, 'resources', f, 'In arch folder assigned', u) returning id into t_in;
   update tasks set archived_at = now() - interval '1 hour' where id = t_arch;
   update folders set archived_at = now() - interval '1 hour' where id = f;
   select archived_at into at1 from tasks where id = t_arch;
@@ -2407,9 +2434,8 @@ begin
   perform test.delete_account(u);
   perform test.check((select assignee_id = u and archived_at = at1 from tasks where id = t_arch),
                      'deleting the account of the assignee of an archived task keeps the assignee (a tombstone), the task stays archived');
-  perform test.check((select assignee_id = u and archived_at is null from tasks where id = t_in)
-                     and (select archived_at = at2 from folders where id = f),
-                     'deleting the account of the assignee of a task in an archived folder keeps the assignee, the folder stays archived');
+  perform test.check((select archived_at = at2 from folders where id = f),
+                     'deleting the account of an assignee keeps an archived folder archived');
   insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned to Carol', test.id('c'));
   update tasks set archived_at = now() where title = 'Arch assigned to Carol';
 end $$;
@@ -2431,34 +2457,34 @@ begin
   perform set_config('app.user_id', test.id('c')::text, false);
   insert into folders (space_id, title) values (sp, 'Purge F') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Purge Sub') returning id into sub;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden with F') returning id into t_hidden;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Trashed separately') returning id into t_sep;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden with F') returning id into t_hidden;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Trashed separately') returning id into t_sep;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
   insert into tasks (space_id, title) values (sp, 'Archived long ago') returning id into t_old;
   insert into projects (space_id, title) values (sp, 'Archived project long ago') returning id into p_old;
   update tasks set archived_at = now() - interval '400 days' where id = t_old;
   update projects set archived_at = now() - interval '400 days' where id = p_old;
-  update tasks set archived_at = now() where id in (t_hidden, t_sep);
+  update documents set archived_at = now() where id in (t_hidden, t_sep);
   update folders set archived_at = now() where id = sub;
-  update tasks set deleted_at = now() - interval '1 day' where id = t_sep;
+  update documents set deleted_at = now() - interval '1 day' where id = t_sep;
   update folders set deleted_at = now() - interval '1 day' where id = sub;
   update folders set deleted_at = now() - interval '40 days' where id = f;
   perform set_config('app.user_id', '', false);
   perform purge_trash(interval '30 days');
   perform test.check(current_setting('app.system_move', true) = '', 'purge_trash clears app.system_move after its moves');
-  perform test.check(not exists (select 1 from folders where id = f) and not exists (select 1 from tasks where id = t_hidden),
+  perform test.check(not exists (select 1 from folders where id = f) and not exists (select 1 from documents where id = t_hidden),
                      'purge_trash removes the folder and the archived item hidden with it');
   perform test.check((select home = 'inbox' and folder_id is null and deleted_at is not null and archived_at is not null
-                        from tasks where id = t_sep),
+                        from documents where id = t_sep),
                      'purge_trash moves an archived, separately trashed item of a purged folder to the Inbox (still trashed and archived)');
-  perform test.check((select position from tasks where id = t_sep)
-                       > (select max(position) from tasks where space_id = sp and home = 'inbox' and id <> t_sep),
+  perform test.check((select position from documents where id = t_sep)
+                       > (select max(position) from documents where space_id = sp and home = 'inbox' and id <> t_sep),
                      'purge_trash appends a moved item after the last item of the Inbox');
   perform test.check((select position from folders where id = sub)
                        > (select max(position) from folders where space_id = sp and parent_id is null and id <> sub),
                      'purge_trash appends a detached subfolder at the end of the Resources root');
   perform test.check((select parent_id is null and deleted_at is not null and archived_at is not null from folders where id = sub)
-                     and (select folder_id = sub from tasks where id = t_sub),
+                     and (select folder_id = sub from documents where id = t_sub),
                      'purge_trash detaches an archived, separately trashed subfolder to the Resources root with its contents');
   perform test.check(exists (select 1 from tasks where id = t_old) and exists (select 1 from projects where id = p_old),
                      'purge_trash never deletes archived rows that are not trashed, however old');
@@ -2484,10 +2510,10 @@ begin
   insert into folders (space_id, title) values (sp, 'Big folder') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Nested') returning id into sub;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Trashed sub') returning id into sub2;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden 1') returning id into t_hidden;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden 1') returning id into t_hidden;
   insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Hidden 2') returning id into d_in;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Separately trashed') returning id into t_sep;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub2, 'In trashed sub') returning id into t_sub;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Separately trashed') returning id into t_sep;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub2, 'In trashed sub') returning id into t_sub;
   insert into projects (space_id, title) values (sp, 'Project 100%_\') returning id into pr;
   insert into areas (space_id, title) values (sp, 'Area') returning id into ar;
   insert into tasks (space_id, title) values (sp, 'Linked inbox task') returning id into t_link;
@@ -2495,9 +2521,9 @@ begin
   insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar);
   insert into item_links (space_id, project_id, item_id) values (sp, pr, t_link);
   insert into item_links (space_id, area_id, item_id) values (sp, ar, t_hidden);
-  update tasks set archived_at = now() where id = t_sep;
+  update documents set archived_at = now() where id = t_sep;
   update folders set archived_at = now() where id = sub2;
-  update tasks set deleted_at = now() - interval '3 minutes' where id = t_sep;
+  update documents set deleted_at = now() - interval '3 minutes' where id = t_sep;
   update folders set deleted_at = now() - interval '2 minutes' where id = sub2;
   update folders set deleted_at = now() - interval '1 minute' where id = f;
   update projects set deleted_at = now() where id = pr;
@@ -2559,7 +2585,7 @@ select test.fails(format('select * from empty_trash(%L)', test.id('space_tr')),
 do $$
 begin
   perform set_config('app.system_move', 'on', false);
-  perform test.fails_c(format('update tasks set home = ''inbox'', folder_id = null where id = %L', test.id('tr_tsub')),
+  perform test.fails_c(format('update documents set home = ''inbox'', folder_id = null where id = %L', test.id('tr_tsub')),
                        'a client setting app.system_move still cannot move an item of an archived folder', '55000', 'archived');
   perform set_config('app.system_move', '', false);
 end $$;
@@ -2590,7 +2616,7 @@ declare sp uuid := test.id('space_tr');
 begin
   perform test.fails_c(format('select delete_forever(''task'', %L)', test.id('tr_link')),
                        'delete_forever of a live row: not_in_trash', '55000', 'not_in_trash');
-  perform test.fails_c(format('select delete_forever(''task'', %L)', test.id('tr_hidden')),
+  perform test.fails_c(format('select delete_forever(''document'', %L)', test.id('tr_hidden')),
                        'delete_forever of a row only hidden by a trashed folder: not_in_trash', '55000', 'not_in_trash');
   perform test.fails_c(format('select delete_forever(''task'', %L)', gen_random_uuid()),
                        'delete_forever of an unknown row: not_found', 'P0002', 'not_found');
@@ -2612,16 +2638,16 @@ begin
   perform delete_forever('folder', test.id('tr_f'));
   perform test.check(current_setting('app.system_move', true) = '', 'delete_forever clears app.system_move after its moves');
   perform test.check(not exists (select 1 from folders where id in (test.id('tr_f'), test.id('tr_sub')))
-                     and not exists (select 1 from tasks where id = test.id('tr_hidden'))
+                     and not exists (select 1 from documents where id = test.id('tr_hidden'))
                      and not exists (select 1 from documents where id = test.id('tr_doc'))
                      and not exists (select 1 from revisions where entity_id in (test.id('tr_f'), test.id('tr_sub'), test.id('tr_hidden'), test.id('tr_doc')))
                      and not exists (select 1 from link_log where target_id = test.id('tr_hidden')),
                      'delete_forever of a folder removes its subtree and the items hidden with it, with their revisions and link log');
   perform test.check((select home = 'inbox' and folder_id is null and deleted_at is not null and archived_at is not null
-                        from tasks where id = test.id('tr_sep')),
+                        from documents where id = test.id('tr_sep')),
                      'delete_forever moves an archived, separately trashed item of the folder to the Inbox (still trashed and archived)');
   perform test.check((select parent_id is null and deleted_at is not null and archived_at is not null from folders where id = test.id('tr_sub2'))
-                     and (select folder_id = test.id('tr_sub2') from tasks where id = test.id('tr_tsub')),
+                     and (select folder_id = test.id('tr_sub2') from documents where id = test.id('tr_tsub')),
                      'delete_forever detaches an archived, separately trashed subfolder to the Resources root with its contents');
   perform test.check(exists (select 1 from revisions where entity_id = test.id('tr_sep')),
                      'a moved item keeps its revisions');
@@ -2634,11 +2660,11 @@ declare sp uuid := test.id('space_tr'); f uuid; sub uuid; t_sep uuid; t_in uuid;
 begin
   insert into folders (space_id, title) values (sp, 'Folder 2') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Sub 2') returning id into sub;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 2') returning id into t_sep;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 2') returning id into t_in;
-  update tasks set archived_at = now() where id = t_sep;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 2') returning id into t_sep;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 2') returning id into t_in;
+  update documents set archived_at = now() where id = t_sep;
   update folders set archived_at = now() where id = sub;
-  update tasks set deleted_at = now() where id = t_sep;
+  update documents set deleted_at = now() where id = t_sep;
   update folders set deleted_at = now() where id = sub;
   update folders set deleted_at = now() where id = f;
   perform set_config('t.tr2_f', f::text, false);
@@ -2656,7 +2682,7 @@ begin
   perform test.check(current_setting('app.system_move', true) = '', 'empty_trash clears app.system_move');
   perform test.check((select count(*) from list_trash(sp)) = 0
                      and not exists (select 1 from folders where space_id = sp)
-                     and not exists (select 1 from tasks where id in (test.id('tr_sep'), test.id('tr_tsub'), test.id('tr2_in')))
+                     and not exists (select 1 from documents where id in (test.id('tr_sep'), test.id('tr_tsub'), test.id('tr2_in')))
                      and not exists (select 1 from revisions where entity_id in (test.id('tr2_f'), test.id('tr2_in'), test.id('tr_sep'))),
                      'empty_trash removes every entry, folders with archived, separately trashed content too, and their revisions');
   perform test.check(exists (select 1 from tasks where id = test.id('tr_link')) and exists (select 1 from areas where id = test.id('tr_ar')),
@@ -2671,16 +2697,16 @@ begin
   perform set_config('app.user_id', test.id('c')::text, false);
   insert into folders (space_id, title) values (sp, 'Folder 3') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Sub 3') returning id into sub;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 3') returning id into t_sep;
-  insert into tasks (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 3') returning id into t_in;
-  update tasks set archived_at = now() where id = t_sep;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 3') returning id into t_sep;
+  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 3') returning id into t_in;
+  update documents set archived_at = now() where id = t_sep;
   update folders set archived_at = now() where id = sub;
-  update tasks set deleted_at = now() - interval '50 days' where id = t_sep;
+  update documents set deleted_at = now() - interval '50 days' where id = t_sep;
   update folders set deleted_at = now() - interval '45 days' where id = sub;
   update folders set deleted_at = now() - interval '40 days' where id = f;
   perform set_config('app.user_id', '', false);
   perform purge_trash(interval '30 days');
-  perform test.check(not exists (select 1 from folders where id in (f, sub)) and not exists (select 1 from tasks where id in (t_sep, t_in))
+  perform test.check(not exists (select 1 from folders where id in (f, sub)) and not exists (select 1 from documents where id in (t_sep, t_in))
                      and not exists (select 1 from revisions where entity_id in (f, sub, t_sep, t_in)),
                      'purge_trash removes a folder and its archived, separately trashed item and subfolder once all are due');
   perform test.check(current_setting('app.system_move', true) = '', 'purge_trash clears app.system_move');
@@ -3017,20 +3043,20 @@ begin
   insert into tasks (space_id, title, deleted_at)
     values (test.id('space_team'), 'trashed recently', now() - interval '10 days')
     returning id into young;
-  -- folder P trashed long ago: purge removes it with its subfolder and every item in them (task_p
-  -- and task_q are not trashed themselves)
+  -- folder P trashed long ago: purge removes it with its subfolder and every item in them (doc_plan
+  -- and doc_x are not trashed themselves)
   -- links between ends that are trashed later: purge must not fail on them or on link_log
   insert into projects (space_id, title) values (test.id('space_team'), 'Old project') returning id into pr;
   insert into areas (space_id, title) values (test.id('space_team'), 'Old area') returning id into ar;
   insert into project_areas (space_id, project_id, area_id) values (test.id('space_team'), pr, ar);
-  insert into item_links (space_id, project_id, item_id) values (test.id('space_team'), pr, test.id('task_p'));
+  insert into item_links (space_id, project_id, item_id) values (test.id('space_team'), pr, test.id('doc_plan'));
   update projects set deleted_at = now() - interval '40 days' where id = pr;
   update areas set deleted_at = now() - interval '40 days' where id = ar;
   update folders set deleted_at = now() - interval '40 days' where id = test.id('folder_p');
   -- a trashed space with a folder, an item, a project linked to it, and its link log
   insert into spaces (title, created_by) values ('Old space', test.id('a')) returning id into old_space;
   insert into folders (space_id, title) values (old_space, 'F');
-  insert into tasks (space_id, home, folder_id, title)
+  insert into documents (space_id, home, folder_id, title)
     values (old_space, 'resources', (select id from folders where space_id = old_space), 'In old space') returning id into old_task;
   insert into projects (space_id, title) values (old_space, 'Old space project');
   insert into item_links (space_id, project_id, item_id)
@@ -3045,20 +3071,19 @@ begin
   -- is not logged as unlinks
   perform test.check(not exists (select 1 from link_log where owner_id in (pr, ar) or target_id in (pr, ar)),
                      'purge_trash removes the link log of purged objects and logs no unlinks');
-  perform test.check(not exists (select 1 from link_log where target_id = test.id('task_p')),
+  perform test.check(not exists (select 1 from link_log where target_id = test.id('doc_plan')),
                      'purge_trash removes the link log of items purged with their folder');
   perform test.check(exists (select 1 from tasks where id = young), 'purge_trash keeps items trashed more recently than the interval');
   perform test.check(not exists (select 1 from folders where id in (test.id('folder_p'), test.id('folder_q')))
-                     and not exists (select 1 from tasks where id in (test.id('task_p'), test.id('task_q')))
+                     and not exists (select 1 from documents where id in (test.id('doc_plan'), test.id('doc_x')))
                      and not exists (select 1 from documents where id = test.id('doc_q'))
-                     and not exists (select 1 from events where id = test.id('event_q'))
                      and not exists (select 1 from revisions where entity_id in (test.id('folder_p'), test.id('folder_q'),
-                                     test.id('task_q'), test.id('task_p'), test.id('doc_q'), test.id('event_q'))),
+                                     test.id('doc_x'), test.id('doc_plan'), test.id('doc_q'))),
                      'purge_trash removes an old trashed folder with its subfolders, items and versions');
   perform test.check(not exists (select 1 from projects where id = pr) and not exists (select 1 from areas where id = ar)
                      and not exists (select 1 from revisions where entity_id in (pr, ar)),
                      'purge_trash removes old trashed projects and areas with their versions');
-  perform test.check(not exists (select 1 from spaces where id = old_space) and not exists (select 1 from tasks where id = old_task)
+  perform test.check(not exists (select 1 from spaces where id = old_space) and not exists (select 1 from documents where id = old_task)
                      and not exists (select 1 from revisions where space_id = old_space),
                      'purge_trash removes an old trashed space with its folders, items and revisions');
   perform test.check(exists (select 1 from spaces where id = test.id('space_team')), 'purge_trash keeps the live space');
@@ -3075,28 +3100,52 @@ begin
   perform set_config('app.user_id', test.id('a')::text, false);
   insert into folders (space_id, title) values (sp, 'Doomed') returning id into f;
   insert into folders (space_id, title) values (sp, 'Kept') returning id into g;
-  insert into tasks (space_id, title) values (sp, 'Survivor') returning id into t;
-  update tasks set home = 'resources', folder_id = f where id = t;        -- v2: in Doomed
-  update tasks set home = 'resources', folder_id = g where id = t;        -- v3: in Kept
-  update tasks set home = 'inbox', folder_id = null where id = t;         -- v4: Inbox
+  insert into documents (space_id, title) values (sp, 'Survivor') returning id into t;
+  update documents set home = 'resources', folder_id = f where id = t;        -- v2: in Doomed
+  update documents set home = 'resources', folder_id = g where id = t;        -- v3: in Kept
+  update documents set home = 'inbox', folder_id = null where id = t;         -- v4: Inbox
   perform set_config('app.user_id', '', false);
   update folders set deleted_at = now() - interval '40 days' where id = f;
   perform purge_trash(interval '30 days');
   perform test.check(not folder_exists(f) and folder_exists(g), 'folder_exists tells a purged folder from a live one');
   perform test.as_user('a');
-  update tasks set title = 'Survivor 2' where id = t;                     -- v5
-  n := restore_revision('task', t, 2);
-  perform test.check((select home = 'inbox' and folder_id is null and title = 'Survivor' and version = n from tasks where id = t)
+  update documents set title = 'Survivor 2' where id = t;                     -- v5
+  n := restore_revision('document', t, 2);
+  perform test.check((select home = 'inbox' and folder_id is null and title = 'Survivor' and version = n from documents where id = t)
                      and (select restored_from = 2 from revisions where entity_id = t and version = n),
                      'restoring an item version whose folder was deleted forever restores it into the Inbox');
   perform test.as_admin();
   update folders set deleted_at = now() where id = g;
   perform test.as_user('a');
-  n := restore_revision('task', t, 3);
-  perform test.check((select home = 'resources' and folder_id = g from tasks where id = t),
+  n := restore_revision('document', t, 3);
+  perform test.check((select home = 'resources' and folder_id = g from documents where id = t),
                      'restore_revision keeps a snapshot folder that still exists in the trash');
   perform test.as_admin();
   update folders set deleted_at = null where id = g;
+end $$;
+
+-- a task or event snapshot from Resources (before 0008) restores into its kind's home, without a folder
+do $$
+declare sp uuid := test.id('space_team'); f uuid; t uuid; e uuid; n int;
+begin
+  perform set_config('app.user_id', test.id('a')::text, false);
+  insert into folders (space_id, title) values (sp, 'Old home') returning id into f;
+  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Old snapshot task') returning id into t;
+  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
+    values (sp, 'calendar', 'Old snapshot event', now(), now(), localtimestamp, localtimestamp) returning id into e;
+  update tasks set home = 'inbox' where id = t;
+  update events set home = 'inbox' where id = e;
+  perform set_config('app.user_id', '', false);
+  update revisions set snapshot = snapshot || jsonb_build_object('home', 'resources', 'folder_id', f)
+   where entity_id in (t, e) and version = 1;
+  perform test.as_user('a');
+  n := restore_revision('task', t, 1);
+  perform test.check((select home = 'tasks' and folder_id is null from tasks where id = t),
+                     'restoring a task snapshot from a folder restores it into Tasks');
+  n := restore_revision('event', e, 1);
+  perform test.check((select home = 'calendar' and folder_id is null from events where id = e),
+                     'restoring an event snapshot from a folder restores it into the Calendar');
+  perform test.as_admin();
 end $$;
 select test.as_admin();
 
@@ -4928,6 +4977,9 @@ begin
                        where owner_id = p and target_id = d1 and op = 'linked'),
                      't5_link_check / t9_log: a link to an id with a dormant task row targets its live kind');
   delete from item_links where project_id = p and item_id = d1;
+  perform test.check((select count(*) = 1 and bool_and(target_type = 'document') from link_log
+                       where owner_id = p and target_id = d1 and op = 'unlinked'),
+                     't9_log: unlinking an id with a dormant task row logs unlinked with its live kind (document)');
   perform test.fails_c(format('select delete_forever(''task'', %L)', d1),
                        'delete_forever of a dormant row: not found', 'P0002', 'not_found');
   perform test.as_admin();
@@ -5024,6 +5076,67 @@ begin
   end;
   perform test.check(v_probe = array['zz_guard_probe2'], 'the guard lint ignores dormant inside a /* */ comment');
 end $$;
+
+-- System marks (0008): a system change keeps the last editor, writes a system revision without
+-- authors and keeps a supplied deleted_by / archived_by; only the table owner marks a row.
+select test.as_user('a');
+do $$
+declare t uuid;
+begin
+  insert into tasks (space_id, home, title) values (test.id('space_team'), 'tasks', 'System mark') returning id into t;
+  perform set_config('t.sys_task', t::text, false);
+  perform test.fails(format('select mark_system_change(''task'', %L)', t),
+                     'organizer_app cannot call mark_system_change', '42501', 'permission denied');
+  perform test.fails('select * from system_marks', 'organizer_app cannot read system_marks', '42501', 'permission denied');
+  perform test.check(not has_function_privilege('organizer_auth', 'mark_system_change(entity_type, uuid)', 'execute'),
+                     'organizer_auth cannot call mark_system_change');
+end $$;
+select test.as_admin();
+do $$
+declare t uuid := test.id('sys_task'); v int; r revisions;
+begin
+  v := (select version from tasks where id = t);
+  perform set_config('app.user_id', test.id('c')::text, true);
+  perform mark_system_change('task', t);
+  update tasks set home = 'inbox', deleted_at = now(), deleted_by = test.id('b'),
+                   archived_at = now(), archived_by = null where id = t;
+  delete from system_marks where txid = txid_current();
+  perform set_config('app.user_id', '', true);
+  select * into r from revisions where entity_id = t and version = v + 1;
+  perform test.check((select updated_by = test.id('a') and deleted_by = test.id('b') and archived_by is null
+                        from tasks where id = t),
+                     'a marked system change keeps updated_by and the supplied deleted_by / archived_by');
+  perform test.check(r.source = 'system' and r.author_ids = '{}' and r.contributor_ids = '{}'
+                     and r.created_by is null and 'home' = any (r.changed_fields),
+                     'a marked system change writes a system revision with no authors and no creator');
+  update tasks set deleted_at = null, archived_at = null where id = t;
+  perform set_config('app.user_id', test.id('c')::text, true);
+  update tasks set title = 'System mark 2' where id = t;
+  perform set_config('app.user_id', '', true);
+  perform test.check((select updated_by = test.id('c') from tasks where id = t)
+                     and (select source = 'user' from revisions where entity_id = t order by version desc limit 1),
+                     'an unmarked change is the user''s again');
+end $$;
+
+-- Trash sections (0008): a task in Tasks is listed under tasks, an event in the Calendar under calendar
+select test.as_user('a');
+do $$
+declare t uuid; e uuid;
+begin
+  insert into tasks (space_id, home, title) values (test.id('space_team'), 'tasks', 'Section task') returning id into t;
+  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
+    values (test.id('space_team'), 'calendar', 'Section event', now(), now(), localtimestamp, localtimestamp) returning id into e;
+  update tasks set deleted_at = now() where id = t;
+  update events set deleted_at = now() where id = e;
+  perform test.check((select array_agg(id) from list_trash(test.id('space_team'), 'tasks') where id in (t, e)) = array[t]
+                     and (select array_agg(id) from list_trash(test.id('space_team'), 'calendar') where id in (t, e)) = array[e]
+                     and not exists (select 1 from list_trash(test.id('space_team'), 'resources') where id in (t, e))
+                     and (select count(*) from list_trash(test.id('space_team')) where id in (t, e)) = 2,
+                     'list_trash: a task in Tasks is in section tasks, an event in the Calendar in calendar, neither in resources');
+  update tasks set deleted_at = null where id = t;
+  update events set deleted_at = null where id = e;
+end $$;
+select test.as_admin();
 
 -- Registry consistency over everything the tests above did (creates, edits, restores, completions,
 -- checkpoints, moves, trash, purge): every row of the six tables has its registry row of its kind, every

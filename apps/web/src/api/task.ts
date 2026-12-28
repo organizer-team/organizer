@@ -148,6 +148,8 @@ export interface CreateTaskInput {
   title: string;
   /** Project/area page: stored in Resources and linked (`linkTo`). */
   linkTo?: Owner[];
+  /** `inbox`: the Inbox capture (ADR-037); absent: Tasks. */
+  home?: 'inbox';
   /** Tasks with the Today filter: due today. */
   dueDate?: string;
 }
@@ -167,6 +169,7 @@ export function useCreateTask(spaceId: string) {
         body: {
           spaceId,
           title: v.title,
+          ...(v.home ? { home: v.home } : {}),
           ...(v.linkTo && v.linkTo.length > 0 ? { linkTo: v.linkTo } : {}),
           ...(v.dueDate ? { dueDate: v.dueDate } : {}),
         },
@@ -185,7 +188,7 @@ export function useCreateTask(spaceId: string) {
         done: false,
         completedAt: null,
         dueDate: v.dueDate ?? null,
-        home: v.linkTo && v.linkTo.length > 0 ? 'resources' : 'inbox',
+        home: v.home ?? 'tasks',
         folderId: null,
         homePath: [],
         assignee: null,

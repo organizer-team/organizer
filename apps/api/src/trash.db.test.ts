@@ -228,9 +228,9 @@ describe.skipIf(!adminUrl)(
         title: 'Sub',
         parentId: f.id,
       });
-      await create(t.editor, 'tasks', { spaceId: t.space, title: 'In F', folderId: f.id });
+      await create(t.editor, 'documents', { spaceId: t.space, title: 'In F', folderId: f.id });
       await create(t.editor, 'documents', { spaceId: t.space, title: 'In Sub', folderId: sub.id });
-      const sep = await create(t.editor, 'tasks', {
+      const sep = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'Sep_arate',
         folderId: f.id,
@@ -240,12 +240,13 @@ describe.skipIf(!adminUrl)(
       const inbox = await create(t.editor, 'events', {
         spaceId: t.space,
         title: 'Inbox event',
+        home: 'inbox',
         timezone: 'UTC',
         startLocal: '2027-01-01T10:00',
         endLocal: '2027-01-01T11:00',
       });
       for (const [path, o] of [
-        ['tasks', sep],
+        ['documents', sep],
         ['folders', f],
         ['projects', pr],
         ['areas', ar],
@@ -276,6 +277,41 @@ describe.skipIf(!adminUrl)(
       expect(err(await call('GET', `/api/spaces/${t.space}/trash?section=x`, t.viewer))).toEqual([
         400,
         { error: 'invalid_request' },
+      ]);
+      // a task in Tasks is listed under tasks, an event in the Calendar under calendar, neither in
+      // resources (0008)
+      const task = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Sent task' });
+      const ev = await create(t.editor, 'events', {
+        spaceId: t.space,
+        title: 'Cal event',
+        timezone: 'UTC',
+        startLocal: '2027-01-01T10:00',
+        endLocal: '2027-01-01T11:00',
+      });
+      expect((await call('DELETE', `/api/tasks/${task.id}`, t.editor)).statusCode).toBe(204);
+      expect((await call('DELETE', `/api/events/${ev.id}`, t.editor)).statusCode).toBe(204);
+      expect((await trash(t.viewer, t.space, '?section=tasks')).map((e) => e.id)).toEqual([
+        task.id,
+      ]);
+      expect((await trash(t.viewer, t.space, '?section=calendar')).map((e) => e.id)).toEqual([
+        ev.id,
+      ]);
+      expect((await trash(t.viewer, t.space, '?section=resources')).map((e) => e.id)).toEqual([
+        f.id,
+        sep.id,
+      ]);
+      // a task in the Inbox stays in section inbox, not tasks
+      const inboxTask = await create(t.editor, 'tasks', {
+        spaceId: t.space,
+        title: 'Inbox task',
+        home: 'inbox',
+      });
+      expect((await call('DELETE', `/api/tasks/${inboxTask.id}`, t.editor)).statusCode).toBe(204);
+      expect((await trash(t.viewer, t.space, '?section=inbox')).map((e) => e.id)).toContain(
+        inboxTask.id,
+      );
+      expect((await trash(t.viewer, t.space, '?section=tasks')).map((e) => e.id)).toEqual([
+        task.id,
       ]);
       // the search is literal and case-insensitive
       expect((await trash(t.viewer, t.space, '?q=50%25')).map((e) => e.id)).toEqual([f.id]);
@@ -333,11 +369,15 @@ describe.skipIf(!adminUrl)(
           links: unknown;
         },
       ).toMatchObject({ links: { projects: [], items: [] } });
-      // a task hidden by a trashed folder is not itself an entry: 404; the folder is
+      // a document hidden by a trashed folder is not itself an entry: 404; the folder is
       const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
-      const inF = await create(t.editor, 'tasks', { spaceId: t.space, title: 'x', folderId: f.id });
+      const inF = await create(t.editor, 'documents', {
+        spaceId: t.space,
+        title: 'x',
+        folderId: f.id,
+      });
       await call('DELETE', `/api/folders/${f.id}`, t.editor);
-      expect((await call('GET', `/api/trash/tasks/${inF.id}`, t.viewer)).statusCode).toBe(404);
+      expect((await call('GET', `/api/trash/documents/${inF.id}`, t.viewer)).statusCode).toBe(404);
       expect((await call('GET', `/api/trash/folders/${f.id}`, t.viewer)).json()).toMatchObject({
         id: f.id,
       });
@@ -527,17 +567,23 @@ describe.skipIf(!adminUrl)(
       expect((await call('GET', `/api/tasks/${x.id}`, t.viewer)).statusCode).toBe(200);
       // a folder: hidden items go with it, a separately trashed item moves to the Inbox (still trashed)
       const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
-      const hidden = await create(t.editor, 'tasks', {
+      const hidden = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'H',
         folderId: f.id,
       });
-      const sep = await create(t.editor, 'tasks', { spaceId: t.space, title: 'S', folderId: f.id });
-      await call('DELETE', `/api/tasks/${sep.id}`, t.editor);
+      const sep = await create(t.editor, 'documents', {
+        spaceId: t.space,
+        title: 'S',
+        folderId: f.id,
+      });
+      await call('DELETE', `/api/documents/${sep.id}`, t.editor);
       await call('DELETE', `/api/folders/${f.id}`, t.editor);
       expect((await call('DELETE', `/api/trash/folders/${f.id}`, t.owner)).statusCode).toBe(204);
-      expect((await adminQuery(`select 1 from tasks where id = $1`, [hidden.id])).rowCount).toBe(0);
-      const moved = await call('GET', `/api/trash/tasks/${sep.id}`, t.viewer);
+      expect(
+        (await adminQuery(`select 1 from documents where id = $1`, [hidden.id])).rowCount,
+      ).toBe(0);
+      const moved = await call('GET', `/api/trash/documents/${sep.id}`, t.viewer);
       expect(moved.json()).toMatchObject({ home: 'inbox', folderId: null });
       expect((await trash(t.viewer, t.space, '?section=inbox')).map((e) => e.id)).toEqual([sep.id]);
     });
@@ -624,7 +670,7 @@ describe.skipIf(!adminUrl)(
         // as the API's archive of a folder: FOR UPDATE, then archived_at
         await c.query(`select 1 from folders where id = $1 for update`, [f.id]);
         await c.query(`update folders set archived_at = now() where id = $1`, [f.id]);
-        const created = call('POST', '/api/tasks', t.editor, {
+        const created = call('POST', '/api/documents', t.editor, {
           spaceId: t.space,
           title: 'late',
           folderId: f.id,

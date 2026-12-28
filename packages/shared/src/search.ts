@@ -38,10 +38,11 @@ export const SearchSnippet = z.object({
 export type SearchSnippet = z.infer<typeof SearchSnippet>;
 
 /**
- * Where a result lives (NV-05 place filter): an item's own home (`inbox` | `resources`), a folder
+ * Where a result lives (NV-05 place filter): an item's own home (`inbox` | `resources` | `tasks` |
+ * `calendar`), a folder
  * `resources`, a project `project`, an area `area`. Archived rows keep their real home (`archived`).
  */
-export const SearchHome = z.enum(['inbox', 'resources', 'project', 'area']);
+export const SearchHome = z.enum(['inbox', 'resources', 'tasks', 'calendar', 'project', 'area']);
 export type SearchHome = z.infer<typeof SearchHome>;
 
 /**

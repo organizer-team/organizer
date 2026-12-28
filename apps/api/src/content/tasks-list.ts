@@ -1,4 +1,4 @@
-import type { DB } from '@organizer/db';
+import type { DB, ItemHome } from '@organizer/db';
 import { TaskListEntry, type TaskListLink, type TasksListQuery } from '@organizer/shared';
 import { sql, type RawBuilder, type Transaction } from 'kysely';
 import { z } from 'zod';
@@ -29,7 +29,7 @@ interface ListRow {
   description: string;
   status: 'todo' | 'in_progress' | 'done';
   due_date: string | null;
-  home: 'inbox' | 'resources';
+  home: ItemHome;
   folder_id: string | null;
   version: number;
   created_at: Date;
@@ -155,7 +155,12 @@ export async function listTasks(
   if (q.areaId !== undefined) await requireScope(trx, spaceId, 'area', q.areaId);
   if (q.folderId !== undefined) await requireScope(trx, spaceId, 'folder', q.folderId);
 
-  const where: RawBuilder<unknown>[] = [sql`t.space_id = ${spaceId}`, activeInList('task')];
+  // an unsent task without a due date is only in the Inbox (capture-classify.md 3)
+  const where: RawBuilder<unknown>[] = [
+    sql`t.space_id = ${spaceId}`,
+    activeInList('task'),
+    sql`not (t.home = 'inbox' and t.due_date is null)`,
+  ];
   if (q.status !== undefined) where.push(sql`t.status = any(${q.status}::task_status[])`);
   // D4 "Hide done": an explicit status list wins over includeDone
   if (q.includeDone !== true && !(q.status ?? []).includes('done')) {

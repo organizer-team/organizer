@@ -1,6 +1,6 @@
 import { ApiError } from '@organizer/shared';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { screen, within } from 'storybook/test';
+import { expect, screen, within } from 'storybook/test';
 import { personalSpace, sampleSpaces } from '../fixtures.ts';
 import { ArchivePage } from '../pages/ArchivePage.tsx';
 import { InboxPage } from '../pages/InboxPage.tsx';
@@ -121,14 +121,30 @@ const moveDialog: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
-    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Meeting notes' }));
     await userEvent.click(
       within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
         name: 'Move',
       }),
     );
-    await screen.findByRole('dialog', { name: 'Move “Call the plumber” to…' });
+    await screen.findByRole('dialog', { name: 'Move “Meeting notes” to…' });
     await screen.findByRole('button', { name: 'Japan' });
+  },
+};
+/** Tasks and events have their own homes: Move is disabled while the selection holds no document. */
+const moveDisabledForTasks: Story = {
+  render: inbox.render,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Dentist' }));
+    const move = () =>
+      within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
+        name: 'Move',
+      });
+    await expect(move()).toBeDisabled();
+    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Meeting notes' }));
+    await expect(move()).toBeEnabled();
   },
 };
 const linkDialog: Story = {
@@ -199,7 +215,7 @@ const resources: Story = {
       folderEntry(tree[2]!, { itemCount: 12 }),
       itemEntry(docItem(5, { title: 'Packing list' })),
       {
-        ...itemEntry(taskItem(6, { title: 'Book flights' })),
+        ...itemEntry(docItem(6, { title: 'Flight notes' })),
         links: [{ id: uuid(2001), title: 'Home', kind: 'area' }],
       },
     ]),
@@ -354,6 +370,7 @@ export const MoveDialogLightCalm = variant(moveDialog, 'lightCalm');
 export const MoveDialogLightVivid = variant(moveDialog, 'lightVivid');
 export const MoveDialogDarkCalm = variant(moveDialog, 'darkCalm');
 export const MoveDialogDarkVivid = variant(moveDialog, 'darkVivid');
+export const MoveDisabledForTasks = variant(moveDisabledForTasks, 'lightCalm');
 export const LinkDialogLightCalm = variant(linkDialog, 'lightCalm');
 export const LinkDialogLightVivid = variant(linkDialog, 'lightVivid');
 export const LinkDialogDarkCalm = variant(linkDialog, 'darkCalm');

@@ -28,6 +28,7 @@ import { useMe } from '../api/hooks.ts';
 import { itemsOf, useCounts, useMembers } from '../api/para.ts';
 import { useFormerMembers } from '../api/people.ts';
 import {
+  canFile,
   refOf,
   refreshStorage,
   titleOf,
@@ -77,7 +78,7 @@ export function InboxPage() {
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/inbox`;
   return (
-    <PanelLayout base={base}>
+    <PanelLayout base={base} home="inbox">
       <InboxContent spaceId={spaceId} base={base} />
     </PanelLayout>
   );
@@ -232,7 +233,11 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       e.preventDefault();
       if (k === 'e') h.run(targets, { kind: 'archive' });
       else if (k === 'l') setDialog({ kind: e.shiftKey ? 'linkFile' : 'link', items: targets });
-      else setDialog({ kind: 'move', items: targets });
+      else {
+        // only documents go into folders (tasks and events live in Tasks and Calendar)
+        const files = targets.filter(canFile);
+        if (files.length > 0) setDialog({ kind: 'move', items: files });
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -321,7 +326,10 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 onFocus={() => setCursor(item.id)}
                 onLink={() => setDialog({ kind: 'link', items: targetsFor(item) })}
                 onLinkFile={() => setDialog({ kind: 'linkFile', items: targetsFor(item) })}
-                onMove={() => setDialog({ kind: 'move', items: targetsFor(item) })}
+                onMove={() => {
+                  const files = targetsFor(item).filter(canFile);
+                  if (files.length > 0) setDialog({ kind: 'move', items: files });
+                }}
                 onArchive={() => run(targetsFor(item), { kind: 'archive' })}
                 onDelete={() => run(targetsFor(item), { kind: 'trash' })}
                 meta={inboxMeta(item, { meId: me.data?.id, names })}
@@ -374,8 +382,10 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             <Button
               size="sm"
               variant="secondary"
-              disabled={selection.length === 0}
-              onClick={() => setDialog({ kind: 'move', items: selection.map(refOf) })}
+              disabled={!selection.some(canFile)}
+              onClick={() =>
+                setDialog({ kind: 'move', items: selection.map(refOf).filter(canFile) })
+              }
             >
               <FolderInput aria-hidden="true" />
               Move
@@ -402,8 +412,8 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       </section>
       <div className="mt-4 flex items-start gap-3">
         <p className="flex-1 text-[13px] text-muted">
-          Items created without a location land here. Move them to Resources, or link them to a
-          project or area.
+          Items you capture or add here stay here. Move them to Resources, or link them to a project
+          or area.
         </p>
         {canEdit && (
           <Button
@@ -543,9 +553,11 @@ function InboxRow({
       )}
       {canEdit && (
         <>
-          <Button size="sm" variant="secondary" title="Move to… (M)" onClick={onMove}>
-            Move to…
-          </Button>
+          {item.type === 'document' && (
+            <Button size="sm" variant="secondary" title="Move to… (M)" onClick={onMove}>
+              Move to…
+            </Button>
+          )}
           <RowMenu
             title={title}
             actions={[
@@ -613,7 +625,7 @@ export function InboxQuickAdd({
       // the dropdown's Document always opens the editor; the prefix only with Shift+Enter
       const openDoc = openIt || type === 'document';
       createDoc.mutate(
-        { title },
+        { title, home: 'inbox' },
         {
           onSuccess: (d) => {
             void refreshStorage(qc, spaceId);
@@ -628,7 +640,7 @@ export function InboxQuickAdd({
       return;
     }
     createTask.mutate(
-      { title },
+      { title, home: 'inbox' },
       {
         onSuccess: (t) => {
           void refreshStorage(qc, spaceId);

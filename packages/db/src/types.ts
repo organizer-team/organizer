@@ -302,6 +302,12 @@ export interface Spaces {
   version: Generated<number>;
 }
 
+export interface SystemMarks {
+  entity_id: string;
+  entity_type: EntityType;
+  txid: Int8;
+}
+
 export interface TaskCompletions {
   before_state: Json;
   completed_at: Generated<Timestamp>;
@@ -386,6 +392,7 @@ export interface DB {
   space_invites: SpaceInvites;
   space_members: SpaceMembers;
   spaces: Spaces;
+  system_marks: SystemMarks;
   task_completions: TaskCompletions;
   tasks: Tasks;
   undo_marks: UndoMarks;
