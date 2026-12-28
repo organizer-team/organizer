@@ -88,11 +88,13 @@ export type ArchiveQuery = z.infer<typeof ArchiveQuery>;
 
 /** One archived object (its own `archivedAt` set, not in the trash), newest first. */
 export const ArchiveEntry = z.object({
-  type: z.enum(['project', 'area', 'folder', 'document', 'task', 'event']),
+  type: z.enum(['project', 'area', 'folder', 'document', 'task', 'event', 'inbox']),
   id: z.uuid(),
   title: z.string(),
   archivedAt: Timestamp,
   archivedBy: z.uuid().nullable(),
+  /** Inbox entries: the first non-blank line of the text (for an entry without a title). */
+  firstLine: z.string().optional(),
   /** Projects: `active` | `completed`. */
   status: z.enum(['active', 'completed']).optional(),
   /** Projects and areas: linked items not in the trash (archived ones included). */

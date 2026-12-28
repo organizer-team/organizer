@@ -360,11 +360,13 @@ const typeLabels: Record<ActivityTarget['type'], string> = {
   document: 'Document',
   task: 'Task',
   event: 'Event',
+  inbox: 'Inbox entry',
 };
 
 const fieldLabels: Record<string, string> = {
   title: 'title',
   name: 'name',
+  text: 'text',
   description: 'description',
   dueDate: 'due date',
   status: 'status',
@@ -398,7 +400,11 @@ export function changedText(fields: readonly string[]): string {
 }
 
 const titleOf = (t: { title: string; type: string }) =>
-  t.title.trim() === '' ? (t.type === 'document' ? 'Untitled' : '(untitled)') : t.title;
+  t.title.trim() === ''
+    ? t.type === 'document' || t.type === 'inbox'
+      ? 'Untitled'
+      : '(untitled)'
+    : t.title;
 
 /** Verb, the shown object and the meta line of an entry (WActivity.dc.html). */
 export function describe(e: ActivityEntry): {
@@ -519,6 +525,13 @@ function TargetTitle({
     case 'document':
       return (
         <Link to={documentPath(entrySpace, target.id)} state={from} className={titleClass}>
+          {label}
+        </Link>
+      );
+    // an inbox entry has no page of its own yet (PR 12): the Inbox, where it lives
+    case 'inbox':
+      return (
+        <Link to={`/s/${entrySpace}/inbox`} className={titleClass}>
           {label}
         </Link>
       );

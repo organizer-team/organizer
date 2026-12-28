@@ -22,9 +22,11 @@ import {
   activeInList,
   archivedInList,
   getLive,
+  firstLineExpr,
   ITEM_KINDS,
   liveFoldersCte,
   parse,
+  PATH,
   TABLE,
   type ItemKind,
 } from '../content/store.js';
@@ -57,6 +59,7 @@ interface LinkedRow {
   all_day?: boolean | null;
   start_date?: string | null;
   deadline?: string | null;
+  first_line?: string | null;
 }
 
 const isoOf = (d: Date | string) => new Date(d).toISOString();
@@ -77,6 +80,7 @@ function extras(r: LinkedRow) {
     out.startDate = r.start_date ?? null;
   }
   if (r.type === 'project' && r.deadline !== undefined) out.deadline = r.deadline;
+  if (r.type === 'inbox') out.firstLine = r.first_line ?? '';
   return out;
 }
 
@@ -110,7 +114,8 @@ async function linkedItems(
            ${kind === 'event' ? sql`t.start_at` : sql`null::timestamptz`} as starts_at,
            ${kind === 'event' ? sql`t.end_at` : sql`null::timestamptz`} as ends_at,
            ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
-           ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date
+           ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date,
+           ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
       from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${activeInList(kind)}`;
   const { rows } = await sql<LinkedRow>`
@@ -286,7 +291,7 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
   // An item's home (with its folder path) and the active projects and areas it is linked to, in the
   // order they were linked.
   for (const kind of ITEM_KINDS) {
-    app.get(`/api/${TABLE[kind]}/:id/links`, async (request) => {
+    app.get(`/api/${PATH[kind]}/:id/links`, async (request) => {
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
       const result = await tx(me.id, async (trx) => {

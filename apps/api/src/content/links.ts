@@ -6,7 +6,8 @@ import { after, appendInResources, getLive, requireLiveSpace, type ItemKind } fr
 
 /**
  * Links (ADR-020, para-model b.4, g, i.2): project ↔ area (`project_areas`, a position on each side)
- * and project, area or folder → document, task or event (`item_links`). Links are not entities: no
+ * and project, area or folder → document, task, event or inbox entry (`item_links`; a folder links
+ * documents only, and projects and areas link inbox entries, ADR-036). Links are not entities: no
  * version, no revision; the database logs adds and removes in `link_log` and checks the rules
  * (t5_link_check: both ends active, folder targets in Resources, no duplicate). Every function runs
  * inside `withUserTx`, so RLS decides visibility (404) and write permission (403).
@@ -51,7 +52,9 @@ async function withKind(
   row: ItemLinkRow,
 ): Promise<{ table: 'item_links'; row: ItemLinkRow; kind: ItemKind }> {
   const kind = await registryKind(trx, row.item_id);
-  if (kind !== 'document' && kind !== 'task' && kind !== 'event') throw notFound();
+  if (kind !== 'document' && kind !== 'task' && kind !== 'event' && kind !== 'inbox') {
+    throw notFound();
+  }
   return { table: 'item_links', row, kind };
 }
 
@@ -158,7 +161,13 @@ export async function addLink(
   const owner = await getLive(trx, from.type, from.id);
   await requireEditor(trx, owner.space_id); // a viewer: 403 before any 404/409/422 of the target
   const kind = await registryKind(trx, to.id);
-  if (kind !== 'area' && kind !== 'document' && kind !== 'task' && kind !== 'event') {
+  if (
+    kind !== 'area' &&
+    kind !== 'document' &&
+    kind !== 'task' &&
+    kind !== 'event' &&
+    kind !== 'inbox'
+  ) {
     throw notFound();
   }
   if (to.type !== undefined && to.type !== kind) throw notFound();

@@ -4,6 +4,7 @@ import {
   CalendarEvent,
   DocumentMeta,
   EntityBase,
+  InboxEntry,
   ListQuery,
   page,
   Position,
@@ -62,7 +63,7 @@ export const Folder = z.object({
 });
 export type Folder = z.infer<typeof Folder>;
 
-export const ItemType = z.enum(['document', 'task', 'event']);
+export const ItemType = z.enum(['document', 'task', 'event', 'inbox']);
 export type ItemType = z.infer<typeof ItemType>;
 
 /** An item with its `type` (Inbox list, Resources entries). */
@@ -81,10 +82,11 @@ export const InboxItem = z.discriminatedUnion('type', [
   DocumentMeta.extend({ type: z.literal('document'), links: z.array(TaskListLink) }),
   Task.extend({ type: z.literal('task'), links: z.array(TaskListLink) }),
   CalendarEvent.extend({ type: z.literal('event'), links: z.array(TaskListLink) }),
+  InboxEntry.extend({ type: z.literal('inbox'), links: z.array(TaskListLink) }),
 ]);
 export type InboxItem = z.infer<typeof InboxItem>;
 
-/** `GET /api/spaces/:id/inbox`: documents, tasks and events mixed, newest arrival first. */
+/** `GET /api/spaces/:id/inbox`: documents, tasks, events and inbox entries mixed, newest arrival first. */
 export const InboxPage = page(InboxItem);
 export type InboxPage = z.infer<typeof InboxPage>;
 

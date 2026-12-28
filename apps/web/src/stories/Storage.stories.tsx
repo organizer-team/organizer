@@ -13,6 +13,7 @@ import {
   eventItem,
   folderEntry,
   folderNode,
+  inboxEntryItem,
   itemEntry,
   linkEntry,
   taskItem,
@@ -98,6 +99,20 @@ const variant = (story: Story, combo: keyof typeof combos): Story => ({
 
 const inbox: Story = {
   render: screenAt('inbox', { 'GET /api/spaces/:id/inbox': page(inboxRows) }),
+};
+/** An inbox entry (capture-classify PR 7): its title, else the first line of its text; no link. */
+const inboxWithEntries: Story = {
+  render: screenAt('inbox', {
+    'GET /api/spaces/:id/inbox': page([
+      inboxEntryItem(1, { title: 'Gift ideas for Mia' }),
+      inboxEntryItem(2, { text: 'Ask Sam about the lease\nand the deposit' }),
+      ...inboxRows,
+    ]),
+  }),
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText('Gift ideas for Mia')).toBeVisible();
+    await expect(canvas.getByText('Ask Sam about the lease')).toBeVisible();
+  },
 };
 const inboxEmpty: Story = { render: screenAt('inbox', { 'GET /api/spaces/:id/inbox': page([]) }) };
 const inboxError: Story = { render: screenAt('inbox', { 'GET /api/spaces/:id/inbox': 'error' }) };
@@ -334,6 +349,8 @@ export const InboxLightCalm = variant(inbox, 'lightCalm');
 export const InboxLightVivid = variant(inbox, 'lightVivid');
 export const InboxDarkCalm = variant(inbox, 'darkCalm');
 export const InboxDarkVivid = variant(inbox, 'darkVivid');
+export const InboxEntriesLightCalm = variant(inboxWithEntries, 'lightCalm');
+export const InboxEntriesDarkVivid = variant(inboxWithEntries, 'darkVivid');
 export const InboxEmptyLightCalm = variant(inboxEmpty, 'lightCalm');
 export const InboxEmptyLightVivid = variant(inboxEmpty, 'lightVivid');
 export const InboxEmptyDarkCalm = variant(inboxEmpty, 'darkCalm');

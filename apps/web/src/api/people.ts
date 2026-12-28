@@ -72,6 +72,9 @@ export function itemUrl(i: { type: string; id: string; spaceId: string }): strin
       return `${s}/documents/${i.id}`;
     case 'task':
       return `${s}/tasks/${i.id}`;
+    // an inbox entry has no page of its own yet (PR 12): the Inbox, where it lives
+    case 'inbox':
+      return `${s}/inbox`;
     default:
       return `${s}/calendar/events/${i.id}`;
   }

@@ -22,11 +22,19 @@ export const SearchQuery = ListQuery.extend({
 });
 export type SearchQuery = z.infer<typeof SearchQuery>;
 
-export const SearchItemType = z.enum(['project', 'area', 'folder', 'document', 'task', 'event']);
+export const SearchItemType = z.enum([
+  'project',
+  'area',
+  'folder',
+  'document',
+  'task',
+  'event',
+  'inbox',
+]);
 export type SearchItemType = z.infer<typeof SearchItemType>;
 
 /**
- * Up to 160 characters of a document's text around the first match; `match` is `[start, end)` of the
+ * Up to 160 characters of a document's or inbox entry's text around the first match; `match` is `[start, end)` of the
  * match in `text`, in UTF-16 code units (JavaScript string indexes), for highlighting.
  */
 export const SearchSnippet = z.object({
@@ -66,6 +74,8 @@ export const SearchItem = z.object({
   /** Tasks only: the due date (`YYYY-MM-DD` or null) and whether it is done. */
   dueDate: z.string().nullable().optional(),
   done: z.boolean().optional(),
+  /** Inbox entries: the first non-blank line of the text (for an entry without a title). */
+  firstLine: z.string().optional(),
   snippet: SearchSnippet.optional(),
 });
 export type SearchItem = z.infer<typeof SearchItem>;

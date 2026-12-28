@@ -97,6 +97,43 @@ export const DocumentMeta = z.object({
 });
 export type DocumentMeta = z.infer<typeof DocumentMeta>;
 
+/**
+ * An inbox entry (capture-classify.md 4, the kind `inbox`): a captured note, always in the Inbox (no
+ * folder). The title may be empty (shown as the first line of the text, else "Untitled"); `text` is
+ * plain text (at most 10 000 characters, ADR-038), edited with `baseVersion` like a task.
+ */
+export const InboxEntry = z.object({
+  ...EntityBase,
+  home: z.literal('inbox'),
+  folderId: z.null(),
+  title: z.string(),
+  text: z.string(),
+});
+export type InboxEntry = z.infer<typeof InboxEntry>;
+
+/** The first non-blank line of a text, trimmed, at most 200 characters (code points); '' if none. */
+export function firstLineOf(text: string): string {
+  for (const line of text.split('\n')) {
+    const v = line.trim();
+    if (v !== '') return Array.from(v).slice(0, 200).join('');
+  }
+  return '';
+}
+
+/**
+ * The label of an inbox entry wherever it is listed (capture-classify.md 4): its title, else the first
+ * non-blank line of its text (`text`, or a list's `firstLine`), else "Untitled".
+ */
+export function inboxEntryLabel(entry: {
+  title: string;
+  text?: string;
+  firstLine?: string;
+}): string {
+  const title = entry.title.trim();
+  if (title !== '') return title;
+  return firstLineOf(entry.firstLine ?? entry.text ?? '') || 'Untitled';
+}
+
 /** Task statuses (D4: no `cancelled`). */
 export const TaskStatus = z.enum(['todo', 'in_progress', 'done']);
 export type TaskStatus = z.infer<typeof TaskStatus>;
@@ -367,7 +404,10 @@ export type EventsQuery = z.infer<typeof EventsQuery>;
 
 // ---------------------------------------------------------------- bodies
 
-const DocumentTitle = z.string().trim().max(200);
+const DocumentTitle = z
+  .string()
+  .trim()
+  .refine((s) => Array.from(s).length <= 200, { message: 'At most 200 characters' });
 const ItemTitle = z.string().trim().min(1).max(200);
 
 /** A project or area to link a new item to (b.6). */
@@ -409,6 +449,32 @@ export const UpdateDocumentBody = z.strictObject({
   title: DocumentTitle.optional(),
 });
 export type UpdateDocumentBody = z.infer<typeof UpdateDocumentBody>;
+
+/** An inbox entry's text: plain text, at most 10 000 characters (ADR-038; Zod counts UTF-16 units). */
+// code points, as the database's char_length (ADR-038c)
+const InboxText = z
+  .string()
+  .refine((s) => Array.from(s).length <= 10000, { message: 'At most 10 000 characters' });
+
+/**
+ * `POST /api/inbox-entries`: the entry always goes to the Inbox (`home`, `folderId` and `position` are
+ * 400: strict). `linkTo` (projects and areas only; decided 2026-12-28): the links are added in the same
+ * transaction and the entry stays in the Inbox; any invalid target fails the whole create.
+ */
+export const CreateInboxEntryBody = z.strictObject({
+  spaceId: z.uuid(),
+  title: DocumentTitle.optional(),
+  text: InboxText.optional(),
+  linkTo: z.array(LinkTarget).max(100).optional(),
+});
+export type CreateInboxEntryBody = z.infer<typeof CreateInboxEntryBody>;
+
+export const UpdateInboxEntryBody = z.strictObject({
+  baseVersion: BaseVersion,
+  title: DocumentTitle.optional(),
+  text: InboxText.optional(),
+});
+export type UpdateInboxEntryBody = z.infer<typeof UpdateInboxEntryBody>;
 
 /**
  * Routine fields of a task create or PATCH (TK-09): `repeatRule` (null: stop repeating, the due date is
@@ -666,8 +732,14 @@ export const revisionDetail = <T extends z.ZodType>(snapshot: T) =>
 export const DocumentRevision = revisionDetail(DocumentMeta);
 export const TaskRevision = revisionDetail(Task);
 export const EventRevision = revisionDetail(CalendarEvent);
+export const InboxEntryRevision = revisionDetail(InboxEntry);
 /** Any revision detail; the most specific snapshot shapes are tried first. */
-export const RevisionDetail = z.union([TaskRevision, EventRevision, DocumentRevision]);
+export const RevisionDetail = z.union([
+  TaskRevision,
+  EventRevision,
+  InboxEntryRevision,
+  DocumentRevision,
+]);
 export type RevisionDetail = z.infer<typeof RevisionDetail>;
 
 /**
@@ -683,6 +755,7 @@ export const restoredObject = <T extends z.ZodObject>(object: T) =>
 export const RestoredDocument = restoredObject(DocumentMeta);
 export const RestoredTask = restoredObject(Task);
 export const RestoredEvent = restoredObject(CalendarEvent);
+export const RestoredInboxEntry = restoredObject(InboxEntry);
 
 /** `POST /api/<kind>/:id/revisions/:version/restore` body: the version the client saw. */
 export const RestoreRevisionBody = z.strictObject({ baseVersion: BaseVersion });

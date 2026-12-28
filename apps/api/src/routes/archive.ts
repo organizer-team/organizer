@@ -22,6 +22,7 @@ import { archiveContainer, archivePreview, archiveRow, unarchiveRow } from '../c
 import { decodeCursor, toPage } from '../content/cursor.js';
 import { toArea, toFolder, toProject } from '../content/para-map.js';
 import {
+  firstLineExpr,
   getLive,
   liveFoldersCte,
   parse,
@@ -32,7 +33,7 @@ import {
   type RowOf,
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { toDocument, toEvent, toTask } from './content.js';
+import { toDocument, toEvent, toInboxEntry, toTask } from './content.js';
 import { currentUser } from './me.js';
 
 /**
@@ -62,6 +63,7 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     ['document', 'documents', toDocument],
     ['task', 'tasks', toTask],
     ['event', 'events', toEvent],
+    ['inbox', 'inbox-entries', toInboxEntry],
     ['folder', 'folders', toFolder],
   ] as const;
   for (const [kind, path, toApi] of simple) {
@@ -113,6 +115,8 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     ['document', 'documents', toDocument, UnarchivedDocument],
     ['task', 'tasks', toTask, UnarchivedTask],
     ['event', 'events', toEvent, UnarchivedEvent],
+    // inbox entries never move (always the Inbox)
+    ['inbox', 'inbox-entries', toInboxEntry, null],
   ] as const;
   for (const [kind, path, toApi, Unarchived] of all) {
     const map = toApi as (row: RowOf[Kind]) => unknown;
@@ -151,17 +155,20 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
                ${kind === 'project' || kind === 'task' ? sql`t.status::text` : sql`null::text`} as status,
                ${kind === 'event' ? sql`t.start_at` : sql`null::timestamptz`} as starts_at,
                ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
-               ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date
+               ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date,
+               ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
           from ${sql.table(TABLE[kind])} t
          where t.space_id = ${id} and t.archived_at is not null and t.deleted_at is null and ${extra}`;
       // sections: an item's home (0008, as list_trash / trash_section); the Inbox holds every item
       // kind, Resources folders and documents, Tasks only tasks, the Calendar only events
-      const inHome = (kind: 'document' | 'task' | 'event', home: string) =>
+      const inHome = (kind: ItemKind, home: string) =>
         part(kind, sql`t.home = ${home}::item_home and ${notTrashedUnder('t.folder_id')}`);
       const parts: RawBuilder<unknown>[] = [];
       const want = (s: string) => q.section === undefined || q.section === s;
       if (want('inbox'))
-        parts.push(...(['document', 'task', 'event'] as const).map((k) => inHome(k, 'inbox')));
+        parts.push(
+          ...(['document', 'task', 'event', 'inbox'] as const).map((k) => inHome(k, 'inbox')),
+        );
       if (want('projects')) parts.push(part('project', sql`true`));
       if (want('areas')) parts.push(part('area', sql`true`));
       if (want('resources')) {
@@ -180,6 +187,7 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         starts_at: Date | null;
         all_day: boolean | null;
         start_date: string | null;
+        first_line: string | null;
       }>`
         ${liveFoldersCte(id)}
         select x.* from (${sql.join(parts, sql` union all `)}) x
@@ -200,7 +208,7 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       if (owners.length > 0) {
         const projectIds = owners.filter((r) => r.type === 'project').map((r) => r.id);
         const areaIds = owners.filter((r) => r.type === 'area').map((r) => r.id);
-        const countPart = (kind: 'document' | 'task' | 'event') => sql`
+        const countPart = (kind: ItemKind) => sql`
           select coalesce(l.project_id, l.area_id) as owner
             from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
            where (l.project_id = any(${projectIds}::uuid[]) or l.area_id = any(${areaIds}::uuid[]))
@@ -209,7 +217,7 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         const { rows: counted } = await sql<{ owner: string; n: number }>`
           ${liveFoldersCte(id)}
           select x.owner, count(*)::int as n from (${sql.join(
-            (['document', 'task', 'event'] as const).map(countPart),
+            (['document', 'task', 'event', 'inbox'] as const).map(countPart),
             sql` union all `,
           )}) x group by x.owner`.execute(trx);
         for (const c of counted) linkCounts.set(c.owner, c.n);
@@ -232,6 +240,7 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           ...(r.type === 'event' && r.starts_at !== null
             ? { startsAt: iso(r.starts_at), allDay: r.all_day === true, startDate: r.start_date }
             : {}),
+          ...(r.type === 'inbox' ? { firstLine: r.first_line ?? '' } : {}),
         }),
         (r) => [r.at_text, r.id],
       ),

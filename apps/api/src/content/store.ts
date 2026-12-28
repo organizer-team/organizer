@@ -4,6 +4,7 @@ import type {
   Documents,
   Events,
   Folders,
+  InboxEntries,
   ItemHome,
   Json,
   Projects,
@@ -42,7 +43,8 @@ import { isValidPosition, positionAfter } from './position.js';
  * them and everything under an archived folder.
  */
 
-export type ItemKind = 'document' | 'task' | 'event';
+/** The item kinds; `inbox` (0009) is an inbox entry (table inbox_entries, always in the Inbox). */
+export type ItemKind = 'document' | 'task' | 'event' | 'inbox';
 export type Kind = 'project' | 'area' | 'folder' | ItemKind;
 
 export const TABLE = {
@@ -52,11 +54,31 @@ export const TABLE = {
   document: 'documents',
   task: 'tasks',
   event: 'events',
+  inbox: 'inbox_entries',
 } as const;
 
-export const ITEM_KINDS: readonly ItemKind[] = ['document', 'task', 'event'];
+/** The path segment of each kind in `/api/<path>/:id` (inbox entries: `inbox-entries`). */
+export const PATH = {
+  project: 'projects',
+  area: 'areas',
+  folder: 'folders',
+  document: 'documents',
+  task: 'tasks',
+  event: 'events',
+  inbox: 'inbox-entries',
+} as const;
+
+/**
+ * SQL: the first line of an inbox entry's text (`t.text`) that is not blank, trimmed, at most 200
+ * characters; '' when there is none. Lists that show only a title send it as `firstLine`, so a client
+ * can label an entry without a title (`inboxEntryLabel` in `@organizer/shared`).
+ */
+export const firstLineExpr = (alias = 't') =>
+  sql<string>`coalesce(left(btrim(substring(${sql.ref(`${alias}.text`)} from '[^\\n]*\\S[^\\n]*'), E' \\t\\r'), 200), '')`;
+
+export const ITEM_KINDS: readonly ItemKind[] = ['document', 'task', 'event', 'inbox'];
 export const isItemKind = (kind: Kind): kind is ItemKind =>
-  kind === 'document' || kind === 'task' || kind === 'event';
+  kind === 'document' || kind === 'task' || kind === 'event' || kind === 'inbox';
 
 export interface RowOf {
   project: Selectable<Projects>;
@@ -65,6 +87,7 @@ export interface RowOf {
   document: Selectable<Documents>;
   task: Selectable<Tasks>;
   event: Selectable<Events>;
+  inbox: Selectable<InboxEntries>;
 }
 
 type Loaded<K extends Kind> = RowOf[K] & { _live: boolean };
@@ -223,6 +246,7 @@ export function storedHome(row: { home: ItemHome; folder_id: string | null }): H
 
 /** The home of an item kind outside the Inbox (ADR-037): the Resources root, Tasks, the Calendar. */
 export function kindHome(kind: ItemKind): Home {
+  if (kind === 'inbox') return { home: 'inbox', folderId: null };
   return { home: KIND_HOME[kind], folderId: null };
 }
 

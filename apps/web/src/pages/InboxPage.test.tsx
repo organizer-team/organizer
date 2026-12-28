@@ -10,7 +10,13 @@ import { AppProviders } from '../App.tsx';
 import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { area, project, uuid } from '../test/para-fixtures.ts';
-import { docItem, eventItem, folderNode, taskItem } from '../test/storage-fixtures.ts';
+import {
+  docItem,
+  eventItem,
+  folderNode,
+  inboxEntryItem,
+  taskItem,
+} from '../test/storage-fixtures.ts';
 import { InboxPage, isTyping } from './InboxPage.tsx';
 
 const S = personalSpace.id;
@@ -226,6 +232,27 @@ describe('Inbox', () => {
       'href',
       `/s/${S}/documents/${uuid(8002)}`,
     );
+  });
+
+  it('an inbox entry row: its title, else the first line of its text, else "Untitled"; no link', async () => {
+    inboxServer([
+      inboxEntryItem(1, { title: 'Idea' }),
+      inboxEntryItem(2, { text: '\n  Buy milk  \nand bread' }),
+      inboxEntryItem(3, { text: '' }),
+      docItem(4),
+    ] as unknown as TypedItem[]);
+    renderInbox();
+    const r = await rows();
+    expect(r).toHaveLength(4);
+    for (const [n, label] of [
+      [0, 'Idea'],
+      [1, 'Buy milk'],
+      [2, 'Untitled'],
+    ] as const) {
+      expect(within(r[n]!).getByText(label)).toBeVisible();
+      expect(within(r[n]!).queryByRole('link')).toBeNull();
+    }
+    expect(within(r[3]!).getByRole('link')).toHaveTextContent('Doc 4');
   });
 
   it('empty: "Inbox is empty — nice"', async () => {

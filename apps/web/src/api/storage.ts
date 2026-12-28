@@ -8,6 +8,7 @@ import {
   KIND_HOME,
   FoldersResponse,
   InboxPage,
+  inboxEntryLabel,
   LinkBatchResponse,
   ResourcesPage,
   Task,
@@ -15,6 +16,7 @@ import {
   type ApiClient,
   type ArchiveEntry,
   type FolderNode,
+  type InboxItem,
   type ItemHome,
   type ItemType,
   type ResourceEntry,
@@ -42,6 +44,7 @@ export const itemPlural: Record<ItemType, string> = {
   document: 'documents',
   task: 'tasks',
   event: 'events',
+  inbox: 'inbox-entries',
 };
 export const kindPlural = {
   ...itemPlural,
@@ -61,10 +64,10 @@ export interface ItemRef {
   folderId: string | null;
 }
 
-export const refOf = (i: TypedItem): ItemRef => ({
+export const refOf = (i: TypedItem | InboxItem): ItemRef => ({
   type: i.type,
   id: i.id,
-  title: i.title,
+  title: i.type === 'inbox' ? inboxEntryLabel(i) : i.title,
   version: i.version,
   home: i.home,
   folderId: i.folderId,
@@ -86,6 +89,13 @@ export const canFile = (i: Pick<ItemRef, 'type'>) => i.type === 'document';
 /** A shown title (documents may have an empty one). */
 export const titleOf = (title: string, type?: string) =>
   title.trim() !== '' ? title : type === 'document' ? 'Untitled document' : 'Untitled';
+
+/**
+ * The shown label of any listed object: an inbox entry's title, else the first line of its text
+ * (`text`, or a list's `firstLine`), else "Untitled" (`inboxEntryLabel`); anything else `titleOf`.
+ */
+export const labelOf = (i: { type: string; title: string; text?: string; firstLine?: string }) =>
+  i.type === 'inbox' ? inboxEntryLabel(i) : titleOf(i.title, i.type);
 
 /** `?limit=100&cursor=…` plus the list's own parameters. */
 const pageQuery = (cursor: string | null, extra: Record<string, string> = {}) => {
@@ -211,9 +221,12 @@ export async function refreshStorage(qc: QueryClient, spaceId: string): Promise<
 
 export type MoveDestination = { home: 'inbox' } | { folderId: string | null };
 
-/** A task or an event has no folder: any place outside the Inbox is its kind's home (ADR-037). */
+/**
+ * A task or an event has no folder: any place outside the Inbox is its kind's home (ADR-037). An
+ * inbox entry never moves (callers skip it).
+ */
 function moveBody(type: ItemType, to: MoveDestination) {
-  if ('home' in to) return { home: 'inbox' };
+  if ('home' in to || type === 'inbox') return { home: 'inbox' };
   if (type !== 'document') return { home: KIND_HOME[type] };
   return to.folderId ? { folderId: to.folderId } : { home: 'resources' };
 }
@@ -223,6 +236,8 @@ function moveBody(type: ItemType, to: MoveDestination) {
  * event out of the Inbox goes to Tasks or Calendar.
  */
 export function moveItem(api: ApiClient, item: Pick<ItemRef, 'type' | 'id'>, to: MoveDestination) {
+  // an inbox entry has no move route: it always stays in the Inbox
+  if (item.type === 'inbox') return Promise.reject(batchError('invalid_request'));
   const path = `/api/${itemPlural[item.type]}/${item.id}/move`;
   const body = moveBody(item.type, to);
   if (item.type === 'document') return api.request('POST', path, { body, schema: DocumentMeta });
@@ -353,7 +368,8 @@ async function runAll(
   const file = action.kind === 'linkFile';
   const moved = await Promise.allSettled(
     items.map((item) =>
-      file && item.home === 'inbox'
+      // an inbox entry is only linked: it stays in the Inbox (it cannot be filed)
+      file && item.home === 'inbox' && item.type !== 'inbox'
         ? moveItem(api, item, { folderId: null })
         : Promise.resolve(null),
     ),
@@ -383,7 +399,9 @@ async function runAll(
   });
   // not linked: put the Inbox ones back where they were
   await Promise.allSettled(
-    back.filter((i) => file && i.home === 'inbox').map((i) => moveItem(api, i, { home: 'inbox' })),
+    back
+      .filter((i) => file && i.home === 'inbox' && i.type !== 'inbox')
+      .map((i) => moveItem(api, i, { home: 'inbox' })),
   );
   return { done, errors };
 }
@@ -418,7 +436,12 @@ async function undoAll(api: ApiClient, done: Done[], action: ItemAction): Promis
   }
   // Link to… moved nothing: removing the links is the whole Undo
   if (action.kind === 'link') return failed;
-  const rs = await Promise.allSettled(revert.map((d) => moveItem(api, d.item, placeOf(d.item))));
+  // inbox entries were only linked (never filed): nothing to move back
+  const rs = await Promise.allSettled(
+    revert
+      .filter((d) => d.item.type !== 'inbox')
+      .map((d) => moveItem(api, d.item, placeOf(d.item))),
+  );
   return failed + rs.filter((r) => r.status === 'rejected').length;
 }
 
@@ -437,7 +460,9 @@ export function useItemActions(spaceId: string, source: QueryKey) {
     onMutate: async (v) => {
       // Link to… keeps the rows (they only gain a chip)
       if (v.action.kind === 'link') return { rollback: () => {} };
-      const ids = new Set(v.items.map((i) => i.id));
+      // Link & file keeps inbox entries in the Inbox (they are only linked)
+      const leaving = v.items.filter((i) => !(v.action.kind === 'linkFile' && i.type === 'inbox'));
+      const ids = new Set(leaving.map((i) => i.id));
       const rollback = await applyOptimistic(qc, [source], () =>
         updateListItems<{ id?: string }>(qc, source, (items) =>
           items.filter((x) => !(x.id && ids.has(x.id))),

@@ -4,9 +4,9 @@ import { ChangeMessage, ChangeType, StreamMessage } from './index.js';
 const id = '00000000-0000-4000-8000-000000000001';
 
 describe('StreamMessage', () => {
-  it('has 52 change types, project, folder and link included, archive ops for content kinds', () => {
-    expect(ChangeType.options).toHaveLength(52);
-    for (const kind of ['project', 'area', 'folder', 'document', 'task', 'event']) {
+  it('has 58 change types, project, folder, link and inbox included, archive ops for content kinds', () => {
+    expect(ChangeType.options).toHaveLength(58);
+    for (const kind of ['project', 'area', 'folder', 'document', 'task', 'event', 'inbox']) {
       expect(ChangeType.options).toContain(`${kind}.archived`);
       expect(ChangeType.options).toContain(`${kind}.unarchived`);
     }
@@ -17,6 +17,15 @@ describe('StreamMessage', () => {
       expect(ChangeType.options).toContain(`link.${op}`);
     }
     expect(ChangeType.options).toContain('space.restored');
+    for (const op of ['created', 'updated', 'deleted', 'restored']) {
+      expect(ChangeType.options).toContain(`inbox.${op}`);
+    }
+    expect(StreamMessage.parse({ type: 'inbox.created', id, spaceId: id, version: 1 })).toEqual({
+      type: 'inbox.created',
+      id,
+      spaceId: id,
+      version: 1,
+    });
     expect(ChangeType.options).toContain('invite.deleted');
     for (const kind of ['project', 'area', 'folder']) {
       for (const op of ['created', 'updated', 'deleted', 'restored']) {

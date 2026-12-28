@@ -58,6 +58,21 @@ const sample = () => [
   archiveEntry('event', 7),
 ];
 
+describe('Archive: inbox entries', () => {
+  it('an "Inbox" group lists archived inbox entries by their label, without a link', async () => {
+    archiveServer([
+      archiveEntry('inbox', 1, { title: '', firstLine: 'Call back' }),
+      archiveEntry('inbox', 2, { title: '' }),
+      archiveEntry('document', 3),
+    ]);
+    renderArchive();
+    const group = await screen.findByRole('region', { name: 'Inbox' });
+    expect(within(group).getByText('Call back')).toBeVisible();
+    expect(within(group).getByText('Untitled')).toBeVisible();
+    expect(within(group).queryByRole('link')).toBeNull();
+  });
+});
+
 describe('archiveMeta (WArchive.dc.html)', () => {
   const at = '2026-11-02T10:00:00.000Z';
   const year = new Date().getFullYear() === 2026 ? '' : ' 2026';

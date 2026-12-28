@@ -1,6 +1,6 @@
 import type { LinkedItem } from '@organizer/shared';
 import { generateKeyBetween } from 'fractional-indexing';
-import { CalendarDays, FileText, Plus } from 'lucide-react';
+import { CalendarDays, FileText, Inbox, Plus } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
@@ -24,7 +24,7 @@ import {
   useUpdateContainer,
   type ContainerKind,
 } from '../api/para.ts';
-import { Area, Project } from '@organizer/shared';
+import { Area, inboxEntryLabel, Project } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { entityKey } from '../api/keys.ts';
 import { markPending } from '../lib/optimistic.ts';
@@ -137,6 +137,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const tasks = items.filter((i) => i.type === 'task');
   const docs = items.filter((i) => i.type === 'document');
   const events = items.filter((i) => i.type === 'event');
+  const inboxEntries = items.filter((i) => i.type === 'inbox');
   const linkedAreas = projectLinks.data?.areas ?? [];
   const linkedProjects = areaLinks.data?.projects ?? [];
 
@@ -496,6 +497,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               })}
             </ul>
           </ItemSection>
+          {inboxEntries.length > 0 && <InboxEntryItems spaceId={spaceId} items={inboxEntries} />}
         </div>
       </div>
 
@@ -565,6 +567,41 @@ function DocumentItems({
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * Linked inbox entries (capture-classify PR 7): shown only when there are some; an entry stays in
+ * the Inbox, so its row leads there (no entry page yet).
+ */
+export function InboxEntryItems({ spaceId, items }: { spaceId: string; items: LinkedItem[] }) {
+  return (
+    <section
+      aria-label="Inbox entries"
+      className="overflow-hidden rounded-xl border border-border-card bg-surface-raised"
+    >
+      <div className="border-b border-border px-4 py-3">
+        <h2 className="text-[15px] font-semibold text-ink">Inbox · {items.length}</h2>
+      </div>
+      <ul className="flex flex-col divide-y divide-border px-4 py-3">
+        {items.map((i) => (
+          <li
+            key={i.linkId}
+            data-inbox-entry={i.id}
+            className="flex min-h-10 items-center gap-2 py-1 text-sm"
+          >
+            <Inbox aria-hidden="true" className="size-4 text-muted" />
+            <span className="truncate">{inboxEntryLabel(i)}</span>
+            <Link
+              to={`/s/${spaceId}/inbox`}
+              className="ml-auto shrink-0 text-xs text-muted hover:underline"
+            >
+              In Inbox
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

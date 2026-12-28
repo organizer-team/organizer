@@ -113,6 +113,9 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
         ),
         entityKey(kind, id),
       ];
+    case 'inbox':
+      // an inbox entry (capture-classify PR 7): the Inbox, counts, Trash, Archive and link lists
+      return [...lists(spaceId, 'projects', 'areas', 'counts', ...storage), entityKey('inbox', id)];
     case 'link':
       // a link id says nothing about its ends: every list and page that shows links
       return [
@@ -146,7 +149,13 @@ export function keysFor(kind: string, id: string, spaceId: string): QueryKey[] {
  * on the other side of project ↔ area links.
  */
 export function linkOwnersFor(kind: string): ('project' | 'area')[] {
-  if (kind === 'task' || kind === 'document' || kind === 'event' || kind === 'link')
+  if (
+    kind === 'task' ||
+    kind === 'document' ||
+    kind === 'event' ||
+    kind === 'inbox' ||
+    kind === 'link'
+  )
     return ['project', 'area'];
   if (kind === 'project') return ['area'];
   if (kind === 'area') return ['project'];

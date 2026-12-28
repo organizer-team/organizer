@@ -12,8 +12,8 @@ import { currentUser } from './me.js';
  * role (RLS decides).
  */
 export function registerSearchRoutes(app: FastifyInstance, db: Kysely<DB>): void {
-  // `GET /api/search?q=&spaceId=&limit=&cursor=`: literal case-insensitive substring of titles (six
-  // kinds) and document text; trash excluded, archive included with `archived: true`.
+  // `GET /api/search?q=&spaceId=&limit=&cursor=`: literal case-insensitive substring of titles (seven
+  // kinds) and the text of documents and inbox entries; trash excluded, archive included with `archived: true`.
   app.get('/api/search', async (request) => {
     const me = currentUser(request);
     const q = parse(SearchQuery, request.query);

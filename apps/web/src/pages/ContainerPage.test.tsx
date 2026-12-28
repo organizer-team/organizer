@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { generateKeyBetween } from 'fractional-indexing';
 import { delay, http, HttpResponse } from 'msw';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppProviders } from '../App.tsx';
 import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
@@ -16,7 +16,7 @@ import {
   taskEntry,
   uuid,
 } from '../test/para-fixtures.ts';
-import { AreaPage, ProjectPage } from './ContainerPage.tsx';
+import { AreaPage, InboxEntryItems, ProjectPage } from './ContainerPage.tsx';
 import { listboxOf } from '../test/select.ts';
 
 const linked = (n: number, type: 'task' | 'document' | 'event', position: string) => ({
@@ -957,5 +957,38 @@ describe('Row parts from the link list (Project.dc.html, WArea.dc.html)', () => 
     const tasks = screen.getByRole('region', { name: 'Tasks' });
     expect(await within(tasks).findByText('No due date')).toBeInTheDocument();
     expect(within(tasks).getByText(/ 1 Feb · monthly$/)).toBeInTheDocument();
+  });
+});
+
+describe('linked inbox entries', () => {
+  it('one row per entry with its label and an "In Inbox" link', () => {
+    const entry = (n: number, title: string, firstLine?: string) => ({
+      linkId: uuid(9900 + n),
+      position: `a${n}`,
+      type: 'inbox' as const,
+      id: uuid(9800 + n),
+      title,
+      ...(firstLine === undefined ? {} : { firstLine }),
+    });
+    render(
+      <MemoryRouter>
+        <InboxEntryItems
+          spaceId={personalSpace.id}
+          items={[entry(1, 'Idea'), entry(2, '', 'Call back'), entry(3, '')]}
+        />
+      </MemoryRouter>,
+    );
+    const section = screen.getByRole('region', { name: 'Inbox entries' });
+    expect(within(section).getByRole('heading', { name: 'Inbox · 3' })).toBeVisible();
+    const rows = within(section).getAllByRole('listitem');
+    expect(rows.map((r) => r.firstElementChild?.nextElementSibling?.textContent)).toEqual([
+      'Idea',
+      'Call back',
+      'Untitled',
+    ]);
+    expect(within(rows[0]!).getByRole('link', { name: 'In Inbox' })).toHaveAttribute(
+      'href',
+      `/s/${personalSpace.id}/inbox`,
+    );
   });
 });

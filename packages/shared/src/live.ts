@@ -8,6 +8,7 @@ export const ChangeKind = z.enum([
   'document',
   'task',
   'event',
+  'inbox',
   'link',
   'space',
   'member',
@@ -18,8 +19,16 @@ export type ChangeKind = z.infer<typeof ChangeKind>;
 export const ChangeOp = z.enum(['created', 'updated', 'deleted', 'restored']);
 export type ChangeOp = z.infer<typeof ChangeOp>;
 
-/** The kinds that can be archived (ADR-021): the six content kinds. */
-export const ArchivableKind = z.enum(['project', 'area', 'folder', 'document', 'task', 'event']);
+/** The kinds that can be archived (ADR-021): the seven content kinds (0009: inbox entries). */
+export const ArchivableKind = z.enum([
+  'project',
+  'area',
+  'folder',
+  'document',
+  'task',
+  'event',
+  'inbox',
+]);
 export type ArchivableKind = z.infer<typeof ArchivableKind>;
 
 /** Archive ops (para-model h): `archived_at` null → set (`archived`), set → null (`unarchived`). */

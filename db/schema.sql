@@ -697,6 +697,46 @@ create index events_title_trgm_idx on events using gin (title gin_trgm_ops) wher
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index events_search_idx on events (space_id, updated_at desc, id) where not dormant;
 
+-- Inbox entries (0009, capture-classify.md 4; the kind `inbox`): a captured note before it is
+-- classified. Home always the Inbox, never a folder; the title may be empty (shown as the first line
+-- of the text, else "Untitled"); text is plain text (ADR-038: at most 10 000 code points), edited with
+-- a baseVersion like a task. Same common columns, registry, dormant flag and triggers as the other items.
+create table inbox_entries (
+  id              uuid primary key default gen_random_uuid(),
+  space_id        uuid not null references spaces (id) on delete cascade,
+  home            item_home not null default 'inbox',
+  folder_id       uuid,
+  home_changed_at timestamptz not null default now(),
+  title           text not null default '' check (title = btrim(title) and char_length(title) <= 200),
+  text            text not null default '' check (char_length(text) <= 10000),  -- plain text
+  position        text not null default 'a0' collate "C" check (is_valid_position(position)),
+  version         int not null default 1,
+  created_by      uuid references users (id) on delete set null,
+  updated_by      uuid references users (id) on delete set null,
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  deleted_at      timestamptz,
+  deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
+  archived_at     timestamptz,                     -- archive (ADR-021), no expiry
+  archived_by     uuid references users (id) on delete set null,  -- set by trigger t2_archive
+  -- a sleeping row of another kind of the id (capture-classify.md 2.2); trigger-maintained
+  dormant         boolean not null default false,
+  constraint inbox_entries_home_check check (home = 'inbox' and folder_id is null),
+  constraint inbox_entries_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade,
+  constraint inbox_entries_dormant_check check (not dormant or (home = 'inbox' and folder_id is null
+                                         and archived_at is null and deleted_at is null))
+);
+create index inbox_entries_inbox_idx on inbox_entries (space_id, home_changed_at desc, id)
+  where not dormant and deleted_at is null and archived_at is null;
+-- global search (para-model i.6, capture-classify.md 11): title pass and text pass
+create index inbox_entries_title_trgm_idx on inbox_entries using gin (title gin_trgm_ops)
+  where not dormant and deleted_at is null;
+create index inbox_entries_text_trgm_idx on inbox_entries using gin (text gin_trgm_ops)
+  where not dormant and deleted_at is null;
+-- search_candidates: newest first per space, stops early (ADR-026)
+create index inbox_entries_search_idx on inbox_entries (space_id, updated_at desc, id)
+  where not dormant and deleted_at is null;
+
 -- ---------------------------------------------------------------- links (ADR-019, para-model b.4)
 -- Links are not entities: no version, no revision; adds and removes are logged in link_log (ADR-020).
 -- Every FK is composite with space_id, so both ends are in the link's space. created_by is the current
@@ -1204,7 +1244,8 @@ begin
    where e.id = old.id
      and not exists (select 1 from public.documents x where x.id = old.id)
      and not exists (select 1 from public.tasks x where x.id = old.id)
-     and not exists (select 1 from public.events x where x.id = old.id);
+     and not exists (select 1 from public.events x where x.id = old.id)
+     and not exists (select 1 from public.inbox_entries x where x.id = old.id);
   return null;
 end $$;
 
@@ -1250,7 +1291,8 @@ begin
   end if;
   if exists (select 1 from public.documents x where x.id = v_id and not x.dormant) <> (v_kind = 'document')
      or exists (select 1 from public.tasks x where x.id = v_id and not x.dormant) <> (v_kind = 'task')
-     or exists (select 1 from public.events x where x.id = v_id and not x.dormant) <> (v_kind = 'event') then
+     or exists (select 1 from public.events x where x.id = v_id and not x.dormant) <> (v_kind = 'event')
+     or exists (select 1 from public.inbox_entries x where x.id = v_id and not x.dormant) <> (v_kind = 'inbox') then
     raise exception 'an entity needs exactly one live row, of its kind' using errcode = '23514',
       constraint = 'entity_one_live';
   end if;
@@ -1818,6 +1860,24 @@ begin
   end loop;
 end $$;
 
+-- Inbox entries (0009): the item triggers of documents, tasks and events (their names and order),
+-- kind `inbox`, table inbox_entries. No t1_archived_place: an inbox entry never has a folder.
+create trigger t0_entity before insert on inbox_entries for each row execute function entity_register('inbox');
+create trigger t1_guard before update on inbox_entries for each row execute function guard_immutable();
+create trigger t1_archived before update on inbox_entries for each row execute function archive_guard();
+create trigger t2_archive before insert or update on inbox_entries for each row execute function archive_set_archived_by();
+create trigger t2_home before insert or update on inbox_entries for each row execute function item_set_home_changed_at();
+create trigger t2_trash before insert or update on inbox_entries for each row execute function trash_set_deleted_by();
+create trigger t3_bump before insert on inbox_entries for each row execute function bump_version();
+create trigger t3_bump_update before update on inbox_entries for each row when (not new.dormant) execute function bump_version();
+create trigger t9_entity_gone after delete on inbox_entries for each row execute function entity_unregister();
+create trigger t9_revision after insert on inbox_entries for each row execute function write_revision('inbox');
+create trigger t9_revision_update after update on inbox_entries for each row when (not new.dormant) execute function write_revision('inbox');
+create trigger t9_notify after insert or delete on inbox_entries for each row execute function notify_change('inbox');
+create trigger t9_notify_update after update on inbox_entries for each row when (not new.dormant) execute function notify_change('inbox');
+create constraint trigger t9_one_live after insert or update of dormant or delete on inbox_entries
+  deferrable initially deferred for each row execute function entity_check_one_live();
+
 -- ================================================================ space triggers
 
 -- A space needs an owner: its creator (app.user_id under the API, bump_version L4; the supplied
@@ -2358,7 +2418,8 @@ $$;
 --              position. The derived start_at, end_at, recurrence_end_at are left as they are: the
 --              API writes the snapshot's values just before calling this, in the same transaction
 --              (that write makes no version: meta_changed_fields excludes them), so the new
---              revision snapshots them.
+--              revision snapshots them;
+--   inbox:     title, text, position (0009; the home is always the Inbox).
 -- The usual rules apply through the triggers and constraints (cycle, folder_too_deep, the home CHECK,
 -- position CHECK); that the target folder is live (parent_trashed) is checked by the API before
 -- calling, as for a move. A snapshot folder that no longer exists for the caller (deleted forever by
@@ -2496,7 +2557,7 @@ begin
            folder_id = null, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
      where t.id = p_entity and not t.dormant;
-  else
+  elsif p_type = 'event' then
     update events e set title = r.title, description = r.description, all_day = r.all_day,
            start_local = r.start_local, end_local = r.end_local, start_date = r.start_date,
            end_date = r.end_date, timezone = r.timezone, rrule = r.rrule,
@@ -2507,6 +2568,13 @@ begin
            folder_id = null, position = r.position
       from jsonb_populate_record(null::events, v_rev.snapshot) r
      where e.id = p_entity and not e.dormant;
+  elsif p_type = 'inbox' then
+    -- inbox entries (0009): title, text, position; the home is always the Inbox
+    update inbox_entries x set title = r.title, text = r.text, position = r.position
+      from jsonb_populate_record(null::inbox_entries, v_rev.snapshot) r
+     where x.id = p_entity and not x.dormant;
+  else
+    raise exception 'restore_revision: % is not restorable', p_type using errcode = '22023';
   end if;
   get diagnostics n = row_count;
 
@@ -2840,6 +2908,9 @@ begin
   elsif p_type = 'event' then
     select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
       from public.events where id = p_id and not dormant;
+  elsif p_type = 'inbox' then
+    select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
+      from public.inbox_entries where id = p_id and not dormant;
   else
     raise exception 'item_state: % is not an item type', p_type using errcode = '22023';
   end if;
@@ -2864,7 +2935,7 @@ end $$;
 create function item_is_active(p_type entity_type, p_id uuid) returns boolean
 language plpgsql stable set search_path = pg_catalog, public, pg_temp as $$
 begin
-  if p_type not in ('document', 'task', 'event') then
+  if p_type not in ('document', 'task', 'event', 'inbox') then
     raise exception 'item_is_active: % is not an item type', p_type using errcode = '22023';
   end if;
   return coalesce(public.item_state(p_type, p_id) = 'live', false);
@@ -2881,7 +2952,7 @@ declare
   v_archived timestamptz;
   v_state text;
 begin
-  if p_type in ('document', 'task', 'event') then
+  if p_type in ('document', 'task', 'event', 'inbox') then
     return public.item_state(p_type, p_id);
   elsif p_type = 'folder' then
     select space_id, public.folder_state(id) into v_space, v_state from public.folders where id = p_id;
@@ -2931,6 +3002,7 @@ language sql stable security definer set search_path = pg_catalog, public, pg_te
     union all select r.id, r.space_id from public.documents r where r.id in (select id from ids) and not r.dormant
     union all select r.id, r.space_id from public.tasks r where r.id in (select id from ids) and not r.dormant
     union all select r.id, r.space_id from public.events r where r.id in (select id from ids) and not r.dormant
+    union all select r.id, r.space_id from public.inbox_entries r where r.id in (select id from ids) and not r.dormant
   )
   select ids.id,
          case when exists (select 1 from found r join public.space_members m on m.space_id = r.space_id
@@ -2947,7 +3019,8 @@ $$;
 -- from an argument; the result is only (type, id, updated_at, rank), no title or text; organizer_app
 -- only. Visibility as the route: not trashed, not under a trashed folder; archived included.
 -- p_pattern: an ILIKE pattern (`\` escapes, the API's likePattern). p_pass 'title': title matches of
--- the six kinds; 'text': documents whose text matches and title does not. rank 0 = p_boost_space,
+-- the seven kinds (0009: inbox entries too); 'text': documents and inbox entries (0009) whose text
+-- matches and title does not. rank 0 = p_boost_space,
 -- 1 = the rest. Order: rank, updated_at desc, id, type; the cursor (p_after_*) is the last row
 -- returned (all null, or all set; p_after_type only for 'title'). At most p_limit (1–101) rows.
 -- 'text' refuses (22023 search_text_too_short) a pattern without a run of 3 letters or digits.
@@ -3000,7 +3073,7 @@ begin
   if (p_after_at is not null) <> v_cursor or (p_after_id is not null) <> v_cursor
      or (p_after_type is not null) <> (v_cursor and p_pass = 'title')
      or (v_cursor and p_after_rank not in (0, 1))
-     or p_after_type not in ('project', 'area', 'folder', 'document', 'task', 'event') then
+     or p_after_type not in ('project', 'area', 'folder', 'document', 'task', 'event', 'inbox') then
     raise exception 'search_candidates: bad cursor' using errcode = '22023';
   end if;
   if v_user is null then return; end if;
@@ -3027,8 +3100,8 @@ begin
   -- query over all the caller's spaces (one trigram bitmap scan and a top-N sort for rare ones).
   foreach v_branch in array case when p_pass = 'title'
       then array['project:projects', 'area:areas', 'folder:folders', 'document:documents',
-                 'task:tasks', 'event:events']
-      else array['document:documents'] end loop
+                 'task:tasks', 'event:events', 'inbox:inbox_entries']
+      else array['document:documents', 'inbox:inbox_entries'] end loop
     v_kind := split_part(v_branch, ':', 1);
     v_where := format('%s and %s',
       case v_kind
@@ -3037,6 +3110,7 @@ begin
         when 'area' then 't.deleted_at is null'
         else 'not t.dormant and t.deleted_at is null and (t.folder_id is null or not (t.folder_id = any($3)))' end,
       case when p_pass = 'title' then 't.title ilike $1'
+           when v_kind = 'inbox' then 't.text ilike $1 and not (t.title ilike $1)'
            else 't.plain_text ilike $1 and not (t.title ilike $1)' end);
     v_per_space := format(
       'select c.type, c.id, c.updated_at, sp.rank
@@ -3091,6 +3165,12 @@ begin
           p_after_id, p_after_type;
 end $$;
 
+-- The table of a content kind (0009): the plural of the type, inbox_entries for inbox.
+create function entity_table(p_type entity_type) returns text
+language sql immutable set search_path = pg_catalog, public, pg_temp as $$
+  select case p_type when 'inbox' then 'inbox_entries' else p_type::text || 's' end
+$$;
+
 -- The trash section of an item (0008): its home (inbox, resources, tasks, calendar); tasks and events
 -- are not Resources anywhere, the trash included (decided 2026-12-28).
 create function trash_section(p_home item_home) returns text
@@ -3142,6 +3222,9 @@ begin
       union all
       select 'event'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
         from events x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+      union all
+      select 'inbox'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
+        from inbox_entries x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     )
     select e.t, e.id, e.title, e.deleted_at, e.deleted_by, e.sec, e.deleted_at + interval '30 days'
       from entries e
@@ -3282,10 +3365,10 @@ begin
   end if;
   -- the live row of the id only: the registry's kind is p_type (0006; a dormant row is never an entry)
   execute format('select x.space_id from %I x join entities e on e.id = x.id and e.kind = $2 where x.id = $1',
-                 p_type::text || 's') into v_space using p_id, p_type::text::entity_kind;
+                 entity_table(p_type)) into v_space using p_id, p_type::text::entity_kind;
   perform trash_require_owner(v_space);
   execute format('select x.deleted_at from %I x join entities e on e.id = x.id and e.kind = $2 where x.id = $1 for update of x',
-                 p_type::text || 's')
+                 entity_table(p_type))
     into v_deleted using p_id, p_type::text::entity_kind;
   get diagnostics n = row_count;
   if n = 0 then
@@ -3321,10 +3404,11 @@ begin
     union all select 'document', x.id from documents x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     union all select 'task', x.id from tasks x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     union all select 'event', x.id from events x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+    union all select 'inbox', x.id from inbox_entries x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     order by 1, 2
   loop
     execute format('select x.deleted_at, x.title from %I x join entities e on e.id = x.id and e.kind = $2
-                     where x.id = $1 for update of x', v_r.t::text || 's')
+                     where x.id = $1 for update of x', entity_table(v_r.t))
       into v_deleted, v_title using v_r.id, v_r.t::text::entity_kind;
     get diagnostics n = row_count;
     if n = 0 then
@@ -3391,13 +3475,16 @@ language plpgsql security definer set search_path = pg_catalog, public, pg_temp 
 declare
   v_cutoff timestamptz := now() - p_older_than;
   v_table text;
+  v_type entity_type;
   v_r record;
   v_deleted timestamptz;
   n int;
 begin
   perform set_config('app.system_move', '', true);
   perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
-  foreach v_table in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+  foreach v_table in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events',
+                                 'inbox_entries'] loop
+    v_type := case v_table when 'inbox_entries' then 'inbox' else rtrim(v_table, 's') end::entity_type;
     -- a dormant row is never trashed (CHECK <table>_dormant_check); the live row's kind is the table's
     -- (0006): spaces are not in the registry
     for v_r in execute format('select id from %I where deleted_at < $1 order by id', v_table)
@@ -3407,13 +3494,13 @@ begin
       else
         execute format('select x.deleted_at from %I x join entities e on e.id = x.id and e.kind = $2
                          where x.id = $1 for update of x', v_table)
-          into v_deleted using v_r.id, rtrim(v_table, 's')::entity_kind;
+          into v_deleted using v_r.id, v_type::text::entity_kind;
       end if;
       get diagnostics n = row_count;
       if n = 0 or v_deleted is null or v_deleted >= v_cutoff then
         continue;
       end if;
-      perform trash_remove_entry(rtrim(v_table, 's')::entity_type, v_r.id);
+      perform trash_remove_entry(v_type, v_r.id);
     end loop;
   end loop;
 end $$;
@@ -3575,7 +3662,8 @@ end $$;
 -- - a pair is linked at most once, else 23505 already_linked (API 409; the unique index
 --   item_links_pair_idx and the unique constraint of project_areas back it up under concurrency).
 -- The allowed pairs: project-area is project_areas; item_links targets an item_id whose registry kind
--- must be document, task or event (checked here).
+-- must be document, task, event or inbox (0009, ADR-036: projects and areas link inbox entries; a
+-- folder still links only documents, link_folder_target) (checked here).
 create function link_check() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
@@ -3610,7 +3698,7 @@ begin
     end if;
     -- the item's live kind (0007; the registry, RLS: members); not an item kind: no such link end
     select e.kind::text::entity_type into v_target_type from entities e where e.id = v_target;
-    if v_target_type is null or v_target_type not in ('document', 'task', 'event') then
+    if v_target_type is null or v_target_type not in ('document', 'task', 'event', 'inbox') then
       raise exception 'link end not found' using errcode = 'P0002', constraint = 'not_found';
     end if;
   end if;
@@ -3618,9 +3706,9 @@ begin
     return new;   -- NOT NULL rejects it
   end if;
   -- only the live row of an item (0006): the owner is a project, area or folder (no dormant rows)
-  v_live := case when v_target_type in ('document', 'task', 'event') then ' and not dormant' else '' end;
-  execute format('select 1 from %I where id = $1 for key share', v_owner_type::text || 's') using v_owner;
-  execute format('select 1 from %I where id = $1' || v_live || ' for key share', v_target_type::text || 's') using v_target;
+  v_live := case when v_target_type in ('document', 'task', 'event', 'inbox') then ' and not dormant' else '' end;
+  execute format('select 1 from %I where id = $1 for key share', entity_table(v_owner_type)) using v_owner;
+  execute format('select 1 from %I where id = $1' || v_live || ' for key share', entity_table(v_target_type)) using v_target;
   for v_end in select * from (values (1, v_owner_type, v_owner), (2, v_target_type, v_target)) e (n, t, id)
                 order by n loop
     v_state := entity_state(v_end.t, v_end.id);
@@ -3630,14 +3718,14 @@ begin
     if v_state = 'archived' then
       raise exception 'a link end is archived' using errcode = '55000', constraint = 'archived';
     end if;
-    execute format('select space_id from %I where id = $1%s', v_end.t::text || 's',
+    execute format('select space_id from %I where id = $1%s', entity_table(v_end.t),
                    case when v_end.n = 2 then v_live else '' end) into v_space using v_end.id;
     if v_space <> new.space_id then
       raise exception 'link ends must be in the link''s space' using errcode = '23514', constraint = 'cross_space';
     end if;
   end loop;
   if v_owner_type = 'folder' then
-    execute format('select home, folder_id from %I where id = $1%s', v_target_type::text || 's', v_live)
+    execute format('select home, folder_id from %I where id = $1%s', entity_table(v_target_type), v_live)
       into v_home, v_folder using v_target;
     if v_target_type <> 'document' or v_home is distinct from 'resources'
        or v_folder is not distinct from v_owner then
@@ -3701,8 +3789,8 @@ begin
     end if;
     -- the target's live row (0006; a dormant row is not the item); owners have no dormant rows
     execute format('select exists (select 1 from %I where id = $1) and exists (select 1 from %I where id = $2%s)',
-                   v_owner_type::text || 's', v_target_type::text || 's',
-                   case when v_target_type in ('document', 'task', 'event') then ' and not dormant' else '' end)
+                   entity_table(v_owner_type), entity_table(v_target_type),
+                   case when v_target_type in ('document', 'task', 'event', 'inbox') then ' and not dormant' else '' end)
       into v_exists using v_owner, v_target;
     if not v_exists then
       return null;
@@ -3872,7 +3960,7 @@ begin
   end if;
 
   for r in select x.t, x.id
-             from (select e.kind::text || 's' as t, l.item_id as id
+             from (select entity_table(e.kind::text::entity_type) as t, l.item_id as id
                      from item_links l join entities e on e.id = l.item_id
                     where coalesce(l.project_id, l.area_id) = p_id) x
             order by x.id loop
@@ -3883,7 +3971,7 @@ begin
     if r.is_shared then
       v_shared := v_shared + 1;
     elsif p_action = 'archive' then
-      execute format('update %I set archived_at = now() where id = $1 and not dormant', r.item_type::text || 's')
+      execute format('update %I set archived_at = now() where id = $1 and not dormant', entity_table(r.item_type))
         using r.item_id;
       get diagnostics n = row_count;
       v_affected := v_affected + n;
@@ -3893,7 +3981,7 @@ begin
                 position = position_after((select max(y.position) filter (where is_valid_position(y.position))
                                              from %1$I y where y.space_id = x.space_id and y.home = ''inbox''
                                               and not y.dormant))
-          where x.id = $1 and x.home <> ''inbox'' and not x.dormant', r.item_type::text || 's')
+          where x.id = $1 and x.home <> ''inbox'' and not x.dormant', entity_table(r.item_type))
         using r.item_id;
       get diagnostics n = row_count;
       v_affected := v_affected + n;
@@ -3916,6 +4004,7 @@ alter table folders       enable row level security;
 alter table documents     enable row level security;
 alter table tasks         enable row level security;
 alter table events        enable row level security;
+alter table inbox_entries enable row level security;
 alter table project_areas enable row level security;
 alter table item_links    enable row level security;
 alter table revisions     enable row level security;
@@ -3993,7 +4082,7 @@ begin
   end loop;
   -- items (0006, capture-classify.md 2.3 layer 1): a dormant row is invisible and cannot be updated;
   -- `not dormant` is a plain column test (leakproof), applied first and usable by the partial indexes
-  foreach t in array array['documents', 'tasks', 'events'] loop
+  foreach t in array array['documents', 'tasks', 'events', 'inbox_entries'] loop
     execute format('create policy %I on %I for select to organizer_app using (not dormant and has_role(space_id, ''viewer''))',
                    t || '_select', t);
     execute format('create policy %I on %I for insert to organizer_app with check (has_role(space_id, ''editor''))',
@@ -4040,7 +4129,7 @@ grant usage on schema public to organizer_app, organizer_auth;
 -- collab_* functions, ADR-018). created_by only on spaces (the spaces_insert policy checks it; L4:
 -- bump_version sets it to app.user_id anyway). A column outside the list is 42501.
 -- No DELETE: hard deletes only through security definer functions.
-grant select on spaces, projects, areas, folders, documents, tasks, events to organizer_app;
+grant select on spaces, projects, areas, folders, documents, tasks, events, inbox_entries to organizer_app;
 grant insert (id, title, is_personal, created_by) on spaces to organizer_app;
 grant insert (id, space_id, title, description, deadline, status, completed_at, position)
   on projects to organizer_app;
@@ -4058,6 +4147,8 @@ grant insert (id, space_id, home, folder_id, title, description, all_day, start_
               start_date, end_date, timezone, rrule, exceptions, start_at, end_at, recurrence_end_at,
               location, reminders, attendee_ids, labels, position)
   on events to organizer_app;
+-- inbox entries (0009): home and folder_id never (always the Inbox, defaults and CHECK)
+grant insert (id, space_id, title, text, position) on inbox_entries to organizer_app;
 -- UPDATE: version, created_at and updated_at are trigger-owned (bump_version) and not granted (an
 -- UPDATE naming them is 42501); neither are *_by, home_changed_at, repeat_count or the co-editing
 -- columns. The derived event instants (start_at, end_at, recurrence_end_at) are written by the API.
@@ -4084,6 +4175,8 @@ grant update (id, space_id, home, folder_id, title, description, all_day, start_
               start_date, end_date, timezone, rrule, exceptions, start_at, end_at, recurrence_end_at,
               location, reminders, attendee_ids, labels, position, deleted_at, archived_at)
   on events to organizer_app;
+grant update (id, space_id, title, text, position, deleted_at, archived_at)
+  on inbox_entries to organizer_app;
 -- Links: created_by and created_at are set by trigger t0_link_creator; only positions change after insert.
 grant select, delete on project_areas, item_links to organizer_app;
 grant insert (id, space_id, project_id, area_id, project_position, area_position)

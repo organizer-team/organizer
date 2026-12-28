@@ -2,6 +2,7 @@ import type {
   ArchiveEntry,
   DocumentMeta,
   FolderNode,
+  InboxItem,
   ResourceEntry,
   TrashItem,
   TypedItem,
@@ -95,6 +96,31 @@ export function itemEntry(item: TypedItem, folderId: string | null = null): Reso
 
 export function linkEntry(item: TypedItem, n: number): ResourceEntry {
   return { entry: 'link', linkId: uuid(9900 + n), position: `b${n}`, item };
+}
+
+/** An inbox entry row of the Inbox list (capture-classify PR 7). */
+export function inboxEntryItem(
+  n: number,
+  over: Partial<Extract<InboxItem, { type: 'inbox' }>> = {},
+): Extract<InboxItem, { type: 'inbox' }> {
+  return {
+    type: 'inbox',
+    id: uuid(8500 + n),
+    spaceId: S,
+    version: 1,
+    createdAt: ts,
+    updatedAt: ts,
+    createdBy: sampleMe.id,
+    updatedBy: sampleMe.id,
+    archivedAt: null,
+    archivedBy: null,
+    home: 'inbox',
+    folderId: null,
+    title: '',
+    text: `Entry ${n}\nmore`,
+    links: [],
+    ...over,
+  };
 }
 
 export function archiveEntry(

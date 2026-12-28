@@ -2185,8 +2185,8 @@ end $$;
 select test.as_admin();
 do $$
 begin
-  perform test.check((select prosrc like '%v_owner_type::text || ''s'') using v_owner%'
-                             and prosrc like '%v_target_type::text || ''s'') using v_target%'
+  perform test.check((select prosrc like '%entity_table(v_owner_type)) using v_owner%'
+                             and prosrc like '%entity_table(v_target_type)) using v_target%'
                              and (length(prosrc) - length(replace(prosrc, 'for key share', ''))) / length('for key share') = 2
                         from pg_proc where proname = 'link_check'),
                      't5_link_check locks its owner and its target FOR KEY SHARE before reading their states');
@@ -5055,7 +5055,7 @@ do $$
 declare v_probe text[];
 begin
   perform test.check(test.guard_lint_misses() = '{}',
-                     'every security definer function that reads documents, tasks or events filters dormant rows');
+                     'every security definer function that reads documents, tasks, events or inbox entries filters dormant rows');
   -- the lint catches a definer function without the filter (created and rolled back)
   begin
     create function public.zz_guard_probe() returns bigint language sql security definer
@@ -5136,6 +5136,230 @@ begin
   update tasks set deleted_at = null where id = t;
   update events set deleted_at = null where id = e;
 end $$;
+-- ---------------------------------------------------------------- inbox entries (0009)
+-- capture-classify.md 4, 11, 12 (PR 7): the table, its CHECKs, RLS, triggers (registry, versions,
+-- revisions, notifications, archive, trash), the dormant guard, search, resolve, trash, delete forever,
+-- restore of a version, and the link rules (projects and areas link inbox entries, folders do not).
+reset role;
+create table test.inbox_notices (n serial, payload jsonb);
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  insert into test.inbox_notices (payload) values (p_payload::jsonb)
+$$;
+grant select, insert, delete on test.inbox_notices to organizer_app;
+grant usage on sequence test.inbox_notices_n_seq to organizer_app;
+grant execute on function public.organizer_send_notify(text, text) to organizer_app;
+do $$
+declare sp uuid; other uuid; p uuid; a uuid; f uuid; d uuid; ie uuid; ie2 uuid; v int; r revisions;
+begin
+  perform test.as_admin();
+  insert into spaces (title, created_by) values ('Inbox entries', test.id('a')) returning id into sp;
+  insert into spaces (title, created_by) values ('Inbox other', test.id('a')) returning id into other;
+  perform test.add_member(sp, test.id('b'), 'viewer');
+  perform test.as_user('a');
+  insert into projects (space_id, title) values (sp, 'IE project') returning id into p;
+  insert into areas (space_id, title) values (sp, 'IE area') returning id into a;
+  insert into folders (space_id, title) values (sp, 'IE folder') returning id into f;
+  insert into documents (space_id, home, title) values (sp, 'resources', 'IE doc') returning id into d;
+  delete from test.inbox_notices;
+
+  -- create: defaults, registry, version 1, a create revision, inbox.created
+  insert into inbox_entries (space_id, text) values (sp, 'Zqinbox line one' || chr(10) || 'line two') returning id into ie;
+  perform test.check((select title = '' and home = 'inbox' and folder_id is null and version = 1 and not dormant
+                             and created_by = test.id('a') and updated_by = test.id('a')
+                        from inbox_entries where id = ie),
+                     'an inbox entry: empty title allowed, home inbox, no folder, version 1, created by the user');
+  perform test.check((select kind = 'inbox' and version = 1 from entities where id = ie),
+                     't0_entity registers an inbox entry with kind inbox');
+  perform test.check((select entity_type = 'inbox' and op = 'create' from revisions where entity_id = ie and version = 1),
+                     'creating an inbox entry writes a create revision of type inbox');
+  perform test.check((select array_agg(payload ->> 'type') from test.inbox_notices) = array['inbox.created'],
+                     'creating an inbox entry notifies inbox.created');
+  delete from test.inbox_notices;
+
+  -- CHECKs
+  perform test.fails(format('insert into inbox_entries (space_id, title) values (%L, '' padded '')', sp),
+                     'the title is trimmed (CHECK)', '23514', 'inbox_entries_title_check');
+  perform test.fails(format('insert into inbox_entries (space_id, title) values (%L, repeat(''x'', 201))', sp),
+                     'the title has at most 200 characters (CHECK)', '23514', 'inbox_entries_title_check');
+  perform test.fails(format('insert into inbox_entries (space_id, text) values (%L, repeat(''x'', 10001))', sp),
+                     'the text has at most 10 000 characters (CHECK)', '23514', 'inbox_entries_text_check');
+  insert into inbox_entries (space_id, title, text) values (sp, repeat('t', 200), repeat('x', 10000)) returning id into ie2;
+  perform test.check(ie2 is not null, 'a title of 200 and a text of 10 000 characters are allowed');
+  -- organizer_app cannot write home, folder_id or dormant at all (column grants)
+  perform test.fails(format('insert into inbox_entries (space_id, home) values (%L, ''resources'')', sp),
+                     'organizer_app cannot insert home', '42501', 'permission denied');
+  perform test.fails(format('update inbox_entries set folder_id = %L where id = %L', f, ie),
+                     'organizer_app cannot update folder_id', '42501', 'permission denied');
+  perform test.fails(format('update inbox_entries set dormant = true where id = %L', ie),
+                     'organizer_app cannot update dormant', '42501', 'permission denied');
+  perform test.fails(format('delete from inbox_entries where id = %L', ie),
+                     'organizer_app cannot delete an inbox entry', '42501', 'permission denied');
+  perform test.as_admin();
+  perform test.fails_c(format('update inbox_entries set home = ''resources'' where id = %L', ie),
+                       'the home is always the Inbox (CHECK inbox_entries_home_check)', '23514', 'inbox_entries_home_check');
+  perform test.fails_c(format('update inbox_entries set folder_id = %L where id = %L', f, ie),
+                       'an inbox entry never has a folder (CHECK inbox_entries_home_check)', '23514', 'inbox_entries_home_check');
+  perform test.fails_c(format('insert into inbox_entries (space_id, dormant, deleted_at) values (%L, true, now())', sp),
+                       'a dormant inbox entry is not trashed (CHECK inbox_entries_dormant_check)', '23514', 'inbox_entries_dormant_check');
+
+  -- RLS: members read, a viewer cannot write, a non-member sees nothing
+  perform test.as_user('b');
+  perform test.check((select count(*) from inbox_entries where id = ie) = 1, 'a viewer reads an inbox entry');
+  perform test.zero_rows(format('update inbox_entries set title = ''Viewer'' where id = %L', ie),
+                         'a viewer cannot update an inbox entry');
+  perform test.fails(format('insert into inbox_entries (space_id, title) values (%L, ''Viewer'')', sp),
+                     'a viewer cannot create an inbox entry', '42501');
+  perform test.as_user('c');
+  perform test.check((select count(*) from inbox_entries where space_id = sp) = 0,
+                     'a non-member sees no inbox entry of the space');
+  perform test.zero_rows(format('update inbox_entries set title = ''Stranger'' where id = %L', ie),
+                         'a non-member cannot update an inbox entry');
+
+  -- edits: a version, a revision with the changed fields, inbox.updated
+  perform test.as_user('a');
+  delete from test.inbox_notices;
+  update inbox_entries set title = 'Zqinbox title', text = 'Edited text' where id = ie;
+  perform test.check((select version = 2 from inbox_entries where id = ie)
+                     and (select version = 2 from entities where id = ie),
+                     'an edit bumps the registry counter and copies it to the inbox entry');
+  select * into r from revisions where entity_id = ie and version = 2;
+  perform test.check(r.entity_type = 'inbox' and r.changed_fields = array['text', 'title'] and r.author_ids = array[test.id('a')],
+                     'an edit writes a revision with changed_fields text, title');
+  perform test.check((select array_agg(payload ->> 'type') from test.inbox_notices) = array['inbox.updated'],
+                     'an edit notifies inbox.updated');
+  delete from test.inbox_notices;
+
+  -- restore of a version: title and text come back, a new version with op restore
+  v := restore_revision('inbox', ie, 1);
+  perform test.check(v = 3 and (select title = '' and text like 'Zqinbox line one%' and version = 3 from inbox_entries where id = ie)
+                     and (select op = 'restore' and restored_from = 1 from revisions where entity_id = ie and version = 3),
+                     'restore_revision of an inbox entry restores title and text as a new version (op restore)');
+  update inbox_entries set title = 'Zqinbox title' where id = ie;
+
+  -- search: title pass and text pass (after documents)
+  perform test.check((select array_agg(type::text) from search_candidates('%Zqinbox title%', 'title', 101)) = array['inbox'],
+                     'search_candidates: the title pass finds an inbox entry');
+  update inbox_entries set title = 'Plain', text = 'Zqinboxtext body' where id = ie;
+  perform test.check((select array_agg(type::text || ':' || id) from search_candidates('%zqinboxtext%', 'text', 101))
+                       = array['inbox:' || ie],
+                     'search_candidates: the text pass finds an inbox entry by its text');
+  perform test.check((select count(*) from search_candidates('%Plain%', 'text', 101) where id = ie) = 0,
+                     'search_candidates: the text pass skips an entry whose title matches');
+  perform test.check((select array_agg(state) from resolve_items(array[ie])) = array['visible']
+                     and item_state('inbox', ie) = 'live' and item_is_active('inbox', ie) and entity_state('inbox', ie) = 'live',
+                     'resolve_items, item_state, item_is_active and entity_state know inbox entries');
+
+  -- links: projects and areas accept an inbox entry; folders do not (link_folder_target)
+  insert into item_links (space_id, project_id, item_id) values (sp, p, ie);
+  insert into item_links (space_id, area_id, item_id) values (sp, a, ie);
+  perform test.check((select count(*) from link_log where target_id = ie and op = 'linked' and target_type = 'inbox') = 2,
+                     't5_link_check: projects and areas link an inbox entry; link_log.target_type is inbox');
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, ie),
+                       't5_link_check: a folder does not link an inbox entry', '23514', 'link_folder_target');
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, p, ie),
+                       't5_link_check: an inbox entry is linked once per project', '23505', 'already_linked');
+  delete from item_links where area_id = a and item_id = ie;
+  perform test.check((select count(*) from link_log where target_id = ie and op = 'unlinked' and target_type = 'inbox') = 1,
+                     't9_log: unlinking an inbox entry logs unlinked with target_type inbox');
+  perform test.check((select count(*) from archive_candidates(p) where item_id = ie and item_type = 'inbox') = 1,
+                     'archive_candidates lists a linked inbox entry');
+
+  -- archive: read only, inbox.archived / unarchived
+  delete from test.inbox_notices;
+  update inbox_entries set archived_at = now() where id = ie;
+  perform test.check((select archived_by = test.id('a') from inbox_entries where id = ie) and entity_state('inbox', ie) = 'archived',
+                     'archiving an inbox entry sets archived_by');
+  perform test.fails_c(format('update inbox_entries set text = ''No'' where id = %L', ie),
+                       'an archived inbox entry is read only', '55000', 'archived');
+  perform test.fails_c(format('insert into item_links (space_id, area_id, item_id) values (%L, %L, %L)', sp, a, ie),
+                       'no new link to an archived inbox entry', '55000', 'archived');
+  update inbox_entries set archived_at = null where id = ie;
+  perform test.check((select array_agg(payload ->> 'type' order by n) from test.inbox_notices) = array['inbox.archived', 'inbox.unarchived'],
+                     'archive and unarchive notify inbox.archived and inbox.unarchived');
+  -- archive_container archives a unique linked inbox entry with the project
+  perform archive_container('project', p, (select version from projects where id = p), 'archive');
+  perform test.check((select archived_at is not null from inbox_entries where id = ie),
+                     'archive_container archives a linked inbox entry (linkedItems archive)');
+  update projects set archived_at = null where id = p;
+  update inbox_entries set archived_at = null where id = ie;
+
+  -- trash: list_trash section inbox, restore, delete forever, inbox.deleted / restored
+  delete from test.inbox_notices;
+  update inbox_entries set deleted_at = now() where id = ie;
+  perform test.check((select deleted_by = test.id('a') from inbox_entries where id = ie)
+                     and (select section from list_trash(sp) where id = ie) = 'inbox'
+                     and (select entity_type from list_trash(sp, 'inbox') where id = ie) = 'inbox'
+                     and item_state('inbox', ie) = 'trashed'
+                     and (select count(*) from search_candidates('%zqinboxtext%', 'text', 101)) = 0,
+                     'a trashed inbox entry is in section inbox of list_trash and not in search');
+  update inbox_entries set deleted_at = null where id = ie;
+  perform test.check((select array_agg(payload ->> 'type' order by n) from test.inbox_notices) = array['inbox.deleted', 'inbox.restored'],
+                     'trash and restore notify inbox.deleted and inbox.restored');
+  update inbox_entries set deleted_at = now() where id = ie2;
+  v := (select deleted from empty_trash(sp));
+  perform test.check(v = 1, 'empty_trash removes one entry (' || v || ')');
+  perform test.check(not exists (select 1 from inbox_entries where id = ie2), 'empty_trash removes a trashed inbox entry');
+  update inbox_entries set deleted_at = now() where id = ie;
+  perform test.fails_c(format('select delete_forever(''inbox'', %L)', ie2), 'delete_forever of a gone inbox entry: not found', 'P0002', 'not_found');
+  perform delete_forever('inbox', ie);
+  perform test.as_admin();
+  perform test.check(not exists (select 1 from inbox_entries where id = ie) and not exists (select 1 from entities where id = ie)
+                     and not exists (select 1 from revisions where entity_id = ie)
+                     and not exists (select 1 from link_log where target_id = ie)
+                     and not exists (select 1 from item_links where item_id = ie),
+                     'delete_forever removes the inbox entry, its registry row, revisions, links and link log');
+
+  -- purge_trash removes an old trashed inbox entry
+  perform test.as_user('a');
+  insert into inbox_entries (space_id, title) values (sp, 'Old') returning id into ie2;
+  update inbox_entries set deleted_at = now() where id = ie2;
+  perform test.as_admin();
+  update inbox_entries set deleted_at = now() - interval '20000 days' where id = ie2;
+  perform purge_trash(interval '19999 days');
+  perform test.check(not exists (select 1 from inbox_entries where id = ie2) and not exists (select 1 from entities where id = ie2),
+                     'purge_trash removes an old trashed inbox entry and its registry row');
+
+  -- cross space: a link from a project of another space is refused
+  perform test.as_user('a');
+  insert into inbox_entries (space_id, title) values (other, 'Other') returning id into ie2;
+  perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, p, ie2),
+                       'a link to an inbox entry of another space is refused', '23514', 'cross_space');
+
+  -- the dormant guard: a dormant inbox row of a live task's id is invisible and inert
+  perform test.as_admin();
+  insert into tasks (space_id, title, created_by) values (sp, 'IE live task', test.id('a')) returning id into ie;
+  perform set_config('session_replication_role', 'replica', true);
+  insert into inbox_entries (id, space_id, title, text, dormant) values (ie, sp, 'Zqdormantinbox', 'zqdormantinbox text', true);
+  perform set_config('session_replication_role', 'origin', true);
+  perform test.as_user('a');
+  perform test.check((select count(*) from inbox_entries where id = ie) = 0, 'a dormant inbox entry is invisible to organizer_app');
+  perform test.zero_rows(format('update inbox_entries set title = ''Woken?'' where id = %L', ie),
+                         'an update of a dormant inbox entry changes nothing');
+  perform test.check(item_state('inbox', ie) is null and item_state('task', ie) = 'live',
+                     'item_state sees only the live row, not the dormant inbox entry');
+  perform test.check((select count(*) from search_candidates('%Zqdormantinbox%', 'title', 101)) = 0
+                     and (select count(*) from search_candidates('%zqdormantinbox text%', 'text', 101)) = 0,
+                     'search_candidates finds no title or text of a dormant inbox entry');
+  perform test.check((select array_agg(state) from resolve_items(array[ie])) = array['visible'],
+                     'resolve_items answers one row for an id with a dormant inbox entry');
+  perform test.fails_c(format('select delete_forever(''inbox'', %L)', ie),
+                       'delete_forever of a dormant inbox entry: not found', 'P0002', 'not_found');
+  perform test.as_admin();
+  perform test.fails_c(format('update tasks set dormant = true where id = %L', ie),
+                       't9_one_live: no live row of the registry kind fails at commit (inbox_entries counted)', '23514', 'entity_one_live');
+  perform test.fails_c(format('update inbox_entries set dormant = false where id = %L', ie),
+                       't9_one_live: a live inbox entry beside the live task fails at commit', '23514', 'entity_one_live');
+  delete from spaces where id in (sp, other);
+  perform test.check(not exists (select 1 from inbox_entries where space_id in (sp, other)),
+                     'deleting a space removes its inbox entries');
+end $$;
+
+reset role;
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public, pg_temp as $$
+  select pg_catalog.pg_notify(p_channel, p_payload)
+$$;
 select test.as_admin();
 
 -- Registry consistency over everything the tests above did (creates, edits, restores, completions,
@@ -5149,7 +5373,8 @@ begin
                      union all select id, 'folder', version from folders
                      union all select id, 'document', version from documents where not dormant
                      union all select id, 'task', version from tasks where not dormant
-                     union all select id, 'event', version from events where not dormant) x
+                     union all select id, 'event', version from events where not dormant
+                     union all select id, 'inbox', version from inbox_entries where not dormant) x
       left join entities e on e.id = x.id
      where e.id is null or e.kind <> x.k or e.version <> x.version),
     'every live row has its registry row, of its kind, with the same version');
@@ -5157,11 +5382,12 @@ begin
       select 1 from entities e
        where not exists (select 1 from projects x where x.id = e.id) and not exists (select 1 from areas x where x.id = e.id)
          and not exists (select 1 from folders x where x.id = e.id) and not exists (select 1 from documents x where x.id = e.id)
-         and not exists (select 1 from tasks x where x.id = e.id) and not exists (select 1 from events x where x.id = e.id)),
+         and not exists (select 1 from tasks x where x.id = e.id) and not exists (select 1 from events x where x.id = e.id)
+         and not exists (select 1 from inbox_entries x where x.id = e.id)),
     'no registry row without a kind row');
   perform test.check((select count(*) from pg_trigger where tgname in ('t3_bump_update', 't9_revision_update', 't9_notify_update')
-                        and tgrelid in ('documents'::regclass, 'tasks'::regclass, 'events'::regclass)
-                        and pg_get_triggerdef(oid) like '%WHEN ((NOT new.dormant))%') = 9,
+                        and tgrelid in ('documents'::regclass, 'tasks'::regclass, 'events'::regclass, 'inbox_entries'::regclass)
+                        and pg_get_triggerdef(oid) like '%WHEN ((NOT new.dormant))%') = 12,
                      'the update firings of bump, revision and notify skip dormant rows (WHEN (not new.dormant))');
 end $$;
 

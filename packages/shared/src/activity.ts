@@ -74,6 +74,7 @@ export const ActivityTargetType = z.enum([
   'document',
   'task',
   'event',
+  'inbox',
 ]);
 export type ActivityTargetType = z.infer<typeof ActivityTargetType>;
 

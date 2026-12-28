@@ -9,7 +9,7 @@ const Timestamp = z.iso.datetime({ offset: true });
 
 export const LinkFromType = z.enum(['project', 'area', 'folder']);
 export type LinkFromType = z.infer<typeof LinkFromType>;
-export const LinkToType = z.enum(['area', 'document', 'task', 'event']);
+export const LinkToType = z.enum(['area', 'document', 'task', 'event', 'inbox']);
 export type LinkToType = z.infer<typeof LinkToType>;
 
 export const LinkFrom = z.strictObject({ type: LinkFromType, id: z.uuid() });
@@ -119,7 +119,7 @@ export const LinkedProject = z.object({
 export type LinkedProject = z.infer<typeof LinkedProject>;
 export const LinkedArea = z.object({ ...Linked, type: z.literal('area') });
 export type LinkedArea = z.infer<typeof LinkedArea>;
-/** A linked item; task entries also carry the task's `status` and `version` (read only). */
+/** A linked item (documents, tasks, events, inbox entries); task entries also carry the task's `status` and `version` (read only). */
 export const LinkedItem = z.object({
   ...Linked,
   type: ItemType,
@@ -136,6 +136,8 @@ export const LinkedItem = z.object({
   endsAt: z.string().optional(),
   allDay: z.boolean().optional(),
   startDate: z.string().nullable().optional(),
+  /** Inbox entries: the first non-blank line of the text (for an entry without a title). */
+  firstLine: z.string().optional(),
 });
 export type LinkedItem = z.infer<typeof LinkedItem>;
 
@@ -192,7 +194,7 @@ export const LinkHistoryEntry = z.object({
   kind: z.literal('link'),
   op: z.enum(['linked', 'unlinked']),
   target: z.object({
-    type: z.enum(['project', 'area', 'document', 'task', 'event']),
+    type: z.enum(['project', 'area', 'document', 'task', 'event', 'inbox']),
     id: z.uuid(),
   }),
   authorIds: z.array(z.uuid()),
