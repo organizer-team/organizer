@@ -39,7 +39,7 @@ import {
   overrideBase,
   seriesExceptions,
 } from './occurrences.js';
-import { appendPosition, patchRow, trashRow, type RowOf } from './store.js';
+import { appendPosition, patchRow, storedHome, trashRow, type RowOf } from './store.js';
 
 /**
  * Whole-series edits of events (para-model f.3, f.4; EV-06 c3, c4, c6, c8): the series PATCH, the
@@ -263,7 +263,7 @@ export async function patchSeriesScope(
     fields,
   );
   const exceptions = editedExceptions(tail, { ...nextSeries, title, description }, moved, strip);
-  const home = { home: row.home, folderId: row.folder_id };
+  const home = storedHome(row);
   const position = await appendPosition(trx, 'event', row.space_id, home);
   const created = await trx
     .insertInto('events')

@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-12-28 · Capture-classify PR 2: enum values (migration 0005)
+
+Not committed yet.
+
+**Changes**
+
+- Migration `db/migrations/0005_capture_classify_enums.sql` (capture-classify §14 PR 2, ADR-034). It adds
+  the `item_home` values `tasks` and `calendar` and the `entity_type` value `inbox`, and creates type
+  `entity_kind` (`inbox, document, task, event, project, area, folder`). Nothing uses them yet. They come
+  in a migration before their first use because PostgreSQL cannot use an enum value in the transaction
+  that added it.
+- `db/schema.sql` mirrors the migration. `pnpm db:codegen` regenerated `packages/db/src/types.ts`:
+  `ItemHome` and `EntityType` are wider. `EntityKind` is not emitted yet because no column uses it.
+- API: typecheck forced one change. New helper `storedHome` in `apps/api/src/content/store.ts` narrows a
+  stored row to `Home` and throws on `tasks` / `calendar`, which are unreachable until PR 5/6. A comment
+  says so. It is used in `moveItem` (`routes/content.ts`) and in the `following` split (`content/series.ts`).
+  Behaviour does not change; there is a unit test in `store.test.ts`.
+- CLAUDE.md "Schema changes": one bullet for 0005.
+
+**Verified**
+
+- `pnpm db:codegen`: exit 0.
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (4 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (4 s).
+- `pnpm lint` exit 0 (17 s), `pnpm typecheck` exit 0 (29 s), `pnpm format:check` exit 0 (10 s).
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (57 s). Passed: editor 11, auth 27, tokens 136, rules 213,
+  db 8, shared 217, api 477, web 595, collab 45. 0 failed, 0 skipped.
+- Strict review: approved in 1 round, with minor comments only.
+
+**Open**
+
+- The database does not yet stop writes of `home = 'tasks' | 'calendar'`; only API validation does. The
+  per-table home CHECKs arrive in PR 5.
+- `db/tests.sql` does not pin the new enum values (`enum_range`); only the snapshot check covers them.
+
 ## 2026-12-28 · Activity: rebased onto capture-classify; Who menu across all my spaces
 
 Not committed yet.

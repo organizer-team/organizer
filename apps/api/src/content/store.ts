@@ -1,4 +1,14 @@
-import type { Areas, DB, Documents, Events, Folders, Json, Projects, Tasks } from '@organizer/db';
+import type {
+  Areas,
+  DB,
+  Documents,
+  Events,
+  Folders,
+  ItemHome,
+  Json,
+  Projects,
+  Tasks,
+} from '@organizer/db';
 import { sql, type RawBuilder, type Selectable, type Transaction } from 'kysely';
 import type { z } from 'zod';
 import {
@@ -199,6 +209,18 @@ export async function requireLiveSpace(trx: Transaction<DB>, spaceId: string): P
 export interface Home {
   home: 'inbox' | 'resources';
   folderId: string | null;
+}
+
+/**
+ * The Home of a stored item row. `tasks` and `calendar` (capture-classify PR 2, migration 0005) are
+ * enum values only: nothing writes them until a later capture-classify PR, so they are unreachable
+ * here for now.
+ */
+export function storedHome(row: { home: ItemHome; folder_id: string | null }): Home {
+  if (row.home !== 'inbox' && row.home !== 'resources') {
+    throw new Error(`unexpected item home: ${row.home}`);
+  }
+  return { home: row.home, folderId: row.folder_id };
 }
 
 /** 409 parent_trashed for a trashed folder chain, 409 archived for an archived one (trash wins). */

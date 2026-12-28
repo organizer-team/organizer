@@ -70,6 +70,7 @@ import {
   activeInList,
   appendPosition,
   getLive,
+  storedHome,
   liveFoldersCte,
   lockLive,
   parse,
@@ -322,7 +323,7 @@ export async function moveItem<K extends ItemKind>(
   body: MoveItemBody,
 ): Promise<RowOf[K]> {
   const row = await lockLive(trx, kind, id);
-  const target = requestedHome(body, { home: row.home, folderId: row.folder_id });
+  const target = requestedHome(body, storedHome(row));
   const same = target.home === row.home && target.folderId === row.folder_id;
   if (target.folderId !== null && target.folderId !== row.folder_id) {
     await requireTargetFolder(trx, row.space_id, target.folderId);

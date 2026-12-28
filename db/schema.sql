@@ -9,8 +9,9 @@ create extension if not exists pg_trgm;
 
 -- ---------------------------------------------------------------- types
 
-create type entity_type as enum ('space', 'project', 'area', 'folder', 'document', 'task', 'event');
-create type item_home as enum ('inbox', 'resources');
+create type entity_type as enum ('space', 'project', 'area', 'folder', 'document', 'task', 'event', 'inbox');
+create type item_home as enum ('inbox', 'resources', 'tasks', 'calendar');
+create type entity_kind as enum ('inbox', 'document', 'task', 'event', 'project', 'area', 'folder');
 create type project_status as enum ('active', 'completed');
 create type revision_op as enum ('create', 'update', 'delete', 'restore');
 create type revision_source as enum ('user', 'checkpoint', 'manual', 'system');
