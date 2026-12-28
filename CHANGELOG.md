@@ -50,6 +50,11 @@ Not committed yet.
   Documents, Tasks, Calendar (instead of one "Items" group); Trash stays one flat list. 6 visual
   snapshots regenerated (5 Inbox screens: rows without "Move to…" on tasks and events, the footer
   line; `archive.png`: "Items" heading → "Documents").
+- Storybook (CI fix): `Storage.stories.tsx` "Move Dialog" selected a task, whose Move is now disabled
+  (pointer-events none in all four theme variants); it now selects the document "Meeting notes" and
+  asserts "Move “Meeting notes” to…". New story "Move Disabled For Tasks": a task and an event
+  selected → Move disabled; adding the document → enabled. No other story or spec moved a task or
+  event into a folder.
 - Docs: `CLAUDE.md` (0008 bullet, homes per kind, changed routes), `docs/deploy/runbook.md` Rollback
   (after 0008 only the pre-migration dump restores), `docs/architecture/para-model.md` (old
   `item_links` target columns and `item_links_target_idx` marked superseded by 0007),
@@ -77,6 +82,13 @@ Follow-up (Trash and Archive sections `tasks`, `calendar`; Archive groups), fina
 - `pnpm --filter @organizer/web e2e`: exit 0, 138 passed, 3 skipped (45 s).
 - strict-reviewer: round 1 REJECTED (CLAUDE.md and this entry still said tasks and events go to the
   `resources` section; fixed), round 2 APPROVED.
+
+Storybook follow-up (CI failure in the storybook chromium project):
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 26 files, 496/496 (27 s).
+- `pnpm --filter @organizer/web test`: exit 0, 48 files, 599/599 (27 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 138 passed, 3 skipped (43 s).
+- `pnpm lint` exit 0 (17 s); `pnpm typecheck` exit 0 (28 s); `pnpm format:check` exit 0 (11 s).
+- strict-reviewer: APPROVED (nit applied: the Move button is queried again after each click).
 
 **Open**
 
