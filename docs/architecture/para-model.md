@@ -14,6 +14,12 @@ implementation steps of section l. The choices that the user stories left open w
 
 Story ids (PA-01, TK-10, …) and decision numbers (D21, …) refer to `docs/user-stories.md`.
 
+Note 2026-12-28: the "capture first, classify later" design ([`capture-classify.md`](capture-classify.md),
+ADR-029 to ADR-039) supersedes parts of this document: items have a registry id whose kind can change
+(dormant rows), a new kind `inbox`, the homes `inbox`, `resources` (folders and documents only), `tasks`
+and `calendar`, a Send step, and folders that link only documents. The superseded passages below are
+marked "Superseded 2026-12-28" and kept as the record.
+
 ## a. Current state
 
 What is implemented on 2026-12-12 (see also `CLAUDE.md` and `docs/database/README.md`).
@@ -75,6 +81,12 @@ anonymisation, and a set of new routes.
 | Folder | `folders` | Resources | nested (`parent_id`, null = Resources root) |
 | Item | `documents`, `tasks`, `events` | exactly one home | Inbox, Resources root or a folder |
 | Link | `project_areas`, `item_links` | space | many-to-many, with positions |
+
+Superseded 2026-12-28 by ADR-029 and ADR-030 (rows Inbox and Item): items are `inbox_entries`,
+`documents`, `tasks`, `events`, registered in `entities` (one id, kind can change); the Inbox holds every
+item with `home = 'inbox'` (unsorted captures and configured, unsent items); a document lives in the Inbox,
+the Resources root or a folder; a task in the Inbox or Tasks (`home = 'tasks'`); an event in the Inbox or
+the Calendar (`home = 'calendar'`). See [`capture-classify.md`](capture-classify.md) sections 2–4.
 
 **Spaces get their own table, and `areas` becomes the PARA area (decided 2026-12-12).** Today a space is a row of
 `areas` without a parent. With D21 an area is a flat container of links with no parent, no items and no
@@ -208,6 +220,10 @@ create index tasks_inbox_idx on tasks (space_id, home_changed_at desc, id)
 
 Task and event fields that change are in sections e and f.
 
+Superseded 2026-12-28 by ADR-030: `item_home` also has `tasks` and `calendar`; tasks and events never
+have `home = 'resources'` or a `folder_id` (CHECK per table); every item table references `entities`
+and has `dormant` (ADR-029). See [`capture-classify.md`](capture-classify.md) section 3.
+
 ### b.4 Links
 
 Two link tables. A link is not an entity (decided 2026-12-12, see g): it has no version and no snapshot; its changes are logged in
@@ -282,6 +298,12 @@ Rules (trigger `t5_link_check`, before insert):
 - Projects ↔ items, areas ↔ items, projects ↔ areas only; area ↔ area, project ↔ project and folder ↔ folder
   links do not exist (D21).
 
+Superseded 2026-12-28 by ADR-029, ADR-034 and ADR-036: the comment "uuids are unique across
+tables, so coalesce() is a safe pair key" no longer holds as the basis; the target is one column `item_id`
+referencing `entities` and the pair key is `(owner, item_id)`. A folder links only a live document in
+Resources not directly in it; folder links to tasks and events are removed by the migration (logged in
+`link_log`). See [`capture-classify.md`](capture-classify.md) section 11.
+
 Removing a link deletes the row; the item never moves (D21). Concurrent adds and removes of different links
 never conflict (PA-07 c5); they carry no `baseVersion`.
 
@@ -312,6 +334,12 @@ never conflict (PA-07 c5); they carry no `baseVersion`.
 - `folderId` given: that folder (409 `parent_trashed` / `archived` if it is not active).
 
 `POST /api/projects` takes `areaIds` (PA-03); `POST /api/areas`; `POST /api/folders { spaceId, parentId? }`.
+
+Superseded 2026-12-28 by ADR-030 and ADR-037: Capture creates an `inbox` entry in the Inbox
+(`POST /api/inbox-entries`); direct creation in Tasks, the Calendar or a folder sets the home `tasks`,
+`calendar` or `resources` at once; `linkTo` without a place creates a document in the Resources root, a
+task in Tasks and an event in the Calendar; the default home of a typed create without a place is
+ADR-037. Classification and Send: [`capture-classify.md`](capture-classify.md) section 5.
 
 ### b.7 Row Level Security
 
@@ -885,6 +913,11 @@ with `limit` 1–100 and an opaque cursor. Every object has `id, spaceId, versio
 createdBy, updatedBy`; content objects add `archivedAt, archivedBy`.
 
 ### i.1 Spaces, sections and items
+
+Superseded 2026-12-28 in part by ADR-030 ([`capture-classify.md`](capture-classify.md) sections 3–5): the
+Inbox also lists `inbox` entries and configured, unsent items; Resources lists folders and documents only
+(item and link entries are documents); new routes `POST /api/inbox-entries`, `POST /api/items/:id/kind`,
+`POST /api/items/:id/send`, `POST /api/items/:id/escalate`.
 
 | Route | Body / query | Response | Errors |
 | --- | --- | --- | --- |
