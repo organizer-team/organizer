@@ -59,8 +59,15 @@ export const UnarchivedEvent = unarchived(CalendarEvent);
  */
 export const UnarchivedFolder = Folder.extend({ movedToRoot: z.literal(true).optional() });
 
-/** The Archive sections (PA-12): Inbox items, projects, areas, Resources folders and items. */
-export const ArchiveSection = z.enum(['inbox', 'projects', 'areas', 'resources']);
+/** The Archive sections (PA-12): Inbox items, projects, areas, Resources (folders and documents), Tasks, Calendar. */
+export const ArchiveSection = z.enum([
+  'inbox',
+  'projects',
+  'areas',
+  'resources',
+  'tasks',
+  'calendar',
+]);
 export type ArchiveSection = z.infer<typeof ArchiveSection>;
 
 /**

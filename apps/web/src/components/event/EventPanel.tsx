@@ -205,6 +205,8 @@ export interface EventPanelProps {
   eventId: string;
   /** Project or area page: an event created from an empty panel is linked to it. */
   owner?: Owner;
+  /** Opened from the Inbox: a new event stays there (`home: 'inbox'`); else it goes to Calendar. */
+  home?: 'inbox';
   /** A new event's times (default: the next full hour, one hour long). */
   prefill?: EventPrefill;
   /** A new event's title typed elsewhere (the Inbox capture with type Event). */
@@ -444,6 +446,7 @@ export const DISCARD_NEW_EVENT = 'Discard new event?';
 function NewEventBody({
   spaceId,
   owner,
+  home,
   prefill,
   initialTitle,
   onCreated,
@@ -468,7 +471,7 @@ function NewEventBody({
       alive.current = false;
     };
   }, []);
-  const linkTo = owner ? { linkTo: [owner] } : {};
+  const linkTo = { ...(owner ? { linkTo: [owner] } : {}), ...(home ? { home } : {}) };
   const close = () => {
     const title = draft.current.trim();
     // a click on Close or the overlay blurs the field first, which starts the create: wait for it

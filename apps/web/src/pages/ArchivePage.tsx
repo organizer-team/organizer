@@ -22,12 +22,17 @@ import { SearchInput } from '../components/ui/field.tsx';
 // items open read only (their own pages and panels show "archived and read only").
 
 type Kind = ArchiveEntry['type'];
-/** WArchive.dc.html: Projects, Areas, Folders, then every item kind together as "Items". */
+/**
+ * WArchive.dc.html groups; tasks and events are not Resources (2026-12-28), so items are split by
+ * kind: Projects, Areas, Folders, Documents, Tasks, Calendar.
+ */
 const groups: { kinds: Kind[]; label: string }[] = [
   { kinds: ['project'], label: 'Projects' },
   { kinds: ['area'], label: 'Areas' },
   { kinds: ['folder'], label: 'Folders' },
-  { kinds: ['document', 'task', 'event'], label: 'Items' },
+  { kinds: ['document'], label: 'Documents' },
+  { kinds: ['task'], label: 'Tasks' },
+  { kinds: ['event'], label: 'Calendar' },
 ];
 
 const dayMonth = (instant: string) => formatDate(todayLocal(new Date(instant)));

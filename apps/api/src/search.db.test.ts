@@ -327,7 +327,7 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
       spaceId: t.space,
       spaceName: 'kinds space',
       title: `E ${m}`,
-      home: 'inbox',
+      home: 'calendar',
       folderId: null,
       homePath: [],
       archived: false,
@@ -426,19 +426,14 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
       create(t.editor, path, { spaceId: t.space, title: `${title} ${m}`, ...extra });
     const a = await mk('folders', 'FA');
     const b = await mk('folders', 'FB', { parentId: a.id });
-    const inB = await mk('tasks', 'in-b', { folderId: b.id });
+    const inB = await mk('documents', 'in-b', { folderId: b.id });
     const trashed = await mk('documents', 'trashed');
     const archivedTask = await mk('tasks', 'archived');
     const x = await mk('folders', 'FX');
     const y = await mk('folders', 'FY', { parentId: x.id });
     const inY = await mk('documents', 'in-y', { folderId: y.id });
     const t2 = await mk('folders', 'FT');
-    const inT = await mk('events', 'in-t', {
-      folderId: t2.id,
-      startLocal: '2027-01-10T01:00',
-      endLocal: '2027-01-10T02:00',
-      timezone: 'Europe/Berlin',
-    });
+    const inT = await mk('documents', 'in-t', { folderId: t2.id });
     const project = await mk('projects', 'proj');
     expect((await call('DELETE', `/api/documents/${trashed.id}`, t.editor)).statusCode).toBe(204);
     expect((await call('DELETE', `/api/folders/${t2.id}`, t.editor)).statusCode).toBe(204);
@@ -493,19 +488,29 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     expect(await find(t.owner, m)).toEqual([]);
   });
 
-  it('home and folderId: Inbox, Resources root, folder, folder parent, project, area, archived', async () => {
+  it('home and folderId: Inbox, Resources root, Tasks, Calendar, folder, folder parent, project, area, archived', async () => {
     const t = await team('home');
     const m = marker();
     const mk = (path: string, title: string, extra: object = {}) =>
       create(t.editor, path, { spaceId: t.space, title: `${title} ${m}`, ...extra });
-    const inbox = await mk('documents', 'inbox');
-    const root = await mk('tasks', 'root', { home: 'resources' });
+    const inbox = await mk('documents', 'inbox', { home: 'inbox' });
+    const root = await mk('documents', 'root');
+    const sentTask = await mk('tasks', 'sent');
+    const sentEvent = await mk('events', 'sent-event', {
+      startLocal: '2027-01-10T01:00',
+      endLocal: '2027-01-10T02:00',
+      timezone: 'Europe/Berlin',
+    });
     const folder = await mk('folders', 'F');
     const sub = await mk('folders', 'S', { parentId: folder.id });
     const inFolder = await mk('documents', 'in-folder', { folderId: folder.id });
     const project = await mk('projects', 'proj');
     const area = await mk('areas', 'area');
-    const archivedInbox = await mk('tasks', 'archived', { dueDate: '2020-01-02', status: 'done' });
+    const archivedInbox = await mk('tasks', 'archived', {
+      dueDate: '2020-01-02',
+      status: 'done',
+      home: 'inbox',
+    });
     expect(
       (
         await call('POST', `/api/tasks/${archivedInbox.id}/archive`, t.editor, {
@@ -516,6 +521,8 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     const got = new Map((await find(t.viewer, m)).map((h) => [h.id, h]));
     expect(got.get(inbox.id)).toMatchObject({ home: 'inbox', folderId: null });
     expect(got.get(root.id)).toMatchObject({ home: 'resources', folderId: null });
+    expect(got.get(sentTask.id)).toMatchObject({ home: 'tasks', folderId: null, homePath: [] });
+    expect(got.get(sentEvent.id)).toMatchObject({ home: 'calendar', folderId: null });
     expect(got.get(folder.id)).toMatchObject({ home: 'resources', folderId: null });
     expect(got.get(sub.id)).toMatchObject({ home: 'resources', folderId: folder.id });
     expect(got.get(inFolder.id)).toMatchObject({ home: 'resources', folderId: folder.id });
@@ -528,7 +535,7 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
       dueDate: '2020-01-02',
       done: true,
     });
-    expect(got.size).toBe(8);
+    expect(got.size).toBe(10);
   });
 
   it('every space of the user, any role; never a space the user is not a member of', async () => {
@@ -671,13 +678,10 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
     const arch = await create(t.editor, 'documents', { spaceId: t.space, title: 'Arch' });
     const trashed = await create(t.editor, 'documents', { spaceId: t.space, title: 'Gone' });
     const folder = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
-    const inFolder = await create(t.editor, 'events', {
+    const inFolder = await create(t.editor, 'documents', {
       spaceId: t.space,
       title: 'In F',
       folderId: folder.id,
-      startLocal: '2027-01-10T01:00',
-      endLocal: '2027-01-10T02:00',
-      timezone: 'Europe/Berlin',
     });
     const purged = await create(t.editor, 'documents', { spaceId: t.space, title: 'Purged' });
     expect(
@@ -712,7 +716,7 @@ describe.skipIf(!adminUrl)('search and batch resolve (real database)', () => {
         { id: arch.id, status: 'archived', type: 'document', title: 'Arch', spaceId: t.space },
         { id: ok.id, status: 'ok', type: 'task', title: 'Ok', spaceId: t.space },
         { id: trashed.id, status: 'trashed', type: 'document', title: 'Gone', spaceId: t.space },
-        { id: inFolder.id, status: 'trashed', type: 'event', title: 'In F', spaceId: t.space },
+        { id: inFolder.id, status: 'trashed', type: 'document', title: 'In F', spaceId: t.space },
         { id: purged.id, status: 'purged' },
         { id: unknown, status: 'purged' },
         { id: area.id, status: 'ok', type: 'area', title: 'Area', spaceId: t.space },

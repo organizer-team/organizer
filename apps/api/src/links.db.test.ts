@@ -233,7 +233,10 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
   const history = (t: string, path: string, id: string) =>
     allPages(t, `/api/${path}/${id}/revisions`, 100) as unknown as Promise<Entry[]>;
 
-  /** A team with a project, two areas, two folders, a root task, an Inbox document, an event in G. */
+  /**
+   * A team with a project, two areas, two folders, a task in Tasks, an Inbox document, an event in the
+   * Calendar, a document at the Resources root and one in G (folders link documents only, 0008).
+   */
   async function world(prefix: string) {
     const t = await team(prefix);
     const s = t.space;
@@ -242,17 +245,18 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     const a2 = await create(t.editor, 'areas', { spaceId: s, title: 'A2' });
     const f = await create(t.editor, 'folders', { spaceId: s, title: 'F' });
     const g = await create(t.editor, 'folders', { spaceId: s, title: 'G' });
-    const task = await create(t.editor, 'tasks', { spaceId: s, title: 'T', home: 'resources' });
-    const doc = await create(t.editor, 'documents', { spaceId: s, title: 'D' });
+    const task = await create(t.editor, 'tasks', { spaceId: s, title: 'T' });
+    const doc = await create(t.editor, 'documents', { spaceId: s, title: 'D', home: 'inbox' });
     const event = await create(t.editor, 'events', {
       spaceId: s,
       title: 'E',
       timezone: 'UTC',
       startLocal: '2027-01-10T00:00',
       endLocal: '2027-01-10T01:00',
-      folderId: g.id,
     });
-    return { ...t, project, a1, a2, f, g, task, doc, event };
+    const rdoc = await create(t.editor, 'documents', { spaceId: s, title: 'R' });
+    const gdoc = await create(t.editor, 'documents', { spaceId: s, title: 'GD', folderId: g.id });
+    return { ...t, project, a1, a2, f, g, task, doc, event, rdoc, gdoc };
   }
 
   it('POST /api/links: pairs, positions (both sides, folder order) and every error', async () => {
@@ -276,15 +280,15 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     );
     expect((await link(w.owner, A(w.a1.id), E(w.event.id))).position).toBe('a0');
     // folder link: appended in the folder's shared order; a new item of the folder comes after it
-    const ft = await link(w.editor, F(w.f.id), T(w.task.id));
+    const ft = await link(w.editor, F(w.f.id), D(w.rdoc.id));
     expect(ft.position).toBe('a0');
-    const inF = await create(w.editor, 'tasks', {
+    const inF = await create(w.editor, 'documents', {
       spaceId: w.space,
       title: 'In F',
       folderId: w.f.id,
     });
     expect(inF.position).toBe('a1');
-    expect((await link(w.editor, F(w.f.id), E(w.event.id))).position).toBe('a2');
+    expect((await link(w.editor, F(w.f.id), D(w.gdoc.id))).position).toBe('a2');
 
     const other = await newSpace(w.editor, 'Other');
     const foreign = await create(w.editor, 'projects', { spaceId: other, title: 'X' });
@@ -311,7 +315,13 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       ],
       [
         'folder → its own item',
-        { from: F(w.g.id), to: E(w.event.id) },
+        { from: F(w.g.id), to: D(w.gdoc.id) },
+        [422, { error: 'invalid_request' }],
+      ],
+      ['folder → task', { from: F(w.f.id), to: T(w.task.id) }, [422, { error: 'invalid_request' }]],
+      [
+        'folder → event',
+        { from: F(w.f.id), to: E(w.event.id) },
         [422, { error: 'invalid_request' }],
       ],
       [
@@ -445,7 +455,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     expect(await logCount()).toBe(before + 2);
     // the item never moves when unlinked
     expect((await call('GET', `/api/tasks/${w.task.id}`, w.viewer)).json()).toMatchObject({
-      home: 'resources',
+      home: 'tasks',
       folderId: null,
     });
   });
@@ -541,7 +551,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     const pt = await link(w.editor, P(w.project.id), T(w.task.id));
     await call('PATCH', `/api/projects/${w.project.id}`, w.editor, { baseVersion: 1, title: 'P2' });
     expect((await call('DELETE', `/api/links/${pt.id}`, w.owner)).statusCode).toBe(204);
-    const ft = await link(w.editor, F(w.f.id), T(w.task.id));
+    const ft = await link(w.editor, F(w.f.id), D(w.rdoc.id));
 
     let h = await history(w.viewer, 'projects', w.project.id);
     expect(
@@ -555,7 +565,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     expect(ha[0]).toMatchObject({ op: 'linked', target: P(w.project.id), authorIds: [w.editorId] });
     const hf = await history(w.viewer, 'folders', w.f.id);
     expect(hf.map((e) => e.kind)).toEqual(['link', 'edit']);
-    expect(hf[0]).toMatchObject({ target: T(w.task.id) });
+    expect(hf[0]).toMatchObject({ target: D(w.rdoc.id) });
     // pagination over the merged order returns every entry once
     const paged = (await allPages(
       w.viewer,
@@ -603,7 +613,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     const unlinkedF = (await history(w.viewer, 'folders', w.f.id))[0]!;
     expect(unlinkedF.op).toBe('unlinked');
     expect(hf2[0]!.op).toBe('linked');
-    await call('DELETE', `/api/tasks/${w.task.id}`, w.editor);
+    await call('DELETE', `/api/documents/${w.rdoc.id}`, w.editor);
     expect(err(await call('POST', `/api/link-log/${unlinkedF.logId}/undo`, w.editor))).toEqual([
       404,
       { error: 'not_found' },
@@ -641,7 +651,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       parentId: w.g.id,
       title: 'Sub',
     });
-    const deep = await create(w.editor, 'tasks', {
+    const deep = await create(w.editor, 'documents', {
       spaceId: w.space,
       title: 'Deep',
       folderId: sub.id,
@@ -652,7 +662,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     await link(w.editor, P(p2.id), A(w.a1.id));
     await link(w.editor, P(w.project.id), T(w.task.id));
     await link(w.editor, P(w.project.id), D(w.doc.id));
-    await link(w.editor, A(w.a1.id), T(deep.id));
+    await link(w.editor, A(w.a1.id), D(deep.id));
     await link(w.editor, A(w.a1.id), E(w.event.id));
     // reorder: A2 before A1 on the project's side
     await call('PATCH', `/api/links/${pa2.id}`, w.editor, { side: 'project', position: 'Zz' });
@@ -691,10 +701,10 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       ['P2', 'active'],
     ]);
     expect(al.items.map((i) => i.title)).toEqual(['Deep', 'E']);
-    expect(al.items[0]).toMatchObject({ status: 'todo', version: deep.version });
+    expect(al.items[0]).not.toHaveProperty('version');
     expect(al.items[1]).not.toHaveProperty('version');
 
-    const il = (await call('GET', `/api/tasks/${deep.id}/links`, w.viewer)).json() as {
+    const il = (await call('GET', `/api/documents/${deep.id}/links`, w.viewer)).json() as {
       home: unknown;
       projects: unknown[];
       areas: Record<string, unknown>[];
@@ -707,6 +717,13 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       ],
     });
     expect([il.projects, il.areas.map((a) => a.id)]).toEqual([[], [w.a1.id]]);
+    // a task's home is Tasks, an event's the Calendar (0008)
+    expect((await call('GET', `/api/tasks/${w.task.id}/links`, w.viewer)).json()).toMatchObject({
+      home: { type: 'tasks', folderPath: [] },
+    });
+    expect((await call('GET', `/api/events/${w.event.id}/links`, w.viewer)).json()).toMatchObject({
+      home: { type: 'calendar', folderPath: [] },
+    });
     expect((await call('GET', `/api/documents/${w.doc.id}/links`, w.viewer)).json()).toMatchObject({
       home: { type: 'inbox', folderPath: [] },
       projects: [{ id: w.project.id, type: 'project', status: 'active' }],
@@ -735,7 +752,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     for (const url of [
       `/api/projects/${p2.id}/links`,
       `/api/documents/${w.doc.id}/links`,
-      `/api/tasks/${deep.id}/links`,
+      `/api/documents/${deep.id}/links`,
       `/api/areas/${crypto.randomUUID()}/links`,
     ]) {
       expect([url, (await call('GET', url, w.viewer)).statusCode]).toEqual([url, 404]);
@@ -745,18 +762,18 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     );
 
     // Resources: a folder's links in its shared order; hidden while the item is in the Inbox
-    const inF = await create(w.editor, 'tasks', {
+    const inF = await create(w.editor, 'documents', {
       spaceId: w.space,
       title: 'In F',
       folderId: w.f.id,
     });
-    const fl = await link(w.editor, F(w.f.id), T(w.task.id));
+    const fl = await link(w.editor, F(w.f.id), D(w.rdoc.id));
     const sf = await create(w.editor, 'folders', {
       spaceId: w.space,
       parentId: w.f.id,
       title: 'SF',
     });
-    await link(w.editor, F(w.f.id), E(w.event.id));
+    await link(w.editor, F(w.f.id), D(w.gdoc.id));
     const url = `/api/spaces/${w.space}/resources?folderId=${w.f.id}`;
     const entries = (await allPages(w.viewer, url, 1)) as unknown as Record<string, unknown>[];
     expect(entries.map((e) => [e.entry, e.linkId ?? e.id])).toEqual([
@@ -767,15 +784,15 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     ]);
     expect(entries[1]).toMatchObject({
       position: 'a1',
-      item: { id: w.task.id, type: 'task', title: 'T' },
+      item: { id: w.rdoc.id, type: 'document', title: 'R' },
     });
     // the root lists no links
     const root = (await allPages(w.viewer, `/api/spaces/${w.space}/resources`, 100)) as unknown as {
       entry: string;
     }[];
     expect(root.some((e) => e.entry === 'link')).toBe(false);
-    await call('POST', `/api/tasks/${w.task.id}/move`, w.editor, { home: 'inbox' });
-    await call('DELETE', `/api/events/${w.event.id}`, w.editor);
+    await call('POST', `/api/documents/${w.rdoc.id}/move`, w.editor, { home: 'inbox' });
+    await call('DELETE', `/api/documents/${w.gdoc.id}`, w.editor);
     expect(
       ((await allPages(w.viewer, url, 100)) as unknown as { entry: string }[]).map((e) => e.entry),
     ).toEqual(['item', 'folder']);
@@ -849,7 +866,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     ]);
   });
 
-  it('linkTo on create: Resources root or the folder; any invalid target writes nothing', async () => {
+  it("linkTo on create: the kind's home or the folder; any invalid target writes nothing", async () => {
     const w = await world('linkto');
     let res = await call('POST', '/api/tasks', w.editor, {
       spaceId: w.space,
@@ -858,7 +875,7 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     });
     expect(res.statusCode).toBe(201);
     const task = json(res);
-    expect(task).toMatchObject({ home: 'resources', folderId: null });
+    expect(task).toMatchObject({ home: 'tasks', folderId: null });
     res = await call('GET', `/api/tasks/${task.id}/links`, w.viewer);
     expect(res.json()).toMatchObject({
       projects: [{ id: w.project.id }],
@@ -877,10 +894,15 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       timezone: 'UTC',
       startLocal: '2027-01-10T00:00',
       endLocal: '2027-01-10T01:00',
-      home: 'resources',
       linkTo: [P(w.project.id)],
     });
-    expect(ev).toMatchObject({ home: 'resources', folderId: null });
+    expect(ev).toMatchObject({ home: 'calendar', folderId: null });
+    const rootDoc = await create(w.editor, 'documents', {
+      spaceId: w.space,
+      title: '',
+      linkTo: [P(w.project.id)],
+    });
+    expect(rootDoc).toMatchObject({ home: 'resources', folderId: null });
 
     const other = await newSpace(w.editor, 'Other');
     const foreign = await create(w.editor, 'areas', { spaceId: other, title: 'X' });
@@ -931,15 +953,15 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
     expect((await q('select 1 from item_links where id = $1', [l3.id])).rowCount).toBe(1);
 
     // a folder link whose item moved directly into that folder is listed once, as the item
-    await link(w.editor, F(w.f.id), T(w.task.id));
-    await call('POST', `/api/tasks/${w.task.id}/move`, w.editor, { folderId: w.f.id });
+    await link(w.editor, F(w.f.id), D(w.rdoc.id));
+    await call('POST', `/api/documents/${w.rdoc.id}/move`, w.editor, { folderId: w.f.id });
     const entries = (await allPages(
       w.viewer,
       `/api/spaces/${w.space}/resources?folderId=${w.f.id}`,
       100,
     )) as unknown as Record<string, unknown>[];
     expect(entries.map((e) => [e.entry, e.id ?? (e.item as { id: string }).id])).toEqual([
-      ['item', w.task.id],
+      ['item', w.rdoc.id],
     ]);
 
     // a viewer gets 403 before the target's 409 / 422 / 404

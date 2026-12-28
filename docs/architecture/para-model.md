@@ -264,8 +264,8 @@ create table item_links (
   project_id  uuid,
   area_id     uuid,
   folder_id   uuid,                     -- "a folder holds … links to other items in Resources" (PA-08 c6)
-  document_id uuid,
-  task_id     uuid,
+  document_id uuid,                     -- superseded by 0007: one item_id (entities) replaces
+  task_id     uuid,                     --   document_id, task_id and event_id
   event_id    uuid,
   position    text not null collate "C" check (is_valid_position(position)),  -- order in the owner
   created_by  uuid references users (id) on delete set null,
@@ -284,6 +284,8 @@ create unique index item_links_pair_idx on item_links
   (coalesce(project_id, area_id, folder_id), coalesce(document_id, task_id, event_id));
 create index item_links_owner_idx on item_links (coalesce(project_id, area_id, folder_id), position);
 create index item_links_target_idx on item_links (coalesce(document_id, task_id, event_id));
+-- superseded by 0007 (capture-classify.md 11): the three target columns, the pair index on them and
+-- item_links_target_idx are gone; item_links.item_id references entities, indexed by item_links_item_idx
 ```
 
 Rules (trigger `t5_link_check`, before insert):

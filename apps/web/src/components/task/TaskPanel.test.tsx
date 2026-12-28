@@ -827,7 +827,7 @@ describe('quick add', () => {
     );
   });
 
-  it('on a project page the task is linked (stored in Resources)', async () => {
+  it('on a project page the task is linked (stored in Tasks)', async () => {
     const { calls } = taskServer([]);
     const p = project(1);
     server.use(
@@ -1144,12 +1144,12 @@ describe('review fixes', () => {
 });
 
 describe('sheet header (TaskDetail.dc.html)', () => {
-  it('shows the breadcrumb: space / home / folders', async () => {
+  it('shows the breadcrumb: space / home (a task in Tasks)', async () => {
     taskServer([t1()]);
     server.use(
       http.get(`${API}/api/tasks/:id/links`, () =>
         HttpResponse.json({
-          home: { type: 'resources', folderPath: [{ id: uuid(7001), title: 'House' }] },
+          home: { type: 'tasks', folderPath: [] },
           projects: [],
           areas: [],
         }),
@@ -1157,7 +1157,7 @@ describe('sheet header (TaskDetail.dc.html)', () => {
     );
     renderAt(`/s/${S}/tasks/${t1().id}`);
     const nav = await within(await panel()).findByRole('navigation', { name: 'Task location' });
-    await waitFor(() => expect(nav).toHaveTextContent(`${personalSpace.name} / Resources / House`));
+    await waitFor(() => expect(nav).toHaveTextContent(`${personalSpace.name} / Tasks`));
   });
 
   it('History lists the revisions and restores an older one', async () => {

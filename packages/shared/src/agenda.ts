@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TaskStatus, TimeZone } from './content.js';
+import { ItemHome, TaskStatus, TimeZone } from './content.js';
 import { IsoDate, ProjectStatus } from './para.js';
 
 // Agenda API (NV-13, NV-14; decisions 43, 50): `GET /api/spaces/:id/agenda`.
@@ -64,8 +64,8 @@ export type AgendaLink = z.infer<typeof AgendaLink>;
 
 const Links = z.array(AgendaLink);
 
-/** The item's home (`inbox` | `resources`), for a row's location when it has no links. */
-const Home = z.enum(['inbox', 'resources']);
+/** The item's home (`ItemHome`), for a row's location when it has no links. */
+const Home = ItemHome;
 
 /** A task (due on the day, completed on it, or overdue; a routine once with its current due date). */
 export const AgendaTask = z.object({

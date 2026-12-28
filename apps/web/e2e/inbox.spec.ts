@@ -49,10 +49,17 @@ test('subtitle, row meta and footer as in the mockup', async ({ page }) => {
   await expect(list.getByText('Document · added 1 h ago by Anna')).toBeVisible();
   await expect(list.getByText('Event · Fri 8 Jan, 15:30 · added yesterday')).toBeVisible();
   await expect(list.getByText('Task · due Tue 22 Dec · added 2 days ago')).toBeVisible();
-  await expect(list.getByRole('button', { name: 'Move to…' })).toHaveCount(4);
+  // Move to… (a folder) only on the document row: tasks and events have no folder (ADR-037)
+  await expect(list.getByRole('button', { name: 'Move to…' })).toHaveCount(1);
+  await expect(
+    list
+      .getByRole('listitem')
+      .filter({ hasText: 'Renew bike insurance' })
+      .getByRole('button', { name: 'Move to…' }),
+  ).toHaveCount(0);
   await expect(
     page.getByText(
-      'Items created without a location land here. Move them to Resources, or link them to a project or area.',
+      'Items you capture or add here stay here. Move them to Resources, or link them to a project or area.',
     ),
   ).toBeVisible();
 });
@@ -70,7 +77,7 @@ test('capture type dropdown: Task, Document opens the editor, Event opens the sh
   await input.press('Enter');
   await expect
     .poll(() => api.writes.find((w) => w.path === '/api/tasks'))
-    .toMatchObject({ body: { title: 'Buy stamps' } });
+    .toMatchObject({ body: { title: 'Buy stamps', home: 'inbox' } });
 
   await page.getByRole('button', { name: 'Type: Task' }).click();
   await page.getByRole('menuitemradio', { name: 'Event' }).click();
@@ -85,7 +92,7 @@ test('capture type dropdown: Task, Document opens the editor, Event opens the sh
   await title.press('Enter');
   await expect
     .poll(() => api.writes.find((w) => w.path === '/api/events'))
-    .toMatchObject({ body: { title: 'Dentist' } });
+    .toMatchObject({ body: { title: 'Dentist', home: 'inbox' } });
   await expect(page).toHaveURL(/\/inbox\/events\/[0-9a-f-]{36}$/);
   await page.getByRole('button', { name: 'Close event' }).click();
   await expect(page).toHaveURL(new RegExp(`/s/${FAMILY}/inbox$`));
@@ -96,7 +103,7 @@ test('capture type dropdown: Task, Document opens the editor, Event opens the sh
   await input.press('Enter');
   await expect
     .poll(() => api.writes.find((w) => w.path === '/api/documents'))
-    .toMatchObject({ body: { title: 'Packing list' } });
+    .toMatchObject({ body: { title: 'Packing list', home: 'inbox' } });
   await expect(page).toHaveURL(new RegExp(`/s/${FAMILY}/documents/`));
 });
 

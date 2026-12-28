@@ -480,20 +480,24 @@ describe.skipIf(!adminUrl)(
         const mk = async (key: string, body: object) => {
           tk[key] = await create(t.editor, 'tasks', { spaceId: t.space, ...body });
         };
-        await mk('t1', { title: 'beta', dueDate: '2027-01-05', assigneeId: t.ownerId });
+        // tasks live in Tasks (or unsent in the Inbox), never in folders (0008)
+        await mk('t1', {
+          title: 'beta',
+          dueDate: '2027-01-05',
+          assigneeId: t.ownerId,
+          home: 'inbox',
+        });
         await mk('t2', {
           title: 'Alpha',
           dueDate: '2027-01-10',
           assigneeId: t.editorId,
           status: 'in_progress',
-          folderId: fo.A.id,
         });
-        await mk('t3', { title: 'alpha', folderId: fo.B.id });
+        await mk('t3', { title: 'alpha' });
         await mk('t4', {
           title: 'Zed',
           dueDate: '2027-01-10',
           assigneeId: formerId,
-          folderId: fo.C.id,
         });
         await mk('t5', {
           title: 'done one',
@@ -501,11 +505,11 @@ describe.skipIf(!adminUrl)(
           assigneeId: t.editorId,
           status: 'done',
         });
-        await mk('t6', { title: '_root', home: 'resources' });
+        await mk('t6', { title: '_root' });
         await mk('t7', { title: 'archived', dueDate: '2027-01-02' });
         await mk('t8', { title: 'trashed' });
-        await mk('t9', { title: 'in archived folder', folderId: fo.D.id });
-        await mk('t10', { title: 'in trashed folder', folderId: fo.T.id });
+        // an unsent task without a due date is only in the Inbox (capture-classify.md 3)
+        await mk('t11', { title: 'unsent undated', home: 'inbox' });
         expect(
           (await call('POST', `/api/tasks/${tk.t7!.id}/archive`, t.editor, { baseVersion: 1 }))
             .statusCode,
@@ -631,75 +635,19 @@ describe.skipIf(!adminUrl)(
         expect(ids(await list(t.viewer, t.space, 'noDue=true'))).toEqual(dueOrder(['t3', 't6']));
       });
 
-      it('scope: project, area, folder, folder with subfolders', async () => {
+      it('scope: project, area; a folder holds no tasks (0008)', async () => {
         expect(ids(await list(t.viewer, t.space, `projectId=${project.id}`))).toEqual(
           dueOrder(['t1', 't3']),
         );
         expect(ids(await list(t.viewer, t.space, `areaId=${area.id}`))).toEqual([tk.t2!.id]);
-        expect(ids(await list(t.viewer, t.space, `folderId=${fo.A!.id}`))).toEqual([tk.t2!.id]);
-        expect(ids(await list(t.viewer, t.space, `folderId=${fo.A!.id}&subfolders=true`))).toEqual(
-          dueOrder(['t2', 't3', 't4']),
-        );
-        expect(ids(await list(t.viewer, t.space, `folderId=${fo.B!.id}&subfolders=true`))).toEqual(
-          dueOrder(['t3', 't4']),
-        );
-        expect(ids(await list(t.viewer, t.space, `folderId=${fo.B!.id}&subfolders=false`))).toEqual(
-          [tk.t3!.id],
-        );
-        // combined with other filters
-        expect(
-          ids(await list(t.viewer, t.space, `folderId=${fo.A!.id}&subfolders=true&assignee=none`)),
-        ).toEqual([tk.t3!.id]);
+        expect(await list(t.viewer, t.space, `folderId=${fo.A!.id}`)).toEqual([]);
+        expect(await list(t.viewer, t.space, `folderId=${fo.A!.id}&subfolders=true`)).toEqual([]);
       });
 
-      it('subfolders: the walk stops at trashed and archived folders, results unchanged', async () => {
-        const before = ids(await list(t.viewer, t.space, `folderId=${fo.A!.id}&subfolders=true`));
-        // under B: an archived folder E with a live folder G below it, and a trashed folder F
-        const e = await create(t.editor, 'folders', {
-          spaceId: t.space,
-          title: 'E',
-          parentId: fo.B!.id,
-        });
-        const g = await create(t.editor, 'folders', {
-          spaceId: t.space,
-          title: 'G',
-          parentId: e.id,
-        });
-        const f = await create(t.editor, 'folders', {
-          spaceId: t.space,
-          title: 'F',
-          parentId: fo.B!.id,
-        });
-        for (const folder of [e, g, f]) {
-          await create(t.editor, 'tasks', {
-            spaceId: t.space,
-            title: 'hidden',
-            folderId: folder.id,
-          });
-        }
-        let res = await call('POST', `/api/folders/${e.id}/archive`, t.editor, { baseVersion: 1 });
-        expect(res.statusCode).toBe(200);
-        res = await call('DELETE', `/api/folders/${f.id}`, t.editor);
-        expect(res.statusCode).toBe(204);
-        expect(ids(await list(t.viewer, t.space, `folderId=${fo.A!.id}&subfolders=true`))).toEqual(
-          before,
-        );
-        expect(ids(await list(t.viewer, t.space, `folderId=${fo.B!.id}&subfolders=true`))).toEqual(
-          dueOrder(['t3', 't4']),
-        );
-        // the archived and trashed folders themselves are not a scope (404)
-        res = await call(
-          'GET',
-          `/api/spaces/${t.space}/tasks?folderId=${e.id}&subfolders=true`,
-          t.viewer,
-        );
-        expect(res.statusCode).toBe(404);
-        res = await call(
-          'GET',
-          `/api/spaces/${t.space}/tasks?folderId=${g.id}&subfolders=true`,
-          t.viewer,
-        );
-        expect(res.statusCode).toBe(404);
+      it('an unsent task: in the view with a due date, not without one', async () => {
+        expect(ids(await list(t.viewer, t.space))).not.toContain(tk.t11!.id);
+        expect(ids(await list(t.viewer, t.space))).toContain(tk.t1!.id);
+        expect(ids(await list(t.viewer, t.space, 'noDue=true'))).not.toContain(tk.t11!.id);
       });
 
       it('scope: not visible, not active or another space is 404; invalid combinations 400', async () => {
@@ -857,24 +805,20 @@ describe.skipIf(!adminUrl)(
           status: 'todo',
           done: false,
           dueDate: '2027-01-10',
-          home: 'resources',
-          folderId: fo.C!.id,
-          homePath: [
-            { id: fo.A!.id, title: 'A' },
-            { id: fo.B!.id, title: 'B' },
-            { id: fo.C!.id, title: 'C' },
-          ],
+          home: 'tasks',
+          folderId: null,
+          homePath: [],
           assignee: { id: formerId, name: 'view-former', avatarUrl: null, former: true },
           version: 1,
         });
         expect(get('t2')).toMatchObject({
           status: 'in_progress',
-          homePath: [{ id: fo.A!.id, title: 'A' }],
+          homePath: [],
           assignee: { id: t.editorId, name: 'view-editor', avatarUrl: null, former: false },
         });
         expect(get('t1')).toMatchObject({ home: 'inbox', folderId: null, homePath: [] });
         expect(get('t6')).toMatchObject({
-          home: 'resources',
+          home: 'tasks',
           folderId: null,
           homePath: [],
           assignee: null,
@@ -933,7 +877,7 @@ describe.skipIf(!adminUrl)(
               })
             ).statusCode,
           ).toBe(201);
-        // excluded: an archived project, a trashed area, a folder link (t6 from folder A)
+        // excluded: an archived project, a trashed area; a folder cannot link a task (0008)
         expect(
           (await call('POST', `/api/projects/${p2.id}/archive`, t.editor, { baseVersion: 1 }))
             .statusCode,
@@ -946,7 +890,7 @@ describe.skipIf(!adminUrl)(
               to: { type: 'task', id: tk.t6!.id },
             })
           ).statusCode,
-        ).toBe(201);
+        ).toBe(422);
         const again = await list(t.viewer, t.space);
         const t3 = again.find((e) => e.id === tk.t3!.id)!;
         expect(t3.description).toBe('line one\nline two');

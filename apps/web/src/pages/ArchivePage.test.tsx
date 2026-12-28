@@ -55,6 +55,7 @@ const sample = () => [
   archiveEntry('document', 3),
   archiveEntry('folder', 2),
   archiveEntry('project', 1),
+  archiveEntry('event', 7),
 ];
 
 describe('archiveMeta (WArchive.dc.html)', () => {
@@ -105,7 +106,7 @@ describe('Archive', () => {
     expect(queries).toEqual(['', 'proj']);
   });
 
-  it('grouped (Projects, Areas, Folders, Items), newest first, with the archived meta line', async () => {
+  it('grouped (Projects, Areas, Folders, Documents, Tasks, Calendar), newest first, with the archived meta line', async () => {
     archiveServer(sample());
     renderArchive();
     const projects = await screen.findByRole('region', { name: 'Projects' });
@@ -117,7 +118,15 @@ describe('Archive', () => {
     const names = screen
       .getAllByRole('heading', { level: 2 })
       .map((h) => h.textContent?.replace(/ · \d+$/, '').trim());
-    expect(names).toEqual(['Projects', 'Folders', 'Items']);
+    expect(names).toEqual(['Projects', 'Folders', 'Documents', 'Tasks', 'Calendar']);
+    // tasks and events are not Resources: each kind has its own group
+    expect(within(screen.getByRole('region', { name: 'Tasks' })).getByText('Task 5')).toBeVisible();
+    expect(
+      within(screen.getByRole('region', { name: 'Calendar' })).getByText('Event 7'),
+    ).toBeVisible();
+    expect(
+      within(screen.getByRole('region', { name: 'Documents' })).getByText('Document 3'),
+    ).toBeVisible();
     expect(within(projects).getAllByText(/^Project · archived /)).toHaveLength(2);
     expect(screen.getByRole('searchbox', { name: 'Filter archive' })).toBeInTheDocument();
     expect(within(projects).getByRole('link', { name: 'Project 4' })).toHaveAttribute(

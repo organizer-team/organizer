@@ -189,13 +189,13 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
   const DATE = '2027-01-10';
   const EVENTS_Q = range('2027-01-01T00:00:00Z', '2027-02-01T00:00:00Z');
 
-  it('CRUD for documents, tasks and events with the common fields; new items go to the Inbox', async () => {
+  it("CRUD for documents, tasks and events with the common fields; new items go to their kind's home (ADR-037)", async () => {
     const t = await team('crud');
     expect((await spaces(t.owner)).map((s) => s.id)).toContain(t.space);
     const doc = await create(t.editor, 'documents', { spaceId: t.space, title: '' });
     expect(doc).toMatchObject({
       spaceId: t.space,
-      home: 'inbox',
+      home: 'resources',
       folderId: null,
       title: '',
       position: 'a0',
@@ -212,7 +212,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       priority: 2,
     });
     expect(task).toMatchObject({
-      home: 'inbox',
+      home: 'tasks',
       folderId: null,
       status: 'todo',
       done: false,
@@ -230,7 +230,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       timezone: 'Europe/Berlin',
     });
     expect(event).toMatchObject({
-      home: 'inbox',
+      home: 'calendar',
       folderId: null,
       startsAt: DAY,
       allDay: false,
@@ -244,7 +244,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
         .rows[0] as { home_changed_at: Date; created_at: Date };
     const first = await arrival();
     expect(first.home_changed_at.getTime()).toBe(first.created_at.getTime());
-    await q(`update tasks set home = 'resources' where id = $1`, [probe.id]);
+    await q(`update tasks set home = 'inbox' where id = $1`, [probe.id]);
     const moved = await arrival();
     expect(moved.home_changed_at.getTime()).toBeGreaterThan(first.home_changed_at.getTime());
     await q(`delete from tasks where id = $1`, [probe.id]);
@@ -299,7 +299,12 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       baseVersion: 1,
       title: 'Notes',
     });
-    expect(json(res)).toMatchObject({ version: 2, title: 'Notes', home: 'inbox', folderId: null });
+    expect(json(res)).toMatchObject({
+      version: 2,
+      title: 'Notes',
+      home: 'resources',
+      folderId: null,
+    });
     res = await call('PATCH', `/api/events/${event.id}`, t.editor, {
       baseVersion: 1,
       endLocal: '2027-01-09T00:00',
@@ -324,6 +329,81 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     expect([res.statusCode, res.json()]).toEqual([422, { error: 'invalid_request' }]);
     // a space is no longer an area (the PARA area routes are in para.db.test.ts)
     expect((await call('GET', `/api/areas/${t.space}`, t.owner)).statusCode).toBe(404);
+  });
+
+  it('homes per kind (0008, ADR-037): create and move of tasks and events', async () => {
+    const t = await team('homes');
+    const f = await folder(t.space, 'F');
+    const timed = {
+      timezone: 'UTC',
+      startLocal: '2027-01-10T09:00',
+      endLocal: '2027-01-10T10:00',
+    };
+    const bad = { statusCode: 400, body: { error: 'invalid_request' } };
+    const status = async (path: string, body: object) => {
+      const r = await call('POST', path, t.editor, body);
+      return { statusCode: r.statusCode, body: r.json() as Obj };
+    };
+    // explicit Inbox still allowed; a folder or Resources for a task or event is 400
+    expect(
+      json(
+        await call('POST', '/api/tasks', t.editor, { spaceId: t.space, title: 'I', home: 'inbox' }),
+      ),
+    ).toMatchObject({ home: 'inbox', folderId: null });
+    for (const body of [
+      { home: 'resources' },
+      { folderId: f },
+      { folderId: null },
+      { home: 'calendar' },
+    ]) {
+      expect(await status('/api/tasks', { spaceId: t.space, title: 'x', ...body })).toEqual(bad);
+    }
+    for (const body of [{ home: 'resources' }, { folderId: f }, { home: 'tasks' }]) {
+      expect(
+        await status('/api/events', { spaceId: t.space, title: 'x', ...timed, ...body }),
+      ).toEqual(bad);
+    }
+    expect(await status('/api/documents', { spaceId: t.space, title: 'x', home: 'tasks' })).toEqual(
+      bad,
+    );
+    // home 'tasks' / 'calendar' explicit
+    const task = json(
+      await call('POST', '/api/tasks', t.editor, { spaceId: t.space, title: 'T', home: 'tasks' }),
+    );
+    const ev = json(
+      await call('POST', '/api/events', t.editor, {
+        spaceId: t.space,
+        title: 'E',
+        ...timed,
+        home: 'calendar',
+      }),
+    );
+    expect([task.home, ev.home]).toEqual(['tasks', 'calendar']);
+    // move: only between the Inbox and the kind's own home
+    let res = await call('POST', `/api/tasks/${task.id}/move`, t.editor, { home: 'inbox' });
+    expect(json(res)).toMatchObject({ home: 'inbox', folderId: null });
+    res = await call('POST', `/api/tasks/${task.id}/move`, t.editor, { home: 'tasks' });
+    expect(json(res)).toMatchObject({ home: 'tasks', folderId: null });
+    res = await call('POST', `/api/events/${ev.id}/move`, t.editor, { home: 'inbox' });
+    expect(json(res)).toMatchObject({ home: 'inbox' });
+    res = await call('POST', `/api/events/${ev.id}/move`, t.editor, { home: 'calendar' });
+    expect(json(res)).toMatchObject({ home: 'calendar' });
+    for (const [path, body] of [
+      [`/api/tasks/${task.id}/move`, { home: 'resources' }],
+      [`/api/tasks/${task.id}/move`, { folderId: f }],
+      [`/api/tasks/${task.id}/move`, { home: 'calendar' }],
+      [`/api/events/${ev.id}/move`, { home: 'resources', folderId: f }],
+      [`/api/events/${ev.id}/move`, { home: 'tasks' }],
+    ] as const) {
+      expect(await status(path, body)).toEqual(bad);
+    }
+    const doc = json(
+      await call('POST', '/api/documents', t.editor, { spaceId: t.space, title: 'D', folderId: f }),
+    );
+    expect(doc).toMatchObject({ home: 'resources', folderId: f });
+    expect(await status(`/api/documents/${doc.id}/move`, { home: 'calendar' })).toEqual(bad);
+    res = await call('POST', `/api/documents/${doc.id}/move`, t.editor, { home: 'inbox' });
+    expect(json(res)).toMatchObject({ home: 'inbox', folderId: null });
   });
 
   it('validation: bodies, positions, cursors, event ranges', async () => {
@@ -493,7 +573,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     const t = await team('del');
     const outer = await folder(t.space, 'Outer');
     const inner = await folder(t.space, 'Inner', outer);
-    const inFolder = await create(t.editor, 'tasks', { spaceId: t.space, title: 'In inner' });
+    const inFolder = await create(t.editor, 'documents', { spaceId: t.space, title: 'In inner' });
     const doc = await create(t.editor, 'documents', { spaceId: t.space, title: 'Doc' });
     const ev = await create(t.editor, 'events', {
       spaceId: t.space,
@@ -502,11 +582,10 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       startLocal: '2027-01-10T00:00',
       endLocal: '2027-01-10T00:00',
     });
-    await moveInto('tasks', inFolder.id, inner);
+    await moveInto('documents', inFolder.id, inner);
     await moveInto('documents', doc.id, outer);
-    await moveInto('events', ev.id, outer);
     const loose = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Loose' });
-    expect(json(await call('GET', `/api/tasks/${inFolder.id}`, t.viewer))).toMatchObject({
+    expect(json(await call('GET', `/api/documents/${inFolder.id}`, t.viewer))).toMatchObject({
       home: 'resources',
       folderId: inner,
     });
@@ -520,9 +599,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     ]) {
       expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
     }
-    expect((await items(t.editor, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
-      inFolder.id,
-    ]);
+    expect(await items(t.editor, `/api/spaces/${t.space}/tasks`)).toEqual([]);
     let res = await call('GET', `/api/spaces/${t.space}/trash`, t.editor);
     expect(res.statusCode).toBe(200);
     expect((res.json() as { items: unknown[] }).items).toEqual([
@@ -541,18 +618,17 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     res = await call('POST', `/api/tasks/${loose.id}/restore`, t.editor);
     expect([res.statusCode, res.json()]).toEqual([404, { error: 'not_found' }]);
 
-    // trashing a folder hides its subfolders and their items (not marked) until it is restored
+    // trashing a folder hides its subfolders and their documents (not marked) until it is restored;
+    // tasks and events are never in a folder (0008)
     await q(`update folders set deleted_at = now() where id = $1`, [outer]);
     expect((await items(t.editor, `/api/spaces/${t.space}/tasks`)).map((x) => x.id)).toEqual([
       loose.id,
     ]);
     expect(await items(t.editor, `/api/spaces/${t.space}/documents`)).toEqual([]);
-    expect(await items(t.editor, `/api/spaces/${t.space}/events?${EVENTS_Q}`)).toEqual([]);
-    for (const url of [
-      `/api/tasks/${inFolder.id}`,
-      `/api/documents/${doc.id}`,
-      `/api/events/${ev.id}`,
-    ]) {
+    expect(
+      (await items(t.editor, `/api/spaces/${t.space}/events?${EVENTS_Q}`)).map((x) => x.id),
+    ).toEqual([ev.id]);
+    for (const url of [`/api/documents/${inFolder.id}`, `/api/documents/${doc.id}`]) {
       const r = await call('GET', url, t.editor);
       expect([url, r.statusCode]).toEqual([url, 404]);
     }
@@ -560,20 +636,20 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     expect(
       (await items(t.editor, `/api/spaces/${t.space}/trash`)).map((x) => [x.type, x.id]),
     ).toEqual([['folder', outer]]);
-    // a task under the trashed folder cannot be restored
-    await q('update tasks set deleted_at = now() where id = $1', [inFolder.id]);
-    res = await call('POST', `/api/tasks/${inFolder.id}/restore`, t.editor);
+    // a document under the trashed folder cannot be restored
+    await q('update documents set deleted_at = now() where id = $1', [inFolder.id]);
+    res = await call('POST', `/api/documents/${inFolder.id}/restore`, t.editor);
     // the answer names the topmost trashed folder of the chain (TR-03 c2)
     expect([res.statusCode, res.json()]).toEqual([
       409,
       { error: 'parent_trashed', folderId: outer, folderTitle: expect.any(String) },
     ]);
-    await q('update tasks set deleted_at = null where id = $1', [inFolder.id]);
+    await q('update documents set deleted_at = null where id = $1', [inFolder.id]);
 
     await q(`update folders set deleted_at = null where id = $1`, [outer]);
-    expect((await items(t.editor, `/api/spaces/${t.space}/tasks`)).map((x) => x.id).sort()).toEqual(
-      [inFolder.id, loose.id].sort(),
-    );
+    expect(
+      (await items(t.editor, `/api/spaces/${t.space}/documents`)).map((x) => x.id).sort(),
+    ).toEqual([inFolder.id, doc.id].sort());
     expect((await call('GET', `/api/events/${ev.id}`, t.editor)).statusCode).toBe(200);
   });
 
@@ -679,8 +755,8 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       i % 3 === 0 ? all[0]! : k,
     );
     await q(
-      `insert into tasks (space_id, title, position, created_by)
-       select $1, 'T' || u.i, u.k, $2 from unnest($3::text[]) with ordinality as u(k, i)`,
+      `insert into tasks (space_id, home, title, position, created_by)
+       select $1, 'tasks', 'T' || u.i, u.k, $2 from unnest($3::text[]) with ordinality as u(k, i)`,
       [t.space, t.editorId, keys],
     );
     const seen: string[] = [];

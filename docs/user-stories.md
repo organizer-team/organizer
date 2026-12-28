@@ -239,7 +239,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** an item is moved by someone else, **when** the live update arrives, **then** the breadcrumbs update and the URL stays valid.
 
 **Platform:** both · **Priority:** Must
-**Web status:** not done: 1, 5 and Copy link with "Link copied" (4) are covered; breadcrumbs on documents, folders, projects and areas (2026-12-25, `docs/web-gaps.md`); open: home breadcrumbs in the task and event panels (2), the "…" collapse (3), 6 not checked; the share sheet (4) is mobile.
+**Web status:** not done: 1, 5 and Copy link with "Link copied" (4) are covered; breadcrumbs on documents, folders, projects and areas (2026-12-25, `docs/web-gaps.md`); open: home breadcrumbs in the task and event panels (2; the task panel shows space / Inbox or Tasks since 2026-12-28, decision 58), the "…" collapse (3), 6 not checked; the share sheet (4) is mobile.
 
 ### NV-05 Global search
 **As a** user, **I want** to search across all my spaces, **so that** I can find anything quickly.
@@ -606,7 +606,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change (decision 23). Items created without a chosen place go here (NV-06, TK-01).
-**Web status:** not done: the Inbox screen: items newest first with type icon and title (tasks: due date), hover actions (the "⋯" menu below 768 px) Link to… (only links; the row stays and shows the project/area chip), Link & file (Shift+L, also in the selection bar: links and moves to the Resources root, one Undo for both), Move to… (folder picker), Archive, multi-select (checkboxes, Shift ranges, Select all) with one Undo toast, keyboard J/K/X/L/Shift+L/M/E/Enter/Esc, quick add (Enter task, "/doc " document, "/event" event panel), live updates, viewers without actions, refused actions restore the rows with the reason (2026-12-25, step 7); open: created by / when, status and assignee in the row, Delete and Done in the row actions, Move to Inbox, c5 text ("Inbox is empty — nice" per the step-7 plan, no create buttons), the count in the sidebar, c8 texts.
+**Web status:** not done: the Inbox screen: items newest first with type icon and title (tasks: due date), hover actions (the "⋯" menu below 768 px) Link to… (only links; the row stays and shows the project/area chip), Link & file (Shift+L, also in the selection bar: links and moves to the Resources root, one Undo for both), Move to… (folder picker), Archive, multi-select (checkboxes, Shift ranges, Select all) with one Undo toast, keyboard J/K/X/L/Shift+L/M/E/Enter/Esc, quick add (Enter task, "/doc " document, "/event" event panel), live updates, viewers without actions, refused actions restore the rows with the reason (2026-12-25, step 7); open: created by / when, status and assignee in the row, Delete and Done in the row actions, Move to Inbox, c5 text ("Inbox is empty — nice" per the step-7 plan, no create buttons), the count in the sidebar, c8 texts. 2026-12-28 (`feat/cc-homes`, decisions 58, 61): Move to… a folder only for documents; Link & file sends tasks to Tasks and events to the Calendar.
 
 ### PA-03 Create and edit a project
 **As an** editor or owner, **I want** to create projects with a deadline and status, **so that** I can track outcomes with an end.

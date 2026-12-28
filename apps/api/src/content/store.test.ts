@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { storedHome } from './store.js';
+import { kindHome, storedHome } from './store.js';
 
 describe('storedHome', () => {
   it('maps the Inbox and Resources homes', () => {
@@ -13,8 +13,22 @@ describe('storedHome', () => {
     });
   });
 
-  it('treats the capture-classify homes (0005, not written yet) as unreachable', () => {
-    expect(() => storedHome({ home: 'tasks', folder_id: null })).toThrow('unexpected item home');
-    expect(() => storedHome({ home: 'calendar', folder_id: null })).toThrow('unexpected item home');
+  it('maps Tasks and the Calendar (0008)', () => {
+    expect(storedHome({ home: 'tasks', folder_id: null })).toEqual({
+      home: 'tasks',
+      folderId: null,
+    });
+    expect(storedHome({ home: 'calendar', folder_id: null })).toEqual({
+      home: 'calendar',
+      folderId: null,
+    });
+  });
+});
+
+describe('kindHome (ADR-037)', () => {
+  it('a document goes to the Resources root, a task to Tasks, an event to the Calendar', () => {
+    expect(kindHome('document')).toEqual({ home: 'resources', folderId: null });
+    expect(kindHome('task')).toEqual({ home: 'tasks', folderId: null });
+    expect(kindHome('event')).toEqual({ home: 'calendar', folderId: null });
   });
 });

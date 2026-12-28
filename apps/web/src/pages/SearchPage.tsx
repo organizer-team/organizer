@@ -32,7 +32,7 @@ const placeLabels: Record<PlaceFilter, string> = {
 
 /**
  * Where a result lives: archived → Archive; else its `home` (`inbox`, `resources`: folders and items
- * in Resources, the root included); projects and areas → none.
+ * in Resources, the root included); tasks in Tasks, events in Calendar, projects and areas → none.
  */
 export function placeOf(r: SearchItem): PlaceFilter | null {
   if (r.archived) return 'archive';

@@ -11,6 +11,7 @@ import type {
 } from '@organizer/db';
 import { sql, type RawBuilder, type Selectable, type Transaction } from 'kysely';
 import type { z } from 'zod';
+import { KIND_HOME } from '@organizer/shared';
 import {
   ApiError,
   archived,
@@ -30,8 +31,9 @@ import { isValidPosition, positionAfter } from './position.js';
  * "visible but not writable" into 403.
  *
  * PARA (ADR-019): a space holds projects, areas (flat), folders (Resources, nested) and items. Every
- * item has one home, the Inbox (`home = 'inbox'`) or Resources (`home = 'resources'`, `folder_id` null
- * = the Resources root). Trash (E1): an object is visible (`visibleExpr`) when it is not in the trash
+ * item has one home (capture-classify.md 3): the Inbox (`home = 'inbox'`), or its kind's home:
+ * documents Resources (`home = 'resources'`, `folder_id` null = the Resources root), tasks `tasks`,
+ * events `calendar` (no folder). Trash (E1): an object is visible (`visibleExpr`) when it is not in the trash
  * itself, its folder chain (items: `folder_id`; folders: the folder and its parents) has no trashed
  * folder, and its space is not in the trash. Children of a trashed folder or space are never marked;
  * they are hidden with it, and return when it is restored. Archive (ADR-021) works the same way:
@@ -205,22 +207,23 @@ export async function requireLiveSpace(trx: Transaction<DB>, spaceId: string): P
   if (!row) throw notFound();
 }
 
-/** The home of an item: Inbox, or Resources (`folderId` null = the Resources root). */
+/**
+ * The home of an item: the Inbox, Resources (documents; `folderId` null = the Resources root), Tasks
+ * or the Calendar (`folderId` always null).
+ */
 export interface Home {
-  home: 'inbox' | 'resources';
+  home: ItemHome;
   folderId: string | null;
 }
 
-/**
- * The Home of a stored item row. `tasks` and `calendar` (capture-classify PR 2, migration 0005) are
- * enum values only: nothing writes them until a later capture-classify PR, so they are unreachable
- * here for now.
- */
+/** The Home of a stored item row. */
 export function storedHome(row: { home: ItemHome; folder_id: string | null }): Home {
-  if (row.home !== 'inbox' && row.home !== 'resources') {
-    throw new Error(`unexpected item home: ${row.home}`);
-  }
   return { home: row.home, folderId: row.folder_id };
+}
+
+/** The home of an item kind outside the Inbox (ADR-037): the Resources root, Tasks, the Calendar. */
+export function kindHome(kind: ItemKind): Home {
+  return { home: KIND_HOME[kind], folderId: null };
 }
 
 /** 409 parent_trashed for a trashed folder chain, 409 archived for an archived one (trash wins). */
@@ -278,8 +281,8 @@ const maxPos = (table: string, where: RawBuilder<unknown>) =>
   sql`(select max(position) filter (where is_valid_position(position)) from ${sql.table(table)} where ${where})`;
 
 /**
- * Position after the last sibling (b.5), trashed siblings included. The Inbox: the same kind in the
- * Inbox (the Inbox is ordered by arrival, the key only keeps the CHECK). Resources (root or a
+ * Position after the last sibling (b.5), trashed siblings included. The Inbox, Tasks and the Calendar:
+ * the same kind in that home (ordered by arrival or date, the key only keeps the CHECK). Resources (root or a
  * folder): folders and items share one order there, so every subfolder and item of that place
  * counts. The CHECK on `position` keeps stored keys valid; invalid ones are skipped anyway, and if
  * no key can follow the last one, the first key is used (ties are ordered by id), never a 500.
@@ -290,9 +293,9 @@ export async function appendPosition(
   spaceId: string,
   home: Home,
 ): Promise<string> {
-  if (home.home === 'inbox') {
+  if (home.home !== 'resources') {
     const { rows } = await sql<{ p: string | null }>`
-      select ${maxPos(TABLE[kind], sql`space_id = ${spaceId} and home = 'inbox'`)} as p`.execute(
+      select ${maxPos(TABLE[kind], sql`space_id = ${spaceId} and home = ${home.home}::item_home`)} as p`.execute(
       trx,
     );
     return after(rows[0]?.p ?? null);
@@ -301,8 +304,9 @@ export async function appendPosition(
 }
 
 /**
- * Position after the last folder, item or link of a Resources place (`folderId` null: the root; a
- * folder's links to items elsewhere share its order, the root has none).
+ * Position after the last folder, document or link of a Resources place (`folderId` null: the root; a
+ * folder's links to documents elsewhere share its order, the root has none). Tasks and events are not
+ * in Resources (0008).
  */
 export async function appendInResources(
   trx: Transaction<DB>,
@@ -313,7 +317,7 @@ export async function appendInResources(
   const { rows } = await sql<{ p: string | null }>`
     select greatest(
       ${maxPos('folders', sql`space_id = ${spaceId} and parent_id is not distinct from ${folderId}::uuid`)},
-      ${maxPos('documents', item)}, ${maxPos('tasks', item)}, ${maxPos('events', item)},
+      ${maxPos('documents', item)},
       ${maxPos('item_links', sql`folder_id = ${folderId}::uuid`)}) as p`.execute(trx);
   return after(rows[0]?.p ?? null);
 }

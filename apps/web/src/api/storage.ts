@@ -5,6 +5,7 @@ import {
   DocumentMeta,
   EmptyTrashResult,
   Folder,
+  KIND_HOME,
   FoldersResponse,
   InboxPage,
   LinkBatchResponse,
@@ -14,6 +15,7 @@ import {
   type ApiClient,
   type ArchiveEntry,
   type FolderNode,
+  type ItemHome,
   type ItemType,
   type ResourceEntry,
   type TrashItem,
@@ -55,7 +57,7 @@ export interface ItemRef {
   id: string;
   title: string;
   version: number;
-  home: 'inbox' | 'resources';
+  home: ItemHome;
   folderId: string | null;
 }
 
@@ -67,6 +69,19 @@ export const refOf = (i: TypedItem): ItemRef => ({
   home: i.home,
   folderId: i.folderId,
 });
+
+/** The shown name of an item's home. */
+export const homeLabel = (home: ItemHome): string =>
+  home === 'inbox'
+    ? 'Inbox'
+    : home === 'tasks'
+      ? 'Tasks'
+      : home === 'calendar'
+        ? 'Calendar'
+        : 'Resources';
+
+/** Only documents go into folders; tasks and events live in Tasks and Calendar (ADR-037). */
+export const canFile = (i: Pick<ItemRef, 'type'>) => i.type === 'document';
 
 /** A shown title (documents may have an empty one). */
 export const titleOf = (title: string, type?: string) =>
@@ -196,15 +211,20 @@ export async function refreshStorage(qc: QueryClient, spaceId: string): Promise<
 
 export type MoveDestination = { home: 'inbox' } | { folderId: string | null };
 
-function moveBody(to: MoveDestination) {
+/** A task or an event has no folder: any place outside the Inbox is its kind's home (ADR-037). */
+function moveBody(type: ItemType, to: MoveDestination) {
   if ('home' in to) return { home: 'inbox' };
+  if (type !== 'document') return { home: KIND_HOME[type] };
   return to.folderId ? { folderId: to.folderId } : { home: 'resources' };
 }
 
-/** `POST /api/<items>/:id/move` to the Inbox, a folder or the Resources root (appended). */
+/**
+ * `POST /api/<items>/:id/move` to the Inbox, a folder or the Resources root (appended); a task or an
+ * event out of the Inbox goes to Tasks or Calendar.
+ */
 export function moveItem(api: ApiClient, item: Pick<ItemRef, 'type' | 'id'>, to: MoveDestination) {
   const path = `/api/${itemPlural[item.type]}/${item.id}/move`;
-  const body = moveBody(to);
+  const body = moveBody(item.type, to);
   if (item.type === 'document') return api.request('POST', path, { body, schema: DocumentMeta });
   if (item.type === 'task') return api.request('POST', path, { body, schema: Task });
   return api.request('POST', path, { body, schema: CalendarEvent });
@@ -222,7 +242,10 @@ export type ItemAction =
   | { kind: 'trash' }
   | { kind: 'move'; folderId: string | null; folderTitle: string }
   | { kind: 'link'; target: LinkTarget }
-  /** "Link & file" (PA-02 c4): links, and moves Inbox items to the Resources root. */
+  /**
+   * "Link & file" (PA-02 c4): links, and moves Inbox items to the Resources root (tasks and events to
+   * Tasks and Calendar).
+   */
   | { kind: 'linkFile'; target: LinkTarget };
 
 /** The toast text of a finished action on `n` items (`one`: the item's title when n = 1). */
@@ -326,7 +349,7 @@ async function runAll(
     return { done, errors };
   }
   // Link to… only links (PA-02 c4: the items stay where they are); Link & file moves Inbox items to
-  // the Resources root first; then ONE batch adds every link
+  // the Resources root first (a task or an event: to Tasks or Calendar); then ONE batch adds every link
   const file = action.kind === 'linkFile';
   const moved = await Promise.allSettled(
     items.map((item) =>

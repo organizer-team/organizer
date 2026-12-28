@@ -81,9 +81,11 @@ export interface CreateEventInput {
   title: string;
   times: EventTimes;
   linkTo?: Owner[];
+  /** `inbox`: the Inbox capture (ADR-037); absent: the Calendar. */
+  home?: 'inbox';
 }
 
-/** `POST /api/events` in the device zone; an error shows the toast. */
+/** `POST /api/events` in the device zone (no `home`: into the Calendar); an error shows the toast. */
 export function useCreateEvent(spaceId: string) {
   const api = useApi();
   const qc = useQueryClient();
@@ -93,6 +95,7 @@ export function useCreateEvent(spaceId: string) {
         body: {
           spaceId,
           title: v.title,
+          ...(v.home ? { home: v.home } : {}),
           timezone: deviceTimeZone(),
           ...(v.times.allDay
             ? { allDay: true, startDate: v.times.startDate, endDate: v.times.endDate }

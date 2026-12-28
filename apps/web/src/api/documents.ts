@@ -57,18 +57,20 @@ export async function refreshDocument(qc: QueryClient, spaceId: string, id: stri
 }
 
 /**
- * `POST /api/documents` with an empty title: on a project or area page linked to it (stored in
- * Resources, `linkTo`), else into the Inbox; an error shows the toast.
+ * `POST /api/documents` (title empty by default) into the Resources root, linked on a project or area
+ * page (`linkTo`); `home: 'inbox'` (the Inbox capture) keeps it in the Inbox (ADR-037); an error
+ * shows the toast.
  */
 export function useCreateDocument(spaceId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { title?: string; linkTo?: Owner[] }) =>
+    mutationFn: (v: { title?: string; linkTo?: Owner[]; home?: 'inbox' }) =>
       api.request('POST', '/api/documents', {
         body: {
           spaceId,
           title: v.title ?? '',
+          ...(v.home ? { home: v.home } : {}),
           ...(v.linkTo && v.linkTo.length > 0 ? { linkTo: v.linkTo } : {}),
         },
         schema: DocumentMeta,

@@ -122,7 +122,7 @@ const fullDay: AgendaResponse = {
       status: 'done',
       completedAt: at(`${today}T08:10`),
       completedBy: uuid(77),
-      home: 'resources',
+      home: 'tasks',
     }),
     {
       kind: 'routine_completion',

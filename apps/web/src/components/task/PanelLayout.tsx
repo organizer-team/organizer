@@ -28,6 +28,8 @@ interface PanelState {
 interface PanelContext {
   base: string;
   owner?: Owner;
+  /** The Inbox: a new event is created there (`home: 'inbox'`), not in the Calendar (ADR-037). */
+  home?: 'inbox';
 }
 
 /** The screen's own path (the panel's parent) for a location inside or outside the panel. */
@@ -98,10 +100,12 @@ export function usePanelLink(base: string, kind: 'task' | 'event' = 'task') {
 export function PanelLayout({
   base,
   owner,
+  home,
   children,
 }: {
   base: string;
   owner?: Owner;
+  home?: 'inbox';
   children: ReactNode;
 }) {
   const params = useParams();
@@ -120,7 +124,7 @@ export function PanelLayout({
     }
     return undefined;
   }, [taskId]);
-  const context: PanelContext = { base, owner };
+  const context: PanelContext = { base, owner, home };
   return (
     <div className="min-w-0">
       {children}
@@ -170,7 +174,7 @@ export function TaskPanelRoute() {
 /** The `:eventId` route: the event panel with close, create and removal wired to the URL. */
 export function EventPanelRoute() {
   const { spaceId = '', eventId = '' } = useParams();
-  const { base, owner } = useOutletContext<PanelContext>();
+  const { base, owner, home } = useOutletContext<PanelContext>();
   const navigate = useNavigate();
   const location = useLocation();
   const state = (location.state as PanelState | null) ?? null;
@@ -191,6 +195,7 @@ export function EventPanelRoute() {
       spaceId={spaceId}
       eventId={eventId}
       owner={owner}
+      home={home}
       prefill={state?.prefill}
       initialTitle={state?.title}
       occurrenceKey={state?.occurrence}

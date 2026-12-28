@@ -1,5 +1,92 @@
 # Changelog
 
+## 2026-12-28 · Capture-classify PR 5+6: homes per kind, data migration, API homes (migration 0008)
+
+Not committed yet.
+
+**Changes**
+
+- Migration `db/migrations/0008_homes.sql` (capture-classify §3, §14 PR 5; ADR-034, ADR-037):
+  - System-revision path: `system_marks` (owner only, no grants) and `mark_system_change` (owner only);
+    the triggers read marks of the current transaction through `system_marked(uuid)` (security definer,
+    id only: ids are unique through `entities`). For a marked row `bump_version` keeps `updated_by`,
+    `write_revision` writes `source = 'system'`, empty authors and contributors, `created_by` null, and
+    `trash_set_deleted_by` / `archive_set_archived_by` keep the supplied value. Marks are gone after commit.
+  - Data: folder links to tasks and events deleted (one `link_log` `unlinked` row each, `created_by`
+    null); live tasks in Resources → home `tasks`, events → `calendar`, `folder_id` null, one marked
+    UPDATE per row; an item hidden by a trashed / archived folder chain takes `deleted_*` / `archived_*`
+    from the topmost such folder; its own trash or archive state wins. Inbox items and documents unchanged.
+  - CHECKs per table: documents `inbox | resources`; tasks `inbox | tasks`, events `inbox | calendar`,
+    both `folder_id` null. `link_check`: a folder links only a live document in Resources not directly
+    in it (422 `invalid_request`). `restore_revision` maps an old folder snapshot of a task or event to
+    its kind's home. New `trash_section(item_home)`: an item's Trash and Archive section is its home
+    (`inbox`, `resources`, `tasks`, `calendar`); folders are `resources`. `list_trash` accepts the
+    sections `tasks` and `calendar` (Sergey, 2026-12-28: tasks and events are not Resources anywhere).
+  - Mirrored in `db/schema.sql`; `packages/db/src/types.ts` regenerated; `db/tests.sql` updated
+    (new rules, marks refused to `organizer_app`, the dormant link case now also checks the
+    `unlinked` row with `target_type = 'document'`).
+- Migration tests `packages/db/src/migrate-0008.db.test.ts` (§14 list): fixtures applied on 0007
+  (root, folder, trashed chain, archived chain, Inbox; folder and project links; last edited by user A;
+  nearest and topmost folders by different users and times; items with their own state), then 0008:
+  homes, trash and archive attribution, links, `link_log`, one system revision per moved row,
+  `updated_by` kept, `system_marks` empty, `entities` complete.
+- API (§16 item 6, ADR-037): a typed create without a place goes to its kind's home (task `tasks`,
+  event `calendar`, document the Resources root); `folderId` or `home: "resources"` for a task or event
+  400; `linkTo` creates in the kind's home; `home: "inbox"` still allowed. Move: tasks and events only
+  between `inbox` and their own home. Resources lists: folders and documents only. Tasks view and
+  `counts.tasks` exclude Inbox tasks without a due date; `counts.inbox` every live Inbox item. Zod
+  `home` adds `tasks | calendar` (content, agenda, search); `storedHome`'s throw removed. Appending a
+  position in Tasks / Calendar uses that kind in that home. The Tasks view keeps `folderId` /
+  `subfolders` (now always empty). `section` of `GET /api/spaces/:id/trash` and `…/archive` accepts
+  `inbox | projects | areas | resources | tasks | calendar` (Zod `TrashSection`, `ArchiveSection`);
+  `resources` lists folders and documents only.
+- Web (minimal): home labels from `homeLabel` (Inbox, Resources, Tasks, Calendar) in the task panel,
+  Tasks view and Agenda; "Move to…" only for documents (row, selection, M key); "Link & file" and a
+  move out of the Inbox send a task to Tasks and an event to Calendar; Inbox quick add and the event
+  sheet opened from the Inbox send `home: "inbox"`, every other create (sidebar New included) goes to
+  the kind's home; Inbox footer "Items you capture or add here stay here. Move them to Resources, or
+  link them to a project or area."; search place filter treats Tasks and Calendar as no place. Unit
+  tests, stories, e2e specs and the storage mock updated; Archive groups Projects, Areas, Folders,
+  Documents, Tasks, Calendar (instead of one "Items" group); Trash stays one flat list. 6 visual
+  snapshots regenerated (5 Inbox screens: rows without "Move to…" on tasks and events, the footer
+  line; `archive.png`: "Items" heading → "Documents").
+- Docs: `CLAUDE.md` (0008 bullet, homes per kind, changed routes), `docs/deploy/runbook.md` Rollback
+  (after 0008 only the pre-migration dump restores), `docs/architecture/para-model.md` (old
+  `item_links` target columns and `item_links_target_idx` marked superseded by 0007),
+  `docs/user-stories.md` (shipped-status notes only).
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after the review fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (4 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (5 s).
+- `pnpm lint` exit 0 (16 s); `pnpm typecheck` exit 0 (28 s); `pnpm format:check` exit 0 (10 s).
+- `pnpm test`: exit 0 (58 s): api 37 files 483/483, web 48 files 599/599, shared 219/219, db 2 files
+  13/13, rules 213/213, tokens 136/136, collab 45/45, auth 27/27, editor 11/11; none skipped.
+- `pnpm --filter @organizer/web e2e`: exit 0, 138 passed, 3 skipped (43 s). The first run failed
+  (8: Move-button expectations and 5 snapshots), fixed in the specs.
+- strict-reviewer: round 1 REJECTED (Inbox quick add created outside the Inbox), round 2 APPROVED.
+
+Follow-up (Trash and Archive sections `tasks`, `calendar`; Archive groups), final run:
+- `pnpm db:test` exit 0, "ALL TESTS PASSED" (4 s); `pnpm db:check-snapshot` exit 0, "snapshot ok" (4 s).
+- `pnpm lint` exit 0 (17 s); `pnpm typecheck` exit 0 (28 s); `pnpm format:check` exit 0 (11 s).
+- `pnpm test`: exit 0 (63 s): api 483/483, web 599/599, shared 219/219, db 13/13, rules 213/213, tokens
+  136/136, collab 45/45, auth 27/27, editor 11/11; none skipped. (An earlier run had 2 web failures,
+  `routes.test.tsx` "sidebar New → Document" and the `TaskPanel.test.tsx` quick-add rollback, and 1 e2e
+  failure, `storage.spec.ts:149`; they passed in isolation and on every rerun: flaky under load.)
+- `pnpm --filter @organizer/web e2e`: exit 0, 138 passed, 3 skipped (45 s).
+- strict-reviewer: round 1 REJECTED (CLAUDE.md and this entry still said tasks and events go to the
+  `resources` section; fixed), round 2 APPROVED.
+
+**Open**
+
+- `trash_remove_entry` still counts tasks and events with `home = 'resources'` for the Resources-root
+  position (dead code); remove it with the later migration that drops `folder_id` from tasks and events.
+- The Tasks view's `folderId` / `subfolders` parameters now always return nothing; drop them later.
+- The Inbox has no Send button yet (PR 12); tasks and events leave it by "Link & file" or a move.
+- Watch the web tests that flaked once under load (`routes.test.tsx` sidebar New → Document,
+  `TaskPanel.test.tsx` quick-add rollback, e2e `storage.spec.ts:149` Link & file).
+
 ## 2026-12-28 · Capture-classify PR 4: `item_links.item_id` (migration 0007)
 
 Not committed yet.

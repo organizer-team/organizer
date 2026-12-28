@@ -212,7 +212,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
       endsAt: '2027-01-15T09:00:00.000Z',
       recurrenceEndsAt: '2027-01-15T09:00:00.000Z',
       location: 'R1',
-      home: 'inbox',
+      home: 'calendar',
     });
     expect(json(await call('GET', `/api/events/${e.id}`, t.viewer))).toEqual(e);
   });
@@ -1094,7 +1094,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
           endLocal: '2027-03-15T11:30',
           rrule: 'FREQ=WEEKLY;COUNT=3',
           timezone: 'UTC',
-          home: 'inbox',
+          home: 'calendar',
           startsAt: '2027-03-15T10:00:00.000Z',
           recurrenceEndsAt: '2027-03-29T11:30:00.000Z',
           // the moved overrides follow the new start (re-keyed by one hour)
@@ -1192,26 +1192,25 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
         expect((await db<{ n: string }>('select count(*) as n from events')).at(0)!.n).toBe(before);
       });
 
-      it('link copies: projects, areas, an accepting folder; a folder that does not accept is skipped; link_log rows', async () => {
+      it('link copies: projects and areas, link_log rows; folders link no events (0008)', async () => {
         const project = await create(t.editor, 'projects', { spaceId: t.space, title: 'P' });
         const area = await create(t.editor, 'areas', { spaceId: t.space, title: 'A' });
-        const f1 = await create(t.editor, 'folders', { spaceId: t.space, title: 'F1' });
         const f2 = await create(t.editor, 'folders', { spaceId: t.space, title: 'F2' });
-        const link = async (from: object, to: string) => {
+        const link = async (from: object, to: string, status = 201) => {
           const r = await call('POST', '/api/links', t.editor, {
             from,
             to: { type: 'event', id: to },
           });
-          expect(r.statusCode).toBe(201);
+          expect(r.statusCode).toBe(status);
         };
-        // in folder F1, linked from P, A and F2: every link is copied
-        const e = await create(t.editor, 'events', weekly({ folderId: f1.id }));
+        // in the Calendar, linked from P and A: every link is copied; a folder cannot link it
+        const e = await create(t.editor, 'events', weekly());
         await link({ type: 'project', id: project.id }, e.id);
         await link({ type: 'area', id: area.id }, e.id);
-        await link({ type: 'folder', id: f2.id }, e.id);
+        await link({ type: 'folder', id: f2.id }, e.id, 422);
         let res = await following(t.editor, e.id, K3, { baseVersion: 1, title: 'N' });
         const n = split(res).newSeries!;
-        expect(n).toMatchObject({ home: 'resources', folderId: f1.id });
+        expect(n).toMatchObject({ home: 'calendar', folderId: null });
         const owners = async (id: string) =>
           (
             await db<{ o: string }>(
@@ -1220,23 +1219,22 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
               [id],
             )
           ).map((r) => r.o);
-        expect(await owners(n.id)).toEqual([project.id, area.id, f2.id].sort());
-        expect(await owners(e.id)).toEqual([project.id, area.id, f2.id].sort());
+        expect(await owners(n.id)).toEqual([project.id, area.id].sort());
+        expect(await owners(e.id)).toEqual([project.id, area.id].sort());
         const log = await db<{ op: string; owner_id: string }>(
           `select op, owner_id::text from link_log where target_id = $1 order by id`,
           [n.id],
         );
-        expect(log.map((r) => r.op)).toEqual(['linked', 'linked', 'linked']);
-        expect(log.map((r) => r.owner_id).sort()).toEqual([project.id, area.id, f2.id].sort());
+        expect(log.map((r) => r.op)).toEqual(['linked', 'linked']);
+        expect(log.map((r) => r.owner_id).sort()).toEqual([project.id, area.id].sort());
         // the project's links list shows both series
         const pl = (await call('GET', `/api/projects/${project.id}/links`, t.viewer)).json() as {
           items: { id: string }[];
         };
         expect(pl.items.map((i) => i.id)).toEqual([e.id, n.id]);
 
-        // moved to the Inbox after F2 linked it: the folder link stays (hidden) but is not copied
-        const g = await create(t.editor, 'events', weekly({ folderId: f1.id }));
-        await link({ type: 'folder', id: f2.id }, g.id);
+        // moved to the Inbox: the new series stays in the Inbox with the links
+        const g = await create(t.editor, 'events', weekly());
         await link({ type: 'project', id: project.id }, g.id);
         expect(
           (await call('POST', `/api/events/${g.id}/move`, t.editor, { home: 'inbox' })).statusCode,
@@ -1550,7 +1548,7 @@ describe.skipIf(!adminUrl)('events: local time, zones, rules, the calendar (real
         ['done', 'done'],
         ['todo', 'todo'],
       ]);
-      expect(body.tasks[1]).toMatchObject({ id: ids.todo, dueDate: '2027-03-06', home: 'inbox' });
+      expect(body.tasks[1]).toMatchObject({ id: ids.todo, dueDate: '2027-03-06', home: 'tasks' });
       expect(body.projects).toEqual([
         { id: ids.completed, title: 'completed', deadline: '2027-03-20', status: 'completed' },
         { id: ids.active, title: 'active', deadline: '2027-03-21', status: 'active' },

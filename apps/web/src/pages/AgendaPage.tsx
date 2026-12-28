@@ -17,6 +17,7 @@ import {
   type AgendaFilters,
   type AgendaKinds,
 } from '../api/agenda.ts';
+import { homeLabel } from '../api/storage.ts';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useAreasList, useMembers, useProjectsList } from '../api/para.ts';
 import { useFormerMembers } from '../api/people.ts';
@@ -356,11 +357,11 @@ export function endsInText(endsAt: string, nowMs: number): string {
   return `ends in ${h} h${m > 0 ? ` ${m} min` : ''}`;
 }
 
-/** Where a row lives (the right meta): its first project or area, else Inbox or Resources. */
+/** Where a row lives (the right meta): its first project or area, else its home (Inbox, Tasks, …). */
 export function locationOf(item: AgendaItem): string | null {
   if (item.links[0]) return item.links[0].title;
   if (item.kind === 'project_deadline') return null;
-  return item.home === 'inbox' ? 'Inbox' : 'Resources';
+  return homeLabel(item.home);
 }
 
 /** NOW (WAgenda.dc.html): a highlighted card per current event: time, time left, place, location. */

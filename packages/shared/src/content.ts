@@ -60,9 +60,27 @@ export const EntityBase = {
   archivedBy: z.uuid().nullable(),
 };
 
-/** Where an item lives (ADR-019): the Inbox, or Resources (`folderId` null = the Resources root). */
-export const ItemHome = z.enum(['inbox', 'resources']);
+/**
+ * Where an item lives (ADR-019, capture-classify.md 3): the Inbox, Resources (documents; `folderId`
+ * null = the Resources root), Tasks (tasks) or the Calendar (events). Tasks and events have no folder.
+ */
+export const ItemHome = z.enum(['inbox', 'resources', 'tasks', 'calendar']);
 export type ItemHome = z.infer<typeof ItemHome>;
+
+/** The home of each item kind outside the Inbox (ADR-037: a typed create without a place goes there). */
+export const KIND_HOME = { document: 'resources', task: 'tasks', event: 'calendar' } as const;
+
+/**
+ * True if `home` is allowed for an item of `kind` (capture-classify.md 3): the Inbox or the kind's own
+ * home; and a folder only for documents.
+ */
+export function homeFitsKind(
+  kind: keyof typeof KIND_HOME,
+  b: { home?: ItemHome; folderId?: string | null },
+): boolean {
+  if (b.home !== undefined && b.home !== 'inbox' && b.home !== KIND_HOME[kind]) return false;
+  return kind === 'document' || b.folderId === undefined;
+}
 
 /** The home fields of every item. */
 const HomeFields = {
@@ -357,11 +375,12 @@ export const LinkTarget = z.strictObject({ type: z.enum(['project', 'area']), id
 export type LinkTarget = z.infer<typeof LinkTarget>;
 
 /**
- * Where a new item goes (b.6): no `home`, `folderId` or `linkTo`: the Inbox; `folderId`: that folder of
- * Resources (`home` absent or `resources`); `home: "resources"` without a folder, or a non-empty
- * `linkTo` without a place: the Resources root. `home: "inbox"` with a folder or with a non-empty
- * `linkTo` is 400. The `linkTo` links are added in the same transaction (any invalid target fails the
- * whole create).
+ * Where a new item goes (b.6, ADR-037): no `home` or `folderId` (with or without `linkTo`): the kind's
+ * home (document: the Resources root, task: Tasks, event: the Calendar); `home: "inbox"`: the Inbox; a
+ * document's `folderId`: that folder of Resources (`home` absent or `resources`). A task or event with
+ * a `folderId` or another kind's home, a document with `tasks` / `calendar`, and `home: "inbox"` with
+ * a folder or with a non-empty `linkTo` are 400. The `linkTo` links are added in the same transaction
+ * (any invalid target fails the whole create).
  */
 const Placement = {
   home: ItemHome.optional(),
@@ -381,7 +400,8 @@ export const CreateDocumentBody = z
     position: Position.optional(),
     ...Placement,
   })
-  .refine(placementOk);
+  .refine(placementOk)
+  .refine((b) => homeFitsKind('document', b));
 export type CreateDocumentBody = z.infer<typeof CreateDocumentBody>;
 
 export const UpdateDocumentBody = z.strictObject({
@@ -416,7 +436,8 @@ export const CreateTaskBody = z
     ...RoutineFields,
     ...Placement,
   })
-  .refine(placementOk);
+  .refine(placementOk)
+  .refine((b) => homeFitsKind('task', b));
 export type CreateTaskBody = z.infer<typeof CreateTaskBody>;
 
 export const UpdateTaskBody = z.strictObject({
@@ -475,7 +496,8 @@ export const CreateEventBody = z
         b.endDate === undefined &&
         b.endLocal >= b.startLocal,
   )
-  .refine(placementOk);
+  .refine(placementOk)
+  .refine((b) => homeFitsKind('event', b));
 export type CreateEventBody = z.infer<typeof CreateEventBody>;
 
 /**
@@ -567,9 +589,11 @@ export const OccurrenceDeleteResult = z.object({ event: CalendarEvent.nullable()
 export type OccurrenceDeleteResult = z.infer<typeof OccurrenceDeleteResult>;
 
 /**
- * `POST /api/documents|tasks|events/:id/move` (b.5): `folderId` (a folder of Resources; `home` absent or
- * `resources`), `home: "resources"` (the Resources root), `home: "inbox"`; neither: the current home
- * (reorder). `position` absent: appended after the last sibling. No `baseVersion` (last write wins).
+ * `POST /api/documents|tasks|events/:id/move` (b.5): documents `folderId` (a folder of Resources; `home`
+ * absent or `resources`), `home: "resources"` (the Resources root), `home: "inbox"`; tasks and events
+ * only between `home: "inbox"` and their own home (`tasks` / `calendar`; anything else 400, checked by
+ * the route, which knows the kind); neither: the current home (reorder). `position` absent: appended
+ * after the last sibling. No `baseVersion` (last write wins).
  */
 export const MoveItemBody = z
   .strictObject({

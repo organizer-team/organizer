@@ -41,8 +41,10 @@ import {
   UpdateDocumentBody,
   UpdateEventBody,
   UpdateTaskBody,
+  type ItemHome,
   type LinkTarget,
   DocumentRevisionContent,
+  homeFitsKind,
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
@@ -70,6 +72,7 @@ import {
   activeInList,
   appendPosition,
   getLive,
+  kindHome,
   storedHome,
   liveFoldersCte,
   lockLive,
@@ -255,43 +258,46 @@ const cond = (enabled: boolean, fragment: () => RawBuilder<unknown>) =>
   enabled ? sql`and ${fragment()}` : sql``;
 
 const INBOX: Home = { home: 'inbox', folderId: null };
-const RESOURCES_ROOT: Home = { home: 'resources', folderId: null };
 
 /**
- * The home a create or move body asks for (b.5, b.6): a folder (`folderId`), the Resources root
- * (`home: "resources"`), the Inbox (`home: "inbox"`), else `fallback` (create: the Inbox; move: the
- * current home). A `folderId` of null counts as absent.
+ * The home a create or move body asks for (b.5, b.6, capture-classify.md 3): a document's folder
+ * (`folderId`), the Resources root (`home: "resources"`), the Inbox (`home: "inbox"`), a task's Tasks
+ * or an event's Calendar (its own home), else `fallback` (create: the kind's home; move: the current
+ * home). A document's `folderId` of null counts as absent. A task or event with a `folderId` (also
+ * null) or a home that is not the Inbox or its own, a document with `tasks` / `calendar`: 400.
  */
 export function requestedHome(
-  body: { home?: 'inbox' | 'resources'; folderId?: string | null },
+  kind: ItemKind,
+  body: { home?: ItemHome; folderId?: string | null },
   fallback: Home,
 ): Home {
+  if (!homeFitsKind(kind, body)) throw invalidRequest();
   if (typeof body.folderId === 'string') return { home: 'resources', folderId: body.folderId };
-  if (body.home === 'resources') return { home: 'resources', folderId: null };
   if (body.home === 'inbox') return INBOX;
+  if (body.home !== undefined) return { home: body.home, folderId: null };
   return fallback;
 }
 
 /**
  * Where a new item goes and its position (b.6), in the caller's transaction: the space must be live
  * (404); a folder must be visible (404), of the space (422 cross_space) and live (409 parent_trashed).
- * With a non-empty `linkTo` and no place: the Resources root (D25). Position: the client's (validated
- * before), or after the last sibling of that home.
+ * No place (with or without `linkTo`): the kind's home (ADR-037: document the Resources root, task
+ * Tasks, event the Calendar). Position: the client's (validated before), or after the last sibling of
+ * that home.
  */
 async function placeNew(
   trx: Transaction<DB>,
   kind: ItemKind,
   body: {
     spaceId: string;
-    home?: 'inbox' | 'resources';
+    home?: ItemHome;
     folderId?: string | null;
     position?: string;
     linkTo?: readonly LinkTarget[];
   },
 ): Promise<Home & { position: string }> {
   await requireLiveSpace(trx, body.spaceId);
-  const linked = (body.linkTo?.length ?? 0) > 0;
-  const home = requestedHome(body, linked ? RESOURCES_ROOT : INBOX);
+  const home = requestedHome(kind, body, kindHome(kind));
   if (home.folderId !== null) await requireTargetFolder(trx, body.spaceId, home.folderId);
   const position = body.position ?? (await appendPosition(trx, kind, body.spaceId, home));
   return { ...home, position };
@@ -311,8 +317,8 @@ async function linkNew(
 }
 
 /**
- * `POST /api/<item>/:id/move` (b.5): to the Inbox, the Resources root or a folder, or a new position in
- * the current home. No `baseVersion`: the last write wins. A new home without a position appends after
+ * `POST /api/<item>/:id/move` (b.5): to the Inbox, the Resources root or a folder (documents), Tasks or
+ * the Calendar (its own kind only), or a new position in the current home. No `baseVersion`: the last write wins. A new home without a position appends after
  * its last sibling; the same home without one keeps the position. The update writes a revision (the
  * entity triggers). 404 not visible, 403 viewer, 409 parent_trashed, 422 cross_space.
  */
@@ -323,7 +329,7 @@ export async function moveItem<K extends ItemKind>(
   body: MoveItemBody,
 ): Promise<RowOf[K]> {
   const row = await lockLive(trx, kind, id);
-  const target = requestedHome(body, storedHome(row));
+  const target = requestedHome(kind, body, storedHome(row));
   const same = target.home === row.home && target.folderId === row.folder_id;
   if (target.folderId !== null && target.folderId !== row.folder_id) {
     await requireTargetFolder(trx, row.space_id, target.folderId);

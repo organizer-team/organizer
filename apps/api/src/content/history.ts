@@ -192,7 +192,8 @@ export async function getRevision(
  * Restore version `version` as a new version (H2, M1, M4), in the caller's transaction: the row is
  * locked; `baseVersion` above the current version is 422, below it 409 conflict (every API field
  * changed since `baseVersion`; nothing changes); an unknown version is 404 (checked first). The
- * snapshot's folder (items: `folder_id`; folders: `parent_id`), when it differs from the current one and
+ * snapshot's folder (documents: `folder_id`; folders: `parent_id`; a task or event snapshot from a
+ * folder, before 0008, restores into Tasks / the Calendar), when it differs from the current one and
  * is visible, must be a live folder of the same space (409 parent_trashed, 422 cross_space, like a
  * move). A snapshot folder that is not visible (deleted forever, or in a space the user cannot see:
  * indistinguishable) is replaced by `restore_revision`: an item goes to the Inbox (`movedToInbox`), a
@@ -222,7 +223,9 @@ export async function restoreVersion<K extends Kind>(
     // Only fields the API does not expose changed: still a conflict, reported as `version`.
     throw editConflict(toApi(row), fields.length > 0 ? fields : ['version']);
   }
-  const folderKey = kind === 'folder' ? 'parent_id' : isItemKind(kind) ? 'folder_id' : null;
+  // tasks and events have no folder (0008): a snapshot from a folder restores into the kind's home
+  // (restore_revision), never checked or reported as moved
+  const folderKey = kind === 'folder' ? 'parent_id' : kind === 'document' ? 'folder_id' : null;
   const folder = folderKey === null ? null : (rev.snapshot[folderKey] ?? null);
   const position = rev.snapshot.position;
   if (folder !== null && typeof folder !== 'string') throw notFound();

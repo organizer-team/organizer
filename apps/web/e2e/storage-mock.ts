@@ -305,7 +305,15 @@ export async function mockStorage(
       write();
       if (item[3] === 'move') {
         if (body?.home === 'inbox') Object.assign(i, { home: 'inbox', folderId: null });
-        else if (body?.folderId) Object.assign(i, { home: 'resources', folderId: body.folderId });
+        // tasks and events have no folder: only between the Inbox and Tasks / Calendar (ADR-037)
+        else if (i.type !== 'document') {
+          if (
+            body?.folderId !== undefined ||
+            body?.home !== (i.type === 'task' ? 'tasks' : 'calendar')
+          )
+            return reply(route, 400, { error: 'invalid_request' });
+          Object.assign(i, { home: body.home, folderId: null });
+        } else if (body?.folderId) Object.assign(i, { home: 'resources', folderId: body.folderId });
         else Object.assign(i, { home: 'resources', folderId: null });
       }
       if (item[3] === 'archive') i.archivedAt = new Date().toISOString();

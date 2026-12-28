@@ -134,7 +134,8 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
 
   // The Archive of a space (PA-12): rows whose own archived_at is set and that are not in the trash
   // (themselves, under a trashed folder or in a trashed space), newest first (archived_at desc, id).
-  // `section`: inbox (items in the Inbox), projects, areas, resources (folders and items in Resources).
+  // `section`: inbox (items in the Inbox), projects, areas, resources (folders and documents in
+  // Resources), tasks (tasks in Tasks), calendar (events in the Calendar).
   app.get('/api/spaces/:id/archive', async (request) => {
     const me = currentUser(request);
     const { id } = parse(SpaceParams, request.params);
@@ -153,18 +154,21 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
                ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date
           from ${sql.table(TABLE[kind])} t
          where t.space_id = ${id} and t.archived_at is not null and t.deleted_at is null and ${extra}`;
-      const items = (home: 'inbox' | 'resources') =>
-        (['document', 'task', 'event'] as const).map((k) =>
-          part(k, sql`t.home = ${home}::item_home and ${notTrashedUnder('t.folder_id')}`),
-        );
+      // sections: an item's home (0008, as list_trash / trash_section); the Inbox holds every item
+      // kind, Resources folders and documents, Tasks only tasks, the Calendar only events
+      const inHome = (kind: 'document' | 'task' | 'event', home: string) =>
+        part(kind, sql`t.home = ${home}::item_home and ${notTrashedUnder('t.folder_id')}`);
       const parts: RawBuilder<unknown>[] = [];
       const want = (s: string) => q.section === undefined || q.section === s;
-      if (want('inbox')) parts.push(...items('inbox'));
+      if (want('inbox'))
+        parts.push(...(['document', 'task', 'event'] as const).map((k) => inHome(k, 'inbox')));
       if (want('projects')) parts.push(part('project', sql`true`));
       if (want('areas')) parts.push(part('area', sql`true`));
       if (want('resources')) {
-        parts.push(part('folder', notTrashedUnder('t.parent_id')), ...items('resources'));
+        parts.push(part('folder', notTrashedUnder('t.parent_id')), inHome('document', 'resources'));
       }
+      if (want('tasks')) parts.push(inHome('task', 'tasks'));
+      if (want('calendar')) parts.push(inHome('event', 'calendar'));
       const { rows } = await sql<{
         type: ArchiveEntry['type'];
         id: string;

@@ -47,7 +47,7 @@ const routine = fullTask(sampleTasks[2]!, {
 const done = fullTask(sampleTasks[4]!, { completedAt: '2026-12-01T10:00:00.000Z' });
 
 const taskLinks = {
-  home: { type: 'resources', folderPath: [] },
+  home: { type: 'tasks', folderPath: [] },
   projects: [
     {
       linkId: uuid(7001),

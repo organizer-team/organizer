@@ -315,13 +315,16 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     expect((await restore(t.owner, 'areas', t.space, 1, 1)).statusCode).toBe(404);
     // trashed object, and an object under a trashed folder: 404
     const box = await folder(t.space, 'Box');
-    const inner = await create(t.editor, 'tasks', { spaceId: t.space, title: 'In' });
-    await q(`update tasks set home = 'resources', folder_id = $2 where id = $1`, [inner.id, box]);
+    const inner = await create(t.editor, 'documents', { spaceId: t.space, title: 'In' });
+    await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [
+      inner.id,
+      box,
+    ]);
     expect((await call('DELETE', `/api/tasks/${task.id}`, t.editor)).statusCode).toBe(204);
     await q(`update folders set deleted_at = now() where id = $1`, [box]);
     for (const [path, id, v] of [
       ['tasks', task.id, 6],
-      ['tasks', inner.id, 2],
+      ['documents', inner.id, 2],
     ] as const) {
       expect((await call('GET', `/api/${path}/${id}/revisions`, t.viewer)).statusCode).toBe(404);
       expect((await call('GET', `/api/${path}/${id}/revisions/1`, t.viewer)).statusCode).toBe(404);
@@ -369,7 +372,11 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     // document is moved through the database)
     const a = await folder(t.space, 'A');
     const b = await folder(t.space, 'B');
-    const d0 = await create(t.editor, 'documents', { spaceId: t.space, title: 'Doc' });
+    const d0 = await create(t.editor, 'documents', {
+      spaceId: t.space,
+      title: 'Doc',
+      home: 'inbox',
+    });
     await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [d0.id, a]);
     const d1 = json(await call('GET', `/api/documents/${d0.id}`, t.viewer));
     expect(d1).toMatchObject({ version: 2, home: 'resources', folderId: a });

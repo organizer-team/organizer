@@ -179,20 +179,21 @@ describe('folders', () => {
 });
 
 describe('item placement', () => {
+  // [body, document, task and event]: tasks and events take no folder and no Resources (0008)
   it.each([
-    [{}, true],
-    [{ home: 'resources' }, true],
-    [{ folderId: id }, true],
-    [{ home: 'resources', folderId: id }, true],
-    [{ home: 'inbox', folderId: id }, false],
-    [{ linkTo: [{ type: 'project', id }] }, true],
-    [{ linkTo: [{ type: 'folder', id }] }, false],
-    [{ home: 'resources', linkTo: [{ type: 'area', id }] }, true],
-    [{ home: 'inbox', linkTo: [{ type: 'area', id }] }, false],
-    [{ home: 'inbox', linkTo: [] }, true],
-  ])('create body %j → %s', (extra, ok) => {
-    expect(CreateDocumentBody.safeParse({ spaceId: id, title: '', ...extra }).success).toBe(ok);
-    expect(CreateTaskBody.safeParse({ spaceId: id, title: 'T', ...extra }).success).toBe(ok);
+    [{}, true, true],
+    [{ home: 'resources' }, true, false],
+    [{ folderId: id }, true, false],
+    [{ home: 'resources', folderId: id }, true, false],
+    [{ home: 'inbox', folderId: id }, false, false],
+    [{ linkTo: [{ type: 'project', id }] }, true, true],
+    [{ linkTo: [{ type: 'folder', id }] }, false, false],
+    [{ home: 'resources', linkTo: [{ type: 'area', id }] }, true, false],
+    [{ home: 'inbox', linkTo: [{ type: 'area', id }] }, false, false],
+    [{ home: 'inbox', linkTo: [] }, true, true],
+  ])('create body %j → document %s, task and event %s', (extra, docOk, itemOk) => {
+    expect(CreateDocumentBody.safeParse({ spaceId: id, title: '', ...extra }).success).toBe(docOk);
+    expect(CreateTaskBody.safeParse({ spaceId: id, title: 'T', ...extra }).success).toBe(itemOk);
     expect(
       CreateEventBody.safeParse({
         spaceId: id,
@@ -202,7 +203,7 @@ describe('item placement', () => {
         endLocal: '2027-01-10T10:00',
         ...extra,
       }).success,
-    ).toBe(ok);
+    ).toBe(itemOk);
   });
 
   it('move body', () => {

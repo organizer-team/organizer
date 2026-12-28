@@ -199,7 +199,7 @@ const resources: Story = {
       folderEntry(tree[2]!, { itemCount: 12 }),
       itemEntry(docItem(5, { title: 'Packing list' })),
       {
-        ...itemEntry(taskItem(6, { title: 'Book flights' })),
+        ...itemEntry(docItem(6, { title: 'Flight notes' })),
         links: [{ id: uuid(2001), title: 'Home', kind: 'area' }],
       },
     ]),

@@ -216,7 +216,7 @@ describe.skipIf(!adminUrl)(
 
     it('items: archive, read only, hidden from working views, unarchive', async () => {
       const t = await team('item');
-      const task = await create(t.editor, 'tasks', { spaceId: t.space, title: 'T' });
+      const task = await create(t.editor, 'tasks', { spaceId: t.space, title: 'T', home: 'inbox' });
       expect(task).toMatchObject({ archivedAt: null, archivedBy: null });
       expect(
         err(await call('POST', `/api/tasks/${task.id}/archive`, t.viewer, { baseVersion: 1 })),
@@ -252,7 +252,7 @@ describe.skipIf(!adminUrl)(
         err(await call('PATCH', `/api/tasks/${task.id}`, t.owner, { baseVersion: 2, title: 'x' })),
       ).toEqual([409, { error: 'archived' }]);
       expect(
-        err(await call('POST', `/api/tasks/${task.id}/move`, t.owner, { home: 'resources' })),
+        err(await call('POST', `/api/tasks/${task.id}/move`, t.owner, { home: 'tasks' })),
       ).toEqual([409, { error: 'archived' }]);
       expect(
         err(
@@ -312,12 +312,12 @@ describe.skipIf(!adminUrl)(
         title: 'D',
         folderId: sub.id,
       });
-      const task = await create(t.editor, 'tasks', {
+      const task = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'T',
         folderId: f.id,
       });
-      const archivedTask = json(await archive(t.editor, 'tasks', task));
+      const archivedTask = json(await archive(t.editor, 'documents', task));
       const res = await archive(t.editor, 'folders', f);
       expect(res.statusCode).toBe(200);
       expect(json(res)).toMatchObject({ archivedBy: t.editorId, parentId: null });
@@ -351,7 +351,7 @@ describe.skipIf(!adminUrl)(
       // no new places in it
       expect(
         err(
-          await call('POST', '/api/tasks', t.editor, {
+          await call('POST', '/api/documents', t.editor, {
             spaceId: t.space,
             title: 'x',
             folderId: sub.id,
@@ -367,17 +367,17 @@ describe.skipIf(!adminUrl)(
           }),
         ),
       ).toEqual([409, { error: 'archived' }]);
-      const loose = await create(t.editor, 'tasks', { spaceId: t.space, title: 'loose' });
+      const loose = await create(t.editor, 'documents', { spaceId: t.space, title: 'loose' });
       expect(
-        err(await call('POST', `/api/tasks/${loose.id}/move`, t.editor, { folderId: sub.id })),
+        err(await call('POST', `/api/documents/${loose.id}/move`, t.editor, { folderId: sub.id })),
       ).toEqual([409, { error: 'archived' }]);
       // an item that is not itself archived cannot be unarchived
       expect(err(await unarchive(t.editor, 'documents', doc))).toEqual([
         404,
         { error: 'not_found' },
       ]);
-      // the archived task in the archived folder: unarchived into the Inbox
-      const back = await unarchive(t.editor, 'tasks', archivedTask);
+      // the archived document in the archived folder: unarchived into the Inbox
+      const back = await unarchive(t.editor, 'documents', archivedTask);
       expect(back.statusCode).toBe(200);
       expect(json(back)).toMatchObject({
         home: 'inbox',
@@ -391,14 +391,14 @@ describe.skipIf(!adminUrl)(
         ids(await allPages(t.editor, `/api/spaces/${t.space}/resources?folderId=${sub.id}`, 50)),
       ).toEqual([doc.id]);
       // an archived item whose folder is trashed comes back to the Inbox too
-      const t2 = await create(t.editor, 'tasks', {
+      const t2 = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'T2',
         folderId: sub.id,
       });
-      const a2 = json(await archive(t.editor, 'tasks', t2));
+      const a2 = json(await archive(t.editor, 'documents', t2));
       expect((await call('DELETE', `/api/folders/${sub.id}`, t.editor)).statusCode).toBe(204);
-      expect(json(await unarchive(t.editor, 'tasks', a2))).toMatchObject({
+      expect(json(await unarchive(t.editor, 'documents', a2))).toMatchObject({
         home: 'inbox',
         movedToInbox: true,
       });
@@ -409,13 +409,17 @@ describe.skipIf(!adminUrl)(
       const pr = await create(t.editor, 'projects', { spaceId: t.space, title: 'P' });
       const other = await create(t.editor, 'projects', { spaceId: t.space, title: 'Other' });
       const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
-      const inF = await create(t.editor, 'tasks', {
+      const inF = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'in F',
         folderId: f.id,
         linkTo: [{ type: 'project', id: pr.id }],
       });
-      const inInbox = await create(t.editor, 'tasks', { spaceId: t.space, title: 'inbox' });
+      const inInbox = await create(t.editor, 'tasks', {
+        spaceId: t.space,
+        title: 'inbox',
+        home: 'inbox',
+      });
       await call('POST', '/api/links', t.editor, {
         from: { type: 'project', id: pr.id },
         to: { type: 'task', id: inInbox.id },
@@ -467,7 +471,10 @@ describe.skipIf(!adminUrl)(
         affected: 0,
         shared: 1,
       });
-      expect(await get(t.editor, 'tasks', inF)).toMatchObject({ folderId: f.id, archivedAt: null });
+      expect(await get(t.editor, 'documents', inF)).toMatchObject({
+        folderId: f.id,
+        archivedAt: null,
+      });
       expect(await get(t.editor, 'tasks', inInbox)).toMatchObject({
         home: 'inbox',
         archivedAt: null,
@@ -504,24 +511,30 @@ describe.skipIf(!adminUrl)(
       });
       expect(res.json()).toMatchObject({ object: { id: ar.id }, affected: 1, shared: 0 });
       expect(await get(t.editor, 'tasks', a1)).toMatchObject({ archivedBy: t.editorId });
-      // inbox: unique items in Resources go to the Inbox
+      // inbox: unique items in their homes (Resources, Tasks) go to the Inbox
       const p3 = await create(t.editor, 'projects', { spaceId: t.space, title: 'P3' });
-      const r1 = await create(t.editor, 'tasks', {
+      const r1 = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'r1',
         folderId: f.id,
+        linkTo: [{ type: 'project', id: p3.id }],
+      });
+      const r2 = await create(t.editor, 'tasks', {
+        spaceId: t.space,
+        title: 'r2',
         linkTo: [{ type: 'project', id: p3.id }],
       });
       const res3 = await call('POST', `/api/projects/${p3.id}/archive`, t.editor, {
         baseVersion: 1,
         linkedItems: 'inbox',
       });
-      expect(res3.json()).toMatchObject({ affected: 1, shared: 0 });
-      expect(await get(t.editor, 'tasks', r1)).toMatchObject({
+      expect(res3.json()).toMatchObject({ affected: 2, shared: 0 });
+      expect(await get(t.editor, 'documents', r1)).toMatchObject({
         home: 'inbox',
         folderId: null,
         archivedAt: null,
       });
+      expect(await get(t.editor, 'tasks', r2)).toMatchObject({ home: 'inbox', archivedAt: null });
       expect(
         err(await call('GET', `/api/projects/${crypto.randomUUID()}/archive-preview`, t.editor)),
       ).toEqual([404, { error: 'not_found' }]);
@@ -532,12 +545,8 @@ describe.skipIf(!adminUrl)(
       const pr = await create(t.editor, 'projects', { spaceId: t.space, title: 'P' });
       const ar = await create(t.editor, 'areas', { spaceId: t.space, title: 'A' });
       const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
-      const task = await create(t.editor, 'tasks', {
-        spaceId: t.space,
-        title: 'T',
-        home: 'resources',
-      });
-      const inF = await create(t.editor, 'tasks', {
+      const task = await create(t.editor, 'tasks', { spaceId: t.space, title: 'T' });
+      const inF = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'in F',
         folderId: f.id,
@@ -602,17 +611,17 @@ describe.skipIf(!adminUrl)(
         ).hiddenArchivedCount,
       ).toBe(3);
       expect(
-        json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor)) as unknown as {
+        json(await call('GET', `/api/documents/${inF.id}/links`, t.editor)) as unknown as {
           projects: unknown[];
         },
       ).toMatchObject({ projects: [{ id: pr.id, archived: false }] });
       // item link lists have no hiddenArchivedCount (archived chips are listed, marked archived)
-      expect(json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor))).not.toHaveProperty(
-        'hiddenArchivedCount',
-      );
+      expect(
+        json(await call('GET', `/api/documents/${inF.id}/links`, t.editor)),
+      ).not.toHaveProperty('hiddenArchivedCount');
       await archive(t.editor, 'projects', await get(t.editor, 'projects', pr), {});
       // item chips keep archived projects and areas, marked archived
-      expect(json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor))).toMatchObject({
+      expect(json(await call('GET', `/api/documents/${inF.id}/links`, t.editor))).toMatchObject({
         projects: [{ id: pr.id, archived: true, status: 'active' }],
         areas: [],
       });
@@ -623,7 +632,7 @@ describe.skipIf(!adminUrl)(
       });
       // a trashed end is not listed
       expect((await call('DELETE', `/api/projects/${pr.id}`, t.editor)).statusCode).toBe(204);
-      expect(json(await call('GET', `/api/tasks/${inF.id}/links`, t.editor))).toMatchObject({
+      expect(json(await call('GET', `/api/documents/${inF.id}/links`, t.editor))).toMatchObject({
         projects: [],
       });
       // removing a link to an archived end is allowed
@@ -707,12 +716,16 @@ describe.skipIf(!adminUrl)(
     it('GET /api/spaces/:id/archive: sections, q, newest first, pagination, trash excluded', async () => {
       const t = await team('list');
       const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'Old folder' });
-      const inF = await create(t.editor, 'tasks', {
+      const inF = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'In folder',
         folderId: f.id,
       });
-      const inbox = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Inbox task' });
+      const inbox = await create(t.editor, 'tasks', {
+        spaceId: t.space,
+        title: 'Inbox task',
+        home: 'inbox',
+      });
       const doc = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'Res doc',
@@ -722,7 +735,7 @@ describe.skipIf(!adminUrl)(
       const ar = await create(t.editor, 'areas', { spaceId: t.space, title: 'Area' });
       const order: Obj[] = [];
       for (const [path, o] of [
-        ['tasks', inF],
+        ['documents', inF],
         ['folders', f],
         ['tasks', inbox],
         ['documents', doc],
@@ -767,6 +780,25 @@ describe.skipIf(!adminUrl)(
       expect(
         err(await call('GET', `/api/spaces/${t.space}/archive?cursor=bad!`, t.editor)),
       ).toEqual([400, { error: 'invalid_request' }]);
+      // a task in Tasks is listed under tasks, an event in the Calendar under calendar; Resources
+      // lists folders and documents only (0008, as in the trash)
+      const sent = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Sent' });
+      const ev = await create(t.editor, 'events', {
+        spaceId: t.space,
+        title: 'Cal event',
+        timezone: 'UTC',
+        startLocal: '2027-01-01T10:00',
+        endLocal: '2027-01-01T11:00',
+      });
+      expect((await archive(t.editor, 'tasks', sent)).statusCode).toBe(200);
+      expect((await archive(t.editor, 'events', ev)).statusCode).toBe(200);
+      expect(await section('tasks')).toEqual([sent.id]);
+      expect(await section('calendar')).toEqual([ev.id]);
+      expect(await section('resources')).toEqual([doc.id]);
+      expect(await section('inbox')).toEqual([]);
+      // archived then trashed: leaves section tasks
+      expect((await call('DELETE', `/api/tasks/${sent.id}`, t.editor)).statusCode).toBe(204);
+      expect(await section('tasks')).toEqual([]);
       const stranger = await mint('list-stranger');
       expect(err(await call('GET', `/api/spaces/${t.space}/archive`, stranger))).toEqual([
         404,
@@ -777,22 +809,24 @@ describe.skipIf(!adminUrl)(
     it('trash: restore { toInbox: true } of an archived-then-trashed item; restore into an archived folder', async () => {
       const t = await team('trash');
       const f = await create(t.editor, 'folders', { spaceId: t.space, title: 'F' });
-      const task = await create(t.editor, 'tasks', {
+      const task = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'T',
         folderId: f.id,
       });
-      await archive(t.editor, 'tasks', task);
-      expect((await call('DELETE', `/api/tasks/${task.id}`, t.editor)).statusCode).toBe(204);
+      await archive(t.editor, 'documents', task);
+      expect((await call('DELETE', `/api/documents/${task.id}`, t.editor)).statusCode).toBe(204);
       expect((await call('DELETE', `/api/folders/${f.id}`, t.editor)).statusCode).toBe(204);
-      expect(err(await call('POST', `/api/tasks/${task.id}/restore`, t.editor))).toEqual([
+      expect(err(await call('POST', `/api/documents/${task.id}/restore`, t.editor))).toEqual([
         409,
         { error: 'parent_trashed', folderId: f.id, folderTitle: 'F' },
       ]);
       expect(
-        err(await call('POST', `/api/tasks/${task.id}/restore`, t.editor, { toInbox: 'yes' })),
+        err(await call('POST', `/api/documents/${task.id}/restore`, t.editor, { toInbox: 'yes' })),
       ).toEqual([400, { error: 'invalid_request' }]);
-      const res = await call('POST', `/api/tasks/${task.id}/restore`, t.editor, { toInbox: true });
+      const res = await call('POST', `/api/documents/${task.id}/restore`, t.editor, {
+        toInbox: true,
+      });
       expect(res.statusCode).toBe(200);
       expect(json(res)).toMatchObject({ home: 'inbox', folderId: null });
       expect(typeof json(res).archivedAt).toBe('string');
@@ -801,15 +835,15 @@ describe.skipIf(!adminUrl)(
       ).toEqual([task.id]);
       // a live item trashed separately, its folder trashed: toInbox brings it to the Inbox, active
       const g = await create(t.editor, 'folders', { spaceId: t.space, title: 'G' });
-      const live = await create(t.editor, 'tasks', {
+      const live = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'L',
         folderId: g.id,
       });
-      await call('DELETE', `/api/tasks/${live.id}`, t.editor);
+      await call('DELETE', `/api/documents/${live.id}`, t.editor);
       await call('DELETE', `/api/folders/${g.id}`, t.editor);
       expect(
-        json(await call('POST', `/api/tasks/${live.id}/restore`, t.editor, { toInbox: true })),
+        json(await call('POST', `/api/documents/${live.id}/restore`, t.editor, { toInbox: true })),
       ).toMatchObject({
         home: 'inbox',
         archivedAt: null,
@@ -823,17 +857,17 @@ describe.skipIf(!adminUrl)(
       ).toEqual([400, { error: 'invalid_request' }]);
       // restoring an item whose folder is archived: restored, stays hidden in the archived folder
       const h = await create(t.editor, 'folders', { spaceId: t.space, title: 'H' });
-      const inH = await create(t.editor, 'tasks', {
+      const inH = await create(t.editor, 'documents', {
         spaceId: t.space,
         title: 'in H',
         folderId: h.id,
       });
-      await call('DELETE', `/api/tasks/${inH.id}`, t.editor);
+      await call('DELETE', `/api/documents/${inH.id}`, t.editor);
       await archive(t.editor, 'folders', h);
-      const r = await call('POST', `/api/tasks/${inH.id}/restore`, t.editor);
+      const r = await call('POST', `/api/documents/${inH.id}/restore`, t.editor);
       expect(r.statusCode).toBe(200);
       expect(json(r)).toMatchObject({ folderId: h.id, archivedAt: null });
-      expect(ids(await allPages(t.editor, `/api/spaces/${t.space}/tasks`, 10))).not.toContain(
+      expect(ids(await allPages(t.editor, `/api/spaces/${t.space}/documents`, 10))).not.toContain(
         inH.id,
       );
     });
@@ -1019,19 +1053,23 @@ describe.skipIf(!adminUrl)(
       });
       const both = await create(t.editor, 'folders', { spaceId: t.space, title: 'Both' });
       const tasks = [
-        await create(t.editor, 'tasks', { spaceId: t.space, title: 'inbox' }),
-        await create(t.editor, 'tasks', { spaceId: t.space, title: 'archived', home: 'resources' }),
-        await create(t.editor, 'tasks', { spaceId: t.space, title: 'mid', folderId: mid.id }),
-        await create(t.editor, 'tasks', { spaceId: t.space, title: 'both', folderId: both.id }),
-        await create(t.editor, 'tasks', {
+        await create(t.editor, 'documents', { spaceId: t.space, title: 'inbox', home: 'inbox' }),
+        await create(t.editor, 'documents', {
+          spaceId: t.space,
+          title: 'archived',
+          home: 'resources',
+        }),
+        await create(t.editor, 'documents', { spaceId: t.space, title: 'mid', folderId: mid.id }),
+        await create(t.editor, 'documents', { spaceId: t.space, title: 'both', folderId: both.id }),
+        await create(t.editor, 'documents', {
           spaceId: t.space,
           title: 'trashed archived',
           home: 'resources',
         }),
       ];
-      await archive(t.editor, 'tasks', tasks[1]!);
-      const ta = json(await archive(t.editor, 'tasks', tasks[4]!));
-      await call('DELETE', `/api/tasks/${ta.id}`, t.editor);
+      await archive(t.editor, 'documents', tasks[1]!);
+      const ta = json(await archive(t.editor, 'documents', tasks[4]!));
+      await call('DELETE', `/api/documents/${ta.id}`, t.editor);
       await archive(t.editor, 'folders', top);
       await archive(t.editor, 'folders', both);
       await call('DELETE', `/api/folders/${both.id}`, t.editor);
@@ -1039,9 +1077,9 @@ describe.skipIf(!adminUrl)(
       try {
         const items = await sql<{ id: string; list: boolean; arch: boolean; state: string }>`
         ${liveFoldersCte(t.space)}
-        select t.id, ${activeInList('task')} as list, ${archivedInList('task')} as arch,
-               item_state('task', t.id) as state
-          from tasks t where t.space_id = ${t.space}`.execute(adminDb);
+        select t.id, ${activeInList('document')} as list, ${archivedInList('document')} as arch,
+               item_state('document', t.id) as state
+          from documents t where t.space_id = ${t.space}`.execute(adminDb);
         expect(items.rows).toHaveLength(5);
         for (const r of items.rows) {
           expect([r.id, r.list, r.arch]).toEqual([
