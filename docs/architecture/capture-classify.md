@@ -82,6 +82,13 @@ cascade`. The per-kind tables keep their own `id` primary key; for the switchabl
     second kind to an existing id by a plain INSERT.
   - `entities.kind` of `project`, `area`, `folder` is immutable (trigger `t1_entity_kind`, 55000); a
     switchable kind can only become another switchable kind.
+- Versions (Sergey, 2026-12-28; migration 0006): `entities.version` is the counter (ADR-035); the
+  per-kind `version` columns stay as a copy. `bump_version` locks the registry row
+  (`entity_bump_version`, security definer, refused outside a trigger), sets `entities.version + 1` and
+  writes the same number to the kind row (an insert: 1 in both), so existing queries, `baseVersion`
+  checks and `restore_revision` keep reading the kind row; `organizer_app` still cannot write `version`.
+- A hard delete of a kind row takes its registry row along when it was the id's last kind row (trigger
+  `t9_entity_gone`, security definer), so no registry row is left without a kind row (0006).
 - Delete forever deletes the `entities` row; the cascade removes every kind row of that id (live and
   dormant). `revisions`, `link_log` and `item_links` of the id are removed as today (D31), now keyed only on
   the id.
@@ -116,6 +123,9 @@ check (not dormant or (home = 'inbox' and folder_id is null and archived_at is n
   `t3_bump` (`bump_version`), `t9_revision` (`write_revision`) and `t9_notify` (`notify_change`) of the
   switchable tables get `WHEN (not new.dormant)` on UPDATE, so the update that puts a row to
   sleep fires none of them; `t1_archived` needs no exception (an archived item cannot change kind).
+  Open for PR 8 (as built in 0006): the INSERT and DELETE firings of `t9_notify` are unconditional, so a
+  dormant row inserted by a kind change would send `<kind>.created`, and delete forever sends a
+  `<kind>.deleted` for the dormant kind's row too (the cascade deletes it); PR 8 handles both.
 - **The kind-change marker.** The normal triggers alone would get the new kind's write wrong: a switch back
   without `fields` changes no column of the woken row (it is already in the Inbox by CHECK), so
   `bump_version` would not bump (it bumps only when `meta_changed_fields` is non-empty) and
@@ -165,6 +175,12 @@ null`); the trigram indexes of titles and `documents.plain_text` too. A query th
      `link_check`, `notify_link_change`. They filter explicitly too, so they are right in both contexts.
    Each reads the item through the registry (`join entities e on e.id = x.id and e.kind = '<kind>'`) or
    `not dormant`.
+   Done in 0006 (PR 3): every function of both lists that reads an item row filters it (`not dormant`, or
+   the registry join in `delete_forever`, `empty_trash`, `purge_trash`; `trash_remove_entry` deletes the
+   `entities` row, so the cascade removes every kind row; `restore_revision` returns `entities.version`).
+   `item_is_active` and `archive_candidates` read items only through `item_state` (filtered);
+   `delete_space_forever` and `notify_link_change` read no item row. `delete_account` clears
+   `unversioned_contributor_ids` on every document row, dormant ones included, on purpose.
 
 Tests that prove it (section 16, PRs 3 and 8):
 

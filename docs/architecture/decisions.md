@@ -1025,6 +1025,11 @@ the line; a sleeping row keeps its last version.
 
 Consequences: `unique (entity_id, version)` stays valid; `baseVersion` is the entity version, so a client
 holding an old version of the previous kind gets a normal 409 conflict; history is one version line per id.
+The per-kind `version` columns stay as a copy (Sergey, 2026-12-28; migration 0006): `bump_version` locks the
+registry row (`entity_bump_version`: `update entities set version = version + 1`, so concurrent writes of
+one id are serialised on it), takes the new number and writes the same number to the kind row (an insert:
+1 in both). Existing queries, `baseVersion` checks and `restore_revision` keep reading the kind row;
+`organizer_app` still cannot write `version`.
 
 Options considered: (1) the shared counter (chosen); (2) per-kind versions with `unique (entity_id,
 entity_type, version)` (rejected: `baseVersion` ambiguous across a type change, every history query needs

@@ -201,6 +201,23 @@ passwords and has no guest mode.
   only `display_name` and `settings` and only its own row (`users_update`), and cannot read
   `keycloak_sub`.
 
+## Entity registry and dormant rows (migration 0006, ADR-029, ADR-035)
+
+- `entities (id, space_id, kind, version, kind_changed_at, created_at)`: one row per project, area,
+  folder, document, task and event id; each per-kind table references it (`<table>_entity_fkey`,
+  `(space_id, id)`, on delete cascade). Written only by triggers: `t0_entity` registers an insert and
+  refuses an id already registered (42501 `entity_exists`); `t9_entity_gone` removes the registry row
+  with the id's last kind row. `organizer_app` reads it (members, RLS) and writes nothing. Kinds of
+  projects, areas and folders are immutable (`t1_entity_kind`); kind changes are refused until PR 8
+  (`t2_entity_kind`).
+- `entities.version` is the version counter of the id; the per-kind `version` is a copy written by
+  `bump_version` through `entity_bump_version` (locks and bumps the registry row; refused outside a
+  trigger, and under `app.user_id` for a non-editor).
+- `dormant` on documents, tasks and events (CHECK `<table>_dormant_check`: Inbox, no folder, not archived
+  or trashed): all false until kind changes exist. Hidden by RLS, the partial indexes and an explicit filter in every function reading items; no version, revision or
+  update notification (`WHEN (not new.dormant)`); `t9_one_live` (deferred) keeps one live row per id.
+  Delete forever deletes the registry row, so every kind row goes with it.
+
 ## Model (ADR-019)
 
 - `spaces`: the top level (membership, roles, invites, the personal flag, the space trash).
@@ -297,7 +314,7 @@ passwords and has no guest mode.
 - Trigger `t0_event_check` (before insert or update): the zone must be one PostgreSQL knows (22023
   `unknown_timezone`) and `start_at` / `end_at` must be present (22023 `event_fields`); both are API 400.
 - `events_range_idx (space_id, start_at, recurrence_end_at) where deleted_at is null and archived_at is
-  null`: the calendar's candidate series (`start_at < to + 1 day` and `recurrence_end_at` null or
+  null and not dormant`: the calendar's candidate series (`start_at < to + 1 day` and `recurrence_end_at` null or
   `> from - 1 day`).
 - `events_exceptions_idx (space_id) where rrule is not null and exceptions <> '{}' and deleted_at is null
   and archived_at is null`: the calendar's second candidate query (series with moved occurrences, f.3).

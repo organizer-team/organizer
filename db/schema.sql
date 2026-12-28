@@ -342,6 +342,25 @@ returns text language sql stable set search_path = pg_catalog, public, pg_temp a
               else 'pending' end
 $$;
 
+-- ---------------------------------------------------------------- entity registry (0006, ADR-029)
+
+-- Every project, area, folder, document, task and event id (capture-classify.md 2.1). The per-kind
+-- tables reference their row ((space_id, id), on delete cascade): delete forever deletes the registry
+-- row and the cascade removes every kind row of the id (live and dormant). version is the one version
+-- counter of the id across its kinds (ADR-035); the per-kind version columns are a copy written by
+-- bump_version, which locks this row. organizer_app reads it (RLS: members) and never writes it: rows
+-- come only from the security definer triggers t0_entity (insert) and t9_entity_gone (cleanup).
+create table entities (
+  id              uuid primary key default gen_random_uuid(),
+  space_id        uuid not null references spaces (id) on delete cascade,
+  kind            entity_kind not null,
+  -- shared version counter of the id across its kinds (ADR-035)
+  version         int not null default 1,
+  kind_changed_at timestamptz,           -- last type change (collab store cut-off; PR 8)
+  created_at      timestamptz not null default now(),
+  unique (space_id, id)
+);
+
 -- ---------------------------------------------------------------- projects, areas, folders (PARA)
 
 -- A project: holds only links (project_areas, item_links), never items (D21).
@@ -367,7 +386,8 @@ create table projects (
   -- link_write_log); no version, no revision, not in changed_fields (meta_changed_fields)
   activity_at  timestamptz not null default now(),
   unique (space_id, id),
-  check ((status = 'completed') = (completed_at is not null))
+  check ((status = 'completed') = (completed_at is not null)),
+  constraint projects_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade
 );
 create index projects_list_idx on projects (space_id, status, position)
   where deleted_at is null and archived_at is null;
@@ -395,7 +415,8 @@ create table areas (
   archived_at timestamptz,                     -- archive (ADR-021), no expiry
   archived_by uuid references users (id) on delete set null,  -- set by trigger t2_archive
   activity_at timestamptz not null default now(),  -- as projects.activity_at
-  unique (space_id, id)
+  unique (space_id, id),
+  constraint areas_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade
 );
 create index areas_list_idx on areas (space_id, position) where deleted_at is null and archived_at is null;
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
@@ -421,7 +442,8 @@ create table folders (
   archived_at timestamptz,                     -- archive (ADR-021), no expiry
   archived_by uuid references users (id) on delete set null,  -- set by trigger t2_archive
   unique (space_id, id),
-  foreign key (space_id, parent_id) references folders (space_id, id) on delete cascade
+  foreign key (space_id, parent_id) references folders (space_id, id) on delete cascade,
+  constraint folders_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade
 );
 create index folders_tree_idx on folders (space_id, parent_id, position) where deleted_at is null;
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
@@ -462,9 +484,14 @@ create table documents (
   deleted_by              uuid references users (id) on delete set null,  -- set by trigger t2_trash
   archived_at             timestamptz,                     -- archive (ADR-021), no expiry
   archived_by             uuid references users (id) on delete set null,  -- set by trigger t2_archive
+  -- a sleeping row of another kind of the id (0006, capture-classify.md 2.2); trigger-maintained
+  dormant                 boolean not null default false,
   unique (space_id, id),
   constraint documents_home_check check (home = 'resources' or folder_id is null),
-  foreign key (space_id, folder_id) references folders (space_id, id)
+  foreign key (space_id, folder_id) references folders (space_id, id),
+  constraint documents_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade,
+  constraint documents_dormant_check check (not dormant or (home = 'inbox' and folder_id is null
+                                         and archived_at is null and deleted_at is null))
 );
 comment on column documents.ydoc is
   'Yjs update (Y.encodeStateAsUpdate) of the document; the BlockNote XML fragment is named "blocknote".';
@@ -473,15 +500,15 @@ comment on column documents.labels is
 comment on column documents.is_pinned is
   'Reserved, not used by the API; clients must not display or write it.';
 create index documents_home_idx   on documents (space_id, home, folder_id, position)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 create index documents_inbox_idx  on documents (space_id, home_changed_at desc, id)
-  where home = 'inbox' and deleted_at is null and archived_at is null;
+  where home = 'inbox' and deleted_at is null and archived_at is null and not dormant;
 create index documents_labels_idx on documents using gin (labels);
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
-create index documents_title_trgm_idx on documents using gin (title gin_trgm_ops);
+create index documents_title_trgm_idx on documents using gin (title gin_trgm_ops) where not dormant;
 -- search_candidates: newest first per space, stops early (ADR-026)
-create index documents_search_idx on documents (space_id, updated_at desc, id);
-create index documents_plain_text_trgm_idx on documents using gin (plain_text gin_trgm_ops);
+create index documents_search_idx on documents (space_id, updated_at desc, id) where not dormant;
+create index documents_plain_text_trgm_idx on documents using gin (plain_text gin_trgm_ops) where not dormant;
 
 create table tasks (
   id              uuid primary key default gen_random_uuid(),
@@ -521,34 +548,39 @@ create table tasks (
   deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
   archived_at     timestamptz,                     -- archive (ADR-021), no expiry
   archived_by     uuid references users (id) on delete set null,  -- set by trigger t2_archive
+  -- a sleeping row of another kind of the id (0006, capture-classify.md 2.2); trigger-maintained
+  dormant         boolean not null default false,
   unique (space_id, id),
   check ((status = 'done') = (completed_at is not null)),
   constraint routine_needs_start check (repeat_rule is null or repeat_start is not null),  -- due_date may be null ("No date", e.3)
   constraint tasks_home_check check (home = 'resources' or folder_id is null),
-  foreign key (space_id, folder_id) references folders (space_id, id)
+  foreign key (space_id, folder_id) references folders (space_id, id),
+  constraint tasks_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade,
+  constraint tasks_dormant_check check (not dormant or (home = 'inbox' and folder_id is null
+                                         and archived_at is null and deleted_at is null))
 );
 create index tasks_home_idx     on tasks (space_id, home, folder_id, position)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 create index tasks_inbox_idx    on tasks (space_id, home_changed_at desc, id)
-  where home = 'inbox' and deleted_at is null and archived_at is null;
+  where home = 'inbox' and deleted_at is null and archived_at is null and not dormant;
 -- the Tasks view (GET /api/spaces/:id/tasks): sorts by due date, created, title; assignee filter
 -- order=desc on due (due_date desc nulls last, id desc) cannot scan this index backwards (nulls would
 -- come first), so it sorts the filtered rows (EXPLAIN on 5 000 tasks: a sort, fine at that size).
 create index tasks_due_idx      on tasks (space_id, due_date, id)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 create index tasks_created_idx  on tasks (space_id, created_at, id)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 create index tasks_title_idx    on tasks (space_id, title collate "C", id)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 create index tasks_assignee_idx on tasks (space_id, assignee_id)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 comment on column tasks.labels is
   'Reserved, not used by the API; clients must not display or write it.';
 create index tasks_labels_idx   on tasks using gin (labels);
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
-create index tasks_title_trgm_idx on tasks using gin (title gin_trgm_ops);
+create index tasks_title_trgm_idx on tasks using gin (title gin_trgm_ops) where not dormant;
 -- search_candidates: newest first per space, stops early (ADR-026)
-create index tasks_search_idx on tasks (space_id, updated_at desc, id);
+create index tasks_search_idx on tasks (space_id, updated_at desc, id) where not dormant;
 
 -- The completion log of routines (para-model e.2, TK-10, TK-11): one row per completion of a
 -- repeating task. Written only by the security definer functions complete_task and
@@ -615,6 +647,8 @@ create table events (
   deleted_by      uuid references users (id) on delete set null,  -- set by trigger t2_trash
   archived_at     timestamptz,                     -- archive (ADR-021), no expiry
   archived_by     uuid references users (id) on delete set null,  -- set by trigger t2_archive
+  -- a sleeping row of another kind of the id (0006, capture-classify.md 2.2); trigger-maintained
+  dormant         boolean not null default false,
   unique (space_id, id),
   check (end_at >= start_at),
   constraint events_shape_check check (
@@ -632,18 +666,22 @@ create table events (
                                             and jsonb_key_count(exceptions) <= 500
                                             and is_valid_exceptions(exceptions, all_day)),
   constraint events_home_check check (home = 'resources' or folder_id is null),
-  foreign key (space_id, folder_id) references folders (space_id, id)
+  foreign key (space_id, folder_id) references folders (space_id, id),
+  constraint events_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade,
+  constraint events_dormant_check check (not dormant or (home = 'inbox' and folder_id is null
+                                         and archived_at is null and deleted_at is null))
 );
 create index events_home_idx   on events (space_id, home, folder_id, position)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 create index events_inbox_idx  on events (space_id, home_changed_at desc, id)
-  where home = 'inbox' and deleted_at is null and archived_at is null;
+  where home = 'inbox' and deleted_at is null and archived_at is null and not dormant;
 -- the calendar's candidate series (f.5): start_at < to and (recurrence_end_at is null or > from)
 create index events_range_idx  on events (space_id, start_at, recurrence_end_at)
-  where deleted_at is null and archived_at is null;
+  where deleted_at is null and archived_at is null and not dormant;
 -- the calendar's second candidate query (f.3): series with exceptions (moved occurrences)
 create index events_exceptions_idx on events (space_id)
-  where rrule is not null and exceptions <> '{}'::jsonb and deleted_at is null and archived_at is null;
+  where rrule is not null and exceptions <> '{}'::jsonb and deleted_at is null and archived_at is null
+    and not dormant;
 comment on column events.reminders is
   'Reserved, not used by the API; clients must not display or write it.';
 comment on column events.attendee_ids is
@@ -652,9 +690,9 @@ comment on column events.labels is
   'Reserved, not used by the API; clients must not display or write it.';
 create index events_labels_idx on events using gin (labels);
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
-create index events_title_trgm_idx on events using gin (title gin_trgm_ops);
+create index events_title_trgm_idx on events using gin (title gin_trgm_ops) where not dormant;
 -- search_candidates: newest first per space, stops early (ADR-026)
-create index events_search_idx on events (space_id, updated_at desc, id);
+create index events_search_idx on events (space_id, updated_at desc, id) where not dormant;
 
 -- ---------------------------------------------------------------- links (ADR-019, para-model b.4)
 -- Links are not entities: no version, no revision; adds and removes are logged in link_log (ADR-020).
@@ -1107,6 +1145,111 @@ begin
   return new;
 end $$;
 
+-- ---------------------------------------------------------------- entity registry triggers (0006)
+
+-- t0_entity (before insert on the six content tables): a new id gets its registry row (kind from
+-- tg_argv[0]); an id that is already in the registry is refused (42501), so a plain INSERT can never
+-- attach a second kind to an existing id. PR 8: change_item_kind (marked in kind_marks, the
+-- restore_marks pattern) will be the one exception here.
+create function entity_register() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if exists (select 1 from public.entities e where e.id = new.id) then
+    raise exception 'this id is already an entity' using errcode = '42501', constraint = 'entity_exists';
+  end if;
+  insert into public.entities (id, space_id, kind) values (new.id, new.space_id, tg_argv[0]::public.entity_kind);
+  return new;
+end $$;
+
+-- t9_entity_gone (after delete on the six content tables): the registry row goes with the id's last
+-- kind row (a hard delete of a kind row, e.g. by the table owner), so no registry row is left without
+-- one. Delete forever deletes the registry row itself (trash_remove_entry); then this finds nothing.
+create function entity_unregister() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+begin
+  delete from public.entities e
+   where e.id = old.id
+     and not exists (select 1 from public.documents x where x.id = old.id)
+     and not exists (select 1 from public.tasks x where x.id = old.id)
+     and not exists (select 1 from public.events x where x.id = old.id);
+  return null;
+end $$;
+
+-- t1_entity_kind (before update of kind on entities): projects, areas and folders never change kind;
+-- a switchable kind (inbox, document, task, event) only becomes another switchable kind. 55000.
+create function entity_kind_guard() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if new.kind is distinct from old.kind
+     and (old.kind in ('project', 'area', 'folder') or new.kind in ('project', 'area', 'folder')) then
+    raise exception 'the kind of a project, area or folder is immutable' using errcode = '55000',
+      constraint = 'entity_kind_immutable';
+  end if;
+  return new;
+end $$;
+
+-- t2_entity_kind (after update of kind on entities): no kind change exists yet; it arrives with
+-- change_item_kind (PR 8), which will put the old kind's row to sleep and wake or insert the new one
+-- here. Until then every kind change is refused (55000).
+create function entity_kind_change() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if new.kind is distinct from old.kind then
+    raise exception 'kind changes arrive with change_item_kind (PR 8)' using errcode = '55000',
+      constraint = 'entity_kind_change';
+  end if;
+  return null;
+end $$;
+
+-- t9_one_live (deferred constraint trigger on documents, tasks, events and entities): at commit, an
+-- id of a switchable kind has exactly one live row, in the table of entities.kind; every other item
+-- table's row of the id is dormant (capture-classify.md 2.2). A missing registry row (deleted in this
+-- transaction) or a project, area or folder passes. 23514 entity_one_live.
+create function entity_check_one_live() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_id uuid := case when tg_op = 'DELETE' then old.id else new.id end;
+  v_kind public.entity_kind;
+begin
+  select e.kind into v_kind from public.entities e where e.id = v_id;
+  if v_kind is null or v_kind in ('project', 'area', 'folder') then
+    return null;
+  end if;
+  if exists (select 1 from public.documents x where x.id = v_id and not x.dormant) <> (v_kind = 'document')
+     or exists (select 1 from public.tasks x where x.id = v_id and not x.dormant) <> (v_kind = 'task')
+     or exists (select 1 from public.events x where x.id = v_id and not x.dormant) <> (v_kind = 'event') then
+    raise exception 'an entity needs exactly one live row, of its kind' using errcode = '23514',
+      constraint = 'entity_one_live';
+  end if;
+  return null;
+end $$;
+
+-- The version of a registry id (ADR-035), called only by bump_version (a trigger: refused at trigger
+-- depth 0, so no client can bump a version by calling it): locks the registry row (the UPDATE takes it
+-- FOR NO KEY UPDATE, so concurrent writes of one id across its kinds are serialised and foreign-key
+-- checks are not blocked), adds 1 and returns the new version, which bump_version copies to the row.
+-- Under the API (app.user_id set) the caller must be an editor or owner of the id's space (42501);
+-- without app.user_id (collab checkpoints, maintenance as the table owner) the trigger depth suffices.
+create function entity_bump_version(p_id uuid) returns int
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_version int;
+  v_space uuid;
+begin
+  if pg_catalog.pg_trigger_depth() = 0 then
+    raise exception 'entity_bump_version is called only by bump_version' using errcode = '42501';
+  end if;
+  update public.entities set version = version + 1 where id = p_id
+  returning version, space_id into v_version, v_space;
+  if v_version is null then
+    raise exception 'entity % is not in the registry', p_id using errcode = 'P0002';
+  end if;
+  if public.app_user_id() is not null and not public.has_role(v_space, 'editor') then
+    raise exception 'only an editor or owner writes this entity' using errcode = '42501';
+  end if;
+  return v_version;
+end $$;
+
 create function bump_version() returns trigger
 language plpgsql as $$
 declare
@@ -1135,7 +1278,13 @@ begin
                   or coalesce((v_old ->> 'has_unversioned_changes')::boolean, false)));
 
   if v_bump then
-    new.version := old.version + 1;
+    -- ADR-035 (0006): the registry row is the counter; it is locked and bumped, the kind row keeps a
+    -- copy (the same number). Spaces are not in the registry.
+    if tg_table_name = 'spaces' then
+      new.version := old.version + 1;
+    else
+      new.version := entity_bump_version(new.id);
+    end if;
     new.updated_at := now();
     new.updated_by := coalesce(app_user_id(), old.updated_by);
   else
@@ -1167,6 +1316,9 @@ declare
   -- is_checkpoint() cannot be forged) clears the flag in a checkpoint, so that transition proves it.
   v_cp boolean := false;
 begin
+  -- a dormant row makes no revision (0006, capture-classify.md 2.2; the update triggers also carry
+  -- WHEN (not new.dormant))
+  if coalesce((v_new ->> 'dormant')::boolean, false) then return null; end if;
   if v_type = 'document' and tg_op = 'UPDATE' then
     v_cp := is_checkpoint() and coalesce((to_jsonb(old) ->> 'has_unversioned_changes')::boolean, false)
             and not coalesce((v_new ->> 'has_unversioned_changes')::boolean, true);
@@ -1285,11 +1437,30 @@ begin
                 else 'event' end;
     execute format('create trigger t1_guard before update on %I for each row execute function guard_immutable()', t);
     execute format('create trigger t2_trash before insert or update on %I for each row execute function trash_set_deleted_by()', t);
-    execute format('create trigger t3_bump before insert or update on %I for each row execute function bump_version()', t);
-    execute format('create trigger t9_revision after insert or update on %I for each row execute function write_revision(%L)', t, k);
+    if t in ('documents', 'tasks', 'events') then
+      -- a dormant row makes no version and no revision (0006, capture-classify.md 2.2): the UPDATE
+      -- firings carry WHEN (not new.dormant), INSERT fires as before
+      execute format('create trigger t3_bump before insert on %I for each row execute function bump_version()', t);
+      execute format('create trigger t3_bump_update before update on %I for each row when (not new.dormant) execute function bump_version()', t);
+      execute format('create trigger t9_revision after insert on %I for each row execute function write_revision(%L)', t, k);
+      execute format('create trigger t9_revision_update after update on %I for each row when (not new.dormant) execute function write_revision(%L)', t, k);
+    else
+      execute format('create trigger t3_bump before insert or update on %I for each row execute function bump_version()', t);
+      execute format('create trigger t9_revision after insert or update on %I for each row execute function write_revision(%L)', t, k);
+    end if;
   end loop;
   foreach t in array array['documents', 'tasks', 'events'] loop
     execute format('create trigger t2_home before insert or update on %I for each row execute function item_set_home_changed_at()', t);
+  end loop;
+  -- the entity registry (0006, ADR-029): register on insert, unregister with the id's last kind row
+  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    execute format('create trigger t0_entity before insert on %I for each row execute function entity_register(%L)',
+                   t, rtrim(t, 's'));
+    execute format('create trigger t9_entity_gone after delete on %I for each row execute function entity_unregister()', t);
+  end loop;
+  -- exactly one live row per switchable id, checked at commit (capture-classify.md 2.2)
+  foreach t in array array['documents', 'tasks', 'events'] loop
+    execute format('create constraint trigger t9_one_live after insert or update of dormant or delete on %I deferrable initially deferred for each row execute function entity_check_one_live()', t);
   end loop;
   -- archive (ADR-021): the six content tables, not spaces
   foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
@@ -1301,6 +1472,13 @@ begin
                    case t when 'folders' then 'parent_id' else 'folder_id' end, t);
   end loop;
 end $$;
+
+create trigger t1_entity_kind before update of kind on entities
+  for each row execute function entity_kind_guard();
+create trigger t2_entity_kind after update of kind on entities
+  for each row execute function entity_kind_change();
+create constraint trigger t9_one_live after insert or update of kind on entities
+  deferrable initially deferred for each row execute function entity_check_one_live();
 
 create trigger t2_content before update on documents for each row execute function document_content_guard();
 create trigger t2_completed before insert or update on tasks for each row execute function task_set_completed_by();
@@ -1383,7 +1561,7 @@ declare
   v_space uuid;
   v_state text;
 begin
-  select space_id into v_space from tasks where id = p_task;
+  select space_id into v_space from tasks where id = p_task and not dormant;
   if v_space is null or not has_role(v_space, 'viewer') then
     raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
   end if;
@@ -1419,7 +1597,7 @@ declare
   v_version int;
   v_id uuid;
 begin
-  select * into v_task from tasks where id = p_task for no key update;
+  select * into v_task from tasks where id = p_task and not dormant for no key update;
   if p_base_version > v_task.version then
     raise exception 'baseVersion is ahead' using errcode = '22023', constraint = 'base_version_ahead';
   end if;
@@ -1433,11 +1611,11 @@ begin
   if coalesce(p_ended, false) then
     update tasks set status = 'done', completed_at = now(), repeat_rule = null,
                      repeat_count = repeat_count + 1
-     where id = p_task returning version into v_version;
+     where id = p_task and not dormant returning version into v_version;
   else
     update tasks set due_date = p_next_due, status = 'todo', completed_at = null,
                      repeat_count = repeat_count + 1
-     where id = p_task returning version into v_version;
+     where id = p_task and not dormant returning version into v_version;
   end if;
   perform set_config('app.completing', '', true);
   insert into task_completions (space_id, task_id, completed_by, due_date, next_due_date,
@@ -1467,7 +1645,7 @@ declare
   v_b jsonb;
   v_version int;
 begin
-  select * into v_task from tasks where id = p_task for no key update;
+  select * into v_task from tasks where id = p_task and not dormant for no key update;
   select * into v_c from task_completions where id = p_completion and task_id = p_task for update;
   if v_c.id is null then
     raise exception 'completion not found' using errcode = 'P0002', constraint = 'not_found';
@@ -1492,7 +1670,7 @@ begin
                    repeat_rule = v_b ->> 'repeat_rule',
                    repeat_start = (v_b ->> 'repeat_start')::date,
                    repeat_count = (v_b ->> 'repeat_count')::int
-   where id = p_task returning version into v_version;
+   where id = p_task and not dormant returning version into v_version;
   perform set_config('app.completing', '', true);
   delete from undo_marks where txid = txid_current() and task_id = p_task;
   delete from task_completions where id = p_completion;
@@ -1579,11 +1757,17 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+  foreach t in array array['spaces', 'projects', 'areas', 'folders'] loop
     execute format('create trigger t9_notify after insert or update or delete on %I for each row execute function notify_change(%L)',
                    t, case t when 'spaces' then 'space' when 'projects' then 'project' when 'areas' then 'area'
-                             when 'folders' then 'folder' when 'documents' then 'document' when 'tasks' then 'task'
-                             else 'event' end);
+                             else 'folder' end);
+  end loop;
+  -- a dormant row sends no notification (0006): the UPDATE firing carries WHEN (not new.dormant)
+  foreach t in array array['documents', 'tasks', 'events'] loop
+    execute format('create trigger t9_notify after insert or delete on %I for each row execute function notify_change(%L)',
+                   t, rtrim(t, 's'));
+    execute format('create trigger t9_notify_update after update on %I for each row when (not new.dormant) execute function notify_change(%L)',
+                   t, rtrim(t, 's'));
   end loop;
 end $$;
 
@@ -2249,7 +2433,7 @@ begin
     update documents d set title = r.title, home = case when v_gone then 'inbox' else r.home end,
            folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::documents, v_rev.snapshot) r
-     where d.id = p_entity;
+     where d.id = p_entity and not d.dormant;
   elsif p_type = 'task' then
     update tasks t set title = r.title, description = r.description, status = r.status,
            priority = r.priority,
@@ -2262,7 +2446,7 @@ begin
            home = case when v_gone then 'inbox' else r.home end,
            folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
-     where t.id = p_entity;
+     where t.id = p_entity and not t.dormant;
   else
     update events e set title = r.title, description = r.description, all_day = r.all_day,
            start_local = r.start_local, end_local = r.end_local, start_date = r.start_date,
@@ -2272,7 +2456,7 @@ begin
            labels = r.labels, home = case when v_gone then 'inbox' else r.home end,
            folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::events, v_rev.snapshot) r
-     where e.id = p_entity;
+     where e.id = p_entity and not e.dormant;
   end if;
   get diagnostics n = row_count;
 
@@ -2282,11 +2466,8 @@ begin
     raise exception 'object not found' using errcode = 'P0002';
   end if;
 
-  execute format('select version from %I where id = $1',
-                 case p_type when 'project' then 'projects' when 'area' then 'areas'
-                             when 'folder' then 'folders' when 'document' then 'documents'
-                             when 'task' then 'tasks' else 'events' end)
-    into v_new using p_entity;
+  -- the version the restore wrote: the registry counter, which the row copies (ADR-035, 0006)
+  select e.version into v_new from entities e where e.id = p_entity;
   return v_new;
 end $$;
 
@@ -2332,7 +2513,7 @@ begin
   select m.role, item_state('document', d.id) into v_role, v_state
     from documents d
     join space_members m on m.space_id = d.space_id and m.user_id = p_user
-   where d.id = p_doc;
+   where d.id = p_doc and not d.dormant;
   if v_state = 'live' then return v_role; end if;
   if v_state = 'archived' then return 'viewer'; end if;
   return null;
@@ -2345,7 +2526,7 @@ language plpgsql stable security definer set search_path = pg_catalog, public, p
 declare
   v_doc documents;
 begin
-  select * into v_doc from documents d where d.id = p_doc and d.deleted_at is null;
+  select * into v_doc from documents d where d.id = p_doc and d.deleted_at is null and not d.dormant;
   if v_doc.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
@@ -2406,7 +2587,7 @@ begin
   if p_ydoc is null or p_content is null or jsonb_typeof(p_content) <> 'array' or p_plain_text is null then
     raise exception 'ydoc, a content array and plain_text are required' using errcode = '22023';
   end if;
-  select * into v_doc from documents where id = p_doc and deleted_at is null for no key update;
+  select * into v_doc from documents where id = p_doc and deleted_at is null and not dormant for no key update;
   if v_doc.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
@@ -2417,7 +2598,7 @@ begin
   update documents
      set ydoc = p_ydoc, content = p_content, plain_text = p_plain_text, has_unversioned_changes = true,
          content_updated_at = clock_timestamp()
-   where id = p_doc
+   where id = p_doc and not dormant
   returning content_updated_at into v_at;
   perform public.organizer_send_notify('organizer_changes', json_build_object(
     'type',             'document.content',
@@ -2449,7 +2630,7 @@ declare
 begin
   perform set_config('app.system_move', '', true);
   perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
-  select * into v_doc from documents where id = p_doc and deleted_at is null for update;
+  select * into v_doc from documents where id = p_doc and deleted_at is null and not dormant for update;
   if v_doc.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
@@ -2482,7 +2663,7 @@ begin
       update documents
          set unversioned_contributor_ids = (select array_agg(distinct c order by c)
                                               from unnest(v_doc.unversioned_contributor_ids || p_contributor_ids) c)
-       where id = p_doc;
+       where id = p_doc and not dormant;
     end if;
     return v_doc.version;
   end if;
@@ -2512,13 +2693,13 @@ begin
     values (txid_current(), 'document', p_doc, p_restored_from_version)
     on conflict (txid, entity_type, entity_id) do update set version = excluded.version;
   end if;
-  update documents set updated_at = updated_at, unversioned_contributor_ids = '{}' where id = p_doc;
+  update documents set updated_at = updated_at, unversioned_contributor_ids = '{}' where id = p_doc and not dormant;
   perform set_config('app.checkpoint', '', true);
   perform set_config('app.author_ids', '', true);
   perform set_config('app.revision_created_by', '', true);
   perform set_config('app.revision_source', '', true);
   delete from restore_marks where txid = txid_current();
-  return (select version from documents where id = p_doc);
+  return (select version from documents where id = p_doc and not dormant);
 end $$;
 
 -- The current version of document p_doc, locked FOR NO KEY UPDATE until the caller's transaction ends
@@ -2533,7 +2714,7 @@ declare
   v_version int;
 begin
   select d.version into v_version from documents d
-   where d.id = p_doc and d.deleted_at is null for no key update;
+   where d.id = p_doc and d.deleted_at is null and not d.dormant for no key update;
   if v_version is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
@@ -2549,7 +2730,7 @@ language plpgsql stable security definer set search_path = pg_catalog, public, p
 declare
   v_current int;
 begin
-  select d.version into v_current from documents d where d.id = p_doc and d.deleted_at is null;
+  select d.version into v_current from documents d where d.id = p_doc and d.deleted_at is null and not d.dormant;
   if v_current is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
@@ -2602,13 +2783,13 @@ declare
 begin
   if p_type = 'document' then
     select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
-      from public.documents where id = p_id;
+      from public.documents where id = p_id and not dormant;
   elsif p_type = 'task' then
     select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
-      from public.tasks where id = p_id;
+      from public.tasks where id = p_id and not dormant;
   elsif p_type = 'event' then
     select space_id, folder_id, deleted_at, archived_at into v_space, v_folder, v_deleted, v_archived
-      from public.events where id = p_id;
+      from public.events where id = p_id and not dormant;
   else
     raise exception 'item_state: % is not an item type', p_type using errcode = '22023';
   end if;
@@ -2697,9 +2878,9 @@ language sql stable security definer set search_path = pg_catalog, public, pg_te
     select r.id, r.space_id from public.projects r where r.id in (select id from ids)
     union all select r.id, r.space_id from public.areas r where r.id in (select id from ids)
     union all select r.id, r.space_id from public.folders r where r.id in (select id from ids)
-    union all select r.id, r.space_id from public.documents r where r.id in (select id from ids)
-    union all select r.id, r.space_id from public.tasks r where r.id in (select id from ids)
-    union all select r.id, r.space_id from public.events r where r.id in (select id from ids)
+    union all select r.id, r.space_id from public.documents r where r.id in (select id from ids) and not r.dormant
+    union all select r.id, r.space_id from public.tasks r where r.id in (select id from ids) and not r.dormant
+    union all select r.id, r.space_id from public.events r where r.id in (select id from ids) and not r.dormant
   )
   select ids.id,
          case when exists (select 1 from found r join public.space_members m on m.space_id = r.space_id
@@ -2804,7 +2985,7 @@ begin
         when 'folder' then 'not (t.id = any($3))'
         when 'project' then 't.deleted_at is null'
         when 'area' then 't.deleted_at is null'
-        else 't.deleted_at is null and (t.folder_id is null or not (t.folder_id = any($3)))' end,
+        else 'not t.dormant and t.deleted_at is null and (t.folder_id is null or not (t.folder_id = any($3)))' end,
       case when p_pass = 'title' then 't.title ilike $1'
            else 't.plain_text ilike $1 and not (t.title ilike $1)' end);
     v_per_space := format(
@@ -2896,13 +3077,13 @@ begin
         from folders x where x.space_id = p_space and x.deleted_at is not null
       union all
       select 'document'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
-        from documents x where x.space_id = p_space and x.deleted_at is not null
+        from documents x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
       union all
       select 'task'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
-        from tasks x where x.space_id = p_space and x.deleted_at is not null
+        from tasks x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
       union all
       select 'event'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.home::text
-        from events x where x.space_id = p_space and x.deleted_at is not null
+        from events x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     )
     select e.t, e.id, e.title, e.deleted_at, e.deleted_by, e.sec, e.deleted_at + interval '30 days'
       from entries e
@@ -2922,7 +3103,8 @@ end $$;
 --   touch archived rows, so app.system_move is set right before them and cleared right after (c.2).
 --   The item -> folder FK has no action: an item missed here makes the delete fail, never vanish.
 -- - Any other row: deleted.
--- Then the revisions and link_log rows of every removed row (revisions have no FK). Links and
+-- Rows are deleted through the registry (0006): deleting the entities row cascades to every kind row
+-- of the id (live and dormant). Then the revisions and link_log rows of every removed row (revisions have no FK). Links and
 -- project_areas cascade with their ends (not logged as unlinks, t9_log); each deleted row notifies
 -- <kind>.deleted (t9_notify). Returns false if the row no longer exists.
 create function trash_remove_entry(p_type entity_type, p_id uuid) returns boolean
@@ -2971,26 +3153,34 @@ begin
        where id = v_r.id;
     end loop;
     foreach v_table in array array['events', 'tasks', 'documents'] loop
-      for v_r in execute format('select id from %I where folder_id = any ($1) and deleted_at is not null order by id',
+      for v_r in execute format('select id from %I where folder_id = any ($1) and deleted_at is not null and not dormant order by id',
                               v_table) using v_folders loop
         execute format(
           'update %1$I set home = ''inbox'', folder_id = null,
                   position = position_after((select max(x.position) filter (where is_valid_position(x.position))
-                                               from %1$I x where x.space_id = $2 and x.home = ''inbox''))
-            where id = $1', v_table) using v_r.id, v_space;
+                                               from %1$I x where x.space_id = $2 and x.home = ''inbox'' and not x.dormant))
+            where id = $1 and not dormant', v_table) using v_r.id, v_space;
       end loop;
     end loop;
     perform set_config('app.system_move', '', true);
     perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
     v_ids := v_folders;
+    -- lock order (0006): the kind rows first, in id order (as bump_version: kind row, then registry),
+    -- then the registry rows; the cascade removes every kind row of each id (live and dormant)
+    perform 1 from (select f.id from folders f where f.id = any (v_folders) order by f.id for update) l;
     foreach v_table in array array['events', 'tasks', 'documents'] loop
-      execute format('with d as (delete from %I where folder_id = any ($1) returning id) select array_agg(id) from d',
+      execute format('select count(*) from (select x.id from %I x where x.folder_id = any ($1) and not x.dormant order by x.id for update) l',
+                     v_table) using v_folders;
+    end loop;
+    foreach v_table in array array['events', 'tasks', 'documents'] loop
+      execute format('with d as (delete from entities e where e.id in (select x.id from %I x where x.folder_id = any ($1) and not x.dormant)
+                                 returning e.id) select array_agg(id) from d',
                      v_table) into v_gone using v_folders;
       v_ids := v_ids || coalesce(v_gone, '{}');
     end loop;
-    delete from folders where id = any (v_folders);
+    delete from entities where id = any (v_folders) and kind = 'folder';
   else
-    execute format('delete from %I where id = $1', p_type::text || 's') using p_id;
+    delete from entities where id = p_id and kind = p_type::text::entity_kind;
     get diagnostics n = row_count;
     if n = 0 then return false; end if;
     v_ids := array[p_id];
@@ -3032,10 +3222,13 @@ begin
   if p_type is null or p_type = 'space' then
     raise exception 'delete_forever: % is not a content type', p_type using errcode = '22023';
   end if;
-  execute format('select space_id from %I where id = $1', p_type::text || 's') into v_space using p_id;
+  -- the live row of the id only: the registry's kind is p_type (0006; a dormant row is never an entry)
+  execute format('select x.space_id from %I x join entities e on e.id = x.id and e.kind = $2 where x.id = $1',
+                 p_type::text || 's') into v_space using p_id, p_type::text::entity_kind;
   perform trash_require_owner(v_space);
-  execute format('select deleted_at from %I where id = $1 for update', p_type::text || 's')
-    into v_deleted using p_id;
+  execute format('select x.deleted_at from %I x join entities e on e.id = x.id and e.kind = $2 where x.id = $1 for update of x',
+                 p_type::text || 's')
+    into v_deleted using p_id, p_type::text::entity_kind;
   get diagnostics n = row_count;
   if n = 0 then
     raise exception 'not found' using errcode = 'P0002', constraint = 'not_found';
@@ -3067,13 +3260,14 @@ begin
     select 'project'::entity_type as t, x.id from projects x where x.space_id = p_space and x.deleted_at is not null
     union all select 'area', x.id from areas x where x.space_id = p_space and x.deleted_at is not null
     union all select 'folder', x.id from folders x where x.space_id = p_space and x.deleted_at is not null
-    union all select 'document', x.id from documents x where x.space_id = p_space and x.deleted_at is not null
-    union all select 'task', x.id from tasks x where x.space_id = p_space and x.deleted_at is not null
-    union all select 'event', x.id from events x where x.space_id = p_space and x.deleted_at is not null
+    union all select 'document', x.id from documents x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+    union all select 'task', x.id from tasks x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+    union all select 'event', x.id from events x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     order by 1, 2
   loop
-    execute format('select deleted_at, title from %I where id = $1 for update', v_r.t::text || 's')
-      into v_deleted, v_title using v_r.id;
+    execute format('select x.deleted_at, x.title from %I x join entities e on e.id = x.id and e.kind = $2
+                     where x.id = $1 for update of x', v_r.t::text || 's')
+      into v_deleted, v_title using v_r.id, v_r.t::text::entity_kind;
     get diagnostics n = row_count;
     if n = 0 then
       continue;
@@ -3146,9 +3340,17 @@ begin
   perform set_config('app.system_move', '', true);
   perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   foreach v_table in array array['spaces', 'projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+    -- a dormant row is never trashed (CHECK <table>_dormant_check); the live row's kind is the table's
+    -- (0006): spaces are not in the registry
     for v_r in execute format('select id from %I where deleted_at < $1 order by id', v_table)
                  using v_cutoff loop
-      execute format('select deleted_at from %I where id = $1 for update', v_table) into v_deleted using v_r.id;
+      if v_table = 'spaces' then
+        execute 'select deleted_at from spaces where id = $1 for update' into v_deleted using v_r.id;
+      else
+        execute format('select x.deleted_at from %I x join entities e on e.id = x.id and e.kind = $2
+                         where x.id = $1 for update of x', v_table)
+          into v_deleted using v_r.id, rtrim(v_table, 's')::entity_kind;
+      end if;
       get diagnostics n = row_count;
       if n = 0 or v_deleted is null or v_deleted >= v_cutoff then
         continue;
@@ -3270,7 +3472,8 @@ begin
   update public.spaces set deleted_at = pg_catalog.now()
    where created_by = v_me.id and is_personal and deleted_at is null;
   perform pg_catalog.set_config('app.account_deletion', '', true);
-  -- 5
+  -- 5 (every row of the id, dormant ones too: no user id is kept anywhere; a dormant row makes no
+  --    version or revision, t3_bump_update and t9_revision_update carry WHEN (not new.dormant))
   update public.documents
      set unversioned_contributor_ids = pg_catalog.array_remove(unversioned_contributor_ids, v_me.id)
    where v_me.id = any (unversioned_contributor_ids);
@@ -3328,6 +3531,7 @@ declare
   v_dup boolean;
   v_state text;
   v_end record;
+  v_live text;
 begin
   if tg_table_name = 'project_areas' then
     v_owner_type := 'project';
@@ -3349,8 +3553,10 @@ begin
   if v_owner is null or v_target is null then
     return new;   -- NOT NULL rejects it
   end if;
+  -- only the live row of an item (0006): the owner is a project, area or folder (no dormant rows)
+  v_live := case when v_target_type in ('document', 'task', 'event') then ' and not dormant' else '' end;
   execute format('select 1 from %I where id = $1 for key share', v_owner_type::text || 's') using v_owner;
-  execute format('select 1 from %I where id = $1 for key share', v_target_type::text || 's') using v_target;
+  execute format('select 1 from %I where id = $1' || v_live || ' for key share', v_target_type::text || 's') using v_target;
   for v_end in select * from (values (1, v_owner_type, v_owner), (2, v_target_type, v_target)) e (n, t, id)
                 order by n loop
     v_state := entity_state(v_end.t, v_end.id);
@@ -3360,13 +3566,14 @@ begin
     if v_state = 'archived' then
       raise exception 'a link end is archived' using errcode = '55000', constraint = 'archived';
     end if;
-    execute format('select space_id from %I where id = $1', v_end.t::text || 's') into v_space using v_end.id;
+    execute format('select space_id from %I where id = $1%s', v_end.t::text || 's',
+                   case when v_end.n = 2 then v_live else '' end) into v_space using v_end.id;
     if v_space <> new.space_id then
       raise exception 'link ends must be in the link''s space' using errcode = '23514', constraint = 'cross_space';
     end if;
   end loop;
   if v_owner_type = 'folder' then
-    execute format('select home, folder_id from %I where id = $1', v_target_type::text || 's')
+    execute format('select home, folder_id from %I where id = $1%s', v_target_type::text || 's', v_live)
       into v_home, v_folder using v_target;
     if v_home is distinct from 'resources' or v_folder is not distinct from v_owner then
       raise exception 'a folder links only items in Resources outside that folder'
@@ -3427,8 +3634,10 @@ begin
     if not exists (select 1 from spaces where id = v_space) then
       return null;
     end if;
-    execute format('select exists (select 1 from %I where id = $1) and exists (select 1 from %I where id = $2)',
-                   v_owner_type::text || 's', v_target_type::text || 's')
+    -- the target's live row (0006; a dormant row is not the item); owners have no dormant rows
+    execute format('select exists (select 1 from %I where id = $1) and exists (select 1 from %I where id = $2%s)',
+                   v_owner_type::text || 's', v_target_type::text || 's',
+                   case when v_target_type in ('document', 'task', 'event') then ' and not dormant' else '' end)
       into v_exists using v_owner, v_target;
     if not v_exists then
       return null;
@@ -3604,14 +3813,14 @@ begin
                           coalesce(l.document_id, l.task_id, l.event_id) as id
                      from item_links l where coalesce(l.project_id, l.area_id) = p_id) x
             order by x.id loop
-    execute format('select 1 from %I where id = $1 for update', r.t) using r.id;
+    execute format('select 1 from %I where id = $1 and not dormant for update', r.t) using r.id;
   end loop;
 
   for r in select c.item_type, c.item_id, c.is_shared from archive_candidates(p_id) c order by c.item_id loop
     if r.is_shared then
       v_shared := v_shared + 1;
     elsif p_action = 'archive' then
-      execute format('update %I set archived_at = now() where id = $1', r.item_type::text || 's')
+      execute format('update %I set archived_at = now() where id = $1 and not dormant', r.item_type::text || 's')
         using r.item_id;
       get diagnostics n = row_count;
       v_affected := v_affected + n;
@@ -3619,8 +3828,9 @@ begin
       execute format(
         'update %1$I x set home = ''inbox'', folder_id = null,
                 position = position_after((select max(y.position) filter (where is_valid_position(y.position))
-                                             from %1$I y where y.space_id = x.space_id and y.home = ''inbox''))
-          where x.id = $1 and x.home <> ''inbox''', r.item_type::text || 's')
+                                             from %1$I y where y.space_id = x.space_id and y.home = ''inbox''
+                                              and not y.dormant))
+          where x.id = $1 and x.home <> ''inbox'' and not x.dormant', r.item_type::text || 's')
         using r.item_id;
       get diagnostics n = row_count;
       v_affected := v_affected + n;
@@ -3651,6 +3861,7 @@ alter table space_former_members enable row level security;
 alter table task_completions enable row level security;
 -- deleted_accounts: RLS on, no policies, no grants (only the security definer functions reach it)
 alter table deleted_accounts enable row level security;
+alter table entities      enable row level security;
 
 -- users: yourself and people you share a space with. The sub lookup and the first-sign-in insert run as organizer_auth.
 create policy users_select on users for select to organizer_app
@@ -3709,8 +3920,7 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events',
-                           'project_areas', 'item_links'] loop
+  foreach t in array array['projects', 'areas', 'folders', 'project_areas', 'item_links'] loop
     execute format('create policy %I on %I for select to organizer_app using (has_role(space_id, ''viewer''))',
                    t || '_select', t);
     execute format('create policy %I on %I for insert to organizer_app with check (has_role(space_id, ''editor''))',
@@ -3718,11 +3928,26 @@ begin
     execute format('create policy %I on %I for update to organizer_app using (has_role(space_id, ''editor'')) with check (has_role(space_id, ''editor''))',
                    t || '_update', t);
   end loop;
+  -- items (0006, capture-classify.md 2.3 layer 1): a dormant row is invisible and cannot be updated;
+  -- `not dormant` is a plain column test (leakproof), applied first and usable by the partial indexes
+  foreach t in array array['documents', 'tasks', 'events'] loop
+    execute format('create policy %I on %I for select to organizer_app using (not dormant and has_role(space_id, ''viewer''))',
+                   t || '_select', t);
+    execute format('create policy %I on %I for insert to organizer_app with check (has_role(space_id, ''editor''))',
+                   t || '_insert', t);
+    execute format('create policy %I on %I for update to organizer_app using (not dormant and has_role(space_id, ''editor'')) with check (not dormant and has_role(space_id, ''editor''))',
+                   t || '_update', t);
+  end loop;
   foreach t in array array['project_areas', 'item_links'] loop
     execute format('create policy %I on %I for delete to organizer_app using (has_role(space_id, ''editor''))',
                    t || '_delete', t);
   end loop;
 end $$;
+
+-- entities (0006): members read the registry rows of their spaces; only the security definer
+-- triggers t0_entity, t9_entity_gone and bump_version's entity_bump_version write it
+create policy entities_select on entities for select to organizer_app
+  using (has_role(space_id, 'viewer'));
 
 -- revisions: members can read; only triggers (security definer) can write
 create policy revisions_select on revisions for select to organizer_app
@@ -3813,6 +4038,8 @@ grant select on link_log to organizer_app;
 -- task_completions: read only; written by complete_task and undo_task_completion (security definer)
 grant select on task_completions to organizer_app;
 grant select on space_former_members to organizer_app;
+-- entities: read only (0006); no INSERT, UPDATE or DELETE (triggers write it)
+grant select on entities to organizer_app;
 
 -- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
 -- UPDATE: only the name set in Organizer and the preferences, and only the own row (users_update);
@@ -3851,6 +4078,8 @@ revoke execute on function inspect_invite(bytea), accept_invite(bytea), create_i
 revoke execute on function invite_require_usable(bytea, boolean), mask_email(text)
   from organizer_app, organizer_auth;
 revoke execute on function resolve_items(uuid[]) from organizer_auth;
+-- the registry counter (0006): only through bump_version as organizer_app (or the table owner)
+revoke execute on function entity_bump_version(uuid) from organizer_auth;
 -- Account deletion (ADR-025): delete_account and its blocker list for organizer_app only;
 -- account_deleted for organizer_auth only (never organizer_app); the users trigger for nobody.
 revoke execute on function delete_account(), account_deletion_blockers() from organizer_auth;

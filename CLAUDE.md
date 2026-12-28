@@ -127,6 +127,16 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   They stay readable by id (`archivedAt`, `archivedBy`) and are hidden from every working view; archiving
   and unarchiving are revisions. Completing a project and archiving it are separate.
 - Document text is a block tree (BlockNote) co-edited in real time through Yjs; it is saved by the collaboration server as checkpoints. Tasks, events, projects, areas and folders are edited with a `baseVersion` and a field-level conflict check, not co-edited.
+- Entity registry (ADR-029, ADR-035, capture-classify.md 2.1–2.3): every project, area, folder, document,
+  task and event id has one `entities` row (kind, version); `t0_entity` registers each insert and refuses
+  (42501 `entity_exists`) an id already registered; `organizer_app` only reads it (RLS: members). The kind
+  of a project, area or folder is immutable (55000); kind changes are refused until `change_item_kind`
+  (PR 8). `entities.version` is the counter; the per-kind `version` is a copy written by `bump_version`
+  (registry row locked). Delete forever deletes the `entities` row (the cascade removes every kind row).
+  `dormant` (documents, tasks, events) is trigger-maintained, never written by `organizer_app`; a dormant
+  row is hidden by RLS, the partial indexes and an explicit filter in every function reading items
+  (`tests.sql` lint over security definer functions), makes no version, revision or notification; a
+  deferred `t9_one_live` keeps exactly one live row per id, of the registry kind.
 - Schema changes are additive migrations (`db/migrations/NNNN_name.sql`); an applied migration is never
   edited (the runner refuses a changed checksum). `db/schema.sql` is no longer edited on its own: it is the
   snapshot of baseline plus migrations and changes only together with a new migration (see "Schema changes").
@@ -162,6 +172,14 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
   the undone completion produced), set as that row is inserted: `undo_task_completion` writes
   `undo_marks` (owner only, no grants; the `restore_marks` pattern) and `write_revision` reads it;
   revisions are never updated; `apps/api/src/activity-index.db.test.ts` checks the plans.
+- Entity registry (0006, ADR-029, ADR-035): table `entities (id, space_id, kind entity_kind, version,
+kind_changed_at, created_at)`, one row per project, area, folder, document, task and event (backfilled);
+  composite FKs `<table>_entity_fkey` `(space_id, id)` on delete cascade; `dormant` (+ CHECK
+  `<table>_dormant_check`) on documents, tasks, events; triggers `t0_entity`, `t9_entity_gone`,
+  `t1_entity_kind`, `t2_entity_kind`, deferred `t9_one_live`; `t3_bump_update`, `t9_revision_update`,
+  `t9_notify_update` (the UPDATE firings, `WHEN (not new.dormant)`); `not dormant` in the item policies
+  and list/trigram/search indexes (same names); `entity_bump_version`;
+  `apps/api/src/entity-version.db.test.ts` checks the registry lock across sessions.
 - Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
   `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
   later capture-classify PRs (an enum value cannot be used in the transaction that added it).
