@@ -145,6 +145,14 @@ check (not dormant or (home = 'inbox' and folder_id is null and archived_at is n
   (which puts the old row to sleep and wakes or inserts the new one with the fields), unmark.
 - Version impact (ADR-035): the sleeping row keeps its last version; the woken row's version becomes
   `entities.version + 1` (the version line continues across kinds).
+- Implementation note (PR 8+9, migration 0010): `kind_marks` also carries `from_home` and `vals` (the new
+  kind's values, DB column names; only `kind_change_columns` are written), so `t2_entity_kind` does the
+  switch from the mark alone. The inserted row's revision lists the written columns plus `kind` (and
+  `home`); a woken row's the real changes plus `kind` (and `home`); `dormant` is never a changed field.
+  A row that wakes or sleeps gets a new `home_changed_at` (it arrives at the top of the Inbox). The
+  inserted row keeps the item's creator (the old row's `created_by`). The API reads dormant values through
+  `item_dormant_values` (security definer, editors), because RLS hides them and an event's derived
+  instants must be computed from the merged values.
 
 ### 2.3 The guard: every read path excludes dormant rows
 
@@ -299,6 +307,15 @@ warnings }`.
   shows it.
 - Live: `entity.kind_changed { id, spaceId, kind, version }` (section 8).
 - Errors: 404, 403, 409 `archived`, 409 `conflict`, 422 `invalid_request` (`baseVersion` too high), 400 (bad body), 422 `not_a_member` (an assignee in `fields`).
+- Implementation note (PR 8): `fields` per kind (strict): inbox `title`, `text`; document `title`; task
+  `title`, `description`, `status`, `dueDate`, `assigneeId`, `priority`; event `title`, `description`,
+  `timezone`, `allDay`, `startLocal`, `endLocal`, `startDate`, `endDate`, `location` (the PATCH time
+  rules). Repeat rules, an event's rule and exceptions are set afterwards with the kind's PATCH.
+  A request that waited on a concurrent type change of the same item (its row went dormant while it
+  waited for the lock; also PATCH, complete, archive, move and Send) answers 409 `conflict` with
+  `conflictingFields: ["kind"]`. The API does not share-lock `entities` before the item row: PATCH
+  locks the row and then the registry (`bump_version`), so the opposite order would deadlock; the
+  locked select re-reads `entities.kind` when the row it saw is gone.
 
 Editing the fields of a configured item uses the existing `PATCH /api/<kind>/:id`.
 
@@ -360,6 +377,14 @@ override them.
   `plain_text` and leaves `ydoc` null; collab seeds the Yjs document from `content` on the first load
   (PR 9 verifies this path exists; else it adds it).
 - Truncation is at 10 000 code points on a line boundary when possible; the answer's `warnings` lists it.
+- Implementation note (PR 8): carry-over lives in `apps/api/src/content/carry-over.ts`; the blocks come from
+  `textToBlocks` in `@organizer/shared` (dependency-free; the API bundle cannot take the editor runtime),
+  read back by `@organizer/editor` in the collab seed test. A document's empty title takes the first line
+  of the text or stays empty (documents allow it); the "Untitled" default is for tasks and events. An
+  all-day event made by the carry-over is stored with the zone `UTC`; a timed event needs a real zone
+  (its dormant event row's or `fields.timezone`, else 400). `carried` lists the new kind's API
+  fields that got a value (`title`, `text` / `content` / `description`, `dueDate`, `startDate` +
+  `endDate`), without those the request's `fields` set.
 
 ## 7. History and restore (decision 10)
 
@@ -380,6 +405,11 @@ override them.
   itself is not called for a cross-kind restore (nothing would be left for it to do). A snapshot of the same kind
   restores as today. A document's text is restored through collab as today (ADR-018).
 - `GET …/revisions/:version` returns the snapshot in its kind's API shape plus `entityKind`.
+- Implementation note (PR 8): `change_item_kind(…, p_restore_version)` takes the values from the snapshot of
+  that version itself and writes the `restore_marks` row directly (security definer), so a caller cannot
+  restore other values; `mark_restore` is unchanged. The route is the current kind's
+  `POST /api/<kind>/:id/revisions/:version/restore`; the answer is the snapshot's kind's shape with
+  `movedToInbox: true`. The revision list with `entityKind` and `GET /api/items/:id/revisions` stay PR 10.
 
 ## 8. Live updates
 
@@ -401,6 +431,14 @@ override them.
   `collab_create_checkpoint` writes nothing for a dormant document; its contributors are kept in
   `unversioned_contributor_ids` for the next checkpoint after it wakes.
 - `collab_check_access` and `collab_load_document` answer no access / P0002 for a dormant document.
+- Implementation note (PR 9): `collab_lock_document_version` answers a dormant document's version (its
+  checkpoint then writes nothing); the dormant store sends no `document.content`. The cut-off is the
+  time the document went dormant (the first revision of another kind after its last document
+  revision), not the latest `kind_changed_at`, so document → task → event keeps the first cut-off.
+  `collab_load_document` returns `content` only while `ydoc` is null; collab seeds the Yjs state from it
+  and writes it with `collab_seed_document` (`ydoc` only while still null; no version, revision,
+  notification or unversioned flag; archived documents too), so opening a converted document (a viewer
+  too) creates no version and a later load never seeds again with other Yjs client ids.
 
 ## 10. Revisions, versions, activity
 
@@ -418,6 +456,9 @@ override them.
   change and only while the item's current version is the version that change produced; an older type
   change has `undo: null`, `undoBlockedByLater: true`; one followed by any other change `undo: null`. The
   route re-checks the version: stale `baseVersion` 409 `conflict`. The same rule as routine completions.
+- Implementation note (PR 8): until PR 14 a type change is an `edited` entry (`changedFields` with `kind`).
+  Entry targets of items are named by the item's live kind (a task entry of an id that is now a document
+  reads as the document), and an untitled inbox entry's target has `firstLine`.
 
 ## 11. Ids, links, URLs, search
 

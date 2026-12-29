@@ -760,3 +760,122 @@ export const RestoredInboxEntry = restoredObject(InboxEntry);
 /** `POST /api/<kind>/:id/revisions/:version/restore` body: the version the client saw. */
 export const RestoreRevisionBody = z.strictObject({ baseVersion: BaseVersion });
 export type RestoreRevisionBody = z.infer<typeof RestoreRevisionBody>;
+
+// ---------------------------------------------------------------- type change and Send (capture-classify.md 5.2–5.4, 6)
+
+/** The kinds an item can switch between (ADR-029): the four item kinds. */
+export const SwitchableKind = z.enum(['inbox', 'document', 'task', 'event']);
+export type SwitchableKind = z.infer<typeof SwitchableKind>;
+
+/** Most entries of one `POST /api/items/send-batch`. */
+export const MAX_SEND_BATCH = 100;
+
+/** Plain text of a type change's carry-over: at most 10 000 code points (ADR-038). */
+export const MAX_CARRIED_TEXT = 10000;
+
+/**
+ * `fields` of a type change (5.2): values of the new kind, validated like that kind's POST; they
+ * override the carry-over and the dormant values. Not settable here (use the PATCH of the new kind):
+ * repeat rules, an event's rule and exceptions, positions and places.
+ */
+export const KindChangeInboxFields = z.strictObject({
+  title: DocumentTitle.optional(),
+  text: InboxText.optional(),
+});
+export const KindChangeDocumentFields = z.strictObject({ title: DocumentTitle.optional() });
+export const KindChangeTaskFields = z.strictObject({
+  title: ItemTitle.optional(),
+  description: PlainDescription.optional(),
+  status: TaskStatus.optional(),
+  dueDate: DateOnly.nullable().optional(),
+  assigneeId: z.uuid().nullable().optional(),
+  priority: z.number().int().min(0).max(3).optional(),
+});
+export const KindChangeEventFields = z.strictObject({
+  title: ItemTitle.optional(),
+  description: PlainDescription.optional(),
+  timezone: TimeZone.optional(),
+  allDay: z.boolean().optional(),
+  startLocal: LocalDateTime.optional(),
+  endLocal: LocalDateTime.optional(),
+  startDate: DateOnly.optional(),
+  endDate: DateOnly.optional(),
+  location: z.string().max(200).nullable().optional(),
+});
+
+const kindChange = <K extends SwitchableKind, F extends z.ZodType>(kind: K, fields: F) =>
+  z.strictObject({
+    kind: z.literal(kind),
+    baseVersion: BaseVersion,
+    today: DateOnly.optional(),
+    fields: fields.optional(),
+  });
+
+/**
+ * `POST /api/items/:id/kind` (5.2): the new kind, the entity version the client saw (any change since:
+ * 409), the client's date (an event without a date source: all-day on `today`, ADR-038) and the new
+ * kind's `fields`.
+ */
+export const KindChangeBody = z.discriminatedUnion('kind', [
+  kindChange('inbox', KindChangeInboxFields),
+  kindChange('document', KindChangeDocumentFields),
+  kindChange('task', KindChangeTaskFields),
+  kindChange('event', KindChangeEventFields),
+]);
+export type KindChangeBody = z.infer<typeof KindChangeBody>;
+
+/** A warning of a type change: `description_truncated` (text cut at 10 000 code points, ADR-038). */
+export const KindChangeWarning = z.enum(['description_truncated']);
+export type KindChangeWarning = z.infer<typeof KindChangeWarning>;
+
+/** Any item in its kind's shape (the most specific shapes are tried first). */
+export const AnyItem = z.union([Task, CalendarEvent, InboxEntry, DocumentMeta]);
+export type AnyItem = z.infer<typeof AnyItem>;
+
+/**
+ * The answer of `POST /api/items/:id/kind`: the item in its new kind's shape (in the Inbox), the kind
+ * it had, the API fields of the new kind filled by the carry-over (6; empty when a dormant row woke or
+ * nothing changed) and the warnings.
+ */
+export const KindChangeResult = z.object({
+  item: AnyItem,
+  previousKind: SwitchableKind,
+  carried: z.array(z.string()),
+  warnings: z.array(KindChangeWarning),
+});
+export type KindChangeResult = z.infer<typeof KindChangeResult>;
+
+/**
+ * `POST /api/items/:id/send` (5.3): from the Inbox to the kind's home; `folderId` (documents only;
+ * absent or null: the Resources root) and `position` (absent: appended).
+ */
+export const SendBody = z.strictObject({
+  baseVersion: BaseVersion,
+  folderId: z.uuid().nullable().optional(),
+  position: Position.optional(),
+});
+export type SendBody = z.infer<typeof SendBody>;
+
+/** `POST /api/items/send-batch` (5.3, CC-04): each entry on its own (never all-or-nothing). */
+export const SendBatchBody = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        id: z.uuid(),
+        baseVersion: BaseVersion,
+        folderId: z.uuid().nullable().optional(),
+      }),
+    )
+    .min(1)
+    .max(MAX_SEND_BATCH),
+});
+export type SendBatchBody = z.infer<typeof SendBatchBody>;
+
+/** One batch entry's result: `{ ok: true, item }` or `{ error }` (the error code of the single route). */
+export const SendBatchResult = z.union([
+  z.object({ ok: z.literal(true), item: AnyItem }),
+  z.object({ error: z.string() }),
+]);
+export type SendBatchResult = z.infer<typeof SendBatchResult>;
+export const SendBatchResponse = z.object({ results: z.array(SendBatchResult) });
+export type SendBatchResponse = z.infer<typeof SendBatchResponse>;

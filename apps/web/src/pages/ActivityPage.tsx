@@ -1,4 +1,9 @@
-import type { ActivityEntry, ActivityTarget, ActivityUndo } from '@organizer/shared';
+import {
+  inboxEntryLabel,
+  type ActivityEntry,
+  type ActivityTarget,
+  type ActivityUndo,
+} from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
@@ -399,12 +404,15 @@ export function changedText(fields: readonly string[]): string {
   return text[0]!.toUpperCase() + text.slice(1);
 }
 
-const titleOf = (t: { title: string; type: string }) =>
-  t.title.trim() === ''
-    ? t.type === 'document' || t.type === 'inbox'
-      ? 'Untitled'
-      : '(untitled)'
-    : t.title;
+/** The shown title; an untitled inbox entry is labelled by its first line (`inboxEntryLabel`). */
+export const titleOf = (t: { title: string; type: string; firstLine?: string }) =>
+  t.type === 'inbox'
+    ? inboxEntryLabel(t)
+    : t.title.trim() === ''
+      ? t.type === 'document'
+        ? 'Untitled'
+        : '(untitled)'
+      : t.title;
 
 /** Verb, the shown object and the meta line of an entry (WActivity.dc.html). */
 export function describe(e: ActivityEntry): {

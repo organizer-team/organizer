@@ -214,7 +214,18 @@ export async function lockLive<K extends Kind>(
 ): Promise<RowOf[K]> {
   await getLive(trx, kind, id);
   const row = await loadRow(trx, kind, id, true);
-  if (!row) throw forbidden();
+  if (!row) {
+    // The row was visible a moment ago: a type change committed while we waited for the lock (the
+    // old kind's row is now dormant, hidden by RLS) is a conflict, not a permission problem.
+    const now = await sql<{
+      kind: string;
+    }>`select kind::text as kind from entities where id = ${id}`.execute(trx);
+    const current = now.rows[0]?.kind;
+    if (current !== undefined && current !== kind) {
+      throw new ApiError(409, 'conflict', { current: null, conflictingFields: ['kind'] });
+    }
+    throw forbidden();
+  }
   if (!row._live) throw notFound();
   return stripLive(row);
 }

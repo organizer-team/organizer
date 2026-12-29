@@ -49,6 +49,9 @@ export const archived = () => new ApiError(409, 'archived');
 export const useComplete = () => new ApiError(422, 'use_complete');
 /** The calendar range or its expansion is too large (366 days; 1000 occurrences per series, 5000 per request). */
 export const rangeTooLarge = () => new ApiError(422, 'range_too_large');
+/** Send (capture-classify.md 5.3): the item is not in the Inbox / an inbox entry has no kind yet. */
+export const notInInbox = () => new ApiError(409, 'not_in_inbox');
+export const notClassified = () => new ApiError(422, 'not_classified');
 /** Event CHECKs (para-model f.2): the API validates first; these are a backstop. */
 const EVENT_CHECKS = new Set([
   'events_shape_check',
@@ -160,6 +163,8 @@ export function mapDbError(err: unknown): ApiError | null {
       if (constraint === 'not_found') return notFound();
       // an unknown invite token (also one of a purged space)
       if (constraint === 'invite_not_found') return new ApiError(404, 'invite_not_found');
+      // change_item_kind (0010): a cross-kind restore of a version that does not exist
+      if (constraint === 'revision_not_found') return notFound();
       return null;
     // An archived object is read only (t1_archived, t5_link_check, restore_revision, archive_container).
     // delete_forever, empty_trash, delete_space_forever: the entry is not in the trash (any more).
@@ -187,6 +192,8 @@ export function mapDbError(err: unknown): ApiError | null {
         return invalidRequest();
       // search_candidates: the text pass without a run of 3 letters or digits (the API never asks)
       if (constraint === 'search_text_too_short') return invalidRequest();
+      // change_item_kind (0010): not an item kind, or a project, area or folder id (the API checks first)
+      if (constraint === 'invalid_kind' || constraint === 'not_an_item') return invalidRequest();
       return null;
     // Serialization failure or deadlock (concurrent writes; a backstop, e.g. for moves): retry.
     case '40001':

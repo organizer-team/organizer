@@ -891,7 +891,7 @@ deleted), so they still show as `edited`. Out of scope: per-day completion quota
 ## ADR-029: Entity registry and dormant rows (type change)
 
 - Status: Accepted (2026-12-28; decisions 1 and 2 of the capture-classify design, accepted by Sergey
-  2026-12-27/28); not implemented
+  2026-12-27/28); implemented (2026-12-28)
 - Date: 2026-12-28
 
 Context: the user captures first and classifies later, and may change an item's type at any time
@@ -922,7 +922,7 @@ type change with a redirect table (breaks links, URLs and history, against decis
 
 ## ADR-030: The `inbox` kind, homes, two-step classification and Send
 
-- Status: Accepted (2026-12-28; decisions 3–7, accepted by Sergey 2026-12-27/28); not implemented
+- Status: Accepted (2026-12-28; decisions 3–7, accepted by Sergey 2026-12-27/28); implemented (2026-12-28)
 - Date: 2026-12-28
 
 Context: capturing must not ask for a type; Resources should hold reference material, not tasks and
@@ -953,7 +953,7 @@ mixes reference and action; replaced by future document widgets, ADR-034).
 
 ## ADR-031: Field carry-over on a type change
 
-- Status: Accepted (2026-12-28; decision 8); not implemented
+- Status: Accepted (2026-12-28; decision 8); implemented (2026-12-28)
 - Date: 2026-12-28
 
 Decision: on the FIRST change of an id to a kind, values are carried into empty fields only; on later
@@ -981,7 +981,7 @@ content would need a new home).
 
 ## ADR-033: History across kinds
 
-- Status: Accepted (2026-12-28; decision 10); not implemented
+- Status: Accepted (2026-12-28; decision 10); implemented (2026-12-28)
 - Date: 2026-12-28
 
 Decision: snapshots record the kind (`revisions.entity_type`, with `inbox` added). Restoring a revision of
@@ -1013,7 +1013,7 @@ Resources") for tasks and events.
 
 ## ADR-035: One version line per id across kinds
 
-- Status: Accepted (2026-12-28, Sergey; option 1); not implemented
+- Status: Accepted (2026-12-28, Sergey; option 1); implemented (2026-12-28)
 - Date: 2026-12-28
 
 Context: `revisions` has `unique (entity_id, version)` and every PATCH carries `baseVersion`. With
@@ -1037,7 +1037,7 @@ the kind).
 
 ## ADR-036: Links of items whose kind changes; links to inbox entries
 
-- Status: Accepted (2026-12-28, Sergey; option 1); not implemented
+- Status: Accepted (2026-12-28, Sergey; option 1); implemented (2026-12-28)
 - Date: 2026-12-28
 
 Context: links target the id (ADR-029). A document linked from a folder may become a task (folders link
@@ -1079,7 +1079,7 @@ configured but unsent (rejected: an extra Send for an item already classified).
 
 ## ADR-038: Required fields of the target kind on a type change; inbox text limit
 
-- Status: Accepted (2026-12-28, Sergey; all three points as recommended); not implemented
+- Status: Accepted (2026-12-28, Sergey; all three points as recommended); implemented (2026-12-28)
 - Date: 2026-12-28
 
 Context: a task and an event need a non-empty title (decision 14); an event needs a start; an inbox

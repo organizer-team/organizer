@@ -1,8 +1,107 @@
 # Changelog
 
-## 2026-12-28 · Capture-classify PR 7: inbox entries (migration 0009)
+## 2026-12-29 · Capture-classify PR 8+9: type change, Send and collab (migration 0010)
 
 Not committed yet.
+
+**Changes**
+
+- Migration `db/migrations/0010_kind_change.sql` (capture-classify §2.2, §2.3, §7, §9, §10; ADR-030,
+  ADR-033, ADR-035, ADR-036, ADR-038):
+  - `change_item_kind` (security definer, `organizer_app` only): `kind_marks` (owner only, empty after
+    commit), `t2_entity_kind` real: the old row goes dormant, the new kind's row is inserted (first
+    time, carried values) or woken (its dormant values; `content` / `plain_text` of a woken document are
+    not rewritten), home `inbox`, `entities.kind`, version + 1, `kind_changed_at`; one revision of the
+    new kind (`kind`, `home` in `changed_fields`, null keys dropped), one `entity.kind_changed`, no
+    per-kind notification. Dormant rows notify nothing on insert or delete; delete forever sends one
+    `deleted` for the live kind. Archived 409 `archived`, trashed 404.
+  - Restore of a revision of another kind: `change_item_kind(…, p_restore_version)` reads the
+    snapshot itself and marks the restore (one revision, `op = restore`, the item in the Inbox).
+  - `link_check` reads the kind through `entity_kind_share` (`for share`, membership checked first,
+    needs `app.user_id`, not granted to `organizer_auth`); a link is deleted by id whatever its
+    target's kind. `item_dormant_values` (editors, own space) lets the API read a dormant row.
+  - Collab: `collab_check_access` and `collab_load_document` give no access to a dormant document;
+    `collab_store_document` refuses a store whose last edit is after the cut-off (the revision that
+    made the document dormant); new `collab_seed_document` (`organizer_collab` only) writes `ydoc` only
+    while it is null, through `is_seeding()` (owner only; reset by store and checkpoint): no version,
+    revision or notification, archived documents too. `collab_lock_document_version` returns a
+    dormant document's version (on the guard-lint allow-list).
+  - Mirrored in `db/schema.sql`; `packages/db/src/types.ts` regenerated; `db/tests.sql`: marker cases
+    (one revision, one notification, `kind_marks` empty), switch back without fields, guard lint,
+    `t9_one_live`, refusals, cut-off document → task → event, seed, forged `app.seeding`.
+- API (`apps/api/src/routes/items.ts`, `content/kind-change.ts`, `content/carry-over.ts`; Zod in
+  `@organizer/shared`): `POST /api/items/:id/kind { kind, baseVersion, today?, fields? }` → `{ item,
+  previousKind, carried, warnings }` (same kind 200 unchanged; any change since `baseVersion` 409,
+  `["kind"]` when the kind changed; `fields` strict per kind, no repeat rules or event rule). Carry-over
+  per §6 (first creation into empty fields; later the dormant values; `fields` override), ADR-038
+  defaults (empty task or event title → first line, else "Untitled"; event without a date → all-day
+  on `today` in UTC; a timed event without a zone from `fields` or its dormant row 400), truncation at
+  10 000 code points on a line boundary → `["description_truncated"]`; blocks from text by
+  `@organizer/shared` `textToBlocks` (not `@organizer/editor`: no editor deps in the API bundle),
+  `ydoc` null. `POST /api/items/:id/send` and `POST /api/items/send-batch` (≤ 100, savepoints) per §5.3.
+  Cross-kind restore through `POST /api/<kind>/:id/revisions/:version/restore` (`movedToInbox: true`).
+  A write that waited on a type change answers 409 `conflict` with `current: null` and `["kind"]`
+  (`lockLive` re-reads the kind; locking the registry first would deadlock with `bump_version`).
+  Activity: a type change is an `edited` entry with `kind`; targets by live kind; untitled inbox
+  entries carry `firstLine`. SSE `entity.kind_changed`.
+- Collab (`apps/collab`): a document with `ydoc` null is seeded from `content` on first load (stored
+  once through `collab_seed_document`); on `entity.kind_changed` connections close (4403
+  `access_revoked`); a dormant store sends no `document.content`.
+- Web (no UI): `entity.kind_changed` refetches the item lists, counts and link lists and drops the old
+  kind's unused cached objects; Activity labels untitled inbox entries by their first line.
+- Tests: `kind-change.db.test.ts` (conflicts, same kind, refusals, send, send-batch, cross-kind
+  restore, two-session races: two type changes, a PATCH and `link_check` waiting on one),
+  `dormant.db.test.ts` (every listing and read route before, after and after switching back),
+  `carry-over.test.ts` (one case per §6 row), `blocks.test.ts`, collab seed and cut-off race, link
+  deletion with a trashed, archived or hidden end.
+- Docs: `CLAUDE.md` (0010, type change, Send, carry-over, collab seed and cut-off, routes, the
+  `current: null` conflict, the Definition-of-done rule for commit-line entries);
+  `docs/architecture/capture-classify.md` implementation notes (2.2, 5.2, 6, 7, 9, 10);
+  `docs/architecture/decisions.md` ADR-029, 030, 031, 033, 035, 036, 038 "implemented (2026-12-28)".
+  No runbook change: 0010 only adds or replaces objects.
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after the review fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (4 s).
+- `pnpm test`: exit 0 (65 s): api 525/525, web 604/604, shared 227/227, collab 47/47, rules 213/213,
+  tokens 136/136, auth 27/27, db 13/13, editor 11/11; none skipped.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 26 files, 498/498 (27 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 138 passed, 3 skipped (43 s).
+- `pnpm lint` exit 0 (17 s); `pnpm typecheck` exit 0 (27 s); `pnpm format:check` exit 0 (11 s).
+- strict-reviewer: round 1 REJECTED (403 instead of 409 on a race; a timed event silently in UTC;
+  opening a converted document made a version), round 2 APPROVED; its four minors applied.
+
+**Open**
+
+- No web UI for type change or Send (PR 12–13); the "Type changed" Activity entry with undo is PR 14.
+- Escalate (PR 11, ADR-032).
+- capture-classify.md 2.2 still has the old "Open for PR 8" paragraph next to the new implementation note.
+
+## 2026-12-29 · CHANGELOG: commit lines of PR 7 and the commit-line entries
+
+Commit: ships with feat/cc-kind-change.
+
+**Changes**
+
+- `CHANGELOG.md`: PR 7's entry gets `Commit: ec7b941 (feat/cc-inbox-entries).`; the two entries that
+  only fill in commit lines get the new form (rule of 2026-12-28): "CHANGELOG: commit lines of PR 4,
+  PR 5+6 and the org rename" → `Commit: ships with feat/cc-inbox-entries.`, "CHANGELOG: commit lines
+  of the capture-classify entries" → `Commit: ships with feat/cc-item-links.`. Nothing else changed.
+
+**Verified**
+
+- `git log`: `ec7b941 feat: inbox entries (migration 0009)`, merged as `09ff0cb`; `git diff
+  CHANGELOG.md` outside the new entries changes only those three lines.
+
+**Open**
+
+- None.
+
+## 2026-12-28 · Capture-classify PR 7: inbox entries (migration 0009)
+
+Commit: ec7b941 (feat/cc-inbox-entries).
 
 **Changes**
 
@@ -64,7 +163,7 @@ Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after the review fixes
 
 ## 2026-12-28 · CHANGELOG: commit lines of PR 4, PR 5+6 and the org rename
 
-Not committed yet.
+Commit: ships with feat/cc-inbox-entries.
 
 **Changes**
 
@@ -281,7 +380,7 @@ Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set:
 
 ## 2026-12-28 · CHANGELOG: commit lines of the capture-classify entries
 
-Not committed yet.
+Commit: ships with feat/cc-item-links.
 
 **Changes**
 

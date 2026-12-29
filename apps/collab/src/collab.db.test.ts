@@ -5,8 +5,19 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/pro
 import { buildApp } from '@organizer/api/src/app.js';
 import { loadConfig as loadApiConfig } from '@organizer/api/src/config.js';
 import { createDb } from '@organizer/db';
-import { blocknoteFragment, blocksToYXmlFragment, yDocToBlocks } from '@organizer/editor';
-import { documentName, type CollabReply, type StreamMessage } from '@organizer/shared';
+import {
+  blocknoteFragment,
+  blocksToPlainText,
+  blocksToYXmlFragment,
+  yDocToBlocks,
+} from '@organizer/editor';
+import {
+  documentName,
+  textToBlocks,
+  textToPlainText,
+  type CollabReply,
+  type StreamMessage,
+} from '@organizer/shared';
 import {
   createLocalJWKSet,
   exportJWK,
@@ -768,6 +779,129 @@ describe.skipIf(!adminUrl)(
       expect(JSON.stringify(row.content)).not.toContain('toolate');
       expect(row.content_updated_at).toEqual(storedAt);
       expect(e2.closed).toBeNull();
+    });
+
+    /** change_item_kind as the user `by` (security definer, checks their role) at the current version. */
+    async function changeKind(
+      id: string,
+      kind: string,
+      by: string,
+      values: object,
+      backdate = false,
+    ) {
+      await q('begin');
+      try {
+        await q(`select set_config('app.user_id', $1, true)`, [by]);
+        await q(
+          `select change_item_kind($1, $2::entity_type, (select version from entities where id = $1), $3::jsonb)`,
+          [id, kind, JSON.stringify(values)],
+        );
+        // the type change happened before the pending edits (the cut-off lies before them)
+        // (tied to the cut-off's source: collab_store_document takes the created_at of the revision of
+        // the type change that made the document dormant, not entities.kind_changed_at)
+        if (backdate) {
+          await q(
+            `update revisions set created_at = now() - interval '1 minute'
+              where entity_id = $1 and version = (select version from entities where id = $1)`,
+            [id],
+          );
+        }
+        await q('commit');
+      } catch (err) {
+        await q('rollback');
+        throw err;
+      }
+    }
+
+    it('a document that becomes a task: edits made before are stored, its connections close (capture-classify.md 9)', async () => {
+      const logs: string[] = [];
+      const { server, url } = await start(
+        { STORE_DEBOUNCE_MS: '20000', STORE_MAX_DEBOUNCE_MS: '30000' },
+        undefined,
+        logs,
+      );
+      const t = await team();
+      const e = await open(url, t.doc, t.editor.token);
+      const o = await open(url, t.doc, t.owner.token);
+      write(e.doc, 'beforechange');
+      await waitFor(() => o.text().includes('beforechange'));
+      await sleep(20);
+      await changeKind(t.doc, 'task', t.owner.id, { title: 'Now a task' });
+      // the flush on entity.kind_changed stored the edits in the (now dormant) document row
+      await waitFor(async () =>
+        (
+          (await q<{ p: string }>(`select plain_text as p from documents where id = $1`, [t.doc]))
+            .rows[0]!.p ?? ''
+        ).includes('beforechange'),
+      );
+      await waitFor(() => e.closed !== null && o.closed !== null);
+      expect(e.closed!.reason).toBe('access_revoked');
+      // a new connection is refused: no access to a dormant document
+      const late = await open(url, t.doc, t.owner.token);
+      expect(late.result.ok).toBe(false);
+      await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(t.doc)));
+      const row = await q<{ dormant: boolean; has_unversioned_changes: boolean }>(
+        `select dormant, has_unversioned_changes from documents where id = $1`,
+        [t.doc],
+      );
+      expect(row.rows[0]).toEqual({ dormant: true, has_unversioned_changes: true });
+
+      // the race: edits made after the type change (cut-off before them) are refused
+      const t2 = await team();
+      const e2 = await open(url, t2.doc, t2.editor.token);
+      const o2 = await open(url, t2.doc, t2.owner.token);
+      write(e2.doc, 'afterchange');
+      await waitFor(() => o2.text().includes('afterchange'));
+      await changeKind(t2.doc, 'task', t2.owner.id, { title: 'Too late' }, true);
+      await waitFor(() => logs.some((l) => l.includes('store refused') && l.includes(t2.doc)));
+      await waitFor(() => e2.closed !== null);
+      const row2 = await docRow(t2.doc);
+      expect(JSON.stringify(row2.content)).not.toContain('afterchange');
+    });
+
+    it('seeds the Yjs document from content when ydoc is null (a document created by a type change)', async () => {
+      const { server, url } = await start();
+      const t = await team();
+      await q(`select set_config('app.user_id', $1, false)`, [t.owner.id]);
+      const { rows } = await q<{ id: string }>(
+        `insert into inbox_entries (space_id, title, text) values ($1, 'Seed', 'Hello seed\nSecond line') returning id`,
+        [t.sp],
+      );
+      await q(`select set_config('app.user_id', '', false)`);
+      const id = rows[0]!.id;
+      const blocks = textToBlocks('Hello seed\nSecond line');
+      await changeKind(id, 'document', t.owner.id, {
+        title: 'Seed',
+        content: blocks,
+        plain_text: textToPlainText('Hello seed\nSecond line'),
+      });
+      expect((await docRow(id)).ydoc).toBeNull();
+      const before = await docRow(id);
+      const revsBefore = (await revisions(id)).length;
+      // a viewer opens it: seeded (ydoc only), no version, no revision, no unversioned change
+      const c = await open(url, id, t.viewer.token);
+      expect(c.result).toEqual({ ok: true, readOnly: true });
+      await waitFor(() => c.text().includes('Hello seed') && c.text().includes('Second line'));
+      expect(blocksToPlainText(yDocToBlocks(c.doc))).toBe(
+        textToPlainText('Hello seed\nSecond line'),
+      );
+      const seeded = await docRow(id);
+      expect(seeded.ydoc).not.toBeNull();
+      expect(seeded.has_unversioned_changes).toBe(false);
+      expect(seeded.content_updated_at).toEqual(before.content_updated_at);
+      c.close();
+      await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(id)));
+      const left = await docRow(id);
+      expect(left.version).toBe(before.version);
+      expect(await revisions(id)).toHaveLength(revsBefore);
+      // the next load starts from the stored state: no second seed (ydoc unchanged)
+      const d = await open(url, id, t.editor.token);
+      await waitFor(() => d.text().includes('Hello seed'));
+      expect(Buffer.from((await docRow(id)).ydoc!).equals(Buffer.from(seeded.ydoc!))).toBe(true);
+      expect(d.text().split('Hello seed').length).toBe(2); // the text once, not twice
+      d.close();
+      await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(id)));
+      expect((await docRow(id)).version).toBe(before.version);
     });
 
     it('contributors of edits made before an archive reach the checkpoint after the unarchive', async () => {

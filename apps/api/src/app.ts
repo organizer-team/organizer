@@ -27,6 +27,7 @@ import { registerAgendaRoutes } from './routes/agenda.js';
 import { registerCalendarRoutes } from './routes/calendar.js';
 import { registerMeRoutes } from './routes/me.js';
 import { registerContentRoutes } from './routes/content.js';
+import { registerItemRoutes } from './routes/items.js';
 import { registerLinkRoutes } from './routes/links.js';
 import { registerParaRoutes } from './routes/para.js';
 import { registerRoutineRoutes } from './routes/routines.js';
@@ -253,6 +254,7 @@ export async function buildApp({
   registerMeRoutes(app, db);
   registerSpaceRoutes(app, db, config);
   registerContentRoutes(app, db, now);
+  registerItemRoutes(app, db, now);
   registerParaRoutes(app, db, now);
   registerRoutineRoutes(app, db, now);
   registerLinkRoutes(app, db);

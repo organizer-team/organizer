@@ -183,6 +183,34 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     log.info({ docId, bytes: state.byteLength }, 'collab: stored');
   }
 
+  /**
+   * A document never stored by collab but with a block tree (`ydoc` null, `content` set: created by a
+   * type change, capture-classify.md 6, 9): its Yjs state is built from the blocks once (fragment
+   * BLOCKNOTE_FRAGMENT) and written with collab_seed_document (ydoc only: no version, no revision, no
+   * unversioned change, also for a viewer or an archived document), so every later load starts from
+   * the same Yjs state instead of seeding again with other client ids. If a state was written meanwhile,
+   * that one is loaded instead. Not an edit: `lastChangeAt` stays unset, `lastStored` is the seed.
+   */
+  async function seedFromContent(
+    name: string,
+    document: Document,
+    blocks: unknown[],
+  ): Promise<void> {
+    const docId = docIdOf(name);
+    const scratch = new Y.Doc();
+    blocksToYXmlFragment(blocks, blocknoteFragment(scratch));
+    const seed = Y.encodeStateAsUpdate(scratch);
+    scratch.destroy();
+    if (await store.seedDocument(docId, seed)) {
+      Y.applyUpdate(document, seed);
+      log.info({ docId, blocks: blocks.length }, 'collab: seeded from content');
+    } else {
+      const loaded = await store.loadDocument(docId);
+      if (loaded.state) Y.applyUpdate(document, loaded.state);
+    }
+    lastStored.set(name, Y.encodeStateAsUpdate(document));
+  }
+
   /** A forced store, serialized with Hocuspocus' own stores of the document. */
   function forceStore(name: string, document: Document): Promise<void> {
     return document.saveMutex.runExclusive(() => storeNow(name, document));
@@ -446,6 +474,16 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
         }
         for (const c of connectionsWhere(() => true)) await recheck(c, true);
       });
+    } else if (type === 'entity.kind_changed') {
+      // a loaded document that became another kind (capture-classify.md 9): its pending edits are
+      // stored first (made before the change, they are accepted: kind_changed_at is the cut-off), then
+      // its connections lose access (collab_check_access: no access to a dormant document) and close
+      enqueue(async () => {
+        await flushWhere((d) => parseDocumentName(d.name) === id);
+        for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
+          await recheck(c);
+        }
+      });
     } else if (type === 'space.deleted' || type === 'folder.deleted' || type === 'folder.updated') {
       // a folder trashed, or moved under a trashed folder, hides every document below it
       enqueue(recheckAll);
@@ -462,7 +500,10 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       try {
         await forceStore(name, document);
       } catch (err) {
-        log.warn({ err, docId: docIdOf(name) }, 'collab: store before archive failed');
+        log.warn(
+          { err, docId: docIdOf(name) },
+          'collab: store before archive or type change failed',
+        );
       }
     }
   }
@@ -644,9 +685,11 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
 
     async onLoadDocument({ documentName, document }) {
       let state: Uint8Array | null;
+      let seed: unknown[] | null;
       try {
         const loaded = await store.loadDocument(docIdOf(documentName));
         state = loaded.state;
+        seed = loaded.content;
         spaceOf.set(documentName, loaded.spaceId);
       } catch (err) {
         // Every connection waiting for this load fails with it: they never reach `connected`.
@@ -658,6 +701,7 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       if (state) Y.applyUpdate(document, state);
       lastStored.set(documentName, Y.encodeStateAsUpdate(document));
       contributors.set(documentName, new Set());
+      if (!state && seed && seed.length > 0) await seedFromContent(documentName, document, seed);
     },
 
     async afterLoadDocument({ documentName, document }) {

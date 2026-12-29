@@ -16,6 +16,8 @@ A website for keeping notes (block documents) and task lists, with events and sh
 ## Definition of done
 
 1. Every task that changes files ends with a new entry at the top of `CHANGELOG.md`, in its existing format: heading `## YYYY-MM-DD · Title`, the commit line ("Not committed yet." until committed), then **Changes**, **Verified**, **Open**. Newest first; never edit an older entry.
+   An entry that only fills in the commit lines of other entries is written with
+   `Commit: ships with <branch>.` instead of "Not committed yet." and is never edited again (2026-12-28).
 2. The "Done when" part of a task prompt adds conditions and never replaces this rule.
 3. The final report quotes the new changelog entry.
 4. The final report gives, for each test suite run: the command, its exit status and its whole summary. A suite "passed" only with exit status 0, however its summary reads.
@@ -137,13 +139,48 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Entity registry (ADR-029, ADR-035, capture-classify.md 2.1–2.3): every project, area, folder, document,
   task, event and inbox entry id has one (seven kinds) `entities` row (kind, version); `t0_entity` registers each insert and refuses
   (42501 `entity_exists`) an id already registered; `organizer_app` only reads it (RLS: members). The kind
-  of a project, area or folder is immutable (55000); kind changes are refused until `change_item_kind`
-  (PR 8). `entities.version` is the counter; the per-kind `version` is a copy written by `bump_version`
-  (registry row locked). Delete forever deletes the `entities` row (the cascade removes every kind row).
-  `dormant` (documents, tasks, events, inbox entries) is trigger-maintained, never written by `organizer_app`; a dormant
-  row is hidden by RLS, the partial indexes and an explicit filter in every function reading items
-  (`tests.sql` lint over security definer functions), makes no version, revision or notification; a
-  deferred `t9_one_live` keeps exactly one live row per id, of the registry kind.
+  of a project, area or folder is immutable (55000); an item's kind changes only through
+  `change_item_kind` (below). `entities.version` is the counter; the per-kind `version` is a copy written
+  by `bump_version` (registry row locked). Delete forever deletes the `entities` row (the cascade removes
+  every kind row). `dormant` (documents, tasks, events, inbox entries) is trigger-maintained, never
+  written by `organizer_app`; a dormant row is hidden by RLS, the partial indexes and an explicit filter
+  in every function reading items (`tests.sql` lint over security definer functions), makes no version,
+  revision or notification (also on insert and delete, 0010: delete forever sends one deleted message,
+  for the live kind); a deferred `t9_one_live` keeps exactly one live row per id, of the registry kind.
+- Type change (capture-classify.md 2.2, 5.2, 5.4, 6, 7; ADR-030, ADR-033, ADR-035, ADR-038; 0010):
+  `change_item_kind(id, kind, base_version, values, restore_version?)` (security definer,
+  `organizer_app` only; P0002 not visible or trashed, 42501 viewer, 55000 `archived`, 22023
+  `base_version_ahead` / `base_version_stale`) writes a `kind_marks` row (owner only, removed before it
+  returns) and `entities.kind`, `kind_changed_at = now()`; `t2_entity_kind` puts the old kind's row to
+  sleep (Inbox, no folder) and wakes the new kind's dormant row (its values, overridden by `values`) or
+  inserts it (first time, with `values`); the item lands in the Inbox; links are untouched. While the id
+  is marked, `bump_version` always bumps (`entities.version + 1`), `write_revision` writes exactly one
+  revision of the new kind with `kind` (and `home` when it left another home) in `changed_fields` (op
+  `restore` with `restored_from` for a cross-kind restore), and the only notification is
+  `entity.kind_changed`. The API computes `values` (DB column names, `kind_change_columns`): the dormant
+  values (`item_dormant_values`, editors) or the carry-over, then the request's `fields`. Carry-over
+  (`apps/api/src/content/carry-over.ts`, section 6): only the first time a kind's row is created; title;
+  text (inbox `text`, document `plain_text`, task/event `description`) into the new kind's text (a
+  document: one paragraph block per line, `textToBlocks` in `@organizer/shared`, `content` and
+  `plain_text`, `ydoc` null); task due date → all-day event on it; event start date → task due date;
+  nothing else. ADR-038: a task's or event's empty title → the first line of the text (≤ 200), else
+  "Untitled" (a document takes the first line or stays empty); an event without a date source → all-day
+  on `today` (zone `UTC`); a timed event needs a zone from its dormant event row or `fields.timezone`
+  (else 400); text cut at 10 000 code points on a line boundary → `warnings:
+["description_truncated"]`. Waking never rewrites a document's `content` / `plain_text` (collab owns
+  them; only the first insert sets them); `fields` that move a woken series' start re-key its overrides
+  like a series PATCH (`seriesExceptions`). A write that waited on a type change of its item (the row
+  it locks went dormant meanwhile: PATCH, complete, archive, move, Send, another type change) answers
+  409 `conflict` with `current: null` and `conflictingFields: ["kind"]` (`lockLive` re-reads
+  `entities.kind`), not 403.
+- Send (capture-classify.md 5.3): only from the Inbox (409 `not_in_inbox`), an inbox entry 422
+  `not_classified`; task → `tasks`, event → `calendar`, document → `resources` (a folder: 404 / 422
+  `cross_space` / 409 `parent_trashed` / `archived`; `folderId` for a task or event 400); a stale
+  `baseVersion` conflicts only when the kind changed since; a normal update (revision, `<kind>.updated`).
+- `link_check` reads the target's kind with `entity_kind_share` (security definer, `organizer_app` only;
+  membership first, then `for share`; a role session needs `app.user_id`), so a
+  link racing a type change waits for it and sees the new kind; a link is deleted by id whatever its
+  target's kind (ADR-036).
 - Schema changes are additive migrations (`db/migrations/NNNN_name.sql`); an applied migration is never
   edited (the runner refuses a changed checksum). `db/schema.sql` is no longer edited on its own: it is the
   snapshot of baseline plus migrations and changes only together with a new migration (see "Schema changes").
@@ -211,6 +248,16 @@ kind_changed_at, created_at)`, one row per project, area, folder, document, task
   `item_is_active`, `entity_state`, `resolve_items`, `search_candidates` (title pass; text pass over
   documents and inbox entries), `list_trash`, `delete_forever`, `empty_trash`, `purge_trash`, `archive_container`,
   `restore_revision`, `link_check`, `link_write_log` and the dormant guard lint of `tests.sql`.
+- Type change (0010, capture-classify.md 2.2, 9): table `kind_marks` (owner only), `kind_marked`,
+  `kind_change_columns`, `entity_kind_share`, `change_item_kind`, `item_dormant_values`;
+  `t2_entity_kind` (`entity_kind_change`, now security definer) does the switch; `entity_register`,
+  `bump_version`, `write_revision`, `notify_change` honour the mark; `meta_changed_fields` ignores
+  `dormant`; `item_set_home_changed_at` also sets `home_changed_at` when a row wakes or sleeps;
+  `link_check` locks the kind; `collab_load_document` (dropped and recreated) also returns `content`
+  while `ydoc` is null; `collab_seed_document`, `is_seeding` (and `document_content_guard` honours it);
+  `collab_store_document`, `collab_create_checkpoint` and
+  `collab_lock_document_version` handle a dormant document. Only new and replaced objects, no data
+  change: rolling back the application needs no schema rollback.
 - Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
   `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
   later capture-classify PRs (an enum value cannot be used in the transaction that added it).
@@ -396,6 +443,28 @@ newSeries }`; DELETE `following` only ends the old series → `{ event }`. On th
   sides 409 `conflict` with `conflictingFields: ["exceptions.<key>"]`, others merge. A new version,
   revision (`changedFields: ["exceptions"]`) and `event.updated`; a version restore restores
   `exceptions`.
+- Type change and Send (`apps/api/src/routes/items.ts`, helpers `content/kind-change.ts`,
+  `content/carry-over.ts`, shapes `KindChangeBody`, `KindChangeResult`, `SendBody`, `SendBatchBody`,
+  `SendBatchResponse` in `@organizer/shared` `content.ts`; capture-classify.md 5.2–5.4; editors and
+  owners, viewer 403, not visible or trashed 404, archived 409 `archived`; `:id` any item, the kind read
+  from `entities`, a project, area or folder id 400): `POST /api/items/:id/kind { kind: inbox | document
+| task | event, baseVersion, today?, fields? }` → 200 `{ item, previousKind, carried, warnings }`
+  (`item` in the new kind's shape, in the Inbox; the same kind: 200, nothing changes; `baseVersion` above
+  the entity version 422, below 409 `conflict` with `current` and `conflictingFields: ["kind"]` when the
+  kind changed since, else the fields changed since: no merge; `fields` strict per kind (inbox `title`,
+  `text`; document `title`; task `title`, `description`, `status`, `dueDate`, `assigneeId`, `priority`;
+  event `title`, `description`, `timezone`, `allDay`, `startLocal`, `endLocal`, `startDate`, `endDate`,
+  `location`, with the time rules of the event PATCH), else 400; an assignee who is not a member 422
+  `not_a_member`; `carried` the new kind's API fields filled by the carry-over, `[]` when a dormant row
+  woke); `POST /api/items/:id/send { baseVersion, folderId?, position? }` → 200 the item;
+  `POST /api/items/send-batch { items: [{ id, baseVersion, folderId? }] }` (1–100, else 400) →
+  `{ results: [{ ok: true, item } | { error }] }` in order, each in its own savepoint. A version restore
+  (`POST /api/<kind>/:id/revisions/:version/restore`, the item's current kind in the path) of a snapshot
+  of another kind is a type change (`change_item_kind` with the version: the snapshot's values, one
+  revision `op = restore`, into the Inbox) and answers in the snapshot's kind's shape with
+  `movedToInbox: true`. Revision `changedFields` name `kind` (and `home`); Activity shows a type change
+  as an `edited` entry and names every item target by its live kind (an untitled inbox entry adds
+  `target.firstLine`).
 - Calendar (`apps/api/src/routes/calendar.ts`, helpers `content/calendar.ts`, shapes in `@organizer/shared`
   `calendar.ts`; para-model i.5, f.5, EV-07): `GET /api/spaces/:id/calendar?from=&to=&tz=&types=` (any
   member; non-member 404) → `{ events: [Occurrence], tasks: [Task], projects: [ProjectDeadline] }`, not
@@ -710,7 +779,8 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   area, folder, document, task, event, link, space, member, invite; op created, updated, deleted, restored,
   and for the six content kinds archived, unarchived (`archived_at` set / cleared);
   `link.*` only created, updated (a position), deleted, `id` = the link id; no entity data,
-  `version` null for link/member/invite) for the live spaces the user is a member of (`invite.*` only to
+  `version` null for link/member/invite; a type change sends only `{ type: "entity.kind_changed", id,
+spaceId, kind, version }`, `kind` the new kind) for the live spaces the user is a member of (`invite.*` only to
   owners: `invite.created`, and `invite.updated` on revoke, on accept, which also sends `member.created`, and when the acceptor's account is
   deleted (its email is cleared)); `{ type: "document.content", id, spaceId, contentUpdatedAt }` when collab stored a document's text
   (every member; refetch at most every ~5 s, only if visible); `{type:"resync"}` after the
@@ -722,6 +792,8 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   is re-loaded before `resync`); `app.close()` ends all
   streams first (`preClose`).
 - Live update client rules: refetch the visible screens after every (re)connect (`ready`) and on `resync`;
+  on `entity.kind_changed` refetch every item list, the counts and the link lists of the space and drop
+  the old kinds' cached objects (`apps/web/src/live/live.ts`);
   on `access_revoked` refetch `/api/spaces` and leave that space; on `member.created` for yourself refetch
   `/api/spaces`; while the stream is down, poll the visible screens every 30 s; on `token_expired` (or a 401)
   reconnect with a fresh token (a refresh that does not settle within 15 s counts as failed: backoff and
@@ -733,7 +805,8 @@ skipped: [{ type, id, title }] }` (`empty_trash`; `skipped`: restored meanwhile)
   `MAX_PARAM_LENGTH`), 409 `already_member`
   (invites: plus `spaceId`, `spaceName`) /
   `already_linked` / `already_unlinked` / `invite_used` / `invite_revoked` (revoke, SQLSTATE 55000) /
-  `conflict` (PATCH: plus `current`, `conflictingFields`; also SQLSTATE 40001/40P01, a serialization
+  `conflict` (PATCH: plus `current`, `conflictingFields`; a write that waited on a type change of its
+  item: `current: null`, `conflictingFields: ["kind"]`; also SQLSTATE 40001/40P01, a serialization
   failure or deadlock, as a retry backstop) / `parent_trashed` (restore: plus `folderId`, `folderTitle`) /
   `archived` (SQLSTATE 55000, an archived object or link end is read only) / `not_in_trash` (SQLSTATE
   55000: delete forever of an entry not in the trash), 410 `invite_revoked` / `invite_used` /
@@ -861,6 +934,22 @@ Collab reads the root `.env.collab` instead, with the login `organizer_collab_lo
   the space) collab stores the pending edits first; then on `document.archived` / `document.unarchived`
   (that document) and `folder.archived` / `folder.unarchived` (every connection) open connections become
   read-only (not closed) or writable again.
+- Type change (capture-classify.md 9, 0010): `collab_check_access` gives no access to a dormant document
+  and `collab_load_document` refuses it (P0002). On `entity.kind_changed` for a loaded document collab
+  stores the pending edits first, then rechecks its connections, which close (4403 `access_revoked`).
+  `collab_store_document` writes a dormant document only when `p_edited_at` is not later than the time
+  it went dormant (the `created_at` of the first revision of another kind after its last document
+  revision, so a later type change does not move the cut-off; the archive cut-off pattern, same clock
+  assumption; no notification);
+  `collab_create_checkpoint` writes nothing for it and keeps the contributors in
+  `unversioned_contributor_ids`; `collab_lock_document_version` answers its version. Seed: a document
+  never stored by collab (`ydoc` null, e.g. created by a type change) is loaded with its `content`
+  (`collab_load_document` returns it only then); collab builds the Yjs state from the blocks
+  (`blocksToYXmlFragment`, fragment `BLOCKNOTE_FRAGMENT`) and writes it with `collab_seed_document`
+  (security definer, `organizer_collab` only: `ydoc` only, while still null under a row lock; content,
+  `plain_text` and `has_unversioned_changes` untouched (`is_seeding`, honoured only for the table
+  owner); no version, revision or notification; archived documents too), so opening a converted
+  document (a viewer too) makes no version and a later load never seeds again.
 - Store (debounced) writes `ydoc`, `content`, `plain_text` (`blocksToPlainText`; the searched text),
   `has_unversioned_changes`, `content_updated_at` only and
   notifies `document.content` (forwarded by `GET /api/stream`); revisions come only from checkpoints (last

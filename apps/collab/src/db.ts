@@ -9,10 +9,20 @@ export interface CollabStore {
   resolveUser(sub: string): Promise<string | null>;
   checkAccess(userId: string, docId: string): Promise<SpaceRole | null>;
   /**
-   * The stored Yjs state (null if never stored) and the document's space. Throws NotFoundError for a
-   * missing or trashed document.
+   * The stored Yjs state (null if never stored) and the document's space; for a document never stored
+   * by collab (state null, e.g. created by a type change) also its block tree `content` (else null),
+   * to seed the Yjs state from. Throws NotFoundError for a missing, trashed or dormant document.
    */
-  loadDocument(docId: string): Promise<{ state: Uint8Array | null; spaceId: string }>;
+  loadDocument(
+    docId: string,
+  ): Promise<{ state: Uint8Array | null; spaceId: string; content: unknown[] | null }>;
+  /**
+   * The first Yjs state of a document never stored (collab_seed_document): ydoc only, while it is
+   * still null (no version, no revision, no notification; content and the unversioned flag untouched).
+   * Returns false when a state was already there (nothing written). NotFoundError for a missing,
+   * trashed or dormant document.
+   */
+  seedDocument(docId: string, ydoc: Uint8Array): Promise<boolean>;
   /**
    * Stores the content (collab_store_document). `editedAt` is the time of the last edit the state
    * contains: an archived document accepts it only if that is not later than its archive time (a
@@ -81,8 +91,12 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
       return rows[0]?.role ?? null;
     },
     async loadDocument(docId) {
-      const { rows } = await sql<{ ydoc: Buffer | null; space_id: string }>`
-        select ydoc, space_id from collab_load_document(${docId}::uuid)`
+      const { rows } = await sql<{
+        ydoc: Buffer | null;
+        space_id: string;
+        content: unknown[] | null;
+      }>`
+        select ydoc, space_id, content from collab_load_document(${docId}::uuid)`
         .execute(db)
         .catch(mapError);
       const row = rows[0];
@@ -90,7 +104,15 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
       return {
         state: row.ydoc === null ? null : new Uint8Array(row.ydoc),
         spaceId: row.space_id,
+        content: Array.isArray(row.content) ? row.content : null,
       };
+    },
+    async seedDocument(docId, ydoc) {
+      const { rows } = await sql<{ seeded: boolean }>`
+        select collab_seed_document(${docId}::uuid, ${Buffer.from(ydoc)}) as seeded`
+        .execute(db)
+        .catch(mapError);
+      return rows[0]?.seeded === true;
     },
     async storeDocument(docId, ydoc, content, plainText, editedAt) {
       await sql`select collab_store_document(${docId}::uuid, ${Buffer.from(ydoc)},

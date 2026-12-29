@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { notFound } from '../errors.js';
 import { decodeCursor, encodeCursor } from './cursor.js';
 import { apiFields, COLUMN_FIELDS } from './history.js';
-import type { Kind } from './store.js';
+import { firstLineExpr, type Kind } from './store.js';
 
 /**
  * The Activity feed (ADR-028): `GET /api/activity`. One UNION ALL query per page over three sources,
@@ -255,17 +255,33 @@ export function activityFeedQuery(opts: {
 }
 
 interface TargetInfo {
+  type: ActivityTargetType;
   title: string;
   state: ActivityTarget['state'];
+  firstLine?: string;
 }
 
-/** Titles and states of objects as they are now, under RLS (not visible or purged: absent). */
+const ITEM_TYPES: readonly string[] = ['document', 'task', 'event', 'inbox'];
+/** The map key of a target: items by id alone (their kind is the live one, it may have changed). */
+const targetKey = (type: string, id: string) =>
+  ITEM_TYPES.includes(type) ? `item:${id}` : `${type}:${id}`;
+
+/**
+ * Titles and states of objects as they are now, under RLS (not visible or purged: absent). Items are
+ * read through their live kind (capture-classify.md 10: the entries of an item whose kind changed name
+ * it as it is now; a dormant row is invisible); an untitled inbox entry adds its `firstLine`.
+ */
 async function loadTargets(
   trx: Transaction<DB>,
   refs: { type: ActivityTargetType; id: string }[],
 ): Promise<Map<string, TargetInfo>> {
   const byType = new Map<ActivityTargetType, string[]>();
+  const itemIds: string[] = [];
   for (const r of refs) {
+    if (ITEM_TYPES.includes(r.type)) {
+      if (!itemIds.includes(r.id)) itemIds.push(r.id);
+      continue;
+    }
     const list = byType.get(r.type) ?? [];
     if (!list.includes(r.id)) list.push(r.id);
     byType.set(r.type, list);
@@ -274,38 +290,47 @@ async function loadTargets(
   for (const [type, ids] of byType) {
     if (type === 'space') {
       parts.push(sql`select 'space'::text as type, s.id, s.title,
-          case when s.deleted_at is null then 'live' else 'trashed' end as state
+          case when s.deleted_at is null then 'live' else 'trashed' end as state, null::text as first_line
         from spaces s where s.id = any(${ids}::uuid[])`);
     } else {
       const table = sql.table(
-        {
-          project: 'projects',
-          area: 'areas',
-          folder: 'folders',
-          document: 'documents',
-          task: 'tasks',
-          event: 'events',
-          inbox: 'inbox_entries',
-        }[type],
+        { project: 'projects', area: 'areas', folder: 'folders' }[
+          type as 'project' | 'area' | 'folder'
+        ],
       );
       parts.push(sql`select ${type}::text as type, t.id, t.title,
-          entity_state(${type}::entity_type, t.id) as state
+          entity_state(${type}::entity_type, t.id) as state, null::text as first_line
         from ${table} t where t.id = any(${ids}::uuid[])`);
     }
+  }
+  if (itemIds.length > 0) {
+    const ids = sql`${itemIds}::uuid[]`;
+    parts.push(sql`select x.type, x.id, x.title, entity_state(x.type::entity_type, x.id) as state,
+          x.first_line
+        from (select 'document'::text as type, t.id, t.title, null::text as first_line
+                from documents t where t.id = any(${ids})
+              union all select 'task', t.id, t.title, null from tasks t where t.id = any(${ids})
+              union all select 'event', t.id, t.title, null from events t where t.id = any(${ids})
+              union all select 'inbox', t.id, t.title,
+                               case when t.title = '' then ${firstLineExpr('t')} end
+                from inbox_entries t where t.id = any(${ids})) x`);
   }
   const out = new Map<string, TargetInfo>();
   if (parts.length === 0) return out;
   const { rows } = await sql<{
-    type: string;
+    type: ActivityTargetType;
     id: string;
     title: string;
     state: string | null;
+    first_line: string | null;
   }>`${sql.join(parts, sql` union all `)}`.execute(trx);
   for (const r of rows) {
     if (r.state === null) continue;
-    out.set(`${r.type}:${r.id}`, {
+    out.set(targetKey(r.type, r.id), {
+      type: r.type,
       title: r.title,
       state: r.state === 'trashed' ? 'trashed' : r.state === 'archived' ? 'archived' : 'live',
+      ...(r.first_line ? { firstLine: r.first_line } : {}),
     });
   }
   return out;
@@ -316,10 +341,16 @@ const targetOf = (
   type: ActivityTargetType,
   id: string,
 ): ActivityTarget => {
-  const t = targets.get(`${type}:${id}`);
+  const t = targets.get(targetKey(type, id));
   return t === undefined
     ? { type, id, title: DELETED_TITLE, state: 'deleted' }
-    : { type, id, title: t.title, state: t.state };
+    : {
+        type: t.type,
+        id,
+        title: t.title,
+        state: t.state,
+        ...(t.firstLine !== undefined ? { firstLine: t.firstLine } : {}),
+      };
 };
 
 /** Column names of a revision's kind → API names (spaces: `name`, `deletedAt`). */

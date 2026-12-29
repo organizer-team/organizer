@@ -9,7 +9,7 @@ import { fakeApi, personalSpace, seededQueryClient } from '../fixtures.ts';
 import { ACTIVITY_PREFS_KEY, DEFAULT_ACTIVITY_FILTERS as DEFAULTS } from '../lib/activity.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, taskEntry, uuid } from '../test/para-fixtures.ts';
-import { ActivityPage, changedText } from './ActivityPage.tsx';
+import { ActivityPage, changedText, titleOf } from './ActivityPage.tsx';
 
 const S = personalSpace.id;
 const T1 = uuid(3001);
@@ -428,5 +428,15 @@ describe('changedText', () => {
   it('labels the API fields once', () => {
     expect(changedText(['startLocal', 'endLocal', 'location'])).toBe('Time, location');
     expect(changedText(['labels'])).toBe('');
+  });
+});
+
+describe('titleOf', () => {
+  it('labels an untitled inbox entry by its first line, else "Untitled"', () => {
+    expect(titleOf({ type: 'inbox', title: '', firstLine: 'Buy milk' })).toBe('Buy milk');
+    expect(titleOf({ type: 'inbox', title: '' })).toBe('Untitled');
+    expect(titleOf({ type: 'inbox', title: 'Note' })).toBe('Note');
+    expect(titleOf({ type: 'document', title: '' })).toBe('Untitled');
+    expect(titleOf({ type: 'task', title: '' })).toBe('(untitled)');
   });
 });

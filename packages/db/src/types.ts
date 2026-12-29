@@ -210,6 +210,14 @@ export interface ItemLinks {
   space_id: string;
 }
 
+export interface KindMarks {
+  entity_id: string;
+  from_home: ItemHome;
+  from_kind: EntityKind;
+  txid: Int8;
+  vals: Generated<Json>;
+}
+
 export interface LinkLog {
   created_at: Generated<Timestamp>;
   created_by: string | null;
@@ -405,6 +413,7 @@ export interface DB {
   folders: Folders;
   inbox_entries: InboxEntries;
   item_links: ItemLinks;
+  kind_marks: KindMarks;
   link_log: LinkLog;
   project_areas: ProjectAreas;
   projects: Projects;
