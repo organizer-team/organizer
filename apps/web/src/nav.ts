@@ -31,22 +31,22 @@ export interface NavSection {
   entries: NavEntry[];
 }
 
-/** The sidebar sections in order (decision 42). */
+/** The sidebar sections in order (decision 42; Agenda first in Views, 2026-12-29). */
 export const navSections: NavSection[] = [
   {
     label: 'Space',
     entries: [
       { path: 'inbox', title: 'Inbox', icon: Inbox, empty: 'Nothing in your Inbox yet.' },
-      { path: 'agenda', title: 'Agenda', icon: Clock, empty: 'Nothing planned for today.' },
+      { path: 'tasks', title: 'Tasks', icon: ListChecks, empty: 'No tasks yet.' },
       { path: 'projects', title: 'Projects', icon: Folder, empty: 'No projects yet.' },
       { path: 'areas', title: 'Areas', icon: Hexagon, empty: 'No areas yet.' },
       { path: 'resources', title: 'Resources', icon: File, empty: 'No resources yet.' },
-      { path: 'tasks', title: 'Tasks', icon: ListChecks, empty: 'No tasks yet.' },
     ],
   },
   {
     label: 'Views',
     entries: [
+      { path: 'agenda', title: 'Agenda', icon: Clock, empty: 'Nothing planned for today.' },
       { path: 'calendar', title: 'Calendar', icon: Calendar, empty: 'No events yet.' },
       { path: 'activity', title: 'Activity', icon: ActivityIcon, empty: 'No activity yet.' },
     ],

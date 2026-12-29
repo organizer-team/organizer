@@ -1,5 +1,12 @@
 import { CalendarDays, ChevronDown, Clock, Search } from 'lucide-react';
-import { forwardRef, type ComponentProps, type ReactNode } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import { cn } from '../../lib/utils.ts';
 
 /**
@@ -112,6 +119,81 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
               ),
         className,
       )}
+      {...props}
+    />
+  );
+});
+
+/** True when the browser sizes a textarea to its content (`field-sizing: content`). */
+const fieldSizing = () =>
+  typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+    ? CSS.supports('field-sizing', 'content')
+    : false;
+
+/** A title's one logical line: line breaks (typed, pasted, dropped) become spaces. */
+export const flattenTitle = (text: string) => text.replace(/\r\n|\r|\n/g, ' ');
+
+export type TitleAreaProps = Omit<TextAreaProps, 'rows' | 'onChange'> & {
+  /** The new text, line breaks already replaced by spaces. */
+  onValue: (text: string) => void;
+};
+
+/**
+ * An item title (2026-12-29): a one-row textarea that grows with its content (no inner scroll, no
+ * clipping; `field-sizing: content`, a measured height where it is not supported), so a long
+ * title wraps visually but stays one logical line: Enter leaves the field (blur saves) and line
+ * breaks become spaces. `onKeyDown` runs first; prevent its default to handle Enter yourself.
+ */
+export const TitleArea = forwardRef<HTMLTextAreaElement, TitleAreaProps>(function TitleArea(
+  { onValue, onKeyDown, className, value, ...props },
+  forwarded,
+) {
+  const inner = useRef<HTMLTextAreaElement | null>(null);
+  const setRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      inner.current = el;
+      if (typeof forwarded === 'function') forwarded(el);
+      else if (forwarded) forwarded.current = el;
+    },
+    [forwarded],
+  );
+  // the fallback: the content height plus the borders (scrollHeight excludes them; the box is
+  // border-box), measured again when the value changes and when the width changes (rewrapping)
+  const measure = useCallback(() => {
+    const el = inner.current;
+    if (!el || fieldSizing()) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`;
+  }, []);
+  useLayoutEffect(measure, [value, measure]);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el || fieldSizing() || typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      measure();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measure]);
+  return (
+    <TextArea
+      ref={setRef}
+      rows={1}
+      value={value}
+      data-title-field=""
+      className={cn('field-sizing-content block min-h-0 resize-none overflow-hidden', className)}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        if (e.defaultPrevented) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+      }}
+      onChange={(e) => onValue(flattenTitle(e.target.value))}
       {...props}
     />
   );

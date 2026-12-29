@@ -594,112 +594,140 @@ function TaskRow({
     task.homePath.length > 0
       ? task.homePath.map((f) => f.title).join(' / ')
       : homeChipLabel(task.home, 'tasks');
-  return (
-    <li className={cn('flex min-h-[52px] items-center gap-3 px-4 py-2', rowTap)}>
-      {canEdit ? (
-        // narrow: a 44 px hit area around the checkbox (the label toggles it)
-        <label
-          data-check-area=""
-          className={cn('flex shrink-0', rowControl, narrow && '-m-[14px] p-[14px]')}
-        >
-          <Checkbox
-            className="size-4 shrink-0"
-            checked={checked}
-            aria-label={`Done: ${task.title}`}
-            onChange={() => {
-              if (!task.repeatRule || task.done || task.repeatMode !== 'ask')
-                setLocal({ row: task, done: !task.done });
-              onCheck(task);
-            }}
-          />
-        </label>
-      ) : (
-        <span className="sr-only">{task.done ? 'Done' : 'Not done'}</span>
+  const check = canEdit ? (
+    // narrow: a 44 px hit area around the checkbox (the label toggles it)
+    <label
+      data-check-area=""
+      className={cn('flex shrink-0', rowControl, narrow && '-m-[14px] p-[14px]')}
+    >
+      <Checkbox
+        className="size-4 shrink-0"
+        checked={checked}
+        aria-label={`Done: ${task.title}`}
+        onChange={() => {
+          if (!task.repeatRule || task.done || task.repeatMode !== 'ask')
+            setLocal({ row: task, done: !task.done });
+          onCheck(task);
+        }}
+      />
+    </label>
+  ) : (
+    <span className="sr-only">{task.done ? 'Done' : 'Not done'}</span>
+  );
+  const title = (
+    <Link
+      to={link.to}
+      state={link.state}
+      replace={link.replace}
+      data-task-link={task.id}
+      className={cn(
+        'min-w-0 text-[15px] hover:underline',
+        narrow ? 'line-clamp-2 w-fit max-w-full' : 'truncate',
+        rowTarget,
+        task.done && 'text-muted line-through',
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2">
-          <Link
-            to={link.to}
-            state={link.state}
-            replace={link.replace}
-            data-task-link={task.id}
-            className={cn(
-              'min-w-0 truncate text-[15px] hover:underline',
-              rowTarget,
-              task.done && 'text-muted line-through',
-            )}
-          >
-            {task.title}
-          </Link>
-          {task.home === 'inbox' && (
-            <span className={rowControl}>
-              <InInboxMarker spaceId={spaceId} id={task.id} title={task.title} />
-            </span>
+    >
+      {task.title}
+    </Link>
+  );
+  const marker = task.home === 'inbox' && (
+    <span className={rowControl}>
+      <InInboxMarker spaceId={spaceId} id={task.id} title={task.title} />
+    </span>
+  );
+  const description = descriptions && task.description !== '' && (
+    <p className="line-clamp-2 text-[13px] whitespace-pre-line text-muted">{task.description}</p>
+  );
+  const chips = (
+    task.links.length > 0
+      ? task.links.map((l) => ({
+          key: l.id,
+          title: l.title,
+          to: `/s/${spaceId}/${l.kind === 'project' ? 'projects' : 'areas'}/${l.id}`,
+        }))
+      : // an unsent task: the "In Inbox" marker names its place
+        task.home === 'inbox'
+        ? []
+        : place !== null
+          ? [{ key: 'home', title: place, to: null as string | null }]
+          : task.repeatRule
+            ? [{ key: 'routine', title: '', to: null as string | null }]
+            : []
+  ).map((c, i) => {
+    const text =
+      c.title === '' ? 'Routine' : `${task.repeatRule && i === 0 ? 'Routine · ' : ''}${c.title}`;
+    const cls = 'rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft';
+    return c.to ? (
+      <Link key={c.key} to={c.to} className={cn(cls, rowControl, 'hover:underline')}>
+        {text}
+      </Link>
+    ) : (
+      <span key={c.key} className={cls}>
+        {text}
+      </span>
+    );
+  });
+  const due =
+    task.done && task.completedAt ? (
+      <span className="shrink-0 text-[13px] text-muted">
+        <span className="sr-only">Done </span>
+        {formatDate(todayLocal(new Date(task.completedAt)))}
+      </span>
+    ) : (
+      !task.done &&
+      task.dueDate && (
+        <span
+          className={cn(
+            'shrink-0 text-[13px]',
+            overdue ? 'font-semibold text-danger' : 'text-muted',
+          )}
+        >
+          {overdue ? `Overdue · ${formatDate(task.dueDate)}` : formatDue(task.dueDate)}
+        </span>
+      )
+    );
+  const avatar = task.assignee && (
+    // above the row link, so its name tooltip shows
+    <span title={task.assignee.name} className={rowControl}>
+      <Avatar name={task.assignee.name} url={task.assignee.avatarUrl} />
+    </span>
+  );
+  const menuBox = menu && <div className={rowControl}>{menu}</div>;
+  if (narrow)
+    // below 600 px two lines like the Inbox rows (2026-12-29): checkbox, title (2 lines), ⋯; under
+    // the title the due date, the links and markers
+    return (
+      <li data-layout="two-line" className={cn('flex items-start gap-3 px-4 py-2', rowTap)}>
+        <span className="flex min-h-6 items-center">{check}</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {title}
+          {description}
+          {(due || chips.length > 0 || marker || avatar) && (
+            <div data-part="meta" className="flex flex-wrap items-center gap-1.5">
+              {due}
+              {marker}
+              {chips}
+              {avatar}
+            </div>
           )}
         </div>
-        {descriptions && task.description !== '' && (
-          <p className="line-clamp-2 text-[13px] whitespace-pre-line text-muted">
-            {task.description}
-          </p>
-        )}
+        {menuBox}
+      </li>
+    );
+  return (
+    <li className={cn('flex min-h-[52px] items-center gap-3 px-4 py-2', rowTap)}>
+      {check}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-2">
+          {title}
+          {marker}
+        </div>
+        {description}
       </div>
-      <span className="flex shrink-0 flex-wrap justify-end gap-1">
-        {(task.links.length > 0
-          ? task.links.map((l) => ({
-              key: l.id,
-              title: l.title,
-              to: `/s/${spaceId}/${l.kind === 'project' ? 'projects' : 'areas'}/${l.id}`,
-            }))
-          : // an unsent task: the "In Inbox" marker names its place
-            task.home === 'inbox'
-            ? []
-            : place !== null
-              ? [{ key: 'home', title: place, to: null as string | null }]
-              : task.repeatRule
-                ? [{ key: 'routine', title: '', to: null as string | null }]
-                : []
-        ).map((c, i) => {
-          const text =
-            c.title === ''
-              ? 'Routine'
-              : `${task.repeatRule && i === 0 ? 'Routine · ' : ''}${c.title}`;
-          const cls = 'rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft';
-          return c.to ? (
-            <Link key={c.key} to={c.to} className={cn(cls, rowControl, 'hover:underline')}>
-              {text}
-            </Link>
-          ) : (
-            <span key={c.key} className={cls}>
-              {text}
-            </span>
-          );
-        })}
-      </span>
-      {task.done && task.completedAt ? (
-        <span className="shrink-0 text-[13px] text-muted">
-          <span className="sr-only">Done </span>
-          {formatDate(todayLocal(new Date(task.completedAt)))}
-        </span>
-      ) : (
-        !task.done &&
-        task.dueDate && (
-          <span
-            className={cn(
-              'shrink-0 text-[13px]',
-              overdue ? 'font-semibold text-danger' : 'text-muted',
-            )}
-          >
-            {overdue ? `Overdue · ${formatDate(task.dueDate)}` : formatDue(task.dueDate)}
-          </span>
-        )
-      )}
-      {task.assignee && (
-        // above the row link, so its name tooltip shows
-        <span title={task.assignee.name} className={rowControl}>
-          <Avatar name={task.assignee.name} url={task.assignee.avatarUrl} />
-        </span>
-      )}
-      {menu && <div className={rowControl}>{menu}</div>}
+      <span className="flex shrink-0 flex-wrap justify-end gap-1">{chips}</span>
+      {due}
+      {avatar}
+      {menuBox}
     </li>
   );
 }

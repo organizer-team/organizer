@@ -1,7 +1,15 @@
 import type { LiveStatus, SpaceListEntry } from '@organizer/shared';
 import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { navSections } from '../nav.ts';
 import { cn } from '../lib/utils.ts';
@@ -196,6 +204,23 @@ export function Sidebar({
     void navigate(to);
   };
   const rail = collapsed && !inDrawer;
+  // The nav list scrolls on its own with a hidden scrollbar; a fade at its bottom edge says that
+  // more entries are below (hidden at the end).
+  const listRef = useRef<HTMLDivElement>(null);
+  const [moreBelow, setMoreBelow] = useState(false);
+  const measure = useCallback(() => {
+    const el = listRef.current;
+    if (el) setMoreBelow(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
+  }, []);
+  useEffect(() => {
+    measure();
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [measure, rail]);
   /** An entry row: one line, icon and label (mockup `Sidebar`: 36 px, 14 px, radius 8). */
   const row = cn(
     'flex items-center gap-2.5 rounded-md px-2.5 text-sm text-sidebar-ink hover:bg-sidebar-active-bg/60',
@@ -364,76 +389,88 @@ export function Sidebar({
         </Menu.Portal>
       </Menu.Root>
 
-      <div
-        className={cn(
-          'flex min-h-0 flex-1 flex-col overflow-y-auto',
-          rail ? 'items-center gap-1.5' : 'gap-2.5',
-        )}
-      >
-        {navSections.map((section) => (
-          <div
-            key={section.label}
-            className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
-          >
-            {!rail && (
-              <h2
-                id={`nav-${section.label}`}
-                className="px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.06em] text-sidebar-muted uppercase"
-              >
-                {section.label}
-              </h2>
-            )}
-            <ul
-              aria-label={rail ? section.label : undefined}
-              aria-labelledby={rail ? undefined : `nav-${section.label}`}
+      <div className={cn('relative flex min-h-0 flex-1 flex-col', rail && 'self-stretch')}>
+        <div
+          ref={listRef}
+          data-testid="sidebar-scroll"
+          onScroll={measure}
+          className={cn(
+            'scrollbar-none flex min-h-0 flex-1 flex-col overflow-y-auto',
+            rail ? 'items-center gap-1.5' : 'gap-2.5',
+          )}
+        >
+          {navSections.map((section) => (
+            <div
+              key={section.label}
               className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
             >
-              {section.entries.map(({ path, title, icon: Icon }) => {
-                // a count of 0 is not shown (nor described): an empty list needs no number
-                const count = counts?.[path] === 0 ? undefined : counts?.[path];
-                return (
-                  <li key={path}>
-                    {item(
-                      title,
-                      <SidebarLink
-                        to={`/s/${spaceId}/${path}`}
-                        onClick={onNavigate}
-                        aria-label={rail ? title : undefined}
-                        aria-describedby={
-                          !rail && count !== undefined ? `count-desc-${path}` : undefined
-                        }
-                        className={row}
-                        activeClassName={activeClass}
-                      >
-                        <Icon
-                          aria-hidden="true"
-                          className={cn('shrink-0', rail ? 'size-5' : 'size-[18px]')}
-                          strokeWidth={1.8}
-                        />
-                        {!rail && <span className="flex-1">{title}</span>}
-                        {!rail && count !== undefined && (
-                          <span
-                            data-testid={`count-${path}`}
+              {!rail && (
+                <h2
+                  id={`nav-${section.label}`}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.06em] text-sidebar-muted uppercase"
+                >
+                  {section.label}
+                </h2>
+              )}
+              <ul
+                aria-label={rail ? section.label : undefined}
+                aria-labelledby={rail ? undefined : `nav-${section.label}`}
+                className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
+              >
+                {section.entries.map(({ path, title, icon: Icon }) => {
+                  // a count of 0 is not shown (nor described): an empty list needs no number
+                  const count = counts?.[path] === 0 ? undefined : counts?.[path];
+                  return (
+                    <li key={path}>
+                      {item(
+                        title,
+                        <SidebarLink
+                          to={`/s/${spaceId}/${path}`}
+                          onClick={onNavigate}
+                          aria-label={rail ? title : undefined}
+                          aria-describedby={
+                            !rail && count !== undefined ? `count-desc-${path}` : undefined
+                          }
+                          className={row}
+                          activeClassName={activeClass}
+                        >
+                          <Icon
                             aria-hidden="true"
-                            className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
-                          >
-                            {count}
-                          </span>
-                        )}
-                      </SidebarLink>,
-                    )}
-                    {!rail && count !== undefined && (
-                      // the count for screen readers: the link's description, its name stays the title
-                      <span id={`count-desc-${path}`} hidden>
-                        {countText(path, count)}
-                      </span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))}
+                            className={cn('shrink-0', rail ? 'size-5' : 'size-[18px]')}
+                            strokeWidth={1.8}
+                          />
+                          {!rail && <span className="flex-1">{title}</span>}
+                          {!rail && count !== undefined && (
+                            <span
+                              data-testid={`count-${path}`}
+                              aria-hidden="true"
+                              className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
+                            >
+                              {count}
+                            </span>
+                          )}
+                        </SidebarLink>,
+                      )}
+                      {!rail && count !== undefined && (
+                        // the count for screen readers: the link's description, its name stays the title
+                        <span id={`count-desc-${path}`} hidden>
+                          {countText(path, count)}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+        {moreBelow && (
+          <div
+            data-testid="sidebar-fade"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-linear-to-t from-sidebar to-transparent"
+          />
+        )}
       </div>
 
       <div

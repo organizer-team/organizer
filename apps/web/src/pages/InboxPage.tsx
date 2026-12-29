@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
 import { useCaptureEntry, useInboxBatch, type BatchOp } from '../api/inbox.ts';
 import { listKey } from '../api/keys.ts';
@@ -47,7 +47,7 @@ import {
   RowMenu,
 } from '../components/storage/pickers.tsx';
 import { eventPanelUrl, PanelLayout } from '../components/task/PanelLayout.tsx';
-import { Button, HeaderAction } from '../components/ui/button.tsx';
+import { Button, HeaderAction, pillClass } from '../components/ui/button.tsx';
 import { inboxMeta } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
@@ -101,7 +101,28 @@ export function InboxPage() {
 
 function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const list = useInbox(spaceId);
-  const items = itemsOf<InboxItem>(list.data);
+  // `?linked=<id>`: only the items linked to that project or area ("Show all N in Inbox" of the
+  // area strip and the project's Inbox group). Filtered here: every page is loaded below.
+  const [params, setParams] = useSearchParams();
+  const linked = params.get('linked');
+  const allItems = itemsOf<InboxItem>(list.data);
+  const items = linked ? allItems.filter((i) => i.links.some((l) => l.id === linked)) : allItems;
+  // the owner's title: from a loaded item's links, else the one "Show all" passed in its state
+  const location = useLocation();
+  const stateTitle = (location.state as { linkedTitle?: unknown } | null)?.linkedTitle;
+  const linkedTitle = linked
+    ? (allItems.flatMap((i) => i.links).find((l) => l.id === linked)?.title ??
+      (typeof stateTitle === 'string' ? stateTitle : undefined))
+    : undefined;
+  const clearLinked = () =>
+    setParams(
+      (old) => {
+        const next = new URLSearchParams(old);
+        next.delete('linked');
+        return next;
+      },
+      { replace: true },
+    );
   const canEdit = useCanEdit(spaceId);
   const actions = useItemActions(spaceId, listKey(spaceId, 'inbox'));
   const batch = useInboxBatch(spaceId);
@@ -148,7 +169,8 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const typed = items.filter((i) => i.type !== 'inbox');
   const untyped = items.length - typed.length;
   /** "File all ready · N": the server's count (every page), the loaded rows until it arrives. */
-  const readyCount = counts.data?.inboxReady ?? typed.length;
+  // filtered (`?linked=`): only the visible items count and are filed (every page is loaded first)
+  const readyCount = linked ? typed.length : (counts.data?.inboxReady ?? typed.length);
   /** File all ready: the remaining pages first, then every typed item of the whole Inbox. */
   const fileAllReady = async () => {
     let result = list;
@@ -157,7 +179,11 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       if (next.isError) return;
       result = next as typeof list;
     }
-    fileReady(itemsOf<InboxItem>(result.data).map(refOf), false);
+    const all = itemsOf<InboxItem>(result.data);
+    fileReady(
+      (linked ? all.filter((i) => i.links.some((l) => l.id === linked)) : all).map(refOf),
+      false,
+    );
   };
 
   const open = (item: InboxItem) => {
@@ -386,6 +412,23 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         </div>
       )}
 
+      {linked && (
+        <ul aria-label="Active filters" className="mt-4 flex flex-wrap gap-1.5">
+          <li>
+            <Button
+              variant={null}
+              size={null}
+              type="button"
+              aria-label={`Remove filter: Linked to ${linkedTitle ?? 'a project or area'}`}
+              className={pillClass(true)}
+              onClick={clearLinked}
+            >
+              Linked to {linkedTitle ?? 'a project or area'}
+              <X aria-hidden="true" className="size-3.5" />
+            </Button>
+          </li>
+        </ul>
+      )}
       <section aria-label="Inbox items" className="mt-4">
         {list.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
@@ -401,7 +444,9 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         ) : items.length === 0 ? (
           <div className="mt-6 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
             <Inbox aria-hidden="true" className="size-8 text-accent" />
-            <p className="text-muted">Inbox is empty — nice</p>
+            <p className="text-muted">
+              {linked ? 'Nothing linked to it in the Inbox' : 'Inbox is empty — nice'}
+            </p>
           </div>
         ) : (
           <ul

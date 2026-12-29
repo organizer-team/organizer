@@ -157,6 +157,25 @@ const t2 = () => fullTask(taskEntry(2));
 const panel = () => screen.findByRole('dialog', { name: 'Task details' });
 const titleBox = async () => within(await panel()).findByLabelText('Title');
 
+describe('panel fields (2026-12-29)', () => {
+  it('bare fields: the panel body scopes them; the title is a growing one-line field', async () => {
+    taskServer([t1()]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const title = await titleBox();
+    const body = title.closest('[data-panel-fields]');
+    expect(body).not.toBeNull();
+    for (const name of ['Status', 'Assignee'])
+      expect(within(body as HTMLElement).getByRole('combobox', { name })).toHaveAttribute(
+        'data-control',
+        'field',
+      );
+    expect(title.tagName).toBe('TEXTAREA');
+    expect(title).toHaveClass('field-sizing-content', 'overflow-hidden');
+    // the Due text starts on the content edge like the other values
+    expect(within(body as HTMLElement).getByTestId('due-text')).toHaveClass('left-0');
+  });
+});
+
 describe('panel routing', () => {
   it('helpers: the panel base and where the global Add opens', () => {
     expect(panelBase(`/s/${S}/tasks/abc`)).toBe(`/s/${S}/tasks`);

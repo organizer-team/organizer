@@ -35,6 +35,7 @@ import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
 import { cn } from '../lib/utils.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
@@ -180,7 +181,7 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
 
   const listClass =
     prefs.view === 'detailed'
-      ? 'grid grid-cols-1 gap-4 lg:grid-cols-2'
+      ? 'grid grid-cols-1 items-start gap-4 lg:grid-cols-2'
       : 'flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised';
 
   return (
@@ -517,7 +518,7 @@ function OpenTasks({ spaceId, entry, href }: { spaceId: string; entry: Entry; hr
             />
             <Link
               to={`/s/${spaceId}/tasks/${t.id}`}
-              className="min-w-0 flex-1 truncate hover:underline"
+              className={cn('min-w-0 flex-1 truncate hover:underline', rowControl)}
             >
               {t.title}
             </Link>
@@ -534,7 +535,7 @@ function OpenTasks({ spaceId, entry, href }: { spaceId: string; entry: Entry; hr
         ))}
       </ul>
       {total > tasks.length && (
-        <Link to={href} className="ml-3.5 text-xs text-primary underline">
+        <Link to={href} className={cn('ml-3.5 text-xs text-primary underline', rowControl)}>
           +{total - tasks.length} more open {total - tasks.length === 1 ? 'task' : 'tasks'}
         </Link>
       )}
@@ -562,6 +563,48 @@ export function footerParts(
   return parts;
 }
 
+/**
+ * The header row of a Projects/Areas entry, IDENTICAL in Compact and Detailed (2026-12-29): drag
+ * handle, title (the entry's one link: a tap anywhere on the card or row opens it, `rowTarget`),
+ * deadline or project count, ⋯. Switching the view only adds or removes content below it.
+ */
+export function EntryHeader({
+  kind,
+  spaceId,
+  entry,
+  handle,
+  menu,
+}: {
+  kind: ContainerKind;
+  spaceId: string;
+  entry: Entry;
+  handle: ReactNode;
+  menu: ReactNode;
+}) {
+  const path = kind === 'project' ? 'projects' : 'areas';
+  return (
+    <div data-part="entry-header" className="flex min-h-[52px] items-center gap-2.5 px-4 py-1.5">
+      {handle}
+      <h2 className="flex min-w-0 flex-1 text-[15px] font-medium text-ink">
+        <Link
+          to={`/s/${spaceId}/${path}/${entry.id}`}
+          className={cn('min-w-0 truncate hover:underline', rowTarget)}
+        >
+          {entry.title}
+        </Link>
+      </h2>
+      {kind === 'project' ? (
+        <DeadlineBadge deadline={(entry as ProjectListEntry).deadline} variant="compact" />
+      ) : (
+        <span className="text-xs text-muted">
+          {plural(((entry as AreaListEntry).projects ?? []).length, 'project', 'projects')}
+        </span>
+      )}
+      {menu && <span className={rowControl}>{menu}</span>}
+    </div>
+  );
+}
+
 function DetailedCard({
   kind,
   spaceId,
@@ -578,63 +621,71 @@ function DetailedCard({
   const path = kind === 'project' ? 'projects' : 'areas';
   const project = kind === 'project' ? (entry as ProjectListEntry) : null;
   const area = kind === 'area' ? (entry as AreaListEntry) : null;
+  const areaProjects = area?.projects ?? [];
+  const footer = footerParts(entry, project);
+  const hasTasks = (entry.openTasks ?? []).length > 0;
+  // only what has content is rendered: an entry with nothing to show is just its header row
+  const hasBody = !!entry.description || areaProjects.length > 0 || hasTasks || footer.length > 0;
   return (
-    <article className="flex h-full flex-col gap-3 rounded-xl border border-border-card bg-surface-raised px-5 py-4">
-      <header className="flex items-start gap-2">
-        {handle}
-        <h2 className="min-w-0 flex-1 text-[17px] font-semibold text-ink">
-          <Link to={`/s/${spaceId}/${path}/${entry.id}`} className="hover:underline">
-            {entry.title}
-          </Link>
-        </h2>
-        {project && <DeadlineBadge deadline={project.deadline} variant="card" />}
-        {menu}
-      </header>
-      {entry.description && (
-        <p className="line-clamp-3 text-[15px] text-muted">{entry.description}</p>
-      )}
-      {area && (area.projects ?? []).length > 0 && (
-        <ul aria-label="Projects" className="flex flex-wrap gap-1.5">
-          {(area.projects ?? []).map((p) => (
-            <li key={p.id}>
-              <Link
-                to={`/s/${spaceId}/projects/${p.id}`}
-                className="flex items-center gap-1 rounded-md bg-primary-soft px-2 py-0.5 text-xs text-on-primary-soft hover:underline"
-              >
-                <span aria-hidden="true">▸</span>
-                {p.title}
-                <span
-                  className={cn(
-                    p.deadline && p.deadline < todayLocal() ? 'text-danger' : undefined,
+    <article className={cn('rounded-xl border border-border-card bg-surface-raised', rowTap)}>
+      <EntryHeader kind={kind} spaceId={spaceId} entry={entry} handle={handle} menu={menu} />
+      {hasBody && (
+        <div data-part="entry-body" className="flex flex-col gap-3 px-4 pb-4">
+          {entry.description && (
+            <p className="line-clamp-3 text-[15px] text-muted">{entry.description}</p>
+          )}
+          {areaProjects.length > 0 && (
+            <ul aria-label="Projects" className="flex flex-wrap gap-1.5">
+              {areaProjects.map((p) => (
+                <li key={p.id}>
+                  <Link
+                    to={`/s/${spaceId}/projects/${p.id}`}
+                    className={cn(
+                      'flex items-center gap-1 rounded-md bg-primary-soft px-2 py-0.5 text-xs text-on-primary-soft hover:underline',
+                      rowControl,
+                    )}
+                  >
+                    <span aria-hidden="true">▸</span>
+                    {p.title}
+                    <span
+                      className={cn(
+                        p.deadline && p.deadline < todayLocal() ? 'text-danger' : undefined,
+                      )}
+                    >
+                      ·{' '}
+                      {!p.deadline
+                        ? 'no deadline'
+                        : p.deadline < todayLocal()
+                          ? 'overdue'
+                          : formatDate(p.deadline)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <OpenTasks spaceId={spaceId} entry={entry} href={`/s/${spaceId}/${path}/${entry.id}`} />
+          {footer.length > 0 && (
+            <footer className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs text-muted">
+              {footer.map((part, i) => (
+                <span key={i} className="flex items-center gap-1">
+                  {i > 0 && <span aria-hidden="true">·</span>}
+                  {part.areaId ? (
+                    <Link
+                      to={`/s/${spaceId}/areas/${part.areaId}`}
+                      className={cn('hover:underline', rowControl)}
+                    >
+                      {part.text}
+                    </Link>
+                  ) : (
+                    part.text
                   )}
-                >
-                  ·{' '}
-                  {!p.deadline
-                    ? 'no deadline'
-                    : p.deadline < todayLocal()
-                      ? 'overdue'
-                      : formatDate(p.deadline)}
                 </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+              ))}
+            </footer>
+          )}
+        </div>
       )}
-      <OpenTasks spaceId={spaceId} entry={entry} href={`/s/${spaceId}/${path}/${entry.id}`} />
-      <footer className="mt-auto flex flex-wrap items-center gap-x-1 gap-y-1 text-xs text-muted">
-        {footerParts(entry, project).map((part, i) => (
-          <span key={i} className="flex items-center gap-1">
-            {i > 0 && <span aria-hidden="true">·</span>}
-            {part.areaId ? (
-              <Link to={`/s/${spaceId}/areas/${part.areaId}`} className="hover:underline">
-                {part.text}
-              </Link>
-            ) : (
-              part.text
-            )}
-          </span>
-        ))}
-      </footer>
     </article>
   );
 }
@@ -652,24 +703,9 @@ function CompactRow({
   handle: ReactNode;
   menu: ReactNode;
 }) {
-  const path = kind === 'project' ? 'projects' : 'areas';
   return (
-    <div className="flex min-h-[52px] items-center gap-2.5 px-4 py-1.5">
-      {handle}
-      <Link
-        to={`/s/${spaceId}/${path}/${entry.id}`}
-        className="min-w-0 flex-1 truncate text-[15px] font-medium hover:underline"
-      >
-        {entry.title}
-      </Link>
-      {kind === 'project' ? (
-        <DeadlineBadge deadline={(entry as ProjectListEntry).deadline} variant="compact" />
-      ) : (
-        <span className="text-xs text-muted">
-          {plural(((entry as AreaListEntry).projects ?? []).length, 'project', 'projects')}
-        </span>
-      )}
-      {menu}
+    <div className={rowTap}>
+      <EntryHeader kind={kind} spaceId={spaceId} entry={entry} handle={handle} menu={menu} />
     </div>
   );
 }

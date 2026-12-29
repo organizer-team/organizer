@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { expectHeaderAligned } from './layout.ts';
 import {
+  API,
   FAMILY,
   e2eArea,
   e2eEvent,
@@ -168,6 +169,93 @@ test.describe('phone (390 px)', () => {
     await open(page, `${S}/tasks`, 'Tasks');
     await expect(page.getByRole('button', { name: /^Filters/ })).toBeVisible();
     await snap(page, 'tasks-390');
+  });
+});
+
+// Narrow polish (2026-12-29): the drawer, Areas in both views, the area page with a collapsed
+// Inbox strip (more than 5 entries), the event and task panels (labels above the fields).
+const stripEntries = Array.from({ length: 7 }, (_, i) => ({
+  linkId: `00000000-0000-4000-8000-${String(8500 + i).padStart(12, '0')}`,
+  position: `a${i}`,
+  type: 'inbox',
+  id: `00000000-0000-4000-8000-${String(8600 + i).padStart(12, '0')}`,
+  title: `Idea for the house ${i + 1}`,
+  home: 'inbox',
+}));
+
+test.describe('phone (390 px), panels and lists', () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('drawer open', async ({ page }) => {
+    await open(page, `${S}/inbox`, 'Inbox');
+    await page.getByRole('button', { name: 'Open navigation' }).click();
+    await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+    await snap(page, 'drawer-390');
+  });
+
+  for (const view of ['compact', 'detailed'] as const)
+    test(`areas ${view} at 390 px`, async ({ page }) => {
+      await page.addInitScript(
+        (v) =>
+          localStorage.setItem(
+            'organizer.areasList',
+            JSON.stringify({ sort: 'manual', order: 'asc', view: v }),
+          ),
+        view,
+      );
+      await open(page, `${S}/areas`, 'Areas');
+      await expect(page.getByRole('link', { name: 'Home', exact: true })).toBeVisible();
+      await snap(page, `areas-${view}-390`);
+    });
+
+  test('area page with a collapsed Inbox strip', async ({ page }) => {
+    await page.route(`${API}/api/areas/${areas[0]!.id}/links`, (route) =>
+      route.fulfill({ json: { projects: [], items: stripEntries, hiddenArchivedCount: 0 } }),
+    );
+    await open(page, `${S}/areas/${areas[0]!.id}`, 'Home');
+    const strip = page.getByRole('region', { name: 'Inbox entries' });
+    await expect(strip.getByRole('button', { name: 'Show' })).toBeVisible();
+    await snap(page, 'area-strip-390');
+  });
+
+  test('event panel (timed event)', async ({ page }) => {
+    await open(page, `${S}/agenda/events/${events[0]!.id}`, 'Agenda');
+    await expect(
+      page.getByRole('dialog', { name: 'Event details' }).getByLabel('Start time'),
+    ).toHaveValue('08:00');
+    await snap(page, 'event-panel-390');
+  });
+
+  test('task panel', async ({ page }) => {
+    await open(page, `${S}/tasks/${tasks[1]!.id}`, 'Tasks');
+    await expect(
+      page.getByRole('dialog', { name: 'Task details' }).getByRole('combobox', { name: 'Status' }),
+    ).toBeVisible();
+    await snap(page, 'task-panel-390');
+  });
+});
+
+test.describe('panels at 1440 px, empty and filled', () => {
+  // the filled task panel is the `task-sheet` snapshot
+  test('task panel (new, empty)', async ({ page }) => {
+    await open(page, `${S}/tasks/new`, 'Tasks');
+    await expect(page.getByRole('dialog').first()).toBeVisible();
+    await expect(page.getByPlaceholder('Task title')).toBeVisible();
+    await snap(page, 'task-panel-empty');
+  });
+
+  test('event panel (new, empty)', async ({ page }) => {
+    await open(page, `${S}/agenda/events/new`, 'Agenda');
+    await expect(page.getByPlaceholder('Event title')).toBeVisible();
+    await snap(page, 'event-panel-empty');
+  });
+
+  test('event panel (filled)', async ({ page }) => {
+    await open(page, `${S}/agenda/events/${events[1]!.id}`, 'Agenda');
+    await expect(
+      page.getByRole('dialog', { name: 'Event details' }).getByLabel('Start time'),
+    ).toHaveValue('18:00');
+    await snap(page, 'event-panel');
   });
 });
 

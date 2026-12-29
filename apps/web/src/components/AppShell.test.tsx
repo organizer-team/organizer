@@ -29,11 +29,11 @@ describe('AppShell', () => {
     const links = screen.getAllByRole('link').map((l) => l.textContent);
     expect(links).toEqual([
       'Inbox',
-      'Agenda',
+      'Tasks',
       'Projects',
       'Areas',
       'Resources',
-      'Tasks',
+      'Agenda',
       'Calendar',
       'Activity',
       'Archive',
@@ -41,6 +41,55 @@ describe('AppShell', () => {
       'AMAlex Morganalex@example.com',
     ]);
     expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it.each([
+    ['wide sidebar', 1440],
+    ['rail', 960],
+  ])('groups Agenda first in Views (%s), active state follows the route', (_, width) => {
+    mockMatchMedia({ width });
+    renderApp(`/s/${sampleSpaces[1]!.id}/agenda`);
+    const names = (list: HTMLElement) =>
+      Array.from(list.querySelectorAll('a')).map(
+        (a) => a.getAttribute('aria-label') ?? a.textContent,
+      );
+    const lists = screen.getAllByRole('list');
+    const byName = (n: string) =>
+      lists.find(
+        (l) =>
+          l.getAttribute('aria-label') === n || l.getAttribute('aria-labelledby') === `nav-${n}`,
+      )!;
+    expect(names(byName('Space'))).toEqual(['Inbox', 'Tasks', 'Projects', 'Areas', 'Resources']);
+    expect(names(byName('Views'))).toEqual(['Agenda', 'Calendar', 'Activity']);
+    expect(screen.getByRole('link', { name: 'Agenda' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Inbox' })).not.toHaveAttribute('aria-current');
+    // the nav list scrolls on its own with its scrollbar hidden
+    expect(screen.getByTestId('sidebar-scroll')).toHaveClass('scrollbar-none', 'overflow-y-auto');
+  });
+
+  it('keeps the same order in the drawer (390 px)', async () => {
+    mockMatchMedia({ width: 390 });
+    const user = userEvent.setup();
+    renderApp(`/s/${sampleSpaces[1]!.id}/agenda`);
+    await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    const links = Array.from(drawer.querySelectorAll('[data-testid="sidebar-scroll"] a')).map(
+      (a) => a.textContent,
+    );
+    expect(links).toEqual([
+      'Inbox',
+      'Tasks',
+      'Projects',
+      'Areas',
+      'Resources',
+      'Agenda',
+      'Calendar',
+      'Activity',
+      'Archive',
+      'Trash',
+    ]);
+    expect(screen.getByRole('link', { name: 'Agenda' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('sidebar-scroll')).toHaveClass('scrollbar-none');
   });
 
   it('gives every entry a one-row class string; only the current one is active', () => {

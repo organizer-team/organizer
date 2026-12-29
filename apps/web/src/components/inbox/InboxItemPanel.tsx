@@ -32,7 +32,7 @@ import { EventPanel } from '../event/EventPanel.tsx';
 import { LinkToDialog } from '../storage/pickers.tsx';
 import { TaskPanel } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
-import { TextArea, TextInput } from '../ui/field.tsx';
+import { TextArea, TitleArea } from '../ui/field.tsx';
 import { Sheet } from '../ui/sheet.tsx';
 import { PlacePickerDialog, READY_UNTYPED, readyHint, TEXT_MAX, textLength } from './classify.tsx';
 
@@ -275,6 +275,7 @@ function EntrySheet({
     <>
       {itemMenu.dialog}
       <Sheet
+        panelFields
         label={item.type === 'inbox' ? 'Inbox entry' : 'Document'}
         sheetRef={ref}
         onRequestClose={onClose}
@@ -402,19 +403,13 @@ function EntryFields({ spaceId, id, canEdit }: { spaceId: string; id: string; ca
     <>
       <label htmlFor={titleId} className="flex flex-col gap-1 text-sm">
         <span className="font-medium">Title</span>
-        <TextInput
+        <TitleArea
           id={titleId}
           value={shownTitle}
           readOnly={!canEdit}
           maxLength={200}
-          onChange={(ev) => setTitle(ev.target.value)}
+          onValue={setTitle}
           onBlur={() => title !== null && save({ title: title.trim() })}
-          onKeyDown={(ev) => {
-            if (ev.key === 'Enter') {
-              ev.preventDefault();
-              (ev.target as HTMLInputElement).blur();
-            }
-          }}
         />
       </label>
       <div className="flex flex-col gap-1 text-sm">
@@ -475,12 +470,12 @@ function DocumentFields({
     <>
       <label htmlFor={id} className="flex flex-col gap-1 text-sm">
         <span className="font-medium">Title</span>
-        <TextInput
+        <TitleArea
           id={id}
           value={title ?? item.title}
           readOnly={!canEdit}
           maxLength={200}
-          onChange={(e) => setTitle(e.target.value)}
+          onValue={setTitle}
           onBlur={() => {
             if (title !== null && title.trim() !== item.title) rename.mutate(title.trim());
             else setTitle(null);

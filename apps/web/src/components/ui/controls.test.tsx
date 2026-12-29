@@ -14,7 +14,9 @@ import {
   TextArea,
   TextInput,
   TimeInput,
+  TitleArea,
 } from './field.tsx';
+import { readFileSync } from 'node:fs';
 import { FieldRow } from './field-row.tsx';
 import { Modal } from './dialog.tsx';
 import { Select } from './select.tsx';
@@ -279,6 +281,8 @@ describe('FieldRow, Button, HeaderAction', () => {
     );
     const row = screen.getByLabelText('Due').closest('[data-field-row]');
     expect(row).toHaveClass('grid-cols-[112px_minmax(0,1fr)]', 'min-h-10');
+    // below 600 px the label goes above the field: one column
+    expect(row).toHaveClass('max-[600px]:grid-cols-1', 'max-[600px]:gap-y-1');
   });
 
   it('Button: variants and sizes; HeaderAction is always secondary md', () => {
@@ -297,5 +301,93 @@ describe('FieldRow, Button, HeaderAction', () => {
     expect(action).toHaveAttribute('data-header-action');
     expect(action).toHaveAttribute('data-variant', 'secondary');
     expect(action).toHaveClass('h-10', 'border-border-card');
+  });
+});
+
+describe('TitleArea (item titles, 2026-12-29)', () => {
+  function Title({ onSave }: { onSave: (t: string) => void }) {
+    const [v, setV] = useState('Short');
+    return (
+      <TitleArea
+        aria-label="Title"
+        value={v}
+        onValue={setV}
+        onBlur={() => onSave(v)}
+        variant="inline"
+      />
+    );
+  }
+
+  it('grows with its content: one row, field-sizing, no inner scroll', () => {
+    render(<Title onSave={() => undefined} />);
+    const box = screen.getByLabelText('Title');
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(box).toHaveAttribute('rows', '1');
+    expect(box).toHaveClass('field-sizing-content', 'overflow-hidden', 'resize-none');
+  });
+
+  it('without field-sizing support the height is scrollHeight plus the borders', () => {
+    vi.stubGlobal('CSS', { supports: () => false });
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(96);
+    // 2 px of borders: the outer height adds them (offsetHeight - clientHeight)
+    const offset = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(44);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(42);
+    try {
+      render(<Title onSave={() => undefined} />);
+      expect(screen.getByLabelText('Title').style.height).toBe('98px');
+    } finally {
+      scroll.mockRestore();
+      offset.mockRestore();
+      client.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('Enter saves and leaves; pasted line breaks become spaces', async () => {
+    const onSave = vi.fn();
+    render(<Title onSave={onSave} />);
+    const box = screen.getByLabelText('Title');
+    await userEvent.click(box);
+    await userEvent.clear(box);
+    await userEvent.paste('Line one\nline two\r\nthree');
+    expect(box).toHaveValue('Line one line two three');
+    await userEvent.keyboard('{Enter}');
+    expect(box).not.toHaveFocus();
+    expect(onSave).toHaveBeenCalledWith('Line one line two three');
+  });
+});
+
+describe('item panel fields (styles.css, [data-panel-fields])', () => {
+  const styles = readFileSync('src/styles.css', 'utf8');
+  const rule = (selector: string) => {
+    const at = styles.indexOf(`${selector} {`);
+    expect(at, selector).toBeGreaterThanOrEqual(0);
+    return styles.slice(at, styles.indexOf('}', at));
+  };
+
+  it('no border, fill or inner left padding at rest', () => {
+    const rest = rule("[data-panel-fields] [data-control='field']:not([data-popover] *)");
+    expect(rest).toContain('border-color: transparent');
+    expect(rest).toContain('background-color: transparent');
+    expect(rest).toContain('padding-left: 0');
+  });
+
+  it('every bare-field rule leaves a popover (the repeat editor) alone', () => {
+    const selectors = styles
+      .split('\n')
+      .filter((l) => l.startsWith('[data-panel-fields]'))
+      .flatMap((l) => l.replace(/[{,]\s*$/, '').split(/,\s*/));
+    expect(selectors.length).toBeGreaterThanOrEqual(8);
+    for (const sel of selectors) expect(sel, sel).toContain(':not([data-popover] *)');
+  });
+
+  it('a subtle fill on hover and focus; the focus ring on keyboard focus', () => {
+    expect(styles).toMatch(
+      /\[data-panel-fields\] \[data-control='field'\]:not\(:disabled\):not\(\[data-popover\] \*\):focus[\s\S]*?background-color: var\(--surface\)/,
+    );
+    const ring = rule(
+      "[data-panel-fields] [data-control='field']:not([data-popover] *):focus-visible",
+    );
+    expect(ring).toContain('outline: 2px solid var(--focus-ring)');
   });
 });

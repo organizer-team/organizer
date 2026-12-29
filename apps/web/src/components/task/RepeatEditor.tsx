@@ -248,7 +248,7 @@ export function RepeatEditor({
           <fieldset className="flex flex-col gap-1 text-sm">
             <legend className="mb-1 font-medium">Ends</legend>
             {(['never', 'date', 'count'] as EndKind[]).map((e) => (
-              <div key={e} className="flex items-center gap-2">
+              <div key={e} className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-2">
                   <Radio
                     name={`${id}-end`}
@@ -266,6 +266,8 @@ export function RepeatEditor({
                 {e === 'date' && draft.end === 'date' && (
                   <DateInput
                     aria-label="End date"
+                    // never cut: at least a full date, the rest of the row when there is room
+                    className="w-auto min-w-[10rem] flex-1"
                     value={draft.until}
                     min={anchor}
                     onChange={(ev) => set({ until: ev.target.value })}

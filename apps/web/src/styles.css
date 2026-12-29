@@ -21,3 +21,49 @@
     accent-color: var(--primary);
   }
 }
+
+/* A scroll container without a visible scrollbar (the sidebar's nav list): still scrolls by touch,
+   wheel and keyboard. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Item panel fields (task, event and Inbox panels, 2026-12-29): no border or fill at rest, only the
+   value or the placeholder; no inner horizontal padding, so every field's text starts on the
+   panel's content edge, under the title. Hover and focus show a subtle fill that reaches 6 px
+   outside the box (a spread shadow of the same colour), so the text never moves; keyboard focus
+   keeps the focus ring around that fill. Unlayered, so it wins over the controls' utilities.
+   Selects keep their chevron and date/time fields their native icon; a leading icon is dropped. */
+[data-panel-fields] [data-control='field']:not([data-popover] *) {
+  border-color: transparent;
+  background-color: transparent;
+  padding-left: 0;
+  box-shadow: none;
+}
+[data-panel-fields] [data-control='field']:not(:disabled):not([data-popover] *):hover,
+[data-panel-fields] [data-control='field']:not(:disabled):not([data-popover] *):focus,
+[data-panel-fields] [data-control='field'][aria-expanded='true']:not([data-popover] *) {
+  background-color: var(--surface);
+  box-shadow: 0 0 0 6px var(--surface);
+}
+[data-panel-fields] input[data-control='field']:read-only:not([data-popover] *):hover,
+[data-panel-fields] textarea[data-control='field']:read-only:not([data-popover] *):hover {
+  background-color: transparent;
+  box-shadow: none;
+}
+[data-panel-fields] [data-control='field']:not([data-popover] *):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 6px;
+}
+[data-panel-fields] [data-control='field'][aria-invalid='true']:not([data-popover] *) {
+  box-shadow:
+    0 0 0 6px var(--surface),
+    0 0 0 7px var(--danger);
+}
+[data-panel-fields] [data-control='field'] [data-field-icon]:not([data-popover] *),
+[data-panel-fields] [data-field-icon]:has(+ [data-control='field']):not([data-popover] *) {
+  display: none;
+}

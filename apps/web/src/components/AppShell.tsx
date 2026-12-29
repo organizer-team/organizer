@@ -55,10 +55,19 @@ export function AppShell({
   // Only the wide layout shows the stored choice; elsewhere the shortcut would flip it unseen.
   useCollapseShortcut(toggleCollapsed, current === 'wide');
 
+  // The window never scrolls: the shell is exactly the viewport (`h-dvh`, overflow hidden) and only
+  // `main` (and the sidebar's own list) scrolls. `main` is `relative` so that absolutely positioned
+  // descendants (the `sr-only` labels and hints of the pages) take it as their containing block;
+  // without it they were placed against the initial containing block at their static position deep
+  // in the scrolled content and stretched the document, so the window scrolled too (2026-12-29).
+  // Below 600 px one edge spacing (2 = 8 px, the top bar's vertical padding) on every side.
   const main = (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {banner}
-      <main id="main" className="min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-12">
+      <main
+        id="main"
+        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-12 max-[600px]:px-2 max-[600px]:pt-2"
+      >
         {children}
       </main>
     </div>
@@ -66,15 +75,15 @@ export function AppShell({
 
   if (current === 'narrow') {
     return (
-      <div className="flex min-h-dvh flex-col bg-surface text-ink">
-        <header className="flex items-center gap-2.5 border-b border-border bg-sidebar-field px-6 py-2 text-sidebar-ink">
+      <div className="flex h-dvh flex-col overflow-hidden bg-surface text-ink">
+        <header className="flex shrink-0 items-center gap-2.5 border-b border-border bg-sidebar-field px-6 py-2 text-sidebar-ink max-[600px]:px-2">
           <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
             <Dialog.Trigger asChild>
               <Button
-                variant="secondary"
+                variant="ghost"
                 size={null}
                 aria-label="Open navigation"
-                className="size-11 border-sidebar-border bg-sidebar-card text-sidebar-ink focus-visible:outline-sidebar-focus-ring [&_svg]:size-[18px]"
+                className="size-11 text-sidebar-ink hover:bg-sidebar-card focus-visible:outline-sidebar-focus-ring [&_svg]:size-[18px]"
               >
                 <Menu aria-hidden="true" />
               </Button>
@@ -107,7 +116,7 @@ export function AppShell({
 
   const rail = current === 'medium' || collapsed;
   return (
-    <div className="flex h-dvh bg-surface text-ink">
+    <div className="flex h-dvh overflow-hidden bg-surface text-ink">
       <div className="shrink-0">
         <Sidebar
           {...data}

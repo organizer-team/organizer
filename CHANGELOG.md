@@ -1,8 +1,106 @@
 # Changelog
 
-## 2026-12-29 · Web: lists on narrow screens and whole-row tap
+## 2026-12-29 · Web: narrow-screen and panel polish
 
 Not committed yet.
+
+**Changes**
+
+- Shell scroll (item 1). Root cause: `<main id="main">` (`AppShell.tsx`) had no `position` and no
+  positioned ancestor, so absolutely positioned `sr-only` elements deep in scrolled content (the
+  `SortableList` keyboard hint, the add row's label) took the initial containing block as theirs and
+  stretched the document (`html` scrollHeight 2792 on a 900 px window while `body` and the `h-dvh`
+  shell were 900); `overflow-y-auto` on `main` does not clip them, so the window scrolled and took the
+  whole shell with it. Below 768 px the shell root was also `min-h-dvh`. Fix: `main` is `relative
+  min-h-0`, its wrapper `min-h-0`, both shell roots `h-dvh overflow-hidden`; the window never scrolls,
+  only the main area and the sidebar on its own.
+- Sidebar (`nav.ts`, `Sidebar.tsx`): "Space" Inbox, Tasks, Projects, Areas, Resources; "Views"
+  Agenda, Calendar, Activity (decision 69), in the sidebar, rail and drawer; the nav list hides its
+  scrollbar (`scrollbar-none` utility, still scrollable) with a bottom fade while more is below.
+- Below 600 px: the hamburger is a ghost 44 × 44 button with the focus ring; one edge value (spacing 2,
+  8 px: the top bar's vertical padding) for the top bar's sides and the main area's sides and top,
+  measured on the hamburger's button box (its icon sits inside the 44 px target).
+- Inbox strip (area page) and Inbox group (project page), decision 68: at most 5 entries, newest
+  linked first, no "In Inbox" marker inside, whole-row tap opens the Inbox panel; with N > 5 "Show all N
+  in Inbox" opens `/s/:spaceId/inbox?linked=<id>` (a removable "Linked to <title> ✕" chip, the title
+  also passed in router state; "File all ready" then counts and files only the filtered items); open by
+  default only when N ≤ 5, else "Inbox · N not sorted yet · Show"; Hide / Show stored per space and
+  owner (`organizer.inboxStrip.<spaceId>.<ownerId>`, try/catch), read in the initial state, survives a
+  reload. The project group heading now matches the strip and has Hide / Show.
+- Projects and Areas cards: one header row (`EntryHeader`) in Compact and Detailed (same title size,
+  weight and position; Detailed projects show the Compact deadline text, not the "Due …" pill); a
+  Detailed card renders its body and footer only with content; whole-card tap, controls (drag handle,
+  ⋯, inner task rows, chips) keep their action. The Agenda "Now" card opens from anywhere too.
+- Task rows below 600 px (Tasks, project and area pages, Agenda): two lines (checkbox with a 44 px hit
+  area, title up to two lines, ⋯ / due date, links, markers; the second line only with content).
+- Panels: below 600 px `FieldRow` puts labels above fields (everywhere it is used); the event
+  Starts / Ends date and time share a wrapping row (the date the rest, the time its natural width); the
+  repeat editor's end date is wider and wraps. At 600 px and above labels stay beside the fields and
+  the values line up in their column (product owner, 2026-12-29). Item panels (task, event, Inbox;
+  `Sheet panelFields` → `data-panel-fields`, CSS in `styles.css`, not inside popovers such as the
+  repeat editor): fields have no border, fill or left padding at rest, a surface fill reaching outside
+  the box on hover and focus and the focus ring on keyboard focus; selects keep their chevron, dates
+  and times their icon; the Repeat button's leading icon is hidden there. Titles (`TitleArea`) grow
+  with their text (`field-sizing: content`, else a measured height incl. borders, re-measured on
+  resize); Enter leaves, line breaks become spaces.
+- Tests: `AppShell.test.tsx` (order, active state, scrollbar class), Container, Containers, Inbox,
+  Tasks, Agenda page tests (strip / group, `?linked=` filter and chip, remembered Hide / Show across a
+  remount, empty Detailed card, identical headers, card and Now tap, two-line rows), `controls.test.tsx`
+  (TitleArea, bare-field rules incl. the popover exclusion, narrow FieldRow), Task and Event panel
+  tests; e2e `shell-scroll.spec.ts` (1440 × 900, 960, 390 × 844: window scrollTop 0 after scrolling the
+  main area, sidebar or hamburger in view, no empty band; 390 px offsets; strip hidden after reload;
+  Areas title size and x in both views) and `panel-fields.spec.ts` (390 px alignment of title, Status
+  and Description, bare fields at 1440, growing title, event date and time not cut, repeat editor
+  framed, repeat On date and new-event form not cut); `consistency.spec.ts` expects inset 0 in panels.
+- Snapshots: new `drawer-390`, `areas-compact-390`, `areas-detailed-390`, `area-strip-390`,
+  `event-panel-390`, `task-panel-390`, `task-panel-empty`, `event-panel-empty`, `event-panel`;
+  updated (sidebar order, spacing, cards, rows, panels) `add-menu`, `agenda`, `agenda-1920`, `archive`,
+  `areas`, `calendar`, `calendar-1920`, `inbox`, `inbox-1920`, `inbox-390`, `project`, `project-1920`,
+  `projects`, `projects-1920`, `resources`, `resources-1920`, `search`, `settings`, `settings-1920`,
+  `settings-appearance`, `task-sheet`, `tasks`, `tasks-1920`, `tasks-390`, `trash` and
+  `documents.spec.ts` `document`, `document-1920`.
+- `docs/user-stories.md`: decisions 68 (strip and group limit, the Inbox filter) and 69 (sidebar
+  order), NV-01 c1, PA-04, PA-06 and CC-06 amendments.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test` (scratch postgres:16): exit 0, 75 s; every workspace passed (web 57
+  files / 776 tests, api 43 / 546, collab 4 / 47, shared 20 / 241, rules 4 / 213, tokens 1 / 140, auth
+  2 / 27, db 2 / 13, editor 2 / 11).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 28 files / 543 tests passed, 31 s.
+- `pnpm --filter @organizer/web e2e`: exit 0, 184 passed, 3 skipped, 56 s (an earlier run failed on the
+  documents snapshot, the sidebar order, and a dead zone right of short narrow task titles; both fixed).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Not checked on a real phone.
+
+**Open**
+
+- A check on a real phone.
+- The hamburger's icon does not line up with the page title (its 44 px button box does).
+- "Newest first" in the strip and group is the latest link (link entries have no time).
+- A `readonly` date or time input in a panel would lose its hover fill (none exists today).
+
+## 2026-12-29 · CHANGELOG: commit lines of calendar touch and narrow lists
+
+Commit: ships with fix/narrow-polish.
+
+**Changes**
+
+- `CHANGELOG.md`: commit lines of "Web: Calendar on touch screens" (`ccf925c (fix/calendar-touch)`)
+  and "Web: lists on narrow screens and whole-row tap" (`0f91e0e (fix/narrow-lists)`). Nothing else
+  changed.
+
+**Verified**
+
+- `git log main`: `ccf925c` (merged as `017d5bb`), `0f91e0e` (`8a89967`).
+
+**Open**
+
+- None.
+
+## 2026-12-29 · Web: lists on narrow screens and whole-row tap
+
+Commit: 0f91e0e (fix/narrow-lists).
 
 **Changes**
 
@@ -70,7 +168,7 @@ Not committed yet.
 
 ## 2026-12-29 · Web: Calendar on touch screens
 
-Not committed yet.
+Commit: ccf925c (fix/calendar-touch).
 
 **Changes**
 
