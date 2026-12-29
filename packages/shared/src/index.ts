@@ -11,6 +11,7 @@ export * from './api.js';
 export * from './activity.js';
 export * from './agenda.js';
 export * from './archive.js';
+export * from './blocks.js';
 export * from './calendar.js';
 export * from './content.js';
 export * from './collab.js';

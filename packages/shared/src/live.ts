@@ -73,8 +73,30 @@ export const DocumentContentMessage = z.object({
 });
 export type DocumentContentMessage = z.infer<typeof DocumentContentMessage>;
 
-/** A notification on the database channel `organizer_changes`: a change or a document content store. */
-export const LiveNotification = z.union([ChangeMessage, DocumentContentMessage]);
+/**
+ * An item changed its kind (capture-classify.md 8; `change_item_kind`, also a cross-kind version
+ * restore): the only message of a type change (no `<old>.deleted`, no `<new>.created`). `kind` is the
+ * new kind, `version` the entity version. Client contract: refetch the visible lists and counts; an open
+ * view of that id re-resolves its kind (same id, same URL).
+ */
+export const EntityKindChangedMessage = z.object({
+  type: z.literal('entity.kind_changed'),
+  id: z.uuid(),
+  spaceId: z.uuid(),
+  kind: z.enum(['inbox', 'document', 'task', 'event']),
+  version: z.number().int(),
+});
+export type EntityKindChangedMessage = z.infer<typeof EntityKindChangedMessage>;
+
+/**
+ * A notification on the database channel `organizer_changes`: a change, a document content store or a
+ * type change.
+ */
+export const LiveNotification = z.union([
+  ChangeMessage,
+  DocumentContentMessage,
+  EntityKindChangedMessage,
+]);
 export type LiveNotification = z.infer<typeof LiveNotification>;
 
 /** One Server-Sent Events message of `GET /api/stream` (the JSON of a `data:` line). */
@@ -89,5 +111,6 @@ export const StreamMessage = z.union([
   z.object({ type: z.literal('token_expired') }),
   ChangeMessage,
   DocumentContentMessage,
+  EntityKindChangedMessage,
 ]);
 export type StreamMessage = z.infer<typeof StreamMessage>;

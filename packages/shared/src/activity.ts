@@ -87,6 +87,11 @@ export const ActivityTarget = z.object({
   id: z.uuid(),
   title: z.string(),
   state: z.enum(['live', 'archived', 'trashed', 'deleted']),
+  /**
+   * An inbox entry's first non-blank line of text (trimmed, ≤ 200), sent for an untitled one so the
+   * client can label it (`inboxEntryLabel`); absent otherwise.
+   */
+  firstLine: z.string().optional(),
 });
 export type ActivityTarget = z.infer<typeof ActivityTarget>;
 

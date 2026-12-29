@@ -27,6 +27,8 @@ export function revisionKind(restoredFrom: number | null, source: string): Revis
 }
 
 const COMMON = {
+  // a type change (0010): its revision names the kind (the new kind's snapshot)
+  kind: 'kind',
   title: 'title',
   position: 'position',
   home: 'home',
@@ -96,7 +98,14 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     location: 'location',
   },
   // inbox entries (0009): home and folder never change (always the Inbox)
-  inbox: { title: 'title', text: 'text', deleted_at: 'deletedAt', archived_at: 'archivedAt' },
+  inbox: {
+    kind: 'kind',
+    home: 'home',
+    title: 'title',
+    text: 'text',
+    deleted_at: 'deletedAt',
+    archived_at: 'archivedAt',
+  },
 };
 
 /** Column names → API field names (unknown columns dropped, duplicates removed, order kept). */

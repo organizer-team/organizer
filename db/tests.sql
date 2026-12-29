@@ -3291,15 +3291,16 @@ begin
   perform test.check((select bool_and(has_function_privilege('organizer_collab', p.oid, 'execute'))
                         from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%')
                      and (select count(*) from pg_proc p
-                           where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%') = 7,
-                     'organizer_collab can execute the seven collab_* functions');
+                           where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%') = 8,
+                     'organizer_collab can execute the eight collab_* functions (0010: collab_seed_document)');
   perform test.check((select bool_and(p.prosecdef and p.proconfig::text like '%search_path=%')
                         from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'collab\_%'),
                      'collab_* functions are security definer with a pinned search_path');
   perform test.check(not has_function_privilege('organizer_app', 'collab_store_document(uuid, bytea, jsonb, text, timestamptz)', 'execute')
                      and not has_function_privilege('organizer_auth', 'collab_check_access(uuid, uuid)', 'execute')
                      and not has_function_privilege('organizer_app', 'collab_create_checkpoint(uuid, uuid, uuid[], int)', 'execute')
-                     and not has_function_privilege('organizer_app', 'collab_lock_document_version(uuid)', 'execute'),
+                     and not has_function_privilege('organizer_app', 'collab_lock_document_version(uuid)', 'execute')
+                     and not has_function_privilege('organizer_app', 'collab_seed_document(uuid, bytea)', 'execute'),
                      'only organizer_collab can execute the collab_* functions');
   perform test.check(not has_function_privilege('organizer_collab', 'purge_trash(interval)', 'execute'),
                      'organizer_collab cannot run purge_trash');
@@ -4986,12 +4987,14 @@ begin
   perform test.check(collab_check_access(test.id('a'), t2) is null and collab_check_access(test.id('a'), d1) = 'owner',
                      'collab_check_access: no access to a dormant document, the live one as before');
   perform test.fails(format('select * from collab_load_document(%L)', t2), 'collab_load_document: a dormant document is not found', 'P0002');
-  perform test.fails(format('select collab_lock_document_version(%L)', t2), 'collab_lock_document_version: not found', 'P0002');
+  -- 0010: a dormant document answers its version and its checkpoint writes nothing (contributors kept)
+  perform test.check(collab_lock_document_version(t2) = (select version from documents where id = t2),
+                     'collab_lock_document_version: a dormant document answers its version (0010)');
   perform test.fails(format('select collab_load_content_at(%L, 1)', t2), 'collab_load_content_at: not found', 'P0002');
   perform test.fails(format('select collab_store_document(%L, ''\x00''::bytea, ''[]''::jsonb, '''')', t2),
-                     'collab_store_document: a dormant document is not found', 'P0002');
-  perform test.fails(format('select collab_create_checkpoint(%L, null, ''{}'')', t2),
-                     'collab_create_checkpoint: a dormant document is not found', 'P0002');
+                     'collab_store_document: a dormant document without a type change time is not found', 'P0002');
+  perform test.check(collab_create_checkpoint(t2, null, '{}') = (select version from documents where id = t2),
+                     'collab_create_checkpoint: a dormant document writes nothing and answers its version (0010)');
 
   -- the invariant (t9_one_live, at commit) and the kinds (t1_entity_kind, t2_entity_kind)
   perform test.fails_c(format('update tasks set dormant = false where id = %L', d1),
@@ -5041,6 +5044,8 @@ end $$;
 -- cannot satisfy it. Allow-list, with the reason per function:
 -- - delete_account: clears the user from documents.unversioned_contributor_ids on every row of the id,
 --   dormant ones included on purpose (no user id is kept anywhere).
+-- - collab_lock_document_version (0010): reads the version of a dormant document too, on purpose (its
+--   checkpoint then writes nothing: collab_create_checkpoint filters dormant rows).
 create function test.guard_lint_misses() returns text[] language sql as $$
   select coalesce(array_agg(p.proname::text order by p.proname), '{}')
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -5049,7 +5054,7 @@ create function test.guard_lint_misses() returns text[] language sql as $$
          ~ '\m(documents|tasks|events|inbox_entries)\M'
      and regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g')
          !~ '\m(dormant|entities)\M'
-     and p.proname <> all (array['delete_account']::name[])   -- the allow-list (see above)
+     and p.proname <> all (array['delete_account', 'collab_lock_document_version']::name[])   -- the allow-list (see above)
 $$;
 do $$
 declare v_probe text[];
@@ -5353,6 +5358,291 @@ begin
   delete from spaces where id in (sp, other);
   perform test.check(not exists (select 1 from inbox_entries where space_id in (sp, other)),
                      'deleting a space removes its inbox entries');
+end $$;
+
+reset role;
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public, pg_temp as $$
+  select pg_catalog.pg_notify(p_channel, p_payload)
+$$;
+select test.as_admin();
+
+-- ---------------------------------------------------------------- type change (0010)
+-- capture-classify.md 2.2, 2.3, 7, 9, 12 (PR 8, PR 9): change_item_kind, the kind-change marker (one
+-- revision, one notification, kind_marks empty after commit), switch back with no fields, archived and
+-- trashed refused, a cross-kind restore, delete forever notifies the live kind only, link_check reads the
+-- kind under a share lock, and the collab cut-off and seed.
+reset role;
+create table test.kc_notices (n serial, payload jsonb);
+create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
+language sql set search_path = pg_catalog, public as $$
+  insert into test.kc_notices (payload) values (p_payload::jsonb)
+$$;
+grant select, insert, delete on test.kc_notices to organizer_app;
+grant usage on sequence test.kc_notices_n_seq to organizer_app;
+grant execute on function public.organizer_send_notify(text, text) to organizer_app;
+create function test.kc_notices_are(p_expected jsonb[], p_msg text) returns void language plpgsql as $$
+declare v_got jsonb[];
+begin
+  select coalesce(array_agg(payload order by n), '{}') into v_got from test.kc_notices;
+  delete from test.kc_notices;
+  perform test.check(v_got = p_expected, p_msg || ' (got ' || array_to_string(v_got, ' ') || ')');
+end $$;
+grant execute on all functions in schema test to organizer_app;
+
+do $$
+declare sp uuid; p uuid; f uuid; t uuid; d uuid; ie uuid; v int; v2 int; n int; r revisions;
+begin
+  perform test.as_admin();
+  insert into spaces (title, created_by) values ('Kind change', test.id('a')) returning id into sp;
+  perform set_config('t.kc_space', sp::text, false);
+  perform test.add_member(sp, test.id('b'), 'viewer');
+  perform test.add_member(sp, test.id('c'), 'editor');
+  perform test.as_user('a');
+  insert into projects (space_id, title) values (sp, 'KC project') returning id into p;
+  insert into folders (space_id, title) values (sp, 'KC folder') returning id into f;
+  insert into tasks (space_id, home, title, description, due_date, assignee_id)
+  values (sp, 'tasks', 'KC task', E'line one\nline two', '2026-03-01', test.id('a')) returning id into t;
+  perform set_config('t.kc_task', t::text, false);
+  insert into item_links (space_id, project_id, item_id) values (sp, p, t);
+  delete from test.kc_notices;
+
+  -- refusals before anything changes
+  perform test.fails_c(format('select change_item_kind(%L, ''project'', 1, ''{}'')', t),
+                       'change_item_kind: only an item kind (22023 invalid_kind)', '22023', 'invalid_kind');
+  perform test.fails_c(format('select change_item_kind(%L, ''task'', 1, ''{}'')', p),
+                       'change_item_kind: a project id is not an item (22023 not_an_item)', '22023', 'not_an_item');
+  perform test.fails_c(format('select change_item_kind(gen_random_uuid(), ''task'', 1, ''{}'')'),
+                       'change_item_kind: an unknown id is not found', 'P0002', 'not_found');
+  perform test.fails_c(format('select change_item_kind(%L, ''document'', 2, ''{}'')', t),
+                       'change_item_kind: baseVersion above the version', '22023', 'base_version_ahead');
+  update tasks set title = 'KC task' || '' where id = t;   -- no change, no version
+  v := (select version from entities where id = t);
+  perform test.check(change_item_kind(t, 'task', v, '{}') = v
+                     and (select count(*) from revisions where entity_id = t) = v,
+                     'change_item_kind to the same kind changes nothing (no revision)');
+  perform test.as_user('b');
+  perform test.fails(format('select change_item_kind(%L, ''document'', %s, ''{}'')', t, v),
+                     'change_item_kind: a viewer is refused', '42501');
+  perform test.as_user('c');
+  update tasks set priority = 1 where id = t;
+  perform test.fails_c(format('select change_item_kind(%L, ''document'', %s, ''{}'')', t, v),
+                       'change_item_kind: a stale baseVersion is refused', '22023', 'base_version_stale');
+  v := v + 1;
+  delete from test.kc_notices;
+
+  -- task (in Tasks) → document: the first document row of the id, inserted with the given values
+  v2 := change_item_kind(t, 'document', v,
+          '{"title": "KC task", "content": [{"type": "paragraph", "content": "line one"}], "plain_text": "line one", "due_date": "2027-01-01"}');
+  perform test.check(v2 = v + 1 and (select kind = 'document' and version = v + 1 and kind_changed_at is not null
+                                       from entities where id = t),
+                     'change_item_kind returns the new version; entities.kind, version + 1, kind_changed_at');
+  perform test.as_admin();
+  perform test.check((select dormant and home = 'inbox' and folder_id is null and version = v and due_date = '2026-03-01'
+                        from tasks where id = t),
+                     'the old kind''s row sleeps in the Inbox with its fields and its last version');
+  perform test.check((select not dormant and home = 'inbox' and version = v + 1 and title = 'KC task'
+                             and plain_text = 'line one' and ydoc is null and created_by = test.id('a')
+                             and updated_by = test.id('c')
+                        from documents where id = t),
+                     'the new kind''s row is live in the Inbox with the values (ydoc null), the creator kept');
+  select * into r from revisions where entity_id = t and version = v + 1;
+  perform test.check((select count(*) from revisions where entity_id = t and version > v) = 1
+                     and r.entity_type = 'document' and r.op = 'update' and r.restored_from is null
+                     and 'kind' = any (r.changed_fields) and 'home' = any (r.changed_fields)
+                     and 'title' = any (r.changed_fields) and not ('due_date' = any (r.changed_fields))
+                     and r.author_ids = array[test.id('c')],
+                     'one revision of the new kind with kind and home in changed_fields (unknown columns ignored)');
+  perform test.kc_notices_are(array[jsonb_build_object('type', 'entity.kind_changed', 'id', t, 'spaceId', sp,
+                                                       'kind', 'document', 'version', v + 1)],
+                              'one notification: entity.kind_changed (no task.updated, no document.created)');
+  perform test.check(exists (select 1 from item_links where project_id = p and item_id = t),
+                     'links are untouched by a type change');
+end $$;
+
+-- after commit: the marks are gone and the invariant (t9_one_live) holds
+select test.as_admin();
+do $$
+declare t uuid := test.id('kc_task');
+begin
+  perform test.check((select count(*) from kind_marks) = 0 and (select count(*) from restore_marks) = 0,
+                     'kind_marks and restore_marks are empty after commit');
+  perform test.check((select count(*) from documents where id = t and not dormant) = 1
+                     and (select count(*) from tasks where id = t and not dormant) = 0,
+                     't9_one_live: one live row after a change, of the registry kind');
+end $$;
+
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('kc_space'); t uuid := test.id('kc_task'); v int; r revisions;
+begin
+  perform test.fails('select * from kind_marks', 'organizer_app cannot read kind_marks', '42501', 'permission denied');
+  perform test.fails(format('insert into kind_marks (txid, entity_id, from_kind, from_home) values (txid_current(), %L, ''task'', ''inbox'')', t),
+                     'organizer_app cannot write kind_marks', '42501', 'permission denied');
+  perform test.fails(format('update entities set kind = ''task'' where id = %L', t),
+                     'organizer_app cannot change a kind without change_item_kind', '42501', 'permission denied');
+  perform test.check((select count(*) from tasks where id = t) = 0, 'the sleeping task is invisible to organizer_app');
+  perform test.check(item_dormant_values(t, 'task') ->> 'due_date' = '2026-03-01'
+                     and item_dormant_values(t, 'event') is null,
+                     'item_dormant_values: the dormant row''s kind fields, null without one');
+
+  -- switch back with no fields: the task wakes with its dormant values
+  v := (select version from entities where id = t);
+  delete from test.kc_notices;
+  perform change_item_kind(t, 'task', v, '{}');
+  perform test.check((select not dormant and home = 'inbox' and due_date = '2026-03-01' and description = E'line one\nline two'
+                             and assignee_id = test.id('a') and version = v + 1 from tasks where id = t),
+                     'switch back with no fields: the task wakes in the Inbox with its dormant values, version + 1');
+  select * into r from revisions where entity_id = t and version = v + 1;
+  perform test.check((select count(*) from revisions where entity_id = t and version > v) = 1
+                     and r.entity_type = 'task' and r.changed_fields = array['kind']::text[],
+                     'switch back with no fields: one task revision, changed_fields {kind}');
+  perform test.kc_notices_are(array[jsonb_build_object('type', 'entity.kind_changed', 'id', t, 'spaceId', sp,
+                                                       'kind', 'task', 'version', v + 1)],
+                              'switch back: one entity.kind_changed only');
+
+  -- a woken row with given values: they override the dormant ones
+  perform change_item_kind(t, 'document', v + 1, '{"title": "KC doc again"}');
+  perform test.check((select title = 'KC doc again' and plain_text = 'line one' from documents where id = t),
+                     'a woken row takes the given values over its dormant ones');
+
+  -- a cross-kind restore (capture-classify.md 7): the task snapshot of version v + 1, op restore
+  v := (select version from entities where id = t);
+  delete from test.kc_notices;
+  perform change_item_kind(t, 'task', v, '{}', v - 1);
+  select * into r from revisions where entity_id = t and version = v + 1;
+  perform test.check(r.op = 'restore' and r.restored_from = v - 1 and r.entity_type = 'task' and 'kind' = any (r.changed_fields)
+                     and (select count(*) from revisions where entity_id = t and version > v) = 1,
+                     'a cross-kind restore writes one revision, op restore, restored_from, kind in changed_fields');
+  perform test.kc_notices_are(array[jsonb_build_object('type', 'entity.kind_changed', 'id', t, 'spaceId', sp,
+                                                       'kind', 'task', 'version', v + 1)],
+                              'a cross-kind restore: one entity.kind_changed');
+  perform test.fails_c(format('select change_item_kind(%L, ''document'', %s, ''{}'', 1)', t, v + 1),
+                       'a cross-kind restore of a version of another kind: not found', 'P0002', 'revision_not_found');
+
+  -- archived and trashed items keep their kind
+  update tasks set archived_at = now() where id = t;
+  v := (select version from entities where id = t);
+  perform test.fails_c(format('select change_item_kind(%L, ''document'', %s, ''{}'')', t, v),
+                       'change_item_kind: an archived item is refused (55000 archived)', '55000', 'archived');
+  update tasks set archived_at = null where id = t;
+  update tasks set deleted_at = now() where id = t;
+  v := (select version from entities where id = t);
+  perform test.fails_c(format('select change_item_kind(%L, ''document'', %s, ''{}'')', t, v),
+                       'change_item_kind: a trashed item is not found', 'P0002', 'not_found');
+
+  -- delete forever: one deleted message, for the live kind only (the dormant document row is silent)
+  delete from test.kc_notices;
+  perform delete_forever('task', t);
+  perform test.check((select count(*) from test.kc_notices where payload ->> 'type' = 'task.deleted') = 1
+                     and (select count(*) from test.kc_notices where payload ->> 'type' like 'document.%') = 0,
+                     'delete forever sends one deleted message, for the live kind only');
+  delete from test.kc_notices;
+end $$;
+
+-- inbox entry → event (first time), the link rules after a change, collab cut-off and seed
+select test.as_user('a');
+do $$
+declare sp uuid := test.id('kc_space'); ie uuid; d uuid; p uuid; f uuid; v int; cut timestamptz; at timestamptz;
+begin
+  select id into p from projects where space_id = sp and title = 'KC project';
+  select id into f from folders where space_id = sp and title = 'KC folder';
+  insert into inbox_entries (space_id, title, text) values (sp, '', 'Lunch') returning id into ie;
+  perform change_item_kind(ie, 'event', 1,
+    '{"title": "Lunch", "description": "Lunch", "all_day": true, "start_date": "2026-05-01", "end_date": "2026-05-01",
+      "timezone": "UTC", "start_at": "2026-05-01T00:00:00Z", "end_at": "2026-05-02T00:00:00Z", "recurrence_end_at": "2026-05-02T00:00:00Z"}');
+  perform test.check((select all_day and start_date = '2026-05-01' and home = 'inbox' and version = 2 from events where id = ie),
+                     'an inbox entry becomes an event in the Inbox (first time: inserted)');
+  insert into item_links (space_id, project_id, item_id) values (sp, p, ie);
+  perform test.check((select target_type = 'event' from link_log where owner_id = p and target_id = ie and op = 'linked'),
+                     'link_check reads the item''s current kind (entity_kind_share)');
+  perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, ie),
+                       'a folder still links only documents in Resources after a type change', '23514', 'link_folder_target');
+  delete from item_links where project_id = p and item_id = ie;
+  perform test.check(not exists (select 1 from item_links where project_id = p and item_id = ie),
+                     'a link is deleted by id whatever the target''s kind');
+
+  -- collab: a document turned into a task; a store of edits made before the change is written, after refused
+  insert into documents (space_id, home, title) values (sp, 'resources', 'KC collab') returning id into d;
+  perform set_config('t.kc_doc', d::text, false);
+  perform change_item_kind(d, 'task', 1, '{"title": "KC collab"}');
+end $$;
+
+select test.as_admin();
+do $$
+declare d uuid := test.id('kc_doc'); cut timestamptz; ie uuid;
+begin
+  -- the cut-off: the revision of the type change that made the document dormant
+  cut := (select created_at from revisions where entity_id = d and entity_type = 'task');
+  perform test.check(collab_check_access(test.id('a'), d) is null, 'collab_check_access: no access to a document that became a task');
+  perform test.fails(format('select * from collab_load_document(%L)', d), 'collab_load_document: a dormant document is not found', 'P0002');
+  perform collab_store_document(d, '\x01'::bytea, '[{"type": "paragraph"}]'::jsonb, 'before', cut - interval '1 second');
+  perform test.check((select plain_text = 'before' and dormant and has_unversioned_changes from documents where id = d),
+                     'collab_store_document: edits made before the type change are written to the dormant row');
+  perform test.fails(format('select collab_store_document(%L, ''\x02''::bytea, ''[]''::jsonb, ''after'', %L::timestamptz)',
+                            d, cut + interval '1 second'),
+                     'collab_store_document: edits made after the type change are refused', 'P0002');
+  perform test.check(collab_create_checkpoint(d, null, array[test.id('a')]) = (select version from documents where id = d),
+                     'collab_create_checkpoint: a dormant document answers its version');
+  perform test.check((select unversioned_contributor_ids = array[test.id('a')] and has_unversioned_changes
+                        from documents where id = d),
+                     'collab_create_checkpoint: nothing for a dormant document, the contributors kept');
+  -- seed: a document created by a type change has content and no ydoc
+  perform set_config('app.user_id', test.id('a')::text, true);
+  insert into inbox_entries (space_id, title, text) values (test.id('kc_space'), 'Seed', 'x') returning id into ie;
+  perform change_item_kind(ie, 'document', 1, '{"title": "Seed", "content": [{"type": "paragraph", "content": "x"}], "plain_text": "x"}');
+  perform set_config('app.user_id', '', true);
+  perform test.check((select l.ydoc is null and l.content = '[{"type": "paragraph", "content": "x"}]'::jsonb
+                        from collab_load_document(ie) l),
+                     'collab_load_document: a document never stored by collab returns its content (seed)');
+  -- collab_seed_document: ydoc only, once; no version, no unversioned flag, content kept
+  perform test.check(collab_seed_document(ie, '\x0a'::bytea), 'collab_seed_document writes the first ydoc');
+  perform test.check((select ydoc = '\x0a'::bytea and not has_unversioned_changes and version = 2
+                             and plain_text = 'x' from documents where id = ie),
+                     'collab_seed_document: no version, no unversioned changes, content untouched');
+  perform test.check(not collab_seed_document(ie, '\x0b'::bytea)
+                     and (select ydoc = '\x0a'::bytea from documents where id = ie),
+                     'collab_seed_document: a second seed writes nothing');
+  perform test.check(collab_create_checkpoint(ie, null, array[test.id('a')]) = 2,
+                     'a checkpoint after a seed alone makes no version');
+  perform test.fails(format('select collab_seed_document(%L, ''\x01''::bytea)', d),
+                     'collab_seed_document: a dormant document is not found', 'P0002');
+  -- a forged app.seeding does not reach a store: the content change still sets the flag
+  perform set_config('app.seeding', 'on', true);
+  perform collab_store_document(ie, '\x01'::bytea, '[]'::jsonb, '');
+  perform test.check((select has_unversioned_changes from documents where id = ie),
+                     'collab_store_document resets app.seeding: a store sets has_unversioned_changes');
+  perform test.check((select l.ydoc is not null and l.content is null from collab_load_document(ie) l),
+                     'collab_load_document: once stored, no content (the Yjs state is the source)');
+end $$;
+
+-- the cut-off is the change that made the document dormant, not a later one (document -> task -> event)
+do $$
+declare d uuid; sp uuid := test.id('kc_space'); cut timestamptz;
+begin
+  perform set_config('app.user_id', test.id('a')::text, true);
+  insert into documents (space_id, home, title) values (sp, 'resources', 'KC chain') returning id into d;
+  perform set_config('t.kc_chain', d::text, false);
+  perform change_item_kind(d, 'task', 1, '{"title": "KC chain"}');
+end $$;
+select pg_sleep(0.05);
+do $$
+declare d uuid := test.id('kc_chain'); cut timestamptz;
+begin
+  perform set_config('app.user_id', test.id('a')::text, true);
+  perform change_item_kind(d, 'event', 2, '{"title": "KC chain", "all_day": true, "start_date": "2026-05-01",
+      "end_date": "2026-05-01", "timezone": "UTC", "start_at": "2026-05-01T00:00:00Z", "end_at": "2026-05-02T00:00:00Z",
+      "recurrence_end_at": "2026-05-02T00:00:00Z"}');
+  perform set_config('app.user_id', '', true);
+  cut := (select created_at from revisions where entity_id = d and entity_type = 'task');
+  perform test.check(cut < (select kind_changed_at from entities where id = d), 'the second type change is later');
+  perform test.fails(format('select collab_store_document(%L, ''\x02''::bytea, ''[]''::jsonb, ''mid'', %L::timestamptz)',
+                            d, cut + interval '10 milliseconds'),
+                     'collab_store_document: an edit made while the item was a task is refused (cut-off: document -> task)',
+                     'P0002');
+  perform collab_store_document(d, '\x01'::bytea, '[]'::jsonb, 'early', cut - interval '1 millisecond');
+  perform test.check((select plain_text = 'early' from documents where id = d),
+                     'collab_store_document: an edit made before the document went dormant is still written');
 end $$;
 
 reset role;

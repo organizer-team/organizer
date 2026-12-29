@@ -132,6 +132,33 @@ describe('applyLiveMessage', () => {
     expect(stale(qc, areaLinks)).toBe(true);
   });
 
+  it('entity.kind_changed refreshes every item list and the counts and drops the old kind', () => {
+    const qc = createQueryClient();
+    const id = project(7).id;
+    qc.setQueryData(listKey(S, 'counts'), { inbox: 1 });
+    qc.setQueryData([...listKey(S, 'tasks'), {}], { pages: [], pageParams: [] });
+    qc.setQueryData([...listKey(S, 'inbox'), {}], { pages: [], pageParams: [] });
+    qc.setQueryData([...listKey(S, 'documents'), {}], { pages: [], pageParams: [] });
+    qc.setQueryData(linksKey('project', P, S), { areas: [], items: [], hiddenArchivedCount: 0 });
+    qc.setQueryData(entityKey('task', id), { id });
+    qc.setQueryData(entityKey('document', id), { id });
+    applyLiveMessage(
+      qc,
+      { type: 'entity.kind_changed', id, spaceId: S, kind: 'document', version: 5 },
+      { meId: undefined },
+    );
+    for (const key of [
+      listKey(S, 'counts'),
+      [...listKey(S, 'tasks'), {}],
+      [...listKey(S, 'inbox'), {}],
+      [...listKey(S, 'documents'), {}],
+      linksKey('project', P, S),
+      entityKey('document', id),
+    ])
+      expect(stale(qc, key)).toBe(true);
+    expect(qc.getQueryData(entityKey('task', id))).toBeUndefined();
+  });
+
   it("task.updated refreshes that task's completions (the undo line and the Agenda mark)", () => {
     const qc = createQueryClient();
     const id = project(9).id;

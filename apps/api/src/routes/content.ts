@@ -56,6 +56,7 @@ import { sql, type Kysely, type RawBuilder, type Transaction } from 'kysely';
 import { z } from 'zod';
 import { decodeCursor, toPage } from '../content/cursor.js';
 import { addLink } from '../content/links.js';
+import { restoreOtherKind, type ItemMappers } from '../content/kind-change.js';
 import {
   getRevision,
   historyKey,
@@ -184,6 +185,14 @@ export const toInboxEntry = (r: RowOf['inbox']): InboxEntry =>
     title: r.title,
     text: r.text,
   });
+
+/** The mappers of the item kinds (type change, cross-kind restore). */
+const ITEM_MAPPERS: ItemMappers = {
+  document: toDocument,
+  task: toTask,
+  event: toEvent,
+  inbox: toInboxEntry,
+};
 
 /** API field of a PATCH body → the columns it writes (for the conflict check). */
 export const FIELD_COLUMNS = {
@@ -466,6 +475,23 @@ export function registerContentRoutes(
       const { baseVersion } = parse(RestoreRevisionBody, request.body);
       // events: the derived instants of the snapshot are written just before restore_revision (no
       // version of their own), so the restored version's revision snapshot has them (para-model g)
+      // a snapshot of another kind (capture-classify.md 7): a type change, into the Inbox, answered
+      // in the snapshot's kind's shape with `movedToInbox: true`
+      if (kind === 'document' || kind === 'task' || kind === 'event' || kind === 'inbox') {
+        const other = await tx(me.id, (trx) =>
+          restoreOtherKind(trx, kind, id, version, baseVersion, ITEM_MAPPERS),
+        );
+        if (other !== null) {
+          const shape = {
+            document: RestoredDocument,
+            task: RestoredTask,
+            event: RestoredEvent,
+            inbox: RestoredInboxEntry,
+          }[other.kind];
+          const toOther = ITEM_MAPPERS[other.kind] as (row: RowOf[ItemKind]) => unknown;
+          return shape.parse({ ...(toOther(other.row) as object), movedToInbox: true });
+        }
+      }
       const { row, movedToInbox, movedToRoot } = await tx(me.id, (trx) =>
         restoreVersion(
           trx,

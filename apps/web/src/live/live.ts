@@ -187,6 +187,10 @@ export function applyLiveMessage(
     void qc.invalidateQueries({ queryKey: entityKey('document', m.id) });
     return;
   }
+  if (m.type === 'entity.kind_changed') {
+    applyKindChange(qc, m.id, m.kind, m.spaceId);
+    return;
+  }
   const [kind, op] = m.type.split('.') as [string, string];
   if (kind === 'member' && op === 'created' && m.id === ctx.meId) {
     clearRevoked();
@@ -201,6 +205,25 @@ export function applyLiveMessage(
   for (const queryKey of keysFor(kind, m.id, m.spaceId)) void qc.invalidateQueries({ queryKey });
   for (const owner of linkOwnersFor(kind))
     void qc.invalidateQueries({ predicate: linksQuery(owner, m.spaceId) });
+}
+
+const ITEM_KINDS = ['inbox', 'document', 'task', 'event'] as const;
+
+/**
+ * An item changed its kind (`entity.kind_changed`, capture-classify.md 8): every list any item kind is
+ * shown in and the counts are stale (the id left one kind's lists and joined another's, in the Inbox);
+ * the old kinds' cached objects are dropped when no screen shows them (an open one refetches and
+ * resolves the item again), the new kind's object is refetched; link lists of its space too.
+ */
+function applyKindChange(qc: QueryClient, id: string, kind: string, spaceId: string): void {
+  const keys = new Map<string, QueryKey>();
+  for (const k of ITEM_KINDS) {
+    for (const key of keysFor(k, id, spaceId)) keys.set(JSON.stringify(key), key);
+    if (k !== kind) qc.removeQueries({ queryKey: entityKey(k, id), type: 'inactive' });
+  }
+  for (const queryKey of keys.values()) void qc.invalidateQueries({ queryKey });
+  for (const owner of ['project', 'area'] as const)
+    void qc.invalidateQueries({ predicate: linksQuery(owner, spaceId) });
 }
 
 /** Refetch the visible screens (after a reconnect, `resync`, and the polling fallback). */
