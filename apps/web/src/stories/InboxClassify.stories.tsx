@@ -35,7 +35,7 @@ const rows = [
 ];
 const routes: Record<string, Handler | unknown> = {
   'GET /api/spaces/:id/inbox': page(rows),
-  'GET /api/spaces/:id/counts': { inbox: 5, projects: 2, areas: 1, tasks: 3 },
+  'GET /api/spaces/:id/counts': { inbox: 5, inboxReady: 3, projects: 2, areas: 1, tasks: 3 },
   'GET /api/spaces/:id/members': { members: [] },
   'GET /api/spaces/:id/folders': {
     folders: [

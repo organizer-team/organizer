@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Change type of a filed task</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}a:hover{color:#26399A}button{display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1.2;box-sizing:border-box}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative">
+  <dc-import name="Sidebar" active="tasks" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; position: relative">
+    <header style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 28px 48px 20px; border-bottom: 1px solid #EEE6F0">
+      <div style="flex: 1; min-width: 240px"><h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Tasks</h1><p style="margin: 4px 0 0; font-size: 14px; color: #6B5C7A">Open · sorted by due date</p></div>
+    </header>
+    <div style="padding: 20px 48px 40px; display: flex; flex-direction: column; gap: 20px; max-width: 960px; width: 100%; box-sizing: border-box">
+      <section><h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">To do</h2><ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF; overflow: hidden">
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #F7F3FA"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Dentist with Maya</span><span style="font-size: 12px; color: #6B5C7A">Due Thu 8 Jan · Health</span></span></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Pay the water bill</span><span style="font-size: 12px; color: #6B5C7A">Due Fri 2 Jan · Money</span></span></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Return library books</span><span style="font-size: 12px; color: #6B5C7A">Due Tue 6 Jan</span></span></li>
+      </ul></section>
+    </div>
+    <aside aria-label="Task" style="position: absolute; top: 0; right: 0; bottom: 0; width: 440px; background: #FFFFFF; border-left: 1px solid #E3D8E8; box-shadow: -12px 0 32px rgba(46,31,63,0.10); display: flex; flex-direction: column">
+      <div style="display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid #F3EDF5"><span style="width: 28px; height: 28px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; font-size: 13px; color: #6B5C7A">Task · in Tasks</span><button aria-label="More actions" aria-expanded="true" style="width: 36px; height: 36px; border: none; border-radius: 8px; background: #F3EDF5; color: #2E1F3F; font: inherit; font-size: 18px">⋯</button><button aria-label="Close" style="width: 36px; height: 36px; border: none; border-radius: 8px; background: transparent; color: #6B5C7A; font: inherit; font-size: 18px">✕</button></div>
+      <div style="padding: 20px; display: flex; flex-direction: column; gap: 14px"><span style="font-size: 20px; font-weight: 600">Dentist with Maya</span><span style="font-size: 14px; color: #6B5C7A">Due Thu 8 Jan · Health</span><span style="font-size: 14px; line-height: 1.5">Ask about the braces follow-up. Bring the insurance card.</span></div>
+    </aside>
+    <div role="menu" aria-label="Task actions" style="position: absolute; top: 64px; right: 64px; width: 280px; padding: 6px; border: 1px solid #E3D8E8; border-radius: 12px; background: #FFFFFF; box-shadow: 0 12px 32px rgba(46,31,63,0.18); display: flex; flex-direction: column">
+      <button role="menuitem" style="justify-content: flex-start; min-height: 40px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F">Link to project or area…</button>
+      <button role="menuitem" aria-expanded="true" style="justify-content: space-between; min-height: 40px; padding: 0 10px; border: none; border-radius: 8px; background: #F3EDF5; font: inherit; font-size: 14px; color: #2E1F3F">Change type <span aria-hidden="true">›</span></button>
+      <button role="menuitem" style="justify-content: flex-start; min-height: 40px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F">Create project from this…</button>
+      <button role="menuitem" style="justify-content: flex-start; min-height: 40px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F">Create area from this…</button>
+      <button role="menuitem" style="justify-content: flex-start; min-height: 40px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F">Version history</button>
+      <button role="menuitem" style="justify-content: flex-start; min-height: 40px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #A8264E">Delete</button>
+    </div>
+    <div role="menu" aria-label="Change type" style="position: absolute; top: 104px; right: 352px; width: 290px; padding: 6px; border: 1px solid #E3D8E8; border-radius: 12px; background: #FFFFFF; box-shadow: 0 12px 32px rgba(46,31,63,0.18); display: flex; flex-direction: column">
+      <span style="padding: 8px 10px; font-size: 12px; color: #8A3B12; background: #FFF5E6; border-radius: 8px">It will move back to the Inbox</span>
+      <button role="menuitem" style="justify-content: flex-start; gap: 10px; min-height: 44px; padding: 0 10px; border: none; border-radius: 8px; background: #F3EDF5; font: inherit; font-size: 14px; color: #2E1F3F"><span style="width: 26px; height: 26px; border-radius: 8px; background: #F1E9F5; color: #5B3F7A; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M9 3v5M15 3v5"></path></svg></span>Event <span style="color: #6B5C7A; font-size: 12px">· all-day Thu 8 Jan</span></button>
+      <button role="menuitem" style="justify-content: flex-start; gap: 10px; min-height: 44px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F"><span style="width: 26px; height: 26px; border-radius: 8px; background: #FBEAF0; color: #A8436A; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h5"></path></svg></span>Document</button>
+      <button role="menuitem" style="justify-content: flex-start; gap: 10px; min-height: 44px; padding: 0 10px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F"><span style="width: 26px; height: 26px; border-radius: 8px; background: #F3EDF5; color: #6B5C7A; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4M4 13l3-8h10l3 8v6H4z"></path></svg></span>Inbox entry</button>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

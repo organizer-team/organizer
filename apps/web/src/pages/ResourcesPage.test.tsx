@@ -363,6 +363,38 @@ describe('Resources', () => {
     expect(calls[0]?.body).toEqual({ home: 'resources' });
   });
 
+  it('an item row ⋯ has Change type › and Create project / area first; a folder row not (PR 13)', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    await contents();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Packing' }));
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual([
+      'Change type',
+      'Create project from this…',
+      'Create area from this…',
+      'Move to…',
+      'Archive',
+    ]);
+    await userEvent.click(screen.getByRole('menuitem', { name: /Change type/ }));
+    expect(await screen.findByRole('menu', { name: 'Change type' })).toHaveTextContent(
+      'It will move back to the Inbox',
+    );
+    await userEvent.keyboard('{Escape}');
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Travel' }));
+    await screen.findAllByRole('menuitem');
+    expect(screen.queryByRole('menuitem', { name: /Change type/ })).toBeNull();
+  });
+
+  it('drag onto a folder: the toast opens that folder (Open)', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    const rows = await contents();
+    drag(rows[3]!, rows[0]!);
+    expect(await screen.findByText('Moved “Flight notes” to Travel')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open' })).toBeVisible();
+  });
+
   it('Move to… on a folder offers neither itself nor its subfolders', async () => {
     resourcesServer({ root: root() });
     renderAt(`/s/${S}/resources`);

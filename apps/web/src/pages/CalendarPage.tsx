@@ -1,6 +1,8 @@
+import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import type { CalendarResponse, Occurrence, Task } from '@organizer/shared';
 import { ChevronLeft, ChevronRight, Plus, Repeat } from 'lucide-react';
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -343,7 +345,7 @@ function TaskChip({
   taskLink: TaskLinkFn;
 }) {
   const l = taskLink(task.id);
-  return (
+  const chip = (
     <Link
       to={l.to}
       state={l.state}
@@ -363,6 +365,14 @@ function TaskChip({
     >
       {task.title}
     </Link>
+  );
+  if (task.home !== 'inbox') return chip;
+  // a configured, unsent task: the "In Inbox" marker next to it (P13Markers)
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 flex-1">{chip}</span>
+      <InInboxMarker id={task.id} title={task.title} />
+    </span>
   );
 }
 
@@ -666,7 +676,17 @@ function TimeGrid({
     const o = p.occurrence;
     const past = p.date < today || (p.date === now.date && p.endMin <= now.minutes);
     const pv = preview(p);
-    return (
+    const pos = {
+      top: `${pv ? pv.top : p.startMin * PX_PER_MIN}px`,
+      height: `${Math.max(pv ? pv.height : (p.endMin - p.startMin) * PX_PER_MIN, 18)}px`,
+      left: pv ? '0%' : `${(p.col / p.cols) * 100}%`,
+      width: pv ? '100%' : `${100 / p.cols}%`,
+      ...(pv && pv.date !== p.date
+        ? { transform: `translateX(${(days.indexOf(pv.date) - days.indexOf(p.date)) * 100}%)` }
+        : {}),
+    };
+    const unsent = o.home === 'inbox';
+    const chip = (
       // eslint-disable-next-line no-restricted-syntax -- raw button: row target
       <button
         // a single event keeps its element when moved within the day (its key is its start)
@@ -700,17 +720,10 @@ function TimeGrid({
             moved: false,
           });
         }}
-        style={{
-          top: `${pv ? pv.top : p.startMin * PX_PER_MIN}px`,
-          height: `${Math.max(pv ? pv.height : (p.endMin - p.startMin) * PX_PER_MIN, 18)}px`,
-          left: pv ? '0%' : `${(p.col / p.cols) * 100}%`,
-          width: pv ? '100%' : `${100 / p.cols}%`,
-          ...(pv && pv.date !== p.date
-            ? { transform: `translateX(${(days.indexOf(pv.date) - days.indexOf(p.date)) * 100}%)` }
-            : {}),
-        }}
+        style={pos}
         className={cn(
           'absolute overflow-hidden rounded-md border px-1.5 py-0.5 text-left text-xs hover:z-10 focus:z-10',
+          unsent && 'pr-14',
           past
             ? 'border-border-card bg-surface-raised text-muted'
             : 'border-transparent bg-primary-soft text-on-primary-soft',
@@ -737,6 +750,21 @@ function TimeGrid({
           />
         )}
       </button>
+    );
+    if (!unsent) return chip;
+    // the "In Inbox" link over the chip's corner: a sibling, never inside the button
+    return (
+      <Fragment key={o.recurring ? p.id : o.eventId}>
+        {chip}
+        <span style={pos} className="pointer-events-none absolute z-10">
+          <InInboxMarker
+            compact
+            id={o.eventId}
+            title={o.title}
+            className="pointer-events-auto absolute top-0.5 right-1"
+          />
+        </span>
+      </Fragment>
     );
   };
 
@@ -774,45 +802,60 @@ function TimeGrid({
         <div className="w-14 shrink-0 px-1 py-1 text-right text-xs text-muted">All day</div>
         <div className="grid flex-1 gap-y-0.5 py-1" style={template}>
           {band.map((b) => (
-            // eslint-disable-next-line no-restricted-syntax -- raw button: row target
-            <button
+            <div
               key={b.occurrence.recurring ? b.id : b.occurrence.eventId}
-              type="button"
-              data-event-link={b.occurrence.eventId}
-              data-occurrence={b.id}
-              aria-describedby={canDrag ? 'calendar-band-help' : undefined}
-              onBlur={onBlurEntry}
-              onKeyDown={onBandKey(b.occurrence, b.id)}
-              onPointerDown={(e: ReactPointerEvent) => {
-                if (!canDrag || e.button !== 0) return;
-                const col = colAt(e.clientX);
-                setDrag({
-                  id: b.id,
-                  mode: 'band',
-                  x: e.clientX,
-                  y: e.clientY,
-                  col: col ?? 0,
-                  deltaMin: 0,
-                  deltaDays: 0,
-                  moved: false,
-                });
-              }}
-              onClick={(e) => {
-                if (justDragged.current) {
-                  justDragged.current = false;
-                  e.preventDefault();
-                  return;
-                }
-                onOpenEvent(b.occurrence);
-              }}
               style={{
                 gridColumn: `${days.indexOf(b.from) + 1} / ${days.indexOf(b.to) + 2}`,
               }}
-              className="mx-0.5 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong"
+              className="relative mx-0.5 flex min-w-0"
             >
-              {b.occurrence.title}
-              <span className="sr-only">, all day</span>
-            </button>
+              {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
+              <button
+                type="button"
+                data-event-link={b.occurrence.eventId}
+                data-occurrence={b.id}
+                aria-describedby={canDrag ? 'calendar-band-help' : undefined}
+                onBlur={onBlurEntry}
+                onKeyDown={onBandKey(b.occurrence, b.id)}
+                onPointerDown={(e: ReactPointerEvent) => {
+                  if (!canDrag || e.button !== 0) return;
+                  const col = colAt(e.clientX);
+                  setDrag({
+                    id: b.id,
+                    mode: 'band',
+                    x: e.clientX,
+                    y: e.clientY,
+                    col: col ?? 0,
+                    deltaMin: 0,
+                    deltaDays: 0,
+                    moved: false,
+                  });
+                }}
+                onClick={(e) => {
+                  if (justDragged.current) {
+                    justDragged.current = false;
+                    e.preventDefault();
+                    return;
+                  }
+                  onOpenEvent(b.occurrence);
+                }}
+                className={cn(
+                  'min-w-0 flex-1 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong',
+                  b.occurrence.home === 'inbox' && 'pr-16',
+                )}
+              >
+                {b.occurrence.title}
+                <span className="sr-only">, all day</span>
+              </button>
+              {b.occurrence.home === 'inbox' && (
+                <InInboxMarker
+                  compact
+                  id={b.occurrence.eventId}
+                  title={b.occurrence.title}
+                  className="absolute top-1/2 right-1 -translate-y-1/2"
+                />
+              )}
+            </div>
           ))}
           {days.map((d, i) => (
             <ul
@@ -970,20 +1013,32 @@ function MonthGrid({
               {Number(d.slice(8, 10))}
             </span>
             {items.map(({ o, seg }) => (
-              // eslint-disable-next-line no-restricted-syntax -- raw button: row target
-              <button
-                key={`${o.eventId}|${o.key}`}
-                type="button"
-                data-event-link={o.eventId}
-                onClick={() => onOpenEvent(o)}
-                className="truncate rounded px-1 text-left text-xs text-ink hover:bg-surface-raised"
-              >
-                {seg && <span className="text-muted">{formatTime(seg.start)} </span>}
-                {o.title}
-                <span className="sr-only">
-                  {seg ? ` until ${formatTime(seg.end)}` : ', all day'}
-                </span>
-              </button>
+              <div key={`${o.eventId}|${o.key}`} className="relative flex min-w-0">
+                {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
+                <button
+                  type="button"
+                  data-event-link={o.eventId}
+                  onClick={() => onOpenEvent(o)}
+                  className={cn(
+                    'min-w-0 flex-1 truncate rounded px-1 text-left text-xs text-ink hover:bg-surface-raised',
+                    o.home === 'inbox' && 'pr-14',
+                  )}
+                >
+                  {seg && <span className="text-muted">{formatTime(seg.start)} </span>}
+                  {o.title}
+                  <span className="sr-only">
+                    {seg ? ` until ${formatTime(seg.end)}` : ', all day'}
+                  </span>
+                </button>
+                {o.home === 'inbox' && (
+                  <InInboxMarker
+                    compact
+                    id={o.eventId}
+                    title={o.title}
+                    className="absolute top-1/2 right-0.5 -translate-y-1/2"
+                  />
+                )}
+              </div>
             ))}
             {data.projects
               .filter((p) => p.deadline === d)
@@ -1056,6 +1111,9 @@ function ListView({
                     >
                       {b.occurrence.title}
                     </button>
+                    {b.occurrence.home === 'inbox' && (
+                      <InInboxMarker id={b.occurrence.eventId} title={b.occurrence.title} />
+                    )}
                   </li>
                 ))}
                 {segs.map((s) => (
@@ -1072,6 +1130,9 @@ function ListView({
                     >
                       {s.occurrence.title}
                     </button>
+                    {s.occurrence.home === 'inbox' && (
+                      <InInboxMarker id={s.occurrence.eventId} title={s.occurrence.title} />
+                    )}
                   </li>
                 ))}
                 {tasks.map((t) => (

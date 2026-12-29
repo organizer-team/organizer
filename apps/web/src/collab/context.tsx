@@ -121,3 +121,28 @@ export function useCollabPeers(session: CollabSession | null): Peer[] {
     session ? session.getPeers : () => noPeers,
   );
 }
+
+/**
+ * Resolves once the session has no unsynced edits (collab stored them), rejects after `timeoutMs`.
+ * The document page waits on it before a type change or a cross-kind restore, and before it leaves
+ * the editor after a live type change (CC-05 c3: the last edits are saved first).
+ */
+export function waitForSaved(session: CollabSession, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (session.getState().unsynced === 0) {
+      resolve();
+      return;
+    }
+    let unsubscribe = () => {};
+    const timer = setTimeout(() => {
+      unsubscribe();
+      reject(new Error('unsaved'));
+    }, timeoutMs);
+    unsubscribe = session.subscribe(() => {
+      if (session.getState().unsynced !== 0) return;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    });
+  });
+}

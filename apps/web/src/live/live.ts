@@ -2,7 +2,7 @@ import type { LiveStatus, StreamMessage } from '@organizer/shared';
 import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import { meKey, spacesKey } from '../api/hooks.ts';
-import { entityKey, entityMutationKey, listKey } from '../api/keys.ts';
+import { entityKey, entityMutationKey, itemKindKey, listKey } from '../api/keys.ts';
 import { cachedVersion, isPending } from '../lib/optimistic.ts';
 
 /**
@@ -216,6 +216,8 @@ const ITEM_KINDS = ['inbox', 'document', 'task', 'event'] as const;
  * resolves the item again), the new kind's object is refetched; link lists of its space too.
  */
 function applyKindChange(qc: QueryClient, id: string, kind: string, spaceId: string): void {
+  // an open panel or document page of this id switches to the new kind in place
+  qc.setQueryData(itemKindKey(id), kind);
   const keys = new Map<string, QueryKey>();
   for (const k of ITEM_KINDS) {
     for (const key of keysFor(k, id, spaceId)) keys.set(JSON.stringify(key), key);

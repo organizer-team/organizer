@@ -1,3 +1,5 @@
+import { useItemMenu } from '../item/ItemMenu.tsx';
+import { StaleKindRedirect } from '../item/KindSwitch.tsx';
 import {
   CompleteTaskResult,
   Task,
@@ -922,6 +924,7 @@ function TaskBody({
   const author = useAuthors(spaceId);
   const me = useMe();
   const { save, complete } = useTaskSaver(spaceId, taskId);
+  const itemMenu = useItemMenu(spaceId);
   const [asking, setAsking] = useState(false);
   const ids = { status: useId(), due: useId(), assignee: useId() };
   const repeatAnchor = useRef<HTMLButtonElement>(null);
@@ -939,7 +942,9 @@ function TaskBody({
       </p>
     );
   // also when a copy is cached: trashed or lost meanwhile (a refetch after a live event) is not editable
-  if (taskQ.isError && isNotFound(taskQ.error)) return <Unavailable id={taskId} />;
+  if (taskQ.isError && isNotFound(taskQ.error))
+    // an old task URL of an item that has another kind now redirects (CC-06)
+    return <StaleKindRedirect id={taskId} own="task" fallback={<Unavailable id={taskId} />} />;
   if (taskQ.isError && !taskQ.data) {
     return (
       <div className="flex flex-col items-center gap-3 py-6 text-center">
@@ -994,10 +999,23 @@ function TaskBody({
             onSave={(title, base) => save({ title }, base)}
           />
         </div>
+        {itemMenu.dialog}
         <TaskActions
           title={task.title}
           canEdit={canEdit}
           archived={archived}
+          extra={itemMenu.items(
+            {
+              type: 'task',
+              id: task.id,
+              title: task.title,
+              version: task.version,
+              home: task.home,
+              folderId: task.folderId,
+            },
+            // hidden for viewers and archived tasks (CC-05 c5); in the Inbox its tabs change the type
+            { canEdit: !readOnly, dueDate: task.dueDate, changeType: task.home !== 'inbox' },
+          )}
           onUnarchive={() => {
             api
               .request('POST', `/api/tasks/${task.id}/unarchive`, { schema: Task })
@@ -1294,6 +1312,7 @@ export function TaskActions({
   onUnarchive,
   onDelete,
   onCopy,
+  extra,
 }: {
   title: string;
   canEdit: boolean;
@@ -1302,6 +1321,8 @@ export function TaskActions({
   onUnarchive: () => void;
   onDelete: () => void;
   onCopy: () => void;
+  /** Change type › and Create project / area from this… (`useItemMenu`, PR 13). */
+  extra?: ReactNode;
 }) {
   const item =
     'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
@@ -1317,6 +1338,8 @@ export function TaskActions({
           align="end"
           className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
         >
+          {/* Change type ›, Create project / area from this… first (P13ChangeType) */}
+          {extra}
           <Menu.Item className={item} onSelect={onCopy}>
             Copy link
           </Menu.Item>

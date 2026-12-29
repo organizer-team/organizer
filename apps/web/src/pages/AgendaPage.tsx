@@ -1,3 +1,4 @@
+import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import type {
   AgendaDeadline,
   AgendaEvent,
@@ -616,6 +617,7 @@ function TaskRow({
             {task.title}
           </Link>
           {task.isRoutine && repeatIcon}
+          {task.home === 'inbox' && <InInboxMarker id={task.id} title={task.title} />}
         </>
       }
       metaText={meta(status, locationOf(task))}
@@ -670,6 +672,7 @@ function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }
             {event.title}
           </Link>
           {event.recurring && repeatIcon}
+          {event.home === 'inbox' && <InInboxMarker id={event.id} title={event.title} />}
         </>
       }
       metaText={meta(

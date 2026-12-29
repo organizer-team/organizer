@@ -3,7 +3,6 @@ import {
   ItemLinksResponse,
   Link,
   ResolveResult,
-  RevisionsPage,
   Task,
   type AreaLinksResponse,
   type LinkedItem,
@@ -11,13 +10,7 @@ import {
   type TaskListEntry,
   type TaskStatus,
 } from '@organizer/shared';
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-  type QueryClient,
-} from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { applyOptimistic, markPending, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
@@ -380,45 +373,4 @@ export function useToggleItemLink(
 /** The task panel's link editor (`useToggleItemLink` for a task). */
 export function useToggleTaskLink(spaceId: string, taskId: string) {
   return useToggleItemLink(spaceId, 'task', taskId);
-}
-
-export const taskRevisionsKey = (id: string) => [...entityKey('task', id), 'revisions'] as const;
-
-/**
- * One page of `GET /api/tasks/:id/revisions` with only the revisions of this kind (capture-classify.md
- * 7: an item's list has every kind it had; other kinds are not shown, previewed or restored here yet,
- * PR 13). A page left empty by the filter is followed by the next one, so the list never stops early;
- * a short page keeps its `nextCursor` ("Load more").
- */
-async function ownKindPage(
-  get: (cursor: string | null) => Promise<RevisionsPage>,
-  cursor: string | null,
-): Promise<RevisionsPage> {
-  for (;;) {
-    const page = await get(cursor);
-    const items = page.items.filter((r) => r.entityKind === 'task');
-    if (items.length > 0 || page.nextCursor === null) return { items, nextCursor: page.nextCursor };
-    cursor = page.nextCursor;
-  }
-}
-
-/** `GET /api/tasks/:id/revisions`, newest first, 100 per page ("Load more"). */
-export function useTaskRevisions(id: string, enabled: boolean) {
-  const api = useApi();
-  return useInfiniteQuery({
-    queryKey: taskRevisionsKey(id),
-    enabled: enabled && id !== '' && id !== NEW_TASK,
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) =>
-      ownKindPage(
-        (c) =>
-          api.request(
-            'GET',
-            `/api/tasks/${id}/revisions${c ? `?cursor=${encodeURIComponent(c)}` : ''}`,
-            { schema: RevisionsPage },
-          ),
-        pageParam,
-      ),
-    getNextPageParam: (last) => last.nextCursor,
-  });
 }

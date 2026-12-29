@@ -39,7 +39,7 @@ function tasksApi(
   const seen: URL[] = [];
   server.use(
     http.get(`${API}/api/spaces/${spaceId}/counts`, () =>
-      HttpResponse.json({ inbox: 0, projects: 0, areas: 0, tasks: 0, ...chips }),
+      HttpResponse.json({ inbox: 0, inboxReady: 0, projects: 0, areas: 0, tasks: 0, ...chips }),
     ),
     http.get(`${API}/api/spaces/${spaceId}/members`, () => HttpResponse.json({ members: [] })),
     http.get(`${API}/api/spaces/${spaceId}/tasks`, ({ request }) => {
@@ -131,7 +131,9 @@ describe('Tasks screen', () => {
       'href',
       `/s/${personalSpace.id}/projects/${uuid(1001)}`,
     );
-    expect(screen.getAllByText('Inbox')).toHaveLength(1);
+    // an unsent task (home inbox) carries the "In Inbox" marker instead of the home chip (P13Markers)
+    expect(screen.queryByText('Inbox')).toBeNull();
+    expect(screen.getAllByRole('link', { name: /^In Inbox: open / }).length).toBeGreaterThan(0);
     expect(screen.queryByText('Resources')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Assignee' }));
     await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Me' }));
@@ -311,6 +313,43 @@ describe('Tasks screen', () => {
     tasksApi([[taskEntry(1, { dueDate: '2020-01-02' })]]);
     renderTasks();
     expect(await screen.findByText(/Overdue · /)).toHaveClass('text-danger');
+  });
+
+  it('row ⋯: Change type › (filed task) and Create project / area first, then the statuses (PR 13)', async () => {
+    const filed = taskEntry(1, { home: 'tasks', dueDate: '2030-01-08' });
+    const unsent = taskEntry(2, { home: 'inbox', dueDate: '2030-01-09' });
+    tasksApi([[filed, unsent]]);
+    const posts: unknown[] = [];
+    server.use(
+      http.post(`${API}/api/items/:id/kind`, async ({ request }) => {
+        posts.push(await request.json());
+        return HttpResponse.json({ error: 'conflict' }, { status: 409 });
+      }),
+    );
+    renderTasks();
+    await userEvent.click(
+      await screen.findByRole('button', { name: `Actions for ${filed.title}` }),
+    );
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual([
+      'Change type',
+      'Create project from this…',
+      'Create area from this…',
+      'Mark as In progress',
+    ]);
+    await userEvent.click(screen.getByRole('menuitem', { name: /Change type/ }));
+    const sub = await screen.findByRole('menu', { name: 'Change type' });
+    expect(sub).toHaveTextContent('It will move back to the Inbox');
+    expect(within(sub).getByRole('menuitem', { name: /^Event/ })).toHaveTextContent(
+      /Event · all-day \w{3} 8 Jan/,
+    );
+    await userEvent.click(within(sub).getByRole('menuitem', { name: /^Event/ }));
+    await waitFor(() => expect(posts).toEqual([expect.objectContaining({ kind: 'event' })]));
+    await userEvent.keyboard('{Escape}');
+    // an unsent task changes its type in the Inbox (its tabs): no Change type here
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${unsent.title}` }));
+    await screen.findAllByRole('menuitem');
+    expect(screen.queryByRole('menuitem', { name: /Change type/ })).toBeNull();
+    expect(screen.getByRole('menuitem', { name: 'Create project from this…' })).toBeVisible();
   });
 
   it('checkbox: done at once, Undo patches the status back', async () => {

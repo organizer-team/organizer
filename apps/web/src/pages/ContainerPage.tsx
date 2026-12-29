@@ -1,3 +1,5 @@
+import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
+import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { LinkedItem } from '@organizer/shared';
 import { generateKeyBetween } from 'fractional-indexing';
 import { CalendarDays, FileText, Inbox, Plus } from 'lucide-react';
@@ -43,7 +45,7 @@ import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { SortableList } from '../components/SortableList.tsx';
-import { Button, HeaderAction } from '../components/ui/button.tsx';
+import { Button, HeaderAction, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
 import { Modal } from '../components/ui/dialog.tsx';
 import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
 import { linkedDocumentMeta, linkedEventMeta, linkedTaskMeta } from '../lib/container-meta.ts';
@@ -96,9 +98,12 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [linking, setLinking] = useState(false);
+  /** The project page's filter (P13ProjectInbox, decision 64). */
+  const [filter, setFilter] = useState<PageFilter>('all');
   const quick = useQuickCheck(spaceId);
   const setStatus = useSetTaskStatus(spaceId);
   const unlink = useUnlinkTask(spaceId, { type: kind, id });
+  const itemMenu = useItemMenu(spaceId);
   const panelLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
   const createDocument = useCreateDocument(spaceId);
@@ -169,6 +174,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
 
   return (
     <Page width="wide">
+      {itemMenu.dialog}
       <PageHeader
         title={object.title}
         titleEditor={
@@ -285,219 +291,264 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         </section>
       )}
 
+      {isProject && (
+        <ProjectFilter
+          value={filter}
+          onChange={setFilter}
+          counts={{
+            inbox: inboxEntries.length,
+            task: tasks.length,
+            document: docs.length,
+            event: events.length,
+          }}
+        />
+      )}
+      {/* neutral inbox entries linked here: the project's Inbox group, the area's strip */}
+      {inboxEntries.length > 0 && (filter === 'all' || filter === 'inbox') && (
+        <InboxEntryItems spaceId={spaceId} items={inboxEntries} strip={!isProject} />
+      )}
+
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
-        <ItemSection
-          title="Tasks"
-          kind="task"
-          spaceId={spaceId}
-          owner={{ type: kind, id }}
-          canEdit={canEdit}
-          count={tasks.length}
-          heading={
-            isProject
-              ? `Tasks · ${tasks.length}`
-              : `Tasks · ${tasks.filter((t) => t.status !== 'done').length} open`
-          }
-          action={
-            canEdit && (
-              <HeaderButton
-                onClick={() =>
-                  tasksRef.current
-                    ?.querySelector<HTMLElement>('textarea, input[type="text"], input:not([type])')
-                    ?.focus()
-                }
-              >
-                <span aria-hidden="true">+ </span>Add task
-              </HeaderButton>
-            )
-          }
-          addRef={tasksRef}
-          add={
-            <QuickAddTask
-              spaceId={spaceId}
-              defaults={{ linkTo: [{ type: kind, id }] }}
-              onOpen={(task) => {
-                const l = panelLink(task.id);
-                void navigate(l.to, { state: l.state, replace: l.replace });
-              }}
-            />
-          }
-        >
-          <SortableList
-            aria-label="Linked tasks"
-            items={tasks}
-            getId={(t) => t.id}
-            getLabel={(t) => t.title}
-            enabled={canEdit}
-            onMove={onMoveTask}
-            className="flex flex-col divide-y divide-border"
-            renderItem={(t, handle) => (
-              <div className="flex min-h-10 items-center gap-2 py-1">
-                {handle}
-                {canEdit ? (
-                  <Checkbox
-                    className="size-4"
-                    checked={t.status === 'done'}
-                    aria-label={`Done: ${t.title}`}
-                    onChange={() => onCheck(t)}
-                  />
-                ) : (
-                  <span className="sr-only">{t.status === 'done' ? 'Done' : 'Not done'}</span>
-                )}
-                <Link
-                  {...(() => {
-                    const l = panelLink(t.id);
-                    return { to: l.to, state: l.state, replace: l.replace };
-                  })()}
-                  data-task-link={t.id}
-                  className={cn(
-                    'min-w-0 flex-1 truncate text-sm hover:underline',
-                    t.status === 'done' && 'text-muted line-through',
-                  )}
-                >
-                  {t.title}
-                </Link>
-                {t.status === 'in_progress' && (
-                  <span className="shrink-0 text-xs text-muted">In progress</span>
-                )}
-                {(() => {
-                  const meta = linkedTaskMeta(t, { withRule: !isProject });
-                  return (
-                    meta.text && (
-                      <span
-                        className={cn(
-                          'shrink-0 text-xs',
-                          meta.overdue ? 'font-semibold text-danger' : 'text-muted',
-                        )}
-                      >
-                        {meta.text}
-                      </span>
-                    )
-                  );
-                })()}
-                {isProject && t.assigneeId && (
-                  <span title={authorOf(t.assigneeId).name}>
-                    <Avatar
-                      name={authorOf(t.assigneeId).name}
-                      url={authorOf(t.assigneeId).avatarUrl}
-                      className="size-6 text-[10px]"
-                    />
-                  </span>
-                )}
-                {canEdit && t.status !== undefined && t.version !== undefined && (
-                  <TaskRowMenu
-                    title={t.title}
-                    status={t.status}
-                    onStatus={(status) =>
-                      setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
-                    }
-                    removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
-                    onRemove={() => unlink.mutate(t)}
-                  />
-                )}
-              </div>
-            )}
-          />
-        </ItemSection>
-        <div className="flex min-w-0 flex-col gap-6">
+        {(filter === 'all' || filter === 'task') && (
           <ItemSection
-            title="Documents"
-            kind="document"
+            title="Tasks"
+            kind="task"
             spaceId={spaceId}
             owner={{ type: kind, id }}
             canEdit={canEdit}
-            count={docs.length}
-            inlineAdd={false}
-            action={
-              canEdit && (
-                <span className="flex items-center gap-1 text-[13px]">
-                  <HeaderButton
-                    aria-label="New document"
-                    disabled={createDocument.isPending}
-                    onClick={() =>
-                      // stored in Resources and linked; opened with the cursor in the title
-                      createDocument.mutate(
-                        { linkTo: [{ type: kind, id }] },
-                        {
-                          onSuccess: (d) =>
-                            void navigate(documentPath(spaceId, d.id), {
-                              state: {
-                                from: { path: base, label: object.title },
-                                focusTitle: true,
-                              },
-                            }),
-                        },
-                      )
-                    }
-                  >
-                    <span aria-hidden="true">+ </span>New
-                  </HeaderButton>
-                  <span aria-hidden="true" className="text-muted">
-                    ·
-                  </span>
-                  <HeaderButton onClick={() => setLinkingDocs(true)}>Link existing</HeaderButton>
-                </span>
-              )
+            count={tasks.length}
+            heading={
+              isProject
+                ? `Tasks · ${tasks.length}`
+                : `Tasks · ${tasks.filter((t) => t.status !== 'done').length} open`
             }
-          >
-            <DocumentItems
-              spaceId={spaceId}
-              items={docs}
-              from={{ path: base, label: object.title }}
-            />
-          </ItemSection>
-          <ItemSection
-            title="Events"
-            kind="event"
-            spaceId={spaceId}
-            owner={{ type: kind, id }}
-            canEdit={canEdit}
-            count={events.length}
-            inlineAdd={false}
             action={
               canEdit && (
                 <HeaderButton
-                  aria-label="Add event"
                   onClick={() =>
-                    void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
+                    tasksRef.current
+                      ?.querySelector<HTMLElement>(
+                        'textarea, input[type="text"], input:not([type])',
+                      )
+                      ?.focus()
                   }
                 >
-                  <span aria-hidden="true">+ </span>Add event
+                  <span aria-hidden="true">+ </span>Add task
                 </HeaderButton>
               )
             }
+            addRef={tasksRef}
+            add={
+              <QuickAddTask
+                spaceId={spaceId}
+                defaults={{ linkTo: [{ type: kind, id }] }}
+                onOpen={(task) => {
+                  const l = panelLink(task.id);
+                  void navigate(l.to, { state: l.state, replace: l.replace });
+                }}
+              />
+            }
           >
-            <ul className="flex flex-col divide-y divide-border">
-              {events.map((i) => {
-                const l = eventLink(i.id);
-                const when = linkedEventMeta(i);
-                return (
-                  <li key={i.linkId} className="flex min-h-10 items-center gap-3 py-1 text-sm">
-                    {when ? (
-                      <span className="w-20 shrink-0 text-xs font-semibold text-ink">
-                        {when.date}
-                      </span>
-                    ) : (
-                      <CalendarDays aria-hidden="true" className="size-4 text-muted" />
+            <SortableList
+              aria-label="Linked tasks"
+              items={tasks}
+              getId={(t) => t.id}
+              getLabel={(t) => t.title}
+              enabled={canEdit}
+              onMove={onMoveTask}
+              className="flex flex-col divide-y divide-border"
+              renderItem={(t, handle) => (
+                <div className="flex min-h-10 items-center gap-2 py-1">
+                  {handle}
+                  {canEdit ? (
+                    <Checkbox
+                      className="size-4"
+                      checked={t.status === 'done'}
+                      aria-label={`Done: ${t.title}`}
+                      onChange={() => onCheck(t)}
+                    />
+                  ) : (
+                    <span className="sr-only">{t.status === 'done' ? 'Done' : 'Not done'}</span>
+                  )}
+                  <Link
+                    {...(() => {
+                      const l = panelLink(t.id);
+                      return { to: l.to, state: l.state, replace: l.replace };
+                    })()}
+                    data-task-link={t.id}
+                    className={cn(
+                      'min-w-0 flex-1 truncate text-sm hover:underline',
+                      t.status === 'done' && 'text-muted line-through',
                     )}
-                    <Link
-                      to={l.to}
-                      state={l.state}
-                      replace={l.replace}
-                      data-event-link={i.id}
-                      className="truncate hover:underline"
-                    >
-                      {i.title || 'Untitled'}
-                    </Link>
-                    {when && (
-                      <span className="ml-auto shrink-0 text-xs text-muted">{when.time}</span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                  >
+                    {t.title}
+                  </Link>
+                  {t.home === 'inbox' && (
+                    <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
+                  )}
+                  {t.status === 'in_progress' && (
+                    <span className="shrink-0 text-xs text-muted">In progress</span>
+                  )}
+                  {(() => {
+                    const meta = linkedTaskMeta(t, { withRule: !isProject });
+                    return (
+                      meta.text && (
+                        <span
+                          className={cn(
+                            'shrink-0 text-xs',
+                            meta.overdue ? 'font-semibold text-danger' : 'text-muted',
+                          )}
+                        >
+                          {meta.text}
+                        </span>
+                      )
+                    );
+                  })()}
+                  {isProject && t.assigneeId && (
+                    <span title={authorOf(t.assigneeId).name}>
+                      <Avatar
+                        name={authorOf(t.assigneeId).name}
+                        url={authorOf(t.assigneeId).avatarUrl}
+                        className="size-6 text-[10px]"
+                      />
+                    </span>
+                  )}
+                  {canEdit && t.status !== undefined && t.version !== undefined && (
+                    <TaskRowMenu
+                      title={t.title}
+                      status={t.status}
+                      onStatus={(status) =>
+                        setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
+                      }
+                      removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
+                      onRemove={() => unlink.mutate(t)}
+                      extra={itemMenu.items(
+                        {
+                          type: 'task',
+                          id: t.id,
+                          title: t.title,
+                          version: t.version,
+                          home: t.home ?? 'tasks',
+                          folderId: null,
+                        },
+                        {
+                          canEdit,
+                          dueDate: t.dueDate,
+                          changeType: (t.home ?? 'tasks') !== 'inbox',
+                        },
+                      )}
+                    />
+                  )}
+                </div>
+              )}
+            />
           </ItemSection>
-          {inboxEntries.length > 0 && <InboxEntryItems spaceId={spaceId} items={inboxEntries} />}
+        )}
+        <div className="flex min-w-0 flex-col gap-6">
+          {(filter === 'all' || filter === 'document') && (
+            <ItemSection
+              title="Documents"
+              kind="document"
+              spaceId={spaceId}
+              owner={{ type: kind, id }}
+              canEdit={canEdit}
+              count={docs.length}
+              inlineAdd={false}
+              action={
+                canEdit && (
+                  <span className="flex items-center gap-1 text-[13px]">
+                    <HeaderButton
+                      aria-label="New document"
+                      disabled={createDocument.isPending}
+                      onClick={() =>
+                        // stored in Resources and linked; opened with the cursor in the title
+                        createDocument.mutate(
+                          { linkTo: [{ type: kind, id }] },
+                          {
+                            onSuccess: (d) =>
+                              void navigate(documentPath(spaceId, d.id), {
+                                state: {
+                                  from: { path: base, label: object.title },
+                                  focusTitle: true,
+                                },
+                              }),
+                          },
+                        )
+                      }
+                    >
+                      <span aria-hidden="true">+ </span>New
+                    </HeaderButton>
+                    <span aria-hidden="true" className="text-muted">
+                      ·
+                    </span>
+                    <HeaderButton onClick={() => setLinkingDocs(true)}>Link existing</HeaderButton>
+                  </span>
+                )
+              }
+            >
+              <DocumentItems
+                spaceId={spaceId}
+                items={docs}
+                from={{ path: base, label: object.title }}
+              />
+            </ItemSection>
+          )}
+          {(filter === 'all' || filter === 'event') && (
+            <ItemSection
+              title="Events"
+              kind="event"
+              spaceId={spaceId}
+              owner={{ type: kind, id }}
+              canEdit={canEdit}
+              count={events.length}
+              inlineAdd={false}
+              action={
+                canEdit && (
+                  <HeaderButton
+                    aria-label="Add event"
+                    onClick={() =>
+                      void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
+                    }
+                  >
+                    <span aria-hidden="true">+ </span>Add event
+                  </HeaderButton>
+                )
+              }
+            >
+              <ul className="flex flex-col divide-y divide-border">
+                {events.map((i) => {
+                  const l = eventLink(i.id);
+                  const when = linkedEventMeta(i);
+                  return (
+                    <li key={i.linkId} className="flex min-h-10 items-center gap-3 py-1 text-sm">
+                      {when ? (
+                        <span className="w-20 shrink-0 text-xs font-semibold text-ink">
+                          {when.date}
+                        </span>
+                      ) : (
+                        <CalendarDays aria-hidden="true" className="size-4 text-muted" />
+                      )}
+                      <Link
+                        to={l.to}
+                        state={l.state}
+                        replace={l.replace}
+                        data-event-link={i.id}
+                        className="truncate hover:underline"
+                      >
+                        {i.title || 'Untitled'}
+                      </Link>
+                      {i.home === 'inbox' && (
+                        <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
+                      )}
+                      {when && (
+                        <span className="ml-auto shrink-0 text-xs text-muted">{when.time}</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </ItemSection>
+          )}
         </div>
       </div>
 
@@ -561,6 +612,9 @@ function DocumentItems({
           >
             {i.title || 'Untitled'}
           </Link>
+          {i.home === 'inbox' && (
+            <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
+          )}
           {linkedDocumentMeta(i) && (
             <span className="ml-auto shrink-0 text-xs text-muted">{linkedDocumentMeta(i)}</span>
           )}
@@ -570,37 +624,123 @@ function DocumentItems({
   );
 }
 
+type PageFilter = 'all' | 'inbox' | 'task' | 'document' | 'event';
+
+const FILTERS: { value: PageFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'inbox', label: 'Inbox' },
+  { value: 'task', label: 'Tasks' },
+  { value: 'document', label: 'Documents' },
+  { value: 'event', label: 'Events' },
+];
+
 /**
- * Linked inbox entries (capture-classify PR 7): shown only when there are some; an entry stays in
- * the Inbox, so its row leads there (no entry page yet).
+ * The project page's filter (P13ProjectInbox, decision 64): All / Inbox / Tasks / Documents /
+ * Events with their counts; "Inbox" is the neutral inbox entries linked to the project (configured
+ * items show under their own type with the "In Inbox" marker).
  */
-export function InboxEntryItems({ spaceId, items }: { spaceId: string; items: LinkedItem[] }) {
+export function ProjectFilter({
+  value,
+  onChange,
+  counts,
+}: {
+  value: PageFilter;
+  onChange: (v: PageFilter) => void;
+  counts: Record<Exclude<PageFilter, 'all'>, number>;
+}) {
+  return (
+    <div role="group" aria-label="Show" className={cn(segmentedGroup, 'mt-4 w-fit flex-wrap')}>
+      {FILTERS.map((f) => (
+        <Button
+          key={f.value}
+          variant={null}
+          size={null}
+          type="button"
+          aria-pressed={value === f.value}
+          className={segmentedItem(value === f.value)}
+          onClick={() => onChange(f.value)}
+        >
+          {f.label}
+          {f.value !== 'all' && (
+            <>
+              {' '}
+              <span className="text-muted">· {counts[f.value]}</span>
+            </>
+          )}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Linked inbox entries (capture-classify PR 7, PR 13): shown only when there are some; an entry stays
+ * in the Inbox, its "In Inbox" marker opens its panel there. On a project page the Inbox group; on
+ * an area page (`strip`, P13AreaStrip) the expandable "Inbox · N" strip above the columns.
+ */
+export function InboxEntryItems({
+  spaceId,
+  items,
+  strip = false,
+}: {
+  spaceId: string;
+  items: LinkedItem[];
+  strip?: boolean;
+}) {
+  const [open, setOpen] = useState(true);
+  const listId = useId();
   return (
     <section
       aria-label="Inbox entries"
-      className="overflow-hidden rounded-xl border border-border-card bg-surface-raised"
+      className="mt-4 overflow-hidden rounded-xl border border-border-card bg-surface-raised"
     >
-      <div className="border-b border-border px-4 py-3">
-        <h2 className="text-[15px] font-semibold text-ink">Inbox · {items.length}</h2>
-      </div>
-      <ul className="flex flex-col divide-y divide-border px-4 py-3">
-        {items.map((i) => (
-          <li
-            key={i.linkId}
-            data-inbox-entry={i.id}
-            className="flex min-h-10 items-center gap-2 py-1 text-sm"
+      {/* the area's strip has the "needs filing" colour of the In Inbox marker (attention) */}
+      <div
+        className={cn(
+          'flex items-center gap-2 border-b border-border px-4 py-3',
+          strip && 'bg-attention text-attention-ink',
+        )}
+      >
+        <Inbox aria-hidden="true" className={cn('size-4', strip ? 'text-current' : 'text-muted')} />
+        <h2 className={cn('text-[15px] font-semibold', strip ? 'text-current' : 'text-ink')}>
+          Inbox · {items.length}
+          {strip && (
+            <>
+              {' '}
+              <span className="font-normal">not sorted yet</span>
+            </>
+          )}
+        </h2>
+        {strip && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto text-current"
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => setOpen((o) => !o)}
           >
-            <Inbox aria-hidden="true" className="size-4 text-muted" />
-            <span className="truncate">{inboxEntryLabel(i)}</span>
-            <Link
-              to={`/s/${spaceId}/inbox`}
-              className="ml-auto shrink-0 text-xs text-muted hover:underline"
+            {open ? 'Hide' : 'Show'}
+          </Button>
+        )}
+      </div>
+      {open && (
+        <ul id={listId} className="flex flex-col divide-y divide-border px-4 py-2">
+          {items.map((i) => (
+            <li
+              key={i.linkId}
+              data-inbox-entry={i.id}
+              className="flex min-h-10 items-center gap-2 py-1 text-sm"
             >
-              In Inbox
-            </Link>
-          </li>
-        ))}
-      </ul>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{inboxEntryLabel(i)}</span>
+                <span className="text-xs text-muted">Inbox entry</span>
+              </span>
+              <InInboxMarker spaceId={spaceId} id={i.id} title={inboxEntryLabel(i)} />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

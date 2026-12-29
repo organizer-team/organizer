@@ -1,3 +1,5 @@
+import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
+import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowDownUp, MoreHorizontal } from 'lucide-react';
@@ -385,6 +387,7 @@ export function TaskGroups({
   // stays in place until the refetch.
   const link = usePanelLink(`/s/${spaceId}/tasks`);
   const setStatus = useSetTaskStatus(spaceId);
+  const itemMenu = useItemMenu(spaceId);
   const groups: { status: TaskStatus; rows: TaskListEntry[] }[] = [];
   for (const t of items) {
     const last = groups.at(-1);
@@ -393,6 +396,7 @@ export function TaskGroups({
   }
   return (
     <div className="flex flex-col gap-6">
+      {itemMenu.dialog}
       {groups.map((g, i) => (
         <Fragment key={`${g.status}-${i}`}>
           <div>
@@ -420,6 +424,18 @@ export function TaskGroups({
                         onStatus={(status) =>
                           setStatus.mutate({ id: t.id, version: t.version, status })
                         }
+                        extra={itemMenu.items(
+                          {
+                            type: 'task',
+                            id: t.id,
+                            title: t.title,
+                            version: t.version,
+                            home: t.home,
+                            folderId: t.folderId,
+                          },
+                          // Change type is for filed items; an unsent one changes in the Inbox
+                          { canEdit, dueDate: t.dueDate, changeType: t.home !== 'inbox' },
+                        )}
                       />
                     ) : null
                   }
@@ -488,6 +504,9 @@ function TaskRow({
           >
             {task.title}
           </Link>
+          {task.home === 'inbox' && (
+            <InInboxMarker spaceId={spaceId} id={task.id} title={task.title} />
+          )}
         </div>
         {descriptions && task.description !== '' && (
           <p className="line-clamp-2 text-[13px] whitespace-pre-line text-muted">
@@ -502,7 +521,10 @@ function TaskRow({
               title: l.title,
               to: `/s/${spaceId}/${l.kind === 'project' ? 'projects' : 'areas'}/${l.id}`,
             }))
-          : [{ key: 'home', title: place, to: null as string | null }]
+          : // an unsent task: the "In Inbox" marker names its place
+            task.home === 'inbox'
+            ? []
+            : [{ key: 'home', title: place, to: null as string | null }]
         ).map((c, i) => {
           const text = `${task.repeatRule && i === 0 ? 'Routine · ' : ''}${c.title}`;
           const cls = 'rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft';
@@ -546,8 +568,9 @@ function TaskRow({
 }
 
 /**
- * A task row's menu: the statuses other than the current one (Done is the checkbox, so a done task
- * offers To do and In progress), and on project and area pages "Remove from project/area".
+ * A task row's menu: Change type › and Create project / area from this… (`extra`, PR 13), the
+ * statuses other than the current one (Done is the checkbox, so a done task offers To do and In
+ * progress), and on project and area pages "Remove from project/area".
  */
 export function TaskRowMenu({
   title,
@@ -555,12 +578,14 @@ export function TaskRowMenu({
   onStatus,
   onRemove,
   removeLabel,
+  extra,
 }: {
   title: string;
   status: TaskStatus;
   onStatus: (s: TaskStatus) => void;
   onRemove?: () => void;
   removeLabel?: string;
+  extra?: ReactNode;
 }) {
   const item =
     'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
@@ -576,6 +601,7 @@ export function TaskRowMenu({
           align="end"
           className="z-50 min-w-44 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
         >
+          {extra}
           {status !== 'todo' && (
             <Menu.Item className={item} onSelect={() => onStatus('todo')}>
               Mark as To do

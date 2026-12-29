@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project page with Inbox group</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}a:hover{color:#26399A}button{display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1.2;box-sizing:border-box}</style>
+</helmet>
+<div style="width: 100%; min-height: 1000px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative">
+  <dc-import name="Sidebar" active="projects" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; position: relative">
+    <header style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 28px 48px 20px; border-bottom: 1px solid #EEE6F0">
+      <div style="flex: 1; min-width: 240px"><h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Move to the new flat</h1><p style="margin: 4px 0 0; font-size: 14px; color: #6B5C7A">Project · due 31 Jan 2027 · Home</p></div>
+    </header>
+    <div style="padding: 20px 48px 40px; display: flex; flex-direction: column; gap: 20px; max-width: 960px; width: 100%; box-sizing: border-box">
+      <div role="tablist" aria-label="Show" style="display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: #F3EDF5; width: fit-content"><button role="tab" aria-selected="true" style="min-height: 34px; padding: 0 12px; border: none; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 600; color: #2E1F3F">All</button><button role="tab" aria-selected="false" style="min-height: 34px; padding: 0 12px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; font-weight: 400; color: #2E1F3F">Inbox · 2</button><button role="tab" aria-selected="false" style="min-height: 34px; padding: 0 12px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; font-weight: 400; color: #2E1F3F">Tasks · 3</button><button role="tab" aria-selected="false" style="min-height: 34px; padding: 0 12px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; font-weight: 400; color: #2E1F3F">Documents · 2</button><button role="tab" aria-selected="false" style="min-height: 34px; padding: 0 12px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; font-weight: 400; color: #2E1F3F">Events · 1</button></div>
+      <section><h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Inbox · 2</h2><ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF; overflow: hidden">
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #F3EDF5; color: #6B5C7A; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4M4 13l3-8h10l3 8v6H4z"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Ask the landlord about the parking spot</span><span style="font-size: 12px; color: #6B5C7A">Inbox entry · captured today</span></span><a href="#" style="display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 999px; background: #FFF5E6; color: #7A4E12; font-size: 12px; font-weight: 600; text-decoration: none">In Inbox</a></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #F3EDF5; color: #6B5C7A; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 13h4l2 3h4l2-3h4M4 13l3-8h10l3 8v6H4z"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Compare internet providers</span><span style="font-size: 12px; color: #6B5C7A">Inbox entry · yesterday</span></span><a href="#" style="display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 999px; background: #FFF5E6; color: #7A4E12; font-size: 12px; font-weight: 600; text-decoration: none">In Inbox</a></li>
+      </ul></section>
+      <section><h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Tasks · 3</h2><ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF; overflow: hidden">
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Book the van for the move</span><span style="font-size: 12px; color: #6B5C7A">Due Mon 5 Jan</span></span><a href="#" style="display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 999px; background: #FFF5E6; color: #7A4E12; font-size: 12px; font-weight: 600; text-decoration: none">In Inbox</a></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Cancel the old electricity contract</span><span style="font-size: 12px; color: #6B5C7A">Due Fri 15 Jan</span></span></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Pack the books</span><span style="font-size: 12px; color: #6B5C7A">No due date</span></span></li>
+      </ul></section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

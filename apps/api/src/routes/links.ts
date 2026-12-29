@@ -60,6 +60,7 @@ interface LinkedRow {
   start_date?: string | null;
   deadline?: string | null;
   first_line?: string | null;
+  home?: string | null;
 }
 
 const isoOf = (d: Date | string) => new Date(d).toISOString();
@@ -81,6 +82,8 @@ function extras(r: LinkedRow) {
   }
   if (r.type === 'project' && r.deadline !== undefined) out.deadline = r.deadline;
   if (r.type === 'inbox') out.firstLine = r.first_line ?? '';
+  // items: their home (`inbox` for a configured, unsent item: the "In Inbox" marker, PR 13)
+  if (r.home !== undefined && r.home !== null) out.home = r.home;
   return out;
 }
 
@@ -115,7 +118,8 @@ async function linkedItems(
            ${kind === 'event' ? sql`t.end_at` : sql`null::timestamptz`} as ends_at,
            ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
            ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date,
-           ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
+           ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line,
+           t.home::text as home
       from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${activeInList(kind)}`;
   const { rows } = await sql<LinkedRow>`

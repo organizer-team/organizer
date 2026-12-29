@@ -1,3 +1,4 @@
+import { MultiPicker } from './ui/multi-picker.tsx';
 import {
   Area,
   Project,
@@ -24,7 +25,7 @@ import {
 import { showToast } from '../lib/toast.ts';
 import { Button } from './ui/button.tsx';
 import { Modal } from './ui/dialog.tsx';
-import { Checkbox, DateInput, Radio, TextArea, TextInput } from './ui/field.tsx';
+import { DateInput, Radio, TextArea, TextInput } from './ui/field.tsx';
 
 type Editable = (ProjectListEntry | AreaListEntry) & { deadline?: string | null };
 
@@ -254,28 +255,23 @@ function ContainerForm({
         </div>
       )}
       {isProject && (
-        <fieldset className="flex flex-col gap-1">
-          <legend className="text-sm font-medium">Areas</legend>
-          {itemsOf(areas.data).length === 0 ? (
-            <p className="text-sm text-muted">No areas yet.</p>
-          ) : (
-            <div className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-              {itemsOf(areas.data).map((a) => (
-                <label key={a.id} className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={areaIds.includes(a.id)}
-                    onChange={(e) =>
-                      setAreaIds((old) =>
-                        e.target.checked ? [...old, a.id] : old.filter((x) => x !== a.id),
-                      )
-                    }
-                  />
-                  {a.title}
-                </label>
-              ))}
-            </div>
-          )}
-        </fieldset>
+        <div className="flex flex-col gap-1">
+          <span className="text-sm font-medium" aria-hidden="true">
+            Areas
+          </span>
+          {/* the one multi-select picker of projects and areas (decision 6, PR 13) */}
+          <MultiPicker
+            label="Areas"
+            placeholder="Search areas"
+            options={itemsOf(areas.data).map((a) => ({ id: a.id, title: a.title }))}
+            selected={areaIds}
+            loading={areas.isPending}
+            empty="No areas yet."
+            onToggle={(id, on) =>
+              setAreaIds((old) => (on ? [...old, id] : old.filter((x) => x !== id)))
+            }
+          />
+        </div>
       )}
       {error && (
         <p id={`${ids}-error`} role="alert" className="text-sm text-danger">

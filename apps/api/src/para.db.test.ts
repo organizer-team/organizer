@@ -768,6 +768,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     // unsent tasks without a due date are only in the Inbox: not in counts.tasks (capture-classify 3)
     expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer))).toEqual({
       inbox: 5,
+      inboxReady: 5,
       projects: 0,
       areas: 0,
       tasks: 0,
@@ -776,6 +777,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     await call('POST', `/api/tasks/${made[0]!.id}/move`, t.editor, { home: 'tasks' });
     expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer))).toEqual({
       inbox: 4,
+      inboxReady: 4,
       projects: 0,
       areas: 0,
       tasks: 1,
@@ -794,6 +796,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     });
     expect(json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer))).toEqual({
       inbox: 4,
+      inboxReady: 4,
       projects: 0,
       areas: 0,
       tasks: 1,
@@ -809,7 +812,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
   it('counts: active projects, active areas, open tasks; trashed, archived, completed, done excluded', async () => {
     const t = await team('counts4');
     const counts = async () => json(await call('GET', `/api/spaces/${t.space}/counts`, t.viewer));
-    expect(await counts()).toEqual({ inbox: 0, projects: 0, areas: 0, tasks: 0 });
+    expect(await counts()).toEqual({ inbox: 0, inboxReady: 0, projects: 0, areas: 0, tasks: 0 });
     await create(t.editor, 'projects', { spaceId: t.space, title: 'P1' });
     const p2 = await create(t.editor, 'projects', { spaceId: t.space, title: 'P2' });
     const p3 = await create(t.editor, 'projects', { spaceId: t.space, title: 'P3' });
@@ -827,7 +830,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     await create(t.editor, 'documents', { spaceId: t.space, title: 'inbox', home: 'inbox' });
     await create(t.editor, 'tasks', { spaceId: t.space, title: 'unsent', home: 'inbox' });
     // the Inbox counts every live item there; an unsent task without a date is not in tasks
-    expect(await counts()).toEqual({ inbox: 2, projects: 4, areas: 3, tasks: 4 });
+    expect(await counts()).toEqual({ inbox: 2, inboxReady: 2, projects: 4, areas: 3, tasks: 4 });
     // completed, trashed and archived projects; trashed and archived areas
     expect(
       (await call('POST', `/api/projects/${p2.id}/complete`, t.editor, { baseVersion: p2.version }))
@@ -853,7 +856,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
       ).statusCode,
     ).toBe(200);
     expect((await call('DELETE', `/api/folders/${f.id}`, t.editor)).statusCode).toBe(204);
-    expect(await counts()).toEqual({ inbox: 2, projects: 1, areas: 1, tasks: 2 });
+    expect(await counts()).toEqual({ inbox: 2, inboxReady: 2, projects: 1, areas: 1, tasks: 2 });
     const stranger = await mint('counts4-stranger');
     expect((await call('GET', `/api/spaces/${t.space}/counts`, stranger)).statusCode).toBe(404);
   });
@@ -867,6 +870,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
       const base = `/api/spaces/${t.space}/counts`;
       expect(json(await call('GET', `${base}?tz=UTC`, t.viewer))).toEqual({
         inbox: 0,
+        inboxReady: 0,
         projects: 0,
         areas: 0,
         tasks: 0,

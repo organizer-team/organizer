@@ -144,6 +144,7 @@ export async function loadCalendar(
           recurring: row.rrule !== null,
           modified: o.modified === true,
           location: row.location,
+          home: row.home,
         })),
       );
     } catch (err) {

@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { dismissToast, useToasts, type Toast } from '../lib/toast.ts';
+import { dismissToast, openToastPath, useToasts, type Toast } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { Button } from './ui/button.tsx';
 
@@ -52,6 +52,20 @@ function ToastView({ toast: t }: { toast: Toast }) {
           }}
         >
           {t.action.label}
+        </Button>
+      )}
+      {t.open && (
+        <Button
+          variant="link"
+          size="inline"
+          type="button"
+          className="font-semibold text-current underline underline-offset-2"
+          onClick={() => {
+            dismissToast(t.id);
+            if (t.open) openToastPath(t.open);
+          }}
+        >
+          Open
         </Button>
       )}
       <Button

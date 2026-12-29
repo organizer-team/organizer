@@ -70,6 +70,7 @@ export const contrastPairs: readonly ContrastPair[] = [
   { fg: 'on-primary-soft', bg: 'primary-soft', min: TEXT, use: 'selected toggle, task icon' },
   { fg: 'on-accent-soft', bg: 'accent-soft', min: TEXT, use: 'document icon, rose chip' },
   { fg: 'on-plum-soft', bg: 'plum-soft', min: TEXT, use: 'event and area icon, plum chip' },
+  { fg: 'attention-ink', bg: 'attention', min: TEXT, use: 'In Inbox marker, Inbox · N strip' },
   { fg: 'focus-ring', bg: 'surface', min: UI, use: 'focus ring' },
   { fg: 'focus-ring', bg: 'surface-raised', min: UI, use: 'focus ring on cards' },
   { fg: 'sidebar-focus-ring', bg: 'sidebar', min: UI, use: 'focus ring in the sidebar' },

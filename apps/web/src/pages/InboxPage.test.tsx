@@ -18,6 +18,7 @@ import {
   taskItem,
 } from '../test/storage-fixtures.ts';
 import { InboxPage, isTyping } from './InboxPage.tsx';
+import { setToastNavigator } from '../lib/toast.ts';
 
 const S = personalSpace.id;
 const VIEWER = sampleSpaces[2]!.id;
@@ -115,7 +116,13 @@ function inboxServer(
       }),
     ),
     http.get(`${API}/api/spaces/:id/counts`, () =>
-      HttpResponse.json({ inbox: items.length, projects: 0, areas: 0, tasks: 0 }),
+      HttpResponse.json({
+        inbox: items.length,
+        inboxReady: items.filter((i) => (i.type as string) !== 'inbox').length,
+        projects: 0,
+        areas: 0,
+        tasks: 0,
+      }),
     ),
     http.delete(`${API}/api/:kind/:id`, async ({ request, params }) => {
       await record(request);
@@ -274,6 +281,8 @@ function renderInbox(spaceId = S) {
         ],
       },
       { path: '/s/:spaceId/documents/:id', element: <Panel kind="document" /> },
+      // where a toast's Open or a new project page goes
+      { path: '*', element: <p>elsewhere</p> },
     ],
     { initialEntries: [`/s/${spaceId}/inbox`] },
   );
@@ -385,6 +394,8 @@ describe('Inbox', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Move “Doc 2” to…' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Recipes' }));
     expect(await screen.findByText('Moved “Doc 2” to Recipes')).toBeVisible();
+    // Open goes to the folder it moved to (decision 3)
+    expect(screen.getByRole('button', { name: 'Open' })).toBeVisible();
     expect(calls).toEqual([
       { method: 'POST', path: `/api/documents/${uuid(8002)}/move`, body: { folderId: uuid(7002) } },
     ]);
@@ -427,6 +438,8 @@ describe('Inbox', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Link & file 2 items' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
     expect(await screen.findByText('Linked and filed 2 items (Holiday)')).toBeVisible();
+    // a task and a document went to two places: no Open
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
     expect(calls.find((c) => c.path.includes(uuid(3001)))).toEqual({
       method: 'POST',
       path: `/api/tasks/${uuid(3001)}/move`,
@@ -461,6 +474,8 @@ describe('Inbox', () => {
     await rowAction(r[0]!, 'Link & file');
     const dialog = await screen.findByRole('dialog', { name: 'Link & file “Task 1”' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
+    // one task filed: Open goes to it in Tasks (decision 3)
+    expect(await screen.findByRole('button', { name: 'Open' })).toBeVisible();
     await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Couldn’t undo 1 item. Try again')).toBeVisible();
     expect(calls.filter((c) => (c.body as { home?: string })?.home === 'inbox')).toHaveLength(0);
@@ -1060,5 +1075,157 @@ describe('storageErrorText', () => {
     expect(storageErrorText(new ApiError(409, 'conflict', null, null))).toBe(
       'Changed by someone since — refresh',
     );
+  });
+});
+
+describe('Inbox toasts Open and escalate (PR 13)', () => {
+  const entry = (n: number, title: string) => inboxEntryItem(n, { title }) as unknown as TypedItem;
+
+  it('Ready of one task: the toast has Undo and Open (the task in Tasks)', async () => {
+    inboxServer([taskItem(1)]);
+    const { router } = renderInbox();
+    setToastNavigator((to) => void router.navigate(to));
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Ready: Task 1' }));
+    const toast = await screen.findByRole('status');
+    expect(await within(toast).findByText('Moved “Task 1” to Tasks')).toBeVisible();
+    expect(within(toast).getByRole('button', { name: 'Undo' })).toBeVisible();
+    await userEvent.click(within(toast).getByRole('button', { name: 'Open' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${uuid(3001)}`));
+  });
+
+  it('File all ready: Open only when every item went to one place', async () => {
+    inboxServer([taskItem(1), taskItem(2)]);
+    const { router } = renderInbox();
+    setToastNavigator((to) => void router.navigate(to));
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'File all ready · 2' }));
+    const toast = await screen.findByRole('status');
+    expect(await within(toast).findByText('Filed 2 items')).toBeVisible();
+    await userEvent.click(within(toast).getByRole('button', { name: 'Open' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
+  });
+
+  it('File all ready of a task and an event: Undo, no Open (two places)', async () => {
+    inboxServer([taskItem(1), eventItem(2)]);
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'File all ready · 2' }));
+    const toast = await screen.findByRole('status');
+    expect(await within(toast).findByText('Filed 2 items')).toBeVisible();
+    expect(within(toast).getByRole('button', { name: 'Undo' })).toBeVisible();
+    expect(within(toast).queryByRole('button', { name: 'Open' })).toBeNull();
+  });
+
+  it('"File all ready · N" counts with counts.inboxReady (no need to load every page)', async () => {
+    inboxServer([taskItem(1)]);
+    server.use(
+      http.get(`${API}/api/spaces/:id/counts`, () =>
+        HttpResponse.json({ inbox: 9, inboxReady: 7, projects: 0, areas: 0, tasks: 0 }),
+      ),
+    );
+    renderInbox();
+    expect(await screen.findByRole('button', { name: 'File all ready · 7' })).toBeEnabled();
+  });
+
+  /** `POST /api/items/:id/escalate`: the new project or area and the item. */
+  function escalateServer() {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(`${API}/api/items/:id/escalate`, async ({ request, params }) => {
+        const body = (await request.json()) as { to: string; title: string };
+        bodies.push(body);
+        const made =
+          body.to === 'project'
+            ? { project: { ...project(9, { title: body.title }) } }
+            : { area: { ...area(9, { title: body.title }) } };
+        return HttpResponse.json(
+          {
+            ...made,
+            link: {
+              id: uuid(9950),
+              spaceId: S,
+              from: { type: body.to, id: body.to === 'project' ? project(9).id : area(9).id },
+              to: { type: 'document', id: params.id },
+              position: 'a0',
+            },
+            item: docItem(1, { id: params.id as string, title: body.title }),
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    return bodies;
+  }
+
+  it('Create project from an inbox entry: Title, Description, Deadline, Areas; it becomes a document', async () => {
+    inboxServer([entry(1, 'Move to the new flat')]);
+    const bodies = escalateServer();
+    const { router } = renderInbox();
+    setToastNavigator((to) => void router.navigate(to));
+    const r = await rows();
+    await rowAction(r[0]!, 'Create project from this…');
+    const dialog = await screen.findByRole('dialog', { name: 'Create project from this' });
+    expect(dialog).toHaveTextContent(
+      '“Move to the new flat” becomes a document and is linked to the new project.',
+    );
+    expect(within(dialog).getByLabelText('Title')).toHaveValue('Move to the new flat');
+    await userEvent.type(within(dialog).getByLabelText(/Description/), 'Boxes');
+    await userEvent.click(within(dialog).getByLabelText('Areas'));
+    await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Health' }));
+    expect(within(dialog).getByRole('button', { name: 'Remove Health' })).toBeVisible();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    await waitFor(() =>
+      expect(bodies).toEqual([
+        {
+          to: 'project',
+          title: 'Move to the new flat',
+          description: 'Boxes',
+          areaIds: [area(1).id],
+          baseVersion: 1,
+        },
+      ]),
+    );
+    // the new page opens; the toast "Created project “…” · Open" has no Undo
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/projects/${project(9).id}`),
+    );
+    const toast = await screen.findByRole('status');
+    expect(within(toast).getByText('Created project “Move to the new flat”')).toBeVisible();
+    expect(within(toast).getByRole('button', { name: 'Open' })).toBeVisible();
+    expect(within(toast).queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('an untitled inbox entry: the form starts with its first line', async () => {
+    inboxServer([
+      inboxEntryItem(1, {
+        title: '',
+        text: '\nPlan the garden\nseeds, soil',
+      }) as unknown as TypedItem,
+    ]);
+    escalateServer();
+    renderInbox();
+    const r = await rows();
+    await rowAction(r[0]!, 'Create project from this…');
+    const dialog = await screen.findByRole('dialog', { name: 'Create project from this' });
+    expect(within(dialog).getByLabelText('Title')).toHaveValue('Plan the garden');
+  });
+
+  it('Create area from a task: no deadline or areas, no baseVersion (the kind stays)', async () => {
+    inboxServer([taskItem(1)]);
+    const bodies = escalateServer();
+    const { router } = renderInbox();
+    const r = await rows();
+    await rowAction(r[0]!, 'Create area from this…');
+    const dialog = await screen.findByRole('dialog', { name: 'Create area from this' });
+    expect(dialog).toHaveTextContent('“Task 1” stays where it is and is linked to the new area.');
+    expect(within(dialog).queryByLabelText(/Deadline/)).toBeNull();
+    expect(within(dialog).queryByLabelText('Areas')).toBeNull();
+    await userEvent.clear(within(dialog).getByLabelText('Title'));
+    expect(within(dialog).getByRole('button', { name: 'Create area' })).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText('Title'), 'Health');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create area' }));
+    await waitFor(() => expect(bodies).toEqual([{ to: 'area', title: 'Health' }]));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/areas/${area(9).id}`));
   });
 });

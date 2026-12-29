@@ -26,6 +26,7 @@ function occ(n: number, start: string, end: string, over: Partial<Occurrence> = 
     recurring: false,
     modified: false,
     location: null,
+    home: 'calendar',
     ...over,
   };
 }

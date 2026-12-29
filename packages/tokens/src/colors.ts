@@ -37,6 +37,8 @@ export const colorTokenNames = [
   'on-accent-soft',
   'plum-soft',
   'on-plum-soft',
+  'attention',
+  'attention-ink',
   'primary',
   'on-primary',
   'accent',
@@ -57,7 +59,8 @@ export type ColorSet = Record<ColorToken, string>;
  * the sidebar's edge and the border of its cards (decorative); `sidebar-field` the Search field (and the narrow top bar); `sidebar-card` the space switcher card; `accent-solid` a rose fill under
  * `on-accent` text (the user's initials); `border-card` the decorative border of cards and list
  * boxes (mockup value; controls keep `border-strong`); `*-soft` / `on-*-soft` tinted chips and kind
- * icons (task / selected: primary, document: accent, event and area: plum).
+ * icons (task / selected: primary, document: accent, event and area: plum); `attention` /
+ * `attention-ink` the warm "needs filing" pill (the In Inbox marker; not a warning or danger colour).
  */
 export const colors: Record<Style, Record<Theme, ColorSet>> = {
   calm: {
@@ -86,6 +89,8 @@ export const colors: Record<Style, Record<Theme, ColorSet>> = {
       'on-accent-soft': '#A8436A',
       'plum-soft': '#F1E9F5',
       'on-plum-soft': '#5B3F7A',
+      attention: '#FFF5E6',
+      'attention-ink': '#7A4E12',
       primary: '#3550C0',
       'on-primary': '#FFFFFF',
       accent: '#C4567A',
@@ -121,6 +126,8 @@ export const colors: Record<Style, Record<Theme, ColorSet>> = {
       'on-accent-soft': '#F2A3BE',
       'plum-soft': '#2F2540',
       'on-plum-soft': '#D9C8E8',
+      attention: '#3A2A14',
+      'attention-ink': '#F5CD94',
       primary: '#8EA0F0',
       'on-primary': '#14102A',
       accent: '#E98FAE',
@@ -158,6 +165,8 @@ export const colors: Record<Style, Record<Theme, ColorSet>> = {
       'on-accent-soft': '#A8436A',
       'plum-soft': '#F1E9F5',
       'on-plum-soft': '#5B3F7A',
+      attention: '#FFF0D9',
+      'attention-ink': '#7A4A0C',
       primary: '#B04A6F',
       'on-primary': '#FFFFFF',
       accent: '#A8436A',
@@ -193,6 +202,8 @@ export const colors: Record<Style, Record<Theme, ColorSet>> = {
       'on-accent-soft': '#F7C0D3',
       'plum-soft': '#3A1E33',
       'on-plum-soft': '#E9CFE0',
+      attention: '#40290F',
+      'attention-ink': '#F8D29A',
       primary: '#E07FA0',
       'on-primary': '#2A0F1E',
       accent: '#F0A0BC',

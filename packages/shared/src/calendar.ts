@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Task, TimeZone } from './content.js';
+import { ItemHome, Task, TimeZone } from './content.js';
 import { IsoDate, ProjectStatus } from './para.js';
 
 // Calendar API (para-model i.5, f.5; D28, EV-07): `GET /api/spaces/:id/calendar`.
@@ -56,6 +56,8 @@ export const Occurrence = z.object({
   modified: z.boolean(),
   /** The event's location (plain text, at most 200 characters) or null. */
   location: z.string().nullable(),
+  /** The event's home: `inbox` for a configured, unsent event (the "In Inbox" marker, PR 13). */
+  home: ItemHome,
 });
 export type Occurrence = z.infer<typeof Occurrence>;
 

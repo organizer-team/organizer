@@ -14,6 +14,7 @@ import {
   seededQueryClient,
 } from '../../fixtures.ts';
 import { todayLocal } from '../../lib/dates.ts';
+import { setToastNavigator } from '../../lib/toast.ts';
 import { AreaPage, ProjectPage } from '../../pages/ContainerPage.tsx';
 import { TasksPage } from '../../pages/TasksPage.tsx';
 import { API, server, testApi } from '../../test/msw.ts';
@@ -21,6 +22,8 @@ import { area, fullTask, project, taskEntry, uuid } from '../../test/para-fixtur
 import { newTaskPath, panelBase, TaskPanelRoute } from './PanelLayout.tsx';
 import { createdLine, lastDoneWhen } from './TaskPanel.tsx';
 import { chooseOption, listboxOf } from '../../test/select.ts';
+import { sampleEvent } from '../../test/event-fixtures.ts';
+import { eventItem } from '../../test/storage-fixtures.ts';
 
 const S = personalSpace.id;
 const OTHER = '00000000-0000-4000-8000-0000000000bb';
@@ -64,7 +67,7 @@ function taskServer(initial: Task[], spaceId = S, completions: TaskCompletionEnt
       HttpResponse.json({ items: [], nextCursor: null }),
     ),
     http.get(`${API}/api/spaces/${spaceId}/counts`, () =>
-      HttpResponse.json({ inbox: 0, projects: 0, areas: 0, tasks: 0 }),
+      HttpResponse.json({ inbox: 0, inboxReady: 0, projects: 0, areas: 0, tasks: 0 }),
     ),
     http.get(`${API}/api/spaces/${spaceId}/members`, () =>
       HttpResponse.json({
@@ -763,12 +766,13 @@ describe('link editor', () => {
         body: { from: { type: 'project', id: p1.id }, to: { type: 'task', id: t1().id } },
       }),
     );
-    // now linked: on top, checked; unchecking removes the link
-    const linkedSection = await screen.findByRole('region', { name: 'Linked' });
-    const checked = await within(linkedSection).findByRole('checkbox', { name: /Project 1/ });
+    // now linked: a chip with ✕ (the one multi-select picker, decision 6) and the box checked;
+    // the chip's ✕ removes the link
+    const chip = await screen.findByRole('button', { name: 'Remove Project 1' });
+    const checked = screen.getByRole('checkbox', { name: /Project 1/ });
     await waitFor(() => expect(checked).toBeEnabled());
     expect(checked).toBeChecked();
-    await userEvent.click(checked);
+    await userEvent.click(chip);
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: 'DELETE',
@@ -880,7 +884,7 @@ describe('task history restore errors', () => {
           gets += 1;
           return HttpResponse.json(t1());
         }),
-        http.get(`${API}/api/tasks/:id/revisions`, () =>
+        http.get(`${API}/api/items/:id/revisions`, () =>
           HttpResponse.json({
             items: [
               {
@@ -1165,7 +1169,7 @@ describe('sheet header (TaskDetail.dc.html)', () => {
   it('History lists the revisions and restores an older one', async () => {
     const { calls } = taskServer([t1()]);
     server.use(
-      http.get(`${API}/api/tasks/:id/revisions`, () =>
+      http.get(`${API}/api/items/:id/revisions`, () =>
         HttpResponse.json({
           items: [
             {
@@ -1202,7 +1206,7 @@ describe('sheet header (TaskDetail.dc.html)', () => {
     await titleBox();
     await userEvent.click(within(sheet).getByRole('button', { name: 'History' }));
     const history = await within(sheet).findByRole('region', { name: 'Task history' });
-    expect(await within(history).findByText(/Due date · Sam Lee/)).toBeVisible();
+    expect(await within(history).findByText(/Due date changed · Sam Lee/)).toBeVisible();
     expect(within(history).getByText(/Created · Alex Morgan/)).toBeVisible();
     const restore = within(history).getAllByRole('button', { name: /Restore the version/ });
     expect(restore).toHaveLength(1);
@@ -1216,8 +1220,8 @@ describe('sheet header (TaskDetail.dc.html)', () => {
     expect(await titleBox()).toHaveValue('Task 1');
   });
 
-  it('History shows only task revisions: other kinds have no row and no restore', async () => {
-    taskServer([t1()]);
+  it('History lists every kind with one numbering; another kind restores as it, confirmed (P13History)', async () => {
+    const { calls } = taskServer([t1()]);
     const cursors: (string | null)[] = [];
     const rev = (version: number, entityKind: string, changedFields: string[], author = OTHER) => ({
       version,
@@ -1228,21 +1232,31 @@ describe('sheet header (TaskDetail.dc.html)', () => {
       entityKind,
     });
     server.use(
-      http.get(`${API}/api/tasks/:id/revisions`, ({ request }) => {
+      http.get(`${API}/api/items/:id/revisions`, ({ request }) => {
         const cursor = new URL(request.url).searchParams.get('cursor');
         cursors.push(cursor);
-        // the first page has only other kinds (it was an inbox entry, then a document)
         return HttpResponse.json(
           cursor === null
             ? {
-                items: [rev(4, 'document', ['kind', 'title']), rev(3, 'inbox', ['text'])],
+                items: [rev(4, 'task', ['kind', 'title']), rev(3, 'event', ['location'])],
                 nextCursor: 'c1',
               }
             : {
-                items: [rev(2, 'task', ['dueDate']), rev(1, 'task', [], sampleMe.id)],
+                items: [rev(2, 'event', ['kind']), rev(1, 'inbox', [], sampleMe.id)],
                 nextCursor: null,
               },
         );
+      }),
+      http.post(`${API}/api/tasks/:id/revisions/:version/restore`, async ({ request }) => {
+        calls.push({
+          method: 'POST',
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        });
+        return HttpResponse.json({
+          ...sampleEvent({ id: t1().id, home: 'inbox' }),
+          movedToInbox: true,
+        });
       }),
     );
     renderAt(`/s/${S}/tasks/${t1().id}`);
@@ -1250,17 +1264,35 @@ describe('sheet header (TaskDetail.dc.html)', () => {
     await titleBox();
     await userEvent.click(within(sheet).getByRole('button', { name: 'History' }));
     const history = await within(sheet).findByRole('region', { name: 'Task history' });
-    expect(await within(history).findByText(/Due date · Sam Lee/)).toBeVisible();
-    expect(within(history).getByText(/Created · Alex Morgan/)).toBeVisible();
-    expect(within(history).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(history).getAllByRole('button', { name: /Restore the version/ })).toHaveLength(1);
+    expect(await within(history).findByText('Version 4 · Task')).toBeVisible();
+    expect(within(history).getByText(/^Type: Event → Task · Sam Lee/)).toBeVisible();
+    expect(within(history).getByText('Version 3 · Event')).toBeVisible();
+    await userEvent.click(within(history).getByRole('button', { name: 'Load more' }));
+    expect(await within(history).findByText('Version 1 · Inbox entry')).toBeVisible();
+    expect(within(history).getByText(/^Type: Inbox entry → Event/)).toBeVisible();
+    expect(within(history).getByText(/^Captured · Alex Morgan/)).toBeVisible();
     expect(cursors).toEqual([null, 'c1']);
+    // a version of another kind: "Restore as event", confirmed, into the Inbox
+    await userEvent.click(
+      within(history).getByRole('button', { name: 'Restore as event, version 3' }),
+    );
+    const confirm = await screen.findByRole('dialog', { name: 'Restore as event?' });
+    expect(confirm).toHaveTextContent('Restores as event and moves it to the Inbox');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Restore' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.path.endsWith('/revisions/3/restore'))?.body).toEqual({
+        baseVersion: t1().version,
+      }),
+    );
+    const toast = await screen.findByRole('status');
+    expect(await within(toast).findByText('Restored as event in the Inbox')).toBeVisible();
+    expect(within(toast).getByRole('button', { name: 'Open' })).toBeVisible();
   });
 
   it('History shows 24-hour times (14:05, never 2:05 PM)', async () => {
     taskServer([t1()]);
     server.use(
-      http.get(`${API}/api/tasks/:id/revisions`, () =>
+      http.get(`${API}/api/items/:id/revisions`, () =>
         HttpResponse.json({
           items: [
             {
@@ -1405,5 +1437,149 @@ describe('last done (routines)', () => {
     const l = await line();
     expect(l).toHaveTextContent(/^Last done today/);
     expect(within(l).queryByRole('button')).toBeNull();
+  });
+});
+
+describe('change type of a filed task (P13ChangeType, P13Moved)', () => {
+  /** The type change and its Undo behind MSW; the Inbox list answers the item in its new kind. */
+  function kindServer() {
+    const writes: Call[] = [];
+    let kind: 'task' | 'event' = 'task';
+    const asEvent = () => ({
+      ...eventItem(1, { id: t1().id, title: 'Task 1', home: 'inbox', version: 2 }),
+      links: [],
+    });
+    server.use(
+      http.post(`${API}/api/items/:id/kind`, async ({ request }) => {
+        const body = (await request.json()) as { kind: 'task' | 'event' };
+        writes.push({ method: 'POST', path: new URL(request.url).pathname, body });
+        kind = body.kind;
+        const item =
+          kind === 'event'
+            ? sampleEvent({ id: t1().id, title: 'Task 1', home: 'inbox', version: 2 })
+            : { ...t1(), home: 'inbox', version: 3 };
+        return HttpResponse.json({ item, previousKind: 'task', carried: [], warnings: [] });
+      }),
+      http.post(`${API}/api/items/:id/send`, async ({ request }) => {
+        writes.push({
+          method: 'POST',
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        });
+        return HttpResponse.json({ ...t1(), version: 4 });
+      }),
+      http.get(`${API}/api/spaces/${S}/inbox`, () =>
+        HttpResponse.json({ items: kind === 'event' ? [asEvent()] : [], nextCursor: null }),
+      ),
+      http.get(`${API}/api/events/:id`, () =>
+        HttpResponse.json(sampleEvent({ id: t1().id, title: 'Task 1', home: 'inbox', version: 2 })),
+      ),
+      http.get(`${API}/api/events/:id/links`, () =>
+        HttpResponse.json({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
+      ),
+    );
+    return writes;
+  }
+
+  const openChangeType = async () => {
+    await userEvent.click(within(await panel()).getByRole('button', { name: /Actions for/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Change type/ }));
+    return screen.findByRole('menu', { name: 'Change type' });
+  };
+
+  it('the ⋯ menu: Change type › with the warning and the other kinds; Create project / area', async () => {
+    taskServer([{ ...t1(), dueDate: '2030-01-08' }]);
+    kindServer();
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    await titleBox();
+    await userEvent.click(within(await panel()).getByRole('button', { name: /Actions for/ }));
+    const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+    expect(items).toEqual(
+      expect.arrayContaining([
+        'Change type',
+        'Create project from this…',
+        'Create area from this…',
+      ]),
+    );
+    await userEvent.click(screen.getByRole('menuitem', { name: /Change type/ }));
+    const sub = await screen.findByRole('menu', { name: 'Change type' });
+    expect(sub).toHaveTextContent('It will move back to the Inbox');
+    expect(
+      within(sub)
+        .getAllByRole('menuitem')
+        .map((m) => m.textContent),
+    ).toEqual(['Event · all-day Tue 8 Jan 2030', 'Document', 'Inbox entry']);
+  });
+
+  it('hidden for an archived task (CC-05 c5)', async () => {
+    taskServer([{ ...t1(), archivedAt: '2026-12-02T10:00:00.000Z', archivedBy: sampleMe.id }]);
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    await titleBox();
+    await userEvent.click(within(await panel()).getByRole('button', { name: /Actions for/ }));
+    const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+    expect(items).not.toContain('Change type');
+    expect(items).not.toContain('Create project from this…');
+  });
+
+  it('hidden for a viewer', async () => {
+    const viewer = sampleSpaces[2]!;
+    taskServer([{ ...t1(), spaceId: viewer.id }], viewer.id);
+    renderAt(`/s/${viewer.id}/tasks/${t1().id}`);
+    await titleBox();
+    await userEvent.click(within(await panel()).getByRole('button', { name: /Actions for/ }));
+    const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+    expect(items).not.toContain('Change type');
+    expect(items).not.toContain('Create project from this…');
+  });
+
+  it('to an event: the panel switches in place, the toast has Undo (only the kind back) and Open', async () => {
+    taskServer([t1()]);
+    const writes = kindServer();
+    const { router } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    await titleBox();
+    await userEvent.click(within(await openChangeType()).getByRole('menuitem', { name: /^Event/ }));
+    await waitFor(() =>
+      expect(writes[0]).toEqual({
+        method: 'POST',
+        path: `/api/items/${t1().id}/kind`,
+        body: { kind: 'event', baseVersion: t1().version, today: todayLocal() },
+      }),
+    );
+    // same URL, the item's Inbox panel in its new kind (CC-05 c3)
+    expect(await screen.findByRole('tab', { name: 'Event', selected: true })).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${t1().id}`);
+    const toast = await screen.findByRole('status');
+    expect(
+      within(toast).getByText('“Task 1” is an event now and moved to the Inbox'),
+    ).toBeVisible();
+    expect(within(toast).getByRole('button', { name: 'Open' })).toBeVisible();
+    await userEvent.click(within(toast).getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(writes.slice(1)).toEqual([
+        {
+          method: 'POST',
+          path: `/api/items/${t1().id}/kind`,
+          body: { kind: 'task', baseVersion: 2, today: todayLocal() },
+        },
+      ]),
+    );
+    // back to the task panel; it stays in the Inbox (CC-05 c2: no send)
+    expect(await titleBox()).toHaveValue('Task 1');
+    expect(writes.some((w) => w.path.endsWith('/send'))).toBe(false);
+  });
+
+  it('Open of the toast goes to the item in the Inbox', async () => {
+    taskServer([t1()]);
+    kindServer();
+    const { router } = renderAt(`/s/${S}/tasks/${t1().id}`);
+    // the shell registers the router for the toasts' Open (they render outside it)
+    setToastNavigator((to) => void router.navigate(to));
+    await titleBox();
+    await userEvent.click(within(await openChangeType()).getByRole('menuitem', { name: /^Event/ }));
+    const toast = await screen.findByRole('status');
+    await userEvent.click(await within(toast).findByRole('button', { name: 'Open' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/inbox/items/${t1().id}`),
+    );
   });
 });

@@ -281,6 +281,7 @@ describe('Projects screen', () => {
     fireEvent.change(within(dialog).getByLabelText('Deadline'), {
       target: { value: '2027-05-01' },
     });
+    await userEvent.click(within(dialog).getByRole('textbox', { name: 'Areas' }));
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Health' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -383,6 +384,7 @@ describe('Projects screen', () => {
     const title = await within(dialog).findByLabelText('Title');
     await userEvent.clear(title);
     await userEvent.type(title, 'Renamed');
+    await userEvent.click(within(dialog).getByRole('textbox', { name: 'Areas' }));
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Health' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(

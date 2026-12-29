@@ -19,7 +19,7 @@ import {
 import { AreaPage, InboxEntryItems, ProjectPage } from './ContainerPage.tsx';
 import { listboxOf } from '../test/select.ts';
 
-const linked = (n: number, type: 'task' | 'document' | 'event', position: string) => ({
+const linked = (n: number, type: 'task' | 'document' | 'event' | 'inbox', position: string) => ({
   linkId: uuid(7000 + n),
   position,
   id: uuid(3000 + n),
@@ -435,6 +435,28 @@ describe('Project page', () => {
         },
       }),
     );
+  });
+
+  it('linked task row ⋯: Change type › and Create project / area first, Remove last (PR 13)', async () => {
+    const { p } = projectApi();
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [{ ...linked(1, 'task', 'a1'), status: 'todo', version: 1, home: 'tasks' }],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for task 1' }));
+    const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+    expect(items.slice(0, 3)).toEqual([
+      'Change type',
+      'Create project from this…',
+      'Create area from this…',
+    ]);
+    expect(items.at(-1)).toBe('Remove from project');
   });
 
   it('linked task: Mark as In progress from the row menu', async () => {
@@ -961,7 +983,7 @@ describe('Row parts from the link list (Project.dc.html, WArea.dc.html)', () => 
 });
 
 describe('linked inbox entries', () => {
-  it('one row per entry with its label and an "In Inbox" link', () => {
+  it('one row per entry with its label and an "In Inbox" marker that opens its panel', () => {
     const entry = (n: number, title: string, firstLine?: string) => ({
       linkId: uuid(9900 + n),
       position: `a${n}`,
@@ -981,14 +1003,89 @@ describe('linked inbox entries', () => {
     const section = screen.getByRole('region', { name: 'Inbox entries' });
     expect(within(section).getByRole('heading', { name: 'Inbox · 3' })).toBeVisible();
     const rows = within(section).getAllByRole('listitem');
-    expect(rows.map((r) => r.firstElementChild?.nextElementSibling?.textContent)).toEqual([
+    expect(rows.map((r) => r.firstElementChild?.firstElementChild?.textContent)).toEqual([
       'Idea',
       'Call back',
       'Untitled',
     ]);
-    expect(within(rows[0]!).getByRole('link', { name: 'In Inbox' })).toHaveAttribute(
-      'href',
-      `/s/${personalSpace.id}/inbox`,
+    expect(
+      within(rows[0]!).getByRole('link', { name: 'In Inbox: open Idea in the Inbox' }),
+    ).toHaveAttribute('href', `/s/${personalSpace.id}/inbox/items/${uuid(9801)}`);
+  });
+
+  it('the area strip (P13AreaStrip): "Inbox · N not sorted yet", expandable', async () => {
+    const items = [
+      { linkId: uuid(9901), position: 'a1', type: 'inbox' as const, id: uuid(9801), title: 'Idea' },
+    ];
+    render(
+      <MemoryRouter>
+        <InboxEntryItems spaceId={personalSpace.id} items={items} strip />
+      </MemoryRouter>,
     );
+    const section = screen.getByRole('region', { name: 'Inbox entries' });
+    expect(
+      within(section).getByRole('heading', { name: 'Inbox · 1 not sorted yet' }),
+    ).toBeVisible();
+    const toggle = within(section).getByRole('button', { name: 'Hide' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.click(toggle);
+    expect(within(section).queryByRole('listitem')).toBeNull();
+    await userEvent.click(within(section).getByRole('button', { name: 'Show' }));
+    expect(within(section).getAllByRole('listitem')).toHaveLength(1);
+  });
+});
+
+describe('project filter and "In Inbox" markers (P13ProjectInbox, decision 64)', () => {
+  it('All / Inbox / Tasks / Documents / Events with counts; configured items carry the marker', async () => {
+    const { p } = projectApi();
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [
+            { ...linked(1, 'task', 'a1'), home: 'inbox' },
+            { ...linked(2, 'task', 'a2'), home: 'tasks' },
+            { ...linked(3, 'document', 'a3'), home: 'inbox' },
+            { ...linked(4, 'event', 'a4'), home: 'inbox' },
+            { ...linked(5, 'inbox', 'a5'), title: 'Ask the landlord', home: 'inbox' },
+          ],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const filter = await screen.findByRole('group', { name: 'Show' });
+    expect(
+      within(filter)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['All', 'Inbox · 1', 'Tasks · 2', 'Documents · 1', 'Events · 1']);
+    expect(within(filter).getByRole('button', { name: 'All' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // All: the Inbox group first, then every section; markers on the unsent configured items
+    expect(await screen.findByRole('region', { name: 'Inbox entries' })).toBeVisible();
+    expect(
+      screen.getAllByRole('link', { name: /^In Inbox: open / }).map((l) => l.getAttribute('href')),
+    ).toEqual([
+      `/s/${personalSpace.id}/inbox/items/${uuid(3005)}`,
+      `/s/${personalSpace.id}/inbox/items/${uuid(3001)}`,
+      `/s/${personalSpace.id}/inbox/items/${uuid(3003)}`,
+      `/s/${personalSpace.id}/inbox/items/${uuid(3004)}`,
+    ]);
+    // Inbox: only the neutral entries
+    await userEvent.click(within(filter).getByRole('button', { name: 'Inbox · 1' }));
+    expect(screen.getByRole('region', { name: 'Inbox entries' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
+    // Tasks: only the tasks
+    await userEvent.click(within(filter).getByRole('button', { name: 'Tasks · 2' }));
+    expect(screen.getByRole('region', { name: 'Tasks' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Inbox entries' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Documents' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Events' })).toBeNull();
+    await userEvent.click(within(filter).getByRole('button', { name: 'Events · 1' }));
+    expect(screen.getByRole('region', { name: 'Events' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Tasks' })).toBeNull();
   });
 });

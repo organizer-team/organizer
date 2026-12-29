@@ -12,6 +12,7 @@ import {
 } from '@organizer/shared';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { todayLocal } from '../lib/dates.ts';
+import { readyOpenPath } from '../lib/item-paths.ts';
 import { applyOptimistic, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
@@ -395,7 +396,17 @@ export function useInboxBatch(spaceId: string) {
       const more =
         (failed.size > 0 ? ` · ${failed.size} not changed` : '') +
         (truncated ? ` · ${TRUNCATED_TEXT}` : '');
+      // a toast that reports items moved somewhere else also opens them there (decision 3, PR 13)
+      const open =
+        action.op === 'ready'
+          ? readyOpenPath(
+              spaceId,
+              done.map((d) => d.item),
+              action.folders,
+            )
+          : undefined;
       showToast(`${text}${more}`, {
+        open,
         action: {
           label: 'Undo',
           onClick: () => {

@@ -26,6 +26,8 @@
   --color-on-accent-soft: var(--on-accent-soft);
   --color-plum-soft: var(--plum-soft);
   --color-on-plum-soft: var(--on-plum-soft);
+  --color-attention: var(--attention);
+  --color-attention-ink: var(--attention-ink);
   --color-primary: var(--primary);
   --color-on-primary: var(--on-primary);
   --color-accent: var(--accent);
