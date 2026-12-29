@@ -39,6 +39,8 @@ import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
 import { readListPrefs, saveListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
+import { FilterBar } from '../components/ui/filter-sheet.tsx';
 import {
   addDays,
   addMonths,
@@ -113,6 +115,7 @@ function CalendarContent({ base }: { base: string }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const wide = useMediaQuery('(min-width: 768px)');
+  const narrow = useNarrow();
   const canEdit = useCanEdit(spaceId);
   const me = useMe();
   const weekStart = (me.data?.preferences.weekStart ?? 'monday') as WeekStart;
@@ -215,30 +218,46 @@ function CalendarContent({ base }: { base: string }) {
           {title}
         </h2>
         <span className="flex-1" />
-        <div
-          role="group"
-          aria-label="View"
-          className="flex overflow-hidden rounded-[10px] border border-border-card bg-surface-raised"
-        >
-          {views.map((v) => (
-            <Button
-              variant="ghost"
-              size="sm"
-              key={v}
-              type="button"
-              aria-pressed={v === view}
-              onClick={() => go({ view: v })}
-              className={cn(
-                'h-[38px] px-3.5 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
-                v === view
-                  ? 'bg-primary-soft font-semibold text-on-primary-soft'
-                  : 'text-ink hover:bg-plum-soft',
-              )}
-            >
-              {viewLabel[v]}
-            </Button>
-          ))}
-        </div>
+        {narrow ? (
+          <FilterBar
+            resultLabel="Show results"
+            sections={[
+              {
+                kind: 'choice',
+                id: 'view',
+                label: 'View',
+                options: views.map((v) => ({ value: v, label: viewLabel[v] })),
+                value: view,
+                onChange: (v) => go({ view: v as typeof view }),
+              },
+            ]}
+          />
+        ) : (
+          <div
+            role="group"
+            aria-label="View"
+            className="flex overflow-hidden rounded-[10px] border border-border-card bg-surface-raised"
+          >
+            {views.map((v) => (
+              <Button
+                variant="ghost"
+                size="sm"
+                key={v}
+                type="button"
+                aria-pressed={v === view}
+                onClick={() => go({ view: v })}
+                className={cn(
+                  'h-[38px] px-3.5 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
+                  v === view
+                    ? 'bg-primary-soft font-semibold text-on-primary-soft'
+                    : 'text-ink hover:bg-plum-soft',
+                )}
+              >
+                {viewLabel[v]}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
 
       {calendar.isPending ? (

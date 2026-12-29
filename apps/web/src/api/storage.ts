@@ -84,6 +84,13 @@ export const homeLabel = (home: ItemHome): string =>
         ? 'Calendar'
         : 'Resources';
 
+/**
+ * The home chip of a row (2026-12-29): the home's label only when it differs from the list the row
+ * is in (`list`: that list's home), so Tasks never shows "Tasks", the Calendar never "Calendar".
+ */
+export const homeChipLabel = (home: ItemHome, list: ItemHome | null): string | null =>
+  home === list ? null : homeLabel(home);
+
 /** Only documents go into folders; tasks and events live in Tasks and Calendar (ADR-037). */
 export const canFile = (i: Pick<ItemRef, 'type'>) => i.type === 'document';
 

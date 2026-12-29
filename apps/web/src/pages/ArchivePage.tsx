@@ -13,6 +13,10 @@ import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { formatDate, todayLocal } from '../lib/dates.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
+import { cn } from '../lib/utils.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
+import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 import { SearchInput } from '../components/ui/field.tsx';
@@ -92,21 +96,44 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
   const members = useMembers(spaceId);
   const nameOf = (id: string) =>
     id === me.data?.id ? 'you' : members.data?.find((m) => m.userId === id)?.name;
+  const narrow = useNarrow();
+  const search = (className: string) => (
+    <SearchInput
+      aria-label="Filter archive"
+      placeholder="Filter archive"
+      value={q}
+      onChange={(e) => setQ(e.target.value)}
+      className={className}
+    />
+  );
   return (
     <Page width="wide">
       <PageHeader
         title="Archive"
         subtitle="Finished things you want to keep. Read-only until you unarchive them. Kept forever."
-        actions={
-          <SearchInput
-            aria-label="Filter archive"
-            placeholder="Filter archive"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            className="w-60"
-          />
-        }
+        actions={narrow ? undefined : search('w-60')}
       />
+      {narrow && (
+        <FilterBar
+          resultLabel={showResults(
+            list.isSuccess ? entries.length : undefined,
+            ['entry', 'entries'],
+            !list.hasNextPage,
+          )}
+          onReset={() => setQ('')}
+          sections={[
+            {
+              kind: 'custom',
+              id: 'q',
+              label: 'Filter by title',
+              content: search('w-full'),
+              chips: q.trim()
+                ? [{ key: 'q', label: `Title: ${q.trim()}`, onRemove: () => setQ('') }]
+                : [],
+            },
+          ]}
+        />
+      )}
       <section aria-label="Archived" className="mt-6">
         {list.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
@@ -136,7 +163,13 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
                   </h2>
                   <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
                     {rows.map((e) => (
-                      <li key={e.id} className="flex min-h-[54px] items-center gap-3 px-4 py-1.5">
+                      <li
+                        key={e.id}
+                        className={cn(
+                          'flex min-h-[54px] items-center gap-3 px-4 py-1.5',
+                          opensPage(e) && rowTap,
+                        )}
+                      >
                         <KindIcon kind={e.type} tile />
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                           <EntryTitle entry={e} spaceId={spaceId} base={base} />
@@ -148,6 +181,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
                           <Button
                             size="sm"
                             variant="secondary"
+                            className={rowControl}
                             aria-label={`Unarchive ${labelOf(e)}`}
                             disabled={unarchive.isPending && unarchive.variables?.id === e.id}
                             onClick={() => unarchive.mutate(e)}
@@ -159,6 +193,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
                           <Button
                             size="sm"
                             variant="ghost"
+                            className={rowControl}
                             aria-label={`Delete ${labelOf(e)}`}
                             disabled={trash.isPending && trash.variables?.id === e.id}
                             onClick={() =>
@@ -186,8 +221,11 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
   );
 }
 
-const titleClass =
-  'min-w-0 flex-1 truncate text-[15px] text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+// whole-row tap (2026-12-29): the title link covers the row; Unarchive and Delete sit above it
+const titleClass = cn('min-w-0 flex-1 truncate text-[15px] text-ink hover:underline', rowTarget);
+
+/** Folders and inbox entries have no page of their own yet: their rows open nothing. */
+const opensPage = (e: ArchiveEntry) => e.type !== 'folder' && e.type !== 'inbox';
 
 /** The title, a link that opens the archived object read only (folders: no page of their own). */
 function EntryTitle({

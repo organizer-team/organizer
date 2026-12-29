@@ -1,9 +1,9 @@
+import { ActionMenu, ActionMenuItem } from '../components/ui/menus.tsx';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import { Page } from '../components/Page.tsx';
 import { PrepareFailed, useKnownKind } from '../api/items.ts';
 import { StaleKindRedirect, SwitchedItemPanel } from '../components/item/KindSwitch.tsx';
 import { DocumentMeta, type CollabReply, type ItemLinksResponse } from '@organizer/shared';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -247,46 +247,34 @@ function DocumentMenu({
   onUnarchive: () => void;
   onDelete: () => void;
 }) {
-  const item =
-    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
+    <ActionMenu
+      label={`Actions for ${title || 'Untitled'}`}
+      className="min-w-40"
+      trigger={
         <Button variant="ghost" size="icon" aria-label={`Actions for ${title || 'Untitled'}`}>
           <MoreHorizontal aria-hidden="true" />
         </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          align="end"
-          className="z-50 min-w-40 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-        >
-          {/* Change type ›, Create project / area from this… first (P13ChangeType) */}
-          {extra}
-          <Menu.Item className={item} onSelect={onHistory}>
-            Version history
-          </Menu.Item>
-          {canEdit && !archived && (
-            <Menu.Item className={item} onSelect={onSaveVersion}>
-              Save version
-            </Menu.Item>
-          )}
-          <Menu.Item className={item} onSelect={onCopy}>
-            Copy link
-          </Menu.Item>
-          {canEdit && (
-            <Menu.Item className={item} onSelect={archived ? onUnarchive : onArchive}>
-              {archived ? 'Unarchive' : 'Archive'}
-            </Menu.Item>
-          )}
-          {canEdit && (
-            <Menu.Item className={cn(item, 'text-danger')} onSelect={onDelete}>
-              Delete
-            </Menu.Item>
-          )}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+      }
+    >
+      {/* Change type ›, Create project / area from this… first (P13ChangeType) */}
+      {extra}
+      <ActionMenuItem onSelect={onHistory}>Version history</ActionMenuItem>
+      {canEdit && !archived && (
+        <ActionMenuItem onSelect={onSaveVersion}>Save version</ActionMenuItem>
+      )}
+      <ActionMenuItem onSelect={onCopy}>Copy link</ActionMenuItem>
+      {canEdit && (
+        <ActionMenuItem onSelect={archived ? onUnarchive : onArchive}>
+          {archived ? 'Unarchive' : 'Archive'}
+        </ActionMenuItem>
+      )}
+      {canEdit && (
+        <ActionMenuItem danger onSelect={onDelete}>
+          Delete
+        </ActionMenuItem>
+      )}
+    </ActionMenu>
   );
 }
 

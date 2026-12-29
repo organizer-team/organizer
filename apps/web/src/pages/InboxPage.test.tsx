@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider, useParams } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
 import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { API, server, testApi } from '../test/msw.ts';
@@ -19,6 +19,7 @@ import {
 } from '../test/storage-fixtures.ts';
 import { InboxPage, isTyping } from './InboxPage.tsx';
 import { setToastNavigator } from '../lib/toast.ts';
+import { mockMatchMedia } from '../test-media.ts';
 
 const S = personalSpace.id;
 const VIEWER = sampleSpaces[2]!.id;
@@ -1227,5 +1228,192 @@ describe('Inbox toasts Open and escalate (PR 13)', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create area' }));
     await waitFor(() => expect(bodies).toEqual([{ to: 'area', title: 'Health' }]));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/areas/${area(9).id}`));
+  });
+});
+
+describe('Inbox on narrow and wide screens (2026-12-29)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const entry = (n: number, title: string) => inboxEntryItem(n, { title }) as unknown as TypedItem;
+  const row = async (name: string) => {
+    const link = await screen.findByRole('link', { name });
+    return link.closest('li[data-row]') as HTMLElement;
+  };
+
+  it('wide: one line, Type 88 px and Ready 96 px next to the title', async () => {
+    mockMatchMedia({ width: 1024 });
+    inboxServer([taskItem(1)]);
+    renderInbox();
+    const r = await row('Task 1');
+    expect(r).toHaveAttribute('data-layout', 'wide');
+    expect(r.querySelector('[data-line="2"]')).toBeNull();
+    expect(within(r).getByRole('button', { name: 'Type of Task 1' })).toHaveClass('w-[88px]');
+    expect(within(r).getByRole('button', { name: 'Ready: Task 1' })).toHaveClass('w-[96px]');
+    expect(within(r).getByRole('link', { name: 'Task 1' })).toHaveClass('truncate');
+  });
+
+  it('narrow: line 1 icon, title (two lines at most), meta and ⋯; line 2 Type and Ready in halves, 44 px', async () => {
+    mockMatchMedia({ width: 390 });
+    inboxServer([taskItem(1)]);
+    renderInbox();
+    const r = await row('Task 1');
+    expect(r).toHaveAttribute('data-layout', 'narrow');
+    const line1 = r.querySelector<HTMLElement>('[data-line="1"]')!;
+    const line2 = r.querySelector<HTMLElement>('[data-line="2"]')!;
+    expect(within(line1).getByRole('link', { name: 'Task 1' })).toHaveClass('line-clamp-2');
+    expect(within(line1).getByRole('button', { name: 'Actions for Task 1' })).toBeVisible();
+    expect(within(line1).queryByRole('button', { name: /^Type of|^Ready:/ })).toBeNull();
+    expect(line2).toHaveClass('grid-cols-2');
+    for (const name of ['Type of Task 1', 'Ready: Task 1']) {
+      const b = within(line2).getByRole('button', { name });
+      expect(b).toHaveClass('h-11', 'w-full');
+      expect(b).not.toHaveClass('w-[88px]');
+    }
+  });
+
+  it('narrow selection mode: the checkbox starts line 1, no line 2', async () => {
+    mockMatchMedia({ width: 390 });
+    inboxServer([taskItem(1)]);
+    renderInbox();
+    const r = await row('Task 1');
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const line1 = r.querySelector<HTMLElement>('[data-line="1"]')!;
+    expect(line1.firstElementChild).toBe(
+      within(line1).getByRole('checkbox', { name: 'Select Task 1' }),
+    );
+    expect(r.querySelector('[data-line="2"]')).toBeNull();
+  });
+
+  it.each([1024, 390])(
+    'a disabled Ready looks disabled and keeps its hint (%i px)',
+    async (width) => {
+      mockMatchMedia({ width });
+      inboxServer([entry(1, 'Gym'), taskItem(2)]);
+      renderInbox();
+      const r = await row('Gym');
+      const ready = within(r).getByRole('button', { name: 'Ready: Gym' });
+      expect(ready).toBeDisabled();
+      expect(ready).toHaveAttribute('data-untyped');
+      expect(ready).toHaveClass('bg-surface', 'text-muted', 'border-dashed');
+      expect(ready).not.toHaveClass('bg-primary');
+      expect(ready).toHaveAttribute('title', 'Choose a type first');
+      expect(ready).toHaveAccessibleDescription('Choose a type first');
+      const typed = within(await row('Task 2')).getByRole('button', { name: 'Ready: Task 2' });
+      expect(typed).toHaveClass('bg-primary');
+      expect(typed).not.toHaveAttribute('aria-describedby');
+    },
+  );
+
+  it('quick add: the prefix hint is in the row when wide, a line under the field when narrow', async () => {
+    mockMatchMedia({ width: 1024 });
+    inboxServer([]);
+    renderInbox();
+    const field = await screen.findByLabelText('Capture');
+    expect(field).toHaveAccessibleDescription('/task · /event · /doc');
+    expect(screen.getByText('/task · /event · /doc')).toHaveAttribute('data-hint-place', 'row');
+    expect(field.parentElement).toContainElement(screen.getByText('/task · /event · /doc'));
+  });
+
+  it('quick add narrow: short placeholder, hint below the field (not beside it)', async () => {
+    mockMatchMedia({ width: 390 });
+    inboxServer([]);
+    renderInbox();
+    const field = await screen.findByLabelText('Capture');
+    const hint = screen.getByText('/task · /event · /doc');
+    expect(hint).toHaveAttribute('data-hint-place', 'below');
+    expect(field.parentElement).not.toContainElement(hint);
+    expect(field).toHaveAccessibleDescription('/task · /event · /doc');
+    expect(field).toHaveAttribute('placeholder', 'Capture anything…');
+  });
+
+  it('whole-row tap: the title link covers the row; Type, Ready and ⋯ sit above it', async () => {
+    mockMatchMedia({ width: 1024 });
+    inboxServer([taskItem(1)]);
+    const { router } = renderInbox();
+    const r = await row('Task 1');
+    const link = within(r).getByRole('link', { name: 'Task 1' });
+    expect(r).toHaveClass('relative');
+    expect(link).toHaveClass('after:absolute', 'after:inset-0');
+    for (const name of ['Type of Task 1', 'Ready: Task 1', 'Actions for Task 1'])
+      expect(within(r).getByRole('button', { name })).toHaveClass('relative', 'z-10');
+    link.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/inbox/items/${taskItem(1).id}`),
+    );
+  });
+
+  it('a disabled Ready (no type) and a busy Ready catch the tap: the item does not open', async () => {
+    mockMatchMedia({ width: 390 });
+    let release = () => {};
+    const holdSend = new Promise<void>((r) => (release = r));
+    inboxServer([entry(1, 'Gym'), taskItem(2)], { holdSend });
+    const { router } = renderInbox();
+    const untyped = within(await row('Gym')).getByRole('button', { name: 'Ready: Gym' });
+    // above the stretched title link even while disabled (Button turns pointer events off)
+    expect(untyped.className).toMatch(/(^| )disabled:pointer-events-auto( |$)/);
+    expect(untyped.className).not.toMatch(/disabled:pointer-events-none/);
+    await userEvent.click(untyped);
+    expect(router.state.location.pathname).toBe(`/s/${S}/inbox`);
+    const ready = within(await row('Task 2')).getByRole('button', { name: 'Ready: Task 2' });
+    await userEvent.click(ready);
+    await waitFor(() => expect(ready).toBeDisabled());
+    expect(ready.className).toMatch(/(^| )disabled:pointer-events-auto( |$)/);
+    await userEvent.click(ready);
+    expect(router.state.location.pathname).toBe(`/s/${S}/inbox`);
+    release();
+  });
+
+  it('narrow: ⋯ › Create project from this… opens the dialog, focused and usable', async () => {
+    mockMatchMedia({ width: 390 });
+    inboxServer([taskItem(1)]);
+    renderInbox();
+    const r = await row('Task 1');
+    await userEvent.click(within(r).getByRole('button', { name: 'Actions for Task 1' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Actions for Task 1' });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Create project from this…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create project from this' });
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Actions for Task 1' })).toBeNull(),
+    );
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    expect(dialog.closest('[aria-hidden="true"]')).toBeNull();
+    await userEvent.keyboard('X');
+    expect(document.activeElement).toBeInTheDocument();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('selection mode: a tap on the row or its title toggles it instead of opening', async () => {
+    mockMatchMedia({ width: 390 });
+    inboxServer([taskItem(1), taskItem(2)]);
+    const { router } = renderInbox();
+    const r = await row('Task 1');
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const box = within(r).getByRole('checkbox', { name: 'Select Task 1' });
+    // the title is no longer stretched over the row
+    expect(within(r).getByRole('link', { name: 'Task 1' })).not.toHaveClass('after:absolute');
+    await userEvent.click(r.querySelector<HTMLElement>('[data-line="1"]')!);
+    expect(box).toBeChecked();
+    await userEvent.click(within(r).getByRole('link', { name: 'Task 1' }));
+    expect(box).not.toBeChecked();
+    expect(router.state.location.pathname).toBe(`/s/${S}/inbox`);
+    // the checkbox itself toggles once (no double toggle through the row)
+    await userEvent.click(box);
+    expect(box).toBeChecked();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+  });
+
+  it('narrow: the row ⋯ opens a bottom sheet; Escape closes it and focus returns', async () => {
+    mockMatchMedia({ width: 390 });
+    inboxServer([taskItem(1)]);
+    renderInbox();
+    const r = await row('Task 1');
+    const trigger = within(r).getByRole('button', { name: 'Actions for Task 1' });
+    await userEvent.click(trigger);
+    const sheet = await screen.findByRole('dialog', { name: 'Actions for Task 1' });
+    expect(sheet).toHaveAttribute('data-menu-sheet');
+    expect(within(sheet).getByRole('button', { name: 'Archive' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(trigger).toHaveFocus();
   });
 });

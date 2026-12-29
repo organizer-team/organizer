@@ -1,5 +1,5 @@
+import { ActionMenu, ActionMenuItem } from '../ui/menus.tsx';
 import type { ItemType } from '@organizer/shared';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import {
   CalendarDays,
   FileText,
@@ -85,11 +85,11 @@ export function RowMenu({
   extra?: ReactNode;
 }) {
   if (actions.length === 0 && !extra) return null;
-  const item =
-    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
+    <ActionMenu
+      label={`Actions for ${title}`}
+      className="min-w-44"
+      trigger={
         <Button
           variant="ghost"
           size="icon"
@@ -98,21 +98,15 @@ export function RowMenu({
         >
           <MoreHorizontal aria-hidden="true" />
         </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          align="end"
-          className="z-50 min-w-44 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-        >
-          {extra}
-          {actions.map((a) => (
-            <Menu.Item key={a.label} className={item} onSelect={a.onSelect}>
-              {a.label}
-            </Menu.Item>
-          ))}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+      }
+    >
+      {extra}
+      {actions.map((a) => (
+        <ActionMenuItem key={a.label} onSelect={a.onSelect}>
+          {a.label}
+        </ActionMenuItem>
+      ))}
+    </ActionMenu>
   );
 }
 

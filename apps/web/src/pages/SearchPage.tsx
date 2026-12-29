@@ -1,3 +1,5 @@
+import { rowTap, rowTarget } from '../components/ui/row.tsx';
+import { cn } from '../lib/utils.ts';
 import { inboxEntryLabel } from '@organizer/shared';
 import type { SearchItem } from '@organizer/shared';
 import { useEffect, useState } from 'react';
@@ -172,7 +174,10 @@ export function SearchPage() {
         ) : (
           <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
             {items.map((r) => (
-              <li key={`${r.type}:${r.id}`} className="flex items-start gap-3 px-4 py-2.5">
+              <li
+                key={`${r.type}:${r.id}`}
+                className={cn('flex items-start gap-3 px-4 py-2.5', rowTap)}
+              >
                 <span>
                   <KindIcon kind={r.type} tile />
                 </span>
@@ -182,7 +187,7 @@ export function SearchPage() {
                     onClick={() =>
                       pushRecent({ type: r.type, id: r.id, title: r.title, spaceId: r.spaceId })
                     }
-                    className="truncate text-[15px] text-ink hover:underline"
+                    className={cn('truncate text-[15px] text-ink hover:underline', rowTarget)}
                   >
                     <Highlight text={inboxEntryLabel(r)} q={q} />
                   </Link>

@@ -33,7 +33,10 @@ import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { SortMenu } from '../components/ui/menus.tsx';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
+import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { resourceMeta } from '../lib/resource-meta.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
@@ -209,6 +212,7 @@ function ResourcesContent({
       : {};
 
   const dir = prefs.sort === 'manual' ? null : directionLabels[prefs.sort];
+  const narrow = useNarrow();
 
   return (
     <Page width="wide">
@@ -259,30 +263,65 @@ function ResourcesContent({
           )
         }
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <SortMenu
-          sorts={sorts}
-          labels={sortLabels}
-          value={prefs.sort}
-          onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
-          direction={
-            dir
-              ? { value: prefs.order, labels: dir, onChange: (order) => setPrefs({ order }) }
-              : undefined
-          }
+      {narrow ? (
+        <FilterBar
+          resultLabel={showResults(
+            list.isSuccess ? entries.length : undefined,
+            ['entry', 'entries'],
+            !list.hasNextPage,
+          )}
+          sections={[
+            {
+              kind: 'choice',
+              id: 'sort',
+              label: 'Sort by',
+              options: sorts.map((v) => ({ value: v, label: sortLabels[v] })),
+              value: prefs.sort,
+              onChange: (v) => {
+                const sort = v as ResourceSort;
+                setPrefs({ sort, order: defaultOrder[sort] });
+              },
+            },
+            ...(dir
+              ? [
+                  {
+                    kind: 'choice' as const,
+                    id: 'order',
+                    label: 'Order',
+                    options: (['asc', 'desc'] as const).map((o) => ({ value: o, label: dir[o] })),
+                    value: prefs.order,
+                    onChange: (v: string) => setPrefs({ order: v as SortOrder }),
+                  },
+                ]
+              : []),
+          ]}
         />
-        {dir && (
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label={`Direction: ${dir[prefs.order]}`}
-            onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
-          >
-            <ArrowDownUp aria-hidden="true" />
-            {dir[prefs.order]}
-          </Button>
-        )}
-      </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <SortMenu
+            sorts={sorts}
+            labels={sortLabels}
+            value={prefs.sort}
+            onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
+            direction={
+              dir
+                ? { value: prefs.order, labels: dir, onChange: (order) => setPrefs({ order }) }
+                : undefined
+            }
+          />
+          {dir && (
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label={`Direction: ${dir[prefs.order]}`}
+              onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
+            >
+              <ArrowDownUp aria-hidden="true" />
+              {dir[prefs.order]}
+            </Button>
+          )}
+        </div>
+      )}
 
       <section aria-label="Folder contents" className="mt-4">
         {list.isPending ? (
@@ -467,9 +506,9 @@ function ResourcesContent({
   );
 }
 
-const rowClass = 'group flex min-h-[52px] items-center gap-3 px-4 py-1.5';
-const titleClass =
-  'min-w-0 flex-1 truncate text-[15px] text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+// whole-row tap (2026-12-29): the title link covers its row or card, the ⋯ menu sits above it
+const rowClass = cn('group flex min-h-[52px] items-center gap-3 px-4 py-1.5', rowTap);
+const titleClass = cn('min-w-0 flex-1 truncate text-[15px] text-ink hover:underline', rowTarget);
 
 const groupHeading = 'mb-2 text-xs font-semibold tracking-wider text-muted uppercase';
 
@@ -524,6 +563,7 @@ function FolderCard({
       onDragEnd={onDragEnd}
       className={cn(
         'group flex min-w-0 items-center gap-3 rounded-xl border border-border-card bg-surface-raised p-3.5',
+        rowTap,
         dropTarget && 'hover:bg-surface',
       )}
       {...dropProps}
@@ -541,6 +581,7 @@ function FolderCard({
       {canEdit && (
         <RowMenu
           title={folder.title}
+          className={rowControl}
           actions={[
             { label: 'Rename', onSelect: onRename },
             { label: 'Move to…', onSelect: onMove },
@@ -640,6 +681,7 @@ function ItemRow({
       {canEdit && (
         <RowMenu
           title={titleOf(item.title, item.type)}
+          className={rowControl}
           extra={menuExtra}
           actions={[
             { label: 'Move to…', onSelect: onMove },

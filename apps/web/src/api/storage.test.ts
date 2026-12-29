@@ -1,6 +1,6 @@
 import type { ApiClient } from '@organizer/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { canFile, homeLabel, moveItem } from './storage.ts';
+import { canFile, homeChipLabel, homeLabel, moveItem } from './storage.ts';
 
 describe('homes per kind (ADR-037)', () => {
   it('homeLabel names every home', () => {
@@ -31,5 +31,16 @@ describe('homes per kind (ADR-037)', () => {
       ['/api/documents/d/move', { home: 'resources' }],
       ['/api/tasks/t/move', { home: 'inbox' }],
     ]);
+  });
+});
+
+describe('homeChipLabel (2026-12-29)', () => {
+  it('names the home only when it differs from the list the row is in', () => {
+    expect(homeChipLabel('tasks', 'tasks')).toBeNull();
+    expect(homeChipLabel('calendar', 'calendar')).toBeNull();
+    expect(homeChipLabel('resources', 'resources')).toBeNull();
+    expect(homeChipLabel('inbox', 'tasks')).toBe('Inbox');
+    expect(homeChipLabel('tasks', 'calendar')).toBe('Tasks');
+    expect(homeChipLabel('resources', null)).toBe('Resources');
   });
 });

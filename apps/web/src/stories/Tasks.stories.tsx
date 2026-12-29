@@ -1,9 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { screen as page } from 'storybook/test';
+import { expect, screen as page, within } from 'storybook/test';
 import { darkCalm, darkVivid, lightCalm, lightVivid } from './themes.ts';
 import { tasksPrefsKey, TasksPage } from '../pages/TasksPage.tsx';
 import { listRoutes, S } from './list-data.ts';
 import { storyApi } from './mock-api.ts';
+import { modalA11y } from './a11y.ts';
+import { narrowScreen } from './narrow.tsx';
 import { StoryScreen } from './StoryScreen.tsx';
 
 const screen = (view: 'compact' | 'descriptions') => () => (
@@ -44,3 +46,28 @@ export const FiltersLightCalm: Story = { ...filters, ...lightCalm };
 export const FiltersLightVivid: Story = { ...filters, ...lightVivid };
 export const FiltersDarkCalm: Story = { ...filters, ...darkCalm };
 export const FiltersDarkVivid: Story = { ...filters, ...darkVivid };
+
+/** Below 600 px (2026-12-29): one Filters button with the active chips; its bottom sheet open. */
+const narrowFilters: Story = {
+  ...narrowScreen,
+  render: screen('compact'),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Filters' }));
+    const sheet = await page.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(within(sheet).getByRole('button', { name: /^Overdue/ }));
+    await expect(within(sheet).getByRole('button', { name: /^Overdue/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  },
+  // the open sheet is modal
+  parameters: modalA11y,
+};
+export const NarrowFiltersLightCalm: Story = {
+  ...narrowFilters,
+  globals: { ...narrowFilters.globals, ...lightCalm.globals },
+};
+export const NarrowFiltersDarkVivid: Story = {
+  ...narrowFilters,
+  globals: { ...narrowFilters.globals, ...darkVivid.globals },
+};

@@ -1,11 +1,10 @@
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import { ArrowDownUp, MoreHorizontal } from 'lucide-react';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { homeLabel } from '../api/storage.ts';
+import { homeChipLabel } from '../api/storage.ts';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useCounts, useMembers, useProjectsList } from '../api/para.ts';
 import { useSetTaskStatus } from '../api/task.ts';
@@ -16,11 +15,20 @@ import { AskDateDialog, statusLabels } from '../components/task/AskDateDialog.ts
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
 import { Button, pillClass, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
-import { FilterMenu, SortMenu, type FilterOption } from '../components/ui/menus.tsx';
+import {
+  ActionMenu,
+  ActionMenuItem,
+  FilterMenu,
+  SortMenu,
+  type FilterOption,
+} from '../components/ui/menus.tsx';
 import { formatDate, formatDue, todayLocal } from '../lib/dates.ts';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
+import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { NewButton } from '../components/ui/new-button.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
@@ -114,6 +122,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
     raw === null && legacy ? legacy : parsePrefs(raw),
   );
   const [quick, setQuick] = useState({ overdue: false, today: false });
+  const narrow = useNarrow();
   const me = useMe();
   const members = useMembers(spaceId);
   const counts = useCounts(spaceId);
@@ -209,95 +218,202 @@ function TasksContent({ spaceId }: { spaceId: string }) {
             />
           }
         />
-        <div className="flex flex-wrap items-center gap-3">
-          <SortMenu
-            sorts={sorts}
-            labels={sortLabels}
-            value={prefs.sort}
-            onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
-            direction={{
-              value: prefs.order,
-              labels: dir,
-              onChange: (order) => setPrefs({ order }),
-            }}
+        {narrow ? (
+          <FilterBar
+            sections={[
+              {
+                kind: 'choice',
+                id: 'sort',
+                label: 'Sort by',
+                options: sorts.map((v) => ({ value: v, label: sortLabels[v] })),
+                value: prefs.sort,
+                onChange: (v) => {
+                  const sort = v as TaskSort;
+                  setPrefs({ sort, order: defaultOrder[sort] });
+                },
+              },
+              {
+                kind: 'choice',
+                id: 'order',
+                label: 'Order',
+                options: (['asc', 'desc'] as const).map((o) => ({ value: o, label: dir[o] })),
+                value: prefs.order,
+                onChange: (v) => setPrefs({ order: v as SortOrder }),
+              },
+              {
+                kind: 'choice',
+                id: 'view',
+                label: 'View',
+                options: [
+                  { value: 'compact', label: 'Compact' },
+                  { value: 'descriptions', label: 'With descriptions' },
+                ],
+                value: prefs.view,
+                onChange: (v) => setPrefs({ view: v as TasksPrefs['view'] }),
+              },
+              {
+                kind: 'toggles',
+                id: 'quick',
+                label: 'Quick filters',
+                items: [
+                  {
+                    id: 'overdue',
+                    label: 'Overdue',
+                    on: quick.overdue,
+                    count: counts.data?.tasksOverdue,
+                    onChange: (on) => setQuick((q) => ({ ...q, overdue: on })),
+                  },
+                  {
+                    id: 'today',
+                    label: 'Today',
+                    on: quick.today,
+                    count: counts.data?.tasksToday,
+                    onChange: (on) => setQuick((q) => ({ ...q, today: on })),
+                  },
+                  {
+                    id: 'mine',
+                    label: 'Assigned to me',
+                    on: mine,
+                    onChange: (on) => setPrefs({ assignees: on ? ['me'] : [] }),
+                  },
+                ],
+              },
+              {
+                kind: 'multi',
+                id: 'status',
+                label: 'Status',
+                options: statusValues.map((v) => ({ value: v, label: statusLabels[v] })),
+                selected: prefs.statuses,
+                onChange: (v) =>
+                  setPrefs({
+                    statuses: v.length === 3 ? [] : statusValues.filter((x) => v.includes(x)),
+                  }),
+              },
+              {
+                kind: 'multi',
+                id: 'assignee',
+                label: 'Assignee',
+                options: assigneeOptions,
+                selected: assignees,
+                onChange: (a) => setPrefs({ assignees: a }),
+                // "Assigned to me" is its own chip
+                ...(mine ? { chips: [] } : {}),
+              },
+              {
+                kind: 'multi',
+                id: 'project',
+                label: 'Project',
+                options: projectList.map((p) => ({ value: p.id, label: p.title })),
+                selected: filters.projectId ? [filters.projectId] : [],
+                // one project at a time: the newest pick wins
+                onChange: (v) => setPrefs({ projectId: v.at(-1) ?? null }),
+                empty: projects.isPending ? 'Loading…' : 'No active projects.',
+              },
+            ]}
+            onReset={clearFilters}
+            resultLabel={showResults(
+              list.isSuccess ? items.length : undefined,
+              ['task', 'tasks'],
+              !list.hasNextPage,
+            )}
           />
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label={`Direction: ${dir[prefs.order]}`}
-            onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
-          >
-            <ArrowDownUp aria-hidden="true" />
-            {dir[prefs.order]}
-          </Button>
-          <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              className={segmentedItem(prefs.view === 'compact')}
-              aria-pressed={prefs.view === 'compact'}
-              onClick={() => setPrefs({ view: 'compact' })}
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-3">
+              <SortMenu
+                sorts={sorts}
+                labels={sortLabels}
+                value={prefs.sort}
+                onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
+                direction={{
+                  value: prefs.order,
+                  labels: dir,
+                  onChange: (order) => setPrefs({ order }),
+                }}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-label={`Direction: ${dir[prefs.order]}`}
+                onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
+              >
+                <ArrowDownUp aria-hidden="true" />
+                {dir[prefs.order]}
+              </Button>
+              <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  className={segmentedItem(prefs.view === 'compact')}
+                  aria-pressed={prefs.view === 'compact'}
+                  onClick={() => setPrefs({ view: 'compact' })}
+                >
+                  Compact
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  className={segmentedItem(prefs.view === 'descriptions')}
+                  aria-pressed={prefs.view === 'descriptions'}
+                  onClick={() => setPrefs({ view: 'descriptions' })}
+                >
+                  With descriptions
+                </Button>
+              </div>
+            </div>
+            <div
+              role="group"
+              aria-label="Filters"
+              className="mt-3 flex flex-wrap items-center gap-2"
             >
-              Compact
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              className={segmentedItem(prefs.view === 'descriptions')}
-              aria-pressed={prefs.view === 'descriptions'}
-              onClick={() => setPrefs({ view: 'descriptions' })}
-            >
-              With descriptions
-            </Button>
-          </div>
-        </div>
-        <div role="group" aria-label="Filters" className="mt-3 flex flex-wrap items-center gap-2">
-          {chip('Overdue', 'overdue', counts.data?.tasksOverdue)}
-          {chip('Today', 'today', counts.data?.tasksToday)}
-          <Button
-            variant={null}
-            size={null}
-            type="button"
-            className={pillClass(mine)}
-            aria-pressed={mine}
-            onClick={() => setPrefs({ assignees: mine ? [] : ['me'] })}
-          >
-            Assigned to me
-          </Button>
-          <span aria-hidden="true" className="mx-1 h-[22px] w-px bg-border" />
-          <FilterMenu
-            name="Status"
-            multiple
-            options={statusValues.map((v) => ({ value: v, label: statusLabels[v] }))}
-            selected={prefs.statuses}
-            onChange={(v) =>
-              setPrefs({
-                statuses: v.length === 3 ? [] : statusValues.filter((s) => v.includes(s)),
-              })
-            }
-          />
-          <FilterMenu
-            name="Assignee"
-            multiple
-            options={assigneeOptions}
-            selected={assignees}
-            onChange={(assignees) => setPrefs({ assignees })}
-          />
-          <FilterMenu
-            name="Project"
-            options={projectList.map((p) => ({ value: p.id, label: p.title }))}
-            selected={filters.projectId ? [filters.projectId] : []}
-            onChange={(v) => setPrefs({ projectId: v[0] ?? null })}
-            empty={projects.isPending ? 'Loading…' : 'No active projects.'}
-          />
-          {filtered && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              Clear
-            </Button>
-          )}
-        </div>
+              {chip('Overdue', 'overdue', counts.data?.tasksOverdue)}
+              {chip('Today', 'today', counts.data?.tasksToday)}
+              <Button
+                variant={null}
+                size={null}
+                type="button"
+                className={pillClass(mine)}
+                aria-pressed={mine}
+                onClick={() => setPrefs({ assignees: mine ? [] : ['me'] })}
+              >
+                Assigned to me
+              </Button>
+              <span aria-hidden="true" className="mx-1 h-[22px] w-px bg-border" />
+              <FilterMenu
+                name="Status"
+                multiple
+                options={statusValues.map((v) => ({ value: v, label: statusLabels[v] }))}
+                selected={prefs.statuses}
+                onChange={(v) =>
+                  setPrefs({
+                    statuses: v.length === 3 ? [] : statusValues.filter((s) => v.includes(s)),
+                  })
+                }
+              />
+              <FilterMenu
+                name="Assignee"
+                multiple
+                options={assigneeOptions}
+                selected={assignees}
+                onChange={(assignees) => setPrefs({ assignees })}
+              />
+              <FilterMenu
+                name="Project"
+                options={projectList.map((p) => ({ value: p.id, label: p.title }))}
+                selected={filters.projectId ? [filters.projectId] : []}
+                onChange={(v) => setPrefs({ projectId: v[0] ?? null })}
+                empty={projects.isPending ? 'Loading…' : 'No active projects.'}
+              />
+              {filtered && (
+                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                  Clear
+                </Button>
+              )}
+            </div>
+          </>
+        )}
 
         {canEdit && (
           <div className="mt-4">
@@ -472,21 +588,31 @@ function TaskRow({
   if (local !== null && local.row !== task) setLocal(null);
   const checked = local !== null && local.row === task ? local.done : task.done;
   const overdue = !task.done && task.dueDate !== null && task.dueDate < todayLocal();
+  const narrow = useNarrow();
+  // the home chip only when the task is not in Tasks itself (2026-12-29)
   const place =
-    task.homePath.length > 0 ? task.homePath.map((f) => f.title).join(' / ') : homeLabel(task.home);
+    task.homePath.length > 0
+      ? task.homePath.map((f) => f.title).join(' / ')
+      : homeChipLabel(task.home, 'tasks');
   return (
-    <li className="flex min-h-[52px] items-center gap-3 px-4 py-2">
+    <li className={cn('flex min-h-[52px] items-center gap-3 px-4 py-2', rowTap)}>
       {canEdit ? (
-        <Checkbox
-          className="size-4 shrink-0"
-          checked={checked}
-          aria-label={`Done: ${task.title}`}
-          onChange={() => {
-            if (!task.repeatRule || task.done || task.repeatMode !== 'ask')
-              setLocal({ row: task, done: !task.done });
-            onCheck(task);
-          }}
-        />
+        // narrow: a 44 px hit area around the checkbox (the label toggles it)
+        <label
+          data-check-area=""
+          className={cn('flex shrink-0', rowControl, narrow && '-m-[14px] p-[14px]')}
+        >
+          <Checkbox
+            className="size-4 shrink-0"
+            checked={checked}
+            aria-label={`Done: ${task.title}`}
+            onChange={() => {
+              if (!task.repeatRule || task.done || task.repeatMode !== 'ask')
+                setLocal({ row: task, done: !task.done });
+              onCheck(task);
+            }}
+          />
+        </label>
       ) : (
         <span className="sr-only">{task.done ? 'Done' : 'Not done'}</span>
       )}
@@ -499,13 +625,16 @@ function TaskRow({
             data-task-link={task.id}
             className={cn(
               'min-w-0 truncate text-[15px] hover:underline',
+              rowTarget,
               task.done && 'text-muted line-through',
             )}
           >
             {task.title}
           </Link>
           {task.home === 'inbox' && (
-            <InInboxMarker spaceId={spaceId} id={task.id} title={task.title} />
+            <span className={rowControl}>
+              <InInboxMarker spaceId={spaceId} id={task.id} title={task.title} />
+            </span>
           )}
         </div>
         {descriptions && task.description !== '' && (
@@ -524,12 +653,19 @@ function TaskRow({
           : // an unsent task: the "In Inbox" marker names its place
             task.home === 'inbox'
             ? []
-            : [{ key: 'home', title: place, to: null as string | null }]
+            : place !== null
+              ? [{ key: 'home', title: place, to: null as string | null }]
+              : task.repeatRule
+                ? [{ key: 'routine', title: '', to: null as string | null }]
+                : []
         ).map((c, i) => {
-          const text = `${task.repeatRule && i === 0 ? 'Routine · ' : ''}${c.title}`;
+          const text =
+            c.title === ''
+              ? 'Routine'
+              : `${task.repeatRule && i === 0 ? 'Routine · ' : ''}${c.title}`;
           const cls = 'rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft';
           return c.to ? (
-            <Link key={c.key} to={c.to} className={cn(cls, 'hover:underline')}>
+            <Link key={c.key} to={c.to} className={cn(cls, rowControl, 'hover:underline')}>
               {text}
             </Link>
           ) : (
@@ -558,11 +694,12 @@ function TaskRow({
         )
       )}
       {task.assignee && (
-        <span title={task.assignee.name}>
+        // above the row link, so its name tooltip shows
+        <span title={task.assignee.name} className={rowControl}>
           <Avatar name={task.assignee.name} url={task.assignee.avatarUrl} />
         </span>
       )}
-      {menu}
+      {menu && <div className={rowControl}>{menu}</div>}
     </li>
   );
 }
@@ -587,38 +724,26 @@ export function TaskRowMenu({
   removeLabel?: string;
   extra?: ReactNode;
 }) {
-  const item =
-    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
+    <ActionMenu
+      label={`Actions for ${title}`}
+      className="min-w-44"
+      trigger={
         <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
           <MoreHorizontal aria-hidden="true" />
         </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          align="end"
-          className="z-50 min-w-44 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-        >
-          {extra}
-          {status !== 'todo' && (
-            <Menu.Item className={item} onSelect={() => onStatus('todo')}>
-              Mark as To do
-            </Menu.Item>
-          )}
-          {status !== 'in_progress' && (
-            <Menu.Item className={item} onSelect={() => onStatus('in_progress')}>
-              Mark as In progress
-            </Menu.Item>
-          )}
-          {onRemove && (
-            <Menu.Item className={item} onSelect={onRemove}>
-              {removeLabel}
-            </Menu.Item>
-          )}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+      }
+    >
+      {extra}
+      {status !== 'todo' && (
+        <ActionMenuItem onSelect={() => onStatus('todo')}>Mark as To do</ActionMenuItem>
+      )}
+      {status !== 'in_progress' && (
+        <ActionMenuItem onSelect={() => onStatus('in_progress')}>
+          Mark as In progress
+        </ActionMenuItem>
+      )}
+      {onRemove && <ActionMenuItem onSelect={onRemove}>{removeLabel}</ActionMenuItem>}
+    </ActionMenu>
   );
 }
