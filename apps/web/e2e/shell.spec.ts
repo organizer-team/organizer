@@ -62,13 +62,16 @@ test.describe('wide (1440 px)', () => {
     await expect(page).toHaveURL(/\/settings\/appearance$/);
   });
 
-  test('New menu: six entries; a letter picks one while it is open', async ({ page }) => {
+  test('New menu: seven entries (Capture first); a letter picks one while it is open', async ({
+    page,
+  }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1, name: 'Inbox' })).toBeVisible();
     const inbox = page.url();
     await page.getByRole('button', { name: 'New' }).first().click();
     const menu = page.getByRole('menu', { name: 'New' });
-    await expect(menu.getByRole('menuitem')).toHaveCount(6);
+    await expect(menu.getByRole('menuitem')).toHaveCount(7);
+    await expect(menu.getByRole('menuitem').first()).toContainText('Capture');
     await expect(menu.getByText('Opens the editor')).toBeVisible();
     await page.keyboard.press('p');
     await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible();
@@ -81,6 +84,10 @@ test.describe('wide (1440 px)', () => {
     await page.getByRole('button', { name: 'New' }).first().click();
     await page.keyboard.press('f');
     await expect(page.getByRole('dialog', { name: 'New folder' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'New' }).first().click();
+    await page.keyboard.press('n');
+    await expect(page.getByRole('dialog', { name: 'Capture' })).toBeVisible();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'New' }).first().click();
     await page.keyboard.press('t');

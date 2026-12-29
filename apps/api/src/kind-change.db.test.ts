@@ -328,6 +328,61 @@ describe.skipIf(!adminUrl)(
       expect((await post(t.editor, '/api/items/send-batch', { items: [] })).statusCode).toBe(400);
     });
 
+    it('kind-batch: mixed kinds, a conflict in the middle, a viewer per entry, limits', async () => {
+      const t = await h.team('kc-kind-batch');
+      const a = await create(t.editor, 'inbox-entries', { spaceId: t.space, title: 'A' });
+      const b = await create(t.editor, 'inbox-entries', { spaceId: t.space, title: 'B' });
+      const c = await create(t.editor, 'tasks', { spaceId: t.space, title: 'C', home: 'inbox' });
+      // b changed since version 1: its entry conflicts, the others succeed
+      await kind(t.owner, b.id, { kind: 'document', baseVersion: 1 });
+      const res = await post(t.editor, '/api/items/kind-batch', {
+        today,
+        items: [
+          { id: a.id, kind: 'event', baseVersion: 1 },
+          { id: b.id, kind: 'task', baseVersion: 1 },
+          { id: c.id, kind: 'document', baseVersion: c.version },
+        ],
+      });
+      expect(res.statusCode).toBe(200);
+      const results = (res.json() as { results: Record<string, unknown>[] }).results;
+      expect(results[0]).toMatchObject({
+        ok: true,
+        previousKind: 'inbox',
+        item: { id: a.id, home: 'inbox', allDay: true, startDate: today },
+      });
+      expect(results[1]).toMatchObject({ error: 'conflict', current: { id: b.id } });
+      expect(results[2]).toMatchObject({
+        ok: true,
+        previousKind: 'task',
+        item: { id: c.id, home: 'inbox', title: 'C' },
+      });
+      expect((await h.call('GET', `/api/events/${a.id}`, t.editor)).statusCode).toBe(200);
+      expect((await h.call('GET', `/api/documents/${b.id}`, t.editor)).statusCode).toBe(200);
+
+      const viewer = await post(t.viewer, '/api/items/kind-batch', {
+        today,
+        items: [{ id: a.id, kind: 'task', baseVersion: 2 }],
+      });
+      expect([viewer.statusCode, viewer.json()]).toEqual([
+        200,
+        { results: [{ error: 'forbidden' }] },
+      ]);
+      expect((await post(t.editor, '/api/items/kind-batch', { items: [] })).statusCode).toBe(400);
+      const many = Array.from({ length: 101 }, () => ({
+        id: a.id,
+        kind: 'task',
+        baseVersion: 2,
+      }));
+      expect((await post(t.editor, '/api/items/kind-batch', { items: many })).statusCode).toBe(400);
+      expect(
+        (
+          await post(t.editor, '/api/items/kind-batch', {
+            items: [{ id: a.id, kind: 'project', baseVersion: 2 }],
+          })
+        ).statusCode,
+      ).toBe(400);
+    });
+
     it('restore of a revision of another kind: a type change into the Inbox, op restore', async () => {
       const t = await h.team('kc-restore');
       const task = await create(t.editor, 'tasks', {

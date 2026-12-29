@@ -322,7 +322,7 @@ export function useUnlinkTask(spaceId: string, owner: Owner) {
  */
 export function useToggleItemLink(
   spaceId: string,
-  kind: 'task' | 'event' | 'document',
+  kind: 'task' | 'event' | 'document' | 'inbox',
   itemId: string,
 ) {
   const api = useApi();

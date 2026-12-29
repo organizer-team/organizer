@@ -1,17 +1,6 @@
-import type { InboxItem } from '@organizer/shared';
+import type { InboxItem, ItemType } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import * as Menu from '@radix-ui/react-dropdown-menu';
-import {
-  Archive,
-  ChevronDown,
-  FolderCheck,
-  FolderInput,
-  Inbox,
-  Link2,
-  ListChecks,
-  Plus,
-  X,
-} from 'lucide-react';
+import { Inbox, ListChecks, Plus, Trash2, X } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -23,6 +12,7 @@ import {
 } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
+import { useCaptureEntry, useInboxBatch, type BatchOp } from '../api/inbox.ts';
 import { listKey } from '../api/keys.ts';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useCounts, useMembers } from '../api/para.ts';
@@ -41,12 +31,20 @@ import {
 import { TITLE_MAX, useCreateTask } from '../api/task.ts';
 import { LoadMore } from '../components/SortableList.tsx';
 import {
+  BatchTypeMenu,
+  PlacePickerDialog,
+  ReadyAllDialog,
+  ReadyButton,
+  TypeMenu,
+} from '../components/inbox/classify.tsx';
+import { inboxItemUrl } from '../components/inbox/InboxItemPanel.tsx';
+import {
   FolderPickerDialog,
   KindIcon,
   LinkToDialog,
   RowMenu,
 } from '../components/storage/pickers.tsx';
-import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
+import { eventPanelUrl, PanelLayout } from '../components/task/PanelLayout.tsx';
 import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { inboxMeta } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
@@ -55,11 +53,13 @@ import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 import { Checkbox, TextInput } from '../components/ui/field.tsx';
 
-// Inbox (IN-01…IN-06, plan section 5, step 7): everything new lands here; triage with Link to…
-// (links only, the item stays with a chip; PA-02 c4), Link & file (links and moves to the Resources
-// root), Move to… and Archive, one row or a selection, with the mouse or the keyboard (J/K, X, L,
-// Shift+L, M, E, Enter, Esc); one Undo toast per action. Every row has a visible Move button; "Select"
-// in the header turns on selection mode (checkboxes and a bottom action bar; Esc leaves it).
+// Inbox (IN-01…IN-06, CC-01, CC-03, CC-04; docs/mockups/inbox): everything new lands here as it
+// is. Each row has Type ▾ (the type menu; the item stays here) and Ready (a task or an event to
+// Tasks or the Calendar at once, a document asks for its place, an entry without a type is
+// disabled), both with fixed widths; the row opens the Inbox panel (type tabs). "File all ready · N"
+// files every typed item (documents: a dialog). "Select" (or X) turns on selection mode: Ready N,
+// Type, Link, Delete for the selection, failures stay selected with their reason, one Undo for the
+// rest. The row menu keeps Link to…, Link & file, Move to… and Archive (keys L, Shift+L, M, E).
 
 /** Whether a key press belongs to a text field (shortcuts stay off there; checkboxes are fine). */
 export function isTyping(target: EventTarget | null): boolean {
@@ -70,10 +70,20 @@ export function isTyping(target: EventTarget | null): boolean {
   return t.tagName === 'TEXTAREA' || t.tagName === 'SELECT';
 }
 
-type Dialog = { kind: 'link' | 'linkFile' | 'move'; items: ItemRef[] } | null;
+type Dialog =
+  | { kind: 'link' | 'linkFile' | 'move'; items: ItemRef[] }
+  /** The batch Link (CCBatchLink): links each selected item, failures stay selected. */
+  | { kind: 'batchLink'; items: ItemRef[] }
+  /** Ready ▾ of one document (CCSend). */
+  | { kind: 'place'; items: ItemRef[] }
+  /** File all ready / Ready N with documents (CCReadyAll). */
+  | { kind: 'readyAll'; items: ItemRef[]; untyped: number; fromSelection: boolean }
+  | null;
 
 const whatOf = (items: ItemRef[]) =>
   items.length === 1 ? `“${titleOf(items[0]!.title, items[0]!.type)}”` : `${items.length} items`;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function InboxPage() {
   const { spaceId = '' } = useParams();
@@ -90,15 +100,16 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const items = itemsOf<InboxItem>(list.data);
   const canEdit = useCanEdit(spaceId);
   const actions = useItemActions(spaceId, listKey(spaceId, 'inbox'));
+  const batch = useInboxBatch(spaceId);
   const navigate = useNavigate();
-  const taskLink = usePanelLink(base);
-  const eventLink = usePanelLink(base, 'event');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  /** Selection mode (H): row checkboxes and the bottom action bar. */
+  /** Selection mode: row checkboxes and the bottom action bar. */
   const [selectMode, setSelectMode] = useState(false);
   const [anchor, setAnchor] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
+  /** Why the last action left these items unchanged (shown next to the row, CCBatchResult). */
+  const [reasons, setReasons] = useState<Map<string, string>>(new Map());
   const listRef = useRef<HTMLUListElement>(null);
   /** The keyboard help (behind the "?" button and the `?` key). */
   const [help, setHelp] = useState(false);
@@ -121,23 +132,67 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   if ([...selected].some((id) => !shown.has(id)))
     setSelected(new Set([...selected].filter((id) => shown.has(id))));
 
+  // every page is loaded, so "File all ready · N" counts and files the whole Inbox
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  /** Rows whose own action is running (their Type and Ready wait). */
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+  const typed = items.filter((i) => i.type !== 'inbox');
+  const untyped = items.length - typed.length;
+
   const open = (item: InboxItem) => {
-    // an inbox entry opens nothing yet (the capture UI is PR 12)
-    if (item.type === 'inbox') return;
     if (item.type === 'document') {
       void navigate(documentPath(spaceId, item.id), {
         state: { from: { path: base, label: 'Inbox' } },
       });
       return;
     }
-    const l = item.type === 'task' ? taskLink(item.id) : eventLink(item.id);
-    void navigate(l.to, { state: l.state, replace: l.replace });
+    void navigate(inboxItemUrl(base, item.id), { state: { panel: true } });
   };
 
   const run = (targets: ItemRef[], action: ItemAction) => {
     if (targets.length === 0) return;
     actions.mutate({ items: targets, action });
     setSelected(new Set());
+  };
+
+  /**
+   * Ready, Type, Link, Delete (one row or the selection): failures keep their reason and, from the
+   * selection, stay selected; when none failed the selection ends.
+   */
+  const classify = (targets: ItemRef[], action: BatchOp, fromSelection: boolean) => {
+    if (targets.length === 0) return;
+    const ids = targets.map((t) => t.id);
+    // per-call mutate callbacks run only for the latest call: overlapping row actions use the promise
+    setReasons((old) => new Map([...old].filter(([id]) => !ids.includes(id))));
+    setBusy((old) => new Set([...old, ...ids]));
+    batch
+      .mutateAsync({ items: targets, action })
+      .then(({ failed }) => {
+        setReasons((old) => new Map([...old, ...failed]));
+        if (!fromSelection) return;
+        setSelected(new Set(failed.keys()));
+        if (failed.size === 0) setSelectMode(false);
+      })
+      // the hook's onError rolls back and shows the toast
+      .catch(() => undefined)
+      .finally(() => setBusy((old) => new Set([...old].filter((id) => !ids.includes(id)))));
+  };
+
+  /** Ready of these items: documents ask for their place first (CCReadyAll). */
+  const fileReady = (targets: ItemRef[], fromSelection: boolean) => {
+    const withType = targets.filter((t) => t.type !== 'inbox');
+    if (withType.length === 0) return;
+    if (withType.some((t) => t.type === 'document'))
+      setDialog({
+        kind: 'readyAll',
+        items: withType,
+        untyped: targets.length - withType.length,
+        fromSelection,
+      });
+    else classify(fromSelection ? targets : withType, { op: 'ready' }, fromSelection);
   };
 
   /** The rows an action applies to: the selection, else the given (or the cursor's) row. */
@@ -181,7 +236,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       if (isTyping(e.target)) return;
-      // keys inside the open task or event sheet (a dialog) belong to it
+      // keys inside the open panel (a dialog) or a menu belong to it
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
       const { items: rows, cursor: at, canEdit: edit } = keyState.current;
       const h = handlers.current;
@@ -255,30 +310,47 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const leaveSelection = () => {
     setSelected(new Set());
     setSelectMode(false);
+    setReasons(new Map());
   };
+  const selectedTyped = selection.filter((i) => i.type !== 'inbox');
+
+  const subtitle =
+    inboxCount === undefined
+      ? undefined
+      : [
+          plural(inboxCount, 'item', 'items'),
+          ...(items.length > 0 ? [`${typed.length} ready`] : []),
+          ...(untyped > 0 ? [`${untyped} without a type`] : []),
+          'newest first',
+        ].join(' · ');
 
   return (
     <Page width="wide">
       <PageHeader
         title="Inbox"
-        subtitle={
-          inboxCount === undefined
-            ? undefined
-            : `${inboxCount} ${inboxCount === 1 ? 'item' : 'items'} waiting to be sorted · newest first`
-        }
+        subtitle={subtitle}
         actions={
           canEdit && items.length > 0 ? (
-            selecting ? (
-              <HeaderAction onClick={leaveSelection}>
-                <X aria-hidden="true" />
-                Cancel selection
+            <>
+              <HeaderAction
+                title="Files every item that has a type; asks where documents go"
+                disabled={typed.length === 0 || batch.isPending || hasNextPage}
+                onClick={() => fileReady(items.map(refOf), false)}
+              >
+                File all ready · {typed.length}
               </HeaderAction>
-            ) : (
-              <HeaderAction onClick={() => setSelectMode(true)}>
-                <ListChecks aria-hidden="true" />
-                Select
-              </HeaderAction>
-            )
+              {selecting ? (
+                <HeaderAction onClick={leaveSelection}>
+                  <X aria-hidden="true" />
+                  Cancel selection
+                </HeaderAction>
+              ) : (
+                <HeaderAction onClick={() => setSelectMode(true)}>
+                  <ListChecks aria-hidden="true" />
+                  Select
+                </HeaderAction>
+              )}
+            </>
           ) : undefined
         }
       />
@@ -289,6 +361,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             onEvent={(title) =>
               void navigate(eventPanelUrl(base, 'new'), { state: { panel: true, title } })
             }
+            onOpen={(id) => void navigate(inboxItemUrl(base, id), { state: { panel: true } })}
           />
         </div>
       )}
@@ -325,8 +398,18 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 selecting={selecting}
                 selected={selected.has(item.id)}
                 current={cursor === item.id}
+                busy={busy.has(item.id)}
+                note={
+                  reasons.get(item.id) ??
+                  (selecting && selected.has(item.id) && item.type === 'inbox'
+                    ? 'Choose a type first'
+                    : undefined)
+                }
                 onToggle={(shift) => toggle(item.id, shift)}
                 onFocus={() => setCursor(item.id)}
+                onType={(kind) => classify([refOf(item)], { op: 'type', kind }, false)}
+                onReady={() => classify([refOf(item)], { op: 'ready' }, false)}
+                onChoosePlace={() => setDialog({ kind: 'place', items: [refOf(item)] })}
                 onLink={() => setDialog({ kind: 'link', items: targetsFor(item) })}
                 onLinkFile={() => setDialog({ kind: 'linkFile', items: targetsFor(item) })}
                 onMove={() => {
@@ -366,46 +449,43 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             </span>
             <Button
               size="sm"
-              variant="secondary"
-              disabled={selection.length === 0}
-              onClick={() => setDialog({ kind: 'link', items: selection.map(refOf) })}
+              disabled={selectedTyped.length === 0 || batch.isPending}
+              title="Files the items that have a type in their home"
+              onClick={() => fileReady(selection.map(refOf), true)}
             >
-              <Link2 aria-hidden="true" />
-              Link to…
+              Ready {selectedTyped.length}
             </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={selection.length === 0}
-              onClick={() => setDialog({ kind: 'linkFile', items: selection.map(refOf) })}
-            >
-              <FolderCheck aria-hidden="true" />
-              Link &amp; file
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!selection.some(canFile)}
-              onClick={() =>
-                setDialog({ kind: 'move', items: selection.map(refOf).filter(canFile) })
+            <BatchTypeMenu
+              types={selection.map((i) => i.type)}
+              disabled={selection.length === 0 || batch.isPending}
+              onPick={(kind) => classify(selection.map(refOf), { op: 'type', kind }, true)}
+              trigger={
+                <Button size="sm" variant="secondary" disabled={selection.length === 0}>
+                  Type
+                </Button>
               }
-            >
-              <FolderInput aria-hidden="true" />
-              Move
-            </Button>
+            />
             <Button
               size="sm"
               variant="secondary"
               disabled={selection.length === 0}
-              onClick={() => run(selection.map(refOf), { kind: 'archive' })}
+              onClick={() => setDialog({ kind: 'batchLink', items: selection.map(refOf) })}
             >
-              <Archive aria-hidden="true" />
-              Archive
+              Link
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={selection.length === 0 || batch.isPending}
+              onClick={() => classify(selection.map(refOf), { op: 'delete' }, true)}
+            >
+              <Trash2 aria-hidden="true" />
+              Delete
             </Button>
             <Button
               size="icon"
               variant="ghost"
-              aria-label="Leave selection (Esc)"
+              aria-label="Clear selection (Esc)"
               onClick={leaveSelection}
             >
               <X aria-hidden="true" />
@@ -415,8 +495,9 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       </section>
       <div className="mt-4 flex items-start gap-3">
         <p className="flex-1 text-[13px] text-muted">
-          Items you capture or add here stay here. Move them to Resources, or link them to a project
-          or area.
+          Capture first, decide later. Pick a Type and fill in its fields here, then press Ready: a
+          task goes to Tasks and an event to the Calendar at once; a document asks for its place in
+          Resources.
         </p>
         {canEdit && (
           <Button
@@ -441,13 +522,16 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
       )}
 
       <LinkToDialog
-        open={dialog?.kind === 'link' || dialog?.kind === 'linkFile'}
+        open={
+          dialog?.kind === 'link' || dialog?.kind === 'linkFile' || dialog?.kind === 'batchLink'
+        }
         file={dialog?.kind === 'linkFile'}
         spaceId={spaceId}
         what={dialog ? whatOf(dialog.items) : ''}
         onClose={() => setDialog(null)}
         onPick={(target) => {
-          if (dialog?.kind === 'link' || dialog?.kind === 'linkFile')
+          if (dialog?.kind === 'batchLink') classify(dialog.items, { op: 'link', target }, true);
+          else if (dialog?.kind === 'link' || dialog?.kind === 'linkFile')
             run(dialog.items, { kind: dialog.kind, target });
         }}
       />
@@ -460,6 +544,32 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
           if (dialog) run(dialog.items, { kind: 'move', folderId, folderTitle });
         }}
       />
+      <PlacePickerDialog
+        open={dialog?.kind === 'place'}
+        spaceId={spaceId}
+        title={`Ready · where does ${dialog ? whatOf(dialog.items) : ''} go?`}
+        onClose={() => setDialog(null)}
+        onPick={(folderId) => {
+          if (dialog?.kind !== 'place') return;
+          const doc = dialog.items[0]!;
+          classify([doc], { op: 'ready', folders: { [doc.id]: folderId } }, false);
+        }}
+      />
+      {dialog?.kind === 'readyAll' && (
+        <ReadyAllDialog
+          open
+          spaceId={spaceId}
+          items={dialog.items}
+          untyped={dialog.untyped}
+          onClose={() => setDialog(null)}
+          onFile={(folders) => {
+            const d = dialog;
+            setDialog(null);
+            const targets = d.fromSelection ? selection.map(refOf) : d.items;
+            classify(targets, { op: 'ready', folders }, d.fromSelection);
+          }}
+        />
+      )}
     </Page>
   );
 }
@@ -470,10 +580,15 @@ function InboxRow({
   base,
   canEdit,
   selecting,
+  busy = false,
   selected,
   current,
+  note,
   onToggle,
   onFocus,
+  onType,
+  onReady,
+  onChoosePlace,
   onLink,
   onLinkFile,
   onMove,
@@ -486,10 +601,17 @@ function InboxRow({
   base: string;
   canEdit: boolean;
   selecting: boolean;
+  /** Its own action is running: Type and Ready are disabled. */
+  busy?: boolean;
   selected: boolean;
   current: boolean;
+  /** Why the last action left it unchanged, or a hint ("Choose a type first"). */
+  note?: string;
   onToggle: (shift: boolean) => void;
   onFocus: () => void;
+  onType: (kind: ItemType) => void;
+  onReady: () => void;
+  onChoosePlace: () => void;
   onLink: () => void;
   onLinkFile: () => void;
   onMove: () => void;
@@ -500,16 +622,19 @@ function InboxRow({
 }) {
   const chips = item.links;
   const title = labelOf(item);
-  const taskLink = usePanelLink(base);
-  const eventLink = usePanelLink(base, 'event');
   const titleClass =
-    'truncate text-[15px] font-medium text-ink focus-visible:outline-2 focus-visible:outline-focus-ring';
+    'truncate text-[15px] font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+  const to =
+    item.type === 'document'
+      ? { to: documentPath(spaceId, item.id), state: { from: { path: base, label: 'Inbox' } } }
+      : { to: inboxItemUrl(base, item.id), state: { panel: true } };
   return (
     <li
       data-selected={selected || undefined}
+      data-row={item.id}
       onFocusCapture={onFocus}
       className={cn(
-        'group flex min-h-[60px] items-center gap-3.5 px-4 py-2',
+        'group flex min-h-16 items-center gap-3.5 px-4 py-2',
         selected && 'bg-surface',
         current && 'outline-2 -outline-offset-2 outline-focus-ring',
       )}
@@ -524,22 +649,17 @@ function InboxRow({
       )}
       <KindIcon kind={item.type} tile />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        {item.type === 'inbox' ? (
-          // an inbox entry opens nothing yet (PR 12): its label, focusable for the keyboard (J/K)
-          <span tabIndex={0} data-open={item.id} data-inbox-entry={item.id} className={titleClass}>
-            {title}
-          </span>
-        ) : (
-          <ItemTitleLink
-            item={item}
-            spaceId={spaceId}
-            base={base}
-            title={title}
-            className={titleClass}
-            taskLink={taskLink}
-            eventLink={eventLink}
-          />
-        )}
+        <Link
+          to={to.to}
+          state={to.state}
+          data-open={item.id}
+          {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
+          {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
+          {...(item.type === 'inbox' ? { 'data-inbox-entry': item.id } : {})}
+          className={titleClass}
+        >
+          {title}
+        </Link>
         <span className="truncate text-[13px] text-muted">{meta}</span>
       </div>
       {chips.length > 0 && (
@@ -554,19 +674,24 @@ function InboxRow({
           ))}
         </ul>
       )}
-      {canEdit && (
+      {note && <span className="shrink-0 text-xs text-danger">{note}</span>}
+      {canEdit && !selecting && (
         <>
-          {item.type === 'document' && (
-            <Button size="sm" variant="secondary" title="Move to… (M)" onClick={onMove}>
-              Move to…
-            </Button>
-          )}
+          <TypeMenu type={item.type} title={title} disabled={busy} onPick={onType} />
+          <ReadyButton
+            disabled={busy}
+            type={item.type}
+            title={title}
+            onReady={onReady}
+            onChoosePlace={onChoosePlace}
+          />
           <RowMenu
             title={title}
             actions={[
               { label: 'Link to…', onSelect: onLink },
               // an inbox entry cannot be filed (it stays in the Inbox)
               ...(item.type === 'inbox' ? [] : [{ label: 'Link & file', onSelect: onLinkFile }]),
+              ...(item.type === 'document' ? [{ label: 'Move to…', onSelect: onMove }] : []),
               { label: 'Archive', onSelect: onArchive },
               { label: 'Delete', onSelect: onDelete },
             ]}
@@ -577,103 +702,53 @@ function InboxRow({
   );
 }
 
-/** The title of a document, task or event row: a link that opens it (the editor or the sheet). */
-function ItemTitleLink({
-  item,
-  spaceId,
-  base,
-  title,
-  className,
-  taskLink,
-  eventLink,
-}: {
-  item: Exclude<InboxItem, { type: 'inbox' }>;
-  spaceId: string;
-  base: string;
-  title: string;
-  className: string;
-  taskLink: ReturnType<typeof usePanelLink>;
-  eventLink: ReturnType<typeof usePanelLink>;
-}) {
-  const l =
-    item.type === 'document'
-      ? { to: documentPath(spaceId, item.id), state: { from: { path: base, label: 'Inbox' } } }
-      : item.type === 'task'
-        ? taskLink(item.id)
-        : eventLink(item.id);
-  const replace = 'replace' in l ? l.replace : false;
-  return (
-    <Link
-      to={l.to}
-      state={l.state}
-      replace={replace}
-      data-open={item.id}
-      {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
-      {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
-      className={cn(className, 'hover:underline')}
-    >
-      {title}
-    </Link>
-  );
-}
-
-/** What the capture field creates (the "Task ▾" dropdown). */
-export type CaptureType = 'task' | 'document' | 'event';
-
-const captureLabels: Record<CaptureType, string> = {
-  task: 'Task',
-  document: 'Document',
-  event: 'Event',
-};
-
 /**
- * The Inbox's capture field (Main.dc.html): Enter creates the type chosen in the dropdown on the
- * right (Task adds a task; Document adds a document and opens the editor; Event opens the new event
- * sheet). The prefixes "/doc Title" and "/event" still work. Shift+Enter adds a task and opens it.
+ * The Inbox's capture field (CCInbox): Enter saves a neutral inbox entry as typed (choose its type
+ * later). The prefixes "/task Title" and "/doc Title" create a typed item that stays in the Inbox,
+ * "/event" opens the new event sheet. Shift+Enter also opens what it saved.
  */
 export function InboxQuickAdd({
   spaceId,
   onEvent,
+  onOpen,
 }: {
   spaceId: string;
   /** Opens the new event sheet with the typed text as its title (may be empty). */
   onEvent: (title: string) => void;
+  /** Opens a saved entry or task in the Inbox panel (Shift+Enter). */
+  onOpen?: (id: string) => void;
 }) {
   const id = useId();
+  const hintId = useId();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const createTask = useCreateTask(spaceId);
   const createDoc = useCreateDocument(spaceId);
+  const capture = useCaptureEntry(spaceId);
   const [text, setText] = useState('');
-  const [type, setType] = useState<CaptureType>('task');
-  const inputRef = useRef<HTMLInputElement>(null);
   const base = `/s/${spaceId}/inbox`;
-  const taskLink = usePanelLink(base);
 
   const submit = (openIt: boolean) => {
     const raw = text.trim();
-    if (type === 'event' || /^\/event(\s|$)/i.test(raw)) {
-      if (!raw && type !== 'event') return;
+    if (/^\/event(\s|$)/i.test(raw)) {
       const title = raw.replace(/^\/event(\s|$)/i, '').trim();
       setText('');
       onEvent(title);
       return;
     }
-    const prefix = /^\/doc(\s|$)/i.exec(raw);
-    const doc = prefix !== null || type === 'document';
-    if (!raw && !doc) return;
-    const title = prefix ? raw.slice(prefix[0].length).trim() : raw;
-    setText('');
+    const doc = /^\/doc(\s|$)/i.exec(raw);
+    const task = /^\/task(\s|$)/i.exec(raw);
+    if (!raw) return;
     const back = () => setText((t) => (t === '' ? raw : t));
+    setText('');
     if (doc) {
-      // the dropdown's Document always opens the editor; the prefix only with Shift+Enter
-      const openDoc = openIt || type === 'document';
+      const title = raw.slice(doc[0].length).trim();
       createDoc.mutate(
         { title, home: 'inbox' },
         {
           onSuccess: (d) => {
             void refreshStorage(qc, spaceId);
-            if (openDoc)
+            if (openIt)
               void navigate(documentPath(spaceId, d.id), {
                 state: { from: { path: base, label: 'Inbox' }, focusTitle: title === '' },
               });
@@ -683,15 +758,33 @@ export function InboxQuickAdd({
       );
       return;
     }
-    createTask.mutate(
-      { title, home: 'inbox' },
+    if (task) {
+      const title = raw.slice(task[0].length).trim();
+      if (!title) {
+        back();
+        return;
+      }
+      createTask.mutate(
+        { title, home: 'inbox' },
+        {
+          onSuccess: (t) => {
+            void refreshStorage(qc, spaceId);
+            if (openIt) onOpen?.(t.id);
+          },
+          onError: back,
+        },
+      );
+      return;
+    }
+    // a long line keeps its first 200 characters as the title and the whole line as the text
+    const cut = Array.from(raw);
+    capture.mutate(
+      cut.length > TITLE_MAX
+        ? { title: cut.slice(0, TITLE_MAX).join(''), text: raw }
+        : { title: raw },
       {
-        onSuccess: (t) => {
-          void refreshStorage(qc, spaceId);
-          if (openIt) {
-            const l = taskLink(t.id);
-            void navigate(l.to, { state: l.state, replace: l.replace });
-          }
+        onSuccess: (e) => {
+          if (openIt) onOpen?.(e.id);
         },
         onError: back,
       },
@@ -704,57 +797,26 @@ export function InboxQuickAdd({
     submit(e.shiftKey);
   };
 
-  const item =
-    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised pr-1.5 pl-[11px] focus-within:outline-2 focus-within:outline-focus-ring">
+    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised pr-3.5 pl-[11px] focus-within:outline-2 focus-within:outline-focus-ring">
       <label htmlFor={id} className="sr-only">
-        Add to Inbox
+        Capture
       </label>
       <Plus aria-hidden="true" className="size-[18px] shrink-0 text-primary" />
       <TextInput
         variant="bare"
-        ref={inputRef}
         id={id}
         value={text}
-        placeholder="Capture a task, note or event… (Enter to save)"
+        placeholder="Capture anything… Enter saves it as it is"
+        aria-describedby={hintId}
         maxLength={TITLE_MAX + 7}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         className="text-[15px]"
       />
-      <Menu.Root>
-        <Menu.Trigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            type="button"
-            aria-label={`Type: ${captureLabels[type]}`}
-            className="flex min-h-9 shrink-0 items-center gap-0.5 rounded-md px-2 text-[13px] text-muted hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
-          >
-            {captureLabels[type]}
-            <ChevronDown aria-hidden="true" className="size-3.5" />
-          </Button>
-        </Menu.Trigger>
-        <Menu.Portal>
-          <Menu.Content
-            align="end"
-            onCloseAutoFocus={(e) => {
-              e.preventDefault();
-              inputRef.current?.focus();
-            }}
-            className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-          >
-            <Menu.RadioGroup value={type} onValueChange={(v) => setType(v as CaptureType)}>
-              {(Object.keys(captureLabels) as CaptureType[]).map((t) => (
-                <Menu.RadioItem key={t} value={t} className={item}>
-                  {captureLabels[t]}
-                </Menu.RadioItem>
-              ))}
-            </Menu.RadioGroup>
-          </Menu.Content>
-        </Menu.Portal>
-      </Menu.Root>
+      <span id={hintId} className="shrink-0 text-xs text-muted">
+        /task · /event · /doc
+      </span>
     </div>
   );
 }

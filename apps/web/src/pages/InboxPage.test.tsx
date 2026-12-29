@@ -31,9 +31,21 @@ interface Call {
 /** A stateful Inbox: moves and archives take items out, Undo brings them back. */
 function inboxServer(
   initial: TypedItem[],
-  opts: { archiveError?: string; failRemove?: boolean } = {},
+  opts: {
+    archiveError?: string;
+    failRemove?: boolean;
+    /** Ids whose kind-batch / send-batch entry fails with this code. */
+    fail?: Record<string, string>;
+    /** Items per Inbox page (default all on one page). */
+    pageSize?: number;
+    /** kind-batch answers carry this warning. */
+    warn?: boolean;
+    /** send-batch and kind-batch wait for this promise. */
+    holdSend?: Promise<void>;
+  } = {},
 ) {
   let items = [...initial];
+  const byId = new Map(initial.map((i) => [i.id, i]));
   const calls: Call[] = [];
   const record = async (request: Request) => {
     const text = await request.text();
@@ -45,14 +57,36 @@ function inboxServer(
     calls.push(call);
     return call;
   };
-  const find = (id: string) => initial.find((i) => i.id === id)!;
+  const find = (id: string) => byId.get(id)!;
+  /** The item as `kind` (a type change: the fixture of that kind with the same id and title). */
+  const asKind = (id: string, kind: string): TypedItem => {
+    const old = items.find((i) => i.id === id) ?? find(id);
+    const title = old.title || (old as { text?: string }).text?.split('\n')[0] || 'Untitled';
+    const over = { id, title, version: old.version + 1 };
+    const next = (
+      kind === 'task'
+        ? taskItem(0, over)
+        : kind === 'event'
+          ? eventItem(0, over)
+          : kind === 'document'
+            ? docItem(0, over)
+            : inboxEntryItem(0, { ...over, text: '' })
+    ) as TypedItem;
+    items = items.map((i) => (i.id === id ? next : i));
+    byId.set(id, next);
+    return next;
+  };
   // the links each item has (its chips): link id → { item id, owner }
   const links = new Map<string, { to: string; from: { type: string; id: string } }>();
   const titles: Record<string, string> = { [uuid(1001)]: 'Holiday', [uuid(2001)]: 'Health' };
   server.use(
-    http.get(`${API}/api/spaces/:id/inbox`, () =>
-      HttpResponse.json({
-        items: items.map((i) => ({
+    http.get(`${API}/api/spaces/:id/inbox`, ({ request }) => {
+      const at = Number(new URL(request.url).searchParams.get('cursor') ?? 0);
+      const size = opts.pageSize ?? 1000;
+      const slice = items.slice(at, at + size);
+      return HttpResponse.json({
+        nextCursor: at + size < items.length ? String(at + size) : null,
+        items: slice.map((i) => ({
           ...i,
           links: [...links.values()]
             .filter((l) => l.to === i.id)
@@ -62,9 +96,8 @@ function inboxServer(
               kind: l.from.type,
             })),
         })),
-        nextCursor: null,
-      }),
-    ),
+      });
+    }),
     http.get(`${API}/api/spaces/:id/members`, ({ request }) =>
       HttpResponse.json({
         members:
@@ -139,7 +172,8 @@ function inboxServer(
               id: uuid(9800 + i),
               spaceId: S,
               from: a.from,
-              to: a.to,
+              // the API answers with the live kind (the request may leave it out)
+              to: { type: 'task', ...a.to },
               position: 'a0',
             },
           })),
@@ -149,10 +183,56 @@ function inboxServer(
         ],
       });
     }),
+    http.post(`${API}/api/inbox-entries`, async ({ request }) => {
+      const c = await record(request);
+      const e = inboxEntryItem(60, { title: (c.body as { title: string }).title });
+      items = [e as unknown as TypedItem, ...items];
+      byId.set(e.id, e as unknown as TypedItem);
+      return HttpResponse.json(e, { status: 201 });
+    }),
+    http.post(`${API}/api/items/kind-batch`, async ({ request }) => {
+      const c = await record(request);
+      await opts.holdSend;
+      const body = c.body as { items: { id: string; kind: string }[] };
+      return HttpResponse.json({
+        results: body.items.map((e) => {
+          if (opts.fail?.[e.id]) return { error: opts.fail[e.id] };
+          const previousKind = (items.find((i) => i.id === e.id) ?? find(e.id)).type;
+          return {
+            ok: true,
+            item: asKind(e.id, e.kind),
+            previousKind,
+            carried: [],
+            warnings: opts.warn ? ['description_truncated'] : [],
+          };
+        }),
+      });
+    }),
+    http.post(`${API}/api/items/send-batch`, async ({ request }) => {
+      const c = await record(request);
+      await opts.holdSend;
+      const body = c.body as { items: { id: string }[] };
+      return HttpResponse.json({
+        results: body.items.map((e) => {
+          if (opts.fail?.[e.id]) return { error: opts.fail[e.id] };
+          const it = find(e.id);
+          items = items.filter((i) => i.id !== e.id);
+          return { ok: true, item: { ...it, home: 'tasks' } };
+        }),
+      });
+    }),
+    http.post(`${API}/api/items/:id/kind`, async ({ request, params }) => {
+      const c = await record(request);
+      const id = params.id as string;
+      const previousKind = (items.find((i) => i.id === id) ?? find(id)).type;
+      const item = asKind(id, (c.body as { kind: string }).kind);
+      return HttpResponse.json({ item, previousKind, carried: [], warnings: [] });
+    }),
     http.post(`${API}/api/tasks`, async ({ request }) => {
       const c = await record(request);
       const t = taskItem(50, { title: (c.body as { title: string }).title });
       items = [t, ...items];
+      byId.set(t.id, t);
       return HttpResponse.json(t, { status: 201 });
     }),
     http.post(`${API}/api/documents`, async ({ request }) => {
@@ -162,14 +242,14 @@ function inboxServer(
       return HttpResponse.json(d, { status: 201 });
     }),
   );
-  return { calls };
+  return { calls, items: () => items };
 }
 
 function Panel({ kind }: { kind: string }) {
   const params = useParams();
   return (
     <div role="dialog" aria-label="Panel" data-sheet="">
-      <p>{`${kind} panel ${params.taskId ?? params.eventId ?? params.id}`}</p>
+      <p>{`${kind} panel ${params.taskId ?? params.eventId ?? params.itemId ?? params.id}`}</p>
       <label>
         Panel field
         <textarea />
@@ -190,6 +270,7 @@ function renderInbox(spaceId = S) {
         children: [
           { path: 'tasks/:taskId', element: <Panel kind="task" /> },
           { path: 'events/:eventId', element: <Panel kind="event" /> },
+          { path: 'items/:itemId', element: <Panel kind="item" /> },
         ],
       },
       { path: '/s/:spaceId/documents/:id', element: <Panel kind="document" /> },
@@ -234,7 +315,7 @@ describe('Inbox', () => {
     );
   });
 
-  it('an inbox entry row: its title, else the first line of its text, else "Untitled"; no link', async () => {
+  it('an inbox entry row: its title, else the first line of its text, else "Untitled"; opens the panel', async () => {
     inboxServer([
       inboxEntryItem(1, { title: 'Idea' }),
       inboxEntryItem(2, { text: '\n  Buy milk  \nand bread' }),
@@ -249,8 +330,10 @@ describe('Inbox', () => {
       [1, 'Buy milk'],
       [2, 'Untitled'],
     ] as const) {
-      expect(within(r[n]!).getByText(label)).toBeVisible();
-      expect(within(r[n]!).queryByRole('link')).toBeNull();
+      expect(within(r[n]!).getByRole('link', { name: label })).toHaveAttribute(
+        'href',
+        `/s/${S}/inbox/items/${uuid(8501 + n)}`,
+      );
     }
     expect(within(r[3]!).getByRole('link')).toHaveTextContent('Doc 4');
   });
@@ -297,8 +380,7 @@ describe('Inbox', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select Task 1' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Event 3' }), { shiftKey: true });
     expect(screen.getByText('3 selected')).toBeVisible();
-    const bar = screen.getByRole('toolbar', { name: 'Selection' });
-    await userEvent.click(within(bar).getByRole('button', { name: 'Move' }));
+    await userEvent.keyboard('m');
     // tasks and events have no folder (ADR-037): only the document is offered
     const dialog = await screen.findByRole('dialog', { name: 'Move “Doc 2” to…' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Recipes' }));
@@ -341,8 +423,7 @@ describe('Inbox', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Select' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
     expect(screen.getByText('2 selected')).toBeVisible();
-    const bar = screen.getByRole('toolbar', { name: 'Selection' });
-    await userEvent.click(within(bar).getByRole('button', { name: 'Link & file' }));
+    await userEvent.keyboard('{Shift>}L{/Shift}');
     const dialog = await screen.findByRole('dialog', { name: 'Link & file 2 items' });
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Holiday' }));
     expect(await screen.findByText('Linked and filed 2 items (Holiday)')).toBeVisible();
@@ -447,37 +528,47 @@ describe('Inbox', () => {
     await userEvent.keyboard('k');
     act(() => document.body.focus());
     await userEvent.keyboard('{Enter}');
-    expect(await screen.findByText(`task panel ${uuid(3001)}`)).toBeVisible();
-    expect(router.state.location.pathname).toBe(`/s/${S}/inbox/tasks/${uuid(3001)}`);
+    expect(await screen.findByText(`item panel ${uuid(3001)}`)).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/s/${S}/inbox/items/${uuid(3001)}`);
   });
 
   it('shortcuts are ignored while typing in the add row', async () => {
     const { calls } = inboxServer(three());
     renderInbox();
     await rows();
-    await userEvent.type(screen.getByLabelText('Add to Inbox'), 'jxe');
+    await userEvent.type(screen.getByLabelText('Capture'), 'jxe');
     expect(screen.queryByText(/selected/)).toBeNull();
     expect(calls).toHaveLength(0);
-    expect(isTyping(screen.getByLabelText('Add to Inbox'))).toBe(true);
+    expect(isTyping(screen.getByLabelText('Capture'))).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: 'Select' }));
     expect(isTyping(screen.getByRole('checkbox', { name: 'Select Task 1' }))).toBe(false);
   });
 
-  it('quick add: Enter adds a task, "/doc " a document, "/event" opens the event panel', async () => {
+  it('quick add: Enter saves a neutral entry, "/task " a task, "/doc " a document, "/event" the event panel', async () => {
     const { calls } = inboxServer([]);
     const { router } = renderInbox();
-    const input = await screen.findByLabelText('Add to Inbox');
+    const input = await screen.findByLabelText('Capture');
+    expect(input).toHaveAttribute('placeholder', 'Capture anything… Enter saves it as it is');
+    expect(screen.getByText('/task · /event · /doc')).toBeVisible();
     await userEvent.type(input, 'Buy milk{Enter}');
     await waitFor(() =>
       expect(calls[0]).toMatchObject({
+        path: '/api/inbox-entries',
+        body: { spaceId: S, title: 'Buy milk' },
+      }),
+    );
+    expect(await screen.findByRole('link', { name: 'Buy milk' })).toBeVisible();
+    await userEvent.type(input, '/task Call Anna{Enter}');
+    await waitFor(() =>
+      expect(calls[1]).toMatchObject({
         path: '/api/tasks',
-        // the Inbox capture stays in the Inbox (ADR-037: without home a task goes to Tasks)
-        body: { spaceId: S, title: 'Buy milk', home: 'inbox' },
+        // a typed, unsent item: it stays in the Inbox (ADR-037: without home a task goes to Tasks)
+        body: { spaceId: S, title: 'Call Anna', home: 'inbox' },
       }),
     );
     await userEvent.type(input, '/doc Packing list{Enter}');
     await waitFor(() =>
-      expect(calls[1]).toMatchObject({
+      expect(calls[2]).toMatchObject({
         path: '/api/documents',
         body: { title: 'Packing list', home: 'inbox' },
       }),
@@ -489,13 +580,23 @@ describe('Inbox', () => {
     expect(router.state.location.state).toMatchObject({ panel: true, title: 'Dentist' });
   });
 
-  it('every document row has a visible Move to… button; task and event rows none', async () => {
+  it('quick add: Shift+Enter saves the entry and opens it in the panel', async () => {
+    inboxServer([]);
+    const { router } = renderInbox();
+    await userEvent.type(await screen.findByLabelText('Capture'), 'Idea{Shift>}{Enter}{/Shift}');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/inbox/items/${uuid(8560)}`),
+    );
+  });
+
+  it('document rows offer Move to… in the row menu; task and event rows not', async () => {
     inboxServer(three());
     renderInbox();
     const r = await rows();
-    expect(within(r[0]!).queryByRole('button', { name: 'Move to…' })).toBeNull();
-    expect(within(r[2]!).queryByRole('button', { name: 'Move to…' })).toBeNull();
-    await userEvent.click(within(r[1]!).getByRole('button', { name: 'Move to…' }));
+    await userEvent.click(within(r[0]!).getByRole('button', { name: /^Actions for / }));
+    expect(screen.queryByRole('menuitem', { name: 'Move to…' })).toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await rowAction(r[1]!, 'Move to…');
     expect(await screen.findByRole('dialog', { name: /^Move “.+” to…$/ })).toBeVisible();
   });
 
@@ -507,15 +608,13 @@ describe('Inbox', () => {
     expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Select' }));
     const bar = screen.getByRole('toolbar', { name: 'Selection' });
-    for (const name of ['Link to…', 'Link & file', 'Move', 'Archive'])
+    for (const name of ['Ready 0', 'Type', 'Link', 'Delete'])
       expect(within(bar).getByRole('button', { name })).toBeDisabled();
+    // the row buttons hide while selecting (CCBatch)
+    expect(within(r[0]!).queryByRole('button', { name: /^Type of / })).toBeNull();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select Task 1' }));
     expect(screen.getByText('1 selected')).toBeVisible();
-    // Move needs a document in the selection
-    expect(within(bar).getByRole('button', { name: 'Move' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Doc 2' }));
-    expect(within(bar).getByRole('button', { name: 'Move' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Select Doc 2' }));
+    expect(within(bar).getByRole('button', { name: 'Ready 1' })).toBeEnabled();
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull());
     expect(screen.queryByRole('checkbox', { name: 'Select Task 1' })).toBeNull();
@@ -532,9 +631,9 @@ describe('Inbox', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Select' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
     const bar = screen.getByRole('toolbar', { name: 'Selection' });
-    await userEvent.click(within(bar).getByRole('button', { name: 'Archive' }));
+    await userEvent.click(within(bar).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText('Inbox is empty — nice')).toBeVisible();
-    await userEvent.type(screen.getByLabelText('Add to Inbox'), 'Buy milk{Enter}');
+    await userEvent.type(screen.getByLabelText('Capture'), 'Buy milk{Enter}');
     expect(await screen.findByRole('link', { name: 'Buy milk' })).toBeVisible();
     expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
@@ -547,7 +646,7 @@ describe('Inbox', () => {
     const r = await rows();
     expect(within(r[0]!).queryByRole('checkbox')).toBeNull();
     expect(within(r[0]!).queryByRole('button')).toBeNull();
-    expect(screen.queryByLabelText('Add to Inbox')).toBeNull();
+    expect(screen.queryByLabelText('Capture')).toBeNull();
   });
 });
 
@@ -557,12 +656,8 @@ describe('Inbox (Main.dc.html details)', () => {
   it('subtitle: the count from /counts, newest first; the footer text', async () => {
     inboxServer(three());
     renderInbox();
-    expect(await screen.findByText('3 items waiting to be sorted · newest first')).toBeVisible();
-    expect(
-      screen.getByText(
-        'Items you capture or add here stay here. Move them to Resources, or link them to a project or area.',
-      ),
-    ).toBeVisible();
+    expect(await screen.findByText('3 items · 3 ready · newest first')).toBeVisible();
+    expect(screen.getByText(/^Capture first, decide later\./)).toBeVisible();
   });
 
   it('row meta: kind, added time and, for recent items, who added it', async () => {
@@ -577,29 +672,6 @@ describe('Inbox (Main.dc.html details)', () => {
     expect(await screen.findByText('Document · added 1 h ago by Anna')).toBeVisible();
     expect(await screen.findByText('Document · added 5 min ago by Boris')).toBeVisible();
     expect(screen.getByText(/^Task · added \d+ days ago$/)).toBeVisible();
-  });
-
-  it('capture type dropdown: Document adds a document and opens the editor; Event opens the sheet', async () => {
-    const { calls } = inboxServer([]);
-    const { router } = renderInbox();
-    const input = await screen.findByLabelText('Add to Inbox');
-    expect(input).toHaveAttribute('placeholder', 'Capture a task, note or event… (Enter to save)');
-    await userEvent.click(screen.getByRole('button', { name: 'Type: Task' }));
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Document' }));
-    expect(screen.getByRole('button', { name: 'Type: Document' })).toHaveTextContent('Document');
-    await userEvent.type(input, 'Packing list{Enter}');
-    await waitFor(() =>
-      expect(calls[0]).toMatchObject({
-        path: '/api/documents',
-        body: { title: 'Packing list', home: 'inbox' },
-      }),
-    );
-    expect(await screen.findByText(`document panel ${uuid(8050)}`)).toBeVisible();
-    await act(() => router.navigate(`/s/${S}/inbox`));
-    await userEvent.click(await screen.findByRole('button', { name: 'Type: Task' }));
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Event' }));
-    await userEvent.type(screen.getByLabelText('Add to Inbox'), 'Dentist{Enter}');
-    expect(await screen.findByText('event panel new')).toBeVisible();
   });
 
   it('row menu Delete: to the Trash with Undo (restore)', async () => {
@@ -625,6 +697,361 @@ describe('Inbox (Main.dc.html details)', () => {
     expect(screen.getByText(/^Keys:/)).toBeInTheDocument();
     await userEvent.keyboard('?');
     expect(screen.queryByText(/^Keys:/)).toBeNull();
+  });
+});
+
+describe('Inbox Type and Ready (docs/mockups/inbox)', () => {
+  const entry = (n: number, title: string) => inboxEntryItem(n, { title }) as unknown as TypedItem;
+  const today = () => {
+    const d = new Date();
+    const p = (x: number) => String(x).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  };
+
+  it('neutral row: Type and a disabled Ready with the hint; typed rows Ready', async () => {
+    inboxServer([entry(1, 'Gym'), taskItem(2), eventItem(3), docItem(4)]);
+    renderInbox();
+    const r = await rows();
+    const ready = within(r[0]!).getByRole('button', { name: 'Ready: Gym' });
+    expect(ready).toBeDisabled();
+    expect(ready).toHaveAttribute('title', 'Choose a type first');
+    expect(within(r[0]!).getByRole('button', { name: 'Type of Gym' })).toHaveClass('w-[88px]');
+    expect(ready).toHaveClass('w-[96px]');
+    expect(within(r[1]!).getByRole('button', { name: 'Ready: Task 2' })).toHaveAttribute(
+      'title',
+      'Moves it to Tasks',
+    );
+    expect(within(r[2]!).getByRole('button', { name: 'Ready: Event 3' })).toHaveAttribute(
+      'title',
+      'Moves it to the Calendar',
+    );
+    const doc = within(r[3]!).getByRole('button', { name: 'Ready: Doc 4' });
+    expect(doc).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(screen.getByRole('button', { name: 'File all ready · 3' })).toBeEnabled();
+    expect(screen.getByText('4 items · 3 ready · 1 without a type · newest first')).toBeVisible();
+  });
+
+  it('Type ▾ on a neutral row: Task, Event, Document; the change sends today; stays in the Inbox', async () => {
+    const { calls } = inboxServer([entry(1, 'Gym')]);
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type of Gym' }));
+    const menu = await screen.findByRole('menu', { name: 'Type' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((m) => m.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Task · T/),
+      expect.stringMatching(/^Event · E/),
+      expect.stringMatching(/^Document · D/),
+    ]);
+    await userEvent.click(within(menu).getByRole('menuitem', { name: /^Task/ }));
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        path: '/api/items/kind-batch',
+        body: { today: today(), items: [{ id: uuid(8501), kind: 'task', baseVersion: 1 }] },
+      }),
+    );
+    expect(await screen.findByText('“Gym” is a task now')).toBeVisible();
+    const after = await rows();
+    await waitFor(() =>
+      expect(within(after[0]!).getByRole('button', { name: 'Ready: Gym' })).toBeEnabled(),
+    );
+    // a typed row offers "Inbox entry" too
+    await userEvent.click(within(after[0]!).getByRole('button', { name: 'Type of Gym' }));
+    expect(await screen.findByRole('menuitem', { name: /^Inbox entry/ })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    // Undo changes it back
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.at(-1)).toMatchObject({
+        path: '/api/items/kind-batch',
+        body: { items: [{ id: uuid(8501), kind: 'inbox', baseVersion: 2 }] },
+      }),
+    );
+  });
+
+  it('Ready on a task acts at once: toast "Moved … to Tasks", Undo moves it back', async () => {
+    const { calls } = inboxServer([taskItem(1), docItem(2)]);
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Ready: Task 1' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await screen.findByText('Moved “Task 1” to Tasks')).toBeVisible();
+    expect(calls[0]).toMatchObject({
+      path: '/api/items/send-batch',
+      body: { items: [{ id: uuid(3001), baseVersion: 1 }] },
+    });
+    await waitFor(async () => expect(await rows()).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.at(-1)).toMatchObject({
+        path: `/api/tasks/${uuid(3001)}/move`,
+        body: { home: 'inbox' },
+      }),
+    );
+  });
+
+  it('Ready ▾ on a document: the place picker (Resources default), then Send with folderId', async () => {
+    const { calls } = inboxServer([docItem(2)]);
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Ready: Doc 2' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Ready · where does “Doc 2” go?' });
+    expect(within(dialog).getByRole('button', { name: /^Resources/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await userEvent.type(within(dialog).getByLabelText('Find a folder'), 'rec');
+    await userEvent.click(await within(dialog).findByRole('button', { name: /^Recipes/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move to Recipes' }));
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        path: '/api/items/send-batch',
+        body: { items: [{ id: uuid(8002), baseVersion: 1, folderId: uuid(7002) }] },
+      }),
+    );
+  });
+
+  it('File all ready without documents: one send-batch, one toast with Undo; entries stay', async () => {
+    const { calls } = inboxServer([entry(1, 'Gym'), taskItem(2), eventItem(3)]);
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'File all ready · 2' }));
+    expect(await screen.findByText('Filed 2 items')).toBeVisible();
+    expect(calls).toEqual([
+      expect.objectContaining({
+        path: '/api/items/send-batch',
+        body: {
+          items: [
+            { id: uuid(3002), baseVersion: 1 },
+            { id: uuid(5003), baseVersion: 1 },
+          ],
+        },
+      }),
+    ]);
+    await waitFor(async () => expect(await rows()).toHaveLength(1));
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.path.endsWith('/move')).map((c) => c.body)).toEqual([
+        { home: 'inbox' },
+        { home: 'inbox' },
+      ]),
+    );
+  });
+
+  it('File all ready with documents: the dialog, same place for all or one per document', async () => {
+    const { calls } = inboxServer([entry(1, 'Gym'), taskItem(2), docItem(3), docItem(4)]);
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'File all ready · 3' }));
+    const dialog = await screen.findByRole('dialog', { name: 'File 3 ready items' });
+    expect(within(dialog).getByText(/1 entry without a type stays in the Inbox/)).toBeVisible();
+    expect(within(dialog).getByText('→ Tasks')).toBeVisible();
+    expect(within(dialog).getByRole('checkbox', { name: 'Same place for all' })).toBeChecked();
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Same place for all' }));
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Place for Doc 4: Resources' }),
+    );
+    const picker = await screen.findByRole('dialog', { name: 'Where does “Doc 4” go?' });
+    await userEvent.click(await within(picker).findByRole('button', { name: /^Recipes/ }));
+    await userEvent.click(within(picker).getByRole('button', { name: 'Choose Recipes' }));
+    const again = await screen.findByRole('dialog', { name: 'File 3 ready items' });
+    await userEvent.click(within(again).getByRole('button', { name: 'File 3 items' }));
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        path: '/api/items/send-batch',
+        body: {
+          items: [
+            { id: uuid(3002), baseVersion: 1 },
+            { id: uuid(8003), baseVersion: 1 },
+            { id: uuid(8004), baseVersion: 1, folderId: uuid(7002) },
+          ],
+        },
+      }),
+    );
+  });
+
+  it('batch Type with mixed kinds and one conflict: the failure stays selected with its reason', async () => {
+    const { calls } = inboxServer([entry(1, 'Gym'), taskItem(2), docItem(3)], {
+      fail: { [uuid(8003)]: 'conflict' },
+    });
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+    const bar = screen.getByRole('toolbar', { name: 'Selection' });
+    // the neutral entry is named in the selection (CCBatch)
+    expect(screen.getByText('Choose a type first')).toBeVisible();
+    expect(within(bar).getByRole('button', { name: 'Ready 2' })).toBeEnabled();
+    await userEvent.click(within(bar).getByRole('button', { name: 'Type' }));
+    const menu = await screen.findByRole('menu', { name: 'Type for 3 items' });
+    expect(within(menu).getByText('2 become tasks · 1 is already a task')).toBeVisible();
+    await userEvent.click(within(menu).getByRole('menuitem', { name: /^Task/ }));
+    expect(await screen.findByText('2 items are tasks now · 1 not changed')).toBeVisible();
+    expect(calls[0]!.body).toMatchObject({
+      items: [
+        { id: uuid(8501), kind: 'task' },
+        { id: uuid(3002), kind: 'task' },
+        { id: uuid(8003), kind: 'task' },
+      ],
+    });
+    expect(screen.getByText('1 selected')).toBeVisible();
+    expect(screen.getByRole('checkbox', { name: 'Select Doc 3' })).toBeChecked();
+    expect(screen.getByText('Not changed: edited by someone meanwhile')).toBeVisible();
+    // Undo reverts only the ones that changed kind (the task was a task already)
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(calls.at(-1)!.body).toMatchObject({ items: [{ id: uuid(8501), kind: 'inbox' }] }),
+    );
+  });
+
+  it('batch Ready: the entry without a type stays selected with its reason; one Undo', async () => {
+    const { calls } = inboxServer([entry(1, 'Gym'), taskItem(2), eventItem(3)], {
+      fail: { [uuid(5003)]: 'not_in_inbox' },
+    });
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+    const bar = screen.getByRole('toolbar', { name: 'Selection' });
+    await userEvent.click(within(bar).getByRole('button', { name: 'Ready 2' }));
+    expect(await screen.findByText('Moved “Task 2” to Tasks · 2 not changed')).toBeVisible();
+    expect(calls[0]!.body).toEqual({
+      items: [
+        { id: uuid(3002), baseVersion: 1 },
+        { id: uuid(5003), baseVersion: 1 },
+      ],
+    });
+    expect(screen.getByText('2 selected')).toBeVisible();
+    expect(screen.getByText('Not changed: no longer in the Inbox')).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(1);
+  });
+
+  it('batch Link: links/batch for every selected item; a failure stays selected', async () => {
+    const { calls } = inboxServer([entry(1, 'Gym'), taskItem(2)]);
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+    await userEvent.click(
+      within(screen.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
+        name: 'Link',
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Link 2 items to…' });
+    await userEvent.click(await within(dialog).findByRole('button', { name: 'Health' }));
+    expect(await screen.findByText('Linked 2 items to Health')).toBeVisible();
+    expect(calls[0]).toMatchObject({
+      path: '/api/links/batch',
+      body: {
+        add: [
+          { from: { type: 'area', id: uuid(2001) }, to: { id: uuid(8501) } },
+          { from: { type: 'area', id: uuid(2001) }, to: { id: uuid(3002) } },
+        ],
+      },
+    });
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull());
+  });
+
+  it('batch Delete: to the Trash with one Undo (restore)', async () => {
+    const { calls } = inboxServer([entry(1, 'Gym'), taskItem(2)]);
+    renderInbox();
+    await rows();
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+    await userEvent.click(
+      within(screen.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
+        name: 'Delete',
+      }),
+    );
+    expect(await screen.findByText('Moved 2 items to Trash')).toBeVisible();
+    expect(calls.map((c) => `${c.method} ${c.path}`).sort()).toEqual(
+      [`DELETE /api/inbox-entries/${uuid(8501)}`, `DELETE /api/tasks/${uuid(3002)}`].sort(),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.filter((c) => c.path.endsWith('/restore'))).toHaveLength(2));
+  });
+});
+
+describe('Inbox review fixes', () => {
+  it('every page is loaded: "File all ready · N" counts and files items of later pages', async () => {
+    const { calls } = inboxServer([taskItem(1), taskItem(2), taskItem(3)], { pageSize: 2 });
+    renderInbox();
+    await userEvent.click(await screen.findByRole('button', { name: 'File all ready · 3' }));
+    await waitFor(() =>
+      expect(
+        (calls.find((c) => c.path === '/api/items/send-batch')!.body as { items: unknown[] }).items,
+      ).toHaveLength(3),
+    );
+  });
+
+  it('quick add: a line over 200 characters keeps 200 as the title and the whole line as the text', async () => {
+    const { calls } = inboxServer([]);
+    renderInbox();
+    const long = 'x'.repeat(205);
+    const input = await screen.findByLabelText('Capture');
+    fireEvent.change(input, { target: { value: long } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() =>
+      expect(calls[0]).toMatchObject({
+        path: '/api/inbox-entries',
+        body: { title: 'x'.repeat(200), text: long },
+      }),
+    );
+  });
+
+  it('a type change that cut the text says so in the toast', async () => {
+    inboxServer([inboxEntryItem(1, { title: 'Gym' }) as unknown as TypedItem], { warn: true });
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type of Gym' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Task/ }));
+    expect(
+      await screen.findByText('“Gym” is a task now · Text was shortened to 10 000 characters'),
+    ).toBeVisible();
+  });
+
+  it('while a row action runs, its Type and Ready are disabled', async () => {
+    let release = () => {};
+    const holdSend = new Promise<void>((r) => (release = r));
+    inboxServer([taskItem(1), docItem(2)], { holdSend });
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type of Task 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Event/ }));
+    await waitFor(() =>
+      expect(within(r[0]!).getByRole('button', { name: 'Type of Task 1' })).toBeDisabled(),
+    );
+    expect(within(r[0]!).getByRole('button', { name: 'Ready: Task 1' })).toBeDisabled();
+    expect(within(r[1]!).getByRole('button', { name: 'Type of Doc 2' })).toBeEnabled();
+    release();
+    await waitFor(() =>
+      expect(within(r[0]!).getByRole('button', { name: 'Ready: Task 1' })).toBeEnabled(),
+    );
+  });
+});
+
+describe('Inbox overlapping row actions', () => {
+  it("two overlapping row actions: A's buttons come back and A's failure reason is shown", async () => {
+    let release = () => {};
+    const holdSend = new Promise<void>((r) => (release = r));
+    inboxServer([taskItem(1), docItem(2)], { holdSend, fail: { [uuid(3001)]: 'conflict' } });
+    renderInbox();
+    const r = await rows();
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type of Task 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Event/ }));
+    await userEvent.click(within(r[1]!).getByRole('button', { name: 'Type of Doc 2' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Task/ }));
+    release();
+    const a = () =>
+      screen.getAllByRole('listitem').find((li) => li.textContent?.includes('Task 1'))!;
+    await waitFor(() =>
+      expect(within(a()).getByRole('button', { name: 'Type of Task 1' })).toBeEnabled(),
+    );
+    expect(within(a()).getByText('Not changed: edited by someone meanwhile')).toBeVisible();
   });
 });
 

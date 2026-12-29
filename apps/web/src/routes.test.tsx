@@ -281,26 +281,34 @@ describe('routes', () => {
     );
   });
 
-  it('N and sidebar New → Task open an empty task panel (not in a text field, not for viewers)', async () => {
+  it('N and sidebar New → Capture open the Capture dialog; New → Task the empty task panel', async () => {
     mockMatchMedia();
     const personal = sampleSpaces[0]!.id;
     const router = renderAt(`/s/${personal}/inbox`);
     await screen.findByRole('navigation', { name: 'Sidebar' });
     await userEvent.keyboard('n');
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${personal}/tasks/new`));
+    const dialog = await screen.findByRole('dialog', { name: 'Capture' });
+    expect(within(dialog).getByText(`to Inbox · ${sampleSpaces[0]!.name}`)).toBeVisible();
     // typing an n in a field is just text
-    const title = await screen.findByLabelText('Title');
+    const title = within(dialog).getByLabelText('Title');
     await userEvent.type(title, 'n');
-    expect(router.state.location.pathname).toBe(`/s/${personal}/tasks/new`);
-    await act(() => router.navigate(`/s/${personal}/inbox`));
+    expect(title).toHaveValue('n');
+    expect(within(dialog).getByRole('button', { name: 'Save · Enter' })).toBeEnabled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Capture' })).toBeNull());
     await userEvent.click(screen.getAllByRole('button', { name: /^New/ })[0]!);
-    await userEvent.click(await screen.findByRole('menuitem', { name: /Task/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Capture/ }));
+    expect(await screen.findByRole('dialog', { name: 'Capture' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Capture' })).toBeNull());
+    await userEvent.click(screen.getAllByRole('button', { name: /^New/ })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Task/ }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${personal}/tasks/new`));
     // a viewer cannot create
     const viewer = sampleSpaces[2]!.id;
     await act(() => router.navigate(`/s/${viewer}/inbox`));
     await userEvent.keyboard('n');
-    expect(router.state.location.pathname).toBe(`/s/${viewer}/inbox`);
+    expect(screen.queryByRole('dialog', { name: 'Capture' })).toBeNull();
   });
 
   it('D and sidebar New → Document create a document and open it with the cursor in the title', async () => {
@@ -371,7 +379,7 @@ describe('routes', () => {
     expect(created).toHaveLength(3);
   });
 
-  it('New menu: six entries; while it is open a letter picks one (P, A, F; F in the current folder)', async () => {
+  it('New menu: seven entries; while it is open a letter picks one (P, A, F; F in the current folder)', async () => {
     mockMatchMedia();
     const personal = sampleSpaces[0]!.id;
     const folder = '00000000-0000-4000-8000-0000000f0001';
@@ -407,6 +415,7 @@ describe('routes', () => {
     const menu = await openMenu();
     const items = within(menu).getAllByRole('menuitem');
     expect(items.map((i) => i.getAttribute('aria-keyshortcuts'))).toEqual([
+      'N',
       'T',
       'D',
       'E',

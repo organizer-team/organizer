@@ -1,4 +1,4 @@
-import { ApiError } from '@organizer/shared';
+import { ApiError, inboxEntryLabel } from '@organizer/shared';
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   Navigate,
@@ -48,6 +48,10 @@ import { AreasPage, ProjectsPage } from './pages/ContainersPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
 import { ArchivePage } from './pages/ArchivePage.tsx';
 import { InboxPage } from './pages/InboxPage.tsx';
+import { showToast } from './lib/toast.ts';
+import { useCaptureEntry } from './api/inbox.ts';
+import { CaptureDialog } from './components/inbox/classify.tsx';
+import { InboxItemPanelRoute } from './components/inbox/InboxItemPanel.tsx';
 import { ResourcesPage } from './pages/ResourcesPage.tsx';
 import { TrashPage } from './pages/TrashPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
@@ -224,9 +228,18 @@ function ShellLayout() {
     const here = new RegExp(`^/s/${spaceId}/resources/f/([^/]+)`).exec(location.pathname);
     setNewFolderIn(here ? decodeURIComponent(here[1]!) : null);
   };
+  /** New → Capture (N): a neutral entry in this space's Inbox (CC-01). */
+  const [capturing, setCapturing] = useState(false);
+  const captureEntry = useCaptureEntry(spaceId);
+  const capture = () => {
+    if (!spaceId || !canCreate) return;
+    setCapturing(true);
+  };
+  const captureRef = useRef(capture);
   const newTaskRef = useRef(newTask);
   const newDocumentRef = useRef(newDocument);
   useEffect(() => {
+    captureRef.current = capture;
     newTaskRef.current = newTask;
     newDocumentRef.current = newDocument;
   });
@@ -272,7 +285,7 @@ function ShellLayout() {
         run: go(`/s/${s.id}/inbox`),
       })),
   ];
-  // `N`: Add → Task, `D`: Add → Document (not while typing in a field, not with a modifier)
+  // `N`: New → Capture, `D`: New → Document (not while typing in a field, not with a modifier)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
@@ -286,7 +299,7 @@ function ShellLayout() {
       )
         return;
       e.preventDefault();
-      if (k === 'n') newTaskRef.current();
+      if (k === 'n') captureRef.current();
       else newDocumentRef.current();
     };
     window.addEventListener('keydown', onKey);
@@ -309,6 +322,7 @@ function ShellLayout() {
           ? { name: me.data.displayName, email: me.data.email, avatarUrl: me.data.avatarUrl }
           : undefined,
         live,
+        onCapture: canCreate ? capture : undefined,
         onNewTask: canCreate ? newTask : undefined,
         onNewEvent: canCreate ? newEvent : undefined,
         onNewDocument: canCreate ? newDocument : undefined,
@@ -325,6 +339,18 @@ function ShellLayout() {
       }}
     >
       <Outlet />
+      <CaptureDialog
+        open={capturing}
+        spaceName={list.find((s) => s.id === spaceId)?.name ?? ''}
+        saving={captureEntry.isPending}
+        onClose={() => setCapturing(false)}
+        onSave={(v) =>
+          captureEntry.mutateAsync({ title: v.title, text: v.text }).then((e) => {
+            setCapturing(false);
+            showToast(`Saved “${inboxEntryLabel(e)}” to the Inbox`);
+          })
+        }
+      />
       <SearchPalette
         open={searching}
         onOpenChange={setSearching}
@@ -405,6 +431,15 @@ export const routes: RouteObject[] = withErrorBoundaries([
                     path: 'tasks',
                     element: <TasksPage />,
                     children: [{ path: ':taskId', element: <TaskPanelRoute /> }],
+                  };
+                if (entry.path === 'inbox')
+                  return {
+                    path: 'inbox',
+                    element: <InboxPage />,
+                    children: [
+                      ...panelChildren,
+                      { path: 'items/:itemId', element: <InboxItemPanelRoute /> },
+                    ],
                   };
                 if (
                   entry.path === 'agenda' ||

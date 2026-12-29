@@ -1,6 +1,6 @@
 # Organizer
 
-A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view, the task sheet (details, repeat and link editors, quick add), Agenda, Activity (`/s/:spaceId/activity`: feed with filters and undo), Calendar (week, month, day; drag to move and resize), the event panel (recurring scopes), the document page (BlockNote co-editing over collab, version history), Inbox, Resources, Archive, Trash, search (palette and results), space settings with members and invites, the invite screen, profile and account deletion, settings section routes (`/settings/profile|appearance|calendar|account|about`), and live updates and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
+A website for keeping notes (block documents) and task lists, with events and shared spaces. The application code was removed on 2026-11-26 to start again from the database design; the repository now holds that design (`db/`, `docs/`), a pnpm monorepo (`apps/`, `packages/`: the API, the co-editing server and the packages `auth`, `db`, `editor`, `rules`, `shared`, `tokens` are implemented; `apps/web` has the shell with sign-in (PKCE), the user and the spaces, Projects, Areas, the project and area pages, the Tasks view, the task sheet (details, repeat and link editors, quick add), Agenda, Activity (`/s/:spaceId/activity`: feed with filters and undo), Calendar (week, month, day; drag to move and resize), the event panel (recurring scopes), the document page (BlockNote co-editing over collab, version history), Inbox (capture, Type and Ready, File all ready, batch actions), Resources, Archive, Trash, search (palette and results), space settings with members and invites, the invite screen, profile and account deletion, settings section routes (`/settings/profile|appearance|calendar|account|about`), and live updates and `apps/mobile` is a placeholder) and standalone prototypes (`prototypes/`).
 
 ## Where to look
 
@@ -458,7 +458,11 @@ newSeries }`; DELETE `following` only ends the old series → `{ event }`. On th
   `not_a_member`; `carried` the new kind's API fields filled by the carry-over, `[]` when a dormant row
   woke); `POST /api/items/:id/send { baseVersion, folderId?, position? }` → 200 the item;
   `POST /api/items/send-batch { items: [{ id, baseVersion, folderId? }] }` (1–100, else 400) →
-  `{ results: [{ ok: true, item } | { error }] }` in order, each in its own savepoint. A version restore
+  `{ results: [{ ok: true, item } | { error }] }` in order, each in its own savepoint;
+  `POST /api/items/kind-batch { items: [{ id, kind, baseVersion }], today? }` (1–100, else 400; no
+  `fields`; Zod `KindBatchBody`, `KindBatchResponse`) → `{ results: [{ ok: true, item, previousKind,
+carried, warnings } | { error, current? }] }` in order, each in its own savepoint with the rules of
+  `…/:id/kind` (mixed kinds; a viewer gets `forbidden` per entry; `current` of a conflict). A version restore
   (`POST /api/<kind>/:id/revisions/:version/restore`, the item's current kind in the path) of a snapshot
   of another kind is a type change (`change_item_kind` with the version: the snapshot's values, one
   revision `op = restore`, into the Inbox) and answers in the snapshot's kind's shape with
@@ -708,7 +712,20 @@ text?, linkTo? }` → 201 (`linkTo` projects and areas only, the entry stays in 
   the other kinds; trash preview and delete forever `/api/trash/inbox-entries/:id`. Type `inbox` in the Inbox
   list, `counts.inbox`, search (`SearchItem.type`), resolve, Trash and Archive (section `inbox`),
   project and area link lists, `POST /api/links` (`to.type: inbox`, not from a folder), the Activity
-  feed and live `inbox.*` (op as for the content kinds). No entry page in the web yet (PR 12).
+  feed and live `inbox.*` (op as for the content kinds).
+- Web Inbox (capture-classify PR 12, `apps/web/src/pages/InboxPage.tsx`, `src/components/inbox/`,
+  `src/api/inbox.ts`; mockups `docs/mockups/inbox/`): "New → Capture" (first entry, `N`) opens a
+  centred dialog (Title, optional Text) → `POST /api/inbox-entries`; the quick-add row saves a neutral
+  entry on Enter (`/task`, `/event`, `/doc` still create typed, unsent items). Each row has "Type ▾"
+  (88 px; `kind-batch` with the device's `today`, the item stays) and "Ready" (96 px; a task or an
+  event at once through `send-batch`, toast with Undo = move back to the Inbox; a document "Ready ▾"
+  with the place picker; an inbox entry disabled, "Choose a type first"). Rows (not documents, which
+  open the editor) open `/s/:id/inbox/items/:itemId`: the type as tabs (a tab is the type change), the
+  kind's fields (entry: Title, Text with a 10 000 counter, Linked to; task and event: their panels),
+  footer Ready; the kind comes from the Inbox list, so `entity.kind_changed` switches it in place.
+  Header "File all ready · N" (typed items; with documents the dialog "Same place for all" or one
+  place each). Selection bar: Ready N, Type (mixed kinds), Link (`links/batch`), Delete, ✕; failures
+  stay selected with their reason, one Undo for the rest. Dialogs are centred, not draggable.
 - Search routes (`apps/api/src/routes/search.ts`, helpers `content/search.ts`, shapes in `@organizer/shared`
   `search.ts`; para-model i.6, i.7): `GET /api/search?q=&spaceId=&limit=&cursor=` (`q` 2–200 characters,
   code points, not trimmed, else 400; `spaceId` a uuid: that space's matches come first, no filter) →

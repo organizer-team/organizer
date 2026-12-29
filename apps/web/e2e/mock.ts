@@ -535,8 +535,105 @@ async function contentRoute(
         tasks: state.tasks.filter((t) => t.status !== 'done').length,
       },
     };
+  // Capture and classify (capture-classify PR 12): a neutral entry, its type change (single and
+  // batch, the Inbox row switches kind) and Ready (single and batch: it leaves the Inbox)
+  const homeOf = (kind: unknown) =>
+    kind === 'task' ? 'tasks' : kind === 'event' ? 'calendar' : 'resources';
+  const asKind = (row: Record<string, unknown>, kind: string) => {
+    const template = e2eInbox(String(row.spaceId)).find((i) => i.type === kind);
+    const title = String(row.title ?? '') || String(row.text ?? '').split('\n')[0] || 'Untitled';
+    const next: Record<string, unknown> =
+      kind === 'inbox'
+        ? {
+            ...base(String(row.id), String(row.spaceId)),
+            type: 'inbox',
+            home: 'inbox',
+            folderId: null,
+            title,
+            text: '',
+            links: row.links ?? [],
+          }
+        : { ...template, id: row.id, title, links: row.links ?? [] };
+    next.version = Number(row.version) + 1;
+    state.inbox = state.inbox.map((i) => (i.id === row.id ? next : i));
+    return next;
+  };
+  if (path === '/api/inbox-entries' && method === 'POST') {
+    const b = body as { spaceId: string; title?: string; text?: string };
+    const n = state.inbox.length + state.writes.length + 1;
+    const entry = {
+      ...base(`00000000-0000-4000-8000-${String(8800 + n).padStart(12, '0')}`, b.spaceId),
+      type: 'inbox',
+      home: 'inbox',
+      folderId: null,
+      title: b.title ?? '',
+      text: b.text ?? '',
+      links: [],
+    };
+    state.inbox.unshift(entry);
+    state.writes.push({ method, path, body });
+    return { status: 201, body: entry };
+  }
+  const entryGet = /^\/api\/inbox-entries\/([^/]+)$/.exec(path);
+  if (entryGet && method === 'GET') {
+    const e = state.inbox.find((i) => i.id === entryGet[1]);
+    return e ? { status: 200, body: e } : { status: 404, body: { error: 'not_found' } };
+  }
+  const kindOne = /^\/api\/items\/([0-9a-f-]{36})\/kind$/.exec(path);
+  if (kindOne && method === 'POST') {
+    const row = state.inbox.find((i) => i.id === kindOne[1]);
+    if (!row) return { status: 404, body: { error: 'not_found' } };
+    state.writes.push({ method, path, body });
+    const previousKind = row.type;
+    const item = asKind(row, (body as { kind: string }).kind);
+    return { status: 200, body: { item, previousKind, carried: ['title'], warnings: [] } };
+  }
+  if (path === '/api/items/kind-batch' && method === 'POST') {
+    state.writes.push({ method, path, body });
+    const b = body as { items: { id: string; kind: string }[] };
+    return {
+      status: 200,
+      body: {
+        results: b.items.map((e) => {
+          const row = state.inbox.find((i) => i.id === e.id);
+          if (!row) return { error: 'not_found' };
+          const previousKind = row.type;
+          return { ok: true, item: asKind(row, e.kind), previousKind, carried: [], warnings: [] };
+        }),
+      },
+    };
+  }
+  const sendOne = (e: { id: string; folderId?: string | null }) => {
+    const row = state.inbox.find((i) => i.id === e.id);
+    if (!row) return { error: 'not_in_inbox' };
+    if (row.type === 'inbox') return { error: 'not_classified' };
+    state.inbox = state.inbox.filter((i) => i !== row);
+    const item: Record<string, unknown> = { ...row };
+    delete item.type;
+    delete item.links;
+    return {
+      ok: true,
+      item: {
+        ...item,
+        home: homeOf(row.type),
+        folderId: e.folderId ?? null,
+        version: Number(row.version) + 1,
+      },
+    };
+  };
+  const sendPath = /^\/api\/items\/([0-9a-f-]{36})\/send$/.exec(path);
+  if (sendPath && method === 'POST') {
+    state.writes.push({ method, path, body });
+    const r = sendOne({ id: sendPath[1]!, ...(body as object) });
+    return 'error' in r ? { status: 409, body: r } : { status: 200, body: r.item };
+  }
+  if (path === '/api/items/send-batch' && method === 'POST') {
+    state.writes.push({ method, path, body });
+    const b = body as { items: { id: string; folderId?: string | null }[] };
+    return { status: 200, body: { results: b.items.map(sendOne) } };
+  }
   // Inbox row menu: Delete (to the Trash) and its Undo (restore) of an Inbox item
-  const itemDelete = /^\/api\/(tasks|documents|events)\/([^/]+)$/.exec(path);
+  const itemDelete = /^\/api\/(tasks|documents|events|inbox-entries)\/([^/]+)$/.exec(path);
   if (itemDelete && method === 'DELETE' && state.inbox.some((i) => i.id === itemDelete[2])) {
     const gone = state.inbox.find((i) => i.id === itemDelete[2])!;
     state.inbox = state.inbox.filter((i) => i !== gone);
@@ -544,7 +641,9 @@ async function contentRoute(
     state.writes.push({ method, path, body: null });
     return { status: 200, body: {} };
   }
-  const itemRestore = /^\/api\/(tasks|documents|events)\/([^/]+)\/restore$/.exec(path);
+  const itemRestore = /^\/api\/(tasks|documents|events|inbox-entries)\/([^/]+)\/restore$/.exec(
+    path,
+  );
   if (itemRestore && method === 'POST' && state.trash.some((i) => i.id === itemRestore[2])) {
     const back = state.trash.find((i) => i.id === itemRestore[2])!;
     state.trash = state.trash.filter((i) => i !== back);

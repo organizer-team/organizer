@@ -53,6 +53,8 @@ export function Sheet({
   onRequestClose,
   onKeyDown,
   header,
+  top,
+  footer,
   children,
 }: {
   label: string;
@@ -61,6 +63,10 @@ export function Sheet({
   onKeyDown?: (e: KeyboardEvent<HTMLElement>) => void;
   /** The top bar (close button, …). */
   header: ReactNode;
+  /** Above the scrolling body, below the header (the Inbox panel's type tabs). */
+  top?: ReactNode;
+  /** Below the scrolling body (the Inbox panel's Ready). */
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   // the page under the sheet does not scroll while it is open
@@ -105,9 +111,13 @@ export function Sheet({
         <div className="flex min-h-[61px] items-center gap-2 border-b border-border px-5 py-3.5 text-[13px] text-muted">
           {header}
         </div>
-        <div className="relative flex flex-1 flex-col gap-[18px] overflow-y-auto p-5">
-          <LayerContext.Provider value={layer}>{children}</LayerContext.Provider>
-        </div>
+        <LayerContext.Provider value={layer}>
+          {top}
+          <div className="relative flex flex-1 flex-col gap-[18px] overflow-y-auto p-5">
+            {children}
+          </div>
+          {footer}
+        </LayerContext.Provider>
       </div>
     </>,
     document.body,

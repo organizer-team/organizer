@@ -761,6 +761,10 @@ export interface TaskPanelProps {
   onCreated?: (id: string) => void;
   /** The task left the screen (archived, deleted). */
   onRemoved?: () => void;
+  /** The Inbox panel's type tabs, above the fields (capture-classify PR 12). */
+  inboxTop?: ReactNode;
+  /** The Inbox panel's Ready footer. */
+  inboxFooter?: ReactNode;
 }
 
 /**
@@ -800,6 +804,8 @@ export function TaskPanel(props: TaskPanelProps) {
       sheetRef={ref}
       onRequestClose={requestClose}
       onKeyDown={onKeyDown}
+      top={props.inboxTop}
+      footer={props.inboxFooter}
       header={
         <>
           {taskId === NEW_TASK ? (

@@ -37,6 +37,8 @@ export interface SidebarProps {
   /** The live-update stream's state (decision 7); undefined: shown as connected. */
   live?: LiveStatus;
   /** New → Task (the global Add, also the `N` shortcut); undefined: not allowed (viewer). */
+  /** New → Capture (N): the Capture dialog (a neutral inbox entry). */
+  onCapture?: () => void;
   onNewTask?: () => void;
   /** New → Event; undefined: not allowed (viewer). */
   onNewEvent?: () => void;
@@ -150,6 +152,7 @@ export function Sidebar({
   user,
   onCreateSpace,
   live = 'connected',
+  onCapture,
   onNewTask,
   onNewEvent,
   onNewDocument,
@@ -162,6 +165,7 @@ export function Sidebar({
 }: SidebarProps) {
   const [newOpen, setNewOpen] = useState(false);
   const newEntries: NewEntry[] = [
+    { label: 'Capture', hint: 'To the Inbox, choose a type later', letter: 'N', run: onCapture },
     { label: 'Task', hint: 'In Inbox, or where you are now', letter: 'T', run: onNewTask },
     { label: 'Document', hint: 'Opens the editor', letter: 'D', run: onNewDocument },
     { label: 'Event', hint: 'Date, time, repeat', letter: 'E', run: onNewEvent },
