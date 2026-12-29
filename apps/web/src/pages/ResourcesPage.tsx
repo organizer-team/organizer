@@ -371,6 +371,12 @@ function ResourcesContent({
                             action: { kind: 'archive' },
                           })
                         }
+                        onDelete={() =>
+                          itemActions.mutate({
+                            items: [refOf(e as TypedItem)],
+                            action: { kind: 'trash' },
+                          })
+                        }
                       />
                     ) : e.entry === 'link' ? (
                       <LinkRow
@@ -595,6 +601,7 @@ function ItemRow({
   onDragEnd,
   onMove,
   onArchive,
+  onDelete,
   meta,
   menuExtra,
 }: {
@@ -606,6 +613,8 @@ function ItemRow({
   onDragEnd: () => void;
   onMove: () => void;
   onArchive: () => void;
+  /** To the Trash with Undo (PA-19). */
+  onDelete: () => void;
   meta: (item: TypedItem) => string;
   /** Change type › and Create project / area from this… (`useItemMenu`). */
   menuExtra?: ReactNode;
@@ -635,6 +644,7 @@ function ItemRow({
           actions={[
             { label: 'Move to…', onSelect: onMove },
             { label: 'Archive', onSelect: onArchive },
+            { label: 'Delete', onSelect: onDelete },
           ]}
         />
       )}

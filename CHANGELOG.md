@@ -1,5 +1,53 @@
 # Changelog
 
+## 2026-12-29 · Web: delete from the Resources list and from the Archive
+
+Not committed yet.
+
+**Changes**
+
+- User stories (Sergey, 2026-12-29): decisions 65 (Delete in the Resources row menus), 66 (Delete in
+  the Archive; the entry stays archived and returns to the Archive from the Trash) and 67 (sidebar
+  counts only for entries that call for action; Resources has none; recorded only, no code); stories
+  PA-19 (delete from the Resources list) and PA-20 (delete from the Archive); PA-12 web status; PA v1
+  count 15 → 17.
+- Resources: a document row's ⋯ menu reads Move to…, Archive, Delete (root and folders); Delete moves it
+  to the Trash with "Moved “…” to Trash · Undo" (Undo restores); folder cards already had Delete (their
+  toast now reads "Moved “…” to Trash" too). Editors and owners only. No multi-select exists yet.
+- Archive: every entry (project, area, folder, document, task, event, inbox entry) has Delete next to
+  Unarchive (`useTrashEntry`: `DELETE /api/<kind>/:id`, the same toast, Undo restores; a failed Undo
+  names the reason, e.g. "That folder is in the Trash"). Editors and owners only.
+- No API change: the generic DELETE and restore routes already trash and restore archived rows, which
+  stay archived (`archive.db.test.ts`).
+- No confirmation dialog for folders, projects or areas: no delete path in the app has one yet (PA-13
+  c1/c2 open), so the new paths delete at once with Undo, like the existing ones.
+- Tests: Resources and Archive component tests (editor vs viewer, every Archive kind, Undo, refusals,
+  the failed Undo reason); six stories (Resources item and folder menus, Archive Delete; light calm and
+  dark vivid); e2e `storage.spec.ts`: delete a document from Resources and an archived document from
+  the Archive, restore both from the Trash (the archived one returns to the Archive); visual snapshot
+  `archive.png` updated (the Delete buttons).
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after the review fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (4 s).
+- `pnpm test`: exit 0 (66 s): api 546/546, web 691/691, shared 241/241, collab 47/47, rules 213/213,
+  tokens 140/140, auth 27/27, db 13/13, editor 11/11.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 537/537 (30 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 148 passed, 3 skipped (45 s).
+- `pnpm lint` exit 0 (19 s); `pnpm typecheck` exit 0 (29 s; the first run failed on two e2e type
+  errors, fixed); `pnpm format:check` exit 0 (11 s).
+- strict-reviewer: round 1 APPROVED; two of its minors fixed after it (the failed Undo reason, a test
+  for a refused Resources delete).
+
+**Open**
+
+- Delete confirmations for folders, projects and areas (PA-13 c1/c2) on every delete path.
+- No database test trashes an archived project or area (the generic archive rule covers it).
+- The Archive's Delete does not hide the row before the answer (like Unarchive).
+- PR 13's entry still reads "Not committed yet." (a later commit-line entry).
+
 ## 2026-12-29 · Capture-classify PR 13: web type change, In Inbox markers, escalate, history
 
 Not committed yet.

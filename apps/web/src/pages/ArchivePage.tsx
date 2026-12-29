@@ -5,7 +5,7 @@ import { Link, useParams } from 'react-router';
 import { documentPath } from '../api/documents.ts';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useMembers } from '../api/para.ts';
-import { labelOf, useArchive, useUnarchive } from '../api/storage.ts';
+import { labelOf, useArchive, useTrashEntry, useUnarchive } from '../api/storage.ts';
 import { LoadMore } from '../components/SortableList.tsx';
 import { useDebounced } from '../components/search/SearchPalette.tsx';
 import { KindIcon, kindLabels } from '../components/storage/pickers.tsx';
@@ -19,7 +19,8 @@ import { SearchInput } from '../components/ui/field.tsx';
 
 // Archive (AR-*, ADR-021, plan section 5, step 7): archived projects, areas, folders and items grouped
 // by kind, newest first; Unarchive (the toast says where it went when its place is gone); archived
-// items open read only (their own pages and panels show "archived and read only").
+// items open read only (their own pages and panels show "archived and read only"). Delete moves an
+// entry to the Trash, still archived (PA-20), with Undo.
 
 type Kind = ArchiveEntry['type'];
 /**
@@ -85,6 +86,7 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
   const list = useArchive(spaceId, debounced);
   const canEdit = useCanEdit(spaceId);
   const unarchive = useUnarchive(spaceId);
+  const trash = useTrashEntry(spaceId);
   const entries = itemsOf<ArchiveEntry>(list.data);
   const me = useMe();
   const members = useMembers(spaceId);
@@ -151,6 +153,19 @@ function ArchiveContent({ spaceId, base }: { spaceId: string; base: string }) {
                             onClick={() => unarchive.mutate(e)}
                           >
                             Unarchive
+                          </Button>
+                        )}
+                        {canEdit && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Delete ${labelOf(e)}`}
+                            disabled={trash.isPending && trash.variables?.id === e.id}
+                            onClick={() =>
+                              trash.mutate({ type: e.type, id: e.id, title: labelOf(e) })
+                            }
+                          >
+                            Delete
                           </Button>
                         )}
                       </li>

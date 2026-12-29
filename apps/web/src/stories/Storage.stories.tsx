@@ -226,6 +226,22 @@ const resourcesMissing: Story = {
     { folder: uuid(7999) },
   ),
 };
+/** PA-19: a document row's "⋯" ends with Archive and Delete (to the Trash with Undo). */
+const resourcesItemMenu: Story = {
+  render: resources.render,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Actions for Packing list' }));
+    await screen.findByRole('menuitem', { name: 'Delete' });
+  },
+};
+/** PA-19: a folder card's "⋯": Rename, Move to…, Delete. */
+const resourcesFolderMenu: Story = {
+  render: resources.render,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Actions for Travel' }));
+    await screen.findByRole('menuitem', { name: 'Delete' });
+  },
+};
 const newFolder: Story = {
   render: resources.render,
   play: async ({ canvas, userEvent }) => {
@@ -254,6 +270,14 @@ const archive: Story = {
       }),
     ]),
   }),
+};
+/** PA-20: Delete next to Unarchive on every entry (editors and owners). */
+const archiveDelete: Story = {
+  render: archive.render,
+  play: async ({ canvas }) => {
+    await canvas.findByRole('button', { name: 'Delete 2025 taxes' });
+    await canvas.findByRole('button', { name: 'Delete Kitchen renovation' });
+  },
 };
 const archiveEmpty: Story = {
   render: screenAt('archive', { 'GET /api/spaces/:id/archive': page([]) }),
@@ -371,6 +395,24 @@ export const NewFolderLightCalm = variant(newFolder, 'lightCalm');
 export const NewFolderLightVivid = variant(newFolder, 'lightVivid');
 export const NewFolderDarkCalm = variant(newFolder, 'darkCalm');
 export const NewFolderDarkVivid = variant(newFolder, 'darkVivid');
+export const ResourcesItemMenuLightCalm = {
+  ...variant(resourcesItemMenu, 'lightCalm'),
+  parameters: openMenuA11y,
+};
+export const ResourcesItemMenuDarkVivid = {
+  ...variant(resourcesItemMenu, 'darkVivid'),
+  parameters: openMenuA11y,
+};
+export const ResourcesFolderMenuLightCalm = {
+  ...variant(resourcesFolderMenu, 'lightCalm'),
+  parameters: openMenuA11y,
+};
+export const ResourcesFolderMenuDarkVivid = {
+  ...variant(resourcesFolderMenu, 'darkVivid'),
+  parameters: openMenuA11y,
+};
+export const ArchiveDeleteLightCalm = variant(archiveDelete, 'lightCalm');
+export const ArchiveDeleteDarkVivid = variant(archiveDelete, 'darkVivid');
 export const ArchiveLightCalm = variant(archive, 'lightCalm');
 export const ArchiveLightVivid = variant(archive, 'lightVivid');
 export const ArchiveDarkCalm = variant(archive, 'darkCalm');
