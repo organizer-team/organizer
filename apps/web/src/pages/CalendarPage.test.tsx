@@ -1,5 +1,5 @@
 import type { CalendarEvent, CalendarResponse, Occurrence } from '@organizer/shared';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -830,5 +830,302 @@ describe('Calendar "In Inbox" markers (P13Markers)', () => {
     await screen.findByRole('button', { name: /Unsent/ });
     const link = screen.getByRole('link', { name: 'In Inbox: open Unsent in the Inbox' });
     expect(link.closest('button')).toBeNull();
+  });
+});
+
+describe('Calendar on touch screens (2026-12-29)', () => {
+  const touch = { pointerType: 'touch', pointerId: 7, button: 0, isPrimary: true };
+  const down = (el: Element, x: number, y: number) =>
+    fireEvent.pointerDown(el, { ...touch, clientX: x, clientY: y });
+  const move = (x: number, y: number) =>
+    fireEvent.pointerMove(window, { ...touch, clientX: x, clientY: y });
+  const up = (x: number, y: number) =>
+    fireEvent.pointerUp(window, { ...touch, clientX: x, clientY: y });
+  /** The long-press hold: the fake clock passes it, no real wait. */
+  const hold = (ms = 450) => act(() => vi.advanceTimersByTime(ms));
+  // the page renders with real timers; only the gesture runs on the fake clock
+  const fakeClock = () =>
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'Date',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+      ],
+    });
+  /** jsdom has no layout: the time grid scrolls (500 px tall, a stored scrollTop, scroll events). */
+  const scrollable = (container: HTMLElement) => {
+    const el = container.querySelector<HTMLElement>('[data-calendar-grid] .overflow-y-auto')!;
+    let top = 0;
+    const max = 24 * HOUR_PX - 500;
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => 24 * HOUR_PX });
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => 500 });
+    Object.defineProperty(el, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = Math.max(0, Math.min(max, v));
+        el.dispatchEvent(new Event('scroll'));
+      },
+    });
+    return el;
+  };
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a tap on an event opens it', async () => {
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { router } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    fakeClock();
+    down(ev, 250, 100);
+    hold(100);
+    up(250, 100);
+    hold(1000);
+    expect(ev).not.toHaveClass('ring-2');
+    fireEvent.click(ev);
+    vi.useRealTimers();
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5001)}`),
+    );
+  });
+
+  it('a lifted event is put down when the grid scrolls and after 4 s without a touch', async () => {
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { view } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    const grid = scrollable(view.container);
+    fakeClock();
+    down(ev, 250, 100);
+    hold();
+    up(250, 100);
+    expect(ev).toHaveClass('ring-2');
+    act(() => {
+      grid.scrollTop = 100;
+    });
+    expect(ev).not.toHaveClass('ring-2');
+    down(ev, 250, 100);
+    hold();
+    up(250, 100);
+    expect(ev).toHaveClass('ring-2');
+    hold(3900);
+    expect(ev).toHaveClass('ring-2');
+    hold(200);
+    expect(ev).not.toHaveClass('ring-2');
+  });
+
+  it('a touch drag held at the bottom edge scrolls the grid and moves the preview', async () => {
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { view } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    const grid = scrollable(view.container);
+    grid.scrollTop = 0;
+    fakeClock();
+    down(ev, 250, 100);
+    hold();
+    // window.innerHeight is 768 in jsdom: 760 is inside the bottom edge zone
+    move(250, 760);
+    const before = parseFloat(ev.style.top);
+    hold(500);
+    expect(grid.scrollTop).toBeGreaterThan(0);
+    expect(parseFloat(ev.style.top)).toBeGreaterThan(before);
+    up(250, 760);
+    vi.useRealTimers();
+    await waitFor(() => expect(calls).toHaveLength(1));
+  });
+
+  it('a band entry gets the lift while a touch drags it', async () => {
+    calendarServer({
+      events: [
+        occ(1, '2030-01-16', '2030-01-17', {
+          allDay: true,
+          key: '2030-01-16',
+          startDate: '2030-01-16',
+          endDate: '2030-01-16',
+          startsAt: '2030-01-16T00:00:00.000Z',
+          endsAt: '2030-01-17T00:00:00.000Z',
+        }),
+      ],
+    });
+    renderAt(WEEK);
+    const band = await block(/^Event 1\s*,\s*all day/);
+    fakeClock();
+    down(band, 250, 10);
+    expect(band).not.toHaveClass('ring-2');
+    hold();
+    expect(band).toHaveClass('ring-2');
+    fireEvent.pointerCancel(window, { ...touch, clientX: 250, clientY: 10 });
+    expect(band).not.toHaveClass('ring-2');
+  });
+
+  it('mouse: a click on an event in the edge zone with 1 px jitter opens it, nothing saved', async () => {
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { router, view } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    scrollable(view.container);
+    // the bottom edge zone (window.innerHeight 768 in jsdom), room to scroll down
+    fakeClock();
+    fireEvent.pointerDown(ev, { clientX: 250, clientY: 760, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 250, clientY: 761, pointerId: 1 });
+    hold(500);
+    fireEvent.pointerUp(window, { clientX: 250, clientY: 761, pointerId: 1 });
+    fireEvent.click(ev);
+    vi.useRealTimers();
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5001)}`),
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('a tap on empty time creates nothing', async () => {
+    const { calls } = calendarServer({});
+    const { router } = renderAt(WEEK);
+    const wed = await screen.findByRole('group', { name: 'Wed, Jan 16' });
+    fakeClock();
+    down(wed, 250, px(8 * 60));
+    up(250, px(8 * 60));
+    hold(1000);
+    expect(screen.queryByTestId('create-draft')).toBeNull();
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar`);
+    expect(calls).toEqual([]);
+  });
+
+  it('a long-press on empty time starts a draft; the release opens the form at that slot', async () => {
+    calendarServer({});
+    const { router } = renderAt(WEEK);
+    const wed = await screen.findByRole('group', { name: 'Wed, Jan 16' });
+    fakeClock();
+    down(wed, 250, px(8 * 60));
+    expect(screen.queryByTestId('create-draft')).toBeNull();
+    hold();
+    expect(screen.getByTestId('create-draft')).toBeInTheDocument();
+    up(250, px(8 * 60));
+    vi.useRealTimers();
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/new`));
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    expect(within(panel).getByLabelText('Start time')).toHaveValue('08:00');
+    expect(within(panel).getByLabelText('End time')).toHaveValue('09:00');
+  });
+
+  it('a long-press on empty time then a drag extends the draft', async () => {
+    calendarServer({});
+    renderAt(WEEK);
+    const wed = await screen.findByRole('group', { name: 'Wed, Jan 16' });
+    fakeClock();
+    down(wed, 250, px(8 * 60));
+    hold();
+    move(250, px(10 * 60));
+    up(250, px(10 * 60));
+    vi.useRealTimers();
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    expect(within(panel).getByLabelText('Start time')).toHaveValue('08:00');
+    expect(within(panel).getByLabelText('End time')).toHaveValue('10:00');
+  });
+
+  it('a long-press lifts an event, a drag moves it; the click after is swallowed', async () => {
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { router } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    fakeClock();
+    down(ev, 250, 100);
+    hold();
+    expect(ev).toHaveClass('ring-2');
+    move(350, 124);
+    up(350, 124);
+    fireEvent.click(ev);
+    vi.useRealTimers();
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startLocal: '2030-01-17T09:30',
+        endLocal: '2030-01-17T10:30',
+      }),
+    );
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar`);
+  });
+
+  it('a lift released in place shows the handle; dragging the handle resizes', async () => {
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { router } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    fakeClock();
+    down(ev, 250, 100);
+    hold();
+    up(250, 100);
+    fireEvent.click(ev);
+    expect(calls).toEqual([]);
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar`);
+    const handle = screen.getByTestId('resize-handle');
+    vi.useRealTimers();
+    down(handle, 250, 100);
+    move(250, 124);
+    up(250, 124);
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startLocal: '2030-01-16T09:00',
+        endLocal: '2030-01-16T10:30',
+      }),
+    );
+  });
+
+  it('moving before the long-press scrolls: no lift, no move, no draft', async () => {
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { router } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    const wed = screen.getByRole('group', { name: 'Wed, Jan 16' });
+    fakeClock();
+    down(ev, 250, 100);
+    move(250, 130);
+    hold();
+    move(250, 200);
+    up(250, 200);
+    down(wed, 250, px(14 * 60));
+    move(250, px(14 * 60) + 40);
+    hold();
+    up(250, px(14 * 60) + 40);
+    expect(ev).not.toHaveClass('ring-2');
+    expect(screen.queryByTestId('create-draft')).toBeNull();
+    vi.useRealTimers();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar`);
+  });
+
+  it('pointercancel after the lift saves nothing', async () => {
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    fakeClock();
+    down(ev, 250, 100);
+    hold();
+    move(350, 124);
+    fireEvent.pointerCancel(window, { ...touch, clientX: 350, clientY: 124 });
+    up(350, 124);
+    vi.useRealTimers();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
+  });
+
+  it('narrow (a phone): a long-press drag in Day view moves the event', async () => {
+    mockMatchMedia({ width: 400 });
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    renderAt(`/s/${S}/calendar?view=day&date=2030-01-16`);
+    const ev = await block(/^Event 1/);
+    fakeClock();
+    down(ev, 100, 100);
+    hold();
+    move(100, 148);
+    up(100, 148);
+    vi.useRealTimers();
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startLocal: '2030-01-16T10:00',
+        endLocal: '2030-01-16T11:00',
+      }),
+    );
   });
 });
