@@ -22,6 +22,7 @@ import {
   AgendaPage,
   endsInText,
   headingDate,
+  locationOf,
   longDate,
   shortDate,
   withNowLine,
@@ -785,5 +786,20 @@ describe('Agenda "In Inbox" markers (P13Markers)', () => {
     ]);
     expect(markers[0]).toHaveAttribute('href', `/s/${S}/inbox/items/${uuid(3001)}`);
     expect(markers[1]).toHaveAttribute('href', `/s/${S}/inbox/items/${uuid(5003)}`);
+  });
+});
+
+describe('locationOf: the home chip of an Agenda row (2026-12-29)', () => {
+  it('no "Tasks" for a task in Tasks; "Inbox" for an unsent one; a link wins', () => {
+    expect(locationOf(agendaTask(1, { home: 'tasks' }))).toBeNull();
+    expect(locationOf(agendaTask(1, { home: 'inbox' }))).toBe('Inbox');
+    expect(
+      locationOf(
+        agendaTask(1, { home: 'tasks', links: [{ id: uuid(1), title: 'Move', kind: 'project' }] }),
+      ),
+    ).toBe('Move');
+    expect(
+      locationOf(agendaEvent(2, '2026-12-25T09:00', '2026-12-25T10:00', { home: 'calendar' })),
+    ).toBeNull();
   });
 });

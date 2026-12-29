@@ -1,8 +1,8 @@
+import { ActionMenu, ActionMenuItem } from '../ui/menus.tsx';
 import { ItemHistory } from '../item/ItemHistory.tsx';
 import { useItemMenu } from '../item/ItemMenu.tsx';
 import { DocumentMeta, ItemLinksResponse, type InboxItem, type ItemType } from '@organizer/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import { MoreHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
@@ -34,7 +34,7 @@ import { TaskPanel } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
 import { TextArea, TextInput } from '../ui/field.tsx';
 import { Sheet } from '../ui/sheet.tsx';
-import { PlacePickerDialog, readyHint, TEXT_MAX, textLength } from './classify.tsx';
+import { PlacePickerDialog, READY_UNTYPED, readyHint, TEXT_MAX, textLength } from './classify.tsx';
 
 // The Inbox panel (CCEntryPanel; capture-classify PR 12): an Inbox item opened over the Inbox, its
 // Type as tabs at the top (choosing a tab is the type change), the kind's fields (an inbox entry:
@@ -114,17 +114,25 @@ export function ReadyFooter({
   onReady: () => void;
   onChoosePlace: () => void;
 }) {
+  const hintId = useId();
   if (!canEdit) return null;
   const neutral = item.type === 'inbox';
   return (
     <div className="flex items-center justify-end gap-3 border-t border-border px-5 py-3">
-      {neutral && <span className="mr-auto text-[13px] text-muted">Choose a type first</span>}
+      {neutral && (
+        <span id={hintId} className="mr-auto min-w-0 text-[13px] text-muted">
+          Choose a type first
+        </span>
+      )}
       <Button
+        variant={neutral ? null : 'primary'}
         disabled={neutral}
+        aria-describedby={neutral ? hintId : undefined}
+        data-untyped={neutral || undefined}
         title={readyHint(item.type)}
         aria-haspopup={item.type === 'document' ? 'dialog' : undefined}
         onClick={item.type === 'document' ? onChoosePlace : onReady}
-        className="w-[96px]"
+        className={cn('w-[96px] shrink-0', neutral && READY_UNTYPED)}
       >
         {neutral || item.type === 'document' ? 'Ready ▾' : 'Ready'}
       </Button>
@@ -339,27 +347,21 @@ function EntryMenu({
   onHistory: () => void;
   children: ReactNode;
 }) {
-  const item =
-    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
+    <ActionMenu
+      label={`Actions for ${title}`}
+      className="min-w-48"
+      trigger={
         <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
           <MoreHorizontal aria-hidden="true" />
         </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          align="end"
-          className="z-50 min-w-48 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-        >
-          {children}
-          <Menu.Item className={item} onSelect={onHistory}>
-            {history ? 'Back to the entry' : 'Version history'}
-          </Menu.Item>
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+      }
+    >
+      {children}
+      <ActionMenuItem onSelect={onHistory}>
+        {history ? 'Back to the entry' : 'Version history'}
+      </ActionMenuItem>
+    </ActionMenu>
   );
 }
 

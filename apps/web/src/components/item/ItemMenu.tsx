@@ -1,6 +1,4 @@
 import type { ItemType } from '@organizer/shared';
-import * as Menu from '@radix-ui/react-dropdown-menu';
-import { ChevronRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { localToday } from '../../api/inbox.ts';
@@ -8,6 +6,7 @@ import { containerPath, useChangeItemType, useEscalate } from '../../api/items.t
 import type { ItemRef } from '../../api/storage.ts';
 import { formatWeekdayDate } from '../../lib/dates.ts';
 import { KindIcon, kindLabels } from '../storage/pickers.tsx';
+import { ActionMenuItem, ActionMenuLabel, ActionMenuSub } from '../ui/menus.tsx';
 import { EscalateDialog } from './EscalateDialog.tsx';
 
 /** An item as the menu gets it; an inbox entry may add its text (the escalate title's fallback). */
@@ -28,10 +27,7 @@ export function changeTypeHint(kind: ItemType, dueDate?: string | null): string 
   return `all-day ${formatWeekdayDate(dueDate ?? localToday())}`;
 }
 
-const itemClass =
-  'flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
-
-/** The entries, inside a Radix dropdown `Menu.Content`. */
+/** The entries, inside an `ActionMenu` (a flyout submenu on wide screens, a drill-down in the sheet). */
 export function ItemTypeMenuItems({
   item,
   dueDate,
@@ -50,41 +46,28 @@ export function ItemTypeMenuItems({
   return (
     <>
       {changeType && (
-        <Menu.Sub>
-          <Menu.SubTrigger className={itemClass}>
-            <span className="flex-1">Change type</span>
-            <ChevronRight aria-hidden="true" className="size-4 text-muted" />
-          </Menu.SubTrigger>
-          <Menu.Portal>
-            <Menu.SubContent
-              aria-label="Change type"
-              className="z-50 min-w-56 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-            >
-              <Menu.Label className="px-2 py-1 text-xs text-muted">
-                {item.home === 'inbox' ? 'It stays in the Inbox' : CHANGE_TYPE_WARNING}
-              </Menu.Label>
-              {KINDS.filter((k) => k !== item.type).map((k) => {
-                const hint = changeTypeHint(k, dueDate);
-                return (
-                  <Menu.Item key={k} className={itemClass} onSelect={() => onChangeType(k)}>
-                    <KindIcon kind={k} />
-                    <span>
-                      {kindLabels[k]}
-                      {hint && <span className="text-muted"> · {hint}</span>}
-                    </span>
-                  </Menu.Item>
-                );
-              })}
-            </Menu.SubContent>
-          </Menu.Portal>
-        </Menu.Sub>
+        <ActionMenuSub label="Change type">
+          <ActionMenuLabel>
+            {item.home === 'inbox' ? 'It stays in the Inbox' : CHANGE_TYPE_WARNING}
+          </ActionMenuLabel>
+          {KINDS.filter((k) => k !== item.type).map((k) => {
+            const hint = changeTypeHint(k, dueDate);
+            return (
+              <ActionMenuItem key={k} onSelect={() => onChangeType(k)}>
+                <KindIcon kind={k} />
+                <span>
+                  {kindLabels[k]}
+                  {hint && <span className="text-muted"> · {hint}</span>}
+                </span>
+              </ActionMenuItem>
+            );
+          })}
+        </ActionMenuSub>
       )}
-      <Menu.Item className={itemClass} onSelect={() => onEscalate('project')}>
+      <ActionMenuItem onSelect={() => onEscalate('project')}>
         Create project from this…
-      </Menu.Item>
-      <Menu.Item className={itemClass} onSelect={() => onEscalate('area')}>
-        Create area from this…
-      </Menu.Item>
+      </ActionMenuItem>
+      <ActionMenuItem onSelect={() => onEscalate('area')}>Create area from this…</ActionMenuItem>
     </>
   );
 }

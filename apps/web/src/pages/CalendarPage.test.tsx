@@ -333,9 +333,24 @@ describe('Calendar content', () => {
     const day = await screen.findByRole('region', { name: 'Wed, Jan 16' });
     expect(within(day).getByRole('button', { name: 'Event 1' })).toBeInTheDocument();
     expect(within(day).getByText('9:00 AM – 10:00 AM')).toBeInTheDocument();
+    // below 600 px the view switch is in the Filters sheet (2026-12-29)
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' });
+    expect(within(sheet).getByRole('button', { name: 'List' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(within(sheet).queryByRole('button', { name: 'Week' })).toBeNull();
+    expect(within(sheet).getByRole('button', { name: 'Day' })).toBeInTheDocument();
+  });
+
+  it('600–767 px: the List / Day switch stays in the toolbar', async () => {
+    mockMatchMedia({ width: 700 });
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    renderAt(WEEK);
+    await screen.findByRole('region', { name: 'Wed, Jan 16' });
     expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: 'Week' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Day' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull();
   });
 });
 

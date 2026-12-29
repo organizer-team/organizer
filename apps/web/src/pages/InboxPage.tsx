@@ -50,6 +50,8 @@ import { eventPanelUrl, PanelLayout } from '../components/task/PanelLayout.tsx';
 import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { inboxMeta } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
@@ -653,87 +655,144 @@ function InboxRow({
   /** The meta line ("Task · added 10 min ago by you"). */
   meta: string;
 }) {
+  const narrow = useNarrow();
   const chips = item.links;
   const title = labelOf(item);
-  const titleClass =
-    'truncate text-[15px] font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+  const titleClass = cn(
+    'text-[15px] font-medium text-ink hover:underline',
+    // narrow: up to two lines, then an ellipsis (2026-12-29)
+    narrow ? 'line-clamp-2 break-words' : 'truncate',
+    // whole-row tap: the title link covers the row; in selection mode a tap toggles instead
+    selecting ? 'focus-visible:outline-2 focus-visible:outline-focus-ring' : rowTarget,
+  );
   const to =
     item.type === 'document'
       ? { to: documentPath(spaceId, item.id), state: { from: { path: base, label: 'Inbox' } } }
       : { to: inboxItemUrl(base, item.id), state: { panel: true } };
+  const chipList = chips.length > 0 && (
+    <ul
+      aria-label={`Links of ${title}`}
+      className={cn('flex flex-wrap gap-1', narrow ? 'mt-0.5' : 'shrink-0')}
+    >
+      {chips.map((c) => (
+        <li
+          key={`${c.kind}:${c.id}`}
+          className="max-w-40 truncate rounded-full border border-border bg-surface px-2 text-xs text-muted"
+        >
+          {c.title}
+        </li>
+      ))}
+    </ul>
+  );
+  const noteText = note && (
+    <span className={cn('text-xs text-danger', !narrow && 'shrink-0')}>{note}</span>
+  );
+  const controls = canEdit && !selecting;
+  const typeMenu = (
+    <TypeMenu
+      type={item.type}
+      title={title}
+      disabled={busy}
+      onPick={onType}
+      className={cn(rowControl, narrow && 'h-11 w-full')}
+    />
+  );
+  const ready = (
+    <ReadyButton
+      disabled={busy}
+      type={item.type}
+      title={title}
+      onReady={onReady}
+      onChoosePlace={onChoosePlace}
+      className={cn(rowControl, narrow && 'h-11 w-full')}
+    />
+  );
+  const menu = (
+    <RowMenu
+      title={title}
+      className={rowControl}
+      actions={[
+        // P13ChangeType order: Link to…, (Type ▾ is the row's button), Create project / area,
+        // then the rest, Delete last
+        { label: 'Link to…', onSelect: onLink },
+        { label: 'Create project from this…', onSelect: () => onEscalate('project') },
+        { label: 'Create area from this…', onSelect: () => onEscalate('area') },
+        // an inbox entry cannot be filed (it stays in the Inbox)
+        ...(item.type === 'inbox' ? [] : [{ label: 'Link & file', onSelect: onLinkFile }]),
+        ...(item.type === 'document' ? [{ label: 'Move to…', onSelect: onMove }] : []),
+        { label: 'Archive', onSelect: onArchive },
+        { label: 'Delete', onSelect: onDelete },
+      ]}
+    />
+  );
   return (
+    // selection mode: a tap on the row toggles it (the checkbox and X are the keyboard ways)
     <li
       data-selected={selected || undefined}
       data-row={item.id}
+      data-layout={narrow ? 'narrow' : 'wide'}
       onFocusCapture={onFocus}
+      onClick={
+        selecting && canEdit
+          ? (e) => {
+              if ((e.target as Element).closest('input, button, [role="menu"], [role="dialog"]'))
+                return;
+              e.preventDefault();
+              onToggle(e.shiftKey);
+            }
+          : undefined
+      }
       className={cn(
-        'group flex min-h-16 items-center gap-3.5 px-4 py-2',
+        'group px-4 py-2',
+        rowTap,
+        selecting && canEdit && 'cursor-pointer',
+        narrow ? 'flex flex-col gap-2' : 'flex min-h-16 items-center gap-3.5',
         selected && 'bg-surface',
         current && 'outline-2 -outline-offset-2 outline-focus-ring',
       )}
     >
-      {canEdit && selecting && (
-        <Checkbox
-          aria-label={`Select ${title}`}
-          checked={selected}
-          onChange={() => undefined}
-          onClick={(e: MouseEvent<HTMLInputElement>) => onToggle(e.shiftKey)}
-        />
-      )}
-      <KindIcon kind={item.type} tile />
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <Link
-          to={to.to}
-          state={to.state}
-          data-open={item.id}
-          {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
-          {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
-          {...(item.type === 'inbox' ? { 'data-inbox-entry': item.id } : {})}
-          className={titleClass}
-        >
-          {title}
-        </Link>
-        <span className="truncate text-[13px] text-muted">{meta}</span>
+      {/* narrow: line 1 is this group; wide: its parts are the row's own (display: contents) */}
+      <div data-line="1" className={narrow ? 'flex min-w-0 items-start gap-3' : 'contents'}>
+        {canEdit && selecting && (
+          <Checkbox
+            aria-label={`Select ${title}`}
+            checked={selected}
+            onChange={() => undefined}
+            onClick={(e: MouseEvent<HTMLInputElement>) => onToggle(e.shiftKey)}
+            className={cn(rowControl, narrow && 'mt-2')}
+          />
+        )}
+        <KindIcon kind={item.type} tile />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <Link
+            to={to.to}
+            state={to.state}
+            data-open={item.id}
+            {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
+            {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
+            {...(item.type === 'inbox' ? { 'data-inbox-entry': item.id } : {})}
+            // selection mode: the row's click toggles it instead of opening
+            onClick={selecting && canEdit ? (e) => e.preventDefault() : undefined}
+            className={titleClass}
+          >
+            {title}
+          </Link>
+          <span className="truncate text-[13px] text-muted">{meta}</span>
+          {narrow && chipList}
+          {narrow && noteText}
+        </div>
+        {!narrow && chipList}
+        {!narrow && noteText}
+        {controls && !narrow && typeMenu}
+        {controls && !narrow && ready}
+        {controls && menu}
       </div>
-      {chips.length > 0 && (
-        <ul aria-label={`Links of ${title}`} className="flex shrink-0 flex-wrap gap-1">
-          {chips.map((c) => (
-            <li
-              key={`${c.kind}:${c.id}`}
-              className="max-w-40 truncate rounded-full border border-border bg-surface px-2 text-xs text-muted"
-            >
-              {c.title}
-            </li>
-          ))}
-        </ul>
-      )}
-      {note && <span className="shrink-0 text-xs text-danger">{note}</span>}
-      {canEdit && !selecting && (
-        <>
-          <TypeMenu type={item.type} title={title} disabled={busy} onPick={onType} />
-          <ReadyButton
-            disabled={busy}
-            type={item.type}
-            title={title}
-            onReady={onReady}
-            onChoosePlace={onChoosePlace}
-          />
-          <RowMenu
-            title={title}
-            actions={[
-              // P13ChangeType order: Link to…, (Type ▾ is the row's button), Create project / area,
-              // then the rest, Delete last
-              { label: 'Link to…', onSelect: onLink },
-              { label: 'Create project from this…', onSelect: () => onEscalate('project') },
-              { label: 'Create area from this…', onSelect: () => onEscalate('area') },
-              // an inbox entry cannot be filed (it stays in the Inbox)
-              ...(item.type === 'inbox' ? [] : [{ label: 'Link & file', onSelect: onLinkFile }]),
-              ...(item.type === 'document' ? [{ label: 'Move to…', onSelect: onMove }] : []),
-              { label: 'Archive', onSelect: onArchive },
-              { label: 'Delete', onSelect: onDelete },
-            ]}
-          />
-        </>
+      {controls && narrow && (
+        // line 2: Type and Ready under the title, two equal halves, 44 px tall
+        <div data-line="2" className="grid grid-cols-2 gap-2 pl-[44px]">
+          {typeMenu}
+          {ready}
+        </div>
       )}
     </li>
   );
@@ -757,6 +816,7 @@ export function InboxQuickAdd({
 }) {
   const id = useId();
   const hintId = useId();
+  const narrow = useNarrow();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const createTask = useCreateTask(spaceId);
@@ -834,26 +894,37 @@ export function InboxQuickAdd({
     submit(e.shiftKey);
   };
 
+  const hint = (
+    <span
+      id={hintId}
+      data-hint-place={narrow ? 'below' : 'row'}
+      className={cn('text-xs text-muted', narrow ? 'mt-1 block px-3' : 'shrink-0')}
+    >
+      /task · /event · /doc
+    </span>
+  );
   return (
-    <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised pr-3.5 pl-[11px] focus-within:outline-2 focus-within:outline-focus-ring">
-      <label htmlFor={id} className="sr-only">
-        Capture
-      </label>
-      <Plus aria-hidden="true" className="size-[18px] shrink-0 text-primary" />
-      <TextInput
-        variant="bare"
-        id={id}
-        value={text}
-        placeholder="Capture anything… Enter saves it as it is"
-        aria-describedby={hintId}
-        maxLength={TITLE_MAX + 7}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        className="text-[15px]"
-      />
-      <span id={hintId} className="shrink-0 text-xs text-muted">
-        /task · /event · /doc
-      </span>
+    <div>
+      <div className="flex min-h-12 items-center gap-2.5 rounded-xl border border-border-strong bg-surface-raised pr-3.5 pl-[11px] focus-within:outline-2 focus-within:outline-focus-ring">
+        <label htmlFor={id} className="sr-only">
+          Capture
+        </label>
+        <Plus aria-hidden="true" className="size-[18px] shrink-0 text-primary" />
+        <TextInput
+          variant="bare"
+          id={id}
+          value={text}
+          placeholder={narrow ? 'Capture anything…' : 'Capture anything… Enter saves it as it is'}
+          aria-describedby={hintId}
+          maxLength={TITLE_MAX + 7}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          className="min-w-0 text-[15px] text-ellipsis"
+        />
+        {!narrow && hint}
+      </div>
+      {/* narrow: the prefixes as a short line under the field, never over the placeholder */}
+      {narrow && hint}
     </div>
   );
 }

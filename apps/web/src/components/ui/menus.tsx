@@ -1,7 +1,17 @@
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Check, ChevronDown } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { useNarrow } from '../../lib/breakpoint.ts';
 import { cn } from '../../lib/utils.ts';
+import { BottomSheet } from './bottom-sheet.tsx';
 import { buttonVariants } from './button.tsx';
 
 // The mockups' menu buttons (Tasks.dc.html): "Sort: Due date ▾" and the filter dropdowns
@@ -193,4 +203,229 @@ export function FilterMenu({
       </Menu.Portal>
     </Menu.Root>
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The ⋯ action menu (2026-12-29): a Radix dropdown on wide screens (collision handling: it flips
+// and shifts so neither the menu nor a submenu is cut), a bottom sheet below the narrow-list
+// breakpoint (`useNarrow`), where a submenu replaces the sheet's content with a "Back" row.
+
+/** Distance kept from the viewport edges by flyouts. */
+export const MENU_COLLISION_PADDING = 8;
+
+interface SheetMenu {
+  close: () => void;
+  drill: (label: string, content: ReactNode) => void;
+}
+
+/** Set inside a sheet menu: the entries render as sheet rows instead of Radix items. */
+const SheetMenuContext = createContext<SheetMenu | null>(null);
+
+const flyoutItem =
+  'flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
+const sheetItem =
+  'flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-[15px] text-ink hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus-ring';
+
+/**
+ * A ⋯ menu: `trigger` is the button (a single element), `label` names the menu (the sheet's title).
+ * Entries are `ActionMenuItem`, `ActionMenuSub` and `ActionMenuLabel`.
+ */
+export function ActionMenu({
+  trigger,
+  label,
+  align = 'end',
+  className,
+  children,
+}: {
+  trigger: ReactElement;
+  label: string;
+  align?: 'start' | 'end';
+  /** The flyout's extra classes (its minimum width). */
+  className?: string;
+  children: ReactNode;
+}) {
+  const narrow = useNarrow();
+  if (narrow)
+    return (
+      <SheetActionMenu trigger={trigger} label={label}>
+        {children}
+      </SheetActionMenu>
+    );
+  return (
+    <Menu.Root>
+      <Menu.Trigger asChild>{trigger}</Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content
+          align={align}
+          collisionPadding={MENU_COLLISION_PADDING}
+          className={cn(
+            'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-36 overflow-y-auto rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg',
+            className,
+          )}
+        >
+          {children}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function SheetActionMenu({
+  trigger,
+  label,
+  children,
+}: {
+  trigger: ReactElement;
+  label: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const [sub, setSub] = useState<{ label: string; content: ReactNode } | null>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  /** The label of the submenu shown last (null: the top level). */
+  const wasSub = useRef<string | null>(null);
+  // drilling in focuses Back; going back focuses the submenu row that was used
+  useEffect(() => {
+    if (sub) backRef.current?.focus();
+    else if (wasSub.current !== null) {
+      // back: the submenu row that was used gets the focus again
+      const used = wasSub.current;
+      const rows = bodyRef.current?.querySelectorAll<HTMLElement>('[data-sub]') ?? [];
+      Array.from(rows)
+        .find((el) => el.dataset.sub === used)
+        ?.focus();
+    }
+    wasSub.current = sub ? sub.label : null;
+  }, [sub]);
+  const ctx: SheetMenu = {
+    close: () => {
+      setOpen(false);
+      setSub(null);
+    },
+    drill: (l, content) => setSub({ label: l, content }),
+  };
+  return (
+    <BottomSheet
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setSub(null);
+      }}
+      trigger={trigger}
+      title={label}
+      data-menu-sheet=""
+    >
+      <SheetMenuContext.Provider value={ctx}>
+        <div ref={bodyRef} className="flex flex-col px-2 pb-2">
+          {sub ? (
+            <>
+              <button
+                ref={backRef}
+                type="button"
+                className={cn(sheetItem, 'text-primary')}
+                onClick={() => setSub(null)}
+              >
+                <ChevronLeft aria-hidden="true" className="size-4" />
+                Back
+              </button>
+              <p className="px-3 pt-1 text-[13px] font-semibold text-ink">{sub.label}</p>
+              <div role="group" aria-label={sub.label} className="flex flex-col">
+                {sub.content}
+              </div>
+            </>
+          ) : (
+            children
+          )}
+        </div>
+      </SheetMenuContext.Provider>
+    </BottomSheet>
+  );
+}
+
+/** One entry of an `ActionMenu` (also inside a Radix menu content: then a Radix item). */
+export function ActionMenuItem({
+  onSelect,
+  danger = false,
+  className,
+  children,
+}: {
+  onSelect: () => void;
+  danger?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const sheet = useContext(SheetMenuContext);
+  if (sheet)
+    return (
+      <button
+        type="button"
+        className={cn(sheetItem, danger && 'text-danger', className)}
+        onClick={() => {
+          sheet.close();
+          onSelect();
+        }}
+      >
+        {children}
+      </button>
+    );
+  return (
+    <Menu.Item className={cn(flyoutItem, danger && 'text-danger', className)} onSelect={onSelect}>
+      {children}
+    </Menu.Item>
+  );
+}
+
+/** A submenu: a flyout on wide screens, a drill-down (with "Back") in the sheet. */
+export function ActionMenuSub({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  /** The flyout's extra classes. */
+  className?: string;
+  children: ReactNode;
+}) {
+  const sheet = useContext(SheetMenuContext);
+  if (sheet)
+    return (
+      <button
+        type="button"
+        data-sub={label}
+        className={sheetItem}
+        onClick={() => sheet.drill(label, children)}
+      >
+        <span className="flex-1">{label}</span>
+        <ChevronRight aria-hidden="true" className="size-4 text-muted" />
+      </button>
+    );
+  return (
+    <Menu.Sub>
+      <Menu.SubTrigger className={flyoutItem}>
+        <span className="flex-1">{label}</span>
+        <ChevronRight aria-hidden="true" className="size-4 text-muted" />
+      </Menu.SubTrigger>
+      <Menu.Portal>
+        <Menu.SubContent
+          aria-label={label}
+          collisionPadding={MENU_COLLISION_PADDING}
+          avoidCollisions
+          className={cn(
+            'z-50 max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-[calc(100vw-16px)] min-w-56 overflow-y-auto rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg',
+            className,
+          )}
+        >
+          {children}
+        </Menu.SubContent>
+      </Menu.Portal>
+    </Menu.Sub>
+  );
+}
+
+/** A note inside a menu ("It will move back to the Inbox"). */
+export function ActionMenuLabel({ children }: { children: ReactNode }) {
+  const sheet = useContext(SheetMenuContext);
+  if (sheet) return <p className="px-3 py-1 text-xs text-muted">{children}</p>;
+  return <Menu.Label className="px-2 py-1 text-xs text-muted">{children}</Menu.Label>;
 }

@@ -18,7 +18,7 @@ import {
   type AgendaFilters,
   type AgendaKinds,
 } from '../api/agenda.ts';
-import { homeLabel } from '../api/storage.ts';
+import { homeChipLabel } from '../api/storage.ts';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useAreasList, useMembers, useProjectsList } from '../api/para.ts';
 import { useFormerMembers } from '../api/people.ts';
@@ -41,6 +41,9 @@ import { todayLocal } from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
+import { FilterBar, type ActiveFilter } from '../components/ui/filter-sheet.tsx';
 import { addDays, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
@@ -140,6 +143,8 @@ function AgendaContent({ base }: { base: string }) {
   // the filters panel is persistent from 1280 px, else an overlay opened by "Filters"; it is
   // mounted (and loads members, projects and areas) only while it is visible
   const wide = useMediaQuery('(min-width: 1280px)');
+  // below 600 px: the shared Filters bar and bottom sheet
+  const narrow = useNarrow();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersButton = useRef<HTMLButtonElement | null>(null);
   const closeFilters = () => {
@@ -177,7 +182,30 @@ function AgendaContent({ base }: { base: string }) {
 
       <div className="flex items-start gap-8">
         <div className="min-w-0 max-w-[760px] flex-1">
-          {!wide && (
+          {narrow && (
+            <FilterBar
+              className="mb-4"
+              resultLabel="Show results"
+              onReset={() => setFilters(defaultAgendaFilters)}
+              sections={[
+                {
+                  kind: 'custom',
+                  id: 'agenda',
+                  label: 'Agenda',
+                  content: (
+                    <AgendaFiltersPanel
+                      bare
+                      spaceId={spaceId}
+                      filters={filters}
+                      onChange={setFilters}
+                    />
+                  ),
+                  chips: agendaFilterChips(filters, setFilters),
+                },
+              ]}
+            />
+          )}
+          {!wide && !narrow && (
             <div className="mb-4">
               <Button
                 ref={filtersButton}
@@ -302,7 +330,9 @@ function AgendaContent({ base }: { base: string }) {
           </aside>
         )}
       </div>
-      {!wide && filtersOpen && <FiltersSheet onClose={closeFilters}>{panel}</FiltersSheet>}
+      {!wide && !narrow && filtersOpen && (
+        <FiltersSheet onClose={closeFilters}>{panel}</FiltersSheet>
+      )}
 
       <AskDateDialog task={quick.asking} onClose={quick.cancel} onConfirm={quick.confirm} />
     </Page>
@@ -362,7 +392,8 @@ export function endsInText(endsAt: string, nowMs: number): string {
 export function locationOf(item: AgendaItem): string | null {
   if (item.links[0]) return item.links[0].title;
   if (item.kind === 'project_deadline') return null;
-  return homeLabel(item.home);
+  // a task in Tasks or an event in the Calendar is where its kind lives: no home chip (2026-12-29)
+  return homeChipLabel(item.home, item.kind === 'event' ? 'calendar' : 'tasks');
 }
 
 /** NOW (WAgenda.dc.html): a highlighted card per current event: time, time left, place, location. */
@@ -521,7 +552,11 @@ function RowShell({
 }) {
   return (
     <li
-      className={cn('flex min-h-[50px] items-center gap-3.5 px-4 py-2', muted && 'text-muted')}
+      className={cn(
+        'flex min-h-[50px] items-center gap-3.5 px-4 py-2',
+        rowTap,
+        muted && 'text-muted',
+      )}
       {...rest}
     >
       <span
@@ -533,7 +568,9 @@ function RowShell({
       >
         {time}
       </span>
-      <span className={cn('flex w-[18px] shrink-0 justify-center', muted && 'opacity-60')}>
+      <span
+        className={cn('flex w-[18px] shrink-0 justify-center', rowControl, muted && 'opacity-60')}
+      >
         {marker}
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">{title}</span>
@@ -611,13 +648,16 @@ function TaskRow({
             data-task-link={task.id}
             className={cn(
               'min-w-0 truncate text-[15px] hover:underline',
+              rowTarget,
               task.done && 'text-muted line-through',
             )}
           >
             {task.title}
           </Link>
           {task.isRoutine && repeatIcon}
-          {task.home === 'inbox' && <InInboxMarker id={task.id} title={task.title} />}
+          {task.home === 'inbox' && (
+            <InInboxMarker id={task.id} title={task.title} className={rowControl} />
+          )}
         </>
       }
       metaText={meta(status, locationOf(task))}
@@ -667,12 +707,14 @@ function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }
             state={l.state}
             replace={l.replace}
             data-event-link={event.id}
-            className="min-w-0 truncate text-[15px] hover:underline"
+            className={cn('min-w-0 truncate text-[15px] hover:underline', rowTarget)}
           >
             {event.title}
           </Link>
           {event.recurring && repeatIcon}
-          {event.home === 'inbox' && <InInboxMarker id={event.id} title={event.title} />}
+          {event.home === 'inbox' && (
+            <InInboxMarker id={event.id} title={event.title} className={rowControl} />
+          )}
         </>
       }
       metaText={meta(
@@ -818,7 +860,10 @@ function CompletionRow({
             to={l.to}
             state={l.state}
             replace={l.replace}
-            className="min-w-0 truncate text-[15px] text-muted line-through hover:underline"
+            className={cn(
+              'min-w-0 truncate text-[15px] text-muted line-through hover:underline',
+              rowTarget,
+            )}
           >
             {completion.title}
           </Link>
@@ -845,6 +890,7 @@ function DeadlineRow({ deadline, section }: RowProps & { deadline: AgendaDeadlin
           to={`/s/${spaceId}/projects/${deadline.id}`}
           className={cn(
             'min-w-0 truncate text-[15px] hover:underline',
+            rowTarget,
             deadline.status === 'completed' && 'text-muted line-through',
           )}
         >
@@ -869,6 +915,53 @@ export function activeAgendaFilters(f: AgendaFilters): number {
   );
 }
 
+/** The active Agenda filters as chips (the narrow Filters bar), one per group that differs. */
+export function agendaFilterChips(
+  f: AgendaFilters,
+  onChange: (f: Partial<AgendaFilters>) => void,
+): ActiveFilter[] {
+  const d = defaultAgendaFilters;
+  const chips: ActiveFilter[] = [];
+  const kinds = KIND_LABELS.filter(([k]) => f.kinds[k]).map(([, l]) => l);
+  if (kinds.length < KIND_LABELS.length)
+    chips.push({
+      key: 'kinds',
+      label: `Show: ${kinds.join(', ')}`,
+      onRemove: () => onChange({ kinds: d.kinds }),
+    });
+  if (f.assignees)
+    chips.push({
+      key: 'assignees',
+      label: `Assigned to: ${f.assignees.length} selected`,
+      onRemove: () => onChange({ assignees: null }),
+    });
+  if (f.links)
+    chips.push({
+      key: 'links',
+      label: `Projects & areas: ${f.links.length} selected`,
+      onRemove: () => onChange({ links: null }),
+    });
+  if (f.showDone !== d.showDone)
+    chips.push({
+      key: 'done',
+      label: 'Done tasks hidden',
+      onRemove: () => onChange({ showDone: d.showDone }),
+    });
+  if (f.showPast !== d.showPast)
+    chips.push({
+      key: 'past',
+      label: 'Past events hidden',
+      onRemove: () => onChange({ showPast: d.showPast }),
+    });
+  if (f.showTomorrow !== d.showTomorrow)
+    chips.push({
+      key: 'tomorrow',
+      label: 'Tomorrow hidden',
+      onRemove: () => onChange({ showTomorrow: d.showTomorrow }),
+    });
+  return chips;
+}
+
 const KIND_LABELS: [keyof AgendaKinds, string][] = [
   ['tasks', 'Tasks'],
   ['events', 'Events'],
@@ -885,10 +978,13 @@ export function AgendaFiltersPanel({
   spaceId,
   filters,
   onChange,
+  bare = false,
 }: {
   spaceId: string;
   filters: AgendaFilters;
   onChange: (f: Partial<AgendaFilters>) => void;
+  /** Inside the narrow Filters sheet: no heading and Reset of its own (the sheet has them). */
+  bare?: boolean;
 }) {
   const id = useId();
   const meId = useMe().data?.id;
@@ -921,7 +1017,7 @@ export function AgendaFiltersPanel({
 
   return (
     <div className="flex flex-col gap-[18px]">
-      <div className="flex items-center">
+      <div className={cn('flex items-center', bare && 'hidden')}>
         <h2 className="flex-1 text-[15px] font-semibold">Filters</h2>
         <Button
           variant="link"

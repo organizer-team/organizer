@@ -14,6 +14,8 @@ import {
 } from '../test/storage-fixtures.ts';
 import { storyApi, type Handler } from './mock-api.ts';
 import { StoryScreen } from './StoryScreen.tsx';
+import { modalA11y } from './a11y.ts';
+import { narrowScreen } from './narrow.tsx';
 import { darkVivid, lightCalm } from './themes.ts';
 
 // Capture and classify in the Inbox (docs/mockups/inbox, capture-classify PR 12): one story per
@@ -100,18 +102,6 @@ const dark = (story: Story, params?: Story['parameters']): Story => ({
   parameters: params,
 });
 
-/** An open Radix menu or dialog is modal: axe reports the page behind it. */
-const modalA11y = {
-  a11y: {
-    config: {
-      rules: [
-        { id: 'region', enabled: false },
-        { id: 'aria-hidden-focus', enabled: false },
-      ],
-    },
-  },
-};
-
 const selectThree = async (
   canvas: ReturnType<typeof within>,
   userEvent: { click: (el: Element) => Promise<void> },
@@ -146,8 +136,9 @@ const ccSetType: Story = {
 const ccEntryPanel: Story = {
   render: inboxAt(`/s/${S}/inbox/items/${ENTRY}`),
   play: async () => {
-    await screen.findByRole('tablist', { name: 'Type' });
-    await screen.findByText('Choose a type first');
+    const tabs = await screen.findByRole('tablist', { name: 'Type' });
+    const panel = tabs.closest<HTMLElement>('[role="dialog"]')!;
+    await within(panel).findByText('Choose a type first');
   },
 };
 /** CCSend: Ready ▾ on a document opens the place picker. */
@@ -250,3 +241,47 @@ export const CCBatchResultLightCalm = light(ccBatchResult);
 export const CCBatchResultDarkVivid = dark(ccBatchResult);
 export const CCCaptureLightCalm = light(ccCapture, modalA11y);
 export const CCCaptureDarkVivid = dark(ccCapture, modalA11y);
+
+// Narrow screens (2026-12-29, ~390 px): two-line rows (Type and Ready in halves on line 2), the
+// disabled Ready of an entry without a type, the prefix hint under the capture field and the ⋯ menu
+// as a bottom sheet. The story runner does not resize the window, so `matchMedia` answers "narrow"
+// for the breakpoint query and the screen is 390 px wide.
+
+const narrowInbox: Story = {
+  ...narrowScreen,
+  render: inboxAt(),
+  play: async ({ canvas }) => {
+    const ready = await canvas.findByRole('button', {
+      name: 'Ready: Call about the gym membership',
+    });
+    await expect(ready).toBeDisabled();
+    await expect(ready).toHaveAccessibleDescription('Choose a type first');
+    await expect(canvas.getByText('/task · /event · /doc')).toHaveAttribute(
+      'data-hint-place',
+      'below',
+    );
+  },
+};
+const narrowRowMenu: Story = {
+  ...narrowScreen,
+  render: inboxAt(),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Actions for Renew bike insurance' }),
+    );
+    await screen.findByRole('dialog', { name: 'Actions for Renew bike insurance' });
+  },
+};
+const withGlobals = (
+  story: Story,
+  globals: Record<string, unknown>,
+  params?: Story['parameters'],
+) => ({
+  ...story,
+  globals: { ...story.globals, ...globals },
+  parameters: params,
+});
+export const NarrowInboxLightCalm = withGlobals(narrowInbox, lightCalm.globals);
+export const NarrowInboxDarkVivid = withGlobals(narrowInbox, darkVivid.globals);
+export const NarrowRowMenuLightCalm = withGlobals(narrowRowMenu, lightCalm.globals, modalA11y);
+export const NarrowRowMenuDarkVivid = withGlobals(narrowRowMenu, darkVivid.globals, modalA11y);

@@ -5,6 +5,7 @@ import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { kindNoun } from '../../api/inbox.ts';
 import { flattenTree, titleOf, useFolders, type ItemRef } from '../../api/storage.ts';
 import { cn } from '../../lib/utils.ts';
+import { MENU_COLLISION_PADDING } from '../ui/menus.tsx';
 import { KindIcon, kindLabels } from '../storage/pickers.tsx';
 import { Button } from '../ui/button.tsx';
 import { Modal } from '../ui/dialog.tsx';
@@ -33,6 +34,12 @@ export const readyHint = (type: ItemType) =>
 /** Both row buttons have a fixed width, always in the same place (Type 88 px, Ready 96 px). */
 const typeButton = 'h-9 w-[88px] shrink-0 gap-1 px-0 text-[13px] text-primary';
 const readyButton = 'h-9 w-[96px] shrink-0 gap-1 px-0 text-[13px]';
+/**
+ * Ready of an inbox entry (no type yet): clearly disabled in every theme, a muted surface with a
+ * dashed border and muted text instead of the filled primary (2026-12-29).
+ */
+export const READY_UNTYPED =
+  'border border-dashed border-border-strong bg-surface font-medium text-muted disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-100';
 const menuItem =
   'flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm outline-none data-[disabled]:cursor-default data-[disabled]:opacity-60 data-[highlighted]:bg-plum-soft';
 const menuContent =
@@ -89,11 +96,14 @@ export function TypeMenu({
   title,
   disabled,
   onPick,
+  className,
 }: {
   type: ItemType;
   title: string;
   disabled?: boolean;
   onPick: (kind: ItemType) => void;
+  /** Overrides the fixed 88 px (the narrow row's half width). */
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const options = TYPE_OPTIONS.filter((o) => o.kind !== 'inbox' || type !== 'inbox').map((o) => ({
@@ -112,7 +122,7 @@ export function TypeMenu({
           size={null}
           aria-label={`Type of ${title}`}
           disabled={disabled}
-          className={typeButton}
+          className={cn(typeButton, className)}
         >
           Type
           <ChevronDown aria-hidden="true" className="size-3.5" />
@@ -121,6 +131,7 @@ export function TypeMenu({
       <Menu.Portal>
         <Menu.Content
           align="end"
+          collisionPadding={MENU_COLLISION_PADDING}
           aria-label="Type"
           aria-labelledby={undefined}
           onKeyDown={letterKeys(options, pick)}
@@ -185,6 +196,7 @@ export function BatchTypeMenu({
         <Menu.Content
           side="top"
           align="start"
+          collisionPadding={MENU_COLLISION_PADDING}
           aria-label={`Type for ${n} ${n === 1 ? 'item' : 'items'}`}
           aria-labelledby={undefined}
           className={menuContent}
@@ -222,21 +234,31 @@ export function ReadyButton({
   className?: string;
 }) {
   const menu = type === 'document' || type === 'inbox';
+  const hintId = useId();
+  const untyped = type === 'inbox';
   return (
-    <Button
-      variant="primary"
-      size={null}
-      disabled={type === 'inbox' || disabled}
-      title={readyHint(type)}
-      aria-label={`Ready: ${title}`}
-      aria-haspopup={type === 'document' ? 'dialog' : undefined}
-      aria-description={type === 'inbox' ? 'Choose a type first' : undefined}
-      className={cn(readyButton, className)}
-      onClick={type === 'document' ? onChoosePlace : onReady}
-    >
-      Ready
-      {menu && <ChevronDown aria-hidden="true" className="size-3.5" />}
-    </Button>
+    <>
+      <Button
+        variant={untyped ? null : 'primary'}
+        size={null}
+        disabled={untyped || disabled}
+        title={readyHint(type)}
+        aria-label={`Ready: ${title}`}
+        aria-haspopup={type === 'document' ? 'dialog' : undefined}
+        aria-describedby={untyped ? hintId : undefined}
+        data-untyped={untyped || undefined}
+        className={cn(readyButton, untyped && READY_UNTYPED, className)}
+        onClick={type === 'document' ? onChoosePlace : onReady}
+      >
+        Ready
+        {menu && <ChevronDown aria-hidden="true" className="size-3.5" />}
+      </Button>
+      {untyped && (
+        <span id={hintId} hidden>
+          {readyHint(type)}
+        </span>
+      )}
+    </>
   );
 }
 

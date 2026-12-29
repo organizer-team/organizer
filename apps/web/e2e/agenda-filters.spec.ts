@@ -70,13 +70,14 @@ test('Agenda header and row parts', async ({ page }) => {
   await expect(today.getByRole('heading')).toHaveText(/Today · Tue 22 Dec/i);
   const row = (title: string) => today.getByRole('listitem').filter({ hasText: title });
   await expect(row('Stand-up').locator('[data-part="time"]')).toHaveText('09:00–09:30');
-  await expect(row('Stand-up').locator('[data-part="meta"]')).toHaveText('Ended · Calendar');
+  await expect(row('Stand-up').locator('[data-part="meta"]')).toHaveText('Ended');
   await expect(row('Stand-up').locator('[data-part="bar"]')).toBeVisible();
   await expect(row('Viewing: Hillevliet 14').locator('[data-part="meta"]')).toHaveText(
-    'Now · Calendar',
+    // no home chip for an event in the Calendar or a task in Tasks (2026-12-29)
+    'Now',
   );
   await expect(row('Water the plants').locator('[data-part="meta"]')).toHaveText(
-    'Done 08:40 by you · Tasks',
+    'Done 08:40 by you',
   );
   await expect(row('Water the plants').getByRole('link')).toHaveClass(/line-through/);
   await expect(row('Draft holiday packing list').locator('[data-part="time"]')).toHaveText('Today');

@@ -27,7 +27,7 @@ import { useFormerMembers, usePeopleOfSpaces } from '../api/people.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { Page } from '../components/Page.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
-import { Button } from '../components/ui/button.tsx';
+import { Button, pillClass } from '../components/ui/button.tsx';
 import { DateInput } from '../components/ui/field.tsx';
 import { FilterMenu } from '../components/ui/menus.tsx';
 import {
@@ -42,7 +42,10 @@ import {
 } from '../lib/activity.ts';
 import { formatDate, formatTime24, todayLocal } from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
+import { FilterBar } from '../components/ui/filter-sheet.tsx';
 import { onLiveMessage } from '../live/live.ts';
 import { PageHeader } from './PageHeader.tsx';
 
@@ -160,87 +163,186 @@ export function ActivityContent({ spaceId, base }: { spaceId: string; base: stri
   const where = filters.scope === 'all' ? 'all my spaces' : spaceName;
   const summary = `${whoSummary === 'Me' ? 'My' : whoSummary} · ${typesSummary.toLowerCase()} · ${where}`;
 
+  const onPeriod = (period: ActivityPeriod) => {
+    if (period !== 'custom') return setFilters({ period, from: null, to: null });
+    const today = todayLocal();
+    setFilters({ period, from: filters.from ?? today, to: filters.to ?? today });
+  };
+  const onWhat = (v: string[]) =>
+    setFilters({
+      types:
+        v.length > 0
+          ? ACTIVITY_KINDS.map((k) => k.value).filter((k) => v.includes(k))
+          : DEFAULT_ACTIVITY_FILTERS.types,
+    });
+  const dates = (
+    <span className="flex items-center gap-1 text-sm">
+      <DateInput
+        compact
+        aria-label="From"
+        value={filters.from ?? ''}
+        max={filters.to ?? undefined}
+        onChange={(e) => e.target.value && setFilters({ from: e.target.value })}
+        className="w-40"
+      />
+      –
+      <DateInput
+        compact
+        aria-label="To"
+        value={filters.to ?? ''}
+        min={filters.from ?? undefined}
+        onChange={(e) => e.target.value && setFilters({ to: e.target.value })}
+        className="w-40"
+      />
+    </span>
+  );
+  const narrow = useNarrow();
+
   return (
     <Page width="wide">
       <PageHeader title="Activity" subtitle={summary} subtitleInline />
       <div className="mt-5 flex max-w-[860px] flex-col gap-5">
-        <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-2">
-          <FilterMenu
-            name="Space"
-            options={[
-              { value: 'space', label: spaceName || 'This space' },
-              { value: 'all', label: 'All my spaces' },
+        {narrow ? (
+          <FilterBar
+            resultLabel="Show results"
+            onReset={() => setFilters(DEFAULT_ACTIVITY_FILTERS)}
+            sections={[
+              {
+                kind: 'choice',
+                id: 'space',
+                label: 'Space',
+                options: [
+                  { value: 'space', label: spaceName || 'This space' },
+                  { value: 'all', label: 'All my spaces' },
+                ],
+                value: filters.scope,
+                defaultValue: DEFAULT_ACTIVITY_FILTERS.scope,
+                onChange: (v) => setFilters({ scope: v === 'all' ? 'all' : 'space' }),
+              },
+              {
+                kind: 'multi',
+                id: 'who',
+                label: 'Who',
+                options: [
+                  { value: 'me', label: 'Me' },
+                  { value: 'everyone', label: 'Everyone' },
+                  ...people,
+                ],
+                selected: whoSelected,
+                onChange: onWho,
+                chips:
+                  filters.who === 'me'
+                    ? []
+                    : [
+                        {
+                          key: 'who',
+                          label: `Who: ${whoSummary}`,
+                          onRemove: () => setFilters({ who: 'me' }),
+                        },
+                      ],
+              },
+              {
+                kind: 'multi',
+                id: 'what',
+                label: 'What',
+                options: ACTIVITY_KINDS,
+                selected: filters.types,
+                onChange: onWhat,
+                chips:
+                  filters.types.join() === DEFAULT_ACTIVITY_FILTERS.types.join()
+                    ? []
+                    : [
+                        {
+                          key: 'what',
+                          label: `What: ${typesSummary}`,
+                          onRemove: () => setFilters({ types: DEFAULT_ACTIVITY_FILTERS.types }),
+                        },
+                      ],
+              },
+              {
+                kind: 'custom',
+                id: 'period',
+                label: 'Period',
+                content: (
+                  <div className="flex flex-col gap-2">
+                    <div role="group" aria-label="Period" className="flex flex-wrap gap-2">
+                      {periods.map((p) => (
+                        <Button
+                          key={p.value}
+                          variant={null}
+                          size={null}
+                          type="button"
+                          aria-pressed={filters.period === p.value}
+                          className={pillClass(filters.period === p.value)}
+                          onClick={() => onPeriod(p.value as ActivityPeriod)}
+                        >
+                          {p.label}
+                        </Button>
+                      ))}
+                    </div>
+                    {filters.period === 'custom' && dates}
+                  </div>
+                ),
+                chips:
+                  filters.period === 'any'
+                    ? []
+                    : [
+                        {
+                          key: 'period',
+                          label: periodSummary,
+                          onRemove: () => onPeriod('any'),
+                        },
+                      ],
+              },
             ]}
-            selected={[filters.scope]}
-            summary={filters.scope === 'all' ? 'All my spaces' : spaceName || 'This space'}
-            onChange={(v) => setFilters({ scope: v[0] === 'all' ? 'all' : 'space' })}
           />
-          <FilterMenu
-            name="Who"
-            multiple
-            options={[
-              { value: 'me', label: 'Me' },
-              { value: 'everyone', label: 'Everyone' },
-              ...people,
-            ]}
-            selected={whoSelected}
-            summary={whoSummary}
-            onChange={onWho}
-          />
-          <FilterMenu
-            name="What"
-            multiple
-            options={ACTIVITY_KINDS}
-            selected={filters.types}
-            summary={typesSummary}
-            onChange={(v) =>
-              setFilters({
-                types:
-                  v.length > 0
-                    ? ACTIVITY_KINDS.map((k) => k.value).filter((k) => v.includes(k))
-                    : DEFAULT_ACTIVITY_FILTERS.types,
-              })
-            }
-          />
-          <FilterMenu
-            name="Period"
-            options={periods}
-            selected={[filters.period]}
-            summary={periodSummary}
-            onChange={(v) => {
-              const period = (v[0] ?? 'any') as ActivityPeriod;
-              if (period !== 'custom') return setFilters({ period, from: null, to: null });
-              const today = todayLocal();
-              setFilters({ period, from: filters.from ?? today, to: filters.to ?? today });
-            }}
-          />
-          {filters.period === 'custom' && (
-            <span className="flex items-center gap-1 text-sm">
-              <DateInput
-                compact
-                aria-label="From"
-                value={filters.from ?? ''}
-                max={filters.to ?? undefined}
-                onChange={(e) => e.target.value && setFilters({ from: e.target.value })}
-                className="w-40"
-              />
-              –
-              <DateInput
-                compact
-                aria-label="To"
-                value={filters.to ?? ''}
-                min={filters.from ?? undefined}
-                onChange={(e) => e.target.value && setFilters({ to: e.target.value })}
-                className="w-40"
-              />
-            </span>
-          )}
-          {!isDefaultActivityFilters(filters) && (
-            <Button variant="link" size="sm" onClick={() => setFilters(DEFAULT_ACTIVITY_FILTERS)}>
-              Reset to default
-            </Button>
-          )}
-        </div>
+        ) : (
+          <div role="group" aria-label="Filters" className="flex flex-wrap items-center gap-2">
+            <FilterMenu
+              name="Space"
+              options={[
+                { value: 'space', label: spaceName || 'This space' },
+                { value: 'all', label: 'All my spaces' },
+              ]}
+              selected={[filters.scope]}
+              summary={filters.scope === 'all' ? 'All my spaces' : spaceName || 'This space'}
+              onChange={(v) => setFilters({ scope: v[0] === 'all' ? 'all' : 'space' })}
+            />
+            <FilterMenu
+              name="Who"
+              multiple
+              options={[
+                { value: 'me', label: 'Me' },
+                { value: 'everyone', label: 'Everyone' },
+                ...people,
+              ]}
+              selected={whoSelected}
+              summary={whoSummary}
+              onChange={onWho}
+            />
+            <FilterMenu
+              name="What"
+              multiple
+              options={ACTIVITY_KINDS}
+              selected={filters.types}
+              summary={typesSummary}
+              onChange={onWhat}
+            />
+            <FilterMenu
+              name="Period"
+              options={periods}
+              selected={[filters.period]}
+              summary={periodSummary}
+              onChange={(v) => onPeriod((v[0] ?? 'any') as ActivityPeriod)}
+            />
+            {filters.period === 'custom' && dates}
+            {!isDefaultActivityFilters(filters) && (
+              <Button variant="link" size="sm" onClick={() => setFilters(DEFAULT_ACTIVITY_FILTERS)}>
+                Reset to default
+              </Button>
+            )}
+          </div>
+        )}
 
         {feed.isPending ? (
           <p aria-busy="true" className="py-8 text-center text-muted">
@@ -486,8 +588,12 @@ export function describe(e: ActivityEntry): {
   }
 }
 
-const titleClass =
-  'font-medium text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring';
+// whole-row tap (2026-12-29): the title link covers the row; Undo sits above it
+const titleClass = cn('font-medium text-ink hover:underline', rowTarget);
+
+/** Whether a row's target opens (live or archived, not a space); other rows open nothing. */
+const targetOpens = (t: ActivityTarget | undefined | null) =>
+  !!t && (t.state === 'live' || t.state === 'archived') && t.type !== 'space';
 
 /** The object's title: a link to it while it can be opened (live or archived), else plain text. */
 function TargetTitle({
@@ -591,7 +697,12 @@ function ActivityRow({
     }
   };
   return (
-    <li className="flex min-h-14 items-center gap-3.5 px-4 py-2">
+    <li
+      className={cn(
+        'flex min-h-14 items-center gap-3.5 px-4 py-2',
+        targetOpens(d.target) && rowTap,
+      )}
+    >
       <span className="w-11 flex-none text-sm font-medium text-muted">
         {formatTime24(entry.at)}
       </span>
@@ -619,7 +730,8 @@ function ActivityRow({
       </span>
       {showWho &&
         entry.actors.map((a) => (
-          <span key={a.id} title={a.name}>
+          // above the row link, so the name tooltip shows
+          <span key={a.id} title={a.name} className={rowControl}>
             <Avatar name={a.name} url={a.avatarUrl} className="size-6 text-[11px]" />
             <span className="sr-only">{a.name}</span>
           </span>
@@ -628,6 +740,7 @@ function ActivityRow({
         <Button
           size="sm"
           variant="secondary"
+          className={rowControl}
           disabled={busy}
           aria-label={`Undo completion of ${label}`}
           onClick={() => void undo(entry.undo!)}

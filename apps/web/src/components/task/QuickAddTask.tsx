@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
 import { useId, useState, type KeyboardEvent } from 'react';
 import type { Task } from '@organizer/shared';
+import { useNarrow } from '../../lib/breakpoint.ts';
 import { TITLE_MAX, useCreateTask, type CreateTaskInput } from '../../api/task.ts';
 import { Button } from '../ui/button.tsx';
 import { TextInput } from '../ui/field.tsx';
@@ -27,6 +28,8 @@ export function QuickAddTask({
   const id = useId();
   const create = useCreateTask(spaceId);
   const [text, setText] = useState('');
+  // narrow screens drop "Open" (it was cut); Shift+Enter and tapping the new row still open it
+  const narrow = useNarrow();
 
   const submit = (open: boolean) => {
     const title = text.trim();
@@ -58,21 +61,23 @@ export function QuickAddTask({
       <TextInput
         id={id}
         value={text}
-        placeholder={`${label} (Enter, Shift+Enter to open)`}
+        placeholder={narrow ? label : `${label} (Enter, Shift+Enter to open)`}
         maxLength={TITLE_MAX}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         className="min-w-0 flex-1"
       />
-      <Button
-        type="button"
-        size="sm"
-        variant="secondary"
-        disabled={text.trim() === ''}
-        onClick={() => submit(true)}
-      >
-        Open
-      </Button>
+      {!narrow && (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={text.trim() === ''}
+          onClick={() => submit(true)}
+        >
+          Open
+        </Button>
+      )}
     </div>
   );
 }

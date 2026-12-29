@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
 import { dayBefore, tasksQuery } from '../api/tasks.ts';
 import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
@@ -11,6 +11,7 @@ import { todayLocal } from '../lib/dates.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
 import { tasksPrefsKey, TasksPage } from './TasksPage.tsx';
+import { mockMatchMedia } from '../test-media.ts';
 
 function renderTasks(spaceId = personalSpace.id) {
   const fake = fakeApi();
@@ -494,5 +495,103 @@ describe('Tasks screen', () => {
     renderTasks(viewer.id);
     await screen.findByText('Task 1');
     expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+});
+
+describe('Tasks on narrow and wide screens (2026-12-29)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('wide: today’s header (Sort, view, quick filters, dropdowns), no Filters button', async () => {
+    mockMatchMedia({ width: 1024 });
+    tasksApi([[taskEntry(1)]]);
+    renderTasks();
+    await screen.findByText('Task 1');
+    expect(screen.getByRole('button', { name: 'Sort: Due date' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Overdue' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Filters/ })).toBeNull();
+  });
+
+  it('narrow: New task and one Filters button; the sheet has every control and filters at once', async () => {
+    mockMatchMedia({ width: 390 });
+    const seen = tasksApi([[taskEntry(1), taskEntry(2)]], personalSpace.id, { tasksOverdue: 1 });
+    renderTasks();
+    await screen.findByText('Task 1');
+    expect(screen.getByRole('button', { name: 'New task' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sort: Due date' })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Active filters' })).toBeNull();
+    const button = screen.getByRole('button', { name: 'Filters' });
+    await userEvent.click(button);
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' });
+    for (const h of ['Sort by', 'Order', 'View', 'Quick filters', 'Status', 'Assignee', 'Project'])
+      expect(within(sheet).getByRole('heading', { name: h })).toBeInTheDocument();
+    for (const b of ['Compact', 'With descriptions', 'Overdue · 1', 'Today', 'Assigned to me'])
+      expect(within(sheet).getByRole('button', { name: b })).toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Show 2 tasks' })).toBeInTheDocument();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Overdue · 1' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('dueBefore')).not.toBeNull());
+    await userEvent.click(within(sheet).getByRole('button', { name: 'To do' }));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Filters · 2' })).toHaveFocus();
+    const chips = screen.getByRole('list', { name: 'Active filters' });
+    expect(
+      within(chips)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Overdue', 'Status: To do']);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove filter: Overdue' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('dueBefore')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Filters · 1' })).toBeInTheDocument();
+  });
+
+  it('home chip: none for a task in Tasks; a routine says "Routine"; a folder path still shows', async () => {
+    mockMatchMedia({ width: 1024 });
+    tasksApi([
+      [
+        taskEntry(1),
+        taskEntry(2, { repeatRule: 'FREQ=WEEKLY' }),
+        taskEntry(3, { homePath: [{ id: uuid(401), title: 'Old folder' }] }),
+        taskEntry(4, { home: 'inbox' }),
+      ],
+    ]);
+    renderTasks();
+    const row = async (name: string) =>
+      (await screen.findByRole('link', { name })).closest('li') as HTMLElement;
+    expect(within(await row('Task 1')).queryByText('Tasks')).toBeNull();
+    expect(within(await row('Task 2')).getByText('Routine')).toBeInTheDocument();
+    expect(within(await row('Task 2')).queryByText(/Tasks/)).toBeNull();
+    expect(within(await row('Task 3')).getByText('Old folder')).toBeInTheDocument();
+    // an unsent task: the "In Inbox" marker names its home (it differs from Tasks)
+    expect(within(await row('Task 4')).getByRole('link', { name: /In Inbox/ })).toBeInTheDocument();
+  });
+
+  it('whole-row tap: the title link covers the row, the controls sit above it; Enter opens', async () => {
+    mockMatchMedia({ width: 1024 });
+    tasksApi([
+      [
+        taskEntry(1, {
+          home: 'inbox',
+          links: [{ id: uuid(1001), title: 'Kitchen', kind: 'project' }],
+        }),
+      ],
+    ]);
+    const { router } = renderTasks();
+    const link = await screen.findByRole('link', { name: 'Task 1' });
+    const row = link.closest('li')!;
+    expect(row).toHaveClass('relative');
+    expect(link).toHaveClass('after:absolute', 'after:inset-0');
+    const above = (el: HTMLElement) => el.closest('.z-10');
+    expect(above(within(row).getByRole('checkbox', { name: 'Done: Task 1' }))).not.toBeNull();
+    expect(above(within(row).getByRole('link', { name: 'Kitchen' }))).not.toBeNull();
+    expect(above(within(row).getByRole('link', { name: /In Inbox/ }))).not.toBeNull();
+    // one accessible target per row: no link or button inside the title link
+    expect(link.querySelector('a, button, input')).toBeNull();
+    link.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(
+        `/s/${personalSpace.id}/tasks/${taskEntry(1).id}`,
+      ),
+    );
   });
 });

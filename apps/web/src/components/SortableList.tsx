@@ -70,7 +70,8 @@ export function SortableList<T>({
               aria-label={`Reorder ${name}`}
               aria-roledescription="drag handle"
               aria-describedby={helpId}
-              className="cursor-grab rounded p-1 text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+              // above a row's stretched link (whole-row tap)
+              className="relative z-10 cursor-grab rounded p-1 text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
               onKeyDown={(e) => {
                 const to =
                   e.key === 'ArrowUp'

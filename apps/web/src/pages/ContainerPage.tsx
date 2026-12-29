@@ -52,6 +52,7 @@ import { linkedDocumentMeta, linkedEventMeta, linkedTaskMeta } from '../lib/cont
 import { useCanEdit } from '../lib/role.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
+import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { DeadlineBadge, EntryMenu } from './ContainersPage.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
@@ -271,12 +272,15 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
             {linkedProjects.map((p) => (
               <li
                 key={p.linkId}
-                className="flex min-h-10 items-center gap-3 rounded-lg border border-border-card bg-surface-raised px-3 py-2"
+                className={cn(
+                  'flex min-h-10 items-center gap-3 rounded-lg border border-border-card bg-surface-raised px-3 py-2',
+                  rowTap,
+                )}
               >
                 <span aria-hidden="true" className="h-5 w-1 shrink-0 rounded-full bg-primary" />
                 <Link
                   to={`/s/${spaceId}/projects/${p.id}`}
-                  className="min-w-0 flex-1 truncate text-sm hover:underline"
+                  className={cn('min-w-0 flex-1 truncate text-sm hover:underline', rowTarget)}
                 >
                   {p.title}
                 </Link>
@@ -358,11 +362,11 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               onMove={onMoveTask}
               className="flex flex-col divide-y divide-border"
               renderItem={(t, handle) => (
-                <div className="flex min-h-10 items-center gap-2 py-1">
+                <div className={cn('flex min-h-10 items-center gap-2 py-1', rowTap)}>
                   {handle}
                   {canEdit ? (
                     <Checkbox
-                      className="size-4"
+                      className={cn('size-4', rowControl)}
                       checked={t.status === 'done'}
                       aria-label={`Done: ${t.title}`}
                       onChange={() => onCheck(t)}
@@ -378,13 +382,16 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                     data-task-link={t.id}
                     className={cn(
                       'min-w-0 flex-1 truncate text-sm hover:underline',
+                      rowTarget,
                       t.status === 'done' && 'text-muted line-through',
                     )}
                   >
                     {t.title}
                   </Link>
                   {t.home === 'inbox' && (
-                    <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
+                    <span className={rowControl}>
+                      <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
+                    </span>
                   )}
                   {t.status === 'in_progress' && (
                     <span className="shrink-0 text-xs text-muted">In progress</span>
@@ -414,30 +421,32 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                     </span>
                   )}
                   {canEdit && t.status !== undefined && t.version !== undefined && (
-                    <TaskRowMenu
-                      title={t.title}
-                      status={t.status}
-                      onStatus={(status) =>
-                        setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
-                      }
-                      removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
-                      onRemove={() => unlink.mutate(t)}
-                      extra={itemMenu.items(
-                        {
-                          type: 'task',
-                          id: t.id,
-                          title: t.title,
-                          version: t.version,
-                          home: t.home ?? 'tasks',
-                          folderId: null,
-                        },
-                        {
-                          canEdit,
-                          dueDate: t.dueDate,
-                          changeType: (t.home ?? 'tasks') !== 'inbox',
-                        },
-                      )}
-                    />
+                    <span className={rowControl}>
+                      <TaskRowMenu
+                        title={t.title}
+                        status={t.status}
+                        onStatus={(status) =>
+                          setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
+                        }
+                        removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
+                        onRemove={() => unlink.mutate(t)}
+                        extra={itemMenu.items(
+                          {
+                            type: 'task',
+                            id: t.id,
+                            title: t.title,
+                            version: t.version,
+                            home: t.home ?? 'tasks',
+                            folderId: null,
+                          },
+                          {
+                            canEdit,
+                            dueDate: t.dueDate,
+                            changeType: (t.home ?? 'tasks') !== 'inbox',
+                          },
+                        )}
+                      />
+                    </span>
                   )}
                 </div>
               )}
@@ -520,7 +529,10 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                   const l = eventLink(i.id);
                   const when = linkedEventMeta(i);
                   return (
-                    <li key={i.linkId} className="flex min-h-10 items-center gap-3 py-1 text-sm">
+                    <li
+                      key={i.linkId}
+                      className={cn('flex min-h-10 items-center gap-3 py-1 text-sm', rowTap)}
+                    >
                       {when ? (
                         <span className="w-20 shrink-0 text-xs font-semibold text-ink">
                           {when.date}
@@ -533,12 +545,18 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                         state={l.state}
                         replace={l.replace}
                         data-event-link={i.id}
-                        className="truncate hover:underline"
+                        className={cn('truncate hover:underline', rowTarget)}
                       >
                         {i.title || 'Untitled'}
                       </Link>
                       {i.home === 'inbox' && (
-                        <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
+                        <span className={rowControl}>
+                          <InInboxMarker
+                            spaceId={spaceId}
+                            id={i.id}
+                            title={i.title || 'Untitled'}
+                          />
+                        </span>
                       )}
                       {when && (
                         <span className="ml-auto shrink-0 text-xs text-muted">{when.time}</span>
@@ -603,17 +621,19 @@ function DocumentItems({
   return (
     <ul className="flex flex-col divide-y divide-border">
       {items.map((i) => (
-        <li key={i.linkId} className="flex min-h-10 items-center gap-2 py-1 text-sm">
+        <li key={i.linkId} className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}>
           <FileText aria-hidden="true" className="size-4 text-muted" />
           <Link
             to={documentPath(spaceId, i.id)}
             state={{ from }}
-            className={cn('truncate hover:underline', !i.title && 'text-muted')}
+            className={cn('truncate hover:underline', rowTarget, !i.title && 'text-muted')}
           >
             {i.title || 'Untitled'}
           </Link>
           {i.home === 'inbox' && (
-            <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
+            <span className={rowControl}>
+              <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
+            </span>
           )}
           {linkedDocumentMeta(i) && (
             <span className="ml-auto shrink-0 text-xs text-muted">{linkedDocumentMeta(i)}</span>
@@ -730,13 +750,19 @@ export function InboxEntryItems({
             <li
               key={i.linkId}
               data-inbox-entry={i.id}
-              className="flex min-h-10 items-center gap-2 py-1 text-sm"
+              className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}
             >
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate">{inboxEntryLabel(i)}</span>
                 <span className="text-xs text-muted">Inbox entry</span>
               </span>
-              <InInboxMarker spaceId={spaceId} id={i.id} title={inboxEntryLabel(i)} />
+              {/* the marker opens the entry: it is the row's target (whole-row tap) */}
+              <InInboxMarker
+                spaceId={spaceId}
+                id={i.id}
+                title={inboxEntryLabel(i)}
+                className={rowTarget}
+              />
             </li>
           ))}
         </ul>

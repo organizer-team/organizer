@@ -1,5 +1,73 @@
 # Changelog
 
+## 2026-12-29 · Web: lists on narrow screens and whole-row tap
+
+Not committed yet.
+
+**Changes**
+
+- Breakpoint: `apps/web/src/lib/breakpoint.ts` (`useNarrow()`, narrow below 600 px; no `matchMedia`
+  counts as wide). Wider screens keep today's layout.
+- Inbox rows below 600 px: two lines: icon, title (two lines at most, then ellipsis), meta, ⋯; then
+  "Type ▾" and "Ready" under the title in two equal halves, 44 px tall; the selection checkbox stays
+  at the start. A disabled Ready (no type) is muted (dashed strong border, surface, muted text) in
+  every theme, with `title` and `aria-describedby` "Choose a type first" (shared `READY_UNTYPED`, also
+  the panel footer). Quick add: shorter placeholder and the "/task · /event · /doc" hint as a line
+  under the field (still its description). The Tasks / project / area quick add hides "Open" below
+  600 px. The selection bar, "File all ready" header and entry panel footer were checked at 390 px.
+- Menus: shared `ActionMenu` (`components/ui/menus.tsx`) for every ⋯ menu (rows, Tasks, Resources,
+  project and area pages, task / event / Inbox panels, document page): below 600 px a bottom sheet
+  (`components/ui/bottom-sheet.tsx`: focus trap, Escape, tap outside, swipe down 80 px, focus back to
+  the trigger) where a submenu ("Change type") drills down in place with "Back" (focus returns to the
+  row used); wide: Radix flyouts with `collisionPadding` and collision avoidance, capped to the space
+  available. The Type ▾ menus got collision padding.
+- Filters below 600 px (`components/ui/filter-sheet.tsx`, `FilterBar`, one description per screen):
+  primary action plus "Filters · N"; active filters as removable chips (no row when none); the sheet
+  holds everything the wide header has, "Reset" (screens with filters) and "Show N <items>" ("Show
+  results" where the total is not known: Agenda, Activity, Calendar, or not all pages loaded). Tasks
+  (sort, order, view, Overdue / Today with counts, Assigned to me, Status, Assignee, Project),
+  Projects, Areas, Resources (sort, order, view), Activity (space, who, what, period), Agenda (its
+  filters panel), Calendar (view switch below 600 px), Archive (title search). Trash has no sort or
+  filters: unchanged.
+- Home chip only when the home differs from the list (`homeChipLabel`): no "Tasks" in Tasks (a routine
+  without links shows "Routine"), no "Tasks" / "Calendar" in the Agenda ("Inbox" stays for unsent items).
+- Whole-row tap (`components/ui/row.tsx`: `rowTap`, stretched `rowTarget` link, `rowControl` above it,
+  also when disabled): Inbox, Tasks, Resources (rows and folder cards), project and area pages, Agenda,
+  Archive, Activity, search results; controls (checkbox with a 44 px area on narrow screens, Type,
+  Ready, ⋯, link chips, In Inbox markers, Unarchive, Delete, Undo, drag handles, avatars) keep their
+  action; ring on keyboard focus only; Enter opens; in Inbox selection mode a row tap toggles it.
+  Rows that open nothing stay as they were (Trash, archived folders and inbox entries, Activity
+  entries with a dead target).
+- Tests: `menus.test.tsx`, `filter-sheet.test.tsx`, `QuickAddTask.test.tsx`, additions in the Inbox,
+  Inbox panel, Tasks, Agenda, Calendar page tests and `storage.test.ts`; stories: narrow Inbox (incl.
+  disabled Ready) and narrow row-menu sheet, narrow Tasks with the filters sheet open, light calm and
+  dark vivid (`src/stories/narrow.tsx`, `src/stories/a11y.ts`); e2e `narrow.spec.ts` (Change type at
+  390 px inside the viewport, the 600 px flyout, Inbox row layout, row tap vs controls at 390 and
+  1440 px, disabled Ready opens nothing); snapshots `inbox-390.png`, `tasks-390.png` new;
+  `tasks.png`, `tasks-1920.png`, `agenda.png`, `agenda-1920.png` regenerated (home chips gone);
+  `agenda-filters.spec.ts` meta expectations without the home.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test` (scratch postgres:16): exit 0, 66 s; every workspace passed (web 57
+  files / 752 tests, api 43 / 546, collab 4 / 47, shared 20 / 241, rules 4 / 213, tokens 1 / 140, auth
+  2 / 27, db 2 / 13, editor 2 / 11).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 28 files / 543 tests passed, 31 s.
+- `pnpm --filter @organizer/web e2e`: exit 0, 160 passed, 3 skipped, 48 s (an earlier run failed on the
+  removed Agenda chip expectation, then updated).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Not checked on a real phone.
+
+**Open**
+
+- Tasks rows at 390 px stay on one line; titles are cut to about 12 characters next to the due date.
+- Narrow component tests cover `FilterBar`, Tasks, Calendar and the Inbox; the other screens' sheets
+  only by types and their existing tests.
+- The Agenda "Now" card and the Projects / Areas cards are not whole-row targets.
+- The Inbox test "disabled Ready … catch the tap" cannot hit-test in jsdom (the e2e covers it).
+- `OutsideInbox.stories.tsx` keeps its own copy of the modal a11y rules.
+- A check on a real phone.
+
 ## 2026-12-29 · Web: Calendar on touch screens
 
 Not committed yet.

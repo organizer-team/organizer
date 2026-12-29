@@ -1,5 +1,4 @@
 import type { AreaListEntry, CardTask, ProjectListEntry } from '@organizer/shared';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import { generateKeyBetween } from 'fractional-indexing';
 import {
   ArrowDownUp,
@@ -23,7 +22,7 @@ import {
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { LoadMore, SortableList } from '../components/SortableList.tsx';
 import { Button, HeaderAction, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
-import { SortMenu } from '../components/ui/menus.tsx';
+import { ActionMenu, ActionMenuItem, SortMenu } from '../components/ui/menus.tsx';
 import { NewButton } from '../components/ui/new-button.tsx';
 import { formatDate, formatDue, todayLocal } from '../lib/dates.ts';
 import {
@@ -34,7 +33,9 @@ import {
 } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
 import { cn } from '../lib/utils.ts';
+import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
@@ -196,7 +197,16 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
         }
       />
 
-      <Toolbar sorts={isProject ? projectSorts : areaSorts} prefs={prefs} onChange={setPrefs} />
+      <Toolbar
+        sorts={isProject ? projectSorts : areaSorts}
+        prefs={prefs}
+        onChange={setPrefs}
+        resultLabel={showResults(
+          active.isSuccess ? items.length : undefined,
+          isProject ? ['project', 'projects'] : ['area', 'areas'],
+          !active.hasNextPage,
+        )}
+      />
 
       <section aria-label={isProject ? 'Active projects' : 'Areas'} className="mt-4">
         {active.isPending ? (
@@ -298,12 +308,58 @@ function Toolbar({
   sorts,
   prefs,
   onChange,
+  resultLabel,
 }: {
   sorts: readonly Sort[];
   prefs: ContainerListPrefs<Sort>;
   onChange: (change: Partial<ContainerListPrefs<Sort>>) => void;
+  /** The narrow Filters sheet's confirm button. */
+  resultLabel: string;
 }) {
   const dir = prefs.sort === 'manual' ? null : directionLabels[prefs.sort];
+  const narrow = useNarrow();
+  if (narrow)
+    return (
+      <FilterBar
+        resultLabel={resultLabel}
+        sections={[
+          {
+            kind: 'choice',
+            id: 'sort',
+            label: 'Sort by',
+            options: sorts.map((v) => ({ value: v, label: sortLabels[v] })),
+            value: prefs.sort,
+            onChange: (v) => {
+              const sort = v as Sort;
+              onChange({ sort, order: defaultOrder[sort] });
+            },
+          },
+          ...(dir
+            ? [
+                {
+                  kind: 'choice' as const,
+                  id: 'order',
+                  label: 'Order',
+                  options: (['asc', 'desc'] as const).map((o) => ({ value: o, label: dir[o] })),
+                  value: prefs.order,
+                  onChange: (v: string) => onChange({ order: v as SortOrder }),
+                },
+              ]
+            : []),
+          {
+            kind: 'choice',
+            id: 'view',
+            label: 'View',
+            options: [
+              { value: 'compact', label: 'Compact' },
+              { value: 'detailed', label: 'Detailed' },
+            ],
+            value: prefs.view,
+            onChange: (v) => onChange({ view: v as ContainerListPrefs<Sort>['view'] }),
+          },
+        ]}
+      />
+    );
   return (
     <div className="flex flex-wrap items-center gap-3">
       <SortMenu
@@ -373,12 +429,12 @@ export function EntryMenu({
   /** The menu entry that opens the edit dialog. */
   editLabel?: string;
 }) {
-  const item =
-    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
-        {inHeader ? (
+    <ActionMenu
+      label={`Actions for ${title}`}
+      className="min-w-36"
+      trigger={
+        inHeader ? (
           <HeaderAction icon aria-label={`Actions for ${title}`}>
             <MoreHorizontal aria-hidden="true" />
           </HeaderAction>
@@ -386,25 +442,15 @@ export function EntryMenu({
           <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
             <MoreHorizontal aria-hidden="true" />
           </Button>
-        )}
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          align="end"
-          className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-        >
-          <Menu.Item className={item} onSelect={onEdit}>
-            {editLabel}
-          </Menu.Item>
-          <Menu.Item className={item} onSelect={onArchive}>
-            Archive
-          </Menu.Item>
-          <Menu.Item className={cn(item, 'text-danger')} onSelect={onDelete}>
-            Delete
-          </Menu.Item>
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+        )
+      }
+    >
+      <ActionMenuItem onSelect={onEdit}>{editLabel}</ActionMenuItem>
+      <ActionMenuItem onSelect={onArchive}>Archive</ActionMenuItem>
+      <ActionMenuItem danger onSelect={onDelete}>
+        Delete
+      </ActionMenuItem>
+    </ActionMenu>
   );
 }
 

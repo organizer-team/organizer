@@ -55,6 +55,7 @@ const preview: Preview = {
         w1440: { name: 'Desktop 1440', styles: { width: '1440px', height: '900px' } },
         w960: { name: 'Tablet 960', styles: { width: '960px', height: '800px' } },
         w720: { name: 'Narrow 720', styles: { width: '720px', height: '900px' } },
+        w390: { name: 'Phone 390', styles: { width: '390px', height: '844px' } },
       },
     },
   },

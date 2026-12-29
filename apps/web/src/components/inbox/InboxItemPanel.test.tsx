@@ -11,7 +11,7 @@ import { InboxPage } from '../../pages/InboxPage.tsx';
 import { API, server, testApi } from '../../test/msw.ts';
 import { uuid } from '../../test/para-fixtures.ts';
 import { docItem, inboxEntryItem } from '../../test/storage-fixtures.ts';
-import { InboxItemPanelRoute } from './InboxItemPanel.tsx';
+import { InboxItemPanelRoute, ReadyFooter } from './InboxItemPanel.tsx';
 
 const S = personalSpace.id;
 const ID = uuid(8501);
@@ -202,5 +202,37 @@ describe('the inbox entry panel’s ⋯ menu (PR 13)', () => {
     expect(
       within(history).getByRole('button', { name: 'Restore as task, version 2' }),
     ).toHaveTextContent('Restore as task');
+  });
+});
+
+describe('ReadyFooter (2026-12-29)', () => {
+  it('an entry without a type: Ready looks disabled and is described by the hint', () => {
+    render(
+      <ReadyFooter
+        item={{ type: 'inbox' }}
+        canEdit
+        onReady={() => undefined}
+        onChoosePlace={() => undefined}
+      />,
+    );
+    const ready = screen.getByRole('button', { name: /Ready/ });
+    expect(ready).toBeDisabled();
+    expect(ready).toHaveClass('bg-surface', 'text-muted');
+    expect(ready).not.toHaveClass('bg-primary');
+    expect(ready).toHaveAccessibleDescription('Choose a type first');
+  });
+
+  it('a typed item: the filled primary Ready, no hint', () => {
+    render(
+      <ReadyFooter
+        item={{ type: 'task' }}
+        canEdit
+        onReady={() => undefined}
+        onChoosePlace={() => undefined}
+      />,
+    );
+    const ready = screen.getByRole('button', { name: 'Ready' });
+    expect(ready).toHaveClass('bg-primary');
+    expect(ready).not.toHaveAttribute('aria-describedby');
   });
 });

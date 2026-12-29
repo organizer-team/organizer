@@ -1,3 +1,4 @@
+import { ActionMenu, ActionMenuItem } from '../ui/menus.tsx';
 import { useItemMenu } from '../item/ItemMenu.tsx';
 import { StaleKindRedirect } from '../item/KindSwitch.tsx';
 import {
@@ -6,7 +7,6 @@ import {
   type ItemLinksResponse,
   type TaskStatus,
 } from '@organizer/shared';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal, Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -1324,37 +1324,29 @@ export function TaskActions({
   /** Change type › and Create project / area from this… (`useItemMenu`, PR 13). */
   extra?: ReactNode;
 }) {
-  const item =
-    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
-    <Menu.Root>
-      <Menu.Trigger asChild>
+    <ActionMenu
+      label={`Actions for ${title}`}
+      className="min-w-36"
+      trigger={
         <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
           <MoreHorizontal aria-hidden="true" />
         </Button>
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Content
-          align="end"
-          className="z-50 min-w-36 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
-        >
-          {/* Change type ›, Create project / area from this… first (P13ChangeType) */}
-          {extra}
-          <Menu.Item className={item} onSelect={onCopy}>
-            Copy link
-          </Menu.Item>
-          {canEdit && (
-            <Menu.Item className={item} onSelect={archived ? onUnarchive : onArchive}>
-              {archived ? 'Unarchive' : 'Archive'}
-            </Menu.Item>
-          )}
-          {canEdit && (
-            <Menu.Item className={cn(item, 'text-danger')} onSelect={onDelete}>
-              Delete
-            </Menu.Item>
-          )}
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+      }
+    >
+      {/* Change type ›, Create project / area from this… first (P13ChangeType) */}
+      {extra}
+      <ActionMenuItem onSelect={onCopy}>Copy link</ActionMenuItem>
+      {canEdit && (
+        <ActionMenuItem onSelect={archived ? onUnarchive : onArchive}>
+          {archived ? 'Unarchive' : 'Archive'}
+        </ActionMenuItem>
+      )}
+      {canEdit && (
+        <ActionMenuItem danger onSelect={onDelete}>
+          Delete
+        </ActionMenuItem>
+      )}
+    </ActionMenu>
   );
 }

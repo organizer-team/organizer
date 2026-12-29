@@ -154,6 +154,23 @@ test.describe('shell', () => {
     });
 });
 
+test.describe('phone (390 px)', () => {
+  // two-line Inbox rows: Type and Ready on line 2, the prefix hint under the capture field
+  test('inbox at 390 px', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, `${S}/inbox`, 'Inbox');
+    await snap(page, 'inbox-390');
+  });
+  // the Filters button instead of the sort, view and filter controls; the home chip only when the
+  // home differs from Tasks
+  test('tasks at 390 px', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, `${S}/tasks`, 'Tasks');
+    await expect(page.getByRole('button', { name: /^Filters/ })).toBeVisible();
+    await snap(page, 'tasks-390');
+  });
+});
+
 const screens: [string, string, string | RegExp][] = [
   ['inbox', `${S}/inbox`, 'Inbox'],
   ['projects', `${S}/projects`, 'Projects'],
