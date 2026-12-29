@@ -167,7 +167,7 @@ function Section({ section }: { section: FilterSection }) {
     );
   else body = section.content;
   return (
-    <section aria-labelledby={id} className="px-4 py-3">
+    <section aria-labelledby={id} className="px-4 py-3 max-[600px]:px-edge">
       <h3 id={id} className={heading}>
         {section.label}
       </h3>
@@ -210,7 +210,7 @@ export function FilterBar({
           </Button>
         }
         footer={
-          <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 pt-3">
+          <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 pt-3 max-[600px]:px-edge">
             {onReset && (
               <Button variant="ghost" disabled={chips.length === 0} onClick={onReset}>
                 Reset

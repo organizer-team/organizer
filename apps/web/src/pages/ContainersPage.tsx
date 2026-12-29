@@ -35,7 +35,7 @@ import { useCanEdit } from '../lib/role.ts';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
 import { cn } from '../lib/utils.ts';
-import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
+import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
@@ -583,7 +583,10 @@ export function EntryHeader({
 }) {
   const path = kind === 'project' ? 'projects' : 'areas';
   return (
-    <div data-part="entry-header" className="flex min-h-[52px] items-center gap-2.5 px-4 py-1.5">
+    <div
+      data-part="entry-header"
+      className={cn('flex min-h-[52px] items-center gap-2.5 py-1.5', rowPadX)}
+    >
       {handle}
       <h2 className="flex min-w-0 flex-1 text-[15px] font-medium text-ink">
         <Link
@@ -630,7 +633,7 @@ function DetailedCard({
     <article className={cn('rounded-xl border border-border-card bg-surface-raised', rowTap)}>
       <EntryHeader kind={kind} spaceId={spaceId} entry={entry} handle={handle} menu={menu} />
       {hasBody && (
-        <div data-part="entry-body" className="flex flex-col gap-3 px-4 pb-4">
+        <div data-part="entry-body" className={cn('flex flex-col gap-3 pb-4', rowPadX)}>
           {entry.description && (
             <p className="line-clamp-3 text-[15px] text-muted">{entry.description}</p>
           )}

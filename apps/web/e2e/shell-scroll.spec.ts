@@ -90,12 +90,29 @@ test.describe('narrow (390 × 844)', () => {
       await expect(page.getByRole('button', { name: 'Open navigation' })).toBeInViewport();
     });
 
-  test('one edge spacing: hamburger top = hamburger left = main side padding', async ({ page }) => {
-    await page.goto(`/s/${FAMILY}/areas/${area.id}`);
-    // the button box (44 × 44 touch target): the ghost button has no visible box of its own, so
-    // its edges are where the icon's hit area starts; the main padding is compared to it
-    const box = (await page.getByRole('button', { name: 'Open navigation' }).boundingBox())!;
-    const pad = await page.locator('main#main').evaluate((el) => {
+  test('one edge: hamburger icon, title, Filters and a card on the drawer content inset', async ({
+    page,
+  }) => {
+    await page.goto(`/s/${FAMILY}/tasks`);
+    const hamburger = page.getByRole('button', { name: 'Open navigation' });
+    const title = page.getByRole('heading', { level: 1 });
+    const filters = page.getByRole('button', { name: /^Filters/ });
+    const card = page
+      .getByRole('link', { name: 'Long list task 1', exact: true })
+      .locator('xpath=ancestor::ul[1]');
+    await expect(card).toBeVisible();
+    const left = async (l: ReturnType<Page['locator']>) => (await l.boundingBox())!.x;
+    const hit = (await hamburger.boundingBox())!;
+    const icon = await left(hamburger.locator('svg'));
+    const titleX = await title.evaluate((el) => {
+      // the text's own left edge (a block heading spans the content box)
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect().x;
+    });
+    const filtersX = await left(filters);
+    const cardX = await left(card);
+    const main = await page.locator('main#main').evaluate((el) => {
       const s = getComputedStyle(el);
       return {
         left: parseFloat(s.paddingLeft),
@@ -103,10 +120,23 @@ test.describe('narrow (390 × 844)', () => {
         top: parseFloat(s.paddingTop),
       };
     });
-    expect(Math.round(box.y)).toBe(Math.round(box.x));
-    expect(pad.left).toBe(Math.round(box.x));
-    expect(pad.right).toBe(pad.left);
-    expect(pad.top).toBe(pad.left);
+
+    // the hit area stays 44 × 44
+    expect(hit.width).toBeGreaterThanOrEqual(44);
+    expect(hit.height).toBeGreaterThanOrEqual(44);
+
+    // the drawer's content inset: its container's padding-left, in the open drawer
+    await hamburger.click();
+    const inset = await page
+      .getByRole('navigation', { name: 'Sidebar' })
+      .evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
+    expect(inset).toBeGreaterThan(0);
+
+    for (const x of [icon, titleX, filtersX, cardX])
+      expect(Math.abs(x - inset)).toBeLessThanOrEqual(1);
+    expect(main.left).toBe(inset);
+    expect(main.right).toBe(inset);
+    expect(main.top).toBe(inset);
   });
 });
 

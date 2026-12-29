@@ -186,6 +186,8 @@ describe('panel routing', () => {
   });
 
   it('opens from a row, swaps to another task without leaving the list, Back closes', async () => {
+    // the panel is a modal sheet (2026-12-29): the list under it is inert, so the swap is a
+    // replacing navigation (what a row's link does from the list)
     taskServer([t1(), t2()]);
     const { router } = renderAt(`/s/${S}/tasks`);
     await userEvent.click(await screen.findByRole('link', { name: 'Task 1' }));
@@ -193,9 +195,10 @@ describe('panel routing', () => {
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${t1().id}`);
     // focus moved into the panel
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'Task details' })).toHaveFocus());
-    await userEvent.click(screen.getByRole('link', { name: 'Task 2' }));
+    expect(screen.getByRole('link', { name: 'Task 2', hidden: true })).toBeInTheDocument();
+    await act(() => router.navigate(`/s/${S}/tasks/${t2().id}`, { replace: true }));
     await waitFor(async () => expect(await titleBox()).toHaveValue('Task 2'));
-    expect(screen.getByRole('region', { name: 'Tasks' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Tasks', hidden: true })).toBeInTheDocument();
     // the swap replaced the entry: one Back closes the panel
     await act(() => router.navigate(-1));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull());
@@ -206,7 +209,8 @@ describe('panel routing', () => {
     taskServer([t1(), t2()]);
     const { router } = renderAt(`/s/${S}/tasks/${t1().id}`);
     expect(await titleBox()).toHaveValue('Task 1');
-    expect(await screen.findByRole('link', { name: 'Task 2' })).toBeInTheDocument();
+    // the list is under the modal sheet (inert while it is open)
+    expect(await screen.findByRole('link', { name: 'Task 2', hidden: true })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/tasks`));
   });

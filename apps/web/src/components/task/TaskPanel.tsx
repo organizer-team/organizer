@@ -789,8 +789,8 @@ export function TaskPanel(props: TaskPanelProps) {
     if (taskId !== NEW_TASK) ref.current?.focus();
   }, [taskId]);
 
-  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>, escapeIsOurs: boolean) => {
+    if (e.key !== 'Escape' || (e.defaultPrevented && !escapeIsOurs)) return;
     // keys from dialogs rendered in a portal (the date picker) are theirs
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     e.preventDefault();

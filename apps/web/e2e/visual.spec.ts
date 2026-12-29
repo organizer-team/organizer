@@ -129,7 +129,10 @@ async function setup(page: Page) {
 
 async function open(page: Page, path: string, heading: string | RegExp) {
   await page.goto(path);
-  await expect(page.getByRole('heading', { level: 1, name: heading }).first()).toBeVisible();
+  // a panel opened by the URL is a modal sheet: the page under it is inert (aria-hidden)
+  await expect(
+    page.getByRole('heading', { level: 1, name: heading, includeHidden: true }).first(),
+  ).toBeVisible();
 }
 
 async function snap(page: Page, name: string) {
@@ -161,6 +164,33 @@ test.describe('phone (390 px)', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, `${S}/inbox`, 'Inbox');
     await snap(page, 'inbox-390');
+  });
+  // a list under 40 rem: two-line rows, though the viewport is not narrow (2026-12-29)
+  test('inbox at 590 px', async ({ page }) => {
+    await page.setViewportSize({ width: 590, height: 844 });
+    await open(page, `${S}/inbox`, 'Inbox');
+    await snap(page, 'inbox-590');
+  });
+  // one-line rows on a 700 px window: whole link chips after the title, then "+N"
+  test('inbox at 700 px with long link chips', async ({ page }) => {
+    const links = [1, 2, 3, 4].map((n) => ({
+      id: `00000000-0000-4000-8000-00000000090${n}`,
+      title: `A rather long project name ${n}`,
+      kind: 'project',
+    }));
+    // registered after the mock, so it answers first: the Inbox with four links on its first row
+    await page.route(/\/api\/spaces\/[^/]+\/inbox(\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          items: e2eInbox().map((i, n) => (n === 0 ? { ...i, links } : i)),
+          nextCursor: null,
+        },
+      }),
+    );
+    await page.setViewportSize({ width: 700, height: 844 });
+    await open(page, `${S}/inbox`, 'Inbox');
+    await expect(page.locator('[data-part="more-chips"]').first()).toBeVisible();
+    await snap(page, 'inbox-700-chips');
   });
   // the Filters button instead of the sort, view and filter controls; the home chip only when the
   // home differs from Tasks
@@ -216,6 +246,21 @@ test.describe('phone (390 px), panels and lists', () => {
     const strip = page.getByRole('region', { name: 'Inbox entries' });
     await expect(strip.getByRole('button', { name: 'Show' })).toBeVisible();
     await snap(page, 'area-strip-390');
+  });
+
+  // event rows on two lines (2026-12-29): time and title, then "Ended" under the title
+  test('agenda at 390 px', async ({ page }) => {
+    await open(page, `${S}/agenda`, 'Agenda');
+    const row = page
+      .getByRole('link', { name: 'School run' })
+      .first()
+      .locator('xpath=ancestor::li[1]');
+    // two lines: "Ended" under the title
+    const title = (await row.getByRole('link', { name: 'School run' }).boundingBox())!;
+    const line2 = row.locator('[data-part="line2"]');
+    await expect(line2).toContainText('Ended');
+    expect((await line2.boundingBox())!.y).toBeGreaterThanOrEqual(title.y + title.height - 1);
+    await snap(page, 'agenda-390');
   });
 
   test('event panel (timed event)', async ({ page }) => {

@@ -1,8 +1,91 @@
 # Changelog
 
-## 2026-12-29 · Web: narrow-screen and panel polish
+## 2026-12-29 · Web: narrow edges, dark overlays, bottom sheets, row layout by list width
 
 Not committed yet.
+
+**Changes**
+
+- Edge (below 600 px): one value `--spacing-edge` (16 px, spacing 4; `styles.css` `@theme`, `px-edge`)
+  for the drawer container (product owner: 16 px for both; it was 12 px), the top bar's sides and the
+  main area's sides and top; bottom = the edge plus `env(safe-area-inset-bottom)`; sheets follow it.
+  The hamburger's icon sits on the edge (`-ml-[13px]`, 44 × 44 target kept); the app name keeps its
+  gap after it. Rows inside cards use the drawer rows' padding (`rowPadX`, 10 px narrow). Agenda event
+  rows take two lines on narrow lists (time and title, then "Ended · …" only with content).
+- Overlays: one scrim token (`scrim`, black 55 %, every theme; `bg-scrim`) for the drawer, every sheet
+  and the palette. Drawer: `85vw` in portrait, `min(85vw, 320px)` in landscape and from 600 px; slides
+  in and out (240 / 200 ms), closes on scrim, Esc, a destination or a swipe left (past 40 % or a
+  flick). One shared `BottomSheet` (Radix Dialog, no new dependency) for every modal (`Modal`,
+  `Sheet`: confirms, search palette, create dialogs, escalate, scope, pickers, classify, session
+  expired, task / event / Inbox panels, ⋯ menu sheets, the Filters sheet, the Agenda filters overlay
+  600–1279 px): full width at the bottom below 600 px, centred at most 640 px wide from 600 px, rounded top, slides up / down, a fade with reduced motion; a grab handle ("Close"
+  button, 44 px; only the handle drags) closes past 30 % or on a flick, else snaps back; every close
+  goes through the caller's guard. Anchored menus, selects, popovers and tooltips stay anchored; the
+  Agenda filters panel stays docked from 1280 px. Every sheet sizes to its content and grows to at
+  most `100dvh - 3rem` (narrow) or `100dvh - 1.5rem` (from 600 px), then its body scrolls. Toasts are
+  moved into the innermost open layer (`lib/layers.ts`), so they are announced and reachable while a sheet is open.
+- Row layout by the list's width (item 5a): lists are containers (`@container/list`); each row is one
+  grid switched by container queries: one line only while the title keeps 16 rem (Inbox from 40 rem,
+  Tasks 42 rem, Agenda 36 rem, project / area task rows 32 rem, Resources 25 rem), else two lines (icon
+  or checkbox, title, ⋯; then chips, markers, Type, Ready). One-line chips come after the title:
+  `FitChips` (`components/ui/fit-chips.tsx`) shows whole chips that fit, then "+N" in its own box;
+  collapsed chips stay `sr-only` (read and focusable); the fitted box only caps its width
+  (`maxWidth`, `minWidth: 0`), and the list's width is observed too, so chips refit when the list
+  narrows or widens later; a renamed chip is measured again. The Tasks description takes only the width
+  left after the title and chips. Project / area rows keep the due date whole.
+- Tests: `bottom-sheet.test.tsx`, `fit-chips.test.tsx` (new), AppShell, Agenda, Inbox, Tasks,
+  Container, Resources, Task / Event panel and filter-sheet tests; e2e `overlays.spec.ts` and
+  `row-layout.spec.ts` (new), `shell-scroll.spec.ts` (icon, title, Filters and card on the drawer's
+  inset at 390 × 844), `task-card.spec.ts` and `visual.spec.ts`.
+- Snapshots: new `agenda-390`, `inbox-590`, `inbox-700-chips`; updated `inbox-390`, `tasks-390`,
+  `drawer-390`, `areas-compact-390`, `areas-detailed-390`, `area-strip-390`, `event-panel-390`,
+  `task-panel-390`, `task-panel-empty`, `event-panel-empty`, `event-panel`, `task-sheet`, `tasks`,
+  `tasks-1920`, `agenda`, `agenda-1920`, `inbox`, `inbox-1920`, `shell-600`, `shell-900`, `add-menu`.
+  `row-layout.spec.ts` also resizes after load (Inbox 1024 → 700 and 1440 → 1024 → 700 → 1440, Tasks
+  1024 → 760, a rotation 1024 × 768 ↔ 768 × 1024, a rename, a long description); `overlays.spec.ts`
+  checks a short confirm at 390 and 1440 and its cap with long content.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test` (scratch postgres:16): exit 0, 70 s; every workspace passed (web 59
+  files / 803 tests, api 43 / 546, collab 4 / 47, shared 20 / 241, rules 4 / 213, tokens 1 / 140, auth
+  2 / 27, db 2 / 13, editor 2 / 11).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 28 files / 543 tests passed, 42 s.
+- `pnpm --filter @organizer/web e2e`: exit 0, 210 passed, 3 skipped, 64 s.
+- Review: approved in round 4 (rounds 1–3 rejected: toasts hidden under modal sheets, clipped chips,
+  chips not refitting after a resize; all fixed).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Not checked on a real phone.
+
+**Open**
+
+- Item panels change height as their content loads or changes (content-sized, as decided); a minimum
+  height would reduce the jumps.
+- The drag-to-close threshold (30 % of the sheet) is short on small sheets (~60 px on a confirm).
+- 844 × 390 shows the rail (above 768 px), so the landscape drawer is tested at 740 × 360.
+- A toast moves with a sheet or drawer while it slides or is dragged.
+- A check on a real phone.
+
+## 2026-12-29 · CHANGELOG: commit line of narrow polish
+
+Commit: ships with fix/narrow-edges.
+
+**Changes**
+
+- `CHANGELOG.md`: commit line of "Web: narrow-screen and panel polish" (`dc8d3de (fix/narrow-polish)`).
+  Nothing else changed.
+
+**Verified**
+
+- `git log main`: `dc8d3de` (merged as `5139d90`).
+
+**Open**
+
+- None.
+
+## 2026-12-29 · Web: narrow-screen and panel polish
+
+Commit: dc8d3de (fix/narrow-polish).
 
 **Changes**
 

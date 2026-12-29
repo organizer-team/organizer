@@ -388,7 +388,7 @@ function ResourcesContent({
                 <h2 id="resources-items" className={groupHeading}>
                   {folderId ? 'In this folder' : 'Items'} · {otherEntries.length}
                 </h2>
-                <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
+                <ul className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
                   {otherEntries.map((e) =>
                     e.entry === 'item' ? (
                       <ItemRow
@@ -509,6 +509,14 @@ function ResourcesContent({
 // whole-row tap (2026-12-29): the title link covers its row or card, the ⋯ menu sits above it
 const rowClass = cn('group flex min-h-[52px] items-center gap-3 px-4 py-1.5', rowTap);
 const titleClass = cn('min-w-0 flex-1 truncate text-[15px] text-ink hover:underline', rowTarget);
+// List rows (2026-12-29, a container query on the list `list`): one line from 25 rem (icon 32 +
+// title 16 rem + ⋯ 36 or the Link pill ~60 + gaps and padding), below that the title takes up to
+// two lines.
+const rowTitleClass = cn(
+  'min-w-0 flex-1 text-[15px] text-ink hover:underline',
+  'line-clamp-2 break-words @min-[25rem]/list:line-clamp-1 @min-[25rem]/list:break-all',
+  rowTarget,
+);
 
 const groupHeading = 'mb-2 text-xs font-semibold tracking-wider text-muted uppercase';
 
@@ -612,7 +620,7 @@ function ItemTitle({
       <Link
         to={documentPath(spaceId, item.id)}
         state={{ from: { path: base, label: 'Resources' } }}
-        className={titleClass}
+        className={rowTitleClass}
       >
         {label}
         {children}
@@ -625,7 +633,7 @@ function ItemTitle({
       state={l.state}
       replace={l.replace}
       {...(item.type === 'task' ? { 'data-task-link': item.id } : { 'data-event-link': item.id })}
-      className={titleClass}
+      className={rowTitleClass}
     >
       {label}
       {children}

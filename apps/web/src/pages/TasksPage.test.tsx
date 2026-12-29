@@ -247,7 +247,7 @@ describe('Tasks screen', () => {
     tasksApi([[taskEntry(1)]]);
     renderTasks();
     const row = (await screen.findByText('Task 1')).closest('li')!;
-    expect(row).toHaveClass('items-center');
+    expect(row).toHaveClass('@min-[42rem]/list:items-center');
     expect(row.querySelector('p')).toBeNull();
   });
 
@@ -557,7 +557,9 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     renderTasks();
     const title = await screen.findByRole('link', { name: 'Task 1' });
     const row = title.closest('li')!;
-    expect(row).toHaveAttribute('data-layout', 'two-line');
+    // two lines below the list's 36 rem (a container query; jsdom checks the classes)
+    expect(row.closest('ul')).toHaveClass('@container/list');
+    expect(row.className).toContain("[grid-template-areas:'check_main_menu'_'._meta_meta']");
     expect(title).toHaveClass('line-clamp-2');
     const meta = row.querySelector('[data-part="meta"]') as HTMLElement;
     expect(within(meta).getByText(/5 Jan/)).toBeInTheDocument();
@@ -569,8 +571,13 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     tasksApi([[taskEntry(1)]]);
     renderTasks();
     const title = await screen.findByRole('link', { name: 'Task 1' });
-    expect(title.closest('li')).not.toHaveAttribute('data-layout');
-    expect(title).toHaveClass('truncate');
+    const row = title.closest('li')!;
+    // one line from 36 rem: the title keeps 16 rem; the meta's parts are the row's cells
+    expect(row.className).toContain(
+      "@min-[42rem]/list:[grid-template-areas:'check_main_mark_chips_due_avatar_menu']",
+    );
+    expect(row.className).toContain('minmax(16rem,max-content)');
+    expect(title).toHaveClass('@min-[42rem]/list:line-clamp-1');
   });
 
   it('home chip: none for a task in Tasks; a routine says "Routine"; a folder path still shows', async () => {

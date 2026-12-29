@@ -7,6 +7,12 @@ export const brand = {
   plumInk: '#2E1F3F',
 } as const;
 
+/**
+ * The scrim behind every overlay (dialogs, sheets, the drawer, the search palette): black at 55 %,
+ * the same in every Style and Theme, so the page behind is darkened, never washed out (2026-12-29).
+ */
+export const scrim = '#0000008C';
+
 export const themes = ['light', 'dark'] as const;
 export const styles = ['calm', 'vivid'] as const;
 export type Theme = (typeof themes)[number];

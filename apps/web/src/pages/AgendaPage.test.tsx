@@ -287,7 +287,9 @@ describe('Agenda', () => {
     const overdue = await section('Overdue');
     const title = within(overdue).getByRole('link', { name: 'Late task' });
     const row = title.closest('li')!;
-    expect(row).toHaveAttribute('data-layout', 'two-line');
+    // two lines below the list's 36 rem (a container query; jsdom checks the structure)
+    expect(row.closest('ul')).toHaveClass('@container/list');
+    expect(row.className).toContain("[grid-template-areas:'lead_main'_'._line2']");
     expect(title).toHaveClass('line-clamp-2');
     const line2 = row.querySelector('[data-part="line2"]') as HTMLElement;
     expect(within(line2).getByText(/1 Dec/)).toBeInTheDocument();
@@ -308,10 +310,57 @@ describe('Agenda', () => {
     renderAgenda(S, 390);
     const today = await section('Today');
     const row = within(today).getByRole('link', { name: 'Plain task' }).closest('li')!;
-    expect(row).toHaveAttribute('data-layout', 'two-line');
     expect(row.querySelector('[data-part="line2"]')).toBeNull();
     const area = within(row).getByRole('checkbox').closest('label');
     expect(area).toHaveClass('-m-[13px]', 'p-[13px]');
+  });
+
+  it('event rows take two lines (time and title, then the meta under the title)', async () => {
+    const ended = agendaEvent(2, '2026-12-25T07:00', '2026-12-25T07:30', {
+      ended: true,
+      recurring: true,
+      title: 'work on the long quarterly planning document',
+    });
+    const plain = agendaEvent(3, '2026-12-25T07:00', '2026-12-25T07:30', {
+      title: 'Plain event',
+      home: 'calendar',
+    });
+    agendaServer(() => ({ ...empty, today: [ended, plain] }));
+    renderAgenda(S, 390);
+    const today = await section('Today');
+    const title = within(today).getByRole('link', { name: ended.title });
+    const row = title.closest('li')!;
+    expect(row.className).toContain("[grid-template-areas:'time_lead_main'_'._._line2']");
+    expect(title).toHaveClass('line-clamp-2');
+    // line 1: the time first, then the marker and the title; line 2 under the title
+    const time = row.querySelector('[data-part="time"]') as HTMLElement;
+    expect(time.parentElement).toBe(row);
+    expect(time).toHaveTextContent('07:00–07:30');
+    const line2 = row.querySelector('[data-part="line2"]') as HTMLElement;
+    expect(line2.parentElement).toBe(row);
+    expect(line2).toHaveClass('[grid-area:line2]');
+    expect(line2).toHaveTextContent('Ended · Inbox');
+    expect(within(line2).getByRole('img', { name: 'Repeats' })).toBeInTheDocument();
+    expect(within(line2).queryByText('07:00–07:30')).toBeNull();
+    // no empty second line
+    const plainRow = within(today).getByRole('link', { name: 'Plain event' }).closest('li')!;
+    expect(plainRow.querySelector('[data-part="line2"]')).toBeNull();
+  });
+
+  it('event rows are one line on a wide list', async () => {
+    const ended = agendaEvent(2, '2026-12-25T07:00', '2026-12-25T07:30', { ended: true });
+    agendaServer(() => ({ ...empty, today: [ended] }));
+    renderAgenda();
+    const today = await section('Today');
+    const title = within(today).getByRole('link', { name: 'Event 2' });
+    const row = title.closest('li')!;
+    // one line from 36 rem: line 2's parts are the row's own cells (display: contents)
+    expect(row.className).toContain(
+      "@min-[36rem]/list:[grid-template-areas:'time_lead_main_extra_meta']",
+    );
+    expect(title).toHaveClass('@min-[36rem]/list:line-clamp-1');
+    expect(row.querySelector('[data-part="line2"]')).toHaveClass('@min-[36rem]/list:contents');
+    expect(row.querySelector('[data-part="meta"]')).toHaveTextContent('Ended · Inbox');
   });
 
   it('Overdue shows up to 50 with "N more" from the total', async () => {

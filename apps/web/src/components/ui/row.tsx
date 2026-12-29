@@ -17,3 +17,18 @@ export const rowTarget =
  * it through to the stretched link) and shows its `title`.
  */
 export const rowControl = 'relative z-10 disabled:pointer-events-auto';
+
+/**
+ * A list row's (or a card's) inner horizontal padding: 4 (16 px), below 600 px the drawer's nav
+ * rows' 2.5 (10 px, Sidebar.tsx), so text in a card sits where the drawer's labels sit in theirs
+ * (2026-12-29).
+ */
+export const rowPadX = 'px-4 max-[600px]:px-2.5';
+
+/**
+ * Item lists choose their rows' layout by their OWN width (2026-12-29, a CSS container query, not
+ * the viewport): the list is the container `list`; a row is one line only while its title keeps at
+ * least 16 rem next to its fixed controls, else two lines. Each list's threshold is its fixed
+ * controls + 16 rem (see the list).
+ */
+export const listContainer = '@container/list';

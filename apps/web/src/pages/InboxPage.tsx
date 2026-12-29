@@ -51,7 +51,8 @@ import { Button, HeaderAction, pillClass } from '../components/ui/button.tsx';
 import { inboxMeta } from '../lib/inbox-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
-import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
+import { FitChips } from '../components/ui/fit-chips.tsx';
+import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
@@ -451,7 +452,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
         ) : (
           <ul
             ref={listRef}
-            className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
+            className="flex flex-col divide-y @container/list divide-border rounded-xl border border-border-card bg-surface-raised"
           >
             {items.map((item) => (
               <InboxRow
@@ -700,13 +701,15 @@ function InboxRow({
   /** The meta line ("Task · added 10 min ago by you"). */
   meta: string;
 }) {
-  const narrow = useNarrow();
   const chips = item.links;
   const title = labelOf(item);
+  // One line while the list is at least 40 rem wide (2026-12-29): padding 32 + icon 32 + title
+  // 16 rem + "+N" ~38 + Type 88 + Ready 96 (+ 14 between) + ⋯ 32 + 4 gaps of 12 = 636 px ≤ 40 rem;
+  // link chips take only what is left: whole chips, then "+N". Narrower: two lines (CSS container
+  // query `list`). A note ("Choose a type first") sits under the meta in both layouts.
   const titleClass = cn(
     'text-[15px] font-medium text-ink hover:underline',
-    // narrow: up to two lines, then an ellipsis (2026-12-29)
-    narrow ? 'line-clamp-2 break-words' : 'truncate',
+    'line-clamp-2 break-words @min-[40rem]/list:line-clamp-1 @min-[40rem]/list:break-all',
     // whole-row tap: the title link covers the row; in selection mode a tap toggles instead
     selecting ? 'focus-visible:outline-2 focus-visible:outline-focus-ring' : rowTarget,
   );
@@ -714,32 +717,30 @@ function InboxRow({
     item.type === 'document'
       ? { to: documentPath(spaceId, item.id), state: { from: { path: base, label: 'Inbox' } } }
       : { to: inboxItemUrl(base, item.id), state: { panel: true } };
+  // one line: as many whole chips as fit after the title, then "+N" (FitChips)
   const chipList = chips.length > 0 && (
-    <ul
-      aria-label={`Links of ${title}`}
-      className={cn('flex flex-wrap gap-1', narrow ? 'mt-0.5' : 'shrink-0')}
-    >
-      {chips.map((c) => (
-        <li
-          key={`${c.kind}:${c.id}`}
-          className="max-w-40 truncate rounded-full border border-border bg-surface px-2 text-xs text-muted"
-        >
-          {c.title}
-        </li>
-      ))}
-    </ul>
+    <FitChips
+      label={`Links of ${title}`}
+      className="mt-1 [grid-area:chips] @min-[40rem]/list:mt-0"
+      listClassName="flex-wrap @min-[40rem]/list:flex-nowrap @min-[40rem]/list:[contain:inline-size]"
+      moreClassName={chipClass}
+      chips={chips.map((c) => ({
+        key: `${c.kind}:${c.id}`,
+        text: c.title,
+        node: <span className={cn(chipClass, 'max-w-40 truncate')}>{c.title}</span>,
+      }))}
+    />
   );
-  const noteText = note && (
-    <span className={cn('text-xs text-danger', !narrow && 'shrink-0')}>{note}</span>
-  );
+  const noteText = note && <span className="text-xs text-danger">{note}</span>;
   const controls = canEdit && !selecting;
+  const lineTwoButton = '@max-[40rem]/list:h-11 @max-[40rem]/list:w-full';
   const typeMenu = (
     <TypeMenu
       type={item.type}
       title={title}
       disabled={busy}
       onPick={onType}
-      className={cn(rowControl, narrow && 'h-11 w-full')}
+      className={cn(rowControl, lineTwoButton)}
     />
   );
   const ready = (
@@ -749,7 +750,7 @@ function InboxRow({
       title={title}
       onReady={onReady}
       onChoosePlace={onChoosePlace}
-      className={cn(rowControl, narrow && 'h-11 w-full')}
+      className={cn(rowControl, lineTwoButton)}
     />
   );
   const menu = (
@@ -775,7 +776,6 @@ function InboxRow({
     <li
       data-selected={selected || undefined}
       data-row={item.id}
-      data-layout={narrow ? 'narrow' : 'wide'}
       onFocusCapture={onFocus}
       onClick={
         selecting && canEdit
@@ -788,60 +788,65 @@ function InboxRow({
           : undefined
       }
       className={cn(
-        'group px-4 py-2',
+        'group py-2',
+        rowPadX,
         rowTap,
+        // two lines: icon, title and ⋯; under the title the chips, a note, Type and Ready
+        "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 [grid-template-areas:'lead_main_menu'_'._chips_chips'_'._ctrl_ctrl']",
+        // one line: the title keeps 16 rem (up to its own width); the chips after it take what is
+        // left, whole chips only, then "+N"
+        "@min-[40rem]/list:min-h-16 @min-[40rem]/list:grid-cols-[auto_minmax(16rem,max-content)_1fr_auto_auto] @min-[40rem]/list:items-center @min-[40rem]/list:[grid-template-areas:'lead_main_chips_ctrl_menu']",
         selecting && canEdit && 'cursor-pointer',
-        narrow ? 'flex flex-col gap-2' : 'flex min-h-16 items-center gap-3.5',
         selected && 'bg-surface',
         current && 'outline-2 -outline-offset-2 outline-focus-ring',
       )}
     >
-      {/* narrow: line 1 is this group; wide: its parts are the row's own (display: contents) */}
-      <div data-line="1" className={narrow ? 'flex min-w-0 items-start gap-3' : 'contents'}>
+      <div data-part="lead" className="flex items-center gap-3 [grid-area:lead]">
         {canEdit && selecting && (
           <Checkbox
             aria-label={`Select ${title}`}
             checked={selected}
             onChange={() => undefined}
             onClick={(e: MouseEvent<HTMLInputElement>) => onToggle(e.shiftKey)}
-            className={cn(rowControl, narrow && 'mt-2')}
+            className={rowControl}
           />
         )}
         <KindIcon kind={item.type} tile />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <Link
-            to={to.to}
-            state={to.state}
-            data-open={item.id}
-            {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
-            {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
-            {...(item.type === 'inbox' ? { 'data-inbox-entry': item.id } : {})}
-            // selection mode: the row's click toggles it instead of opening
-            onClick={selecting && canEdit ? (e) => e.preventDefault() : undefined}
-            className={titleClass}
-          >
-            {title}
-          </Link>
-          <span className="truncate text-[13px] text-muted">{meta}</span>
-          {narrow && chipList}
-          {narrow && noteText}
-        </div>
-        {!narrow && chipList}
-        {!narrow && noteText}
-        {controls && !narrow && typeMenu}
-        {controls && !narrow && ready}
-        {controls && menu}
       </div>
-      {controls && narrow && (
-        // line 2: Type and Ready under the title, two equal halves, 44 px tall
-        <div data-line="2" className="grid grid-cols-2 gap-2 pl-[44px]">
+      <div data-part="main" className="flex min-w-0 flex-col gap-0.5 [grid-area:main]">
+        <Link
+          to={to.to}
+          state={to.state}
+          data-open={item.id}
+          {...(item.type === 'task' ? { 'data-task-link': item.id } : {})}
+          {...(item.type === 'event' ? { 'data-event-link': item.id } : {})}
+          {...(item.type === 'inbox' ? { 'data-inbox-entry': item.id } : {})}
+          // selection mode: the row's click toggles it instead of opening
+          onClick={selecting && canEdit ? (e) => e.preventDefault() : undefined}
+          className={titleClass}
+        >
+          {title}
+        </Link>
+        <span className="truncate text-[13px] text-muted">{meta}</span>
+        {noteText}
+      </div>
+      {chipList}
+      {controls && (
+        // two lines: Type and Ready under the title, two equal halves, 44 px tall
+        <div
+          data-line="2"
+          className="mt-2 grid grid-cols-2 gap-2 [grid-area:ctrl] @min-[40rem]/list:mt-0 @min-[40rem]/list:flex @min-[40rem]/list:gap-3.5"
+        >
           {typeMenu}
           {ready}
         </div>
       )}
+      {controls && <div className="[grid-area:menu]">{menu}</div>}
     </li>
   );
 }
+
+const chipClass = 'rounded-full border border-border bg-surface px-2 text-xs text-muted';
 
 /**
  * The Inbox's capture field (CCInbox): Enter saves a neutral inbox entry as typed (choose its type

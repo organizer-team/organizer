@@ -253,7 +253,13 @@ export function Sidebar({
       data-collapsed={rail ? 'true' : 'false'}
       className={cn(
         'flex h-full flex-col gap-1.5 border-r border-sidebar-border bg-sidebar text-sidebar-ink',
-        rail ? 'w-16 items-center py-3.5' : 'w-[248px] px-3 py-4',
+        rail
+          ? 'w-16 items-center py-3.5'
+          : // in the drawer: the page's one narrow edge (`--spacing-edge`, styles.css); its width
+            // is the drawer's
+            inDrawer
+            ? 'w-full px-edge py-4'
+            : 'w-[248px] px-3 py-4',
       )}
     >
       <div className={cn('flex items-center', rail ? 'flex-col' : 'gap-2.5 px-2 pt-1 pb-3')}>
