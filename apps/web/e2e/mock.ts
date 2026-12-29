@@ -1043,6 +1043,7 @@ function documentRoute(
           changedFields: ['content'],
           createdAt: r.createdAt,
           kind: r.restore ? 'restore' : 'checkpoint',
+          entityKind: 'document',
           ...(r.manual ? { manual: true } : {}),
         })),
         nextCursor: null,

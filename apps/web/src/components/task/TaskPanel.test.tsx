@@ -889,6 +889,7 @@ describe('task history restore errors', () => {
                 changedFields: ['dueDate'],
                 createdAt: '2026-12-20T10:00:00Z',
                 kind: 'edit',
+                entityKind: 'task',
               },
               {
                 version: 1,
@@ -896,6 +897,7 @@ describe('task history restore errors', () => {
                 changedFields: [],
                 createdAt: '2026-12-12T10:00:00Z',
                 kind: 'edit',
+                entityKind: 'task',
               },
             ],
             nextCursor: null,
@@ -1172,6 +1174,7 @@ describe('sheet header (TaskDetail.dc.html)', () => {
               changedFields: ['dueDate'],
               createdAt: '2026-12-20T10:00:00Z',
               kind: 'edit',
+              entityKind: 'task',
             },
             {
               version: 1,
@@ -1179,6 +1182,7 @@ describe('sheet header (TaskDetail.dc.html)', () => {
               changedFields: [],
               createdAt: '2026-12-12T10:00:00Z',
               kind: 'edit',
+              entityKind: 'task',
             },
           ],
           nextCursor: null,
@@ -1212,6 +1216,47 @@ describe('sheet header (TaskDetail.dc.html)', () => {
     expect(await titleBox()).toHaveValue('Task 1');
   });
 
+  it('History shows only task revisions: other kinds have no row and no restore', async () => {
+    taskServer([t1()]);
+    const cursors: (string | null)[] = [];
+    const rev = (version: number, entityKind: string, changedFields: string[], author = OTHER) => ({
+      version,
+      authorIds: [author],
+      changedFields,
+      createdAt: `2026-12-1${version}T10:00:00Z`,
+      kind: 'edit',
+      entityKind,
+    });
+    server.use(
+      http.get(`${API}/api/tasks/:id/revisions`, ({ request }) => {
+        const cursor = new URL(request.url).searchParams.get('cursor');
+        cursors.push(cursor);
+        // the first page has only other kinds (it was an inbox entry, then a document)
+        return HttpResponse.json(
+          cursor === null
+            ? {
+                items: [rev(4, 'document', ['kind', 'title']), rev(3, 'inbox', ['text'])],
+                nextCursor: 'c1',
+              }
+            : {
+                items: [rev(2, 'task', ['dueDate']), rev(1, 'task', [], sampleMe.id)],
+                nextCursor: null,
+              },
+        );
+      }),
+    );
+    renderAt(`/s/${S}/tasks/${t1().id}`);
+    const sheet = await panel();
+    await titleBox();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'History' }));
+    const history = await within(sheet).findByRole('region', { name: 'Task history' });
+    expect(await within(history).findByText(/Due date · Sam Lee/)).toBeVisible();
+    expect(within(history).getByText(/Created · Alex Morgan/)).toBeVisible();
+    expect(within(history).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(history).getAllByRole('button', { name: /Restore the version/ })).toHaveLength(1);
+    expect(cursors).toEqual([null, 'c1']);
+  });
+
   it('History shows 24-hour times (14:05, never 2:05 PM)', async () => {
     taskServer([t1()]);
     server.use(
@@ -1224,6 +1269,7 @@ describe('sheet header (TaskDetail.dc.html)', () => {
               changedFields: [],
               createdAt: new Date(2026, 11, 3, 14, 5).toISOString(),
               kind: 'edit',
+              entityKind: 'task',
             },
           ],
           nextCursor: null,

@@ -1,6 +1,14 @@
 import { z } from 'zod';
-import { ItemHome, page, Position, RevisionSummary, TaskStatus } from './content.js';
-import { ItemType, ProjectStatus } from './para.js';
+import {
+  AnyItem,
+  BaseVersion,
+  ItemHome,
+  page,
+  Position,
+  RevisionSummary,
+  TaskStatus,
+} from './content.js';
+import { Area, CreateProjectBody, ItemType, Project, ProjectStatus } from './para.js';
 
 // Links (ADR-020, para-model.md b.4, g, i.1, i.2): project ↔ area, project/area/folder → item. A link
 // is not an entity (no version); adds and removes are logged in `link_log`.
@@ -208,3 +216,29 @@ export const HistoryEntry = z.union([RevisionSummary, LinkHistoryEntry]);
 export type HistoryEntry = z.infer<typeof HistoryEntry>;
 export const HistoryPage = page(HistoryEntry);
 export type HistoryPage = z.infer<typeof HistoryPage>;
+
+// ---------------------------------------------------------------- escalate
+
+/**
+ * `POST /api/items/:id/escalate` (capture-classify.md 5.5, ADR-032): a new project or area linked to
+ * the item. `baseVersion` is required for an inbox entry (it first becomes a document) and ignored
+ * otherwise (checked by the API); `deadline` and `areaIds` only with `to: "project"`.
+ */
+export const EscalateBody = z
+  .strictObject({
+    to: z.enum(['project', 'area']),
+    title: CreateProjectBody.shape.title,
+    description: CreateProjectBody.shape.description,
+    deadline: CreateProjectBody.shape.deadline,
+    areaIds: CreateProjectBody.shape.areaIds,
+    baseVersion: BaseVersion.optional(),
+  })
+  .refine((b) => b.to === 'project' || (b.deadline === undefined && b.areaIds === undefined));
+export type EscalateBody = z.infer<typeof EscalateBody>;
+
+/** The answer (201): the new project or area, the link to the item, the item in its (new) kind's shape. */
+export const EscalateResult = z.union([
+  z.object({ project: Project, link: Link, item: AnyItem }),
+  z.object({ area: Area, link: Link, item: AnyItem }),
+]);
+export type EscalateResult = z.infer<typeof EscalateResult>;

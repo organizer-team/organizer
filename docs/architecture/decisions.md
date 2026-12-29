@@ -968,7 +968,7 @@ function only stores them; the answer lists `warnings` (`description_truncated`)
 
 ## ADR-032: Escalation to a new project or area
 
-- Status: Accepted (2026-12-28; decision 9); not implemented
+- Status: Accepted (2026-12-28; decision 9); implemented (2026-12-29)
 - Date: 2026-12-28
 
 Decision: from any item the user creates a NEW project or area (an inbox entry first becomes a document);

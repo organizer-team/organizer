@@ -131,6 +131,72 @@ async function setProjectStatus(
   return rows[0];
 }
 
+/**
+ * `POST /api/projects` in the caller's transaction (also escalate, capture-classify.md 5.5): appended
+ * to Active; `areaIds` linked in the same transaction (an invisible or trashed area 404, another
+ * space's 422 cross_space).
+ */
+export async function createProject(trx: Transaction<DB>, body: CreateProjectBody) {
+  await requireLiveSpace(trx, body.spaceId);
+  // Areas: visible and not trashed (404), of this space (422 cross_space).
+  for (const areaId of body.areaIds ?? []) {
+    const area = await getLive(trx, 'area', areaId);
+    if (area.space_id !== body.spaceId) throw crossSpace();
+  }
+  const project = await trx
+    .insertInto('projects')
+    .values({
+      space_id: body.spaceId,
+      title: body.title,
+      description: body.description ?? '',
+      deadline: body.deadline ?? null,
+      position: await appendInList(trx, 'project', body.spaceId),
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+  // PA-03: link the project to its areas in the same transaction. The project's chips keep the
+  // order of areaIds; on each area's side the project is appended.
+  let projectPosition: string | null = null;
+  for (const areaId of body.areaIds ?? []) {
+    projectPosition = positionAfter(projectPosition);
+    const { rows } = await sql<{ p: string | null }>`
+        select max(area_position) filter (where is_valid_position(area_position)) as p
+          from project_areas where area_id = ${areaId}`.execute(trx);
+    let areaPosition: string;
+    try {
+      areaPosition = positionAfter(rows[0]?.p ?? null);
+    } catch {
+      areaPosition = positionAfter(null);
+    }
+    await trx
+      .insertInto('project_areas')
+      .values({
+        space_id: body.spaceId,
+        project_id: project.id,
+        area_id: areaId,
+        project_position: projectPosition,
+        area_position: areaPosition,
+      })
+      .execute();
+  }
+  return project;
+}
+
+/** `POST /api/areas` in the caller's transaction (also escalate): appended to the areas. */
+export async function createArea(trx: Transaction<DB>, body: CreateAreaBody) {
+  await requireLiveSpace(trx, body.spaceId);
+  return trx
+    .insertInto('areas')
+    .values({
+      space_id: body.spaceId,
+      title: body.title,
+      description: body.description ?? '',
+      position: await appendInList(trx, 'area', body.spaceId),
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow();
+}
+
 /** `now`: the clock of the list cards' local day (`include`, `tz`; default `Date.now`). */
 export function registerParaRoutes(
   app: FastifyInstance,
@@ -145,51 +211,7 @@ export function registerParaRoutes(
   app.post('/api/projects', async (request, reply) => {
     const me = currentUser(request);
     const body = parse(CreateProjectBody, request.body);
-    const row = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, body.spaceId);
-      // Areas: visible and not trashed (404), of this space (422 cross_space).
-      for (const areaId of body.areaIds ?? []) {
-        const area = await getLive(trx, 'area', areaId);
-        if (area.space_id !== body.spaceId) throw crossSpace();
-      }
-      const project = await trx
-        .insertInto('projects')
-        .values({
-          space_id: body.spaceId,
-          title: body.title,
-          description: body.description ?? '',
-          deadline: body.deadline ?? null,
-          position: await appendInList(trx, 'project', body.spaceId),
-        })
-        .returningAll()
-        .executeTakeFirstOrThrow();
-      // PA-03: link the project to its areas in the same transaction. The project's chips keep the
-      // order of areaIds; on each area's side the project is appended.
-      let projectPosition: string | null = null;
-      for (const areaId of body.areaIds ?? []) {
-        projectPosition = positionAfter(projectPosition);
-        const { rows } = await sql<{ p: string | null }>`
-          select max(area_position) filter (where is_valid_position(area_position)) as p
-            from project_areas where area_id = ${areaId}`.execute(trx);
-        let areaPosition: string;
-        try {
-          areaPosition = positionAfter(rows[0]?.p ?? null);
-        } catch {
-          areaPosition = positionAfter(null);
-        }
-        await trx
-          .insertInto('project_areas')
-          .values({
-            space_id: body.spaceId,
-            project_id: project.id,
-            area_id: areaId,
-            project_position: projectPosition,
-            area_position: areaPosition,
-          })
-          .execute();
-      }
-      return project;
-    });
+    const row = await tx(me.id, (trx) => createProject(trx, body));
     return reply.code(201).send(toProject(row));
   });
 
@@ -250,19 +272,7 @@ export function registerParaRoutes(
   app.post('/api/areas', async (request, reply) => {
     const me = currentUser(request);
     const body = parse(CreateAreaBody, request.body);
-    const row = await tx(me.id, async (trx) => {
-      await requireLiveSpace(trx, body.spaceId);
-      return trx
-        .insertInto('areas')
-        .values({
-          space_id: body.spaceId,
-          title: body.title,
-          description: body.description ?? '',
-          position: await appendInList(trx, 'area', body.spaceId),
-        })
-        .returningAll()
-        .executeTakeFirstOrThrow();
-    });
+    const row = await tx(me.id, (trx) => createArea(trx, body));
     return reply.code(201).send(toArea(row));
   });
 

@@ -702,12 +702,29 @@ export type RevisionParams = z.infer<typeof RevisionParams>;
  * the object's fields it may hold `deletedAt` (moved to or out of the trash) and, for documents,
  * `content` (a content checkpoint). Changes to fields the API does not expose are not listed.
  */
+/**
+ * The kind of a revision's snapshot (`revisions.entity_type`, capture-classify.md 7): an item's history
+ * lists the revisions of every kind it had; a project's, area's or folder's is always its own kind.
+ */
+export const RevisionEntityKind = z.enum([
+  'inbox',
+  'document',
+  'task',
+  'event',
+  'project',
+  'area',
+  'folder',
+]);
+export type RevisionEntityKind = z.infer<typeof RevisionEntityKind>;
+
 export const RevisionSummary = z.object({
   version: z.number().int().min(1),
   authorIds: z.array(z.uuid()),
   changedFields: z.array(z.string()),
   createdAt: Timestamp,
   kind: RevisionKind,
+  /** The snapshot's kind; `changedFields` are that kind's API names. */
+  entityKind: RevisionEntityKind,
   /** A document's "Save version" (a manual checkpoint); absent for every other revision. */
   manual: z.literal(true).optional(),
 });
@@ -741,6 +758,18 @@ export const RevisionDetail = z.union([
   DocumentRevision,
 ]);
 export type RevisionDetail = z.infer<typeof RevisionDetail>;
+
+/**
+ * `GET /api/<item kind>/:id/revisions/:version` and `GET /api/items/:id/revisions/:version`: the
+ * snapshot in its own kind's shape (also a kind the item no longer has), keyed by `entityKind`.
+ */
+export const ItemRevision = z.discriminatedUnion('entityKind', [
+  DocumentRevision.extend({ entityKind: z.literal('document') }),
+  TaskRevision.extend({ entityKind: z.literal('task') }),
+  EventRevision.extend({ entityKind: z.literal('event') }),
+  InboxEntryRevision.extend({ entityKind: z.literal('inbox') }),
+]);
+export type ItemRevision = z.infer<typeof ItemRevision>;
 
 /**
  * `POST …/revisions/:version/restore` answer: the object, plus `movedToInbox: true` (an item whose

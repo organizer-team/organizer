@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AreaLinksResponse,
   CreateLinkBody,
+  EscalateBody,
   HistoryEntry,
   HistoryPage,
   ItemLinksResponse,
@@ -120,7 +121,14 @@ describe('undo and history', () => {
     expect(UndoLinkResponse.safeParse({}).success).toBe(false);
   });
   it('HistoryEntry is a revision summary or a link entry', () => {
-    const rev = { version: 1, authorIds: [id], changedFields: [], createdAt: at, kind: 'edit' };
+    const rev = {
+      version: 1,
+      authorIds: [id],
+      changedFields: [],
+      createdAt: at,
+      kind: 'edit',
+      entityKind: 'project',
+    };
     const link = {
       kind: 'link',
       op: 'linked',
@@ -183,5 +191,25 @@ describe('PATCH of items', () => {
   it('no longer takes position', () => {
     expect(UpdateDocumentBody.safeParse({ baseVersion: 1, position: 'a1' }).success).toBe(false);
     expect(UpdateEventBody.safeParse({ baseVersion: 1, position: 'a1' }).success).toBe(false);
+  });
+});
+
+describe('EscalateBody (capture-classify.md 5.5)', () => {
+  const area = '3f1e7d0c-2b8a-4c1e-9f3a-1d2c3b4a5e6f';
+  it.each([
+    [{ to: 'project', title: 'P' }, true],
+    [{ to: 'area', title: 'A', description: 'd', baseVersion: 2 }, true],
+    [{ to: 'project', title: 'P', deadline: '2027-01-01', areaIds: [area] }, true],
+    [{ to: 'project', title: 'P', deadline: null }, true],
+    [{ to: 'area', title: 'A', deadline: '2027-01-01' }, false],
+    [{ to: 'area', title: 'A', deadline: null }, false],
+    [{ to: 'area', title: 'A', areaIds: [] }, false],
+    [{ to: 'folder', title: 'F' }, false],
+    [{ to: 'project', title: '  ' }, false],
+    [{ to: 'project' }, false],
+    [{ to: 'project', title: 'P', baseVersion: 0 }, false],
+    [{ to: 'project', title: 'P', spaceId: area }, false],
+  ])('%j → %s', (body, ok) => {
+    expect(EscalateBody.safeParse(body).success).toBe(ok);
   });
 });

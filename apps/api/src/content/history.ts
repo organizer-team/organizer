@@ -128,16 +128,21 @@ export interface RevisionRow {
   source: string;
   restored_from: number | null;
   snapshot: Record<string, unknown>;
+  /** The snapshot's kind (`revisions.entity_type`); absent in container history rows (their own kind). */
+  entity_type?: Kind;
 }
 
 /** The summary of a revision in API form (without the snapshot). */
 export function toSummary(kind: Kind, r: RevisionRow) {
+  // an item's history lists every kind it had (capture-classify.md 7): each revision in its own kind
+  const own = r.entity_type ?? kind;
   return {
     version: r.version,
     authorIds: r.author_ids,
-    changedFields: apiFields(kind, r.changed_fields),
+    changedFields: apiFields(own, r.changed_fields),
     createdAt: new Date(r.created_at).toISOString(),
     kind: revisionKind(r.restored_from, r.source),
+    entityKind: own,
     // a "Save version" (manual checkpoint) is marked; absent for every other revision (a collab
     // content restore is also written with an initiator, source 'manual', but has restored_from)
     ...(r.source === 'manual' && r.restored_from === null ? { manual: true as const } : {}),
@@ -164,37 +169,43 @@ export async function documentContentAt(
   return rows[0]?.content ?? [];
 }
 
-/** Revisions of an object, newest first, below version `before` (if given). RLS: any member. */
+/**
+ * Revisions of an object, newest first, below version `before` (if given). `kind` null: every kind
+ * of the id (an item's history across type changes, capture-classify.md 7; one version line per id,
+ * ADR-035). RLS: any member (also the revisions of a kind the item no longer has).
+ */
 export async function listRevisions(
   trx: Transaction<DB>,
-  kind: Kind,
+  kind: Kind | null,
   id: string,
   before: number | undefined,
   limit: number,
 ): Promise<RevisionRow[]> {
   const { rows } = await sql<RevisionRow>`
-    select version, author_ids, changed_fields, created_at, source, restored_from, snapshot
+    select version, author_ids, changed_fields, created_at, source, restored_from, snapshot,
+           entity_type::text as entity_type
       from revisions
-     where entity_type = ${kind}::entity_type and entity_id = ${id}
+     where entity_id = ${id}
+       ${kind === null ? sql`` : sql`and entity_type = ${kind}::entity_type`}
        ${before === undefined ? sql`` : sql`and version < ${before}`}
      order by version desc
      limit ${limit}`.execute(trx);
   return rows;
 }
 
-/** One revision of an object, or 404. */
+/** One revision of an object, or 404. `kind` null: of any kind (an item's history, see `listRevisions`). */
 export async function getRevision(
   trx: Transaction<DB>,
-  kind: Kind,
+  kind: Kind | null,
   id: string,
   version: number,
 ): Promise<RevisionRow> {
   const { rows } = await sql<RevisionRow>`
-    select version, author_ids, changed_fields, created_at, source, restored_from, snapshot
+    select version, author_ids, changed_fields, created_at, source, restored_from, snapshot,
+           entity_type::text as entity_type
       from revisions
-     where entity_type = ${kind}::entity_type and entity_id = ${id} and version = ${version}`.execute(
-    trx,
-  );
+     where entity_id = ${id} and version = ${version}
+       ${kind === null ? sql`` : sql`and entity_type = ${kind}::entity_type`}`.execute(trx);
   if (!rows[0]) throw notFound();
   return rows[0];
 }

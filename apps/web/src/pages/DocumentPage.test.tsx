@@ -49,6 +49,7 @@ const rev = (version: number, over: Partial<RevisionSummary> = {}): RevisionSumm
   changedFields: ['content'],
   createdAt: `2026-12-0${Math.min(version, 9)}T10:00:00.000Z`,
   kind: 'checkpoint',
+  entityKind: 'document',
   ...over,
 });
 
@@ -563,6 +564,40 @@ describe('DocumentPage', () => {
         expect(within(panel).getAllByRole('button', { name: /2026/ })).toHaveLength(4),
       );
       expect(calls.map((c) => c.path)).toContain('revisions?cursor=c1');
+    });
+
+    it('shows only document revisions: other kinds have no row, preview or restore', async () => {
+      const { calls } = docServer(sampleDoc(), {
+        pages: [
+          {
+            // the first page has only other kinds: the next one is read at once
+            items: [
+              rev(5, { kind: 'edit', changedFields: ['dueDate'], entityKind: 'task' }),
+              rev(4, { kind: 'edit', changedFields: ['text'], entityKind: 'inbox' }),
+            ],
+            nextCursor: 'c1',
+          },
+          {
+            items: [
+              rev(3, { kind: 'edit', changedFields: ['title'], authorIds: [uuid(78)] }),
+              rev(2, { kind: 'edit', changedFields: ['kind'], entityKind: 'task' }),
+              rev(1, { kind: 'edit', changedFields: [] }),
+            ],
+            nextCursor: null,
+          },
+        ],
+      });
+      renderPage();
+      const panel = await openHistory();
+      await waitFor(() =>
+        expect(within(panel).getAllByRole('button', { name: /2026/ })).toHaveLength(2),
+      );
+      const rows = within(panel).getAllByRole('button', { name: /2026/ });
+      expect(rows[0]).toHaveTextContent('Title');
+      expect(calls.map((c) => c.path)).toEqual(
+        expect.arrayContaining(['revisions?cursor=', 'revisions?cursor=c1']),
+      );
+      expect(within(panel).queryByRole('button', { name: 'Load more' })).toBeNull();
     });
 
     it('preview: the version read only with Back to current; restore when alone', async () => {

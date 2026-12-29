@@ -123,9 +123,6 @@ check (not dormant or (home = 'inbox' and folder_id is null and archived_at is n
   `t3_bump` (`bump_version`), `t9_revision` (`write_revision`) and `t9_notify` (`notify_change`) of the
   switchable tables get `WHEN (not new.dormant)` on UPDATE, so the update that puts a row to
   sleep fires none of them; `t1_archived` needs no exception (an archived item cannot change kind).
-  Open for PR 8 (as built in 0006): the INSERT and DELETE firings of `t9_notify` are unconditional, so a
-  dormant row inserted by a kind change would send `<kind>.created`, and delete forever sends a
-  `<kind>.deleted` for the dormant kind's row too (the cascade deletes it); PR 8 handles both.
 - **The kind-change marker.** The normal triggers alone would get the new kind's write wrong: a switch back
   without `fields` changes no column of the woken row (it is already in the Inbox by CHECK), so
   `bump_version` would not bump (it bumps only when `meta_changed_fields` is non-empty) and
@@ -355,6 +352,16 @@ baseVersion }` → 201 `{ project | area, link, item }`.
 - The item keeps its id, kind, home and content. A project or area is never turned back into an item;
   deleting one is the normal delete (the item and its link stay; the link is hidden with the project).
 - Defaults in the dialog: title = the item's title, description empty.
+- Implementation note (PR 11): `apps/api/src/routes/items.ts`, shapes `EscalateBody`, `EscalateResult`
+  in `@organizer/shared` `links.ts`. Strict body; `deadline` and `areaIds` only with `to: "project"` (else
+  400); title and description rules of `POST /api/projects|areas`. In one `withUserTx`: the item is locked
+  first (not visible or trashed 404, a viewer 403, archived itself or under an archived folder 409
+  `archived`); an inbox entry then needs `baseVersion` (missing 400) and goes through `changeKind` with
+  `kind: "document"` and no `fields` (too high 422, stale 409 `conflict` like 5.2); then
+  `createProject` / `createArea` (the code of `POST /api/projects|areas`, `routes/para.ts`) and `addLink`
+  (`content/links.ts`: appended, `link_log`, `link.created`). Any error rolls the whole transaction back
+  (no type change, no project or area, no link). The answer's `item` is in its (new) kind's shape, `link`
+  the `Link` of `POST /api/links`. No schema change.
 
 ## 6. Field carry-over (decision 8)
 
@@ -409,7 +416,17 @@ override them.
   that version itself and writes the `restore_marks` row directly (security definer), so a caller cannot
   restore other values; `mark_restore` is unchanged. The route is the current kind's
   `POST /api/<kind>/:id/revisions/:version/restore`; the answer is the snapshot's kind's shape with
-  `movedToInbox: true`. The revision list with `entityKind` and `GET /api/items/:id/revisions` stay PR 10.
+  `movedToInbox: true`.
+- Implementation note (PR 10): `GET /api/documents|tasks|events|inbox-entries/:id/revisions` (the path kind
+  must be the item's live kind, else 404) and the alias `GET /api/items/:id/revisions` (kind from
+  `entities`; a project, area or folder id 400) list every revision of the id, newest first, with
+  `entityKind` (the revision's `entity_type`) and `changedFields` in that kind's API names; project, area
+  and folder revisions carry their own kind. `GET …/revisions/:version` (and
+  `GET /api/items/:id/revisions/:version`) maps the snapshot with its own kind's mapper (Zod
+  `ItemRevision`, a union keyed by `entityKind`), also for a kind the item no longer has. The
+  `revisions_select` policy (members) already shows the revisions of a dormant kind: no migration. The
+  "`mark_restore` extended" of section 16 item 10 was not needed: `change_item_kind` writes the
+  `restore_marks` row itself (PR 8).
 
 ## 8. Live updates
 
