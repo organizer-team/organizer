@@ -8,6 +8,7 @@ import {
   RevisionsPage,
   RevisionSummary,
   RevisionVersion,
+  ItemRevision,
   TaskRevision,
 } from './content.js';
 
@@ -19,6 +20,7 @@ const summary = {
   changedFields: ['title'],
   createdAt: ts,
   kind: 'edit',
+  entityKind: 'task',
 };
 const base = {
   id,
@@ -72,6 +74,23 @@ describe('history schemas', () => {
     expect(RevisionSummary.safeParse({ ...summary, authorIds: ['x'] }).success).toBe(false);
     expect(RevisionsPage.parse({ items: [summary], nextCursor: null }).items).toHaveLength(1);
     expect(RevisionsPage.safeParse({ items: [summary] }).success).toBe(false);
+    for (const entityKind of ['inbox', 'document', 'event', 'project', 'area', 'folder']) {
+      expect(RevisionSummary.safeParse({ ...summary, entityKind }).success).toBe(true);
+    }
+    expect(RevisionSummary.safeParse({ ...summary, entityKind: 'space' }).success).toBe(false);
+    expect(RevisionSummary.safeParse({ ...summary, entityKind: undefined }).success).toBe(false);
+  });
+
+  it('ItemRevision: the snapshot in the shape of its entityKind', () => {
+    expect(ItemRevision.parse({ ...summary, snapshot: task }).snapshot).toEqual(task);
+    const doc = { ...base, home: 'inbox', folderId: null, title: '', position: 'a0' };
+    expect(
+      ItemRevision.parse({ ...summary, entityKind: 'document', snapshot: doc }).snapshot,
+    ).toEqual(doc);
+    expect(ItemRevision.safeParse({ ...summary, snapshot: doc }).success).toBe(false);
+    expect(
+      ItemRevision.safeParse({ ...summary, entityKind: 'project', snapshot: doc }).success,
+    ).toBe(false);
   });
 
   it('RevisionDetail keeps the whole snapshot of its kind', () => {

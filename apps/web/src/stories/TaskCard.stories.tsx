@@ -89,6 +89,7 @@ function panelScreen(
                 changedFields: ['dueDate'],
                 createdAt: '2026-12-20T10:00:00Z',
                 kind: 'edit',
+                entityKind: 'task',
               },
               {
                 version: 1,
@@ -96,6 +97,7 @@ function panelScreen(
                 changedFields: [],
                 createdAt: '2026-12-12T10:00:00Z',
                 kind: 'edit',
+                entityKind: 'task',
               },
             ],
             nextCursor: null,

@@ -61,6 +61,7 @@ const revisions = {
       changedFields: ['content'],
       createdAt: '2026-12-05T10:00:00.000Z',
       kind: 'checkpoint',
+      entityKind: 'document',
       manual: true,
     },
     {
@@ -69,6 +70,7 @@ const revisions = {
       changedFields: ['title'],
       createdAt: '2026-12-04T09:00:00.000Z',
       kind: 'edit',
+      entityKind: 'document',
     },
     {
       version: 3,
@@ -76,6 +78,7 @@ const revisions = {
       changedFields: ['content'],
       createdAt: '2026-12-03T18:30:00.000Z',
       kind: 'checkpoint',
+      entityKind: 'document',
     },
   ],
   nextCursor: 'more',

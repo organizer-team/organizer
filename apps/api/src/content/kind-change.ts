@@ -53,7 +53,7 @@ export async function itemKindOf(trx: Transaction<DB>, id: string): Promise<Swit
 }
 
 /** The live row of item `id` locked (404 / 403 as `lockLive`), 409 archived (itself or its folder chain). */
-async function lockEditable<K extends ItemKind>(
+export async function lockEditable<K extends ItemKind>(
   trx: Transaction<DB>,
   kind: K,
   id: string,
@@ -237,7 +237,7 @@ export async function changeKind(
   return { row: next, kind: body.kind, previousKind: from, carried, warnings };
 }
 
-async function readLive(
+export async function readLive(
   trx: Transaction<DB>,
   kind: ItemKind,
   id: string,

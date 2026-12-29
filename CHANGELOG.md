@@ -1,5 +1,57 @@
 # Changelog
 
+## 2026-12-29 · Capture-classify PR 10+11: history across kinds and escalate
+
+Not committed yet.
+
+**Changes**
+
+- Already there from PR 8+9 (not redone): cross-kind restore through `change_item_kind(…,
+  p_restore_version)` (one revision, `op = restore`, `movedToInbox: true`), `kind` in the type change's
+  `changedFields`; `mark_restore` needed no extension (`change_item_kind` writes `restore_marks` itself).
+- History (PR 10, capture-classify §7): `GET /api/<kind>/:id/revisions` of an item lists every revision
+  of the id across kinds; every revision summary (all seven kinds, also link-history rows' revisions)
+  carries `entityKind`, `changedFields` in that revision's kind's names. `GET …/revisions/:version`
+  maps the snapshot by its own kind plus `entityKind`, also for a kind the item no longer has. Aliases
+  `GET /api/items/:id/revisions` and `GET /api/items/:id/revisions/:version`. Zod `RevisionEntityKind`,
+  `ItemRevision` in `@organizer/shared`. No schema change (`revisions_select` already shows a dormant
+  kind's revisions).
+- Escalate (PR 11, §5.5, ADR-032): `POST /api/items/:id/escalate { to, title, description?, deadline?,
+  areaIds?, baseVersion? }` → 201 `{ project | area, link, item }` in one transaction: an inbox entry
+  first becomes a document (type change with carry-over, `baseVersion` required, stale 409, too high
+  422), other kinds unchanged; then the project or area (create code moved into `createProject` /
+  `createArea` in `routes/para.ts`, same behaviour), then the link through `addLink`. Viewer 403, not
+  visible or trashed 404, archived 409 `archived`; `deadline` / `areaIds` with `to: "area"` 400; any
+  failure creates nothing. Zod `EscalateBody`, `EscalateResult`.
+- Web: the task and document history panels keep only their own kind's revisions (`ownKindPage`; an
+  emptied page follows `nextCursor`), so nothing new is shown yet; e2e mock revisions carry
+  `entityKind`.
+- Tests: `history-kinds.db.test.ts`, `escalate.db.test.ts` (each kind × project and area, inbox →
+  document, conflicts, rollback, `cross_space`, archived, live messages), shared shape tests, TaskPanel
+  and DocumentPage mixed-kind lists.
+- Docs: `CLAUDE.md` (History, escalate route); capture-classify.md stale "Open for PR 8" paragraph of
+  §2.2 removed, notes in §5.5 and §7; decisions.md ADR-032 implemented (2026-12-29).
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after review round 1 fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (4 s).
+- `pnpm test`: exit 0 (65 s): api 545/545, web 606/606, shared 240/240, collab 47/47, rules 213/213,
+  tokens 136/136, auth 27/27, db 13/13, editor 11/11.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 498/498 (28 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 138 passed, 3 skipped (42 s).
+- `pnpm lint` exit 0 (18 s); `pnpm typecheck` exit 0 (28 s); `pnpm format:check` exit 0 (11 s).
+- strict-reviewer: round 1 REJECTED (web history panels offered restore and preview of other kinds'
+  revisions), round 2 APPROVED.
+
+**Open**
+
+- Review minors left: `ownKindPage` duplicated in `api/task.ts` and `api/documents.ts`; its page loop
+  has no cap; the TaskPanel mixed-kind fixture orders kinds unrealistically.
+- Web UI for cross-kind history and escalate (PR 13).
+- The PR 8+9 entry's commit line is still "Not committed yet." (a later housekeeping entry).
+
 ## 2026-12-29 · Capture-classify PR 8+9: type change, Send and collab (migration 0010)
 
 Not committed yet.

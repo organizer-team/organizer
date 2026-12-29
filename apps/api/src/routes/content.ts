@@ -23,6 +23,7 @@ import {
   HistoryPage,
   InboxEntry,
   InboxEntryRevision,
+  ItemRevision,
   ListQuery,
   MoveItemBody,
   ProjectRevision,
@@ -66,6 +67,7 @@ import {
   restoreVersion,
   toHistoryEntry,
   toSummary,
+  type RevisionRow,
 } from '../content/history.js';
 import { derivedColumns, EVENT_FIELD_COLUMNS, localOf, writeDerivedOf } from '../content/events.js';
 import { deleteSeriesScope, patchSeries, patchSeriesScope } from '../content/series.js';
@@ -194,6 +196,30 @@ const ITEM_MAPPERS: ItemMappers = {
   inbox: toInboxEntry,
 };
 
+/** An item's revision list page (`listRevisions` of every kind): each summary in its own kind. */
+export const itemRevisionsPage = (rows: RevisionRow[], limit: number) =>
+  RevisionsPage.parse(
+    toPage(
+      rows,
+      limit,
+      (r) => toSummary(r.entity_type ?? 'document', r),
+      (r) => [r.version],
+    ),
+  );
+
+/**
+ * One revision of an item in the shape of the snapshot's own kind plus `entityKind` (capture-classify.md
+ * 7): never content, ydoc, plain_text or search (the kind's mapper).
+ */
+export function itemRevisionDetail(rev: RevisionRow) {
+  const k = rev.entity_type as ItemKind;
+  const map = ITEM_MAPPERS[k] as (row: RowOf[ItemKind]) => unknown;
+  return ItemRevision.parse({
+    ...toSummary(k, rev),
+    snapshot: map(rev.snapshot as unknown as RowOf[ItemKind]),
+  });
+}
+
 /** API field of a PATCH body → the columns it writes (for the conflict check). */
 export const FIELD_COLUMNS = {
   document: { title: ['title'] },
@@ -274,7 +300,7 @@ export function checkPosition(position: string | undefined): void {
 // Cursor shapes: the sort key of the last item on the page.
 const PosCursor = z.tuple([z.string(), z.uuid()]);
 const TimeCursor = z.tuple([z.iso.datetime({ offset: true }), z.uuid()]);
-const VersionCursor = z.tuple([z.number().int().min(1).max(2147483647)]);
+export const VersionCursor = z.tuple([z.number().int().min(1).max(2147483647)]);
 /** Container history: `created_at` (UTC, microseconds), 0 revision / 1 link entry, version or log id. */
 const HistoryCursor = z.tuple([
   z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/),
@@ -437,26 +463,23 @@ export function registerContentRoutes(
         return HistoryPage.parse(toPage(rows, q.limit, (r) => toHistoryEntry(kind, r), historyKey));
       }
       const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, VersionCursor);
+      // an item: every revision of the id, of every kind it had (capture-classify.md 7)
       const rows = await tx(me.id, async (trx) => {
         await getLive(trx, kind, id);
-        return listRevisions(trx, kind, id, after?.[0], q.limit + 1);
+        return listRevisions(trx, null, id, after?.[0], q.limit + 1);
       });
-      return RevisionsPage.parse(
-        toPage(
-          rows,
-          q.limit,
-          (r) => toSummary(kind, r),
-          (r) => [r.version],
-        ),
-      );
+      return itemRevisionsPage(rows, q.limit);
     });
     app.get(`/api/${path}/:id/revisions/:version`, async (request) => {
       const me = currentUser(request);
       const { id, version } = parse(RevisionParams, request.params);
+      const item = kind !== 'project' && kind !== 'area' && kind !== 'folder';
       const rev = await tx(me.id, async (trx) => {
         await getLive(trx, kind, id);
-        return getRevision(trx, kind, id, version);
+        return getRevision(trx, item ? null : kind, id, version);
       });
+      // an item: the snapshot in its own kind's shape, also a kind the item no longer has
+      if (item) return itemRevisionDetail(rev);
       // The snapshot has the table's columns (timestamps as JSON strings): the object's mapper
       // gives it the object's API shape, without content, ydoc, plain_text or search.
       return Detail.parse({

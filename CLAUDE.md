@@ -462,7 +462,14 @@ newSeries }`; DELETE `following` only ends the old series → `{ event }`. On th
   (`POST /api/<kind>/:id/revisions/:version/restore`, the item's current kind in the path) of a snapshot
   of another kind is a type change (`change_item_kind` with the version: the snapshot's values, one
   revision `op = restore`, into the Inbox) and answers in the snapshot's kind's shape with
-  `movedToInbox: true`. Revision `changedFields` name `kind` (and `home`); Activity shows a type change
+  `movedToInbox: true`. `POST /api/items/:id/escalate { to: project | area, title, description?,
+deadline?, areaIds?, baseVersion? }` (5.5, ADR-032; Zod `EscalateBody`, `EscalateResult` in `links.ts`)
+  → 201 `{ project | area, link, item }` in one transaction: an inbox entry first becomes a document (the
+  type change above, no `fields`; `baseVersion` required, missing 400, stale 409, too high 422), other
+  kinds keep kind, id, home and content (`baseVersion` ignored); then the project (Active, appended,
+  `areaIds` as `POST /api/projects`) or area (appended) and the link appended (`addLink`: `link_log`,
+  `link.created`); `deadline` / `areaIds` with `to: "area"` 400; any failure creates nothing.
+  Revision `changedFields` name `kind` (and `home`); Activity shows a type change
   as an `edited` entry and names every item target by its live kind (an untitled inbox entry adds
   `target.firstLine`).
 - Calendar (`apps/api/src/routes/calendar.ts`, helpers `content/calendar.ts`, shapes in `@organizer/shared`
@@ -646,12 +653,16 @@ projects, areas }` (no `hiddenArchivedCount`: an item's chips list archived proj
   documents in Resources not directly in it (422 `invalid_request`; a task or event too, 0008), no duplicate (409 `already_linked`);
   existing links are never rechecked and stay (hidden) when an end is trashed or leaves Resources.
 - History (H1–H4): `GET /api/<kind>/:id/revisions` (any member; paginated like lists, newest first) →
-  items `{ version, authorIds, changedFields, createdAt, kind }`, `kind` = `restore` (restored_from set) |
-  `checkpoint` (source checkpoint/manual) | `edit`; `changedFields` in API names (plus `deletedAt`, and
-  `content` for documents); `<kind>` includes projects, areas and folders, whose lists also merge their
+  items `{ version, authorIds, changedFields, createdAt, kind, entityKind }`, `kind` = `restore` (restored_from set) |
+  `checkpoint` (source checkpoint/manual) | `edit`; `entityKind` the snapshot's kind (`revisions.entity_type`);
+  `changedFields` in that kind's API names (plus `deletedAt`, and
+  `content` for documents); an item's list (documents, tasks, events, inbox entries; the path kind must be its
+  live kind, else 404) has every revision of the id, of every kind it had (capture-classify.md 7), also
+  through the alias `GET /api/items/:id/revisions[/:version]` (kind from `entities`, a project, area or
+  folder id 400); `<kind>` includes projects, areas and folders, whose lists also merge their
   `link_log` entries (as owner or target) by `createdAt` desc: `{ kind: "link", op: linked|unlinked,
 target: { type, id } (the other end), authorIds, createdAt, logId }` (Zod `HistoryEntry`). `GET …/revisions/:version` adds `snapshot` (the object's API shape, never
-  content/ydoc). `POST …/revisions/:version/restore` `{ baseVersion }` (editor, owner) → 200 object: a new
+  content/ydoc; an item's in its snapshot's own kind's shape, also a kind it no longer has: Zod `ItemRevision`). `POST …/revisions/:version/restore` `{ baseVersion }` (editor, owner) → 200 object: a new
   version (`restore_revision`) with the snapshot's fields and home (`home`, `folderId`), never `deleted_at`;
   documents only title, home, folder, position (metadata only: content is restored through collab, ADR-018). Current version above `baseVersion`: 409 conflict (PATCH shape; fields changed
   since; if only fields the API does not expose changed, `conflictingFields` is `["version"]`); below: 422; a snapshot folder that differs from the current one must be live (409 `parent_trashed`, 422 `cross_space`); unknown
