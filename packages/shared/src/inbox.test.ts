@@ -4,6 +4,8 @@ import {
   firstLineOf,
   InboxEntry,
   InboxItem,
+  KindBatchBody,
+  KindBatchResponse,
   inboxEntryLabel,
   SearchItem,
   TrashItem,
@@ -100,5 +102,22 @@ describe('inbox entry limits count code points (ADR-038c)', () => {
     expect(CreateInboxEntryBody.safeParse(ok).success).toBe(true);
     expect(CreateInboxEntryBody.safeParse({ ...ok, text: '😀'.repeat(10001) }).success).toBe(false);
     expect(CreateInboxEntryBody.safeParse({ ...ok, title: '😀'.repeat(201) }).success).toBe(false);
+  });
+
+  it('KindBatchBody: 1–100 entries of any switchable kind, today optional; no fields', () => {
+    const e = { id, kind: 'task', baseVersion: 1 };
+    expect(KindBatchBody.parse({ items: [e], today: '2026-12-29' }).items).toHaveLength(1);
+    expect(KindBatchBody.safeParse({ items: [] }).success).toBe(false);
+    expect(KindBatchBody.safeParse({ items: Array(101).fill(e) }).success).toBe(false);
+    expect(KindBatchBody.safeParse({ items: [{ ...e, kind: 'project' }] }).success).toBe(false);
+    expect(KindBatchBody.safeParse({ items: [{ ...e, fields: {} }] }).success).toBe(false);
+    expect(
+      KindBatchResponse.parse({
+        results: [
+          { ok: true, item: entry, previousKind: 'task', carried: [], warnings: [] },
+          { error: 'conflict', current: null },
+        ],
+      }).results,
+    ).toHaveLength(2);
   });
 });

@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { e2eInbox, e2eProject, FAMILY, mockApi, mockOidc, pushStream, signedIn } from './mock.ts';
 
-// The Inbox and the sidebar counts against Main.dc.html and Sidebar.dc.html: the capture field's
-// type dropdown, the row menu, the subtitle and meta lines, and the counts after a change.
+// The Inbox and the sidebar counts against docs/mockups/inbox and Sidebar.dc.html: capture (New →
+// Capture, N), Type ▾ and Ready per kind, File all ready, the row menu, the subtitle and meta lines,
+// and the counts after a change.
 test.use({ viewport: { width: 1440, height: 900 }, timezoneId: 'UTC' });
 
 const NOW = '2026-12-22T15:30:00.000Z';
@@ -27,9 +28,13 @@ function inboxRows() {
   ];
 }
 
-async function openInbox(page: import('@playwright/test').Page) {
+async function openInbox(
+  page: import('@playwright/test').Page,
+  resources: Record<string, unknown>[] = [],
+) {
   const api = await mockApi(page, {
     now: NOW,
+    resources,
     inbox: inboxRows(),
     members: [
       { userId: ME, name: 'Alex Morgan', email: 'a@x.test', avatarUrl: null, role: 'owner' },
@@ -43,68 +48,129 @@ async function openInbox(page: import('@playwright/test').Page) {
 
 test('subtitle, row meta and footer as in the mockup', async ({ page }) => {
   await openInbox(page);
-  await expect(page.getByText('4 items waiting to be sorted · newest first')).toBeVisible();
+  await expect(page.getByText('4 items · 4 ready · newest first')).toBeVisible();
   const list = page.getByRole('region', { name: 'Inbox items' });
   await expect(list.getByText('Task · added 10 min ago by you')).toBeVisible();
   await expect(list.getByText('Document · added 1 h ago by Anna')).toBeVisible();
   await expect(list.getByText('Event · Fri 8 Jan, 15:30 · added yesterday')).toBeVisible();
   await expect(list.getByText('Task · due Tue 22 Dec · added 2 days ago')).toBeVisible();
-  // Move to… (a folder) only on the document row: tasks and events have no folder (ADR-037)
-  await expect(list.getByRole('button', { name: 'Move to…' })).toHaveCount(1);
-  await expect(
-    list
-      .getByRole('listitem')
-      .filter({ hasText: 'Renew bike insurance' })
-      .getByRole('button', { name: 'Move to…' }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByText(
-      'Items you capture or add here stay here. Move them to Resources, or link them to a project or area.',
-    ),
-  ).toBeVisible();
+  // every row: Type ▾ (88 px) and Ready (96 px), always in the same place
+  const row = list.getByRole('listitem').filter({ hasText: 'Renew bike insurance' });
+  expect((await row.getByRole('button', { name: /^Type of / }).boundingBox())?.width).toBe(88);
+  expect((await row.getByRole('button', { name: /^Ready: / }).boundingBox())?.width).toBe(96);
+  await expect(page.getByRole('button', { name: 'File all ready · 4' })).toBeVisible();
+  await expect(page.getByText(/^Capture first, decide later\./)).toBeVisible();
 });
 
-test('capture type dropdown: Task, Document opens the editor, Event opens the sheet', async ({
-  page,
-}) => {
+const TODAY = '2026-12-22';
+
+/** New → Capture (N): a neutral entry with that title; then its Type ▾ → `kind`. */
+async function captureAndType(page: import('@playwright/test').Page, title: string, kind: string) {
+  const dialog = page.getByRole('dialog', { name: 'Capture' });
+  await expect(async () => {
+    await page.keyboard.press('n');
+    await expect(dialog).toBeVisible({ timeout: 1000 });
+  }).toPass();
+  await expect(dialog.getByText('to Inbox · Family')).toBeVisible();
+  await dialog.getByLabel('Title').fill(title);
+  await dialog.getByLabel('Title').press('Enter');
+  await expect(dialog).toBeHidden();
+  const row = page
+    .getByRole('region', { name: 'Inbox items' })
+    .getByRole('listitem')
+    .filter({ hasText: title });
+  await expect(row.getByText(/^Inbox entry · /)).toBeVisible();
+  await expect(row.getByRole('button', { name: `Ready: ${title}` })).toBeDisabled();
+  await row.getByRole('button', { name: `Type of ${title}` }).click();
+  await page.getByRole('menuitem', { name: new RegExp(`^${kind}`) }).click();
+  await expect(row.getByRole('button', { name: `Ready: ${title}` })).toBeEnabled();
+  return row;
+}
+
+for (const [kind, home] of [
+  ['Task', 'Tasks'],
+  ['Event', 'Calendar'],
+] as const) {
+  test(`capture → Type ${kind} → Ready files it in ${home} at once`, async ({ page }) => {
+    const api = await openInbox(page);
+    const row = await captureAndType(page, 'Book the van', kind);
+    expect(api.writes.find((w) => w.path === '/api/items/kind-batch')).toMatchObject({
+      body: { today: TODAY, items: [{ kind: kind.toLowerCase(), baseVersion: 1 }] },
+    });
+    await row.getByRole('button', { name: 'Ready: Book the van' }).click();
+    await expect(page.getByText(`Moved “Book the van” to ${home}`)).toBeVisible();
+    await expect(row).toBeHidden();
+    expect(api.writes.at(-1)).toMatchObject({
+      path: '/api/items/send-batch',
+      body: { items: [{ baseVersion: 2 }] },
+    });
+  });
+}
+
+test('capture → Type Document → Ready ▾ asks for the place, then files it', async ({ page }) => {
   const api = await openInbox(page);
-  const input = page.getByLabel('Add to Inbox');
-  await expect(input).toHaveAttribute(
-    'placeholder',
-    'Capture a task, note or event… (Enter to save)',
+  const row = await captureAndType(page, 'Kitchen shelf ideas', 'Document');
+  await row.getByRole('button', { name: 'Ready: Kitchen shelf ideas' }).click();
+  const picker = page.getByRole('dialog', { name: 'Ready · where does “Kitchen shelf ideas” go?' });
+  await expect(picker.getByRole('button', { name: /^Resources/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
   );
+  await picker.getByRole('button', { name: 'Move to Resources' }).click();
+  await expect(page.getByText('Moved “Kitchen shelf ideas” to Resources')).toBeVisible();
+  expect(api.writes.at(-1)).toMatchObject({
+    path: '/api/items/send-batch',
+    body: { items: [{ baseVersion: 2 }] },
+  });
+});
+
+test('quick add saves a neutral entry; "/task" still creates a typed item', async ({ page }) => {
+  const api = await openInbox(page);
+  const input = page.getByLabel('Capture', { exact: true });
+  await expect(input).toHaveAttribute('placeholder', 'Capture anything… Enter saves it as it is');
   await input.fill('Buy stamps');
   await input.press('Enter');
   await expect
+    .poll(() => api.writes.find((w) => w.path === '/api/inbox-entries'))
+    .toMatchObject({ body: { title: 'Buy stamps' } });
+  await expect(page.getByRole('link', { name: 'Buy stamps' })).toBeVisible();
+  await input.fill('/task Call the plumber');
+  await input.press('Enter');
+  await expect
     .poll(() => api.writes.find((w) => w.path === '/api/tasks'))
-    .toMatchObject({ body: { title: 'Buy stamps', home: 'inbox' } });
+    .toMatchObject({ body: { title: 'Call the plumber', home: 'inbox' } });
+});
 
-  await page.getByRole('button', { name: 'Type: Task' }).click();
-  await page.getByRole('menuitemradio', { name: 'Event' }).click();
-  await expect(page.getByRole('button', { name: 'Type: Event' })).toBeVisible();
-  await input.fill('Dentist');
-  await input.press('Enter');
-  await expect(page).toHaveURL(new RegExp(`/s/${FAMILY}/inbox/events/new$`));
-  // the typed text is the new event's title; Enter there creates the event
-  const title = page.getByPlaceholder('Event title');
-  await expect(title).toBeFocused();
-  await expect(title).toHaveValue('Dentist');
-  await title.press('Enter');
-  await expect
-    .poll(() => api.writes.find((w) => w.path === '/api/events'))
-    .toMatchObject({ body: { title: 'Dentist', home: 'inbox' } });
-  await expect(page).toHaveURL(/\/inbox\/events\/[0-9a-f-]{36}$/);
-  await page.getByRole('button', { name: 'Close event' }).click();
-  await expect(page).toHaveURL(new RegExp(`/s/${FAMILY}/inbox$`));
-
-  await page.getByRole('button', { name: 'Type: Event' }).click();
-  await page.getByRole('menuitemradio', { name: 'Document' }).click();
-  await input.fill('Packing list');
-  await input.press('Enter');
-  await expect
-    .poll(() => api.writes.find((w) => w.path === '/api/documents'))
-    .toMatchObject({ body: { title: 'Packing list', home: 'inbox' } });
-  await expect(page).toHaveURL(new RegExp(`/s/${FAMILY}/documents/`));
+test('File all ready with a document: the dialog, then one send-batch for every typed item', async ({
+  page,
+}) => {
+  const folder = {
+    entry: 'folder',
+    id: '00000000-0000-4000-8000-00000000f001',
+    title: 'House documents',
+    position: 'a0',
+  };
+  const api = await openInbox(page, [folder]);
+  await page.getByRole('button', { name: 'File all ready · 4' }).click();
+  const dialog = page.getByRole('dialog', { name: 'File 4 ready items' });
+  await expect(dialog.getByText('2 tasks')).toBeVisible();
+  await expect(dialog.getByText('→ Calendar')).toBeVisible();
+  await expect(dialog.getByRole('checkbox', { name: 'Same place for all' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Place for all documents: Resources' }).click();
+  const picker = page.getByRole('dialog', { name: 'Where do the documents go?' });
+  await picker.getByRole('button', { name: /^House documents/ }).click();
+  await picker.getByRole('button', { name: 'Choose House documents' }).click();
+  await expect(
+    dialog.getByRole('button', { name: 'Place for all documents: House documents' }),
+  ).toBeVisible();
+  await dialog.getByRole('button', { name: 'File 4 items' }).click();
+  await expect(page.getByText('Filed 4 items')).toBeVisible();
+  expect(api.writes.at(-1)).toMatchObject({ path: '/api/items/send-batch' });
+  expect((api.writes.at(-1)!.body as { items: unknown[] }).items).toHaveLength(4);
+  expect((api.writes.at(-1)!.body as { items: { folderId?: string }[] }).items).toContainEqual(
+    expect.objectContaining({ id: e2eInbox()[1]!.id, folderId: folder.id }),
+  );
+  await expect(page.getByText('Inbox is empty — nice')).toBeVisible();
 });
 
 test('row menu: Link to…, Link & file, Archive, Delete; Delete has Undo', async ({ page }) => {
@@ -125,7 +191,7 @@ test('row menu: Link to…, Link & file, Archive, Delete; Delete has Undo', asyn
   await expect(page.getByRole('link', { name: 'Renew bike insurance' })).toBeVisible();
 });
 
-test('sidebar counts: shown right of the entries, updated after a task is created and on a live change', async ({
+test('sidebar counts: shown right of the entries, updated after a capture and on a live change', async ({
   page,
 }) => {
   const api = await openInbox(page);
@@ -135,10 +201,10 @@ test('sidebar counts: shown right of the entries, updated after a task is create
   await expect(nav.getByTestId('count-tasks')).toHaveCount(0);
   await expect(nav.getByTestId('count-projects')).toHaveCount(0);
 
-  const input = page.getByLabel('Add to Inbox');
+  const input = page.getByLabel('Capture', { exact: true });
   await input.fill('Buy stamps');
   await input.press('Enter');
-  await expect(nav.getByTestId('count-tasks')).toHaveText('1');
+  await expect(nav.getByTestId('count-inbox')).toHaveText('5');
 
   // someone else creates a project: the live stream invalidates the counts
   const p = e2eProject(1, 'Garden shed');

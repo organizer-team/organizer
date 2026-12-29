@@ -1,6 +1,6 @@
 import { ApiError } from '@organizer/shared';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, screen, within } from 'storybook/test';
+import { expect, screen } from 'storybook/test';
 import { personalSpace, sampleSpaces } from '../fixtures.ts';
 import { ArchivePage } from '../pages/ArchivePage.tsx';
 import { InboxPage } from '../pages/InboxPage.tsx';
@@ -135,43 +135,19 @@ const inboxSelection: Story = {
 const moveDialog: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
-    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Meeting notes' }));
-    await userEvent.click(
-      within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
-        name: 'Move',
-      }),
-    );
+    await userEvent.click(await canvas.findByRole('button', { name: 'Actions for Meeting notes' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to…' }));
     await screen.findByRole('dialog', { name: 'Move “Meeting notes” to…' });
     await screen.findByRole('button', { name: 'Japan' });
-  },
-};
-/** Tasks and events have their own homes: Move is disabled while the selection holds no document. */
-const moveDisabledForTasks: Story = {
-  render: inbox.render,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
-    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
-    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Dentist' }));
-    const move = () =>
-      within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
-        name: 'Move',
-      });
-    await expect(move()).toBeDisabled();
-    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Meeting notes' }));
-    await expect(move()).toBeEnabled();
   },
 };
 const linkDialog: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
-    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
     await userEvent.click(
-      within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
-        name: 'Link to…',
-      }),
+      await canvas.findByRole('button', { name: 'Actions for Call the plumber' }),
     );
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Link to…' }));
     await screen.findByRole('dialog', { name: 'Link “Call the plumber” to…' });
     await screen.findByRole('button', { name: 'Holiday' });
   },
@@ -180,13 +156,10 @@ const linkDialog: Story = {
 const linkFileDialog: Story = {
   render: inbox.render,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Select' }));
-    await userEvent.click(canvas.getByRole('checkbox', { name: 'Select Call the plumber' }));
     await userEvent.click(
-      within(canvas.getByRole('toolbar', { name: 'Selection' })).getByRole('button', {
-        name: 'Link & file',
-      }),
+      await canvas.findByRole('button', { name: 'Actions for Call the plumber' }),
     );
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Link & file' }));
     await screen.findByRole('dialog', { name: 'Link & file “Call the plumber”' });
     await screen.findByRole('button', { name: 'Holiday' });
   },
@@ -214,15 +187,6 @@ const inboxRowMenu: Story = {
     await screen.findByRole('menuitem', { name: 'Delete' });
   },
 };
-/** The capture field's type dropdown "Task ▾" (Task, Document, Event). */
-const inboxCaptureType: Story = {
-  render: inbox.render,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole('button', { name: 'Type: Task' }));
-    await screen.findByRole('menuitemradio', { name: 'Event' });
-  },
-};
-
 const resources: Story = {
   render: screenAt('resources', {
     'GET /api/spaces/:id/resources': page([
@@ -375,19 +339,10 @@ export const InboxRowMenuDarkVivid = {
   ...variant(inboxRowMenu, 'darkVivid'),
   parameters: openMenuA11y,
 };
-export const InboxCaptureTypeLightCalm = {
-  ...variant(inboxCaptureType, 'lightCalm'),
-  parameters: openMenuA11y,
-};
-export const InboxCaptureTypeDarkVivid = {
-  ...variant(inboxCaptureType, 'darkVivid'),
-  parameters: openMenuA11y,
-};
 export const MoveDialogLightCalm = variant(moveDialog, 'lightCalm');
 export const MoveDialogLightVivid = variant(moveDialog, 'lightVivid');
 export const MoveDialogDarkCalm = variant(moveDialog, 'darkCalm');
 export const MoveDialogDarkVivid = variant(moveDialog, 'darkVivid');
-export const MoveDisabledForTasks = variant(moveDisabledForTasks, 'lightCalm');
 export const LinkDialogLightCalm = variant(linkDialog, 'lightCalm');
 export const LinkDialogLightVivid = variant(linkDialog, 'lightVivid');
 export const LinkDialogDarkCalm = variant(linkDialog, 'darkCalm');

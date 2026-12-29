@@ -1,8 +1,96 @@
 # Changelog
 
-## 2026-12-29 · Capture-classify PR 10+11: history across kinds and escalate
+## 2026-12-29 · Capture-classify PR 12: web capture, Inbox Type and Ready
 
 Not committed yet.
+
+**Changes**
+
+- API: `POST /api/items/kind-batch { items: [{ id, kind, baseVersion }], today? }` (1–100, else 400) →
+  `{ results: [{ ok: true, item, previousKind, carried, warnings } | { error, current? }] }` in order,
+  each entry in its own savepoint (the send-batch helper, now generic), the rules of
+  `POST /api/items/:id/kind` without `fields`. Zod `KindBatchBody`, `KindBatchResult`,
+  `KindBatchResponse` in `@organizer/shared`. No schema change.
+- Web capture (CC-01): New → Capture (first entry, shortcut N; New task moves to the letter T in the
+  New menu) opens a centred dialog with Title and optional Text (`POST /api/inbox-entries`); a failed
+  save keeps what was typed. The Inbox quick add saves a neutral inbox entry on Enter (over 200
+  characters: the first 200 as title, the whole line as text); `/task`, `/event`, `/doc` still create a
+  typed, unsent item; the old "Task ▾" dropdown is gone.
+- Inbox rows (CC-03): fixed-width "Type ▾" (88 px) and "Ready" (96 px). Type opens the menu (Task,
+  Event, Document; Inbox entry for a typed item); Ready files a task or event at once (toast "Moved “…”
+  to Tasks|Calendar · Undo", Undo moves it back); a document's Ready ▾ opens the place picker
+  (`PlacePickerDialog`, Resources root default, folder search); an inbox entry's Ready is disabled
+  ("Choose a type first"). Every type change sends the device's `today` and toasts with Undo (the
+  kind back); a truncation warning adds "Text was shortened to 10 000 characters". A row's buttons are
+  disabled while its own action runs. Link & file, Move to… and Archive moved to the row ⋯ menu (keys
+  L, Shift+L, M, E kept).
+- Side panel (`/s/:id/inbox/items/:itemId`; documents still open the editor): Type as tabs (Inbox entry ·
+  Task · Event · Document; a tab is the type change), then the kind's fields (an inbox entry: Title,
+  Text with a 10 000 counter, Linked to with + Link; tasks and events their existing panels), footer
+  Ready; it switches tab in place on a live `entity.kind_changed`.
+- "File all ready · N" (CC-04; secondary header button, decided below): N = typed items of the whole
+  Inbox (every page is loaded); without documents one send-batch and one Undo; with documents the
+  CCReadyAll dialog ("Same place for all", default on, or a place per document).
+- Multi-select bar: Select all, Ready N, Type (mixed kinds, kind-batch), Link (links/batch), Delete
+  (Undo restores), ✕; failures stay selected with their reason, one Undo for the rest.
+- Tests: kind-batch db test (mixed kinds, a conflict in the middle, a viewer, limits); component tests
+  per state (`classify.test.tsx`, `InboxItemPanel.test.tsx`, `InboxPage.test.tsx`: failed capture,
+  long quick add, all pages, warnings, busy rows, overlapping row actions); 20 stories
+  (`InboxClassify.stories.tsx`, the ten mockup states in light calm and dark vivid); e2e
+  `inbox.spec.ts` (capture → Type → Ready per kind, File all ready with a document into a folder),
+  `storage.spec.ts` and shell/consistency updated; five visual snapshots updated (inbox, inbox-1920,
+  shell-600, shell-900, add-menu); two obsolete Storage stories removed.
+- Docs: approved mockups `docs/mockups/inbox/` (added by Sergey; README notes the button decision);
+  `CLAUDE.md` (kind-batch, Web Inbox); `docs/user-stories.md` shipped notes on CC-01, CC-03, CC-04.
+- Decided (Sergey, 2026-12-29): "File all ready · N" is a secondary header button, as the header
+  consistency rule requires; the mockup's filled button was a sketch.
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after all review fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (5 s).
+- `pnpm test`: exit 0 (65 s): api 546/546, web 630/630, shared 241/241, collab 47/47, rules 213/213,
+  tokens 136/136, auth 27/27, db 13/13, editor 11/11.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 515/515 (29 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 142 passed, 3 skipped (43 s). The first full run had 2
+  failures in `storage.spec.ts`: a stale Move test (updated) and one timeout of the keyboard triage test
+  that did not recur (12 repeats and four full runs passed).
+- `pnpm lint` exit 0 (17 s); `pnpm typecheck` exit 0 (28 s); `pnpm format:check` exit 0 (12 s).
+- strict-reviewer: round 1 REJECTED (a failed capture lost the typed text), round 2 APPROVED; its
+  remaining minor (overlapping row actions left a row disabled) fixed after it.
+
+**Open**
+
+- A single row's Type and Ready use kind-batch / send-batch with one entry, not
+  `POST /api/items/:id/kind` / `…/send` (same behaviour; the panel tabs use `/kind`).
+- Conflict reasons do not name the other person ("edited by someone meanwhile").
+- The keyboard triage e2e timed out once under load; watch it in CI.
+- PR 13: type change outside the Inbox, "In Inbox" markers, escalate UI, cross-kind history UI;
+  PR 14 Activity "Type changed"; PR 15 mobile.
+
+## 2026-12-29 · CHANGELOG: commit lines of PR 8+9 and PR 10+11
+
+Commit: ships with feat/cc-web-inbox.
+
+**Changes**
+
+- `CHANGELOG.md`: PR 8+9's entry gets `Commit: f0a96a7 (feat/cc-kind-change).`, PR 10+11's
+  `Commit: 4447bb1 (feat/cc-history-escalate).`. Nothing else changed.
+
+**Verified**
+
+- `git log`: `f0a96a7 feat: type change, Send and collab (migration 0010)` (merged as `7f9a279`),
+  `4447bb1 feat: history across kinds and escalate` (merged as `e3ae474`); `git diff CHANGELOG.md`
+  outside the new entries changes only those two lines.
+
+**Open**
+
+- None.
+
+## 2026-12-29 · Capture-classify PR 10+11: history across kinds and escalate
+
+Commit: 4447bb1 (feat/cc-history-escalate).
 
 **Changes**
 
@@ -54,7 +142,7 @@ Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after review round 1 f
 
 ## 2026-12-29 · Capture-classify PR 8+9: type change, Send and collab (migration 0010)
 
-Not committed yet.
+Commit: f0a96a7 (feat/cc-kind-change).
 
 **Changes**
 

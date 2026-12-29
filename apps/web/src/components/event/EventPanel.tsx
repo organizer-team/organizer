@@ -1,7 +1,7 @@
 import { CalendarEvent } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Repeat, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useApi } from '../../api/context.tsx';
 import {
   NEW_EVENT,
@@ -216,6 +216,10 @@ export interface EventPanelProps {
   onClose: () => void;
   onCreated?: (id: string) => void;
   onRemoved?: () => void;
+  /** The Inbox panel's type tabs, above the fields (capture-classify PR 12). */
+  inboxTop?: ReactNode;
+  /** The Inbox panel's Ready footer. */
+  inboxFooter?: ReactNode;
 }
 
 /** The event card: the same overlay sheet as the task card (full width below 768 px); Esc closes. */
@@ -254,6 +258,8 @@ export function EventPanel(props: EventPanelProps) {
       sheetRef={ref}
       onRequestClose={requestClose}
       onKeyDown={onKeyDown}
+      top={props.inboxTop}
+      footer={props.inboxFooter}
       header={
         <>
           <span className="flex-1">Event</span>

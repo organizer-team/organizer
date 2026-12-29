@@ -24,6 +24,7 @@ export interface AppShellProps {
     | 'user'
     | 'onCreateSpace'
     | 'live'
+    | 'onCapture'
     | 'onNewTask'
     | 'onNewEvent'
     | 'onNewDocument'

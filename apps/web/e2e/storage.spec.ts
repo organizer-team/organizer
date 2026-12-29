@@ -71,9 +71,7 @@ test('triage three Inbox items with the keyboard (link & file, move, archive) an
   expect(api.items.find((i) => i.title === 'Old receipt')).toMatchObject({ archivedAt: null });
 });
 
-test('Inbox: Select → two documents → Move from the action bar; Esc leaves selection mode', async ({
-  page,
-}) => {
+test('Inbox: Select → two documents → Move with M; Esc leaves selection mode', async ({ page }) => {
   await mockApi(page);
   const travel = storageFolder(1, 'Travel');
   const api = await mockStorage(page, {
@@ -84,21 +82,21 @@ test('Inbox: Select → two documents → Move from the action bar; Esc leaves s
   const list = page.getByRole('region', { name: 'Inbox items' });
   await expect(list.getByRole('listitem')).toHaveCount(3);
   await expect(list.getByRole('checkbox')).toHaveCount(0);
-  // every document row has a visible Move button; a task row none (tasks have no folder)
-  await expect(list.getByRole('button', { name: 'Move' })).toHaveCount(2);
-  await expect(
-    list
-      .getByRole('listitem')
-      .filter({ hasText: 'Old receipt' })
-      .getByRole('button', { name: 'Move' }),
-  ).toHaveCount(0);
+  // Move to… is in the row menu of a document only (tasks have no folder)
+  await page.getByRole('button', { name: 'Actions for Old receipt' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Move to…' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Book hotel' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Move to…' })).toBeVisible();
+  await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Select' }).click();
   await list.getByRole('checkbox', { name: 'Select Buy seeds' }).check();
   await list.getByRole('checkbox', { name: 'Select Book hotel' }).check();
   const bar = page.getByRole('toolbar', { name: 'Selection' });
   await expect(bar.getByText('2 selected')).toBeVisible();
-  await bar.getByRole('button', { name: 'Move' }).click();
+  // the selection bar has Ready, Type, Link, Delete; Move stays on the M key
+  await page.keyboard.press('m');
   await page
     .getByRole('dialog', { name: 'Move 2 items to…' })
     .getByRole('button', { name: 'Travel' })

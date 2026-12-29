@@ -109,7 +109,7 @@ export function PanelLayout({
   children: ReactNode;
 }) {
   const params = useParams();
-  const taskId = params.taskId ?? params.eventId;
+  const taskId = params.taskId ?? params.eventId ?? params.itemId;
   const last = useRef<string | undefined>(undefined);
   useEffect(() => {
     const prev = last.current;
@@ -117,7 +117,9 @@ export function PanelLayout({
     if (prev && !taskId) {
       const id = window.setTimeout(() => {
         document
-          .querySelector<HTMLElement>(`[data-task-link="${prev}"], [data-event-link="${prev}"]`)
+          .querySelector<HTMLElement>(
+            `[data-task-link="${prev}"], [data-event-link="${prev}"], [data-open="${prev}"]`,
+          )
           ?.focus();
       }, 0);
       return () => window.clearTimeout(id);

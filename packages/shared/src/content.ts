@@ -908,3 +908,32 @@ export const SendBatchResult = z.union([
 export type SendBatchResult = z.infer<typeof SendBatchResult>;
 export const SendBatchResponse = z.object({ results: z.array(SendBatchResult) });
 export type SendBatchResponse = z.infer<typeof SendBatchResponse>;
+
+/**
+ * `POST /api/items/kind-batch` (CC-04 batch Type): one type change per entry, each on its own (its own
+ * savepoint, never all-or-nothing), the rules of `POST /api/items/:id/kind` without `fields`; mixed
+ * kinds allowed; `today` the client's date for every entry.
+ */
+export const KindBatchBody = z.strictObject({
+  items: z
+    .array(z.strictObject({ id: z.uuid(), kind: SwitchableKind, baseVersion: BaseVersion }))
+    .min(1)
+    .max(MAX_SEND_BATCH),
+  today: DateOnly.optional(),
+});
+export type KindBatchBody = z.infer<typeof KindBatchBody>;
+
+/** One kind-batch entry's result: the single route's answer with `ok`, or `{ error, current? }`. */
+export const KindBatchResult = z.union([
+  z.object({
+    ok: z.literal(true),
+    item: AnyItem,
+    previousKind: SwitchableKind,
+    carried: z.array(z.string()),
+    warnings: z.array(KindChangeWarning),
+  }),
+  z.object({ error: z.string(), current: z.unknown().optional() }),
+]);
+export type KindBatchResult = z.infer<typeof KindBatchResult>;
+export const KindBatchResponse = z.object({ results: z.array(KindBatchResult) });
+export type KindBatchResponse = z.infer<typeof KindBatchResponse>;

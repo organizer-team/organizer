@@ -3,6 +3,8 @@ import {
   EntityParams,
   EscalateBody,
   EscalateResult,
+  KindBatchBody,
+  KindBatchResponse,
   KindChangeBody,
   ListQuery,
   RevisionParams,
@@ -10,6 +12,7 @@ import {
   SendBatchBody,
   SendBatchResponse,
   SendBody,
+  type KindBatchResult,
   type SendBatchResult,
 } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
@@ -53,11 +56,14 @@ const MAPPERS: ItemMappers = {
 export const itemOf = (kind: ItemKind, row: RowOf[ItemKind]): unknown =>
   (MAPPERS[kind] as (row: RowOf[ItemKind]) => unknown)(row);
 
-/** Runs one send-batch entry in its own savepoint: its error becomes `{ error }`, never the whole call. */
-async function entry(
+/**
+ * Runs one batch entry (send-batch, kind-batch) in its own savepoint: its error becomes `{ error }`
+ * (plus `current` of a conflict), never the whole call.
+ */
+async function entry<R extends SendBatchResult | KindBatchResult>(
   trx: Transaction<DB>,
-  fn: () => Promise<SendBatchResult>,
-): Promise<SendBatchResult> {
+  fn: () => Promise<R>,
+): Promise<R | { error: string; current?: unknown }> {
   await sql`savepoint send_batch_entry`.execute(trx);
   try {
     const result = await fn();
@@ -68,7 +74,9 @@ async function entry(
     await sql`release savepoint send_batch_entry`.execute(trx);
     const api = err instanceof ApiError ? err : mapDbError(err);
     if (!api) throw err;
-    return { error: api.code };
+    return 'current' in api.extra
+      ? { error: api.code, current: api.extra.current }
+      : { error: api.code };
   }
 }
 
@@ -114,7 +122,7 @@ export function registerItemRoutes(
     const me = currentUser(request);
     const body = parse(SendBatchBody, request.body);
     const results = await tx(me.id, async (trx) => {
-      const out: SendBatchResult[] = [];
+      const out: (SendBatchResult | { error: string; current?: unknown })[] = [];
       for (const item of body.items) {
         out.push(
           await entry(trx, async () => {
@@ -126,6 +134,40 @@ export function registerItemRoutes(
       return out;
     });
     return SendBatchResponse.parse({ results });
+  });
+
+  // Batch type change (CC-04): each entry in its own savepoint, the single route's rules, no `fields`.
+  app.post('/api/items/kind-batch', async (request) => {
+    const me = currentUser(request);
+    const body = parse(KindBatchBody, request.body);
+    const nowMs = now();
+    const today = todayOf(body, nowMs);
+    const results = await tx(me.id, async (trx) => {
+      const out: (KindBatchResult | { error: string; current?: unknown })[] = [];
+      for (const item of body.items) {
+        out.push(
+          await entry(trx, async () => {
+            const changed = await changeKind(
+              trx,
+              item.id,
+              { kind: item.kind, baseVersion: item.baseVersion },
+              today,
+              nowMs,
+              MAPPERS,
+            );
+            return {
+              ok: true as const,
+              item: itemOf(changed.kind, changed.row) as never,
+              previousKind: changed.previousKind,
+              carried: changed.carried,
+              warnings: changed.warnings,
+            };
+          }),
+        );
+      }
+      return out;
+    });
+    return KindBatchResponse.parse({ results });
   });
 
   // History across kinds (capture-classify.md 7): the aliases of `GET /api/<kind>/:id/revisions[/:version]`

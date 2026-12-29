@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inbox: batch Link</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}a:hover{color:#26399A}button{display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1.2;box-sizing:border-box}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative">
+  <dc-import name="Sidebar" active="inbox" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; position: relative">
+    <header style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 28px 48px 20px; border-bottom: 1px solid #EEE6F0">
+      <div style="flex: 1; min-width: 240px">
+        <h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Inbox</h1>
+        <p style="margin: 4px 0 0; font-size: 14px; color: #6B5C7A">3 of 5 selected</p>
+      </div>
+      <button style="min-height: 40px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px; color: #2E1F3F">Select all</button>
+      <button style="min-height: 40px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px; color: #2E1F3F">Done</button>
+    </header>
+    <div style="padding: 20px 48px 40px; display: flex; flex-direction: column; gap: 16px; max-width: 960px; width: 100%; box-sizing: border-box">
+      <ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF">
+        <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+          <li style="display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 8px 16px; border-bottom: 1px solid #F3EDF5; background: {{r.bg}}">
+            <span style="display: {{r.selShow}}; width: 20px; height: 20px; border-radius: 6px; border: 2px solid {{r.selBorder}}; background: {{r.selFill}}; color: #FFFFFF; align-items: center; justify-content: center; flex: none; font-size: 13px; font-weight: 700" aria-hidden="true">{{r.selMark}}</span>
+            <span style="width: 32px; height: 32px; border-radius: 8px; background: {{r.tint}}; color: {{r.ink}}; display: flex; align-items: center; justify-content: center; flex: none">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="{{r.d}}"></path></svg>
+            </span>
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+              <span style="font-size: 15px; font-weight: 500; color: {{r.titleInk}}">{{r.title}}</span>
+              <span style="font-size: 13px; color: #6B5C7A">{{r.meta}}</span>
+            </span>
+            <span style="display: {{r.noteShow}}; font-size: 12px; color: #8A3B12">{{r.note}}</span>
+            <button aria-haspopup="menu" style="display: {{r.btnShow}}; flex: none; width: 88px; min-height: 36px; padding: 0; border: 1px solid #E3D8E8; border-radius: 8px; background: #FFFFFF; font: inherit; font-size: 13px; font-weight: 500; color: #3550C0">Type ▾</button>
+            <button aria-haspopup="{{r.popup}}" aria-disabled="{{r.readyDis}}" title="{{r.readyTip}}" style="display: {{r.btnShow}}; flex: none; width: 96px; min-height: 36px; padding: 0; border: none; border-radius: 8px; background: {{r.readyBg}}; font: inherit; font-size: 13px; font-weight: 600; color: {{r.readyInk}}">{{r.readyLabel}}</button>
+            <button aria-label="More actions for {{r.title}}" style="display: {{r.btnShow}}; width: 36px; height: 36px; border: none; border-radius: 8px; background: transparent; color: #6B5C7A; font: inherit; font-size: 18px">⋯</button>
+          </li>
+        </sc-for>
+      </ul>
+    </div>
+    <div role="toolbar" aria-label="Selection" style="position: absolute; left: 50%; transform: translateX(-50%); bottom: 28px; display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 10px 0 18px; border-radius: 14px; background: #2E1F3F; color: #FFFFFF; font-size: 14px; box-shadow: 0 12px 32px rgba(46,31,63,0.24)">
+      <span style="margin-right: 8px">3 selected</span>
+      <button style="min-height: 40px; padding: 0 14px; border: none; border-radius: 10px; background: #3550C0; font: inherit; font-size: 14px; font-weight: 600; color: #FFFFFF">Ready 2</button>
+      <button style="min-height: 40px; padding: 0 12px; border: none; border-radius: 10px; background: transparent; font: inherit; font-size: 14px; color: #FFFFFF">Type</button>
+      <button style="min-height: 40px; padding: 0 12px; border: none; border-radius: 10px; background: transparent; font: inherit; font-size: 14px; color: #FFFFFF">Link</button>
+      <button style="min-height: 40px; padding: 0 12px; border: none; border-radius: 10px; background: transparent; font: inherit; font-size: 14px; color: #FFC7D8">Delete</button>
+      <button aria-label="Clear selection" style="width: 40px; height: 40px; border: none; border-radius: 10px; background: transparent; font: inherit; font-size: 16px; color: #FFFFFF">✕</button>
+    </div>
+  </main>
+  <div style="position: absolute; inset: 0; background: rgba(46,31,63,0.28)"></div>
+  <div role="dialog" aria-label="Link 3 items" style="position: absolute; top: 110px; left: 50%; transform: translateX(-50%); width: 520px; max-width: calc(100% - 32px); box-sizing: border-box; padding: 20px; border-radius: 16px; background: #FFFFFF; box-shadow: 0 24px 48px rgba(46,31,63,0.22); display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 17px; font-weight: 600">Link 3 items to</span><span style="font-size: 13px; color: #6B5C7A">They stay in the Inbox and show on the project or area page.</span></div>
+    <label style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 2px solid #3550C0; border-radius: 10px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6B5C7A" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><input value="mo" aria-label="Find a project or area" style="flex: 1; min-width: 0; border: none; outline: none; font: inherit; font-size: 15px"></label>
+    <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Projects</span>
+    <button style="justify-content: flex-start; gap: 10px; min-height: 44px; padding: 0 12px; border: none; border-radius: 8px; background: #F3EDF5; font: inherit; font-size: 14px; color: #2E1F3F; text-align: left"><span style="width: 10px; height: 10px; border-radius: 3px; background: #3550C0" aria-hidden="true"></span><span style="flex: 1">Move to the new flat</span><span style="font-size: 12px; color: #6B5C7A">due 31 Jan</span></button>
+    <button style="justify-content: flex-start; gap: 10px; min-height: 44px; padding: 0 12px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F; text-align: left"><span style="width: 10px; height: 10px; border-radius: 3px; background: #3550C0" aria-hidden="true"></span><span style="flex: 1">Bike to work: more often</span></button>
+    <span style="font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">Areas</span>
+    <button style="justify-content: flex-start; gap: 10px; min-height: 44px; padding: 0 12px; border: none; border-radius: 8px; background: transparent; font: inherit; font-size: 14px; color: #2E1F3F; text-align: left"><span style="width: 10px; height: 10px; border-radius: 999px; background: #C4567A" aria-hidden="true"></span><span style="flex: 1">Money</span></button>
+    <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px"><button style="min-height: 40px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px; color: #2E1F3F">Cancel</button><button style="min-height: 40px; padding: 0 16px; border: none; border-radius: 10px; background: #3550C0; font: inherit; font-size: 14px; font-weight: 600; color: #FFFFFF">Link to “Move to the new flat”</button></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const ico = {
+      inbox: { tint: '#F3EDF5', ink: '#6B5C7A', d: 'M4 13h4l2 3h4l2-3h4M4 13l3-8h10l3 8v6H4z', kind: 'Inbox entry' },
+      task: { tint: '#E8ECFA', ink: '#3550C0', d: 'M5 12l4 4 10-10', kind: 'Task' },
+      doc: { tint: '#FBEAF0', ink: '#A8436A', d: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', kind: 'Document' },
+      ev: { tint: '#F1E9F5', ink: '#5B3F7A', d: 'M4 6h16v14H4zM4 10h16M9 3v5M15 3v5', kind: 'Event' }
+    };
+    const row = (k, title, meta, o = {}) => {
+      const t = ico[k]; const typed = k !== 'inbox';
+      return { ...t, title, meta: t.kind + ' · ' + meta, bg: '#FFFFFF', titleInk: '#2E1F3F',
+        readyBg: typed ? '#3550C0' : '#EEE6F0', readyInk: typed ? '#FFFFFF' : '#6B5C7A',
+        readyDis: typed ? 'false' : 'true', readyTip: k === 'doc' ? 'Choose a place in Resources' : typed ? 'Moves it to ' + (k === 'task' ? 'Tasks' : 'the Calendar') : 'Choose a type first',
+        readyLabel: k === 'doc' || !typed ? 'Ready ▾' : 'Ready', popup: k === 'doc' || !typed ? 'menu' : 'false', btnShow: 'flex', note: '', noteShow: 'none',
+        selShow: 'none', selBorder: '#C9BBD0', selFill: '#FFFFFF', selMark: '', ...o };
+    };
+    const rows = [
+      row('inbox', 'Call about the gym membership', 'captured 5 min ago by you'),
+      row('inbox', 'https://example.com/standing-desk-review', 'shared from phone · 1 h ago'),
+      row('task', 'Renew bike insurance', 'due Fri 2 Jan · configured, not sent', {}),
+      row('ev', 'Dentist with Maya', 'Thu 8 Jan, 15:30 · shown in Calendar', {}),
+      row('doc', 'Ideas for the kitchen shelves', 'edited by Anna yesterday', {})
+    ];
+    const sel = (r, on) => Object.assign(r, { selShow: 'flex', btnShow: 'none', selBorder: on ? '#3550C0' : '#C9BBD0', selFill: on ? '#3550C0' : '#FFFFFF', selMark: on ? '✓' : '', bg: on ? '#F5F7FE' : '#FFFFFF' });
+    rows.forEach((r, i) => sel(r, i === 0 || i === 2 || i === 4));
+    return { rows };
+  }
+}
+</script>
+</body>
+</html>

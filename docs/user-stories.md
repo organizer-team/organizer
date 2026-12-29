@@ -863,6 +863,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: kind `inbox` (`inbox_entries`, `POST /api/inbox-entries`). The quick-add shortcuts of the Inbox (`/doc`, `/event`) still create typed, unsent items.
+*Shipped (web, 2026-12-29, PR 12):* "New → Capture" (`N`) opens a centred dialog (Title, optional Text, "Save · Enter"). The Inbox quick-add row does not open the form: Enter saves its text at once as a neutral entry (Shift+Enter also opens it); `/task`, `/event`, `/doc` still create typed, unsent items.
 
 ### CC-02 Share to Organizer as an Inbox entry
 **As a** mobile user, **I want** to share a page or text into my Inbox without choosing a type, **so that** I keep it in two taps.
@@ -892,6 +893,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: `POST /api/items/:id/kind`, live message `entity.kind_changed`.
+*Shipped (web, 2026-12-29, PR 12):* "Set type" is the row button "Type ▾" (Task · T, Event · E, Document · D; Inbox entry for a typed item); in the Inbox panel the type is a row of tabs (Inbox entry · Task · Event · Document), choosing a tab is the type change. Several items: the selection bar's "Type" (`POST /api/items/kind-batch`, mixed kinds allowed; failures stay selected with their reason, one Undo for the rest). Not yet: the "In Inbox" markers (c5) and the type change outside the Inbox (PR 13).
 
 ### CC-04 Send an item to its home
 **As an** editor or owner, **I want** to send a configured item to where it belongs, **so that** my Inbox empties as I decide.
@@ -905,6 +907,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Backend change: `POST /api/items/:id/send` and a batch route.
+*Shipped (web, 2026-12-29, PR 12):* "Send" is the row button "Ready": a task or an event is filed at once with "Moved “…” to Tasks|Calendar" and Undo; a document's "Ready ▾" opens the place picker; an entry without a type has Ready disabled with "Choose a type first". The header's "File all ready · N" files every typed item (with documents: a dialog, "Same place for all" or one place per document); the selection bar's "Ready N" does the same for the selection.
 
 ### CC-05 Change the type of a filed item
 **As an** editor or owner, **I want** to change a task into an event (or any type into another) after it was filed, **so that** I can fix a wrong choice without retyping.

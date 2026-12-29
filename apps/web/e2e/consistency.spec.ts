@@ -247,7 +247,7 @@ for (const width of [1440, 1920])
   });
 
 const headerPages: [string, string[]][] = [
-  [`${S}/inbox`, ['Select']],
+  [`${S}/inbox`, ['File all ready · 4', 'Select']],
   [`${S}/agenda`, ['Open Calendar']],
   [`${S}/tasks`, ['New task']],
   [`${S}/projects`, ['New project']],
