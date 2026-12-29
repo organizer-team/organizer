@@ -1,4 +1,5 @@
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
+import { useEdgeAutoScroll, useTouchPress } from '../components/calendar/useCalendarGesture.ts';
 import type { CalendarResponse, Occurrence, Task } from '@organizer/shared';
 import { ChevronLeft, ChevronRight, Plus, Repeat } from 'lucide-react';
 import {
@@ -62,7 +63,9 @@ import { PageHeader } from './PageHeader.tsx';
 // in the URL, the last view per device; timed events in the grid (overlaps side by side), all-day and
 // multi-day events and task chips in the top band, the current-time line. ≥ 768 px: drag to move
 // (15-minute snap) and resize, keyboard moves, task chips dragged to another day, drag on empty
-// time to create; recurring events ask for the scope. < 768 px: Day and a list, tap to create.
+// time to create; recurring events ask for the scope. < 768 px: Day and a list, click to create.
+// Touch (any width, 2026-12-29): swipes scroll natively, a tap opens an event, a long-press lifts an
+// event (drag moves, its handle resizes) or starts a draft on empty time (components/calendar).
 
 export type CalendarView = 'week' | 'month' | 'day' | 'list';
 
@@ -70,6 +73,8 @@ export const CALENDAR_PREFS_KEY = 'organizer.calendar';
 /** Height of one hour in the time grid (px). */
 export const HOUR_PX = 48;
 const PX_PER_MIN = HOUR_PX / 60;
+/** A lifted event (touch) is put down after this long without a touch on it (ms). */
+const LIFT_IDLE_MS = 4000;
 
 const parseView = (raw: unknown): { view: CalendarView } => {
   const v = (raw as { view?: unknown } | null)?.view;
@@ -277,6 +282,7 @@ function CalendarContent({ base }: { base: string }) {
               today={today}
               canDrag={canDrag}
               canCreate={canEdit}
+              canTouchDrag={canEdit}
               tapOnly={!wide}
               onOpenEvent={openEvent}
               taskLink={taskLink}
@@ -408,6 +414,12 @@ interface DragState {
   deltaMin: number;
   deltaDays: number;
   moved: boolean;
+  /** The grid's scrollTop at the start (auto-scroll keeps the drag under the finger). */
+  sy: number;
+  /** A touch drag (scrolling is blocked while it runs). */
+  touch?: boolean;
+  /** It began with a long-press (the click that may follow is swallowed). */
+  longPress?: boolean;
 }
 
 interface CreateState {
@@ -416,6 +428,16 @@ interface CreateState {
   endMin: number;
   y: number;
   moved: boolean;
+  sy: number;
+  /** A touch draft (after a long-press): shown at once, extends by dragging even when narrow. */
+  touch?: boolean;
+}
+
+/** The draft of a create: the dragged range, or the one-hour default of a touch draft not dragged yet. */
+function draftBox(c: CreateState): { top: number; height: number } {
+  const a = c.moved ? Math.min(c.startMin, c.endMin) : c.startMin;
+  const b = c.moved ? Math.max(c.startMin, c.endMin) : Math.min(c.startMin + 60, 1440);
+  return { top: a * PX_PER_MIN, height: (b - a) * PX_PER_MIN };
 }
 
 /** The ISO 8601 week number of a `YYYY-MM-DD` date ("Week 52"). */
@@ -435,6 +457,7 @@ function TimeGrid({
   today,
   canDrag,
   canCreate,
+  canTouchDrag,
   tapOnly,
   onOpenEvent,
   taskLink,
@@ -447,7 +470,9 @@ function TimeGrid({
   today: string;
   canDrag: boolean;
   canCreate: boolean;
-  /** Narrow: a tap on empty time creates a one-hour event (no drag). */
+  /** Touch: a long-press lifts an event to move or resize it (any width). */
+  canTouchDrag: boolean;
+  /** Narrow, mouse: a click on empty time creates a one-hour event (no drag). */
   tapOnly: boolean;
   onOpenEvent: (o: Occurrence) => void;
   taskLink: TaskLinkFn;
@@ -471,6 +496,13 @@ function TimeGrid({
     setCreateState(c);
   };
   const justDragged = useRef(false);
+  // touch (2026-12-29): a long-press lifts an event or starts a draft; the click that follows is
+  // swallowed until this time; a lifted event keeps its resize handle until a touch elsewhere
+  const suppressClick = useRef(0);
+  const [lifted, setLifted] = useState<string | null>(null);
+  const { press, pending } = useTouchPress();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollTopNow = () => scrollRef.current?.scrollTop ?? 0;
   const now = useNowMinutes();
   const segments = timedSegments(data.events, days);
   const band = bandItems(data.events, days);
@@ -534,26 +566,56 @@ function TimeGrid({
     });
   };
 
+  const dragAt = (x: number, y: number) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const scrolled = d.mode === 'band' ? 0 : scrollTopNow() - d.sy;
+    const deltaMin = snap((y - d.y + scrolled) / PX_PER_MIN);
+    const col = d.mode !== 'resize' ? colAt(x) : null;
+    const deltaDays = col === null ? 0 : col - d.col;
+    setDrag({
+      ...d,
+      deltaMin,
+      deltaDays,
+      moved: d.moved || Math.abs(y - d.y) > 3 || Math.abs(x - d.x) > 3,
+    });
+  };
+  const createAt = (y: number) => {
+    const c = createRef.current;
+    if (!c || (tapOnly && !c.touch)) return;
+    const dy = y - c.y + scrollTopNow() - c.sy;
+    const endMin = Math.min(1440, Math.max(0, snap(c.startMin + dy / PX_PER_MIN)));
+    setCreate({ ...c, endMin, moved: c.moved || Math.abs(y - c.y) > 3 });
+  };
+  // only a drag or draft that really started scrolls the grid (a mouse click near an edge never
+  // does; neither does a narrow mouse create, which has no drag)
+  const autoScroll =
+    (!!drag && (drag.moved || !!drag.touch)) ||
+    (!!create && (!!create.touch || (create.moved && !tapOnly)));
+  useEdgeAutoScroll(scrollRef, autoScroll, (x, y) => {
+    if (dragRef.current) dragAt(x, y);
+    else createAt(y);
+  });
+
   useEffect(() => {
     if (!drag) return;
-    const onMoveEvt = (e: PointerEvent) => {
-      const deltaMin = snap((e.clientY - drag.y) / PX_PER_MIN);
-      const col = drag.mode !== 'resize' ? colAt(e.clientX) : null;
-      const deltaDays = col === null ? 0 : col - drag.col;
-      const d = dragRef.current;
-      if (!d) return;
-      setDrag({
-        ...d,
-        deltaMin,
-        deltaDays,
-        moved: d.moved || Math.abs(e.clientY - d.y) > 3 || Math.abs(e.clientX - d.x) > 3,
-      });
+    const onMoveEvt = (e: PointerEvent) => dragAt(e.clientX, e.clientY);
+    const onCancel = () => {
+      // the browser took the pointer (or the touch was lost): nothing is saved
+      setDrag(null);
+      setLifted(null);
     };
     const onUp = () => {
       const d = dragRef.current;
       setDrag(null);
+      if (d?.touch) {
+        if (d.moved || d.longPress) suppressClick.current = Date.now() + 700;
+        // a lift released without moving stays lifted (handle shown) until a touch elsewhere
+        setLifted(!d.moved && d.mode !== 'band' ? d.id : null);
+        if (!d.moved) return;
+      }
       if (d && d.moved) {
-        justDragged.current = true;
+        if (!d.touch) justDragged.current = true;
         if (d.mode === 'band') {
           const b = band.find((x) => x.id === d.id);
           if (b && d.deltaDays !== 0) commitBand(b.occurrence, d.deltaDays);
@@ -565,9 +627,11 @@ function TimeGrid({
     };
     window.addEventListener('pointermove', onMoveEvt);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
     return () => {
       window.removeEventListener('pointermove', onMoveEvt);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drag?.id, drag?.mode]);
@@ -575,12 +639,8 @@ function TimeGrid({
   // pointer drag on empty time (create)
   useEffect(() => {
     if (!create) return;
-    const onMoveEvt = (e: PointerEvent) => {
-      const c = createRef.current;
-      if (tapOnly || !c) return;
-      const endMin = Math.min(1440, Math.max(0, snap(c.startMin + (e.clientY - c.y) / PX_PER_MIN)));
-      setCreate({ ...c, endMin, moved: c.moved || Math.abs(e.clientY - c.y) > 3 });
-    };
+    const onMoveEvt = (e: PointerEvent) => createAt(e.clientY);
+    const onCancel = () => setCreate(null);
     const onUp = () => {
       const c = createRef.current;
       setCreate(null);
@@ -595,12 +655,67 @@ function TimeGrid({
     };
     window.addEventListener('pointermove', onMoveEvt);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
     return () => {
       window.removeEventListener('pointermove', onMoveEvt);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [create?.date, create?.startMin]);
+
+  // touch: once a long-press has fired, the finger drags instead of scrolling (touch-action is
+  // fixed at touchstart, so a non-passive touchmove listener cancels the scroll from here on); the
+  // long-press must not open the context menu or select text
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const touchDragging = () => !!(dragRef.current?.touch || createRef.current?.touch);
+    const onTouchMove = (e: TouchEvent) => {
+      if (touchDragging() && e.cancelable) e.preventDefault();
+    };
+    const onMenu = (e: Event) => {
+      if (pending() || touchDragging()) e.preventDefault();
+    };
+    root.addEventListener('touchmove', onTouchMove, { passive: false });
+    root.addEventListener('contextmenu', onMenu);
+    return () => {
+      root.removeEventListener('touchmove', onTouchMove);
+      root.removeEventListener('contextmenu', onMenu);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!lifted) return;
+    // put down after LIFT_IDLE_MS without a touch on it, so a later swipe cannot move it
+    let idle = 0;
+    const restart = () => {
+      window.clearTimeout(idle);
+      idle = window.setTimeout(() => {
+        if (dragRef.current) restart();
+        else setLifted(null);
+      }, LIFT_IDLE_MS);
+    };
+    restart();
+    // a touch anywhere but the lifted event puts it down
+    const drop = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest?.(`[data-occurrence="${CSS.escape(lifted)}"]`)) setLifted(null);
+      else restart();
+    };
+    // the grid scrolled (not by a drag's auto-scroll): put it down
+    const onScroll = () => {
+      if (!dragRef.current) setLifted(null);
+    };
+    const el = scrollRef.current;
+    window.addEventListener('pointerdown', drop, true);
+    el?.addEventListener('scroll', onScroll);
+    return () => {
+      window.clearTimeout(idle);
+      window.removeEventListener('pointerdown', drop, true);
+      el?.removeEventListener('scroll', onScroll);
+    };
+  }, [lifted]);
 
   // keyboard moves re-render the entry (another column, a new key after the refetch): focus follows
   useEffect(() => {
@@ -676,6 +791,7 @@ function TimeGrid({
     const o = p.occurrence;
     const past = p.date < today || (p.date === now.date && p.endMin <= now.minutes);
     const pv = preview(p);
+    const isLifted = lifted === p.id;
     const pos = {
       top: `${pv ? pv.top : p.startMin * PX_PER_MIN}px`,
       height: `${Math.max(pv ? pv.height : (p.endMin - p.startMin) * PX_PER_MIN, 18)}px`,
@@ -697,28 +813,40 @@ function TimeGrid({
         onBlur={onBlurEntry}
         aria-describedby={canDrag ? 'calendar-drag-help' : undefined}
         onClick={(e) => {
-          if (justDragged.current) {
+          if (justDragged.current || Date.now() < suppressClick.current) {
             justDragged.current = false;
             e.preventDefault();
             return;
           }
+          setLifted(null);
           onOpenEvent(o);
         }}
         onKeyDown={onKey(p)}
         onPointerDown={(e: ReactPointerEvent) => {
-          if (!canDrag || e.button !== 0) return;
-          const mode = (e.target as HTMLElement).dataset.resize ? 'resize' : 'move';
+          const touch = e.pointerType === 'touch';
+          if (!(touch ? canTouchDrag : canDrag) || e.button !== 0) return;
+          const mode = (e.target as HTMLElement).closest('[data-resize]') ? 'resize' : 'move';
           e.stopPropagation();
-          setDrag({
-            id: p.id,
-            mode,
-            x: e.clientX,
-            y: e.clientY,
-            col: days.indexOf(p.date),
-            deltaMin: 0,
-            deltaDays: 0,
-            moved: false,
-          });
+          const start = (longPress: boolean) =>
+            setDrag({
+              id: p.id,
+              mode,
+              x: e.clientX,
+              y: e.clientY,
+              sy: scrollTopNow(),
+              col: days.indexOf(p.date),
+              deltaMin: 0,
+              deltaDays: 0,
+              moved: false,
+              ...(touch ? { touch, longPress } : {}),
+            });
+          // touch: a lifted event drags at once, any other waits for the long-press
+          if (!touch || isLifted) start(false);
+          else
+            press(e, () => {
+              setLifted(p.id);
+              start(true);
+            });
         }}
         style={pos}
         className={cn(
@@ -728,7 +856,10 @@ function TimeGrid({
             ? 'border-border-card bg-surface-raised text-muted'
             : 'border-transparent bg-primary-soft text-on-primary-soft',
           pv && 'z-20 opacity-80 shadow-lg',
-          canDrag && 'cursor-grab touch-none',
+          canDrag && 'cursor-grab',
+          (canDrag || canTouchDrag) && 'select-none',
+          // lifted: raised, and touch-none so the next touch on it drags instead of scrolling
+          isLifted && 'z-20 touch-none shadow-lg ring-2 ring-primary',
         )}
       >
         <span className="flex items-center gap-1 font-semibold">
@@ -742,12 +873,18 @@ function TimeGrid({
           {formatTime(p.start)}
           <span className="sr-only"> – {formatTime(p.end)}</span>
         </span>
-        {canDrag && (
+        {(canDrag || isLifted) && (
           <span
             aria-hidden="true"
             data-resize="true"
-            className="absolute inset-x-0 bottom-0 h-1.5 cursor-ns-resize"
-          />
+            data-testid={isLifted ? 'resize-handle' : undefined}
+            className={cn(
+              'absolute inset-x-0 bottom-0 cursor-ns-resize',
+              isLifted ? 'flex h-4 items-end justify-center pb-0.5' : 'h-1.5',
+            )}
+          >
+            {isLifted && <span className="h-1 w-8 rounded-full bg-primary" />}
+          </span>
         )}
       </button>
     );
@@ -771,7 +908,11 @@ function TimeGrid({
   const template = { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` };
 
   return (
-    <div data-calendar-grid className="rounded-xl border border-border-card bg-surface-raised">
+    <div
+      ref={rootRef}
+      data-calendar-grid
+      className="touch-pan-x touch-pan-y rounded-xl border border-border-card bg-surface-raised [-webkit-touch-callout:none]"
+    >
       {canDrag && (
         <p id="calendar-drag-help" className="sr-only">
           Arrow keys move by 15 minutes or one day; Shift with up or down changes the length.
@@ -818,21 +959,27 @@ function TimeGrid({
                 onBlur={onBlurEntry}
                 onKeyDown={onBandKey(b.occurrence, b.id)}
                 onPointerDown={(e: ReactPointerEvent) => {
-                  if (!canDrag || e.button !== 0) return;
+                  const touch = e.pointerType === 'touch';
+                  if (!(touch ? canTouchDrag : canDrag) || e.button !== 0) return;
                   const col = colAt(e.clientX);
-                  setDrag({
-                    id: b.id,
-                    mode: 'band',
-                    x: e.clientX,
-                    y: e.clientY,
-                    col: col ?? 0,
-                    deltaMin: 0,
-                    deltaDays: 0,
-                    moved: false,
-                  });
+                  const start = () =>
+                    setDrag({
+                      id: b.id,
+                      mode: 'band',
+                      x: e.clientX,
+                      y: e.clientY,
+                      sy: 0,
+                      col: col ?? 0,
+                      deltaMin: 0,
+                      deltaDays: 0,
+                      moved: false,
+                      ...(touch ? { touch, longPress: true } : {}),
+                    });
+                  if (touch) press(e, start);
+                  else start();
                 }}
                 onClick={(e) => {
-                  if (justDragged.current) {
+                  if (justDragged.current || Date.now() < suppressClick.current) {
                     justDragged.current = false;
                     e.preventDefault();
                     return;
@@ -840,8 +987,9 @@ function TimeGrid({
                   onOpenEvent(b.occurrence);
                 }}
                 className={cn(
-                  'min-w-0 flex-1 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong',
+                  'min-w-0 flex-1 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong select-none',
                   b.occurrence.home === 'inbox' && 'pr-16',
+                  drag?.id === b.id && drag.touch && 'relative z-20 shadow-lg ring-2 ring-primary',
                 )}
               >
                 {b.occurrence.title}
@@ -909,26 +1057,33 @@ function TimeGrid({
                     1425,
                     Math.max(0, Math.floor((e.clientY - rect.top) / PX_PER_MIN / 15) * 15),
                   );
-                  setCreate({ date: d, startMin, endMin: startMin, y: e.clientY, moved: false });
+                  const begin = (touch: boolean) =>
+                    setCreate({
+                      date: d,
+                      startMin,
+                      endMin: startMin,
+                      y: e.clientY,
+                      sy: scrollTopNow(),
+                      moved: false,
+                      ...(touch ? { touch } : {}),
+                    });
+                  // touch: a tap does nothing, a long-press starts a draft at the slot
+                  if (e.pointerType === 'touch') press(e, () => begin(true));
+                  else begin(false);
                 }}
-                className={cn(
-                  'relative border-l border-border',
-                  canCreate && 'cursor-crosshair touch-none',
-                )}
+                className={cn('relative border-l border-border', canCreate && 'cursor-crosshair')}
                 style={{
                   height: 24 * HOUR_PX,
                   backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${HOUR_PX - 1}px, var(--color-border) ${HOUR_PX - 1}px, var(--color-border) ${HOUR_PX}px)`,
                 }}
               >
                 {placed[i]!.map(block)}
-                {create && create.date === d && create.moved && (
+                {create && create.date === d && (create.moved || create.touch) && (
                   <div
                     aria-hidden="true"
+                    data-testid="create-draft"
                     className="pointer-events-none absolute inset-x-0.5 rounded-md bg-primary/20 ring-1 ring-primary"
-                    style={{
-                      top: Math.min(create.startMin, create.endMin) * PX_PER_MIN,
-                      height: Math.abs(create.endMin - create.startMin) * PX_PER_MIN,
-                    }}
+                    style={draftBox(create)}
                   />
                 )}
                 {d === now.date && (

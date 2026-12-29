@@ -1508,7 +1508,9 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Platform:** both · **Priority:** Must
 
-**Web status:** not done: Week and Day views with the time grid (scrolled to 07:00), all-day band with task chips, the current-time line, overlaps side by side, Today / ‹ / ›, view and date in the URL, the last view stored per device; week start from Settings → Week starts on (profile); below 768 px Day and a list by day (2026-12-25); open: project deadlines in the band, swipe (mobile).
+**Web status:** not done: Week and Day views with the time grid (scrolled to 07:00), all-day band with task chips, the current-time line, overlaps side by side, Today / ‹ / ›, view and date in the URL, the last view stored per device; week start from Settings → Week starts on (profile); below 768 px Day and a list by day (2026-12-25); open: project deadlines in the band, swipe to the next / previous week or day (mobile).
+
+**Touch model (web, 2026-12-29, Day / Week / Month):** a swipe always scrolls (native, `touch-action: pan-x pan-y`); a tap on an event opens it; a tap on empty time does nothing; a long-press (400 ms, a short vibration where available) on empty time starts a draft that a drag extends and the release opens as the new event form; a long-press on an event lifts it: drag to move, the bottom handle to resize, saved as a mouse drag (recurring scope dialog); a finger that moves before the long-press scrolls instead; a lift released in place stays lifted until a touch elsewhere, a scroll or 4 s idle; near the grid's edges a drag auto-scrolls; mouse unchanged; the event panel's time fields stay the non-drag way. EV-09 c1 on touch: a long-press, not a tap.
 
 ### EV-09 Create an event from the calendar
 **As an** editor or owner, **I want** to create an event by clicking the calendar, **so that** the time is filled in for me.

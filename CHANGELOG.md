@@ -1,8 +1,76 @@
 # Changelog
 
-## 2026-12-29 · CI: flaky tests fail the build; root causes fixed
+## 2026-12-29 · Web: Calendar on touch screens
 
 Not committed yet.
+
+**Changes**
+
+- Bug: on a touch screen the Calendar grid did not scroll and events could not be opened, moved or
+  resized; every touch created an event (`touch-none` plus pointerdown drag handlers on events and
+  columns). Touch model (Day, Week; Month and the narrow list already used plain buttons):
+  - the grid is `touch-action: pan-x pan-y`; a swipe always scrolls natively;
+  - a tap on an event opens it; a tap on empty time does nothing (on a narrow touch screen it used to
+    create a one-hour event);
+  - a long-press (400 ms, `navigator.vibrate` where available; a move of more than 8 px first cancels
+    it and the browser scrolls) on empty time starts a one-hour draft, a drag extends it, the release
+    opens the new event form; on an event it lifts it (ring, shadow, visible bottom resize handle):
+    drag moves, the handle resizes, saved through the existing move path (recurring scope dialog);
+    all-day band entries move by days with the same lift look;
+  - a lift released in place stays lifted until a touch elsewhere, a grid scroll or 4 s idle; the
+    click after a long-press is ignored; pointercancel saves nothing;
+  - touch drag works at any width for editors and owners (a mouse on a narrow screen is unchanged);
+  - near the grid's visible edges (40 px, clipped to the viewport) a drag auto-scrolls, for touch and
+    for a mouse drag that has really moved (new on desktop too); a mouse click is otherwise unchanged.
+- Code: `apps/web/src/components/calendar/gesture.ts` (pure press state machine),
+  `useCalendarGesture.ts` (timer, haptic, `edgeSpeed`, edge auto-scroll), `CalendarPage.tsx` (TimeGrid).
+- Tests: `gesture.test.ts` (tap, long-press, move before long-press = scroll, drag, cancel while
+  pressing and after lift, mouse and pen, `edgeSpeed`); `CalendarPage.test.tsx` touch tests (tap opens,
+  tap on empty creates nothing, long-press create, long-press move, lift drop on scroll / idle, edge
+  auto-scroll, mouse click with jitter in the edge zone saves nothing and opens); e2e
+  `apps/web/e2e/calendar-touch.spec.ts` (Pixel 7, CDP touch: swipe scrolls the Day grid, tap opens,
+  long-press drag moves with the PATCH checked, long-press creates, plain tap creates nothing).
+- `docs/user-stories.md` EV-08: touch model note.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test` (scratch postgres:16): exit 0, 68 s; every workspace passed (web 54
+  files / 718 tests, api 43 / 546, collab 4 / 47, shared 20 / 241, rules 4 / 213, tokens 1 / 140, auth
+  2 / 27, db 2 / 13, editor 2 / 11).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 28 files / 537 tests passed, 37 s.
+- `pnpm --filter @organizer/web e2e`: exit 0, 153 passed, 3 skipped, 43 s (desktop calendar specs unchanged).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Not checked on a real phone.
+
+**Open**
+
+- A check on a real phone (iOS Safari, Android Chrome).
+- Resize only from the bottom edge (as with the mouse); no top handle.
+- No long-press move in Month; swipe to page weeks or days (EV-08 c5) still open.
+- The edge-zone component tests rely on the file-wide `getBoundingClientRect` mock and jsdom's 768 px
+  window height.
+
+## 2026-12-29 · CHANGELOG: commit lines of PR 13, delete lists and flaky tests
+
+Commit: ships with fix/calendar-touch.
+
+**Changes**
+
+- `CHANGELOG.md`: commit lines of "Capture-classify PR 13" (`8e9e9f4 (feat/cc-web-filed)`), "Web:
+  delete from the Resources list and from the Archive" (`99dd3ef (feat/web-delete-lists)`) and "CI:
+  flaky tests fail the build" (`8cdab80 (fix/flaky-tests)`). Nothing else changed.
+
+**Verified**
+
+- `git log main`: `8e9e9f4` (merged as `13c5dc5`), `99dd3ef` (`fa694ad`), `8cdab80` (`a68fee2`).
+
+**Open**
+
+- None.
+
+## 2026-12-29 · CI: flaky tests fail the build; root causes fixed
+
+Commit: 8cdab80 (fix/flaky-tests).
 
 **Changes**
 
@@ -67,7 +135,7 @@ Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after all review fixes
 
 ## 2026-12-29 · Web: delete from the Resources list and from the Archive
 
-Not committed yet.
+Commit: 99dd3ef (feat/web-delete-lists).
 
 **Changes**
 
@@ -115,7 +183,7 @@ Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after the review fixes
 
 ## 2026-12-29 · Capture-classify PR 13: web type change, In Inbox markers, escalate, history
 
-Not committed yet.
+Commit: 8e9e9f4 (feat/cc-web-filed).
 
 **Changes**
 
