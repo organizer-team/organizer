@@ -107,3 +107,30 @@ const get = () => toasts;
 export function useToasts(): Toast[] {
   return useSyncExternalStore(subscribe, get, get);
 }
+
+let toastPressedAt = -Infinity;
+
+/**
+ * How long after a press on a toast a detached "outside" target still counts as that press: Radix
+ * handles a touch press at its click, which follows within a tap's duration (well under 1 s).
+ */
+const TOAST_PRESS_WINDOW_MS = 1000;
+
+/** The Toaster records a press on a toast (its Undo, Open, ✕). */
+export function markToastPress(): void {
+  toastPressedAt = performance.now();
+}
+
+/**
+ * True when the press that a modal sheet sees as "outside" began on a toast. Radix may handle a
+ * touch press only at its click, after the toast (and its button) is already gone, so the target
+ * alone cannot tell (2026-12-29).
+ */
+export function pressedOnToast(target: EventTarget | null): boolean {
+  if (target instanceof Element && target.closest('[data-toaster]')) return true;
+  return (
+    target instanceof Node &&
+    !target.isConnected &&
+    performance.now() - toastPressedAt < TOAST_PRESS_WINDOW_MS
+  );
+}

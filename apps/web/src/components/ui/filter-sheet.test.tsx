@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
-import { SWIPE_CLOSE_PX } from './bottom-sheet.tsx';
 import { activeFilters, FilterBar, showResults, type FilterSection } from './filter-sheet.tsx';
 
 /** A small screen: sort, two quick filters and a Project filter, all in state. */
@@ -154,14 +153,15 @@ describe('FilterBar', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Filters' });
     const handle = sheet.querySelector<HTMLElement>('[data-swipe-handle]')!;
     fireEvent.pointerDown(handle, { clientY: 100, pointerId: 1 });
-    fireEvent.pointerMove(handle, { clientY: 130, pointerId: 1 });
-    expect(sheet.style.transform).toBe('translateY(30px)');
-    fireEvent.pointerUp(handle, { clientY: 130, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientY: 120, pointerId: 1 });
+    expect(sheet.style.transform).toBe('translateY(20px)');
+    fireEvent.pointerUp(handle, { clientY: 120, pointerId: 1 });
     expect(screen.getByRole('dialog', { name: 'Filters' })).toBeInTheDocument();
     expect(sheet.style.transform).toBe('');
+    // past 30 % of the sheet's height (jsdom: no layout, the window's height)
     fireEvent.pointerDown(handle, { clientY: 100, pointerId: 1 });
-    fireEvent.pointerMove(handle, { clientY: 100 + SWIPE_CLOSE_PX + 20, pointerId: 1 });
-    fireEvent.pointerUp(handle, { clientY: 100 + SWIPE_CLOSE_PX + 20, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientY: 400, pointerId: 1 });
+    fireEvent.pointerUp(handle, { clientY: 400, pointerId: 1 });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(filtersButton()).toHaveFocus();
   });

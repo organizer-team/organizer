@@ -279,8 +279,8 @@ function EntrySheet({
         label={item.type === 'inbox' ? 'Inbox entry' : 'Document'}
         sheetRef={ref}
         onRequestClose={onClose}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape' || e.defaultPrevented) return;
+        onKeyDown={(e, escapeIsOurs) => {
+          if (e.key !== 'Escape' || (e.defaultPrevented && !escapeIsOurs)) return;
           if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
           e.preventDefault();
           onClose();

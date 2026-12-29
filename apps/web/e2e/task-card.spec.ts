@@ -81,8 +81,8 @@ test('the task sheet: opens over the list, edits, Esc closes, Back closes', asyn
   const row = page.getByRole('link', { name: 'Water the plants' });
   await row.click();
   await expect(panel(page)).toBeVisible();
-  // the list stays underneath the sheet
-  await expect(page.getByRole('region', { name: 'Tasks' })).toBeAttached();
+  // the list stays underneath the sheet (inert while the modal sheet is open)
+  await expect(page.getByRole('region', { name: 'Tasks', includeHidden: true })).toBeAttached();
   const title = panel(page).getByRole('textbox', { name: 'Title' });
   await title.fill('Water the garden');
   await title.press('Enter');
@@ -133,7 +133,10 @@ test('a live change shows in the open panel without overwriting a focused field'
   const api = await mockApi(page, { tasks: [e2eTask(1, 'Water the plants')] });
   const id = String(api.tasks[0]!.id);
   await page.goto(`/s/${FAMILY}/tasks/${id}`);
-  await expect(page.getByRole('status', { name: 'Live updates: connected' })).toBeVisible();
+  // under the modal sheet (aria-hidden while it is open)
+  await expect(
+    page.getByRole('status', { name: 'Live updates: connected', includeHidden: true }),
+  ).toBeVisible();
   const title = panel(page).getByRole('textbox', { name: 'Title' });
   await title.click();
   // the 24 px title reaches past the box centre, where the click lands: type at the end

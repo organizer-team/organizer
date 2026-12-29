@@ -158,6 +158,7 @@
 }
 
 :root {
+  --scrim: #0000008C;
   --brand-rose: #C4567A;
   --brand-ivory: #FFF5E6;
   --brand-cobalt: #3550C0;

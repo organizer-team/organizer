@@ -50,7 +50,6 @@ import { Modal } from '../components/ui/dialog.tsx';
 import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
 import { linkedDocumentMeta, linkedEventMeta, linkedTaskMeta } from '../lib/container-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
-import { useNarrow } from '../lib/breakpoint.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
@@ -94,7 +93,6 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const areaLinks = useAreaLinks(spaceId, isProject ? null : id);
   const links = isProject ? projectLinks : areaLinks;
   const canEdit = useCanEdit(spaceId);
-  const narrow = useNarrow();
   const status = useProjectStatus(spaceId, id);
   const remove = useDeleteContainer(spaceId, kind);
   const reorder = useReorderLink(spaceId, { type: kind, id });
@@ -369,24 +367,29 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               getLabel={(t) => t.title}
               enabled={canEdit}
               onMove={onMoveTask}
-              className="flex flex-col divide-y divide-border"
+              className="@container/list flex flex-col divide-y divide-border"
               renderItem={(t, handle) => (
-                // below 600 px two lines (2026-12-29): checkbox, title (2 lines), ⋯; the due
-                // date and markers under the title; `contents` keeps the wide row unchanged
+                // One line while the list is at least 32 rem wide (2026-12-29): handle 24 +
+                // checkbox 16 + title 16 rem + avatar 24 + ⋯ 36 + gaps ≈ 26 rem, the rest for
+                // the due date and markers (after the title, clipped first). Narrower two lines:
+                // checkbox, title (2 lines), ⋯; the due date and markers under the title.
                 <div
-                  data-layout={narrow ? 'two-line' : undefined}
                   className={cn(
-                    'flex min-h-10 gap-2 py-1',
-                    narrow ? 'items-start' : 'items-center',
+                    "grid min-h-10 grid-cols-[auto_auto_minmax(0,1fr)_auto] items-start gap-x-2 py-1 [grid-template-areas:'handle_check_main_menu'_'._._meta_meta']",
+                    "@min-[32rem]/list:grid-cols-[auto_auto_minmax(16rem,1fr)_auto_auto] @min-[32rem]/list:items-center @min-[32rem]/list:[grid-template-areas:'handle_check_main_meta_menu']",
                     rowTap,
                   )}
                 >
-                  {handle}
+                  <span className="flex [grid-area:handle]">{handle}</span>
                   {canEdit ? (
-                    // narrow: a 44 px hit area around the checkbox (the label toggles it)
+                    // two lines: a 44 px hit area around the checkbox (the label toggles it)
                     <label
                       data-check-area=""
-                      className={cn('flex shrink-0', rowControl, narrow && '-m-[14px] p-[14px]')}
+                      className={cn(
+                        'flex shrink-0 [grid-area:check]',
+                        rowControl,
+                        '@max-[32rem]/list:-m-[14px] @max-[32rem]/list:p-[14px]',
+                      )}
                     >
                       <Checkbox
                         className="size-4"
@@ -396,9 +399,11 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                       />
                     </label>
                   ) : (
-                    <span className="sr-only">{t.status === 'done' ? 'Done' : 'Not done'}</span>
+                    <span className="sr-only [grid-area:check]">
+                      {t.status === 'done' ? 'Done' : 'Not done'}
+                    </span>
                   )}
-                  <div className={narrow ? 'flex min-w-0 flex-1 flex-col gap-1' : 'contents'}>
+                  <>
                     <Link
                       {...(() => {
                         const l = panelLink(t.id);
@@ -406,8 +411,8 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                       })()}
                       data-task-link={t.id}
                       className={cn(
-                        'min-w-0 flex-1 text-sm hover:underline',
-                        narrow ? 'line-clamp-2 w-fit max-w-full' : 'truncate',
+                        'min-w-0 text-sm hover:underline [grid-area:main]',
+                        'line-clamp-2 w-fit max-w-full @min-[32rem]/list:line-clamp-1 @min-[32rem]/list:break-all',
                         rowTarget,
                         t.status === 'done' && 'text-muted line-through',
                       )}
@@ -416,9 +421,11 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                     </Link>
                     {(() => {
                       const meta = linkedTaskMeta(t, { withRule: !isProject });
-                      const nodes = [
+                      // the markers may be clipped on one line; the due date and the assignee
+                      // never are
+                      const markers = [
                         t.home === 'inbox' && (
-                          <span key="inbox" className={rowControl}>
+                          <span key="inbox" className={cn('shrink-0', rowControl)}>
                             <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
                           </span>
                         ),
@@ -427,9 +434,12 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                             In progress
                           </span>
                         ),
+                      ].filter(Boolean);
+                      const fixed = [
                         meta.text && (
                           <span
                             key="meta"
+                            data-part="due"
                             className={cn(
                               'shrink-0 text-xs',
                               meta.overdue ? 'font-semibold text-danger' : 'text-muted',
@@ -439,7 +449,11 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                           </span>
                         ),
                         isProject && t.assigneeId && (
-                          <span key="assignee" title={authorOf(t.assigneeId).name}>
+                          <span
+                            key="assignee"
+                            className="shrink-0"
+                            title={authorOf(t.assigneeId).name}
+                          >
                             <Avatar
                               name={authorOf(t.assigneeId).name}
                               url={authorOf(t.assigneeId).avatarUrl}
@@ -448,19 +462,30 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                           </span>
                         ),
                       ].filter(Boolean);
-                      if (!narrow) return nodes;
-                      // the second line only when it has something to show
+                      // the second line only when it has something to show; one line: one cell
+                      // after the title
                       return (
-                        nodes.length > 0 && (
-                          <div data-part="meta" className="flex flex-wrap items-center gap-1.5">
-                            {nodes}
+                        markers.length + fixed.length > 0 && (
+                          <div
+                            data-part="meta"
+                            className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 [grid-area:meta] @min-[32rem]/list:mt-0 @min-[32rem]/list:flex-nowrap @min-[32rem]/list:justify-end"
+                          >
+                            {markers.length > 0 && (
+                              <span
+                                data-part="markers"
+                                className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[32rem]/list:flex-nowrap @min-[32rem]/list:overflow-hidden"
+                              >
+                                {markers}
+                              </span>
+                            )}
+                            {fixed}
                           </div>
                         )
                       );
                     })()}
-                  </div>
+                  </>
                   {canEdit && t.status !== undefined && t.version !== undefined && (
-                    <span className={rowControl}>
+                    <span className={cn(rowControl, '[grid-area:menu]')}>
                       <TaskRowMenu
                         title={t.title}
                         status={t.status}

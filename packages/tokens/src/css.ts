@@ -1,4 +1,4 @@
-import { brand, colorTokenNames, colors, styles, themes } from './colors.ts';
+import { brand, colorTokenNames, colors, scrim, styles, themes } from './colors.ts';
 import { fontFamilies, radii, spacingUnit, typeScale } from './scale.ts';
 
 const px = (n: number) => `${n / 16}rem`;
@@ -25,6 +25,7 @@ export function toCss(): string {
     }
   }
   lines.push(':root {');
+  lines.push(`  --scrim: ${scrim};`);
   for (const [name, value] of Object.entries(brand)) {
     lines.push(`  --brand-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: ${value};`);
   }
@@ -55,6 +56,7 @@ export function toTailwindTheme(): string {
     '  --color-*: initial;',
   ];
   for (const name of colorTokenNames) lines.push(`  --color-${name}: var(--${name});`);
+  lines.push('  --color-scrim: var(--scrim);');
   for (const name of Object.keys(radii))
     lines.push(`  --radius-${name}: var(--tk-radius-${name});`);
   lines.push('  --spacing: var(--tk-spacing);');

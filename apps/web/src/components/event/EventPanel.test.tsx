@@ -316,6 +316,7 @@ describe('EventPanel', () => {
       expect(
         within(dialog)
           .getAllByRole('button')
+          .filter((b) => !b.hasAttribute('data-sheet-handle'))
           .map((b) => b.textContent),
       ).toEqual(['Only this event', 'This and following', 'All events', 'Cancel']);
       await userEvent.click(within(dialog).getByRole('button', { name: 'Only this event' }));

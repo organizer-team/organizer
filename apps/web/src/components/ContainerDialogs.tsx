@@ -84,7 +84,6 @@ export function ContainerDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={editing ? (withTitle ? `Edit ${noun}` : `Edit ${noun} details`) : `New ${noun}`}
-      className="max-w-lg"
     >
       {waitingLinks ? (
         <p aria-busy="true" className="text-sm text-muted">

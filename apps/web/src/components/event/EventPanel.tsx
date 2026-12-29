@@ -250,8 +250,8 @@ export function EventPanel(props: EventPanelProps) {
     if (eventId !== NEW_EVENT) ref.current?.focus();
   }, [eventId]);
 
-  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>, escapeIsOurs: boolean) => {
+    if (e.key !== 'Escape' || (e.defaultPrevented && !escapeIsOurs)) return;
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     e.preventDefault();
     if (sub !== 'main') setSub('main');

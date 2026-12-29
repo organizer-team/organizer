@@ -37,6 +37,7 @@
   --color-danger-bg: var(--danger-bg);
   --color-success: var(--success);
   --color-focus-ring: var(--focus-ring);
+  --color-scrim: var(--scrim);
   --radius-sm: var(--tk-radius-sm);
   --radius-md: var(--tk-radius-md);
   --radius-lg: var(--tk-radius-lg);

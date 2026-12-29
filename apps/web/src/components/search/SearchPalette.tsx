@@ -222,7 +222,7 @@ export function SearchPalette({
 
   let index = -1;
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="Search" className="max-w-xl">
+    <Modal open={open} onOpenChange={onOpenChange} title="Search">
       <TextInput
         data-palette-input=""
         role="combobox"

@@ -42,7 +42,7 @@ import { useListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
-import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
+import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { FilterBar, type ActiveFilter } from '../components/ui/filter-sheet.tsx';
 import { addDays, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
@@ -239,7 +239,9 @@ function AgendaContent({ base }: { base: string }) {
             </div>
           ) : data ? (
             <div className="flex flex-col gap-[18px]">
-              {empty && <p className="px-4 py-2 text-muted">Nothing planned for today.</p>}
+              {empty && (
+                <p className="px-4 py-2 text-muted max-[600px]:px-0">Nothing planned for today.</p>
+              )}
               {data.now.length > 0 && (
                 <NowCard events={data.now} eventLink={eventLink} nowMs={nowMs} />
               )}
@@ -309,7 +311,7 @@ function AgendaContent({ base }: { base: string }) {
                   ))}
                 </Section>
               )}
-              <p className="px-4 text-[13px] text-muted">
+              <p className="px-4 text-[13px] text-muted max-[600px]:px-0">
                 That’s everything up to tomorrow.{' '}
                 <Link
                   to={`/s/${spaceId}/calendar`}
@@ -420,7 +422,7 @@ function NowCard({
             <li
               key={`now-${e.id}-${e.key}`}
               className={cn(
-                'flex gap-3.5 rounded-[14px] border border-accent/30 bg-accent-soft px-[18px] py-4 text-on-accent-soft',
+                'flex gap-3.5 rounded-[14px] border border-accent/30 bg-accent-soft px-[18px] py-4 text-on-accent-soft max-[600px]:px-2.5',
                 rowTap,
                 'hover:bg-accent-soft',
               )}
@@ -473,9 +475,9 @@ function Section({
     <section aria-label={label}>
       <h2 className={cn('mb-2 text-xs font-semibold tracking-wider uppercase', tone)}>{title}</h2>
       {children.length === 0 ? (
-        <p className="px-4 text-sm text-muted">{emptyText}</p>
+        <p className="px-4 text-sm text-muted max-[600px]:px-0">{emptyText}</p>
       ) : (
-        <ul className="flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border-card bg-surface-raised">
+        <ul className="@container/list flex flex-col divide-y divide-border overflow-hidden rounded-xl border border-border-card bg-surface-raised">
           {children}
         </ul>
       )}
@@ -505,7 +507,11 @@ export function withNowLine(items: AgendaItem[], nowMs: number): (AgendaItem | t
 
 function NowLine({ nowMs }: { nowMs: number }) {
   return (
-    <li aria-label="Now" className="flex h-6 items-center gap-2 px-4" data-now-line="true">
+    <li
+      aria-label="Now"
+      className={cn('flex h-6 items-center gap-2', rowPadX)}
+      data-now-line="true"
+    >
       <span className="text-[11px] font-bold text-accent-solid">NOW {clock(nowMs)}</span>
       <span aria-hidden="true" className="h-0.5 flex-1 bg-accent-solid" />
     </li>
@@ -536,7 +542,13 @@ function AgendaRow(props: RowProps & { item: AgendaItem }) {
 const meta = (...parts: (string | null | false | undefined)[]) =>
   parts.filter((p): p is string => typeof p === 'string' && p !== '').join(' · ');
 
-/** The three parts of a row (WAgenda.dc.html): time column, marker and title, meta. */
+/**
+ * The parts of a row (WAgenda.dc.html): time column, marker, title, markers, meta. One line while
+ * the list is at least 36 rem wide (2026-12-29: time 92 + marker 18 + title 16 rem + gaps and
+ * padding ≈ 30 rem, the rest for the meta); narrower two lines like the Inbox rows (a container
+ * query on the list `list`): the marker (a task's checkbox) and the title (two lines); under the
+ * title the time (an event's leads line 1 instead), the markers and the meta.
+ */
 function RowShell({
   time,
   late,
@@ -544,7 +556,9 @@ function RowShell({
   marker,
   title,
   metaText,
-  twoLine,
+  extra,
+  hasExtra = false,
+  timeFirst = false,
   ...rest
 }: {
   time: string;
@@ -554,85 +568,88 @@ function RowShell({
   title: ReactNode;
   metaText: string;
   'data-ended'?: string;
-  /**
-   * Below 600 px (task rows, 2026-12-29): two lines like the Inbox rows: the checkbox and the
-   * title (two lines); under the title the date, these markers and the meta.
-   */
-  twoLine?: { extra: ReactNode; hasExtra: boolean };
+  /** Markers (repeat, In Inbox): after the title on one line, on line 2 otherwise. */
+  extra?: ReactNode;
+  hasExtra?: boolean;
+  /** Two lines: the time leads line 1 (event rows) instead of starting line 2. */
+  timeFirst?: boolean;
 }) {
-  if (twoLine)
-    return (
-      <li
-        data-layout="two-line"
-        className={cn('flex items-start gap-3 px-4 py-2', rowTap, muted && 'text-muted')}
-        {...rest}
-      >
-        {/* a 44 px hit area around the 18 px checkbox (the label toggles it), as on Tasks */}
-        <label
-          data-check-area=""
-          className={cn(
-            '-m-[13px] flex min-h-6 shrink-0 items-center p-[13px]',
-            rowControl,
-            muted && 'opacity-60',
-          )}
-        >
-          {marker}
-        </label>
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
-          {title}
-          {(time || twoLine.hasExtra || metaText) && (
-            <span data-part="line2" className="flex flex-wrap items-center gap-1.5 text-[13px]">
-              {time && (
-                <span
-                  data-part="time"
-                  className={cn('font-medium tabular-nums', late ? 'text-danger' : 'text-muted')}
-                >
-                  {time}
-                </span>
-              )}
-              {twoLine.extra}
-              {metaText && (
-                <span data-part="meta" className="text-muted">
-                  {metaText}
-                </span>
-              )}
-            </span>
-          )}
-        </span>
-      </li>
-    );
+  const timeText = (
+    <span
+      data-part="time"
+      className={cn(
+        'shrink-0 text-[13px] font-medium tabular-nums @min-[36rem]/list:w-[92px] @min-[36rem]/list:[grid-area:time]',
+        timeFirst && 'pt-0.5 [grid-area:time]',
+        late ? 'text-danger' : 'text-muted',
+      )}
+    >
+      {time}
+    </span>
+  );
+  const timeOnLine2 = !timeFirst && !!time;
   return (
     <li
       className={cn(
-        'flex min-h-[50px] items-center gap-3.5 px-4 py-2',
+        'grid items-start gap-x-3 py-2',
+        timeFirst
+          ? "grid-cols-[auto_auto_minmax(0,1fr)] [grid-template-areas:'time_lead_main'_'._._line2']"
+          : "grid-cols-[auto_minmax(0,1fr)] [grid-template-areas:'lead_main'_'._line2']",
+        "@min-[36rem]/list:min-h-[50px] @min-[36rem]/list:grid-cols-[92px_18px_minmax(16rem,1fr)_auto_minmax(0,max-content)] @min-[36rem]/list:items-center @min-[36rem]/list:gap-x-3.5 @min-[36rem]/list:[grid-template-areas:'time_lead_main_extra_meta']",
+        rowPadX,
         rowTap,
         muted && 'text-muted',
       )}
       {...rest}
     >
-      <span
-        data-part="time"
+      {timeFirst && timeText}
+      {/* no time: an empty time cell on one line, nothing on two */}
+      {!timeFirst && !time && (
+        <span
+          data-part="time"
+          className="hidden @min-[36rem]/list:block @min-[36rem]/list:[grid-area:time]"
+        />
+      )}
+      {/* two lines: a 44 px hit area around the 18 px checkbox (the label toggles it), as on Tasks */}
+      <label
+        data-check-area=""
         className={cn(
-          'w-[92px] shrink-0 text-[13px] font-medium tabular-nums',
-          late ? 'text-danger' : 'text-muted',
+          'flex min-h-6 shrink-0 items-center justify-center [grid-area:lead]',
+          '-m-[13px] p-[13px] @min-[36rem]/list:m-0 @min-[36rem]/list:w-[18px] @min-[36rem]/list:p-0',
+          rowControl,
+          muted && 'opacity-60',
         )}
       >
-        {time}
-      </span>
-      <span
-        className={cn('flex w-[18px] shrink-0 justify-center', rowControl, muted && 'opacity-60')}
-      >
         {marker}
-      </span>
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">{title}</span>
-      {metaText && (
-        <span data-part="meta" className="shrink-0 text-right text-[13px] text-muted">
-          {metaText}
+      </label>
+      <span className="flex min-w-0 items-center gap-1.5 [grid-area:main]">{title}</span>
+      {(timeOnLine2 || hasExtra || metaText) && (
+        <span
+          data-part="line2"
+          className="mt-1 flex flex-wrap items-center gap-1.5 text-[13px] [grid-area:line2] @min-[36rem]/list:contents"
+        >
+          {timeOnLine2 && timeText}
+          {hasExtra && (
+            <span className="flex items-center gap-1.5 @min-[36rem]/list:[grid-area:extra]">
+              {extra}
+            </span>
+          )}
+          {metaText && (
+            <span
+              data-part="meta"
+              className="text-muted @min-[36rem]/list:truncate @min-[36rem]/list:text-right @min-[36rem]/list:[grid-area:meta]"
+            >
+              {metaText}
+            </span>
+          )}
         </span>
       )}
     </li>
   );
 }
+
+/** A row title: two lines at most, one line in one-line rows (`list` ≥ 36 rem). */
+const TITLE_LINES =
+  'line-clamp-2 w-fit max-w-full @min-[36rem]/list:line-clamp-1 @min-[36rem]/list:break-all';
 
 const repeatIcon = (
   <Repeat role="img" aria-label="Repeats" className="size-3.5 shrink-0 text-muted" />
@@ -665,7 +682,6 @@ function TaskRow({
     task.done && task.completedAt
       ? `Done ${clock(task.completedAt)} by ${doneBy(task.completedBy)}`
       : null;
-  const narrow = useNarrow();
   const link = (
     <Link
       to={l.to}
@@ -674,7 +690,7 @@ function TaskRow({
       data-task-link={task.id}
       className={cn(
         'min-w-0 text-[15px] hover:underline',
-        narrow ? 'line-clamp-2 w-fit max-w-full' : 'truncate',
+        TITLE_LINES,
         rowTarget,
         task.done && 'text-muted line-through',
       )}
@@ -715,13 +731,9 @@ function TaskRow({
           <span className="sr-only">{task.done ? 'Done' : 'Not done'}</span>
         )
       }
-      title={
-        <>
-          {link}
-          {!narrow && extra}
-        </>
-      }
-      twoLine={narrow ? { extra, hasExtra: task.isRoutine || task.home === 'inbox' } : undefined}
+      title={link}
+      extra={extra}
+      hasExtra={task.isRoutine || task.home === 'inbox'}
       metaText={meta(status, locationOf(task))}
     />
   );
@@ -754,6 +766,16 @@ function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }
   // no colour is stored for projects and areas yet: the default event colour (the current one
   // in the accent colour, an ended one muted)
   const bar = event.ended ? 'bg-border-strong' : now ? 'bg-accent-solid' : 'bg-on-plum-soft';
+  // two lines (2026-12-29): the time and the title (two lines at most) on line 1; the repeat and
+  // Inbox markers and the meta under the title
+  const extra = (
+    <>
+      {event.recurring && repeatIcon}
+      {event.home === 'inbox' && (
+        <InInboxMarker id={event.id} title={event.title} className={rowControl} />
+      )}
+    </>
+  );
   return (
     <RowShell
       data-ended={event.ended ? 'true' : undefined}
@@ -769,16 +791,15 @@ function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }
             state={l.state}
             replace={l.replace}
             data-event-link={event.id}
-            className={cn('min-w-0 truncate text-[15px] hover:underline', rowTarget)}
+            className={cn('min-w-0 text-[15px] hover:underline', TITLE_LINES, rowTarget)}
           >
             {event.title}
           </Link>
-          {event.recurring && repeatIcon}
-          {event.home === 'inbox' && (
-            <InInboxMarker id={event.id} title={event.title} className={rowControl} />
-          )}
         </>
       }
+      extra={extra}
+      hasExtra={event.recurring || event.home === 'inbox'}
+      timeFirst
       metaText={meta(
         event.ended ? 'Ended' : now ? 'Now' : null,
         event.dayCount > 1 && `Day ${event.dayIndex} of ${event.dayCount}`,

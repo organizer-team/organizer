@@ -167,6 +167,17 @@ describe('Resources', () => {
     expect(screen.getByText(/^Resources is where items are stored\./)).toBeInTheDocument();
   });
 
+  it('item rows: the title takes two lines below the list width of 25 rem (container query)', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    const items = await screen.findByRole('region', { name: 'Items · 2' });
+    const list = within(items).getByRole('list');
+    expect(list).toHaveClass('@container/list');
+    const title = within(list).getAllByRole('link')[0]!;
+    expect(title).toHaveClass('line-clamp-2', '@min-[25rem]/list:line-clamp-1');
+    expect(title).not.toHaveClass('truncate');
+  });
+
   it('sort: the "Sort: Manual" menu picks Title and shows the direction', async () => {
     resourcesServer({ root: root() });
     renderAt(`/s/${S}/resources`);

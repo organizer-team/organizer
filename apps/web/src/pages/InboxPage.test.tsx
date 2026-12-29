@@ -1303,46 +1303,69 @@ describe('Inbox on narrow and wide screens (2026-12-29)', () => {
     return link.closest('li[data-row]') as HTMLElement;
   };
 
-  it('wide: one line, Type 88 px and Ready 96 px next to the title', async () => {
-    mockMatchMedia({ width: 1024 });
+  // jsdom has no container queries: the classes and the structure (e2e/row-layout.spec.ts
+  // proves the layout at 590, 700 and 1024 px)
+  it('rows choose one or two lines by the list width (container query, 40 rem)', async () => {
     inboxServer([taskItem(1)]);
     renderInbox();
     const r = await row('Task 1');
-    expect(r).toHaveAttribute('data-layout', 'wide');
-    expect(r.querySelector('[data-line="2"]')).toBeNull();
-    expect(within(r).getByRole('button', { name: 'Type of Task 1' })).toHaveClass('w-[88px]');
-    expect(within(r).getByRole('button', { name: 'Ready: Task 1' })).toHaveClass('w-[96px]');
-    expect(within(r).getByRole('link', { name: 'Task 1' })).toHaveClass('truncate');
-  });
-
-  it('narrow: line 1 icon, title (two lines at most), meta and ⋯; line 2 Type and Ready in halves, 44 px', async () => {
-    mockMatchMedia({ width: 390 });
-    inboxServer([taskItem(1)]);
-    renderInbox();
-    const r = await row('Task 1');
-    expect(r).toHaveAttribute('data-layout', 'narrow');
-    const line1 = r.querySelector<HTMLElement>('[data-line="1"]')!;
+    expect(r.closest('ul')).toHaveClass('@container/list');
+    // two lines by default: icon, title (two lines at most) and ⋯; under it Type and Ready
+    expect(r.className).toContain(
+      "[grid-template-areas:'lead_main_menu'_'._chips_chips'_'._ctrl_ctrl']",
+    );
+    // one line from 40 rem: the title keeps 16 rem, the chips after it take what is left
+    expect(r.className).toContain(
+      '@min-[40rem]/list:grid-cols-[auto_minmax(16rem,max-content)_1fr_auto_auto]',
+    );
+    expect(r.className).toContain(
+      "@min-[40rem]/list:[grid-template-areas:'lead_main_chips_ctrl_menu']",
+    );
+    const title = within(r).getByRole('link', { name: 'Task 1' });
+    expect(title).toHaveClass('line-clamp-2', '@min-[40rem]/list:line-clamp-1');
     const line2 = r.querySelector<HTMLElement>('[data-line="2"]')!;
-    expect(within(line1).getByRole('link', { name: 'Task 1' })).toHaveClass('line-clamp-2');
-    expect(within(line1).getByRole('button', { name: 'Actions for Task 1' })).toBeVisible();
-    expect(within(line1).queryByRole('button', { name: /^Type of|^Ready:/ })).toBeNull();
-    expect(line2).toHaveClass('grid-cols-2');
+    expect(line2).toHaveClass('grid-cols-2', '@min-[40rem]/list:flex');
     for (const name of ['Type of Task 1', 'Ready: Task 1']) {
       const b = within(line2).getByRole('button', { name });
-      expect(b).toHaveClass('h-11', 'w-full');
-      expect(b).not.toHaveClass('w-[88px]');
+      expect(b).toHaveClass('@max-[40rem]/list:h-11', '@max-[40rem]/list:w-full');
     }
+    expect(within(r).getByRole('button', { name: 'Type of Task 1' })).toHaveClass('w-[88px]');
+    expect(within(r).getByRole('button', { name: 'Ready: Task 1' })).toHaveClass('w-[96px]');
+    expect(within(r).getByRole('button', { name: 'Actions for Task 1' })).toBeInTheDocument();
   });
 
-  it('narrow selection mode: the checkbox starts line 1, no line 2', async () => {
-    mockMatchMedia({ width: 390 });
+  it('link chips come after the title, in a cell that fits whole chips', async () => {
+    const links = [1, 2, 3, 4].map((n) => ({
+      id: `00000000-0000-4000-8000-00000000090${n}`,
+      title: `Project ${n}`,
+      kind: 'project' as const,
+    }));
+    inboxServer([taskItem(1)]);
+    // registered after inboxServer, so it answers first: the item with four links
+    server.use(
+      http.get(`${API}/api/spaces/:id/inbox`, () =>
+        HttpResponse.json({ nextCursor: null, items: [{ ...taskItem(1), links }] }),
+      ),
+    );
+    renderInbox();
+    const r = await row('Task 1');
+    const chips = within(r).getByRole('list', { name: 'Links of Task 1' });
+    const main = r.querySelector('[data-part="main"]')!;
+    expect(main.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // whole chips only, then "+N" (FitChips; measured in the browser, see fit-chips.test.tsx
+    // and e2e/row-layout.spec.ts); jsdom has no layout: all four are shown
+    expect(within(chips).getAllByRole('listitem')).toHaveLength(4);
+    expect(chips).toHaveClass('flex-wrap', '@min-[40rem]/list:flex-nowrap');
+  });
+
+  it('selection mode: the checkbox comes before the icon, no Type and Ready', async () => {
     inboxServer([taskItem(1)]);
     renderInbox();
     const r = await row('Task 1');
     await userEvent.click(screen.getByRole('button', { name: 'Select' }));
-    const line1 = r.querySelector<HTMLElement>('[data-line="1"]')!;
-    expect(line1.firstElementChild).toBe(
-      within(line1).getByRole('checkbox', { name: 'Select Task 1' }),
+    const lead = r.querySelector<HTMLElement>('[data-part="lead"]')!;
+    expect(lead.firstElementChild).toBe(
+      within(lead).getByRole('checkbox', { name: 'Select Task 1' }),
     );
     expect(r.querySelector('[data-line="2"]')).toBeNull();
   });
@@ -1455,7 +1478,7 @@ describe('Inbox on narrow and wide screens (2026-12-29)', () => {
     const box = within(r).getByRole('checkbox', { name: 'Select Task 1' });
     // the title is no longer stretched over the row
     expect(within(r).getByRole('link', { name: 'Task 1' })).not.toHaveClass('after:absolute');
-    await userEvent.click(r.querySelector<HTMLElement>('[data-line="1"]')!);
+    await userEvent.click(r.querySelector<HTMLElement>('[data-part="lead"]')!);
     expect(box).toBeChecked();
     await userEvent.click(within(r).getByRole('link', { name: 'Task 1' }));
     expect(box).not.toBeChecked();

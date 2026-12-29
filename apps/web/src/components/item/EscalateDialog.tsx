@@ -64,7 +64,6 @@ export function EscalateDialog({
           ? `“${shown}” becomes a document and is linked to the new ${to}.`
           : `“${shown}” stays where it is and is linked to the new ${to}.`
       }
-      className="max-h-[calc(100dvh-2rem)] max-w-lg"
     >
       <form
         className="flex min-h-0 flex-1 flex-col gap-4"

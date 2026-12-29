@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -188,6 +188,72 @@ describe('AppShell', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(menu).toHaveFocus();
+  });
+
+  it('drawer: 85 % wide in portrait, at most 320 px in landscape and from 600 px; a dark scrim', async () => {
+    mockMatchMedia({ width: 390 });
+    renderApp();
+    await userEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(drawer).toHaveClass(
+      'w-[85vw]',
+      'landscape:w-[min(85vw,320px)]',
+      'min-[600px]:w-[min(85vw,320px)]',
+    );
+    expect(drawer).toHaveAttribute('data-drawer-content');
+    // the sidebar fills the drawer, on the page's one edge
+    expect(sidebar()).toHaveClass('w-full', 'px-edge');
+    expect(screen.getByTestId('drawer-backdrop')).toHaveClass('bg-scrim');
+  });
+
+  it('drawer: a swipe to the left past 40 % closes it; a short one snaps back', async () => {
+    mockMatchMedia({ width: 390 });
+    renderApp();
+    const menu = screen.getByRole('button', { name: 'Open navigation' });
+    await userEvent.click(menu);
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    vi.spyOn(drawer, 'getBoundingClientRect').mockReturnValue({ width: 330 } as DOMRect);
+    let t = 1000;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => t);
+    // short and slow: follows the finger, then snaps back
+    fireEvent.pointerDown(drawer, { clientX: 300, clientY: 400, pointerId: 1, button: 0 });
+    t += 500;
+    fireEvent.pointerMove(drawer, { clientX: 250, clientY: 400, pointerId: 1 });
+    expect(drawer.style.transform).toBe('translateX(-50px)');
+    t += 500;
+    fireEvent.pointerUp(drawer, { clientX: 250, clientY: 400, pointerId: 1 });
+    expect(drawer.style.transform).toBe('');
+    expect(screen.getByRole('dialog', { name: 'Navigation' })).toBeInTheDocument();
+    // past 40 % of 330 px
+    fireEvent.pointerDown(drawer, { clientX: 300, clientY: 400, pointerId: 1, button: 0 });
+    t += 500;
+    fireEvent.pointerMove(drawer, { clientX: 100, clientY: 400, pointerId: 1 });
+    t += 500;
+    fireEvent.pointerUp(drawer, { clientX: 100, clientY: 400, pointerId: 1 });
+    now.mockRestore();
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('drawer: a keyboard click after a snapped-back swipe is not swallowed', async () => {
+    mockMatchMedia({ width: 390 });
+    renderApp();
+    await userEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    vi.spyOn(drawer, 'getBoundingClientRect').mockReturnValue({ width: 330 } as DOMRect);
+    let t = 1000;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => t);
+    fireEvent.pointerDown(drawer, { clientX: 300, clientY: 400, pointerId: 1, button: 0 });
+    t += 500;
+    fireEvent.pointerMove(drawer, { clientX: 270, clientY: 400, pointerId: 1 });
+    t += 500;
+    fireEvent.pointerUp(drawer, { clientX: 270, clientY: 400, pointerId: 1 });
+    now.mockRestore();
+    expect(screen.getByRole('dialog', { name: 'Navigation' })).toBeInTheDocument();
+    // Enter on a link: the key press forgets the drag, so its click navigates (and closes)
+    const tasks = within(drawer).getByRole('link', { name: 'Tasks' });
+    fireEvent.keyDown(tasks, { key: 'Enter' });
+    fireEvent.click(tasks, { detail: 0 });
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('shows Page not found for unknown routes', () => {

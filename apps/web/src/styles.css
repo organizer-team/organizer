@@ -2,6 +2,74 @@
 @import '@organizer/tokens/tokens.css';
 @import '@organizer/tokens/theme.css';
 
+/* The page's one edge below 600 px (2026-12-29): the narrow drawer's content inset, also the top
+   bar's and main area's sides, the sheets' sides and the hamburger icon's x. Change it only here. */
+@theme {
+  --spacing-edge: calc(var(--spacing) * 4);
+}
+
+/* Overlay motion (2026-12-29): sheets slide up from the bottom, the drawer in from the left, the
+   scrim fades; in 240 ms ease-out, out 200 ms ease-in. Reduced motion: a plain fade. Radix keeps
+   the closing element mounted until its animation ends. */
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes drawer-out {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes overlay-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes overlay-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+[data-overlay-scrim][data-state='open'] {
+  animation: overlay-fade-in 240ms ease-out;
+}
+[data-overlay-scrim][data-state='closed'] {
+  animation: overlay-fade-out 200ms ease-in forwards;
+}
+[data-sheet-content][data-state='open'] {
+  animation: sheet-in 240ms ease-out;
+}
+[data-sheet-content][data-state='closed'] {
+  animation: sheet-out 200ms ease-in forwards;
+}
+[data-drawer-content][data-state='open'] {
+  animation: drawer-in 240ms ease-out;
+}
+[data-drawer-content][data-state='closed'] {
+  animation: drawer-out 200ms ease-in forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-sheet-content][data-state='open'],
+  [data-drawer-content][data-state='open'] {
+    animation: overlay-fade-in 150ms ease-out;
+  }
+  [data-sheet-content][data-state='closed'],
+  [data-drawer-content][data-state='closed'] {
+    animation: overlay-fade-out 150ms ease-in forwards;
+  }
+}
+
 @layer base {
   html,
   body {

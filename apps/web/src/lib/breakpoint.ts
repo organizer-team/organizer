@@ -23,3 +23,19 @@ export function useNarrow(): boolean {
     () => false,
   );
 }
+
+/** True while the user asks for reduced motion (`prefers-reduced-motion: reduce`), live. */
+export function useReducedMotion(): boolean {
+  const query = '(prefers-reduced-motion: reduce)';
+  const subscribe = useCallback((listener: () => void) => {
+    if (typeof window.matchMedia !== 'function') return () => undefined;
+    const mql = window.matchMedia(query);
+    mql.addEventListener('change', listener);
+    return () => mql.removeEventListener('change', listener);
+  }, []);
+  return useSyncExternalStore(
+    subscribe,
+    () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches,
+    () => false,
+  );
+}

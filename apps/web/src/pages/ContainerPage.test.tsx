@@ -1010,12 +1010,25 @@ describe('linked task rows on narrow screens (2026-12-29)', () => {
     );
     renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
     const title = await screen.findByRole('link', { name: 'task 1' });
-    const row = title.closest('[data-layout="two-line"]') as HTMLElement;
+    // two lines below the list's 32 rem (a container query; jsdom checks the structure)
+    const row = title.closest('[class*="grid-template-areas"]') as HTMLElement;
     expect(row).not.toBeNull();
+    expect(row.className).toContain(
+      "[grid-template-areas:'handle_check_main_menu'_'._._meta_meta']",
+    );
+    expect(row.closest('ul')).toHaveClass('@container/list');
     expect(title).toHaveClass('line-clamp-2');
     const meta = row.querySelector('[data-part="meta"]') as HTMLElement;
     expect(within(meta).getByText(/1 Feb/)).toBeInTheDocument();
     expect(within(meta).getByRole('link', { name: /^In Inbox/ })).toBeInTheDocument();
+    // one line: only the markers may be clipped, never the due date
+    expect(meta.querySelector('[data-part="due"]')).toHaveClass('shrink-0');
+    expect(meta.querySelector('[data-part="markers"]')).toHaveClass(
+      '@min-[32rem]/list:overflow-hidden',
+    );
+    expect(meta.querySelector('[data-part="markers"]')).not.toContainElement(
+      meta.querySelector<HTMLElement>('[data-part="due"]'),
+    );
   });
 });
 
@@ -1046,11 +1059,19 @@ describe('linked task rows on narrow screens: no empty second line', () => {
     );
     renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
     const title = await screen.findByRole('link', { name: 'task 1' });
-    const row = title.closest('[data-layout="two-line"]') as HTMLElement;
+    // two lines below the list's 32 rem (a container query; jsdom checks the structure)
+    const row = title.closest('[class*="grid-template-areas"]') as HTMLElement;
     expect(row).not.toBeNull();
+    expect(row.className).toContain(
+      "[grid-template-areas:'handle_check_main_menu'_'._._meta_meta']",
+    );
+    expect(row.closest('ul')).toHaveClass('@container/list');
     expect(row.querySelector('[data-part="meta"]')).toBeNull();
     // a 44 px hit area around the checkbox
-    expect(within(row).getByRole('checkbox').closest('label')).toHaveClass('-m-[14px]', 'p-[14px]');
+    expect(within(row).getByRole('checkbox').closest('label')).toHaveClass(
+      '@max-[32rem]/list:-m-[14px]',
+      '@max-[32rem]/list:p-[14px]',
+    );
   });
 });
 

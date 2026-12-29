@@ -26,7 +26,8 @@ import { formatDate, formatDue, todayLocal } from '../lib/dates.ts';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
-import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
+import { FitChips } from '../components/ui/fit-chips.tsx';
+import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
 import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { NewButton } from '../components/ui/new-button.tsx';
@@ -521,7 +522,7 @@ export function TaskGroups({
             </h2>
             <ul
               aria-label={statusLabels[g.status]}
-              className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
+              className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
             >
               {g.rows.map((t) => (
                 <TaskRow
@@ -588,17 +589,24 @@ function TaskRow({
   if (local !== null && local.row !== task) setLocal(null);
   const checked = local !== null && local.row === task ? local.done : task.done;
   const overdue = !task.done && task.dueDate !== null && task.dueDate < todayLocal();
-  const narrow = useNarrow();
+  // One line while the list is at least 42 rem wide (2026-12-29): padding 32 + checkbox 16 +
+  // title 16 rem + In Inbox marker ~75 + "+N" ~38 + due date ~130 + avatar 24 + ⋯ 36 + 6 gaps of
+  // 12 ≈ 679 px at most, 604 px without the marker; the chips (after the title) take what is
+  // left: whole chips, then "+N". Narrower: two lines (container query `list`).
   // the home chip only when the task is not in Tasks itself (2026-12-29)
   const place =
     task.homePath.length > 0
       ? task.homePath.map((f) => f.title).join(' / ')
       : homeChipLabel(task.home, 'tasks');
   const check = canEdit ? (
-    // narrow: a 44 px hit area around the checkbox (the label toggles it)
+    // two lines: a 44 px hit area around the checkbox (the label toggles it)
     <label
       data-check-area=""
-      className={cn('flex shrink-0', rowControl, narrow && '-m-[14px] p-[14px]')}
+      className={cn(
+        'flex shrink-0',
+        rowControl,
+        '@max-[42rem]/list:-m-[14px] @max-[42rem]/list:p-[14px]',
+      )}
     >
       <Checkbox
         className="size-4 shrink-0"
@@ -622,7 +630,7 @@ function TaskRow({
       data-task-link={task.id}
       className={cn(
         'min-w-0 text-[15px] hover:underline',
-        narrow ? 'line-clamp-2 w-fit max-w-full' : 'truncate',
+        'line-clamp-2 w-fit max-w-full @min-[42rem]/list:line-clamp-1 @min-[42rem]/list:break-all',
         rowTarget,
         task.done && 'text-muted line-through',
       )}
@@ -631,12 +639,19 @@ function TaskRow({
     </Link>
   );
   const marker = task.home === 'inbox' && (
-    <span className={rowControl}>
+    <span className={cn(rowControl, '@min-[42rem]/list:[grid-area:mark]')}>
       <InInboxMarker spaceId={spaceId} id={task.id} title={task.title} />
     </span>
   );
   const description = descriptions && task.description !== '' && (
-    <p className="line-clamp-2 text-[13px] whitespace-pre-line text-muted">{task.description}</p>
+    // `contain: inline-size`: a long description never widens the title's column (the chips keep
+    // their room); it takes the column's width, truncated (two lines, one on one-line rows)
+    <p
+      data-part="description"
+      className="line-clamp-2 min-w-0 text-[13px] whitespace-pre-line text-muted [contain:inline-size] @min-[42rem]/list:line-clamp-1"
+    >
+      {task.description}
+    </p>
   );
   const chips = (
     task.links.length > 0
@@ -656,20 +671,22 @@ function TaskRow({
   ).map((c, i) => {
     const text =
       c.title === '' ? 'Routine' : `${task.repeatRule && i === 0 ? 'Routine · ' : ''}${c.title}`;
-    const cls = 'rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft';
-    return c.to ? (
-      <Link key={c.key} to={c.to} className={cn(cls, rowControl, 'hover:underline')}>
-        {text}
-      </Link>
-    ) : (
-      <span key={c.key} className={cls}>
-        {text}
-      </span>
-    );
+    const cls = cn('whitespace-nowrap', taskChipClass);
+    return {
+      key: c.key,
+      text,
+      node: c.to ? (
+        <Link to={c.to} className={cn(cls, rowControl, 'hover:underline')}>
+          {text}
+        </Link>
+      ) : (
+        <span className={cls}>{text}</span>
+      ),
+    };
   });
   const due =
     task.done && task.completedAt ? (
-      <span className="shrink-0 text-[13px] text-muted">
+      <span className="shrink-0 text-[13px] text-muted @min-[42rem]/list:[grid-area:due]">
         <span className="sr-only">Done </span>
         {formatDate(todayLocal(new Date(task.completedAt)))}
       </span>
@@ -678,7 +695,7 @@ function TaskRow({
       task.dueDate && (
         <span
           className={cn(
-            'shrink-0 text-[13px]',
+            'shrink-0 text-[13px] @min-[42rem]/list:[grid-area:due]',
             overdue ? 'font-semibold text-danger' : 'text-muted',
           )}
         >
@@ -688,49 +705,60 @@ function TaskRow({
     );
   const avatar = task.assignee && (
     // above the row link, so its name tooltip shows
-    <span title={task.assignee.name} className={rowControl}>
+    <span
+      title={task.assignee.name}
+      className={cn(rowControl, '@min-[42rem]/list:[grid-area:avatar]')}
+    >
       <Avatar name={task.assignee.name} url={task.assignee.avatarUrl} />
     </span>
   );
-  const menuBox = menu && <div className={rowControl}>{menu}</div>;
-  if (narrow)
-    // below 600 px two lines like the Inbox rows (2026-12-29): checkbox, title (2 lines), ⋯; under
-    // the title the due date, the links and markers
-    return (
-      <li data-layout="two-line" className={cn('flex items-start gap-3 px-4 py-2', rowTap)}>
-        <span className="flex min-h-6 items-center">{check}</span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          {title}
-          {description}
-          {(due || chips.length > 0 || marker || avatar) && (
-            <div data-part="meta" className="flex flex-wrap items-center gap-1.5">
-              {due}
-              {marker}
-              {chips}
-              {avatar}
-            </div>
-          )}
-        </div>
-        {menuBox}
-      </li>
-    );
+  const menuBox = menu && <div className={cn(rowControl, '[grid-area:menu]')}>{menu}</div>;
+  // one line: as many whole chips as fit before the due date, then "+N" (FitChips)
+  const chipBox = chips.length > 0 && (
+    <FitChips
+      chips={chips}
+      className="@min-[42rem]/list:justify-end @min-[42rem]/list:[grid-area:chips]"
+      listClassName="flex-wrap gap-1.5 @min-[42rem]/list:flex-nowrap @min-[42rem]/list:justify-end @min-[42rem]/list:[contain:inline-size]"
+      moreClassName={taskChipClass}
+    />
+  );
+  // two lines: checkbox, title (2 lines), ⋯; under the title the due date, the markers and links.
+  // One line: the meta's parts are the row's own cells (display: contents)
   return (
-    <li className={cn('flex min-h-[52px] items-center gap-3 px-4 py-2', rowTap)}>
-      {check}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2">
-          {title}
-          {marker}
-        </div>
+    <li
+      className={cn(
+        'py-2',
+        rowPadX,
+        rowTap,
+        "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 [grid-template-areas:'check_main_menu'_'._meta_meta']",
+        "@min-[42rem]/list:min-h-[52px] @min-[42rem]/list:grid-cols-[auto_minmax(16rem,max-content)_auto_1fr_auto_auto_auto] @min-[42rem]/list:items-center @min-[42rem]/list:[grid-template-areas:'check_main_mark_chips_due_avatar_menu']",
+      )}
+    >
+      <span className="flex min-h-6 items-center [grid-area:check]">{check}</span>
+      <div
+        data-part="main"
+        className="flex min-w-0 flex-col gap-1 [grid-area:main] @min-[42rem]/list:gap-0"
+      >
+        {title}
         {description}
       </div>
-      <span className="flex shrink-0 flex-wrap justify-end gap-1">{chips}</span>
-      {due}
-      {avatar}
+      {(due || chipBox || marker || avatar) && (
+        <div
+          data-part="meta"
+          className="mt-1 flex flex-wrap items-center gap-1.5 [grid-area:meta] @min-[42rem]/list:contents"
+        >
+          {due}
+          {marker}
+          {chipBox}
+          {avatar}
+        </div>
+      )}
       {menuBox}
     </li>
   );
 }
+
+const taskChipClass = 'rounded-md bg-plum-soft px-2 py-0.5 text-xs text-on-plum-soft';
 
 /**
  * A task row's menu: Change type › and Create project / area from this… (`extra`, PR 13), the
