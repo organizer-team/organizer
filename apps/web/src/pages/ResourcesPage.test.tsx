@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppProviders } from '../App.tsx';
-import { fakeApi, personalSpace, seededQueryClient } from '../fixtures.ts';
+import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { uuid } from '../test/para-fixtures.ts';
 import {
@@ -295,7 +295,7 @@ describe('Resources', () => {
     );
     await userEvent.click(screen.getByRole('button', { name: 'Actions for Home' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
-    expect(await screen.findByText('Folder “Home” moved to Trash')).toBeVisible();
+    expect(await screen.findByText('Moved “Home” to Trash')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() =>
       expect(calls.at(-1)).toMatchObject({ path: `/api/folders/${uuid(7003)}/restore` }),
@@ -374,6 +374,7 @@ describe('Resources', () => {
       'Create area from this…',
       'Move to…',
       'Archive',
+      'Delete',
     ]);
     await userEvent.click(screen.getByRole('menuitem', { name: /Change type/ }));
     expect(await screen.findByRole('menu', { name: 'Change type' })).toHaveTextContent(
@@ -415,5 +416,85 @@ describe('Resources', () => {
       'Flight notes',
       'Packing',
     ]);
+  });
+});
+
+describe('Resources: Delete from the list (PA-19)', () => {
+  const trashCalls = () => {
+    const calls: string[] = [];
+    server.use(
+      http.delete(`${API}/api/documents/:id`, ({ request }) => {
+        calls.push(`DELETE ${new URL(request.url).pathname}`);
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post(`${API}/api/documents/:id/restore`, ({ request }) => {
+        calls.push(`POST ${new URL(request.url).pathname}`);
+        return HttpResponse.json(docItem(2, { home: 'resources' }));
+      }),
+    );
+    return calls;
+  };
+
+  it.each([
+    ['the root', `/s/${S}/resources`, 'root'],
+    ['a folder', `/s/${S}/resources/f/${F1}`, F1],
+  ])(
+    'a document row in %s: Delete next to Archive, to the Trash with Undo',
+    async (_w, path, key) => {
+      resourcesServer({
+        [key]: [itemEntry(docItem(2, { title: 'Flight notes', home: 'resources' }))],
+      });
+      const calls = trashCalls();
+      renderAt(path);
+      await contents();
+      await userEvent.click(screen.getByRole('button', { name: 'Actions for Flight notes' }));
+      const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+      expect(items.slice(-3)).toEqual(['Move to…', 'Archive', 'Delete']);
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+      expect(await screen.findByText('Moved “Flight notes” to Trash')).toBeVisible();
+      expect(calls).toEqual([`DELETE /api/documents/${uuid(8002)}`]);
+      await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() =>
+        expect(calls).toEqual([
+          `DELETE /api/documents/${uuid(8002)}`,
+          `POST /api/documents/${uuid(8002)}/restore`,
+        ]),
+      );
+    },
+  );
+
+  it('a folder card: Delete at once (no confirmation, as elsewhere), toast with Undo', async () => {
+    const { calls } = resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    await contents();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Travel' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByText('Moved “Travel” to Trash')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls[0]).toMatchObject({ method: 'DELETE', path: `/api/folders/${uuid(7001)}` });
+  });
+
+  it('a refused Delete: the row comes back and the toast names the reason (c5)', async () => {
+    resourcesServer({
+      root: [itemEntry(docItem(2, { title: 'Flight notes', home: 'resources' }))],
+    });
+    server.use(
+      http.delete(`${API}/api/documents/:id`, () =>
+        HttpResponse.json({ error: 'forbidden' }, { status: 403 }),
+      ),
+    );
+    renderAt(`/s/${S}/resources`);
+    await contents();
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Flight notes' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    expect(await screen.findByText('Viewers can’t make changes in this space')).toBeVisible();
+    expect(await screen.findByRole('link', { name: 'Flight notes' })).toBeVisible();
+  });
+
+  it('viewer: no row menus, so no Delete', async () => {
+    resourcesServer({ root: root() });
+    renderAt(`/s/${sampleSpaces[2]!.id}/resources`);
+    await contents();
+    expect(screen.queryByRole('button', { name: /^Actions for / })).toBeNull();
   });
 });

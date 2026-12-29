@@ -23,6 +23,14 @@ function archiveServer(entries: ArchiveEntry[], answer: Record<string, unknown> 
       calls.push(new URL(request.url).pathname);
       return HttpResponse.json({ id: params.id, ...answer });
     }),
+    http.delete(`${API}/api/:kind/:id`, ({ request }) => {
+      calls.push(`DELETE ${new URL(request.url).pathname}`);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post(`${API}/api/:kind/:id/restore`, ({ request, params }) => {
+      calls.push(`POST ${new URL(request.url).pathname}`);
+      return HttpResponse.json({ id: params.id });
+    }),
   );
   return { calls };
 }
@@ -192,5 +200,75 @@ describe('Archive', () => {
     renderArchive(sampleSpaces[2]!.id);
     await screen.findByRole('region', { name: 'Projects' });
     expect(screen.queryByRole('button', { name: /Unarchive/ })).toBeNull();
+  });
+
+  it('viewer: no Delete', async () => {
+    archiveServer(sample());
+    renderArchive(sampleSpaces[2]!.id);
+    await screen.findByRole('region', { name: 'Projects' });
+    expect(screen.queryByRole('button', { name: /^Delete / })).toBeNull();
+  });
+});
+
+describe('Archive: Delete (PA-20)', () => {
+  const all = () => [
+    archiveEntry('project', 1),
+    archiveEntry('area', 2),
+    archiveEntry('folder', 3),
+    archiveEntry('document', 4),
+    archiveEntry('task', 5),
+    archiveEntry('event', 6),
+    archiveEntry('inbox', 7, { title: 'Call back' }),
+  ];
+  it.each([
+    ['Project 1', 'projects', 6001],
+    ['Area 2', 'areas', 6002],
+    ['Folder 3', 'folders', 6003],
+    ['Document 4', 'documents', 6004],
+    ['Task 5', 'tasks', 6005],
+    ['Event 6', 'events', 6006],
+    ['Call back', 'inbox-entries', 6007],
+  ])(
+    '%s: to the Trash at once (no confirmation), toast with Undo restoring it',
+    async (label, path, n) => {
+      const { calls } = archiveServer(all());
+      renderArchive();
+      await userEvent.click(await screen.findByRole('button', { name: `Delete ${label}` }));
+      expect(await screen.findByText(`Moved “${label}” to Trash`)).toBeVisible();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(calls).toEqual([`DELETE /api/${path}/${uuid(n)}`]);
+      await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() =>
+        expect(calls).toEqual([
+          `DELETE /api/${path}/${uuid(n)}`,
+          `POST /api/${path}/${uuid(n)}/restore`,
+        ]),
+      );
+    },
+  );
+
+  it('a failed Undo names the reason (its folder is in the Trash)', async () => {
+    archiveServer(all());
+    server.use(
+      http.post(`${API}/api/:kind/:id/restore`, () =>
+        HttpResponse.json({ error: 'parent_trashed' }, { status: 409 }),
+      ),
+    );
+    renderArchive();
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document 4' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('That folder is in the Trash')).toBeVisible();
+  });
+
+  it('a refusal shows the reason', async () => {
+    archiveServer(all());
+    server.use(
+      http.delete(`${API}/api/:kind/:id`, () =>
+        HttpResponse.json({ error: 'forbidden' }, { status: 403 }),
+      ),
+    );
+    renderArchive();
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Task 5' }));
+    expect(await screen.findByText('Viewers can’t make changes in this space')).toBeVisible();
   });
 });

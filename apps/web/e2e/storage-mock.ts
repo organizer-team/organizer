@@ -295,6 +295,17 @@ export async function mockStorage(
       }
       return route.fallback();
     }
+    // Delete (to the Trash) from a list; an archived item stays archived (ADR-021)
+    const trashed = /^\/api\/(documents|tasks|events)\/([^/]+)$/.exec(path);
+    if (trashed && method === 'DELETE') {
+      const i = state.items.find(
+        (x) => x.id === trashed[2] && x.type === plural[trashed[1] as keyof typeof plural],
+      );
+      if (!i || i.deletedAt) return route.fallback();
+      write();
+      i.deletedAt = new Date().toISOString();
+      return reply(route, 204);
+    }
     const item =
       /^\/api\/(documents|tasks|events)\/([^/]+)\/(move|archive|unarchive|restore)$/.exec(path);
     if (item && method === 'POST') {

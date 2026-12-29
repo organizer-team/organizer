@@ -210,7 +210,7 @@ test('delete a folder and restore it from the Trash', async ({ page }) => {
   const contents = page.getByRole('region', { name: 'Folder contents' });
   await contents.getByRole('button', { name: 'Actions for Drafts' }).click();
   await page.getByRole('menuitem', { name: 'Delete' }).click();
-  await expect(page.getByText('Folder “Drafts” moved to Trash')).toBeVisible();
+  await expect(page.getByText('Moved “Drafts” to Trash')).toBeVisible();
   await expect(page.getByText('No resources yet.')).toBeVisible();
 
   await page.goto(`/s/${FAMILY}/trash`);
@@ -222,4 +222,51 @@ test('delete a folder and restore it from the Trash', async ({ page }) => {
   await expect(page.getByText('“Drafts” restored')).toBeVisible();
   await expect(page.getByText('Trash is empty.')).toBeVisible();
   expect(api.folders[0]!.deletedAt).toBeNull();
+});
+
+test('delete a document from the Resources list and restore it from the Trash (PA-19)', async ({
+  page,
+}) => {
+  await mockApi(page);
+  const doc = { ...storageDoc(1, 'Packing list'), home: 'resources' as const };
+  const api = await mockStorage(page, { items: [doc] });
+  await page.goto(`/s/${FAMILY}/resources`);
+  const contents = page.getByRole('region', { name: 'Folder contents' });
+  await contents.getByRole('button', { name: 'Actions for Packing list' }).click();
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+  await expect(page.getByText('Moved “Packing list” to Trash')).toBeVisible();
+  await expect(page.getByText('No resources yet.')).toBeVisible();
+
+  await page.goto(`/s/${FAMILY}/trash`);
+  const trash = page.getByRole('region', { name: 'Trash entries' });
+  await trash.getByRole('button', { name: 'Restore Packing list' }).click();
+  await expect(page.getByText('“Packing list” restored')).toBeVisible();
+  await expect(page.getByText('Trash is empty.')).toBeVisible();
+  expect(api.items[0]!.deletedAt).toBeNull();
+  await page.goto(`/s/${FAMILY}/resources`);
+  await expect(contents.getByRole('link', { name: 'Packing list' })).toBeVisible();
+});
+
+test('delete an entry from the Archive; restored from the Trash it is back in the Archive (PA-20)', async ({
+  page,
+}) => {
+  await mockApi(page);
+  const doc = {
+    ...storageDoc(1, 'Old plan'),
+    home: 'resources' as const,
+    archivedAt: '2026-12-20T10:00:00.000Z',
+  };
+  const api = await mockStorage(page, { items: [doc] });
+  await page.goto(`/s/${FAMILY}/archive`);
+  await page.getByRole('button', { name: 'Delete Old plan' }).click();
+  await expect(page.getByText('Moved “Old plan” to Trash')).toBeVisible();
+  await expect(page.getByText('Nothing archived.')).toBeVisible();
+
+  await page.goto(`/s/${FAMILY}/trash`);
+  const trash = page.getByRole('region', { name: 'Trash entries' });
+  await trash.getByRole('button', { name: 'Restore Old plan' }).click();
+  await expect(page.getByText('“Old plan” restored')).toBeVisible();
+  expect(api.items[0]).toMatchObject({ deletedAt: null, archivedAt: '2026-12-20T10:00:00.000Z' });
+  await page.goto(`/s/${FAMILY}/archive`);
+  await expect(page.getByRole('button', { name: 'Unarchive Old plan' })).toBeVisible();
 });

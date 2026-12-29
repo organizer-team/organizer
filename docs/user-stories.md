@@ -86,6 +86,9 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 62. (decided 2026-12-28) **History across types:** a version records the item's type; restoring a version of another type changes the type back and moves the item to the Inbox (ADR-033).
 63. (decided 2026-12-28) **Linked Inbox entries on project and area pages:** shown in their own group "Inbox", each row marked "In Inbox" (as unsent tasks and events, decision 59/ADR-030), opening the Inbox at the item. (layout: decision 64)
 64. (decided 2026-12-28) **Layout of linked Inbox entries:** on a project page the type filter is All / Inbox / Tasks / Documents / Events; "Inbox" shows only neutral Inbox entries linked to the project; configured but unsent tasks, documents and events show under their own type, marked "In Inbox" (decision 59). On an area page (web and mobile) linked neutral Inbox entries appear in a compact "Inbox · N" strip above the three columns (web) / tabs (mobile), shown only when N > 0 and expandable into a list; configured but unsent typed items show in their own column or tab, marked "In Inbox".
+65. (decided 2026-12-29) **Delete from the Resources list:** every document and folder row in Resources (the root and any folder) has "Delete" in its ⋯ menu, without opening the item. It moves the item to the Trash (a folder with its contents, as before); the toast reads "Moved “<name>” to Trash" with Undo (restore). Multi-select in Resources, if it is added, gets Delete too. Editors and owners only; viewers see no Delete (PA-19).
+66. (decided 2026-12-29) **Delete from the Archive:** every Archive entry (project, area, folder, document, task, event, Inbox entry) has "Delete" next to "Unarchive". It moves the entry to the Trash (archived objects may be trashed, ADR-021); it stays archived, so restoring it from the Trash brings it back to the Archive. Toast "Moved “<name>” to Trash" with Undo. A folder, project or area uses the same confirmation the app uses for deleting it elsewhere. Editors and owners only (PA-20).
+67. (decided 2026-12-29) **Sidebar counts:** the sidebar shows counts only for entries that call for action (Inbox, active Projects and Areas, open Tasks); Resources has no count, as a library is not a queue.
 
 ---
 
@@ -779,7 +782,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 6. **Given** the list is long, **when** I scroll, **then** the next 100 load.
 
 **Platform:** both · **Priority:** Must
-**Web status:** not done: the Archive screen grouped by kind (Projects, Areas, Folders, Documents, Tasks, Events), newest first, archived date, Unarchive with "restored to Inbox" / "restored to Resources" when the place is gone, archived objects open read only, "Nothing archived.", Load more (2026-12-25, step 7); open: the section tabs (grouped by kind instead), search, archived by whom, multi-select and Delete.
+**Web status:** not done: the Archive screen grouped by kind (Projects, Areas, Folders, Documents, Tasks, Events), newest first, archived date, Unarchive with "restored to Inbox" / "restored to Resources" when the place is gone, archived objects open read only, "Nothing archived.", Load more (2026-12-25, step 7); open: the section tabs (grouped by kind instead), search, archived by whom, multi-select; Delete per entry done 2026-12-29 (PA-20).
 
 ### PA-13 Delete a project, area or folder
 **As an** editor or owner, **I want** to delete a project, area or folder, **so that** mistakes and clutter go away, with a chance to undo.
@@ -832,6 +835,34 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 **Notes:** Decisions 44, 45, 52. Backend change (items 15, 16, 20).
 
 **Web status:** done (2026-12-25): as PA-17 without the Deadline sort; cards with project chips; open: the same total-count gap.
+
+### PA-19 Delete from the Resources list
+**As an** editor or owner, **I want** to delete a document or folder straight from the Resources list, **so that** I can clear out a library without opening each item.
+
+**Acceptance criteria**
+1. **Given** I am an editor or owner in Resources (the root or any folder), **when** I open a document row's ⋯ menu, **then** I see "Delete" after "Archive".
+2. **Given** I choose Delete on a document, **when** it succeeds, **then** the row leaves the list, the document is in the Trash and I see "Moved “<name>” to Trash" with "Undo", which restores it to its place.
+3. **Given** I choose Delete on a folder card, **when** it succeeds, **then** the folder goes to the Trash with its contents (PA-13 c2) and I see "Moved “<name>” to Trash" with "Undo".
+4. **Given** I am a viewer, **when** I look at Resources, **then** no row has a ⋯ menu, so there is no Delete.
+5. **Given** the server refuses, **when** the error returns, **then** the row comes back and a toast names the reason.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decision 65. No API change (`DELETE /api/documents|folders/:id`, `POST …/restore`). Resources has no multi-select yet; when it gets one, Delete joins it.
+**Web status:** done (2026-12-29): c1–c5; a folder goes at once with Undo like elsewhere (PA-13 c2 confirmation still open).
+
+### PA-20 Delete from the Archive
+**As an** editor or owner, **I want** to delete an archived entry from the Archive, **so that** things I no longer want to keep go to the Trash.
+
+**Acceptance criteria**
+1. **Given** I am an editor or owner in the Archive, **when** it lists entries, **then** every entry (project, area, folder, document, task, event, Inbox entry) has "Delete" next to "Unarchive".
+2. **Given** I delete an entry, **when** it succeeds, **then** it leaves the Archive, is in the Trash and I see "Moved “<name>” to Trash" with "Undo", which brings it back to the Archive.
+3. **Given** I restore the deleted entry from the Trash, **when** it succeeds, **then** it is still archived and shows in the Archive again (ADR-021).
+4. **Given** I delete a folder, project or area, **when** I choose Delete, **then** the same confirmation applies as for deleting it elsewhere (PA-13 c1, c2).
+5. **Given** I am a viewer, **when** I look at the Archive, **then** I see neither Unarchive nor Delete.
+
+**Platform:** both · **Priority:** Must
+**Notes:** Decision 66. No API change: the database allows trashing an archived row (`t1_archived` exempts `deleted_at`), the restore keeps `archived_at`, the Archive list leaves out trashed rows.
+**Web status:** done (2026-12-29): c1–c3, c5; c4 follows PA-13: the app has no delete confirmation yet (deleted at once with Undo), so neither has the Archive.
 
 ### Could
 - PA-14 Starter structure template for new spaces (example projects/areas/folders).
@@ -2237,7 +2268,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 | Onboarding & sign-in (ON) | 6 | — | ON-07 · Won't: tour, guest mode |
 | Navigation & app shell (NV) | 9 | NV-09 | NV-10–12 |
 | Spaces & sharing (SP) | 12 | — | SP-13–15 |
-| PARA structure (PA) | 15 | — | PA-14, PA-16 · Won't: progress indicators (was PA-15) |
+| PARA structure (PA) | 17 | — | PA-14, PA-16 · Won't: progress indicators (was PA-15) |
 | Documents & co-editing (DC) | 11 | — | DC-12–17 |
 | Tasks incl. routines (TK) | 11 | — | TK-12–16 |
 | Events & calendar (EV) | 10 | EV-11 | EV-12–16 |

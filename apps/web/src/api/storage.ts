@@ -572,7 +572,7 @@ export function useFolderActions(spaceId: string) {
   const remove = useMutation({
     mutationFn: (v: { id: string; title: string }) => api.request('DELETE', `/api/folders/${v.id}`),
     onSuccess: (_r, v) =>
-      showToast(`Folder “${v.title}” moved to Trash`, {
+      showToast(`Moved “${v.title}” to Trash`, {
         action: {
           label: 'Undo',
           onClick: () => {
@@ -678,6 +678,40 @@ export function useUnarchive(spaceId: string) {
         { tone: 'error' },
       ),
     onSettled: () => refreshStorage(qc, spaceId),
+  });
+}
+
+/**
+ * Delete from the Archive (PA-20, decision 66): `DELETE /api/<kind>/:id` of an archived entry (ADR-021
+ * allows trashing it; it stays archived, so a restore brings it back to the Archive). The toast's Undo
+ * restores it (`POST …/restore`). Projects, areas and folders go at once like everywhere else (PA-13:
+ * no confirmation yet, Undo instead).
+ */
+export function useTrashEntry(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const refresh = () => refreshStorage(qc, spaceId);
+  return useMutation({
+    mutationFn: (e: Pick<ArchiveEntry, 'type' | 'id' | 'title'>) =>
+      api.request('DELETE', `/api/${kindPlural[e.type]}/${e.id}`),
+    onSuccess: (_r, e) =>
+      showToast(`Moved “${titleOf(e.title, e.type)}” to Trash`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            api
+              .request('POST', `/api/${kindPlural[e.type]}/${e.id}/restore`, { body: {} })
+              .catch((err: unknown) =>
+                err instanceof ApiError
+                  ? showToast(storageErrorText(err), { tone: 'error' })
+                  : showUpdateFailed(),
+              )
+              .finally(() => void refresh());
+          },
+        },
+      }),
+    onError: (err) => showToast(storageErrorText(err), { tone: 'error' }),
+    onSettled: refresh,
   });
 }
 
