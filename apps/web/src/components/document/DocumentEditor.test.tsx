@@ -68,6 +68,6 @@ describe('DocumentEditor', () => {
     });
     await waitFor(() => expect(caret).toHaveAttribute('data-active'));
     // not persistent: hidden again about 2 s after the last move
-    await waitFor(() => expect(caret).not.toHaveAttribute('data-active'), { timeout: 3000 });
+    await waitFor(() => expect(caret).not.toHaveAttribute('data-active'));
   });
 });

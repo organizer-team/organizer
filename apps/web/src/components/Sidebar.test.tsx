@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { sampleSpaces } from '../fixtures.ts';
+import { LAST_SPACE_KEY } from '../lib/last-space.ts';
 import { Sidebar } from './Sidebar.tsx';
 import { TooltipProvider } from './ui/tooltip.tsx';
 
@@ -77,5 +79,23 @@ describe('Space switcher (WSpaces.dc.html)', () => {
     )!;
     expect(personalRow).toHaveTextContent(`${personal.name} (personal)`);
     expect(screen.getByText('Deleted spaces').parentElement).toHaveTextContent('Deleted spaces2');
+  });
+
+  it('the switcher records the chosen space itself', async () => {
+    localStorage.removeItem(LAST_SPACE_KEY);
+    render(
+      <TooltipProvider>
+        <MemoryRouter initialEntries={[`/s/${S}/inbox`]}>
+          <Sidebar spaceId={S} spaces={sampleSpaces} />
+        </MemoryRouter>
+      </TooltipProvider>,
+    );
+    screen.getByRole('button', { name: /Space:/ }).focus();
+    await userEvent.keyboard('{Enter}');
+    const other = sampleSpaces.find((s) => s.id !== S)!;
+    await userEvent.click(
+      await screen.findByRole('menuitemradio', { name: new RegExp(other.name) }),
+    );
+    expect(localStorage.getItem(LAST_SPACE_KEY)).toBe(other.id);
   });
 });

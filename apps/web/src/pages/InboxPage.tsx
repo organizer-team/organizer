@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Inbox, ListChecks, Plus, Trash2, X } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -238,12 +239,14 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     setCursor(id);
   };
 
+  // written in a layout effect (before paint), so a key pressed as soon as a state is on screen
+  // (the edit controls after the role loaded, the focused row) acts on that state
   const keyState = useRef({ items, cursor, canEdit, selection, selectMode });
-  useEffect(() => {
+  useLayoutEffect(() => {
     keyState.current = { items, cursor, canEdit, selection, selectMode };
   });
   const handlers = useRef({ open, toggle, targetsFor, run });
-  useEffect(() => {
+  useLayoutEffect(() => {
     handlers.current = { open, toggle, targetsFor, run };
   });
 

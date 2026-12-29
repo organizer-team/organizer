@@ -102,6 +102,10 @@ export function fakeSession(overrides: Partial<Session> = {}): Session {
 /** A query client already holding Me and the spaces (no loading state on the first render). */
 export function seededQueryClient(): QueryClient {
   const qc = createQueryClient();
+  // the app's retry count, without its real-time backoff (1 s, 2 s, 4 s): a test of a load error
+  // must not depend on how fast a loaded runner gets through seven seconds of waiting
+  const defaults = qc.getDefaultOptions();
+  qc.setDefaultOptions({ ...defaults, queries: { ...defaults.queries, retryDelay: 0 } });
   qc.setQueryData(meKey, sampleMe);
   qc.setQueryData(spacesKey, sampleSpaces);
   return qc;

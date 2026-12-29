@@ -1,7 +1,7 @@
 import type { Task, TaskCompletionEntry, TaskListEntry } from '@organizer/shared';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { delay, http, HttpResponse } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../../App.tsx';
@@ -288,14 +288,12 @@ describe('autosave per field', () => {
     fireEvent.change(box, { target: { value: 'Line 1\nhttps://example.com/x' } });
     await new Promise((r) => setTimeout(r, 400));
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
-    await waitFor(
-      () =>
-        expect(calls).toContainEqual({
-          method: 'PATCH',
-          path: `/api/tasks/${t1().id}`,
-          body: { baseVersion: 1, description: 'Line 1\nhttps://example.com/x' },
-        }),
-      { timeout: 2000 },
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PATCH',
+        path: `/api/tasks/${t1().id}`,
+        body: { baseVersion: 1, description: 'Line 1\nhttps://example.com/x' },
+      }),
     );
     expect(await screen.findByText('Saved')).toBeInTheDocument();
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
@@ -786,10 +784,16 @@ describe('link editor', () => {
 describe('quick add', () => {
   it('Enter creates, clears the row and shows the task at once', async () => {
     const { calls } = taskServer([t1()]);
+    // the POST answers only when the test says so: the row must show before that
+    let answer!: () => void;
+    let created = false;
+    const answered = new Promise<void>((r) => (answer = r)).then(() => {
+      created = true;
+    });
     server.use(
       http.post(`${API}/api/tasks`, async ({ request }) => {
         calls.push({ method: 'POST', path: '/api/tasks', body: await request.json() });
-        await delay(200);
+        await answered;
         return HttpResponse.json(fullTask(taskEntry(50, { title: 'Buy milk' })), { status: 201 });
       }),
     );
@@ -798,7 +802,11 @@ describe('quick add', () => {
     const input = screen.getByLabelText('Add task');
     await userEvent.type(input, 'Buy milk{Enter}');
     expect(input).toHaveValue('');
+    // the row is shown while the server has not answered yet (optimistic)
     expect(await screen.findByText('Buy milk')).toBeInTheDocument();
+    expect(created).toBe(false);
+    answer();
+    await waitFor(() => expect(created).toBe(true));
     expect(calls).toContainEqual({
       method: 'POST',
       path: '/api/tasks',
@@ -854,9 +862,12 @@ describe('quick add', () => {
 
   it('an error rolls the row back with the toast and gives the text back', async () => {
     taskServer([t1()]);
+    // the server answers only after the test saw the optimistic row (a fixed delay raced it)
+    let fail!: () => void;
+    const failing = new Promise<void>((r) => (fail = r));
     server.use(
       http.post(`${API}/api/tasks`, async () => {
-        await delay(100);
+        await failing;
         return HttpResponse.json({ error: 'internal_error' }, { status: 500 });
       }),
     );
@@ -865,6 +876,7 @@ describe('quick add', () => {
     const input = screen.getByLabelText('Add task');
     await userEvent.type(input, 'Oops{Enter}');
     expect(await screen.findByText('Oops')).toBeInTheDocument();
+    fail();
     expect(await screen.findByText('Couldn’t update. Try again')).toBeInTheDocument();
     await waitFor(() => expect(input).toHaveValue('Oops'));
     expect(screen.queryByRole('link', { name: 'Oops' })).toBeNull();
@@ -974,13 +986,18 @@ describe('row menu', () => {
   });
 });
 
-/** PATCH that answers after `ms` and refuses a stale `baseVersion` like the API (409). */
-function strictSlowPatch(store: Map<string, Task>, calls: Call[], ms = 300) {
+/**
+ * PATCH held until the test calls `release()` (then every PATCH answers at once) and refusing a
+ * stale `baseVersion` like the API (409): the test decides when a save is in flight.
+ */
+function strictSlowPatch(store: Map<string, Task>, calls: Call[]) {
+  let release!: () => void;
+  const released = new Promise<void>((r) => (release = r));
   server.use(
     http.patch(`${API}/api/tasks/:id`, async ({ request, params }) => {
       const body = (await request.json()) as Record<string, unknown>;
       calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body });
-      await delay(ms);
+      await released;
       const t = store.get(params.id as string)!;
       if ((body.baseVersion as number) < t.version)
         return HttpResponse.json(
@@ -995,25 +1012,23 @@ function strictSlowPatch(store: Map<string, Task>, calls: Call[], ms = 300) {
       return HttpResponse.json(next);
     }),
   );
+  return { release };
 }
 
 describe('review fixes', () => {
   it('description: a second save while the first is in flight uses our new version', async () => {
     const { store, calls } = taskServer([t1()]);
-    strictSlowPatch(store, calls, 400);
+    const { release } = strictSlowPatch(store, calls);
     renderAt(`/s/${S}/tasks/${t1().id}`);
     const box = await within(await panel()).findByLabelText('Description');
     fireEvent.focus(box);
     fireEvent.change(box, { target: { value: 'First' } });
-    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1), {
-      timeout: 2000,
-    });
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1));
     // save #1 is in flight: type more and leave the field
     fireEvent.change(box, { target: { value: 'First and second' } });
     fireEvent.blur(box);
-    await waitFor(() => expect(store.get(t1().id)?.description).toBe('First and second'), {
-      timeout: 3000,
-    });
+    release();
+    await waitFor(() => expect(store.get(t1().id)?.description).toBe('First and second'));
     expect(calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
       { baseVersion: 1, description: 'First' },
       { baseVersion: 2, description: 'First and second' },
@@ -1023,7 +1038,7 @@ describe('review fixes', () => {
 
   it('title: Enter, refocus during the save, Enter again: no conflict; the draft stays shown', async () => {
     const { store, calls } = taskServer([t1()]);
-    strictSlowPatch(store, calls, 300);
+    const { release } = strictSlowPatch(store, calls);
     renderAt(`/s/${S}/tasks/${t1().id}`);
     const title = await titleBox();
     await userEvent.clear(title);
@@ -1032,7 +1047,8 @@ describe('review fixes', () => {
     expect(title).toHaveValue('One');
     await userEvent.click(title);
     await userEvent.type(title, ' two{Enter}');
-    await waitFor(() => expect(store.get(t1().id)?.title).toBe('One two'), { timeout: 3000 });
+    release();
+    await waitFor(() => expect(store.get(t1().id)?.title).toBe('One two'));
     expect(calls.map((c) => c.body)).toEqual([
       { baseVersion: 1, title: 'One' },
       { baseVersion: 2, title: 'One two' },
@@ -1129,21 +1145,26 @@ describe('review fixes', () => {
 
   it('closing the empty panel while the create is in flight does not reopen it', async () => {
     taskServer([t1()]);
-    let created = false;
+    // the create answers only after the panel was closed
+    let close!: () => void;
+    const closed = new Promise<void>((r) => (close = r));
     server.use(
       http.post(`${API}/api/tasks`, async () => {
-        await delay(300);
-        created = true;
+        await closed;
         return HttpResponse.json(fullTask(taskEntry(60, { title: 'Late' })), { status: 201 });
       }),
     );
-    const { router } = renderAt(`/s/${S}/tasks`);
+    const { router, qc } = renderAt(`/s/${S}/tasks`);
     await screen.findByRole('link', { name: 'Task 1' });
     await act(() => router.navigate(`/s/${S}/tasks/new`, { state: { panel: true } }));
     await userEvent.type(await titleBox(), 'Late{Enter}');
+    await waitFor(() => expect(qc.isMutating()).toBe(1));
     await userEvent.click(screen.getByRole('button', { name: 'Close task' }));
-    await waitFor(() => expect(created).toBe(true));
-    await new Promise((r) => setTimeout(r, 100));
+    close();
+    // the create has finished and its callbacks ran (an optimistic row named Late exists earlier,
+    // so the list is no signal); then a moment in which nothing may reopen the panel
+    await waitFor(() => expect(qc.isMutating()).toBe(0));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks`);
     expect(screen.queryByRole('dialog', { name: 'Task details' })).toBeNull();
   });

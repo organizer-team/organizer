@@ -7,7 +7,10 @@ export default defineConfig({
   // visual snapshots (e2e/visual.spec.ts): one name for every platform, generated on Linux Chromium (CI)
   snapshotPathTemplate: '{testDir}/__screenshots__/{testFilePath}/{arg}{ext}',
   forbidOnly: !!process.env.CI,
+  // CI retries a failed test once only to record its trace ('on-first-retry'); a test that passes
+  // only on the retry is flaky and fails the run (failOnFlakyTests): fix the race, never re-run it
   retries: process.env.CI ? 1 : 0,
+  failOnFlakyTests: !!process.env.CI,
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: `http://localhost:${port}`,

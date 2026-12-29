@@ -264,7 +264,8 @@ describe('routes', () => {
       fakeSession({ signedIn: false, completeSignIn: async () => false }),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe('/signin'));
-    expect(screen.getByRole('alert')).toHaveTextContent('Sign-in failed');
+    // the location changes before the sign-in screen has rendered: wait for the alert itself
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign-in failed');
   });
 
   it('/ opens the last-used space, else the personal space', async () => {

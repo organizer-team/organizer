@@ -64,7 +64,11 @@ test('create a document from a project page, type, reload: content kept', async 
   await connected(page);
   await editor(page).click();
   await page.keyboard.type('Tomatoes and basil');
-  await page.waitForTimeout(500); // the relay stores after 100 ms
+  // reload only once the relay stored the text (its debounced store), not after a fixed time
+  const docId = new URL(page.url()).pathname.split('/').pop()!;
+  await expect
+    .poll(() => JSON.stringify(relay.storedContent(docId)))
+    .toContain('Tomatoes and basil');
   await page.reload();
   await connected(page);
   await expect(editor(page)).toContainText('Tomatoes and basil');

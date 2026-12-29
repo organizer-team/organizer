@@ -29,6 +29,8 @@ test('triage three Inbox items with the keyboard (link & file, move, archive) an
   await page.goto(`/s/${FAMILY}/inbox`);
   const list = page.getByRole('region', { name: 'Inbox items' });
   await expect(list.getByRole('listitem')).toHaveCount(3);
+  // the keys act only for editors: wait until the role is known (the editor's Select button)
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
 
   // 1. Link & file the task "Buy seeds" with the Garden project (Shift+L): linked and sent to Tasks
   await page.keyboard.press('j');
@@ -123,6 +125,7 @@ test('Link to… keeps the item in the Inbox with its chip; Undo removes the lin
   await page.goto(`/s/${FAMILY}/inbox`);
   const list = page.getByRole('region', { name: 'Inbox items' });
   await expect(list.getByRole('listitem')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
   await page.keyboard.press('j');
   await expect(list.getByRole('link', { name: 'Buy seeds' })).toBeFocused();
   await page.keyboard.press('l');
@@ -161,7 +164,9 @@ test('Link & file sends a task to Tasks; one Undo unlinks it and brings it back'
     .getByRole('dialog', { name: 'Link & file “Buy seeds”' })
     .getByRole('button', { name: 'Garden' })
     .click();
+  // the row leaves at once (optimistic); the toast shows only after the move and the link succeeded
   await expect(page.getByText('Inbox is empty — nice')).toBeVisible();
+  await expect(page.getByText('Linked and filed “Buy seeds” (Garden)')).toBeVisible();
   expect(api.items[0]).toMatchObject({ home: 'tasks', folderId: null });
   expect(api.links).toHaveLength(1);
   await page

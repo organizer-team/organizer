@@ -1,5 +1,70 @@
 # Changelog
 
+## 2026-12-29 · CI: flaky tests fail the build; root causes fixed
+
+Not committed yet.
+
+**Changes**
+
+- CI: `apps/web/playwright.config.ts` sets `failOnFlakyTests` in CI (`CI` set by GitHub); the one CI
+  retry stays only to record the trace, so a test that passes only on its retry turns the `web` job
+  red (checked with a throwaway spec that fails once: exit 1). Vitest: `retry: 0` stated,
+  `testTimeout` 20 s; Testing Library `asyncUtilTimeout` 5 s (a ceiling on condition waits). Before:
+  `retries: 1` in CI and the job stayed green on a flake.
+- Flaky tests in the last 40 CI runs: `storage.spec.ts` Link & file (13 runs), `auth.spec.ts:82` space
+  switcher (3), `storage.spec.ts:14` keyboard triage (1); plus local ones under load. Root causes and fixes:
+  - `auth.spec.ts:82` (app): the last-used space was saved in a `ShellLayout` effect after the new
+    route rendered, so `/` right after a switch could open the old space. `Sidebar.tsx` saves it in
+    the switcher's `onSelect` before navigating; unit test.
+  - Link & file (test): the row leaves the Inbox optimistically before the move and link requests
+    finish; the test read the links too early. It waits for the success toast.
+  - Keyboard triage (test, small app fix): keys pressed before the role (editor) is known are
+    ignored; the tests wait for the editor-only Select button. `InboxPage.tsx` copies its state into
+    the key handler's refs in `useLayoutEffect` (before paint).
+  - `routes.test.tsx` "New → Document" (timing): a lazily loaded page under load exceeded Testing
+    Library's 1 s default wait (now 5 s).
+  - `routes.test.tsx` "a failed callback without a user" (test): it read the alert right after a
+    path-only wait, before the sign-in screen rendered; it waits for the alert.
+  - `TaskPanel.test.tsx` rollback, quick add, close during create, description and title saves
+    (test): fixed-delay mock answers raced the assertions; the server answer is now held until the
+    test releases it; the "shows the task at once" test asserts the optimistic row before the answer.
+  - `DocumentPage.test.tsx` "a load error offers Retry" (test): the app's real retry backoff (1 + 2 +
+    4 s) exceeded the wait under load; the test client keeps the retries with no delay.
+  - `TasksPage.test.tsx` checkbox Undo (test): the toast dismissed itself after 5 s of real time
+    before the click; `lib/toast.ts` `setToastLifetime` (null in unit tests, the app keeps 5 s),
+    toasts cleared after each test.
+  - `documents.spec.ts`: a 500 ms sleep replaced by polling the relay's stored content
+    (`collab-relay.ts` `storedContent`). Explicit 2–4 s waits shorter than the new default removed.
+- `CLAUDE.md` CI section: the `web` job, flaky tests fail the build, no Vitest retries, wait on
+  observable state, never a fixed sleep (except to check that nothing happens).
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after all review fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (5 s).
+- `pnpm test`: exit 0 (66 s): api 546/546, web 693/693, shared 241/241, collab 47/47, rules 213/213,
+  tokens 140/140, auth 27/27, db 13/13, editor 11/11. (An earlier full run failed once on
+  "a failed callback without a user", fixed above.)
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 537/537 (30 s).
+- `CI=1 pnpm --filter @organizer/web e2e`: exit 0, 148 passed, 3 skipped, 0 flaky (45 s).
+- `CI=1 playwright test e2e/auth.spec.ts:82 e2e/storage.spec.ts -g "space switcher|Link & file
+  sends|triage three" --repeat-each=20 --workers=4`: exit 0, 60 passed (26 s).
+- `vitest run` 20 times in a row, 20/20 each: "New → Document", "rolls the row back", "while the
+  create is in flight", "a failed callback without a user", "a load error offers Retry", "Undo patches
+  the status back".
+- `pnpm lint` exit 0 (18 s); `pnpm typecheck` exit 0 (28 s); `pnpm format:check` exit 0 (11 s).
+- strict-reviewer: round 1 REJECTED (no CHANGELOG entry yet), round 2 REJECTED (the close-in-flight
+  test could no longer fail), round 3 APPROVED.
+
+**Open**
+
+- `TaskPanel.tsx` `alive` guard is dead code (TanStack Query drops `mutate()` callbacks after
+  unmount); remove it in a follow-up.
+- `documents.spec.ts` uses a fixed relay port, so it cannot run with several workers.
+- The commit lines of PR 13 and "Delete from the Resources list and from the Archive" are still
+  "Not committed yet." (a later commit-line entry).
+
 ## 2026-12-29 · Web: delete from the Resources list and from the Archive
 
 Not committed yet.
