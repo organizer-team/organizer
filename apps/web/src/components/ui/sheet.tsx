@@ -55,6 +55,7 @@ export function Sheet({
   header,
   top,
   footer,
+  panelFields = false,
   children,
 }: {
   label: string;
@@ -67,6 +68,8 @@ export function Sheet({
   top?: ReactNode;
   /** Below the scrolling body (the Inbox panel's Ready). */
   footer?: ReactNode;
+  /** An item panel (task, event, Inbox): its fields are bare (`[data-panel-fields]` in styles.css). */
+  panelFields?: boolean;
   children: ReactNode;
 }) {
   // the page under the sheet does not scroll while it is open
@@ -113,7 +116,10 @@ export function Sheet({
         </div>
         <LayerContext.Provider value={layer}>
           {top}
-          <div className="relative flex flex-1 flex-col gap-[18px] overflow-y-auto p-5">
+          <div
+            data-panel-fields={panelFields ? '' : undefined}
+            className="relative flex flex-1 flex-col gap-[18px] overflow-y-auto p-5"
+          >
             {children}
           </div>
           {footer}

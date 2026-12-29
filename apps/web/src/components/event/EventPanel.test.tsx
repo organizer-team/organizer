@@ -185,6 +185,22 @@ const panel = () => screen.findByRole('dialog', { name: 'Event details' });
 afterEach(() => vi.useRealTimers());
 
 describe('EventPanel', () => {
+  it('a date and a time share a row: the date takes the rest, the time its natural width', async () => {
+    eventServer(sampleEvent());
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    const p = await panel();
+    const date = await within(p).findByLabelText('Start date');
+    const time = within(p).getByLabelText('Start time');
+    expect(date.parentElement).toBe(time.parentElement);
+    expect(date.parentElement).toHaveClass('flex', 'flex-wrap');
+    expect(date).toHaveClass('flex-[1_1_9rem]', 'min-w-0');
+    expect(time).toHaveClass('w-auto', 'flex-none');
+    expect(time).not.toHaveClass('w-full');
+    // below 600 px the labels go above (FieldRow)
+    expect(date.closest('[data-field-row]')).toHaveClass('max-[600px]:grid-cols-1');
+    expect(date.closest('[data-panel-fields]')).not.toBeNull();
+  });
+
   it('shows the fields in the device zone', async () => {
     eventServer(sampleEvent({ location: 'Main St 4', description: 'See https://x.test/a' }));
     renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);

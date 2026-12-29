@@ -12,7 +12,8 @@ import {
 } from './mock.ts';
 
 // One set of form controls, one page width, one header-action style (the consistency pass):
-// - the text inside every field starts 12 px (± 1) inside its outer edge, an icon 12 px inside it;
+// - the text inside every field starts 12 px (± 1) inside its outer edge, an icon 12 px inside it
+//   (item panels: bare fields, the text on the edge);
 // - the controls of a field column (FieldRow) share one left edge;
 // - the page title starts at the same x on every regular page;
 // - every page-header action is the same secondary (outline) Button, 40 px high.
@@ -76,7 +77,9 @@ async function measure(scope: Locator) {
         el.querySelector<HTMLElement>('[data-field-icon]') ??
         wrap?.querySelector<HTMLElement>(':scope > [data-field-icon]') ??
         null;
-      if (icon) return { name, kind: 'icon', inset: icon.getBoundingClientRect().left - box.left };
+      // an item panel hides a leading icon (bare fields): measure the text then
+      if (icon && icon.getClientRects().length > 0)
+        return { name, kind: 'icon', inset: icon.getBoundingClientRect().left - box.left };
       const overlay = wrap?.querySelector<HTMLElement>(':scope > [data-testid="due-text"]');
       const text = el.querySelector<HTMLElement>('[data-field-text]') ?? overlay ?? null;
       const left = text ? textLeft(text) : null;
@@ -101,12 +104,17 @@ async function measure(scope: Locator) {
   });
 }
 
-async function expectConsistent(scope: Locator, minControls: number, minColumns = 0) {
+async function expectConsistent(
+  scope: Locator,
+  minControls: number,
+  minColumns = 0,
+  inset = INSET,
+) {
   const { insets, columns } = await measure(scope);
   expect(insets.length).toBeGreaterThanOrEqual(minControls);
   for (const i of insets)
     expect(
-      Math.abs(i.inset - INSET),
+      Math.abs(i.inset - inset),
       `${i.kind} inset of ${i.name}: ${i.inset}`,
     ).toBeLessThanOrEqual(1);
   expect(columns.length).toBeGreaterThanOrEqual(minColumns);
@@ -118,8 +126,9 @@ test.describe('field insets and field columns', () => {
     await page.goto(`${S}/tasks/${tasks[0]!.id}`);
     const sheet = page.getByRole('dialog', { name: 'Task details' });
     await expect(sheet.getByRole('combobox', { name: 'Status' })).toBeVisible();
-    // title, status, due, assignee, repeat, description
-    await expectConsistent(sheet, 6, 4);
+    // title, status, due, assignee, repeat, description; item panels have bare fields: the text
+    // on the field's own edge (inset 0, 2026-12-29)
+    await expectConsistent(sheet, 6, 4, 0);
   });
 
   test('event sheet', async ({ page }) => {
@@ -127,7 +136,7 @@ test.describe('field insets and field columns', () => {
     const sheet = page.getByRole('dialog', { name: 'Event details' });
     await expect(sheet.getByLabel('Start date')).toBeVisible();
     // title, start date and time, end time, repeat, location, description; the Ends column holds only the end time, in the second track
-    await expectConsistent(sheet, 6, 3);
+    await expectConsistent(sheet, 6, 3, 0);
   });
 
   test('settings', async ({ page }) => {

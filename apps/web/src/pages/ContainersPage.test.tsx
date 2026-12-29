@@ -108,7 +108,8 @@ describe('Projects screen', () => {
     expect(await screen.findByText('2 active · 1 completed')).toBeInTheDocument();
     const card = screen.getAllByRole('article')[0]!;
     expect(within(card).getByText('Project 1')).toBeInTheDocument();
-    expect(within(card).getByText('Overdue · 1 Jan 2020')).toHaveClass('text-danger');
+    // the header row is the Compact one: the deadline as "Overdue" (2026-12-29)
+    expect(within(card).getByText('Overdue')).toHaveClass('text-danger');
     expect(within(card).getByText('Overdue task')).toBeInTheDocument();
     expect(within(card).getByText('+12 more open tasks')).toBeInTheDocument();
     expect(within(card).getByText('Health')).toBeInTheDocument();
@@ -118,10 +119,13 @@ describe('Projects screen', () => {
       'href',
       `/s/${personalSpace.id}/projects/${uuid(1001)}`,
     );
-    // the second card: no deadline pill, no zero counts in the footer
+    // the second card has nothing to show: just its header row, no body or footer
     const second = screen.getAllByRole('article')[1]!;
-    expect(within(second).getByText('No deadline')).toBeInTheDocument();
+    expect(within(second).getByText('—')).toBeInTheDocument();
     expect(within(second).queryByText('0 docs')).toBeNull();
+    expect(second.querySelector('[data-part="entry-body"]')).toBeNull();
+    expect(second.querySelector('footer')).toBeNull();
+    expect(second.children).toHaveLength(1);
     expect(screen.queryByRole('progressbar')).toBeNull();
     // Completed: collapsed by default
     const toggle = screen.getByRole('button', { name: /Completed \(1\)/ });
@@ -506,6 +510,57 @@ describe('Areas screen', () => {
     expect(JSON.parse(localStorage.getItem(AREAS_PREFS_KEY)!).view).toBe('compact');
     // the Projects setting is separate
     expect(localStorage.getItem(PROJECTS_PREFS_KEY)).toBeNull();
+  });
+
+  it('Compact and Detailed share one identical header row; an empty Detailed card is only that row', async () => {
+    areasApi([area(1, { title: 'Empty one' })]);
+    renderScreen('areas');
+    const detailed = (await screen.findByRole('article')).querySelector(
+      '[data-part="entry-header"]',
+    )!;
+    const article = screen.getByRole('article');
+    expect(article.children).toHaveLength(1);
+    expect(article.querySelector('[data-part="entry-body"]')).toBeNull();
+    expect(article.querySelector('footer')).toBeNull();
+    expect(article.className).not.toMatch(/min-h|h-full/);
+    // the same markup, generated ids aside
+    const noIds = (html: string) => html.replace(/"(radix-)?_r_\w+_"/g, '"id"');
+    const detailedHtml = noIds(detailed.outerHTML);
+    const detailedTitle = within(detailed as HTMLElement).getByRole('heading').className;
+    await userEvent.click(screen.getByRole('button', { name: 'Compact' }));
+    expect(screen.queryByRole('article')).toBeNull();
+    const compact = document.querySelector('[data-part="entry-header"]')!;
+    expect(within(compact as HTMLElement).getByRole('heading').className).toBe(detailedTitle);
+    expect(noIds(compact.outerHTML)).toBe(detailedHtml);
+  });
+
+  it('whole-row tap on cards: the title is the stretched target, controls sit above it', async () => {
+    areasApi([
+      area(1, {
+        projects: [{ id: uuid(1001), title: 'Run a 10k', deadline: null }],
+        openTasks: [
+          { id: uuid(9001), title: 'Stretch', dueDate: null, overdue: false, isRoutine: false },
+        ],
+        openTaskCount: 1,
+      }),
+    ]);
+    renderScreen('areas');
+    const card = await screen.findByRole('article');
+    expect(card).toHaveClass('relative');
+    const title = within(card).getByRole('link', { name: 'Area 1' });
+    expect(title).toHaveAttribute('href', `/s/${personalSpace.id}/areas/${uuid(2001)}`);
+    expect(title.className).toContain('after:absolute');
+    // inner controls are not inside the card's link and keep their own action
+    const task = within(card).getByRole('link', { name: 'Stretch' });
+    const chip = within(card).getByRole('link', { name: /Run a 10k/ });
+    for (const control of [task, chip]) {
+      expect(title.contains(control)).toBe(false);
+      expect(control).toHaveClass('relative', 'z-10');
+    }
+    expect(task).toHaveAttribute('href', `/s/${personalSpace.id}/tasks/${uuid(9001)}`);
+    expect(
+      within(card).getByRole('button', { name: 'Actions for Area 1' }).closest('.z-10'),
+    ).not.toBeNull();
   });
 
   it('a stored Deadline sort is not used on Areas', async () => {

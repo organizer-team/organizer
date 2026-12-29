@@ -46,7 +46,7 @@ import { useUserName } from '../ContainerDialogs.tsx';
 import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { homeLabel } from '../../api/storage.ts';
 import { Button } from '../ui/button.tsx';
-import { DateInput, FieldButton, TextArea } from '../ui/field.tsx';
+import { DateInput, FieldButton, TextArea, TitleArea } from '../ui/field.tsx';
 import { FieldRow } from '../ui/field-row.tsx';
 import { Select } from '../ui/select.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
@@ -425,10 +425,9 @@ export function TitleField({
       <label htmlFor={id} className="sr-only">
         Title
       </label>
-      <TextArea
+      <TitleArea
         variant="inline"
         id={id}
-        rows={1}
         value={shown}
         readOnly={readOnly}
         maxLength={maxLength}
@@ -445,8 +444,7 @@ export function TitleField({
           setHint(null);
           at.current = { value, version: task.version, skip: false };
         }}
-        onChange={(e) => {
-          const text = e.target.value.replace(/\n/g, '');
+        onValue={(text) => {
           setDraft(text);
           onDraft?.(text);
         }}
@@ -802,6 +800,7 @@ export function TaskPanel(props: TaskPanelProps) {
 
   return (
     <Sheet
+      panelFields
       label="Task details"
       sheetRef={ref}
       onRequestClose={requestClose}
@@ -1116,7 +1115,7 @@ function TaskBody({
                 aria-hidden="true"
                 data-testid="due-text"
                 className={cn(
-                  'pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm peer-focus:hidden',
+                  'pointer-events-none absolute inset-y-0 left-0 flex items-center text-sm peer-focus:hidden',
                   task.dueDate === null
                     ? 'text-muted'
                     : !task.done && task.dueDate < todayLocal()
@@ -1148,7 +1147,7 @@ function TaskBody({
         <div className="relative">
           <Row label="Repeat">
             {readOnly ? (
-              <span className="flex min-h-10 items-center gap-2 px-3 text-sm">
+              <span className="flex min-h-10 items-center gap-2 text-sm">
                 {task.repeatRule && <Repeat aria-hidden="true" className="size-4 text-muted" />}
                 {describeRule(task.repeatRule)}
               </span>

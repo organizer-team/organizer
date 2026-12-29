@@ -267,7 +267,7 @@ function Panel({ kind }: { kind: string }) {
   );
 }
 
-function renderInbox(spaceId = S) {
+function renderInbox(spaceId = S, search = '', state?: unknown) {
   const fake = fakeApi();
   const api = testApi({ getMe: fake.getMe, getSpaces: fake.getSpaces });
   const router = createMemoryRouter(
@@ -285,7 +285,7 @@ function renderInbox(spaceId = S) {
       // where a toast's Open or a new project page goes
       { path: '*', element: <p>elsewhere</p> },
     ],
-    { initialEntries: [`/s/${spaceId}/inbox`] },
+    { initialEntries: [{ pathname: `/s/${spaceId}/inbox`, search, state }] },
   );
   render(
     <AppProviders api={api} queryClient={seededQueryClient()}>
@@ -663,6 +663,70 @@ describe('Inbox', () => {
     expect(within(r[0]!).queryByRole('checkbox')).toBeNull();
     expect(within(r[0]!).queryByRole('button')).toBeNull();
     expect(screen.queryByLabelText('Capture')).toBeNull();
+  });
+});
+
+describe('Inbox filtered by a project or area (?linked=, "Show all N in Inbox")', () => {
+  it('lists only the items linked to it, with a removable "Linked to <title>" chip', async () => {
+    const home = { id: uuid(2001), title: 'Home', kind: 'area' as const };
+    const a = taskItem(1, { title: 'Linked one' });
+    const b = taskItem(2, { title: 'Not linked' });
+    inboxServer([a, b]);
+    server.use(
+      http.get(`${API}/api/spaces/:id/inbox`, () =>
+        HttpResponse.json({
+          nextCursor: null,
+          items: [
+            { ...a, links: [home] },
+            { ...b, links: [] },
+          ],
+        }),
+      ),
+    );
+    const { router } = renderInbox(S, `?linked=${home.id}`);
+    expect(await screen.findByText('Linked one')).toBeInTheDocument();
+    expect(screen.queryByText('Not linked')).toBeNull();
+    const chip = screen.getByRole('button', { name: 'Remove filter: Linked to Home' });
+    expect(chip).toHaveTextContent('Linked to Home');
+    await userEvent.click(chip);
+    expect(await screen.findByText('Not linked')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByRole('button', { name: /^Remove filter/ })).toBeNull();
+  });
+
+  it('File all ready counts and files only the visible items', async () => {
+    const home = { id: uuid(2001), title: 'Home', kind: 'area' as const };
+    const a = taskItem(1, { title: 'Linked one' });
+    const b = taskItem(2, { title: 'Not linked' });
+    const { calls } = inboxServer([a, b]);
+    server.use(
+      http.get(`${API}/api/spaces/:id/inbox`, () =>
+        HttpResponse.json({
+          nextCursor: null,
+          items: [
+            { ...a, links: [home] },
+            { ...b, links: [] },
+          ],
+        }),
+      ),
+    );
+    renderInbox(S, `?linked=${home.id}`);
+    expect(await screen.findByText('Linked one')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'File all ready · 1' }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.path === '/api/items/send-batch')?.body).toEqual({
+        items: [{ id: a.id, baseVersion: a.version }],
+      }),
+    );
+  });
+
+  it('the chip takes the title "Show all" passed when no loaded item carries it', async () => {
+    inboxServer([taskItem(1, { title: 'Elsewhere' })]);
+    renderInbox(S, `?linked=${uuid(2009)}`, { linkedTitle: 'Garden' });
+    expect(
+      await screen.findByRole('button', { name: 'Remove filter: Linked to Garden' }),
+    ).toBeVisible();
+    expect(await screen.findByText('Nothing linked to it in the Inbox')).toBeVisible();
   });
 });
 

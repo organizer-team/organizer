@@ -419,7 +419,11 @@ function NowCard({
           return (
             <li
               key={`now-${e.id}-${e.key}`}
-              className="flex gap-3.5 rounded-[14px] border border-accent/30 bg-accent-soft px-[18px] py-4 text-on-accent-soft"
+              className={cn(
+                'flex gap-3.5 rounded-[14px] border border-accent/30 bg-accent-soft px-[18px] py-4 text-on-accent-soft',
+                rowTap,
+                'hover:bg-accent-soft',
+              )}
             >
               <span aria-hidden="true" className="w-1 shrink-0 rounded-sm bg-accent-solid" />
               <span className="flex min-w-0 flex-1 flex-col gap-1">
@@ -428,7 +432,7 @@ function NowCard({
                   state={l.state}
                   replace={l.replace}
                   data-event-link={e.id}
-                  className="truncate text-[17px] font-semibold hover:underline"
+                  className={cn('truncate text-[17px] font-semibold hover:underline', rowTarget)}
                 >
                   {e.title}
                 </Link>
@@ -540,6 +544,7 @@ function RowShell({
   marker,
   title,
   metaText,
+  twoLine,
   ...rest
 }: {
   time: string;
@@ -549,7 +554,53 @@ function RowShell({
   title: ReactNode;
   metaText: string;
   'data-ended'?: string;
+  /**
+   * Below 600 px (task rows, 2026-12-29): two lines like the Inbox rows: the checkbox and the
+   * title (two lines); under the title the date, these markers and the meta.
+   */
+  twoLine?: { extra: ReactNode; hasExtra: boolean };
 }) {
+  if (twoLine)
+    return (
+      <li
+        data-layout="two-line"
+        className={cn('flex items-start gap-3 px-4 py-2', rowTap, muted && 'text-muted')}
+        {...rest}
+      >
+        {/* a 44 px hit area around the 18 px checkbox (the label toggles it), as on Tasks */}
+        <label
+          data-check-area=""
+          className={cn(
+            '-m-[13px] flex min-h-6 shrink-0 items-center p-[13px]',
+            rowControl,
+            muted && 'opacity-60',
+          )}
+        >
+          {marker}
+        </label>
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          {title}
+          {(time || twoLine.hasExtra || metaText) && (
+            <span data-part="line2" className="flex flex-wrap items-center gap-1.5 text-[13px]">
+              {time && (
+                <span
+                  data-part="time"
+                  className={cn('font-medium tabular-nums', late ? 'text-danger' : 'text-muted')}
+                >
+                  {time}
+                </span>
+              )}
+              {twoLine.extra}
+              {metaText && (
+                <span data-part="meta" className="text-muted">
+                  {metaText}
+                </span>
+              )}
+            </span>
+          )}
+        </span>
+      </li>
+    );
   return (
     <li
       className={cn(
@@ -614,6 +665,31 @@ function TaskRow({
     task.done && task.completedAt
       ? `Done ${clock(task.completedAt)} by ${doneBy(task.completedBy)}`
       : null;
+  const narrow = useNarrow();
+  const link = (
+    <Link
+      to={l.to}
+      state={l.state}
+      replace={l.replace}
+      data-task-link={task.id}
+      className={cn(
+        'min-w-0 text-[15px] hover:underline',
+        narrow ? 'line-clamp-2 w-fit max-w-full' : 'truncate',
+        rowTarget,
+        task.done && 'text-muted line-through',
+      )}
+    >
+      {task.title}
+    </Link>
+  );
+  const extra = (
+    <>
+      {task.isRoutine && repeatIcon}
+      {task.home === 'inbox' && (
+        <InInboxMarker id={task.id} title={task.title} className={rowControl} />
+      )}
+    </>
+  );
   return (
     <RowShell
       time={time}
@@ -641,25 +717,11 @@ function TaskRow({
       }
       title={
         <>
-          <Link
-            to={l.to}
-            state={l.state}
-            replace={l.replace}
-            data-task-link={task.id}
-            className={cn(
-              'min-w-0 truncate text-[15px] hover:underline',
-              rowTarget,
-              task.done && 'text-muted line-through',
-            )}
-          >
-            {task.title}
-          </Link>
-          {task.isRoutine && repeatIcon}
-          {task.home === 'inbox' && (
-            <InInboxMarker id={task.id} title={task.title} className={rowControl} />
-          )}
+          {link}
+          {!narrow && extra}
         </>
       }
+      twoLine={narrow ? { extra, hasExtra: task.isRoutine || task.home === 'inbox' } : undefined}
       metaText={meta(status, locationOf(task))}
     />
   );

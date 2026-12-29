@@ -50,6 +50,7 @@ import { Modal } from '../components/ui/dialog.tsx';
 import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
 import { linkedDocumentMeta, linkedEventMeta, linkedTaskMeta } from '../lib/container-meta.ts';
 import { useCanEdit } from '../lib/role.ts';
+import { useNarrow } from '../lib/breakpoint.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
@@ -93,6 +94,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const areaLinks = useAreaLinks(spaceId, isProject ? null : id);
   const links = isProject ? projectLinks : areaLinks;
   const canEdit = useCanEdit(spaceId);
+  const narrow = useNarrow();
   const status = useProjectStatus(spaceId, id);
   const remove = useDeleteContainer(spaceId, kind);
   const reorder = useReorderLink(spaceId, { type: kind, id });
@@ -309,7 +311,14 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
       )}
       {/* neutral inbox entries linked here: the project's Inbox group, the area's strip */}
       {inboxEntries.length > 0 && (filter === 'all' || filter === 'inbox') && (
-        <InboxEntryItems spaceId={spaceId} items={inboxEntries} strip={!isProject} />
+        <InboxEntryItems
+          key={id}
+          spaceId={spaceId}
+          ownerId={id}
+          ownerTitle={object.title}
+          items={inboxEntries}
+          strip={!isProject}
+        />
       )}
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
@@ -362,64 +371,94 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               onMove={onMoveTask}
               className="flex flex-col divide-y divide-border"
               renderItem={(t, handle) => (
-                <div className={cn('flex min-h-10 items-center gap-2 py-1', rowTap)}>
+                // below 600 px two lines (2026-12-29): checkbox, title (2 lines), ⋯; the due
+                // date and markers under the title; `contents` keeps the wide row unchanged
+                <div
+                  data-layout={narrow ? 'two-line' : undefined}
+                  className={cn(
+                    'flex min-h-10 gap-2 py-1',
+                    narrow ? 'items-start' : 'items-center',
+                    rowTap,
+                  )}
+                >
                   {handle}
                   {canEdit ? (
-                    <Checkbox
-                      className={cn('size-4', rowControl)}
-                      checked={t.status === 'done'}
-                      aria-label={`Done: ${t.title}`}
-                      onChange={() => onCheck(t)}
-                    />
+                    // narrow: a 44 px hit area around the checkbox (the label toggles it)
+                    <label
+                      data-check-area=""
+                      className={cn('flex shrink-0', rowControl, narrow && '-m-[14px] p-[14px]')}
+                    >
+                      <Checkbox
+                        className="size-4"
+                        checked={t.status === 'done'}
+                        aria-label={`Done: ${t.title}`}
+                        onChange={() => onCheck(t)}
+                      />
+                    </label>
                   ) : (
                     <span className="sr-only">{t.status === 'done' ? 'Done' : 'Not done'}</span>
                   )}
-                  <Link
-                    {...(() => {
-                      const l = panelLink(t.id);
-                      return { to: l.to, state: l.state, replace: l.replace };
+                  <div className={narrow ? 'flex min-w-0 flex-1 flex-col gap-1' : 'contents'}>
+                    <Link
+                      {...(() => {
+                        const l = panelLink(t.id);
+                        return { to: l.to, state: l.state, replace: l.replace };
+                      })()}
+                      data-task-link={t.id}
+                      className={cn(
+                        'min-w-0 flex-1 text-sm hover:underline',
+                        narrow ? 'line-clamp-2 w-fit max-w-full' : 'truncate',
+                        rowTarget,
+                        t.status === 'done' && 'text-muted line-through',
+                      )}
+                    >
+                      {t.title}
+                    </Link>
+                    {(() => {
+                      const meta = linkedTaskMeta(t, { withRule: !isProject });
+                      const nodes = [
+                        t.home === 'inbox' && (
+                          <span key="inbox" className={rowControl}>
+                            <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
+                          </span>
+                        ),
+                        t.status === 'in_progress' && (
+                          <span key="status" className="shrink-0 text-xs text-muted">
+                            In progress
+                          </span>
+                        ),
+                        meta.text && (
+                          <span
+                            key="meta"
+                            className={cn(
+                              'shrink-0 text-xs',
+                              meta.overdue ? 'font-semibold text-danger' : 'text-muted',
+                            )}
+                          >
+                            {meta.text}
+                          </span>
+                        ),
+                        isProject && t.assigneeId && (
+                          <span key="assignee" title={authorOf(t.assigneeId).name}>
+                            <Avatar
+                              name={authorOf(t.assigneeId).name}
+                              url={authorOf(t.assigneeId).avatarUrl}
+                              className="size-6 text-[10px]"
+                            />
+                          </span>
+                        ),
+                      ].filter(Boolean);
+                      if (!narrow) return nodes;
+                      // the second line only when it has something to show
+                      return (
+                        nodes.length > 0 && (
+                          <div data-part="meta" className="flex flex-wrap items-center gap-1.5">
+                            {nodes}
+                          </div>
+                        )
+                      );
                     })()}
-                    data-task-link={t.id}
-                    className={cn(
-                      'min-w-0 flex-1 truncate text-sm hover:underline',
-                      rowTarget,
-                      t.status === 'done' && 'text-muted line-through',
-                    )}
-                  >
-                    {t.title}
-                  </Link>
-                  {t.home === 'inbox' && (
-                    <span className={rowControl}>
-                      <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
-                    </span>
-                  )}
-                  {t.status === 'in_progress' && (
-                    <span className="shrink-0 text-xs text-muted">In progress</span>
-                  )}
-                  {(() => {
-                    const meta = linkedTaskMeta(t, { withRule: !isProject });
-                    return (
-                      meta.text && (
-                        <span
-                          className={cn(
-                            'shrink-0 text-xs',
-                            meta.overdue ? 'font-semibold text-danger' : 'text-muted',
-                          )}
-                        >
-                          {meta.text}
-                        </span>
-                      )
-                    );
-                  })()}
-                  {isProject && t.assigneeId && (
-                    <span title={authorOf(t.assigneeId).name}>
-                      <Avatar
-                        name={authorOf(t.assigneeId).name}
-                        url={authorOf(t.assigneeId).avatarUrl}
-                        className="size-6 text-[10px]"
-                      />
-                    </span>
-                  )}
+                  </div>
                   {canEdit && t.status !== undefined && t.version !== undefined && (
                     <span className={rowControl}>
                       <TaskRowMenu
@@ -693,22 +732,66 @@ export function ProjectFilter({
   );
 }
 
+/** At most this many entries in the area strip / project Inbox group (decision 64, 2026-12-29). */
+export const INBOX_STRIP_LIMIT = 5;
+
+/** Per-device Hide/Show of the strip or group, per space and project/area (survives a reload). */
+export const inboxStripKey = (spaceId: string, ownerId: string) =>
+  `organizer.inboxStrip.${spaceId}.${ownerId}`;
+
+function readStripOpen(key: string): boolean | null {
+  try {
+    const v = localStorage.getItem(key);
+    return v === 'open' ? true : v === 'closed' ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStripOpen(key: string, open: boolean) {
+  try {
+    localStorage.setItem(key, open ? 'open' : 'closed');
+  } catch {
+    // Storage unavailable: the choice lasts for this page only.
+  }
+}
+
 /**
  * Linked inbox entries (capture-classify PR 7, PR 13): shown only when there are some; an entry stays
- * in the Inbox, its "In Inbox" marker opens its panel there. On a project page the Inbox group; on
- * an area page (`strip`, P13AreaStrip) the expandable "Inbox · N" strip above the columns.
+ * in the Inbox. On a project page the Inbox group; on an area page (`strip`, P13AreaStrip) the
+ * "needs filing" strip above the columns. At most 5 entries, newest first (the last linked: the
+ * highest position), then "Show all N in Inbox" (the Inbox filtered by `?linked=`). Open by default
+ * only when N ≤ 5; Hide/Show is remembered per device (the stored choice wins), read before the
+ * first paint. No "In Inbox" marker inside (the context says it); a tap anywhere on a row opens the
+ * entry's Inbox panel.
  */
 export function InboxEntryItems({
   spaceId,
+  ownerId,
+  ownerTitle,
   items,
   strip = false,
 }: {
   spaceId: string;
+  /** The project or area: the key of the remembered Hide/Show and the Inbox filter. */
+  ownerId: string;
+  /** Its title, passed to the filtered Inbox (its "Linked to <title>" chip). */
+  ownerTitle?: string;
   items: LinkedItem[];
   strip?: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  const key = inboxStripKey(spaceId, ownerId);
+  const total = items.length;
+  const [open, setOpen] = useState(() => readStripOpen(key) ?? total <= INBOX_STRIP_LIMIT);
+  const toggle = () =>
+    setOpen((o) => {
+      saveStripOpen(key, !o);
+      return !o;
+    });
   const listId = useId();
+  const newest = [...items]
+    .sort((x, y) => (x.position < y.position ? 1 : x.position > y.position ? -1 : 0))
+    .slice(0, INBOX_STRIP_LIMIT);
   return (
     <section
       aria-label="Inbox entries"
@@ -717,55 +800,59 @@ export function InboxEntryItems({
       {/* the area's strip has the "needs filing" colour of the In Inbox marker (attention) */}
       <div
         className={cn(
-          'flex items-center gap-2 border-b border-border px-4 py-3',
+          'flex items-center gap-2 px-4 py-3',
+          open && 'border-b border-border',
           strip && 'bg-attention text-attention-ink',
         )}
       >
         <Inbox aria-hidden="true" className={cn('size-4', strip ? 'text-current' : 'text-muted')} />
         <h2 className={cn('text-[15px] font-semibold', strip ? 'text-current' : 'text-ink')}>
-          Inbox · {items.length}
-          {strip && (
-            <>
-              {' '}
-              <span className="font-normal">not sorted yet</span>
-            </>
-          )}
+          Inbox · {total} <span className="font-normal">not sorted yet</span>
         </h2>
-        {strip && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-auto text-current"
-            aria-expanded={open}
-            aria-controls={listId}
-            onClick={() => setOpen((o) => !o)}
-          >
-            {open ? 'Hide' : 'Show'}
-          </Button>
-        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto text-current"
+          aria-expanded={open}
+          // only while the list is there (collapsed it is not rendered)
+          aria-controls={open ? listId : undefined}
+          onClick={toggle}
+        >
+          {open ? 'Hide' : 'Show'}
+        </Button>
       </div>
       {open && (
-        <ul id={listId} className="flex flex-col divide-y divide-border px-4 py-2">
-          {items.map((i) => (
-            <li
-              key={i.linkId}
-              data-inbox-entry={i.id}
-              className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}
+        <div id={listId} className="px-4 py-2">
+          <ul className="flex flex-col divide-y divide-border">
+            {newest.map((i) => (
+              <li
+                key={i.linkId}
+                data-inbox-entry={i.id}
+                className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  {/* the row's one target: the entry's Inbox panel (whole-row tap) */}
+                  <Link
+                    to={`/s/${spaceId}/inbox/items/${i.id}`}
+                    className={cn('truncate text-ink', rowTarget)}
+                  >
+                    {inboxEntryLabel(i)}
+                  </Link>
+                  <span className="text-xs text-muted">Inbox entry</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {total > INBOX_STRIP_LIMIT && (
+            <Link
+              to={`/s/${spaceId}/inbox?linked=${ownerId}`}
+              state={ownerTitle ? { linkedTitle: ownerTitle } : undefined}
+              className="mt-1 inline-flex min-h-10 items-center text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate">{inboxEntryLabel(i)}</span>
-                <span className="text-xs text-muted">Inbox entry</span>
-              </span>
-              {/* the marker opens the entry: it is the row's target (whole-row tap) */}
-              <InInboxMarker
-                spaceId={spaceId}
-                id={i.id}
-                title={inboxEntryLabel(i)}
-                className={rowTarget}
-              />
-            </li>
-          ))}
-        </ul>
+              Show all {total} in Inbox
+            </Link>
+          )}
+        </div>
       )}
     </section>
   );

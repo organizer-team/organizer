@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { generateKeyBetween } from 'fractional-indexing';
 import { delay, http, HttpResponse } from 'msw';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockMatchMedia } from '../test-media.ts';
 import { AppProviders } from '../App.tsx';
 import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { API, server, testApi } from '../test/msw.ts';
@@ -982,56 +983,169 @@ describe('Row parts from the link list (Project.dc.html, WArea.dc.html)', () => 
   });
 });
 
-describe('linked inbox entries', () => {
-  it('one row per entry with its label and an "In Inbox" marker that opens its panel', () => {
-    const entry = (n: number, title: string, firstLine?: string) => ({
-      linkId: uuid(9900 + n),
-      position: `a${n}`,
-      type: 'inbox' as const,
-      id: uuid(9800 + n),
-      title,
-      ...(firstLine === undefined ? {} : { firstLine }),
-    });
+describe('linked task rows on narrow screens (2026-12-29)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('two lines below 600 px: title (2 lines), then the due date and the marker', async () => {
+    mockMatchMedia({ width: 390 });
+    const { p } = projectApi();
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [
+            {
+              ...linked(1, 'task', 'a1'),
+              status: 'todo',
+              version: 1,
+              dueDate: '2030-02-01',
+              repeatRule: null,
+              assigneeId: null,
+              home: 'inbox',
+            },
+          ],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const title = await screen.findByRole('link', { name: 'task 1' });
+    const row = title.closest('[data-layout="two-line"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(title).toHaveClass('line-clamp-2');
+    const meta = row.querySelector('[data-part="meta"]') as HTMLElement;
+    expect(within(meta).getByText(/1 Feb/)).toBeInTheDocument();
+    expect(within(meta).getByRole('link', { name: /^In Inbox/ })).toBeInTheDocument();
+  });
+});
+
+describe('linked task rows on narrow screens: no empty second line', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a task with no date, status or marker has no line-2 wrapper', async () => {
+    mockMatchMedia({ width: 390 });
+    const { p } = projectApi();
+    server.use(
+      http.get(`${API}/api/projects/${p.id}/links`, () =>
+        HttpResponse.json({
+          areas: [],
+          items: [
+            {
+              ...linked(1, 'task', 'a1'),
+              status: 'todo',
+              version: 1,
+              dueDate: null,
+              repeatRule: null,
+              assigneeId: null,
+              home: 'tasks',
+            },
+          ],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+    );
+    renderAt(`/s/${personalSpace.id}/projects/${p.id}`);
+    const title = await screen.findByRole('link', { name: 'task 1' });
+    const row = title.closest('[data-layout="two-line"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(row.querySelector('[data-part="meta"]')).toBeNull();
+    // a 44 px hit area around the checkbox
+    expect(within(row).getByRole('checkbox').closest('label')).toHaveClass('-m-[14px]', 'p-[14px]');
+  });
+});
+
+describe('linked inbox entries (decision 64: at most 5, newest first)', () => {
+  const OWNER = uuid(2001);
+  const entry = (n: number, title: string, firstLine?: string) => ({
+    linkId: uuid(9900 + n),
+    position: `a${n}`,
+    type: 'inbox' as const,
+    id: uuid(9800 + n),
+    title,
+    ...(firstLine === undefined ? {} : { firstLine }),
+  });
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, i) => entry(i + 1, `Entry ${i + 1}`));
+  const renderItems = (items: ReturnType<typeof entry>[], strip = false) =>
     render(
       <MemoryRouter>
-        <InboxEntryItems
-          spaceId={personalSpace.id}
-          items={[entry(1, 'Idea'), entry(2, '', 'Call back'), entry(3, '')]}
-        />
+        <InboxEntryItems spaceId={personalSpace.id} ownerId={OWNER} items={items} strip={strip} />
       </MemoryRouter>,
     );
-    const section = screen.getByRole('region', { name: 'Inbox entries' });
-    expect(within(section).getByRole('heading', { name: 'Inbox · 3' })).toBeVisible();
-    const rows = within(section).getAllByRole('listitem');
-    expect(rows.map((r) => r.firstElementChild?.firstElementChild?.textContent)).toEqual([
-      'Idea',
-      'Call back',
-      'Untitled',
-    ]);
+  const section = () => screen.getByRole('region', { name: 'Inbox entries' });
+
+  it('one row per entry, newest first; a tap on the row opens its Inbox panel; no marker inside', () => {
+    renderItems([entry(1, 'Idea'), entry(2, '', 'Call back'), entry(3, '')]);
     expect(
-      within(rows[0]!).getByRole('link', { name: 'In Inbox: open Idea in the Inbox' }),
-    ).toHaveAttribute('href', `/s/${personalSpace.id}/inbox/items/${uuid(9801)}`);
+      within(section()).getByRole('heading', { name: 'Inbox · 3 not sorted yet' }),
+    ).toBeVisible();
+    const rows = within(section()).getAllByRole('listitem');
+    const links = rows.map((r) => within(r).getByRole('link'));
+    expect(links.map((l) => l.textContent)).toEqual(['Untitled', 'Call back', 'Idea']);
+    expect(links[2]).toHaveAttribute('href', `/s/${personalSpace.id}/inbox/items/${uuid(9801)}`);
+    // whole-row tap: the row is the box, the link its stretched target
+    expect(rows[2]).toHaveClass('relative');
+    expect(links[2]!.className).toContain('after:absolute');
+    expect(within(section()).queryByRole('link', { name: /^In Inbox/ })).toBeNull();
+    expect(within(section()).queryByRole('link', { name: /^Show all/ })).toBeNull();
   });
 
-  it('the area strip (P13AreaStrip): "Inbox · N not sorted yet", expandable', async () => {
-    const items = [
-      { linkId: uuid(9901), position: 'a1', type: 'inbox' as const, id: uuid(9801), title: 'Idea' },
-    ];
-    render(
-      <MemoryRouter>
-        <InboxEntryItems spaceId={personalSpace.id} items={items} strip />
-      </MemoryRouter>,
-    );
-    const section = screen.getByRole('region', { name: 'Inbox entries' });
+  it('N > 5: collapsed to one line; Show lists the newest 5 and "Show all N in Inbox"', async () => {
+    renderItems(many(7), true);
     expect(
-      within(section).getByRole('heading', { name: 'Inbox · 1 not sorted yet' }),
+      within(section()).getByRole('heading', { name: 'Inbox · 7 not sorted yet' }),
     ).toBeVisible();
-    const toggle = within(section).getByRole('button', { name: 'Hide' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(section()).queryByRole('listitem')).toBeNull();
+    const toggle = within(section()).getByRole('button', { name: 'Show' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(toggle);
-    expect(within(section).queryByRole('listitem')).toBeNull();
-    await userEvent.click(within(section).getByRole('button', { name: 'Show' }));
-    expect(within(section).getAllByRole('listitem')).toHaveLength(1);
+    expect(
+      within(section())
+        .getAllByRole('listitem')
+        .map((r) => r.textContent),
+    ).toEqual([7, 6, 5, 4, 3].map((n) => `Entry ${n}Inbox entry`));
+    expect(within(section()).getByRole('link', { name: 'Show all 7 in Inbox' })).toHaveAttribute(
+      'href',
+      `/s/${personalSpace.id}/inbox?linked=${OWNER}`,
+    );
+    // collapsed, the toggle controls nothing (the list is not rendered)
+    await userEvent.click(within(section()).getByRole('button', { name: 'Hide' }));
+    expect(within(section()).getByRole('button', { name: 'Show' })).not.toHaveAttribute(
+      'aria-controls',
+    );
+  });
+
+  it('remembers Hide/Show per device: a remount reads the stored choice, which wins the default', async () => {
+    const first = renderItems(many(2), true);
+    expect(within(section()).getAllByRole('listitem')).toHaveLength(2);
+    await userEvent.click(within(section()).getByRole('button', { name: 'Hide' }));
+    expect(within(section()).queryByRole('listitem')).toBeNull();
+    expect(localStorage.getItem(`organizer.inboxStrip.${personalSpace.id}.${OWNER}`)).toBe(
+      'closed',
+    );
+    first.unmount();
+    // a reload: still hidden from the first paint
+    const second = renderItems(many(2), true);
+    expect(within(section()).queryByRole('listitem')).toBeNull();
+    expect(within(section()).getByRole('button', { name: 'Show' })).toBeVisible();
+    second.unmount();
+    // Show stored: open even with more than 5
+    localStorage.setItem(`organizer.inboxStrip.${personalSpace.id}.${OWNER}`, 'open');
+    renderItems(many(8));
+    expect(within(section()).getAllByRole('listitem')).toHaveLength(5);
+  });
+
+  it('a broken storage falls back to the default', () => {
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = () => {
+      throw new Error('denied');
+    };
+    try {
+      renderItems(many(3));
+      expect(within(section()).getAllByRole('listitem')).toHaveLength(3);
+    } finally {
+      Storage.prototype.getItem = get;
+    }
   });
 });
 
@@ -1069,7 +1183,6 @@ describe('project filter and "In Inbox" markers (P13ProjectInbox, decision 64)',
     expect(
       screen.getAllByRole('link', { name: /^In Inbox: open / }).map((l) => l.getAttribute('href')),
     ).toEqual([
-      `/s/${personalSpace.id}/inbox/items/${uuid(3005)}`,
       `/s/${personalSpace.id}/inbox/items/${uuid(3001)}`,
       `/s/${personalSpace.id}/inbox/items/${uuid(3003)}`,
       `/s/${personalSpace.id}/inbox/items/${uuid(3004)}`,

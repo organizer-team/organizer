@@ -544,6 +544,35 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     expect(screen.getByRole('button', { name: 'Filters · 1' })).toBeInTheDocument();
   });
 
+  it('narrow rows take two lines: checkbox, title, ⋯; the due date and links under the title', async () => {
+    mockMatchMedia({ width: 390 });
+    tasksApi([
+      [
+        taskEntry(1, {
+          dueDate: '2030-01-05',
+          links: [{ id: uuid(1001), title: 'Move', kind: 'project' }],
+        }),
+      ],
+    ]);
+    renderTasks();
+    const title = await screen.findByRole('link', { name: 'Task 1' });
+    const row = title.closest('li')!;
+    expect(row).toHaveAttribute('data-layout', 'two-line');
+    expect(title).toHaveClass('line-clamp-2');
+    const meta = row.querySelector('[data-part="meta"]') as HTMLElement;
+    expect(within(meta).getByText(/5 Jan/)).toBeInTheDocument();
+    expect(within(meta).getByRole('link', { name: 'Move' })).toBeInTheDocument();
+  });
+
+  it('wide rows stay one line', async () => {
+    mockMatchMedia({ width: 1024 });
+    tasksApi([[taskEntry(1)]]);
+    renderTasks();
+    const title = await screen.findByRole('link', { name: 'Task 1' });
+    expect(title.closest('li')).not.toHaveAttribute('data-layout');
+    expect(title).toHaveClass('truncate');
+  });
+
   it('home chip: none for a task in Tasks; a routine says "Routine"; a folder path still shows', async () => {
     mockMatchMedia({ width: 1024 });
     tasksApi([

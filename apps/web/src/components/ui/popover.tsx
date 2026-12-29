@@ -48,6 +48,8 @@ export function AnchoredPopover({
       ref={ref}
       role="dialog"
       aria-label={label}
+      // its own controls keep the framed look inside an item panel (styles.css)
+      data-popover=""
       tabIndex={-1}
       className="absolute inset-x-0 top-full z-20 mt-2 flex flex-col gap-3 rounded-[14px] border border-border bg-surface-raised p-4 text-ink shadow-[0_16px_40px_color-mix(in_srgb,var(--ink)_18%,transparent)] focus:outline-none"
     >

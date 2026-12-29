@@ -275,6 +275,45 @@ describe('Agenda', () => {
     expect(rowTexts(await section('Tomorrow'))).toEqual([expect.stringContaining('Tomorrow task')]);
   });
 
+  it('narrow: task rows take two lines (title, then date and markers); the Now card is one tap target', async () => {
+    const meeting = agendaEvent(1, '2026-12-25T09:00', '2026-12-25T10:00');
+    agendaServer(() => ({
+      ...empty,
+      now: [meeting],
+      overdue: [agendaTask(1, { dueDate: '2026-12-01', title: 'Late task', isRoutine: true })],
+      overdueTotal: 1,
+    }));
+    renderAgenda(S, 390);
+    const overdue = await section('Overdue');
+    const title = within(overdue).getByRole('link', { name: 'Late task' });
+    const row = title.closest('li')!;
+    expect(row).toHaveAttribute('data-layout', 'two-line');
+    expect(title).toHaveClass('line-clamp-2');
+    const line2 = row.querySelector('[data-part="line2"]') as HTMLElement;
+    expect(within(line2).getByText(/1 Dec/)).toBeInTheDocument();
+    expect(within(line2).getByRole('img', { name: 'Repeats' })).toBeInTheDocument();
+    expect(within(line2).getByRole('link', { name: /^In Inbox/ })).toBeInTheDocument();
+    // the Now card: the event's link is the stretched target of the whole card
+    const now = await section('Now');
+    const link = within(now).getByRole('link', { name: 'Event 1' });
+    expect(link.className).toContain('after:absolute');
+    expect(link.closest('li')).toHaveClass('relative');
+  });
+
+  it('narrow: no empty second line; a 44 px hit area around the checkbox', async () => {
+    agendaServer(() => ({
+      ...empty,
+      today: [agendaTask(1, { title: 'Plain task', dueDate: null, home: 'tasks' })],
+    }));
+    renderAgenda(S, 390);
+    const today = await section('Today');
+    const row = within(today).getByRole('link', { name: 'Plain task' }).closest('li')!;
+    expect(row).toHaveAttribute('data-layout', 'two-line');
+    expect(row.querySelector('[data-part="line2"]')).toBeNull();
+    const area = within(row).getByRole('checkbox').closest('label');
+    expect(area).toHaveClass('-m-[13px]', 'p-[13px]');
+  });
+
   it('Overdue shows up to 50 with "N more" from the total', async () => {
     const overdue = Array.from({ length: 50 }, (_, i) =>
       agendaTask(100 + i, { dueDate: '2026-12-01', title: `Late ${i}` }),

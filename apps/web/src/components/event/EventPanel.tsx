@@ -260,6 +260,7 @@ export function EventPanel(props: EventPanelProps) {
 
   return (
     <Sheet
+      panelFields
       label="Event details"
       sheetRef={ref}
       onRequestClose={requestClose}
@@ -360,6 +361,8 @@ function TimeFields({
         end: `${date}T${time ?? times.end.slice(11)}`,
       });
   };
+  const dateBox = 'min-w-0 flex-[1_1_9rem]';
+  const timeBox = 'w-auto flex-none';
   const complete = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && Number(v.slice(0, 4)) >= 1000;
   const time = (v: string) => /^\d{2}:\d{2}$/.test(v);
 
@@ -376,10 +379,13 @@ function TimeFields({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLocal(null);
       }}
     >
+      {/* a date and a time share a row: the date takes the remaining width, the time its natural
+          width (never cut); when they do not fit, the time wraps under the date (2026-12-29) */}
       <Row label="Starts" htmlFor={`${id}-sd`}>
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,8rem)] gap-2">
+        <div className="flex flex-wrap gap-2">
           <DateInput
             id={`${id}-sd`}
+            className={dateBox}
             aria-label="Start date"
             value={startDate}
             disabled={readOnly}
@@ -387,6 +393,7 @@ function TimeFields({
           />
           {!times.allDay && (
             <TimeInput
+              className={timeBox}
               aria-label="Start time"
               step={900}
               value={times.start.slice(11)}
@@ -397,10 +404,11 @@ function TimeFields({
         </div>
       </Row>
       <Row label="Ends" htmlFor={`${id}-ed`}>
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,8rem)] gap-2">
+        <div className="flex flex-wrap gap-2">
           {multiDay && (
             <DateInput
               id={`${id}-ed`}
+              className={dateBox}
               aria-label="End date"
               value={endDate}
               min={startDate}
@@ -408,12 +416,13 @@ function TimeFields({
               onChange={(e) => complete(e.target.value) && setEnd(e.target.value)}
             />
           )}
+          {/* a single-day event: the end time under the start time (the second track) */}
+          {!times.allDay && !multiDay && <span aria-hidden="true" className={dateBox} />}
           {!times.allDay && (
             <TimeInput
               id={multiDay ? undefined : `${id}-ed`}
               aria-label="End time"
-              // a single-day event: under the start time (the second track)
-              className={multiDay ? undefined : 'col-start-2'}
+              className={timeBox}
               data-field-track={multiDay ? undefined : '2'}
               step={900}
               value={times.end.slice(11)}
