@@ -303,10 +303,8 @@ describe('DocumentPage', () => {
   it('a load error offers Retry', async () => {
     docServer(null, { status: 500 });
     renderPage();
-    expect(
-      await screen.findByText('Couldn’t open this document', {}, { timeout: 8000 }),
-    ).toBeVisible();
-  }, 15000);
+    expect(await screen.findByText('Couldn’t open this document')).toBeVisible();
+  });
 
   it('archived: the notice and a read-only editor', async () => {
     docServer(sampleDoc({ archivedAt: ts, archivedBy: sampleMe.id }));

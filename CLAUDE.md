@@ -285,6 +285,13 @@ kind_changed_at, created_at)`, one row per project, area, folder, document, task
 - Workflow `.github/workflows/ci.yml` ("CI"), run on every pull request and on pushes to `main`.
 - Job `checks`: `pnpm install --frozen-lockfile`, then `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm test`.
 - Job `db`: `pnpm db:test` against a `postgres:16` service container, through `DB_TEST_ADMIN_URL`.
+- Job `web`: installs Chromium, then the token contrast check, web unit tests, the web build, the
+  Storybook build and its a11y checks (`test-storybook`) and the Playwright e2e tests (`failOnFlakyTests`).
+- Flaky tests fail the build (2026-12-29): Playwright runs in CI with `failOnFlakyTests` (its one retry
+  only records the trace; a test that passes only on the retry turns the job red); Vitest has no
+  retries (`retry: 0`). Tests wait for observable state (`expect(…)`, `findBy*`, `waitFor`,
+  `expect.poll`, a server answer the test releases), never a fixed sleep; a fixed wait only to check
+  that something does not happen. Testing Library's wait limit is 5 s (`src/test-setup.ts`) for loaded runners.
 
 ## Auth
 

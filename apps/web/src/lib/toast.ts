@@ -3,7 +3,8 @@ import { useSyncExternalStore } from 'react';
 /**
  * App-wide toasts (decision 6): a message, optionally one action ("Undo") and "Open" (a path in the
  * app: a toast that reports an item moved somewhere else opens it in its new place, PR 13); each
- * disappears after `duration` ms (5 s by default, also the Undo window).
+ * disappears after `duration` ms, else after the default lifetime (`setToastLifetime`: `TOAST_MS`, 5 s,
+ * also the Undo window, in the app; null, no auto-dismiss, in unit tests).
  */
 export interface ToastAction {
   label: string;
@@ -21,6 +22,17 @@ export interface Toast {
 
 export const TOAST_MS = 5000;
 export const UPDATE_FAILED = 'Couldn’t update. Try again';
+
+/** How long a toast stays without its own `duration`; null: until dismissed (unit tests). */
+let lifetime: number | null = TOAST_MS;
+
+/**
+ * Sets the default lifetime (null: no auto-dismiss). Unit tests turn it off, so a click on a toast's
+ * Undo never races the 5 s timer on a loaded runner; the Toaster tests turn it back on.
+ */
+export function setToastLifetime(ms: number | null): void {
+  lifetime = ms;
+}
 
 let toasts: Toast[] = [];
 let nextId = 1;
@@ -50,10 +62,12 @@ export function showToast(
     ...toasts,
     { id, message, action: opts.action, open: opts.open, tone: opts.tone ?? 'info' },
   ].slice(-3);
-  timers.set(
-    id,
-    setTimeout(() => dismissToast(id), opts.duration ?? TOAST_MS),
-  );
+  const ms = opts.duration ?? lifetime;
+  if (ms !== null)
+    timers.set(
+      id,
+      setTimeout(() => dismissToast(id), ms),
+    );
   emit();
   return id;
 }

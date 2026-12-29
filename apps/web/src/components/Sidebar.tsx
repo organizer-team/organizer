@@ -10,6 +10,7 @@ import { Logo, Wordmark } from './Logo.tsx';
 import { SpaceSwitcher } from './SpaceSwitcher.tsx';
 import { Tooltip } from './ui/tooltip.tsx';
 import { Button } from './ui/button.tsx';
+import { saveLastSpaceId } from '../lib/last-space.ts';
 
 /** The signed-in user as the sidebar shows it (from `GET /api/me`). */
 export interface SidebarUser {
@@ -272,7 +273,12 @@ export function Sidebar({
                 ? 'size-11 justify-center rounded-[10px]'
                 : 'min-h-11 w-full gap-2.5 rounded-[10px] border border-sidebar-border bg-sidebar-card px-2.5 py-1.5',
             )}
-            onSelect={(id) => go(switchTarget(location.pathname, id))}
+            onSelect={(id) => {
+              // recorded now, not after the new route renders, so `/` right after a switch
+              // already opens the chosen space (ON-04)
+              saveLastSpaceId(id);
+              go(switchTarget(location.pathname, id));
+            }}
             onCreate={() => onCreateSpace?.()}
             onSettings={() => go(`/s/${spaceId}/settings`)}
             onDeleted={() => go('/spaces/deleted')}

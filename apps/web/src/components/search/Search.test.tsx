@@ -295,9 +295,7 @@ describe('Search results page', () => {
       }),
     );
     renderWith(`/s/${S}/search?q=milk`, <SearchPage />, '/s/:spaceId/search');
-    expect(
-      await screen.findByText('Couldn’t load more', {}, { timeout: 4000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Couldn’t load more')).toBeInTheDocument();
     const after = n;
     await new Promise((r) => setTimeout(r, 300));
     expect(n).toBe(after);

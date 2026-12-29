@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearToasts,
+  setToastLifetime,
   setToastNavigator,
   showToast,
   showUpdateFailed,
@@ -9,12 +10,26 @@ import {
 } from '../lib/toast.ts';
 import { Toaster } from './Toaster.tsx';
 
+// the app's lifetime here (test-setup.ts turns auto-dismiss off for every other test)
+beforeEach(() => setToastLifetime(TOAST_MS));
 afterEach(() => {
   clearToasts();
   vi.useRealTimers();
+  setToastLifetime(null);
 });
 
 describe('Toaster', () => {
+  it('with no lifetime (setToastLifetime(null)) a toast stays until dismissed', () => {
+    vi.useFakeTimers();
+    setToastLifetime(null);
+    render(<Toaster />);
+    act(() => void showToast('Kept'));
+    act(() => vi.advanceTimersByTime(TOAST_MS * 10));
+    expect(screen.getByText('Kept')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('Kept')).toBeNull();
+  });
+
   it('Undo runs the action and closes the toast; without a click it is gone after 5 s', () => {
     vi.useFakeTimers();
     render(<Toaster />);

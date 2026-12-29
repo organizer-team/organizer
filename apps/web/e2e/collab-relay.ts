@@ -28,6 +28,8 @@ export interface Relay {
   bumpVersion: (docId: string) => number;
   /** The block tree as of a version (the latest revision at or before it). */
   contentAt: (docId: string, version: number) => unknown[];
+  /** The block tree the relay last stored (its debounced store), `[]` before any. */
+  storedContent: (docId: string) => unknown[];
   stop: () => Promise<void>;
 }
 
@@ -46,6 +48,13 @@ export async function startRelay(port = RELAY_PORT): Promise<Relay> {
       if (!rev) return [];
       const doc = new Y.Doc();
       Y.applyUpdate(doc, rev.update);
+      return yDocToBlocks(doc);
+    },
+    storedContent(docId) {
+      const state = stored.get(`document:${docId}`);
+      if (!state) return [];
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, state);
       return yDocToBlocks(doc);
     },
     stop: async () => {
