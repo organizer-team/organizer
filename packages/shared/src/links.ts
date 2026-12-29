@@ -146,6 +146,8 @@ export const LinkedItem = z.object({
   startDate: z.string().nullable().optional(),
   /** Inbox entries: the first non-blank line of the text (for an entry without a title). */
   firstLine: z.string().optional(),
+  /** The item's home (project and area lists): `inbox` marks a configured, unsent item (PR 13). */
+  home: ItemHome.optional(),
 });
 export type LinkedItem = z.infer<typeof LinkedItem>;
 

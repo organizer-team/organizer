@@ -1,6 +1,9 @@
+import { ItemHistory } from '../item/ItemHistory.tsx';
+import { useItemMenu } from '../item/ItemMenu.tsx';
 import { DocumentMeta, ItemLinksResponse, type InboxItem, type ItemType } from '@organizer/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import * as Menu from '@radix-ui/react-dropdown-menu';
+import { MoreHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
 import { useApi } from '../../api/context.tsx';
@@ -255,38 +258,108 @@ function EntrySheet({
   footer: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const itemMenu = useItemMenu(spaceId);
+  const [history, setHistory] = useState(false);
   useEffect(() => {
     ref.current?.focus();
   }, [item.id]);
   return (
-    <Sheet
-      label={item.type === 'inbox' ? 'Inbox entry' : 'Document'}
-      sheetRef={ref}
-      onRequestClose={onClose}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.defaultPrevented) return;
-        if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
-        e.preventDefault();
-        onClose();
-      }}
-      top={top}
-      footer={footer}
-      header={
-        <>
-          <span className="flex-1">In the Inbox · saved</span>
-          <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
-            <X aria-hidden="true" />
-          </Button>
-        </>
-      }
-    >
-      {item.type === 'inbox' ? (
-        <EntryFields key={item.id} spaceId={spaceId} id={item.id} canEdit={canEdit} />
-      ) : (
-        <DocumentFields key={item.id} spaceId={spaceId} item={item} canEdit={canEdit} />
-      )}
-      <LinkedTo spaceId={spaceId} item={item} canEdit={canEdit} />
-    </Sheet>
+    <>
+      {itemMenu.dialog}
+      <Sheet
+        label={item.type === 'inbox' ? 'Inbox entry' : 'Document'}
+        sheetRef={ref}
+        onRequestClose={onClose}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || e.defaultPrevented) return;
+          if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
+          e.preventDefault();
+          onClose();
+        }}
+        top={top}
+        footer={footer}
+        header={
+          <>
+            <span className="flex-1">In the Inbox · saved</span>
+            <EntryMenu
+              title={labelOf(item)}
+              history={history}
+              onHistory={() => setHistory((h) => !h)}
+            >
+              {itemMenu.items(
+                { ...refOf(item), ...('text' in item ? { text: item.text } : {}) },
+                { canEdit, changeType: false },
+              )}
+            </EntryMenu>
+            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
+              <X aria-hidden="true" />
+            </Button>
+          </>
+        }
+      >
+        {history ? (
+          <ItemHistory
+            spaceId={spaceId}
+            item={{ id: item.id, type: item.type, version: item.version }}
+            canRestore={canEdit}
+            onRestored={() => setHistory(false)}
+            header={
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-heading">Version history</h2>
+                <Button variant="secondary" size="sm" onClick={() => setHistory(false)}>
+                  Back
+                </Button>
+              </div>
+            }
+          />
+        ) : (
+          <>
+            {item.type === 'inbox' ? (
+              <EntryFields key={item.id} spaceId={spaceId} id={item.id} canEdit={canEdit} />
+            ) : (
+              <DocumentFields key={item.id} spaceId={spaceId} item={item} canEdit={canEdit} />
+            )}
+            <LinkedTo spaceId={spaceId} item={item} canEdit={canEdit} />
+          </>
+        )}
+      </Sheet>
+    </>
+  );
+}
+
+/** The entry sheet's ⋯ menu: Version history, Create project / area from this… */
+function EntryMenu({
+  title,
+  history,
+  onHistory,
+  children,
+}: {
+  title: string;
+  history: boolean;
+  onHistory: () => void;
+  children: ReactNode;
+}) {
+  const item =
+    'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
+  return (
+    <Menu.Root>
+      <Menu.Trigger asChild>
+        <Button variant="ghost" size="icon" aria-label={`Actions for ${title}`}>
+          <MoreHorizontal aria-hidden="true" />
+        </Button>
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content
+          align="end"
+          className="z-50 min-w-48 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
+        >
+          {children}
+          <Menu.Item className={item} onSelect={onHistory}>
+            {history ? 'Back to the entry' : 'Version history'}
+          </Menu.Item>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 

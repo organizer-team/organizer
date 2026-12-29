@@ -427,10 +427,17 @@ export function registerParaRoutes(
       const part = (kind: ItemKind) => sql`
         select count(*) from ${sql.table(TABLE[kind])} t
          where t.space_id = ${id} and t.home = 'inbox' and ${activeInList(kind)}`;
-      const { rows } = await sql<{ inbox: number; projects: number; areas: number; tasks: number }>`
+      const { rows } = await sql<{
+        inbox: number;
+        inboxReady: number;
+        projects: number;
+        areas: number;
+        tasks: number;
+      }>`
         ${liveFoldersCte(id)}
         select ((${part('document')}) + (${part('task')}) + (${part('event')})
                 + (${part('inbox')}))::int as inbox,
+               ((${part('document')}) + (${part('task')}) + (${part('event')}))::int as "inboxReady",
                (select count(*) from projects t
                  where t.space_id = ${id} and t.status = 'active'
                    and ${activeInList('project')})::int as projects,
@@ -440,7 +447,7 @@ export function registerParaRoutes(
                  where t.space_id = ${id} and t.status in ('todo', 'in_progress')
                    and not (t.home = 'inbox' and t.due_date is null)
                    and ${activeInList('task')})::int as tasks${chips}`.execute(trx);
-      return rows[0] ?? { inbox: 0, projects: 0, areas: 0, tasks: 0 };
+      return rows[0] ?? { inbox: 0, inboxReady: 0, projects: 0, areas: 0, tasks: 0 };
     });
     return CountsResponse.parse(counts);
   });

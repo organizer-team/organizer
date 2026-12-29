@@ -922,6 +922,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Activity: the Activity epic is not on this branch (it lives on `feat/activity`); when that branch merges, the Activity epic gets a "Type changed" entry (from → to) with Undo, offered only for the item's latest type change and only while the item is unchanged since; Undo changes the type back and the item stays in the Inbox (ADR-039, the same rule as completions).
+*Shipped (web, 2026-12-29, PR 13):* the ⋯ menu of a filed task, event or document (list rows, panels, the document page) has "Change type ›" with "It will move back to the Inbox" and the other kinds (an event without a date shows "all-day <today>"; sends `today`); hidden for viewers and archived or trashed items. The toast "“…” is a <kind> now and moved to the Inbox" has Undo (only the old kind back; the item stays in the Inbox until it is sent, c2) and Open (its Inbox panel). An open panel or document page switches to the new kind in place, same URL; the document page first waits until collab saved the last edits (a change made there is not sent if they are not saved within 10 s: "Couldn’t save your last edits, so the type was not changed"). The list rows' ⋯ menus (Tasks view, project and area pages, Resources) have it too, first in the menu. Every toast that reports a move (also PR 12's Ready, File all ready, batch Ready, Link & file, Move to… and a drop onto a folder) has Undo and Open; batch toasts have Open only when every item went to one place. Configured, unsent items carry an "In Inbox" pill in Tasks, Agenda, Calendar and the project and area pages that opens their Inbox panel. The Activity entry is PR 14.
 
 ### CC-06 One link for an item whatever its type
 **As a** member, **I want** links to an item to keep working when its type changes, **so that** nothing I shared breaks.
@@ -935,6 +936,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Platform:** both · **Priority:** Must
 **Notes:** Criterion 4 follows ADR-036; criterion 5 is decisions 63 and 64 (UI decisions, not part of ADR-036).
+*Shipped (web, 2026-12-29, PR 13):* `/s/:spaceId/items/:id` opens any kind (resolved with `POST /api/items/resolve`) and an old kind URL redirects when the kind differs; the project page filters All / Inbox / Tasks / Documents / Events with counts, the area page shows an "Inbox · N" strip (only when N > 0, can be hidden). Not yet: the `[[…]]` chip (c2), since the web has no `[[…]]` links yet (DC-11).
 
 ### CC-07 Create a project or area from an item
 **As an** editor or owner, **I want** to turn an idea into a new project or area, **so that** the work can grow from it.
@@ -947,6 +949,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 5. **Given** creation fails, **when** the server returns an error, **then** nothing is created and I see "Couldn't create the project. Try again."
 
 **Platform:** both · **Priority:** Must
+*Shipped (web, 2026-12-29, PR 13):* "Create project from this…" and "Create area from this…" in the ⋯ menu of every item (Inbox rows and panels included): a dialog with Title, Description, and for a project Deadline and Areas (the shared multi-select picker: chips with ✕, a search field, a checklist that stays open); then the new page opens with "Created project “…”" and Open (no Undo). An untitled inbox entry's form starts with its first line. A failure keeps the dialog: "Couldn’t create the project. Try again." (or area).
 
 ### CC-08 History across types
 **As a** member, **I want** an item's history to show every type it had, **so that** I can go back to an earlier form.
@@ -959,6 +962,7 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Platform:** both · **Priority:** Must
 **Notes:** A cross-type restore is one version with "Restored from version N"; in Activity (after `feat/activity` merges) it appears as "Type changed" (ADR-039).
+*Shipped (web, 2026-12-29, PR 13):* task, event, document and Inbox entry history (`GET /api/items/:id/revisions`) lists every kind in one numbering ("Version N · <kind>" with its icon); a type change reads "Type: Task → Event"; a version of another kind offers "Restore as <kind>" (confirm "Restores as <kind> and moves it to the Inbox"), then "Restored as <kind> in the Inbox" with Open.
 
 ---
 

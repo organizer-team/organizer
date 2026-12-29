@@ -375,7 +375,7 @@ export function e2eTask(n: number, title: string) {
     status: 'todo',
     done: false,
     dueDate: null,
-    home: 'inbox',
+    home: 'tasks',
     folderId: null,
     homePath: [],
     assignee: null,
@@ -428,7 +428,7 @@ function fullEvent(e: E2eEvent) {
   return {
     ...base(e.id, FAMILY),
     version: e.version,
-    home: 'inbox',
+    home: 'calendar',
     folderId: null,
     title: e.title,
     description: '',
@@ -475,6 +475,7 @@ function occurrences(state: ApiState, from: string, to: string) {
         recurring: e.rrule !== null,
         modified: moved !== undefined,
         location: null,
+        home: 'calendar',
       });
     }
   }
@@ -530,6 +531,7 @@ async function contentRoute(
       status: 200,
       body: {
         inbox: state.inbox.length,
+        inboxReady: state.inbox.filter((i) => i.type !== 'inbox').length,
         projects: state.projects.filter((p) => p.status !== 'completed').length,
         areas: state.areas.length,
         tasks: state.tasks.filter((t) => t.status !== 'done').length,
@@ -698,7 +700,7 @@ async function contentRoute(
   const fullTask = (t: Record<string, unknown>) => ({
     ...base(String(t.id), FAMILY),
     version: t.version,
-    home: t.home ?? 'inbox',
+    home: t.home ?? 'tasks',
     folderId: null,
     title: t.title,
     description: t.description ?? '',
@@ -918,7 +920,7 @@ async function contentRoute(
       isRoutine: Boolean(t.repeatRule),
       assignee: null,
       version: t.version,
-      home: t.home ?? 'inbox',
+      home: t.home ?? 'tasks',
       links: t.agendaLinks ?? [],
     });
     // the filters the e2e checks on the rows (types, showDone, showPast); assignees and links are
@@ -934,7 +936,7 @@ async function contentRoute(
           ended: String(o.endsAt) <= nowIso && d === today,
           dayIndex: 1,
           dayCount: 1,
-          home: 'inbox',
+          home: 'calendar',
           links: [],
         }))
         .filter(() => types.includes('events'))
@@ -968,7 +970,7 @@ async function contentRoute(
               completedAt: c.completedAt,
               completedBy: c.completedBy,
               dueDate: c.dueDate,
-              home: t.home ?? 'inbox',
+              home: t.home ?? 'tasks',
               links: [],
             })),
         ),

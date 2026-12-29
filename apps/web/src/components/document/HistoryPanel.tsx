@@ -3,13 +3,18 @@ import { BlockNoteView } from '@blocknote/mantine';
 import { editorTheme } from './theme.ts';
 import { useCreateBlockNote } from '@blocknote/react';
 import { schema } from '@organizer/editor/schema';
-import { type RevisionSummary } from '@organizer/shared';
+import { type ItemType, type RevisionSummary } from '@organizer/shared';
 import { X } from 'lucide-react';
+import { useState } from 'react';
 import { useAuthors } from '../../api/authors.ts';
+import { useRestoreItemVersion } from '../../api/items.ts';
 import { useRevisionContent, useRevisions } from '../../api/documents.ts';
 import { itemsOf } from '../../api/para.ts';
 import { cn } from '../../lib/utils.ts';
 import { Avatar } from '../Avatar.tsx';
+import { describeItemRevision, kindName, otherKindOf, restoreAs } from '../item/ItemHistory.tsx';
+import { KindIcon } from '../storage/pickers.tsx';
+import { ConfirmDialog } from '../ui/confirm.tsx';
 import { formatStamp } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
 
@@ -26,28 +31,41 @@ const fieldLabels: Record<string, string> = {
   archivedAt: 'Archive',
 };
 
-/** What a revision did, in a few words. */
-export function describeRevision(r: RevisionSummary): string {
+/** What a revision did, in a few words (a type change: "Type: Task → Document"). */
+export function describeRevision(r: RevisionSummary, older?: RevisionSummary): string {
+  if (r.changedFields.includes('kind')) return describeItemRevision(r, older);
   if (r.kind === 'restore') return 'Restored';
   if (r.kind === 'checkpoint') return r.manual ? 'Saved manually' : 'Auto-saved';
+  if (r.entityKind !== 'document') return describeItemRevision(r, older);
   const fields = [...new Set(r.changedFields.map((f) => fieldLabels[f] ?? f))];
   return fields.length > 0 ? fields.join(', ') : 'Created';
 }
 
+const otherItemKind = (r: RevisionSummary): ItemType | null => otherKindOf(r, 'document');
+
 /**
- * Version history of a document (VH-01, VH-04): newest first, 100 per page with "Load more"; each
- * row its time, contributors and what it was ("manual" for a Save version). Selecting one opens the
- * preview in place of the editor.
+ * Version history of a document (VH-01, VH-04, P13History): every kind the item had, one numbering,
+ * newest first, 100 per page with "Load more"; each row its version, type, time, contributors and
+ * what it was ("manual" for a Save version). Selecting a document version opens the preview in
+ * place of the editor; a version of another kind offers "Restore as <kind>" (into the Inbox).
  */
 export function HistoryPanel({
   docId,
   spaceId,
+  docVersion,
+  prepare,
+  canRestore = false,
   selected,
   onSelect,
   onClose,
 }: {
   docId: string;
   spaceId: string;
+  /** The document's version now (a cross-kind restore's `baseVersion`). */
+  docVersion?: number;
+  /** Runs before a cross-kind restore (wait until collab saved every edit); rejects to cancel. */
+  prepare?: () => Promise<void>;
+  canRestore?: boolean;
   selected: number | null;
   onSelect: (version: number) => void;
   onClose: () => void;
@@ -55,6 +73,8 @@ export function HistoryPanel({
   const revisions = useRevisions(docId, true);
   const author = useAuthors(spaceId);
   const items = itemsOf(revisions.data);
+  const restore = useRestoreItemVersion(spaceId);
+  const [asking, setAsking] = useState<{ version: number; as: ItemType } | null>(null);
   return (
     <aside
       aria-label="Version history"
@@ -81,8 +101,62 @@ export function HistoryPanel({
         <ol className="flex flex-col gap-1">
           {items.map((r, i) => {
             const authors = r.authorIds.map(author);
+            const other = otherItemKind(r);
+            const head = (
+              <>
+                <span className="flex items-center gap-2">
+                  {r.entityKind !== 'project' &&
+                    r.entityKind !== 'area' &&
+                    r.entityKind !== 'folder' && <KindIcon kind={r.entityKind} />}
+                  <span className="font-medium">
+                    Version {r.version} · {kindName(r.entityKind)}
+                  </span>
+                  {i === 0 && <span className="text-xs text-muted">Current</span>}
+                  {r.manual && (
+                    <span className="rounded-full border border-border-strong px-1.5 text-xs">
+                      manual
+                    </span>
+                  )}
+                </span>
+                <span className="text-xs text-muted">
+                  {describeRevision(r, items[i + 1])} · {formatStamp(r.createdAt)}
+                </span>
+                {authors.length > 0 && (
+                  <span className="flex items-center gap-1">
+                    {authors.slice(0, 3).map((a) => (
+                      <Avatar key={a.id} name={a.name} url={a.avatarUrl} />
+                    ))}
+                    <span className="truncate text-xs">
+                      {authors.map((a) => a.name).join(', ')}
+                    </span>
+                  </span>
+                )}
+              </>
+            );
+            if (other)
+              return (
+                <li
+                  key={r.version}
+                  data-version={r.version}
+                  className="flex flex-col gap-1 rounded-md px-2 py-2 text-sm"
+                >
+                  {head}
+                  {canRestore && i > 0 && docVersion !== undefined && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="self-start"
+                      disabled={restore.isPending}
+                      aria-label={restoreAs.aria(other, r.version)}
+                      onClick={() => setAsking({ version: r.version, as: other })}
+                    >
+                      {restoreAs.button(other)}
+                    </Button>
+                  )}
+                </li>
+              );
             return (
-              <li key={r.version}>
+              <li key={r.version} data-version={r.version}>
                 {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
                 <button
                   type="button"
@@ -93,26 +167,7 @@ export function HistoryPanel({
                     selected === r.version && 'bg-surface ring-1 ring-border-strong',
                   )}
                 >
-                  <span className="flex items-center gap-2">
-                    <span className="font-medium">{formatStamp(r.createdAt)}</span>
-                    {i === 0 && <span className="text-xs text-muted">Current</span>}
-                    {r.manual && (
-                      <span className="rounded-full border border-border-strong px-1.5 text-xs">
-                        manual
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-xs text-muted">{describeRevision(r)}</span>
-                  {authors.length > 0 && (
-                    <span className="flex items-center gap-1">
-                      {authors.slice(0, 3).map((a) => (
-                        <Avatar key={a.id} name={a.name} url={a.avatarUrl} />
-                      ))}
-                      <span className="truncate text-xs">
-                        {authors.map((a) => a.name).join(', ')}
-                      </span>
-                    </span>
-                  )}
+                  {head}
                 </button>
               </li>
             );
@@ -129,6 +184,27 @@ export function HistoryPanel({
           {revisions.isFetchingNextPage ? 'Loading…' : 'Load more'}
         </Button>
       )}
+      <ConfirmDialog
+        open={asking !== null}
+        title={asking ? restoreAs.title(asking.as) : ''}
+        description={asking ? restoreAs.description(asking.as) : ''}
+        confirmLabel="Restore"
+        pending={restore.isPending}
+        onCancel={() => setAsking(null)}
+        onConfirm={() => {
+          const a = asking;
+          setAsking(null);
+          if (a && docVersion !== undefined)
+            restore.mutate({
+              id: docId,
+              kind: 'document',
+              version: a.version,
+              baseVersion: docVersion,
+              as: a.as,
+              prepare,
+            });
+        }}
+      />
     </aside>
   );
 }

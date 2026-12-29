@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * App-wide toasts (decision 6): a message, optionally one action ("Undo"); each disappears after
- * `duration` ms (5 s by default, also the Undo window).
+ * App-wide toasts (decision 6): a message, optionally one action ("Undo") and "Open" (a path in the
+ * app: a toast that reports an item moved somewhere else opens it in its new place, PR 13); each
+ * disappears after `duration` ms (5 s by default, also the Undo window).
  */
 export interface ToastAction {
   label: string;
@@ -13,6 +14,8 @@ export interface Toast {
   id: number;
   message: string;
   action?: ToastAction;
+  /** "Open": the app path of the item in its new place (followed with the router). */
+  open?: string;
   tone: 'info' | 'error';
 }
 
@@ -40,16 +43,33 @@ export function dismissToast(id: number): void {
 
 export function showToast(
   message: string,
-  opts: { action?: ToastAction; tone?: Toast['tone']; duration?: number } = {},
+  opts: { action?: ToastAction; open?: string; tone?: Toast['tone']; duration?: number } = {},
 ): number {
   const id = nextId++;
-  toasts = [...toasts, { id, message, action: opts.action, tone: opts.tone ?? 'info' }].slice(-3);
+  toasts = [
+    ...toasts,
+    { id, message, action: opts.action, open: opts.open, tone: opts.tone ?? 'info' },
+  ].slice(-3);
   timers.set(
     id,
     setTimeout(() => dismissToast(id), opts.duration ?? TOAST_MS),
   );
   emit();
   return id;
+}
+
+type Navigate = (to: string) => void;
+let navigator: Navigate | null = null;
+
+/** The router's navigate, set by the signed-in shell (the toasts render outside the router). */
+export function setToastNavigator(n: Navigate | null): void {
+  navigator = n;
+}
+
+/** Follows a toast's "Open" (the router when the shell registered it, else a page load). */
+export function openToastPath(to: string): void {
+  if (navigator) navigator(to);
+  else window.location.assign(to);
 }
 
 /** The error toast of a failed quick action (rolled back). */

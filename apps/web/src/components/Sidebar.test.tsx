@@ -6,7 +6,7 @@ import { Sidebar } from './Sidebar.tsx';
 import { TooltipProvider } from './ui/tooltip.tsx';
 
 const S = sampleSpaces[1]!.id;
-const counts = { inbox: 4, projects: 4, areas: 5, tasks: 8 };
+const counts = { inbox: 4, inboxReady: 0, projects: 4, areas: 5, tasks: 8 };
 
 function renderSidebar(collapsed = false, shown: Partial<Record<string, number>> = counts) {
   return render(
@@ -46,7 +46,7 @@ describe('Sidebar counts (Sidebar.dc.html)', () => {
   });
 
   it('hides a count of 0 and its description, keeps the others', () => {
-    renderSidebar(false, { inbox: 0, projects: 0, areas: 2, tasks: 0 });
+    renderSidebar(false, { inbox: 0, inboxReady: 0, projects: 0, areas: 2, tasks: 0 });
     expect(screen.queryByTestId('count-inbox')).toBeNull();
     expect(screen.queryByTestId('count-projects')).toBeNull();
     expect(screen.queryByTestId('count-tasks')).toBeNull();

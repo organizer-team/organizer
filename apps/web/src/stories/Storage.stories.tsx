@@ -50,7 +50,7 @@ const common: Record<string, Handler | unknown> = {
             },
           ],
         },
-  'GET /api/spaces/:id/counts': { inbox: 4, projects: 2, areas: 1, tasks: 3 },
+  'GET /api/spaces/:id/counts': { inbox: 4, inboxReady: 4, projects: 2, areas: 1, tasks: 3 },
 };
 const inboxItems = [
   taskItem(1, { title: 'Call the plumber', dueDate: '2026-12-28' }),

@@ -1,3 +1,4 @@
+import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { ResourceEntry, TypedItem } from '@organizer/shared';
 import { ApiError } from '@organizer/shared';
 import { ArrowDownUp, FolderPlus, Link2, Library } from 'lucide-react';
@@ -147,6 +148,7 @@ function ResourcesContent({
     return m;
   }, [members.data, former.data]);
   const canEdit = useCanEdit(spaceId);
+  const itemMenu = useItemMenu(spaceId);
   const [prefs, setPrefs] = useListPrefs(RESOURCES_PREFS_KEY, parsePrefs);
   const folderActions = useFolderActions(spaceId);
   const drop = useDropItem(spaceId);
@@ -210,6 +212,7 @@ function ResourcesContent({
 
   return (
     <Page width="wide">
+      {itemMenu.dialog}
       <PageHeader
         title={title}
         before={
@@ -361,6 +364,7 @@ function ResourcesContent({
                         }
                         onDragEnd={() => setDragged(null)}
                         onMove={() => setMoving({ kind: 'item', item: refOf(e as TypedItem) })}
+                        menuExtra={itemMenu.items(refOf(e as TypedItem), { canEdit })}
                         onArchive={() =>
                           itemActions.mutate({
                             items: [refOf(e as TypedItem)],
@@ -592,6 +596,7 @@ function ItemRow({
   onMove,
   onArchive,
   meta,
+  menuExtra,
 }: {
   item: ItemEntry;
   spaceId: string;
@@ -602,6 +607,8 @@ function ItemRow({
   onMove: () => void;
   onArchive: () => void;
   meta: (item: TypedItem) => string;
+  /** Change type › and Create project / area from this… (`useItemMenu`). */
+  menuExtra?: ReactNode;
 }) {
   const typed = item as TypedItem;
   return (
@@ -624,6 +631,7 @@ function ItemRow({
       {canEdit && (
         <RowMenu
           title={titleOf(item.title, item.type)}
+          extra={menuExtra}
           actions={[
             { label: 'Move to…', onSelect: onMove },
             { label: 'Archive', onSelect: onArchive },

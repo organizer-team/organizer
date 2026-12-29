@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { KindSwitch } from '../item/KindSwitch.tsx';
 import {
   Outlet,
   useLocation,
@@ -156,20 +157,22 @@ export function TaskPanelRoute() {
     else void navigate({ pathname: base, search: location.search }, { replace: true });
   };
   return (
-    <TaskPanel
-      spaceId={spaceId}
-      taskId={taskId}
-      owner={owner}
-      onClose={close}
-      onRemoved={close}
-      onCreated={(id) => {
-        if (current.current === openedAt.current)
-          void navigate(
-            { pathname: panelUrl(base, id), search: location.search },
-            { replace: true, state },
-          );
-      }}
-    />
+    <KindSwitch spaceId={spaceId} id={taskId} own="task" onClose={close}>
+      <TaskPanel
+        spaceId={spaceId}
+        taskId={taskId}
+        owner={owner}
+        onClose={close}
+        onRemoved={close}
+        onCreated={(id) => {
+          if (current.current === openedAt.current)
+            void navigate(
+              { pathname: panelUrl(base, id), search: location.search },
+              { replace: true, state },
+            );
+        }}
+      />
+    </KindSwitch>
   );
 }
 
@@ -193,26 +196,28 @@ export function EventPanelRoute() {
     else void navigate({ pathname: base, search: location.search }, { replace: true });
   };
   return (
-    <EventPanel
-      spaceId={spaceId}
-      eventId={eventId}
-      owner={owner}
-      home={home}
-      prefill={state?.prefill}
-      initialTitle={state?.title}
-      occurrenceKey={state?.occurrence}
-      onClose={close}
-      onRemoved={close}
-      onCreated={(id) => {
-        if (current.current === openedAt.current)
-          void navigate(
-            { pathname: eventPanelUrl(base, id), search: location.search },
-            {
-              replace: true,
-              state: { panel: state?.panel },
-            },
-          );
-      }}
-    />
+    <KindSwitch spaceId={spaceId} id={eventId} own="event" onClose={close}>
+      <EventPanel
+        spaceId={spaceId}
+        eventId={eventId}
+        owner={owner}
+        home={home}
+        prefill={state?.prefill}
+        initialTitle={state?.title}
+        occurrenceKey={state?.occurrence}
+        onClose={close}
+        onRemoved={close}
+        onCreated={(id) => {
+          if (current.current === openedAt.current)
+            void navigate(
+              { pathname: eventPanelUrl(base, id), search: location.search },
+              {
+                replace: true,
+                state: { panel: state?.panel },
+              },
+            );
+        }}
+      />
+    </KindSwitch>
   );
 }

@@ -284,7 +284,14 @@ describe.skipIf(!adminUrl)(
         items: { type: string; id: string; title: string; firstLine?: string }[];
       };
       expect(pl.items).toEqual([
-        expect.objectContaining({ type: 'inbox', id: e.id, title: 'Linked', firstLine: '' }),
+        expect.objectContaining({
+          type: 'inbox',
+          id: e.id,
+          title: 'Linked',
+          firstLine: '',
+          // every item entry carries its home (the web's "In Inbox" marker, PR 13)
+          home: 'inbox',
+        }),
       ]);
       const al = (await call('GET', `/api/areas/${area.id}/links`, t.viewer)).json() as {
         items: { type: string; id: string }[];
@@ -532,8 +539,10 @@ describe.skipIf(!adminUrl)(
       });
       const counts = (await call('GET', `/api/spaces/${t.space}/counts`, t.viewer)).json() as {
         inbox: number;
+        inboxReady: number;
       };
-      expect(counts.inbox).toBe(2);
+      // inboxReady: the Inbox items that have a kind (not inbox entries)
+      expect([counts.inbox, counts.inboxReady]).toEqual([2, 1]);
     });
 
     it('search finds titles and text (type inbox, home inbox, snippet); resolve answers type inbox', async () => {

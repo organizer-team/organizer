@@ -18,7 +18,7 @@ import { nextHourRange } from '../../lib/time.ts';
 import { ProjectPage } from '../../pages/ContainerPage.tsx';
 import { API, server, testApi } from '../../test/msw.ts';
 import { sampleEvent } from '../../test/event-fixtures.ts';
-import { plainProject, project, uuid } from '../../test/para-fixtures.ts';
+import { fullTask, plainProject, project, taskEntry, uuid } from '../../test/para-fixtures.ts';
 import {
   EventPanelRoute,
   newEventPath,
@@ -884,5 +884,179 @@ describe('EventPanel', () => {
     expect(newEventPath(`/s/${S}/calendar/events/x`, S)).toBe(`/s/${S}/calendar/events/new`);
     expect(newEventPath(`/s/${S}/projects/p1/tasks/t`, S)).toBe(`/s/${S}/projects/p1/events/new`);
     expect(newEventPath(`/s/${S}/tasks`, S)).toBe(`/s/${S}/calendar/events/new`);
+  });
+});
+
+describe('EventPanel ⋯: Change type and Create project from this (PR 13)', () => {
+  const filed = () => sampleEvent({ home: 'calendar' });
+  const openMenu = async () => {
+    const p = await panel();
+    await userEvent.click(await within(p).findByRole('button', { name: 'Actions for Dentist' }));
+  };
+
+  it('Change type › shows the warning and the other kinds, posts the kind; a failed Undo says so', async () => {
+    eventServer(filed());
+    const posts: unknown[] = [];
+    server.use(
+      http.post(`${API}/api/items/:id/kind`, async ({ request }) => {
+        const body = (await request.json()) as { kind: string };
+        posts.push(body);
+        if (body.kind === 'event') return HttpResponse.json({ error: 'conflict' }, { status: 409 });
+        return HttpResponse.json({
+          item: {
+            ...filed(),
+            home: 'inbox',
+            version: 4,
+          },
+          previousKind: 'event',
+          carried: [],
+          warnings: [],
+        });
+      }),
+    );
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    await openMenu();
+    const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent);
+    expect(items.slice(0, 3)).toEqual([
+      'Change type',
+      'Create project from this…',
+      'Create area from this…',
+    ]);
+    expect(items.at(-1)).toBe('Delete');
+    await userEvent.click(screen.getByRole('menuitem', { name: /Change type/ }));
+    const sub = await screen.findByRole('menu', { name: 'Change type' });
+    expect(sub).toHaveTextContent('It will move back to the Inbox');
+    expect(
+      within(sub)
+        .getAllByRole('menuitem')
+        .map((m) => m.textContent),
+    ).toEqual(['Task', 'Document', 'Inbox entry']);
+    await userEvent.click(within(sub).getByRole('menuitem', { name: 'Task' }));
+    await waitFor(() => expect(posts[0]).toMatchObject({ kind: 'task', baseVersion: 3 }));
+    const toast = await screen.findByRole('status');
+    await userEvent.click(within(toast).getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Couldn’t undo. Try again')).toBeVisible();
+    expect(posts[1]).toMatchObject({ kind: 'event', baseVersion: 4 });
+  });
+
+  it('Create project from this… posts the escalate and opens the new project', async () => {
+    eventServer(filed());
+    let body: unknown;
+    const made = plainProject(project(7, { title: 'Dentist' }));
+    server.use(
+      http.get(`${API}/api/spaces/:id/areas`, () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+      http.post(`${API}/api/items/:id/escalate`, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(
+          {
+            project: made,
+            link: {
+              id: uuid(9001),
+              spaceId: S,
+              from: { type: 'project', id: made.id },
+              to: { type: 'event', id: uuid(5001) },
+              position: 'a0',
+            },
+            item: filed(),
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    const router = renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    await openMenu();
+    await userEvent.click(
+      await screen.findByRole('menuitem', { name: 'Create project from this…' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Create project from this' });
+    expect(within(dialog).getByLabelText(/^Title/)).toHaveValue('Dentist');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/projects/${made.id}`));
+    expect(body).toEqual({ to: 'project', title: 'Dentist' });
+  });
+
+  it('a failed escalate keeps the dialog and says what was not created (CC-07 c5)', async () => {
+    eventServer(filed());
+    server.use(
+      http.post(`${API}/api/items/:id/escalate`, () =>
+        HttpResponse.json({ error: 'internal_error' }, { status: 500 }),
+      ),
+    );
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    await openMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Create area from this…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create area from this' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create area' }));
+    expect(await screen.findByText('Couldn’t create the area. Try again.')).toBeVisible();
+    expect(dialog).toBeVisible();
+  });
+
+  it('hidden for a viewer and for an archived event', async () => {
+    const viewer = sampleSpaces[2]!.id;
+    eventServer(sampleEvent({ spaceId: viewer, home: 'calendar' }));
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`, viewer);
+    await openMenu();
+    await screen.findAllByRole('menuitem');
+    expect(screen.queryByRole('menuitem', { name: /Change type/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Create project/ })).toBeNull();
+  });
+
+  it('hidden for an archived event', async () => {
+    eventServer(
+      sampleEvent({ home: 'calendar', archivedAt: '2026-12-01T10:00:00Z', archivedBy: null }),
+    );
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    await openMenu();
+    await screen.findAllByRole('menuitem');
+    expect(screen.queryByRole('menuitem', { name: /Change type/ })).toBeNull();
+  });
+});
+
+describe('EventPanel history (P13History)', () => {
+  it('History lists every kind; a version of another kind restores as it, confirmed', async () => {
+    eventServer(sampleEvent({ home: 'calendar' }));
+    const restores: unknown[] = [];
+    const rev = (version: number, entityKind: string, changedFields: string[]) => ({
+      version,
+      authorIds: [],
+      changedFields,
+      createdAt: `2026-12-1${version}T10:00:00Z`,
+      kind: 'edit',
+      entityKind,
+    });
+    server.use(
+      http.get(`${API}/api/items/:id/revisions`, () =>
+        HttpResponse.json({
+          items: [rev(3, 'event', ['kind']), rev(2, 'task', ['title']), rev(1, 'task', [])],
+          nextCursor: null,
+        }),
+      ),
+      http.post(`${API}/api/events/:id/revisions/:version/restore`, async ({ request }) => {
+        restores.push({ path: new URL(request.url).pathname, body: await request.json() });
+        return HttpResponse.json({
+          ...fullTask(taskEntry(1, { id: uuid(5001), home: 'inbox' })),
+          movedToInbox: true,
+        });
+      }),
+    );
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    const p = await panel();
+    await userEvent.click(await within(p).findByRole('button', { name: 'History' }));
+    const history = await within(p).findByRole('region', { name: 'Event history' });
+    expect(await within(history).findByText('Version 3 · Event')).toBeVisible();
+    expect(within(history).getByText(/^Type: Task → Event/)).toBeVisible();
+    await userEvent.click(
+      within(history).getByRole('button', { name: 'Restore as task, version 2' }),
+    );
+    const confirm = await screen.findByRole('dialog', { name: 'Restore as task?' });
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Restore' }));
+    await waitFor(() =>
+      expect(restores).toEqual([
+        { path: `/api/events/${uuid(5001)}/revisions/2/restore`, body: { baseVersion: 3 } },
+      ]),
+    );
+    expect(await screen.findByText('Restored as task in the Inbox')).toBeVisible();
   });
 });

@@ -38,6 +38,7 @@ describe('calendar schemas', () => {
       recurring: false,
       modified: false,
       location: 'Town hall',
+      home: 'calendar',
     };
     expect(Occurrence.safeParse(occ).success).toBe(true);
     expect(Occurrence.safeParse({ ...occ, location: null }).success).toBe(true);

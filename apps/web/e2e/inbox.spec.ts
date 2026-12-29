@@ -173,12 +173,16 @@ test('File all ready with a document: the dialog, then one send-batch for every 
   await expect(page.getByText('Inbox is empty — nice')).toBeVisible();
 });
 
-test('row menu: Link to…, Link & file, Archive, Delete; Delete has Undo', async ({ page }) => {
+test('row menu: Link to…, Link & file, Create project / area, Archive, Delete; Delete has Undo', async ({
+  page,
+}) => {
   const api = await openInbox(page);
   await page.getByRole('button', { name: 'Actions for Renew bike insurance' }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveText([
     'Link to…',
+    'Create project from this…',
+    'Create area from this…',
     'Link & file',
     'Archive',
     'Delete',

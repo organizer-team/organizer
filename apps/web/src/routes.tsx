@@ -48,10 +48,11 @@ import { AreasPage, ProjectsPage } from './pages/ContainersPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
 import { ArchivePage } from './pages/ArchivePage.tsx';
 import { InboxPage } from './pages/InboxPage.tsx';
-import { showToast } from './lib/toast.ts';
+import { setToastNavigator, showToast } from './lib/toast.ts';
 import { useCaptureEntry } from './api/inbox.ts';
 import { CaptureDialog } from './components/inbox/classify.tsx';
 import { InboxItemPanelRoute } from './components/inbox/InboxItemPanel.tsx';
+import { ItemRoute } from './components/item/KindSwitch.tsx';
 import { ResourcesPage } from './pages/ResourcesPage.tsx';
 import { TrashPage } from './pages/TrashPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
@@ -188,6 +189,11 @@ function ShellLayout() {
   const [creating, setCreating] = useState(false);
   const live = useLiveUpdates();
   const { revoked } = useLiveState();
+  // a toast's "Open" follows the router (the toasts render outside it)
+  useEffect(() => {
+    setToastNavigator((to) => void navigate(to));
+    return () => setToastNavigator(null);
+  }, [navigate]);
   const list = spaces.data ?? [];
   const spaceId =
     params.spaceId ?? pickHomeSpace(list, readLastSpaceId())?.id ?? me.data?.personalSpaceId ?? '';
@@ -467,6 +473,8 @@ export const routes: RouteObject[] = withErrorBoundaries([
               { path: 'projects/:id', element: <ProjectPage />, children: panelChildren },
               { path: 'areas/:id', element: <AreaPage />, children: panelChildren },
               { path: 'documents/:id', element: <DocumentPage /> },
+              // the kind-neutral item URL (CC-06): resolves the live kind and opens it there
+              { path: 'items/:id', element: <ItemRoute /> },
               { path: 'search', element: <SearchPage /> },
               { path: 'settings', element: <SpaceSettingsPage /> },
             ],

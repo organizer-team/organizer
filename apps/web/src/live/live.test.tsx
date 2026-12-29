@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders, createQueryClient } from '../App.tsx';
 import { taskCompletionsKey } from '../api/completions.ts';
 import { spacesKey } from '../api/hooks.ts';
-import { entityKey, entityMutationKey, linksKey, listKey } from '../api/keys.ts';
+import { entityKey, entityMutationKey, itemKindKey, linksKey, listKey } from '../api/keys.ts';
 import {
   fakeApi,
   fakeSession,
@@ -33,7 +33,13 @@ describe('applyLiveMessage', () => {
     qc.setQueryData([...listKey(S, 'projects'), { sort: 'manual' }], { pages: [], pageParams: [] });
     qc.setQueryData([...listKey(S, 'areas'), {}], { pages: [], pageParams: [] });
     qc.setQueryData(entityKey('project', P), project(1));
-    qc.setQueryData([...listKey(S, 'counts')], { inbox: 1, projects: 1, areas: 0, tasks: 0 });
+    qc.setQueryData([...listKey(S, 'counts')], {
+      inbox: 1,
+      inboxReady: 0,
+      projects: 1,
+      areas: 0,
+      tasks: 0,
+    });
     applyLiveMessage(
       qc,
       { type: 'project.updated', id: P, spaceId: S, version: 2 },
@@ -157,6 +163,8 @@ describe('applyLiveMessage', () => {
     ])
       expect(stale(qc, key)).toBe(true);
     expect(qc.getQueryData(entityKey('task', id))).toBeUndefined();
+    // an open panel or document page of this id switches to the new kind in place (CC-05 c3)
+    expect(qc.getQueryData(itemKindKey(id))).toBe('document');
   });
 
   it("task.updated refreshes that task's completions (the undo line and the Agenda mark)", () => {

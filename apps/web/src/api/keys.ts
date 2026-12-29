@@ -29,3 +29,9 @@ export const linksKey = (kind: 'project' | 'area', id: string, spaceId: string) 
   [kind, id, 'links', spaceId] as const;
 /** Mutation key of a change to one entity: a live event for it is not applied while one is pending. */
 export const entityMutationKey = (kind: string, id: string) => ['entity', kind, id] as const;
+
+/**
+ * The live kind of an item id as last learnt (`entity.kind_changed`, a type change made here, a
+ * resolve): an open panel or document page of another kind switches to it in place (CC-05 c3).
+ */
+export const itemKindKey = (id: string) => ['itemKind', id] as const;

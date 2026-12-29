@@ -482,7 +482,8 @@ deadline?, areaIds?, baseVersion? }` (5.5, ADR-032; Zod `EscalateBody`, `Escalat
   paginated, every key always present (a type left out of `types`, comma list of `events,tasks,projects`,
   default all, is `[]`). `from`/`to` dates, `to <= from` 400, more than 366 days 422 `range_too_large`;
   `tz` IANA (unknown 400): the range is `[from 00:00, to 00:00)` in `tz`. Occurrence `{ eventId, key,
-title, startsAt, endsAt, allDay, startDate?, endDate?, timezone, recurring, modified, location }` (`key` the
+title, startsAt, endsAt, allDay, startDate?, endDate?, timezone, recurring, modified, location, home }`
+  (`home` the event's `inbox` | `calendar`) (`key` the
   original local start `YYYY-MM-DDTHH:mm` or the date; all-day: dates overlapping `[from, to)`, instants
   at 00:00 UTC; exceptions applied: cancelled keys dropped, an overridden one `modified: true` with its
   title and moved instants, `key` the original), by `startsAt`, `eventId`, `key`; candidates by `start_at <
@@ -622,8 +623,9 @@ title|updated|created`, default `manual` = position; `order=asc|desc` (ignored f
   today's local midnight in `tz`; a series once), and `areas: [{ id, title }]` (project, its link order) or
   `projects: [{ id, title, deadline }]` (area, active not completed); only direct links, active ends
   (`activeInList`); `tz` the client's IANA zone, required with `include` (missing or unknown 400; `today` is no longer read); `…/folders` → `{ folders: [{ id, parentId, title,
-position }] }` (whole active tree, not paginated); `…/counts?tz=` → `{ inbox, projects, areas, tasks }`
-  (active Inbox items, active projects not completed, active areas, open tasks: todo or in progress,
+position }] }` (whole active tree, not paginated); `…/counts?tz=` → `{ inbox, inboxReady, projects, areas, tasks }`
+  (active Inbox items; `inboxReady` those of them whose kind is not `inbox`, the "File all ready · N" of
+  the web; active projects not completed, active areas, open tasks: todo or in progress,
   not an unsent Inbox task without a due date);
   with `tz` (IANA, optional, unknown 400) also `tasksOverdue` and `tasksToday` (open tasks due before /
   on today's date in that zone). Every list and get uses the
@@ -651,7 +653,7 @@ projects, areas }` (no `hiddenArchivedCount`: an item's chips list archived proj
   project's; task entries of a project's or area's `items` carry the task's `status` and `version`,
   read only, 2026-12-25; per kind also: an area's project entries `deadline`, task entries `dueDate`,
   `repeatRule`, `assigneeId`, document entries `updatedAt`, event entries `startsAt`, `endsAt`,
-  `allDay`, `startDate`). Rules in the
+  `allDay`, `startDate`; item entries of `items` also `home`, so the web marks unsent ones "In Inbox"). Rules in the
   database (`t5_link_check`, locks both ends `for key share`): both ends not trashed (404), neither archived
   (409 `archived`; also a batch entry's `{ error: "archived" }`; removing is allowed), same space (422 `cross_space`), a folder links only
   documents in Resources not directly in it (422 `invalid_request`; a task or event too, 0008), no duplicate (409 `already_linked`);
@@ -819,6 +821,24 @@ spaceId, kind, version }`, `kind` the new kind) for the live spaces the user is 
   `organizer-listen`, from `DATABASE_URL`; reconnect 100 ms doubling to 10 s, then every stream's space set
   is re-loaded before `resync`); `app.close()` ends all
   streams first (`preClose`).
+- Web outside the Inbox (capture-classify PR 13, `docs/mockups/outside-inbox/`): an "In Inbox" pill
+  (`components/item/InInboxMarker.tsx`) on configured unsent items (home `inbox`, kind task, event or
+  document) in Tasks, Agenda, Calendar and the project and area pages opens the item's Inbox panel
+  (`/s/:spaceId/inbox/items/:id`); the ⋯ menu of a filed task, event or document (and the document page
+  in the Inbox) has "Change type ›" ("It will move back to the Inbox"; hidden for viewers, archived and
+  trashed items; sends `today`; also in the list rows' ⋯ of Tasks, project and area pages and
+  Resources; its Undo only changes the kind back, the item stays in the Inbox) and every item's ⋯ menu
+  "Create project / area from this…" (`EscalateDialog`, `POST /api/items/:id/escalate`, then the new
+  page opens); an open panel or document page switches to the new kind in place on a type change
+  (`itemKindKey`, `KindSwitch`), same URL (the document page first waits up to 10 s for collab to save
+  the last edits, `waitForSaved`; a change made there is not sent unless they are saved); every
+  toast that reports a move has Undo and Open (`showToast({ open })`; batch Ready only when all went to
+  one place); history (`components/item/ItemHistory.tsx`, `GET /api/items/:id/revisions`) lists every
+  kind with one numbering and offers "Restore as <kind>" (confirmed; into the Inbox), in the task,
+  event and Inbox entry panels and the document page; the project page filters All / Inbox / Tasks / Documents / Events, the area page shows
+  an "Inbox · N" strip when N > 0; every multi-select picker of projects or areas is
+  `components/ui/multi-picker.tsx` (also the project dialog's Areas); `/s/:spaceId/items/:id` opens any kind and an old kind URL
+  redirects when the kind differs; the Inbox counts "File all ready" from `counts.inboxReady`.
 - Live update client rules: refetch the visible screens after every (re)connect (`ready`) and on `resync`;
   on `entity.kind_changed` refetch every item list, the counts and the link lists of the space and drop
   the old kinds' cached objects (`apps/web/src/live/live.ts`);
@@ -1021,7 +1041,9 @@ Run from the repository root. If `pnpm` is missing or broken, `npx -y pnpm@12.28
   (full) `pnpm test`, build `pnpm --filter @organizer/web build`, dev `pnpm --filter @organizer/web dev`, Storybook
   `pnpm --filter web storybook` (build `build-storybook`, a11y `pnpm --filter @organizer/web test-storybook`),
   end-to-end `pnpm --filter @organizer/web e2e` (Playwright, Chromium: `playwright install chromium` once).
-- Tokens (`packages/tokens`, colours for Calm/Vivid × Light/Dark, contrast check in its tests): test (targeted)
+- Tokens (`packages/tokens`, colours for Calm/Vivid × Light/Dark, contrast check in its tests; the pair
+  `attention` / `attention-ink` is the warm "needs filing" colour of the In Inbox marker and the area's
+  Inbox strip, not a warning): test (targeted)
   `pnpm --filter @organizer/tokens test`; regenerate the committed CSS with `pnpm --filter @organizer/tokens
 generate` (a drift test fails otherwise). No raw hex colours in `apps/web/src` (a test greps for them).
 - Deploy script tests: `pnpm deploy:test` (`deploy/tests/run.sh`, plain bash with fakes on PATH; shellcheck

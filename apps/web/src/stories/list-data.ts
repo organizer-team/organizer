@@ -110,6 +110,7 @@ export function listRoutes(over: Record<string, unknown> = {}) {
     'GET /api/spaces/:id/members': { members: [] },
     'GET /api/spaces/:id/counts': {
       inbox: 4,
+      inboxReady: 0,
       projects: 2,
       areas: 1,
       tasks: 3,

@@ -1,4 +1,7 @@
+import { ItemHistory } from '../item/ItemHistory.tsx';
+import { useItemMenu } from '../item/ItemMenu.tsx';
 import { CalendarEvent } from '@organizer/shared';
+import { StaleKindRedirect } from '../item/KindSwitch.tsx';
 import { useQueryClient } from '@tanstack/react-query';
 import { Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -55,6 +58,9 @@ import { ConfirmDialog } from '../ui/confirm.tsx';
 import { AnchoredPopover } from '../ui/popover.tsx';
 import { Sheet } from '../ui/sheet.tsx';
 import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
+
+/** The sheet's view: the fields, the repeat or link editor, or the history. */
+type EventSub = 'main' | 'repeat' | 'links' | 'history';
 
 // The event card (plan section 5, step 5; EV-01…EV-11, LU-01…LU-06): the same panel pattern as the
 // task card. Every field saves on its own (one PATCH with `baseVersion` each). A recurring event asks
@@ -233,12 +239,12 @@ export function EventPanel(props: EventPanelProps) {
     if (eventId === NEW_EVENT && newClose.current) newClose.current();
     else guardedClose();
   };
-  const [view, setView] = useState<{ id: string; sub: 'main' | 'repeat' | 'links' }>({
+  const [view, setView] = useState<{ id: string; sub: EventSub }>({
     id: eventId,
     sub: 'main',
   });
   const sub = view.id === eventId ? view.sub : 'main';
-  const setSub = (s: 'main' | 'repeat' | 'links') => setView({ id: eventId, sub: s });
+  const setSub = (s: EventSub) => setView({ id: eventId, sub: s });
 
   useEffect(() => {
     if (eventId !== NEW_EVENT) ref.current?.focus();
@@ -263,6 +269,16 @@ export function EventPanel(props: EventPanelProps) {
       header={
         <>
           <span className="flex-1">Event</span>
+          {eventId !== NEW_EVENT && (
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-pressed={sub === 'history'}
+              onClick={() => setSub(sub === 'history' ? 'main' : 'history')}
+            >
+              History
+            </Button>
+          )}
           <Button variant="ghost" size="icon" aria-label="Close event" onClick={requestClose}>
             <X aria-hidden="true" />
           </Button>
@@ -700,8 +716,8 @@ function EventBody({
   sub,
   setSub,
 }: EventPanelProps & {
-  sub: 'main' | 'repeat' | 'links';
-  setSub: (s: 'main' | 'repeat' | 'links') => void;
+  sub: EventSub;
+  setSub: (s: EventSub) => void;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -711,6 +727,7 @@ function EventBody({
   const canEdit = useCanEdit(spaceId);
   const nameOf = useUserName(spaceId);
   const { save, saveScoped } = useEventSaver(spaceId, eventId);
+  const itemMenu = useItemMenu(spaceId);
   const [question, setQuestion] = useState<ScopeQuestion | null>(null);
   // a question still open when the panel goes away answers Cancel
   const questionRef = useRef<ScopeQuestion | null>(null);
@@ -735,7 +752,9 @@ function EventBody({
         Loading…
       </p>
     );
-  if (eventQ.isError && isNotFound(eventQ.error)) return <Unavailable id={eventId} />;
+  if (eventQ.isError && isNotFound(eventQ.error))
+    // an old event URL of an item that has another kind now redirects (CC-06)
+    return <StaleKindRedirect id={eventId} own="event" fallback={<Unavailable id={eventId} />} />;
   if (eventQ.isError && !eventQ.data)
     return (
       <div className="flex flex-col items-center gap-3 py-6 text-center">
@@ -833,6 +852,26 @@ function EventBody({
     }
   };
 
+  // the version history across kinds (P13History), the task panel's component
+  if (sub === 'history')
+    return (
+      <ItemHistory
+        spaceId={event.spaceId}
+        item={{ id: event.id, type: 'event', version: event.version }}
+        canRestore={!readOnly}
+        label="Event history"
+        onRestored={() => setSub('main')}
+        header={
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-heading">History</h2>
+            <Button variant="secondary" size="sm" onClick={() => setSub('main')}>
+              Back to event
+            </Button>
+          </div>
+        }
+      />
+    );
+
   return (
     <>
       {archived && (
@@ -855,10 +894,23 @@ function EventBody({
             onSave={(title, base) => saveField({ title }, base)}
           />
         </div>
+        {itemMenu.dialog}
         <TaskActions
           title={event.title}
           canEdit={canEdit}
           archived={archived}
+          extra={itemMenu.items(
+            {
+              type: 'event',
+              id: event.id,
+              title: event.title,
+              version: event.version,
+              home: event.home,
+              folderId: event.folderId,
+            },
+            // hidden for viewers and archived events (CC-05 c5); in the Inbox its tabs change the type
+            { canEdit: !readOnly, changeType: event.home !== 'inbox' },
+          )}
           onCopy={() => {
             const url = `${window.location.origin}/s/${spaceId}/calendar/events/${event.id}`;
             void navigator.clipboard

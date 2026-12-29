@@ -1,9 +1,12 @@
+import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import { Page } from '../components/Page.tsx';
+import { PrepareFailed, useKnownKind } from '../api/items.ts';
+import { StaleKindRedirect, SwitchedItemPanel } from '../components/item/KindSwitch.tsx';
 import { DocumentMeta, type CollabReply, type ItemLinksResponse } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useApi } from '../api/context.tsx';
 import {
@@ -19,7 +22,12 @@ import { entityKey } from '../api/keys.ts';
 import { conflictOf, itemsOf } from '../api/para.ts';
 import { isNotFound, TITLE_MAX, useResolveItem } from '../api/task.ts';
 import { memberColor } from '../collab/colors.ts';
-import { useCollabPeers, useCollabSession, useCollabState } from '../collab/context.tsx';
+import {
+  useCollabPeers,
+  useCollabSession,
+  useCollabState,
+  waitForSaved,
+} from '../collab/context.tsx';
 import type { CollabSession, CollabStatus, Peer } from '../collab/session.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { useUserName } from '../components/ContainerDialogs.tsx';
@@ -225,10 +233,13 @@ function DocumentMenu({
   onArchive,
   onUnarchive,
   onDelete,
+  extra,
 }: {
   title: string;
   canEdit: boolean;
   archived: boolean;
+  /** Change type › and Create project / area from this… (`useItemMenu`, PR 13). */
+  extra?: ReactNode;
   onHistory: () => void;
   onSaveVersion: () => void;
   onCopy: () => void;
@@ -250,6 +261,8 @@ function DocumentMenu({
           align="end"
           className="z-50 min-w-40 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
         >
+          {/* Change type ›, Create project / area from this… first (P13ChangeType) */}
+          {extra}
           <Menu.Item className={item} onSelect={onHistory}>
             Version history
           </Menu.Item>
@@ -346,7 +359,23 @@ async function ask(session: CollabSession, message: Parameters<CollabSession['re
 
 export function DocumentPage() {
   const { spaceId = '', id = '' } = useParams();
+  const navigate = useNavigate();
   const docQ = useDocument(id);
+  // the type changed while the page is open (live or here): the item's panel in place (CC-05 c3);
+  // collab closes the editor's session after storing the pending edits
+  const known = useKnownKind(id);
+  const switching = known !== undefined && known !== 'document';
+  // the editor stays until collab saved the last edits (or SAVE_WAIT_MS passed), then the panel
+  const [leftFor, setLeftFor] = useState<string | null>(null);
+  const onLeft = useCallback(() => setLeftFor(known ?? null), [known]);
+  if (switching && (leftFor === known || !docQ.data))
+    return (
+      <SwitchedItemPanel
+        spaceId={docQ.data?.spaceId ?? spaceId}
+        id={id}
+        onClose={() => void navigate(`/s/${docQ.data?.spaceId ?? spaceId}/inbox`)}
+      />
+    );
   if (docQ.isPending)
     return (
       <div aria-busy="true" className="flex flex-col gap-4 py-6">
@@ -355,7 +384,9 @@ export function DocumentPage() {
         <div className="h-64 rounded-md bg-surface-raised" />
       </div>
     );
-  if (docQ.isError && isNotFound(docQ.error)) return <Unavailable id={id} />;
+  if (docQ.isError && isNotFound(docQ.error))
+    // an old document URL of an item that has another kind now redirects (CC-06)
+    return <StaleKindRedirect id={id} own="document" fallback={<Unavailable id={id} />} />;
   if (docQ.isError && !docQ.data)
     return (
       <div className="flex flex-col items-center gap-3 py-12 text-center">
@@ -365,10 +396,33 @@ export function DocumentPage() {
         </Button>
       </div>
     );
-  return <DocumentBody key={id} doc={docQ.data} urlSpaceId={spaceId} />;
+  return (
+    <DocumentBody
+      key={id}
+      doc={docQ.data}
+      urlSpaceId={spaceId}
+      leaving={switching}
+      onLeft={onLeft}
+    />
+  );
 }
 
-function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: string }) {
+/** How long the page waits for collab to save the last edits before a type change (ms). */
+export const SAVE_WAIT_MS = 10_000;
+const UNSAVED_TEXT = 'Couldn’t save your last edits, so the type was not changed. Try again';
+
+function DocumentBody({
+  doc,
+  urlSpaceId,
+  leaving = false,
+  onLeft,
+}: {
+  doc: DocumentMeta;
+  urlSpaceId: string;
+  /** The type changed (live or here): leave for the item's panel once the edits are saved. */
+  leaving?: boolean;
+  onLeft?: () => void;
+}) {
   const api = useApi();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -389,9 +443,39 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
   const [restoring, setRestoring] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState<number | null>(null);
   const [titleSaves, setTitleSaves] = useState(0);
+  const itemMenu = useItemMenu(spaceId);
   const revisions = useRevisions(doc.id, historyOpen);
+  // a type change or a cross-kind restore from here waits until collab stored every edit
+  // (CC-05 c3); not saved in time: nothing is sent
+  const saved = async () => {
+    if (!session) return;
+    await waitForSaved(session, SAVE_WAIT_MS).catch(() => {
+      throw new PrepareFailed(UNSAVED_TEXT);
+    });
+  };
+  useEffect(() => {
+    if (!leaving) return undefined;
+    let live = true;
+    const done = () => {
+      if (live) onLeft?.();
+    };
+    if (!session) done();
+    else void waitForSaved(session, SAVE_WAIT_MS).then(done, done);
+    return () => {
+      live = false;
+    };
+  }, [leaving, session, onLeft]);
   const archived = doc.archivedAt !== null;
-  const readOnly = !canEdit || archived || collab.readOnly;
+  // read only while the page leaves for the new kind, and while a type change or cross-kind
+  // restore made here is under way (from the wait for collab until it settles)
+  const changingKind =
+    useIsMutating({
+      predicate: (m) => {
+        const v = m.state.variables as { id?: string; item?: { id: string }; prepare?: unknown };
+        return Boolean(v?.prepare) && (v.item?.id ?? v.id) === doc.id;
+      },
+    }) > 0;
+  const readOnly = !canEdit || archived || collab.readOnly || leaving || changingKind;
   const key = entityKey('document', doc.id);
   const back = state.from ?? { path: `/s/${spaceId}`, label: 'Back' };
 
@@ -427,7 +511,20 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
   // DC-07: a pending title save or editor changes collab has not confirmed yet
   const leaveGuard = useLeaveGuard(!collab.denied && (titleSaves > 0 || collab.unsynced > 0));
 
-  if (collab.denied) return <Unavailable id={doc.id} closed />;
+  // collab closed the session (4403): after a type change (known here or found by resolving) the
+  // item's panel in place, same URL (CC-05 c3); else the notice
+  const toInbox = () => void navigate(`/s/${spaceId}/inbox`);
+  if (collab.denied && leaving)
+    return <SwitchedItemPanel spaceId={spaceId} id={doc.id} onClose={toInbox} />;
+  if (collab.denied)
+    return (
+      <StaleKindRedirect
+        id={doc.id}
+        own="document"
+        inPlace={{ spaceId, onClose: toInbox }}
+        fallback={<Unavailable id={doc.id} closed />}
+      />
+    );
 
   const saveTitle = async (title: string, baseVersion: number) => {
     const unmark = markPending('document', doc.id);
@@ -512,10 +609,23 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
         >
           History
         </Button>
+        {itemMenu.dialog}
         <DocumentMenu
           title={doc.title}
           canEdit={canEdit}
           archived={archived}
+          extra={itemMenu.items(
+            {
+              type: 'document',
+              id: doc.id,
+              title: doc.title,
+              version: doc.version,
+              home: doc.home,
+              folderId: doc.folderId,
+            },
+            // hidden for viewers and archived documents (CC-05 c5); also in the Inbox (no tabs here)
+            { canEdit: canEdit && !archived, prepare: saved },
+          )}
           onHistory={() => setHistoryOpen(true)}
           onSaveVersion={() => void saveVersion()}
           onCopy={() => {
@@ -606,7 +716,7 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
         )}
         <DocumentTitle
           doc={doc}
-          readOnly={!canEdit || archived}
+          readOnly={!canEdit || archived || leaving || changingKind}
           autoFocus={state.focusTitle === true && canEdit}
           onSave={saveTitle}
         />
@@ -643,6 +753,9 @@ function DocumentBody({ doc, urlSpaceId }: { doc: DocumentMeta; urlSpaceId: stri
             <HistoryPanel
               docId={doc.id}
               spaceId={spaceId}
+              docVersion={doc.version}
+              prepare={saved}
+              canRestore={canEdit && !archived}
               selected={preview}
               onSelect={(v) => setPreview(v)}
               onClose={() => {

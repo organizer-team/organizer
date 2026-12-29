@@ -32,6 +32,7 @@ import {
   type QueryKey,
 } from '@tanstack/react-query';
 import { applyOptimistic, updateListItems } from '../lib/optimistic.ts';
+import { folderPagePath, readyOpenPath } from '../lib/item-paths.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
 import { entityKey, listKey, spaceKey } from './keys.ts';
@@ -446,6 +447,21 @@ async function undoAll(api: ApiClient, done: Done[], action: ItemAction): Promis
 }
 
 /**
+ * "Open" of an action's toast (decision 3, PR 13): Move to… opens the folder; Link & file opens the
+ * item(s) in their new place when all went to one place (`readyOpenPath`); the others move nothing
+ * somewhere to open.
+ */
+function actionOpen(spaceId: string, action: ItemAction, done: Done[]): { open?: string } {
+  if (action.kind === 'move') return { open: folderPagePath(spaceId, action.folderId) };
+  if (action.kind !== 'linkFile') return {};
+  const open = readyOpenPath(
+    spaceId,
+    done.map((d) => d.item),
+  );
+  return open ? { open } : {};
+}
+
+/**
  * Link to…, Move to… and Archive of one or many items (IN-02…IN-05): the rows leave the shown list at
  * once (`source`: the list's query key prefix), the requests run, then ONE toast with Undo reverts every
  * item that succeeded. Items that failed come back with an error toast naming the reason.
@@ -478,6 +494,7 @@ export function useItemActions(spaceId: string, source: QueryKey) {
       }
       const first = done[0]!.item;
       showToast(actionText(v.action, done.length, titleOf(first.title, first.type)), {
+        ...actionOpen(spaceId, v.action, done),
         action: {
           label: 'Undo',
           onClick: () => {
@@ -615,6 +632,7 @@ export function useDropItem(spaceId: string) {
       moveItem(api, v.item, { folderId: v.folderId }),
     onSuccess: (_r, v) =>
       showToast(`Moved “${titleOf(v.item.title, v.item.type)}” to ${v.folderTitle}`, {
+        open: folderPagePath(spaceId, v.folderId),
         action: {
           label: 'Undo',
           onClick: () => {

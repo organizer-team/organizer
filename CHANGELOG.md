@@ -1,8 +1,106 @@
 # Changelog
 
-## 2026-12-29 · Capture-classify PR 12: web capture, Inbox Type and Ready
+## 2026-12-29 · Capture-classify PR 13: web type change, In Inbox markers, escalate, history
 
 Not committed yet.
+
+**Changes**
+
+- API: `GET /api/spaces/:id/counts` gains `inboxReady` (active Inbox items whose kind is not `inbox`);
+  calendar occurrences and the item entries of project and area link lists carry `home` (for the
+  markers). Zod in `@organizer/shared`. No schema change.
+- "In Inbox" marker (CC-05, P13Markers): one pill on configured, unsent items in the Tasks view, Agenda,
+  Calendar (week, all-day band, month: a link over the chip's corner, not nested in it) and the project
+  and area pages; it opens the item's Inbox panel.
+- Change type of a filed item (P13ChangeType): "Change type ›" ("It will move back to the Inbox"; an
+  undated event shows "all-day <today>") in the ⋯ menu of the task and event panels, the document
+  page and the task and Resources document rows (not for an unsent task: the Inbox tabs do that);
+  hidden for viewers, archived and trashed items; sends `today`. Undo only changes the kind back (the
+  item stays in the Inbox, CC-05 c2). Menu order per the mockup (Link to…, Change type ›, Create
+  project…, Create area…, Version history, …, Delete).
+- Toasts (P13Moved, CCSend): every toast that reports a move has Undo and Open (type change → the Inbox
+  panel; Ready, Link & file, Move to…, drop on a folder → the new place; File all ready and batch Ready
+  only when everything went to one place). PR 12's toasts updated.
+- In-place switch (CC-05 c3): an open panel or document page switches to the new kind at the same URL
+  on `entity.kind_changed`, also after collab's 4403 close; the document page waits until collab has
+  no unsynced edits (`waitForSaved`, 10 s, else "Couldn’t save your last edits, so the type was not
+  changed. Try again" and nothing is sent) before a type change or a cross-kind restore, and keeps the
+  editor read-only meanwhile.
+- Escalate (CC-07, P13Escalate): "Create project from this…" / "Create area from this…" in every item
+  ⋯ menu (Inbox rows and panel too); dialog Title (the item's title, an untitled entry's first line),
+  Description, Deadline and Areas (project only); `POST /api/items/:id/escalate`, then the new page
+  and "Created project “…” · Open"; failure "Couldn’t create the project. Try again.".
+- One multi-select picker (`components/ui/multi-picker.tsx`, P13EscalateOverflow): chips with ✕ and a
+  search input, a checkbox list that stays open, chips up to three lines then scrolling, ~200 px chips
+  with ellipsis, list ≤ 8 rows opening upward when needed, dialog body scrolls under a fixed header
+  and buttons; used by escalate, the New/Edit project Areas field and the link pickers.
+- History across types (CC-08, P13History): one numbering, a type icon and name per version, "Type:
+  Task → Event", "Restore as <kind>" with its confirm and "Restored as <kind> in the Inbox · Open";
+  in the task, event (new), document and Inbox entry panels; PR 10+11's own-kind filter removed.
+- Project page filter All / Inbox / Tasks / Documents / Events with counts (decision 64); area page
+  "Inbox · N" strip (only when N > 0, expanded, Hide/Show).
+- Links (CC-06): `/s/:spaceId/items/:id` opens any kind (resolve), old kind URLs redirect when the kind
+  differs, per-kind notices for trashed or unavailable items. The `[[…]]` chip is deferred (no `[[…]]`
+  links in the web yet, DC-11).
+- Tokens (Sergey, 2026-12-29): new semantic pair `attention` / `attention-ink` ("needs filing", not
+  danger) in `packages/tokens`, in the contrast check as a text pair, CSS regenerated: Calm light
+  #FFF5E6 / #7A4E12 (6.65:1), Calm dark #3A2A14 / #F5CD94 (9.23:1), Vivid light #FFF0D9 / #7A4A0C
+  (6.66:1), Vivid dark #40290F / #F8D29A (9.52:1); used by the In Inbox marker and the area strip header.
+- Tests: component tests per state (markers per list, Change type menu, warning and hidden cases,
+  in-place switch incl. unsynced edits and 4403, toasts with Undo and Open, escalate project and area
+  incl. inbox entry → document, picker overflow, history rows and cross-kind restore incl. the event
+  panel, project filter, area strip); 16 stories (`OutsideInbox.stories.tsx`, the eight mockup states
+  in light calm and dark vivid); e2e `filed.spec.ts` (task → event and back with Undo, escalate a
+  document to a project, restore a version of another kind, the marker opens the Inbox panel);
+  `inbox`, `agenda-filters`, `task-card` specs and six visual snapshots (agenda, agenda-1920, project,
+  project-1920, tasks, tasks-1920) updated; e2e mock homes `tasks` / `calendar` for filed items.
+- Docs: approved mockups `docs/mockups/outside-inbox/` and the updated `docs/mockups/inbox/CCSend.dc.html`
+  (added by Sergey); `CLAUDE.md` (counts, `home` fields, Web outside the Inbox, tokens);
+  `docs/user-stories.md` shipped notes on CC-05 to CC-08.
+
+**Verified**
+
+Scratch PostgreSQL 16, `DB_TEST_ADMIN_URL` set (final run after all review fixes):
+- `pnpm db:test`: exit 0, "ALL TESTS PASSED" (5 s).
+- `pnpm db:check-snapshot`: exit 0, "snapshot ok: db/schema.sql equals db/migrations" (4 s).
+- `pnpm test`: exit 0 (66 s): api 546/546, web 676/676, shared 241/241, collab 47/47, rules 213/213,
+  tokens 140/140, auth 27/27, db 13/13, editor 11/11.
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 531/531 (29 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 146 passed, 3 skipped (45 s).
+- `pnpm lint` exit 0 (18 s); `pnpm typecheck` exit 0 (29 s); `pnpm format:check` exit 0 (11 s).
+- strict-reviewer: round 1 REJECTED (row menus, Open on move toasts, the project Areas picker, unsynced
+  document edits lost on a type change, Undo sending the item back), round 2 APPROVED (its document-page
+  minors fixed after it), round 3 (tokens, event history) APPROVED.
+
+**Open**
+
+- The `[[…]]` chip (CC-06 c2) waits for `[[…]]` links (DC-11).
+- Document and event rows on project and area pages, and Agenda and Calendar entries, have no ⋯ menu;
+  their Change type and escalate are in their panels or pages.
+- `DocumentPage` finds a pending type change by the mutation's variables; a `mutationKey` would be
+  sturdier.
+- PR 14 Activity "Type changed"; PR 15 mobile.
+
+## 2026-12-29 · CHANGELOG: commit line of PR 12
+
+Commit: ships with feat/cc-web-filed.
+
+**Changes**
+
+- `CHANGELOG.md`: PR 12's entry gets `Commit: 6b757b3 (feat/cc-web-inbox).`. Nothing else changed.
+
+**Verified**
+
+- `git log`: `6b757b3 feat(web): capture, Inbox Type and Ready` (merged as `eadf674`); `git diff
+  CHANGELOG.md` outside the new entries changes only that line.
+
+**Open**
+
+- None.
+
+## 2026-12-29 · Capture-classify PR 12: web capture, Inbox Type and Ready
+
+Commit: 6b757b3 (feat/cc-web-inbox).
 
 **Changes**
 

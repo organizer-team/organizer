@@ -11,7 +11,7 @@ import {
   MoreHorizontal,
   SquareCheckBig,
 } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { itemsOf, useAreasList, useProjectsList } from '../../api/para.ts';
 import { flattenTree, useFolders, type LinkTarget } from '../../api/storage.ts';
 import { Button } from '../ui/button.tsx';
@@ -69,17 +69,22 @@ export interface RowAction {
   onSelect: () => void;
 }
 
-/** The row's "⋯" menu (below 768 px the hover actions are hidden and this one is shown). */
+/**
+ * The row's "⋯" menu (below 768 px the hover actions are hidden and this one is shown). `extra`
+ * (Change type ›, Create project / area from this…, PR 13) comes first.
+ */
 export function RowMenu({
   title,
   actions,
   className,
+  extra,
 }: {
   title: string;
   actions: RowAction[];
   className?: string;
+  extra?: ReactNode;
 }) {
-  if (actions.length === 0) return null;
+  if (actions.length === 0 && !extra) return null;
   const item =
     'cursor-pointer rounded px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-surface';
   return (
@@ -99,6 +104,7 @@ export function RowMenu({
           align="end"
           className="z-50 min-w-44 rounded-md border border-border bg-surface-raised p-1 text-ink shadow-lg"
         >
+          {extra}
           {actions.map((a) => (
             <Menu.Item key={a.label} className={item} onSelect={a.onSelect}>
               {a.label}

@@ -194,6 +194,8 @@ export type AreasPage = z.infer<typeof AreasPage>;
  */
 export const CountsResponse = z.object({
   inbox: z.number().int().min(0),
+  /** Live active Inbox items whose kind is not `inbox` (tasks, events, documents): "File all ready · N". */
+  inboxReady: z.number().int().min(0),
   projects: z.number().int().min(0),
   areas: z.number().int().min(0),
   tasks: z.number().int().min(0),

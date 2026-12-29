@@ -55,7 +55,8 @@ test('link a task to a project and see it on the project page', async ({ page })
   await page.goto(`/s/${FAMILY}/tasks/${String(api.tasks[0]!.id)}`);
   await panel(page).getByRole('button', { name: 'Add link' }).click();
   await page.getByRole('checkbox', { name: /Garden/ }).check();
-  await expect(page.getByRole('region', { name: 'Linked', exact: true })).toContainText('Garden');
+  // the picked project shows as a chip with ✕ (the shared multi-select picker, P13EscalateOverflow)
+  await expect(page.getByRole('button', { name: 'Remove Garden' })).toBeVisible();
   // the link is applied at once on screen; wait until the server has it before leaving
   await expect.poll(() => api.links.length).toBe(1);
   await page.goto(`/s/${FAMILY}/projects/${String(api.projects[0]!.id)}`);

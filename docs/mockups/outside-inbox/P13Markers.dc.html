@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tasks with In Inbox markers</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Brygada+1918:wght@600&display=swap" rel="stylesheet">
+<style>body{margin:0}a{color:#3550C0}a:hover{color:#26399A}button{display:inline-flex;align-items:center;justify-content:center;gap:6px;line-height:1.2;box-sizing:border-box}</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; display: flex; flex-wrap: wrap; background: #FDFBF8; font-family: Inter, system-ui, sans-serif; color: #2E1F3F; position: relative">
+  <dc-import name="Sidebar" active="tasks" hint-size="248px,900px"></dc-import>
+  <main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; position: relative">
+    <header style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 28px 48px 20px; border-bottom: 1px solid #EEE6F0">
+      <div style="flex: 1; min-width: 240px"><h1 style="margin: 0; font-family: 'Brygada 1918', serif; font-size: 30px; font-weight: 600">Tasks</h1><p style="margin: 4px 0 0; font-size: 14px; color: #6B5C7A">Open · sorted by due date</p></div><button style="min-height: 40px; padding: 0 14px; border: 1px solid #E3D8E8; border-radius: 10px; background: #FFFFFF; font: inherit; font-size: 14px; color: #2E1F3F">Sort: Due date ▾</button>
+    </header>
+    <div style="padding: 20px 48px 40px; display: flex; flex-direction: column; gap: 20px; max-width: 960px; width: 100%; box-sizing: border-box">
+      <section><h2 style="margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: #6B5C7A">To do · 4</h2><ul style="list-style: none; margin: 0; padding: 0; border: 1px solid #EEE6F0; border-radius: 12px; background: #FFFFFF; overflow: hidden">
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Renew bike insurance</span><span style="font-size: 12px; color: #6B5C7A">Due Fri 2 Jan</span></span><a href="#" style="display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 999px; background: #FFF5E6; color: #7A4E12; font-size: 12px; font-weight: 600; text-decoration: none">In Inbox</a></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Pay the water bill</span><span style="font-size: 12px; color: #6B5C7A">Due Fri 2 Jan · Money</span></span></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Book the van for the move</span><span style="font-size: 12px; color: #6B5C7A">Due Mon 5 Jan · Move to the new flat</span></span><a href="#" style="display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 999px; background: #FFF5E6; color: #7A4E12; font-size: 12px; font-weight: 600; text-decoration: none">In Inbox</a></li>
+        <li style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 16px; border-bottom: 1px solid #F3EDF5; background: #FFFFFF"><span style="width: 30px; height: 30px; border-radius: 8px; background: #E8ECFA; color: #3550C0; display: flex; align-items: center; justify-content: center; flex: none"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12l4 4 10-10"></path></svg></span><span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px">Return library books</span><span style="font-size: 12px; color: #6B5C7A">Due Tue 6 Jan</span></span></li>
+      </ul></section>
+      <p style="margin: 0; font-size: 13px; color: #6B5C7A">“In Inbox” marks a task that has a type and a date but is not filed yet. It counts here already; the marker opens it in the Inbox. Tasks without a date stay only in the Inbox.</p>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

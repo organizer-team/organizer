@@ -1,3 +1,4 @@
+import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { InboxItem, ItemType } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Inbox, ListChecks, Plus, Trash2, X } from 'lucide-react';
@@ -114,6 +115,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   /** The keyboard help (behind the "?" button and the `?` key). */
   const [help, setHelp] = useState(false);
   const counts = useCounts(spaceId);
+  const itemMenu = useItemMenu(spaceId);
   const me = useMe();
   const members = useMembers(spaceId);
   const former = useFormerMembers(spaceId);
@@ -132,7 +134,8 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   if ([...selected].some((id) => !shown.has(id)))
     setSelected(new Set([...selected].filter((id) => shown.has(id))));
 
-  // every page is loaded, so "File all ready · N" counts and files the whole Inbox
+  // the list loads every page as before; "File all ready · N" counts with `counts.inboxReady`
+  // (no need to wait for the pages) and files the whole Inbox once every page is loaded
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = list;
   useEffect(() => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
@@ -141,6 +144,18 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const typed = items.filter((i) => i.type !== 'inbox');
   const untyped = items.length - typed.length;
+  /** "File all ready · N": the server's count (every page), the loaded rows until it arrives. */
+  const readyCount = counts.data?.inboxReady ?? typed.length;
+  /** File all ready: the remaining pages first, then every typed item of the whole Inbox. */
+  const fileAllReady = async () => {
+    let result = list;
+    while (result.hasNextPage) {
+      const next = await result.fetchNextPage();
+      if (next.isError) return;
+      result = next as typeof list;
+    }
+    fileReady(itemsOf<InboxItem>(result.data).map(refOf), false);
+  };
 
   const open = (item: InboxItem) => {
     if (item.type === 'document') {
@@ -334,10 +349,10 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
             <>
               <HeaderAction
                 title="Files every item that has a type; asks where documents go"
-                disabled={typed.length === 0 || batch.isPending || hasNextPage}
-                onClick={() => fileReady(items.map(refOf), false)}
+                disabled={readyCount === 0 || batch.isPending}
+                onClick={() => void fileAllReady()}
               >
-                File all ready · {typed.length}
+                File all ready · {readyCount}
               </HeaderAction>
               {selecting ? (
                 <HeaderAction onClick={leaveSelection}>
@@ -418,6 +433,17 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 }}
                 onArchive={() => run(targetsFor(item), { kind: 'archive' })}
                 onDelete={() => run(targetsFor(item), { kind: 'trash' })}
+                onEscalate={(to) =>
+                  itemMenu.escalate(
+                    {
+                      ...refOf(item),
+                      ...('firstLine' in item && typeof item.firstLine === 'string'
+                        ? { firstLine: item.firstLine }
+                        : {}),
+                    },
+                    to,
+                  )
+                }
                 meta={inboxMeta(item, { meId: me.data?.id, names })}
               />
             ))}
@@ -555,6 +581,7 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
           classify([doc], { op: 'ready', folders: { [doc.id]: folderId } }, false);
         }}
       />
+      {itemMenu.dialog}
       {dialog?.kind === 'readyAll' && (
         <ReadyAllDialog
           open
@@ -594,6 +621,7 @@ function InboxRow({
   onMove,
   onArchive,
   onDelete,
+  onEscalate,
   meta,
 }: {
   item: InboxItem;
@@ -617,6 +645,8 @@ function InboxRow({
   onMove: () => void;
   onArchive: () => void;
   onDelete: () => void;
+  /** Create project / area from this… (CC-08). */
+  onEscalate: (to: 'project' | 'area') => void;
   /** The meta line ("Task · added 10 min ago by you"). */
   meta: string;
 }) {
@@ -688,7 +718,11 @@ function InboxRow({
           <RowMenu
             title={title}
             actions={[
+              // P13ChangeType order: Link to…, (Type ▾ is the row's button), Create project / area,
+              // then the rest, Delete last
               { label: 'Link to…', onSelect: onLink },
+              { label: 'Create project from this…', onSelect: () => onEscalate('project') },
+              { label: 'Create area from this…', onSelect: () => onEscalate('area') },
               // an inbox entry cannot be filed (it stays in the Inbox)
               ...(item.type === 'inbox' ? [] : [{ label: 'Link & file', onSelect: onLinkFile }]),
               ...(item.type === 'document' ? [{ label: 'Move to…', onSelect: onMove }] : []),

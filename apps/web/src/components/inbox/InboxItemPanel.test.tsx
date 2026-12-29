@@ -31,7 +31,7 @@ function setup(initial: InboxItem) {
           }),
     ),
     http.get(`${API}/api/spaces/:id/counts`, () =>
-      HttpResponse.json({ inbox: 1, projects: 0, areas: 0, tasks: 0 }),
+      HttpResponse.json({ inbox: 1, inboxReady: 0, projects: 0, areas: 0, tasks: 0 }),
     ),
     http.get(`${API}/api/spaces/:id/members`, () => HttpResponse.json({ members: [] })),
     http.get(`${API}/api/inbox-entries/:id`, () => HttpResponse.json(item)),
@@ -148,5 +148,59 @@ describe('Inbox panel (CCEntryPanel)', () => {
     );
     await waitFor(async () => expect(await selectedTab()).toBe('Document'));
     expect(screen.getByRole('dialog', { name: 'Document' })).toBeVisible();
+  });
+});
+
+describe('the inbox entry panel’s ⋯ menu (PR 13)', () => {
+  it('Version history across kinds and Create project / area from this…', async () => {
+    setup({ ...inboxEntryItem(501, { id: ID, title: 'Gym', version: 3 }), links: [] } as InboxItem);
+    server.use(
+      http.get(`${API}/api/items/:id/revisions`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              version: 3,
+              authorIds: [],
+              changedFields: ['kind'],
+              createdAt: '2026-12-27T10:00:00Z',
+              kind: 'edit',
+              entityKind: 'inbox',
+            },
+            {
+              version: 2,
+              authorIds: [],
+              changedFields: ['kind'],
+              createdAt: '2026-12-26T10:00:00Z',
+              kind: 'edit',
+              entityKind: 'task',
+            },
+            {
+              version: 1,
+              authorIds: [],
+              changedFields: [],
+              createdAt: '2026-12-26T09:00:00Z',
+              kind: 'edit',
+              entityKind: 'inbox',
+            },
+          ],
+          nextCursor: null,
+        }),
+      ),
+    );
+    const sheet = await screen.findByRole('dialog', { name: 'Inbox entry' });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Actions for Gym' }));
+    expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual([
+      'Create project from this…',
+      'Create area from this…',
+      'Version history',
+    ]);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Version history' }));
+    const history = await within(sheet).findByRole('region', { name: 'Version history' });
+    expect(await within(history).findByText('Version 3 · Inbox entry')).toBeVisible();
+    expect(within(history).getByText(/^Type: Task → Inbox entry/)).toBeVisible();
+    expect(within(history).getByText(/^Type: Inbox entry → Task/)).toBeVisible();
+    expect(
+      within(history).getByRole('button', { name: 'Restore as task, version 2' }),
+    ).toHaveTextContent('Restore as task');
   });
 });

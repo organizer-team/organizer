@@ -757,3 +757,33 @@ describe('Agenda', () => {
     });
   });
 });
+
+describe('Agenda "In Inbox" markers (P13Markers)', () => {
+  it('a configured, unsent task or event carries the marker; it opens the Inbox panel', async () => {
+    agendaServer(() => ({
+      ...empty,
+      today: [
+        agendaTask(1, { title: 'Unsent task', home: 'inbox' }),
+        agendaTask(2, { title: 'Filed task', home: 'tasks' }),
+        agendaEvent(3, '2026-12-25T10:00', '2026-12-25T11:00', {
+          title: 'Unsent event',
+          home: 'inbox',
+        }),
+        agendaEvent(4, '2026-12-25T12:00', '2026-12-25T13:00', {
+          title: 'Filed event',
+          home: 'calendar',
+        }),
+      ],
+    }));
+    renderAgenda();
+    const today = await section('Today');
+    await within(today).findByText('Unsent task');
+    const markers = within(today).getAllByRole('link', { name: /^In Inbox: open / });
+    expect(markers.map((m) => m.getAttribute('aria-label'))).toEqual([
+      'In Inbox: open Unsent task in the Inbox',
+      'In Inbox: open Unsent event in the Inbox',
+    ]);
+    expect(markers[0]).toHaveAttribute('href', `/s/${S}/inbox/items/${uuid(3001)}`);
+    expect(markers[1]).toHaveAttribute('href', `/s/${S}/inbox/items/${uuid(5003)}`);
+  });
+});

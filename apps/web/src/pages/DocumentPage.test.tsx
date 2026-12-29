@@ -16,8 +16,8 @@ import { OTHERS_EDITING } from '../components/document/HistoryPanel.tsx';
 import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { mockMatchMedia } from '../test-media.ts';
 import { API, server, testApi } from '../test/msw.ts';
-import { uuid } from '../test/para-fixtures.ts';
-import { DocumentBreadcrumb, DocumentPage } from './DocumentPage.tsx';
+import { fullTask, taskEntry, uuid } from '../test/para-fixtures.ts';
+import { DocumentBreadcrumb, DocumentPage, SAVE_WAIT_MS } from './DocumentPage.tsx';
 
 const S = personalSpace.id;
 const VIEWER_SPACE = sampleSpaces[2]!.id; // Book club: viewer
@@ -566,38 +566,51 @@ describe('DocumentPage', () => {
       expect(calls.map((c) => c.path)).toContain('revisions?cursor=c1');
     });
 
-    it('shows only document revisions: other kinds have no row, preview or restore', async () => {
-      const { calls } = docServer(sampleDoc(), {
+    it('lists every kind (one numbering); another kind restores as it, confirmed (P13History)', async () => {
+      const restores: { path: string; body: unknown }[] = [];
+      docServer(sampleDoc(), {
         pages: [
           {
-            // the first page has only other kinds: the next one is read at once
             items: [
-              rev(5, { kind: 'edit', changedFields: ['dueDate'], entityKind: 'task' }),
-              rev(4, { kind: 'edit', changedFields: ['text'], entityKind: 'inbox' }),
-            ],
-            nextCursor: 'c1',
-          },
-          {
-            items: [
-              rev(3, { kind: 'edit', changedFields: ['title'], authorIds: [uuid(78)] }),
-              rev(2, { kind: 'edit', changedFields: ['kind'], entityKind: 'task' }),
-              rev(1, { kind: 'edit', changedFields: [] }),
+              rev(5, { kind: 'edit', changedFields: ['kind'], entityKind: 'document' }),
+              rev(4, { kind: 'edit', changedFields: ['dueDate'], entityKind: 'task' }),
             ],
             nextCursor: null,
           },
         ],
       });
+      server.use(
+        http.post(`${API}/api/documents/:id/revisions/:version/restore`, async ({ request }) => {
+          restores.push({ path: new URL(request.url).pathname, body: await request.json() });
+          return HttpResponse.json({
+            ...fullTask(taskEntry(1, { id: sampleDoc().id, home: 'inbox' })),
+            movedToInbox: true,
+          });
+        }),
+      );
       renderPage();
       const panel = await openHistory();
+      expect(await within(panel).findByText('Version 5 · Document')).toBeVisible();
+      expect(within(panel).getByText(/^Type: Task → Document/)).toBeVisible();
+      // a document version opens the preview; the task version is not a preview row
+      expect(within(panel).getAllByRole('button', { name: /Version 5/ })).toHaveLength(1);
+      expect(within(panel).queryByRole('button', { name: /^Version 4/ })).toBeNull();
+      expect(within(panel).getByText(/^Due date changed/)).toBeVisible();
+      await userEvent.click(
+        within(panel).getByRole('button', { name: /^Restore as task, version / }),
+      );
+      const ask = await screen.findByRole('dialog', { name: 'Restore as task?' });
+      expect(ask).toHaveTextContent('Restores as task and moves it to the Inbox');
+      await userEvent.click(within(ask).getByRole('button', { name: 'Restore' }));
       await waitFor(() =>
-        expect(within(panel).getAllByRole('button', { name: /2026/ })).toHaveLength(2),
+        expect(restores).toEqual([
+          {
+            path: `/api/documents/${sampleDoc().id}/revisions/4/restore`,
+            body: { baseVersion: sampleDoc().version },
+          },
+        ]),
       );
-      const rows = within(panel).getAllByRole('button', { name: /2026/ });
-      expect(rows[0]).toHaveTextContent('Title');
-      expect(calls.map((c) => c.path)).toEqual(
-        expect.arrayContaining(['revisions?cursor=', 'revisions?cursor=c1']),
-      );
-      expect(within(panel).queryByRole('button', { name: 'Load more' })).toBeNull();
+      expect(await screen.findByText('Restored as task in the Inbox')).toBeVisible();
     });
 
     it('preview: the version read only with Back to current; restore when alone', async () => {
@@ -692,5 +705,164 @@ describe('DocumentPage', () => {
     expect(router.state.location.pathname).toBe(`/s/${S}/projects/p1`);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(restored).toEqual([DOC]));
+  });
+});
+
+describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
+  it('a live entity.kind_changed switches the page to the item’s Inbox panel, same URL', async () => {
+    docServer(sampleDoc());
+    const task = fullTask(taskEntry(1, { id: sampleDoc().id, title: 'Now a task', home: 'inbox' }));
+    server.use(
+      http.get(`${API}/api/spaces/:id/inbox`, () =>
+        HttpResponse.json({ items: [{ ...task, type: 'task', links: [] }], nextCursor: null }),
+      ),
+      http.get(`${API}/api/tasks/:id`, () => HttpResponse.json(task)),
+      http.get(`${API}/api/tasks/:id/links`, () =>
+        HttpResponse.json({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
+      ),
+      http.get(`${API}/api/tasks/:id/completions`, () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+    );
+    const { router, push } = renderPage();
+    await title();
+    push({
+      type: 'entity.kind_changed',
+      id: sampleDoc().id,
+      spaceId: S,
+      kind: 'task',
+      version: sampleDoc().version + 1,
+    });
+    expect(await screen.findByRole('tab', { name: 'Task', selected: true })).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/s/${S}/documents/${sampleDoc().id}`);
+  });
+
+  /** The document becomes a task: the Inbox lists it so, its panel loads. */
+  function taskAfterChange() {
+    const task = fullTask(taskEntry(1, { id: sampleDoc().id, title: 'Now a task', home: 'inbox' }));
+    const posts: string[] = [];
+    server.use(
+      http.get(`${API}/api/spaces/:id/inbox`, () =>
+        HttpResponse.json({ items: [{ ...task, type: 'task', links: [] }], nextCursor: null }),
+      ),
+      http.get(`${API}/api/tasks/:id`, () => HttpResponse.json(task)),
+      http.get(`${API}/api/tasks/:id/links`, () =>
+        HttpResponse.json({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
+      ),
+      http.get(`${API}/api/tasks/:id/completions`, () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+      http.post(`${API}/api/items/:id/kind`, ({ request }) => {
+        posts.push(new URL(request.url).pathname);
+        return HttpResponse.json({
+          item: task,
+          previousKind: 'document',
+          carried: [],
+          warnings: [],
+        });
+      }),
+    );
+    return posts;
+  }
+
+  it('a live change keeps the editor until collab saved the last edits', async () => {
+    docServer(sampleDoc());
+    taskAfterChange();
+    const { push, provider } = renderPage();
+    await title();
+    act(() => provider().unsynced(1));
+    push({
+      type: 'entity.kind_changed',
+      id: sampleDoc().id,
+      spaceId: S,
+      kind: 'task',
+      version: sampleDoc().version + 1,
+    });
+    // still the editor: one edit is not stored yet
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('tab', { name: 'Task' })).toBeNull();
+    expect(provider().destroyed).toBe(false);
+    // read only while it waits
+    expect(screen.getByTestId('document-editor')).toHaveAttribute('data-readonly', 'true');
+    expect(await title()).toHaveAttribute('readonly');
+    act(() => provider().unsynced(0));
+    expect(await screen.findByRole('tab', { name: 'Task', selected: true })).toBeVisible();
+  });
+
+  it('Change type from the page waits until collab saved every edit, then posts', async () => {
+    docServer(sampleDoc());
+    const posts = taskAfterChange();
+    const { provider } = renderPage();
+    await title();
+    act(() => provider().unsynced(1));
+    await userEvent.click(screen.getByRole('button', { name: /^Actions for/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Change type/ }));
+    const sub = await screen.findByRole('menu', { name: 'Change type' });
+    await userEvent.click(within(sub).getByRole('menuitem', { name: /^Task/ }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(posts).toEqual([]);
+    // read only from the wait until the change settles
+    expect(screen.getByTestId('document-editor')).toHaveAttribute('data-readonly', 'true');
+    act(() => provider().unsynced(0));
+    await waitFor(() => expect(posts).toEqual([`/api/items/${sampleDoc().id}/kind`]));
+  });
+
+  it('Change type is not sent when the edits are not saved in time', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      docServer(sampleDoc());
+      const posts = taskAfterChange();
+      const { provider } = renderPage();
+      await title();
+      act(() => provider().unsynced(1));
+      await userEvent.click(screen.getByRole('button', { name: /^Actions for/ }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: /Change type/ }));
+      const sub = await screen.findByRole('menu', { name: 'Change type' });
+      await userEvent.click(within(sub).getByRole('menuitem', { name: /^Task/ }));
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_WAIT_MS + 10));
+      expect(
+        await screen.findByText(
+          'Couldn’t save your last edits, so the type was not changed. Try again',
+        ),
+      ).toBeVisible();
+      expect(posts).toEqual([]);
+      // writable again after the timeout
+      await waitFor(() =>
+        expect(screen.getByTestId('document-editor')).not.toHaveAttribute('data-readonly'),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('collab closes the session (4403) after a type change: the panel in place, same URL', async () => {
+    docServer(sampleDoc());
+    taskAfterChange();
+    server.use(
+      http.post(`${API}/api/items/resolve`, () =>
+        HttpResponse.json({
+          items: [{ id: DOC, status: 'ok', type: 'task', title: 'Now a task', spaceId: S }],
+        }),
+      ),
+    );
+    const { router, provider } = renderPage();
+    await title();
+    act(() => provider().close(4403, 'access_revoked'));
+    act(() => provider().reject('forbidden'));
+    expect(await screen.findByRole('tab', { name: 'Task', selected: true })).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/s/${S}/documents/${DOC}`);
+  });
+
+  it('Change type and Create project / area are hidden for a viewer', async () => {
+    docServer(sampleDoc({ spaceId: VIEWER_SPACE }));
+    renderPage(VIEWER_SPACE, { scope: 'readonly' });
+    await screen.findByText('View only');
+    const actions = screen.queryByRole('button', { name: /^Actions for/ });
+    if (actions) {
+      await userEvent.click(actions);
+      await screen.findAllByRole('menuitem');
+    }
+    expect(screen.queryByRole('menuitem', { name: /Change type/ })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Create project/ })).toBeNull();
   });
 });

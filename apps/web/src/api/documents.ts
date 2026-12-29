@@ -83,24 +83,6 @@ export function useCreateDocument(spaceId: string) {
 
 export const revisionsKey = (id: string) => [...entityKey('document', id), 'revisions'] as const;
 
-/**
- * One page of `GET /api/documents/:id/revisions` with only the revisions of this kind (capture-classify.md
- * 7: an item's list has every kind it had; other kinds are not shown, previewed or restored here yet,
- * PR 13). A page left empty by the filter is followed by the next one, so the list never stops early;
- * a short page keeps its `nextCursor` ("Load more").
- */
-async function ownKindPage(
-  get: (cursor: string | null) => Promise<RevisionsPage>,
-  cursor: string | null,
-): Promise<RevisionsPage> {
-  for (;;) {
-    const page = await get(cursor);
-    const items = page.items.filter((r) => r.entityKind === 'document');
-    if (items.length > 0 || page.nextCursor === null) return { items, nextCursor: page.nextCursor };
-    cursor = page.nextCursor;
-  }
-}
-
 /** `GET /api/documents/:id/revisions`, newest first, 100 per page ("Load more"). */
 export function useRevisions(id: string, enabled: boolean) {
   const api = useApi();
@@ -108,15 +90,12 @@ export function useRevisions(id: string, enabled: boolean) {
     queryKey: revisionsKey(id),
     enabled,
     initialPageParam: null as string | null,
+    // every kind the item had, one numbering (capture-classify.md 7, PR 13)
     queryFn: ({ pageParam }) =>
-      ownKindPage(
-        (c) =>
-          api.request(
-            'GET',
-            `/api/documents/${id}/revisions${c ? `?cursor=${encodeURIComponent(c)}` : ''}`,
-            { schema: RevisionsPage },
-          ),
-        pageParam,
+      api.request(
+        'GET',
+        `/api/documents/${id}/revisions${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`,
+        { schema: RevisionsPage },
       ),
     getNextPageParam: (last) => last.nextCursor,
   });

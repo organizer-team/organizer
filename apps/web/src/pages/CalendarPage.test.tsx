@@ -31,6 +31,7 @@ function occ(n: number, start: string, end: string, over: Partial<Occurrence> = 
     recurring: false,
     modified: false,
     location: null,
+    home: 'calendar',
     ...over,
   };
 }
@@ -304,9 +305,9 @@ describe('Calendar content', () => {
     expect(b.style.left).toBe('50%');
     expect(a.style.top).toBe(`${px(540)}px`);
     const band = screen.getByRole('region', { name: 'All day' });
-    expect(within(band).getByRole('button', { name: 'Trip, all day' }).style.gridColumn).toBe(
-      '2 / 4',
-    );
+    expect(
+      within(band).getByRole('button', { name: 'Trip, all day' }).parentElement!.style.gridColumn,
+    ).toBe('2 / 4');
     expect(within(band).getByRole('link', { name: 'Task: Pay rent' })).toBeInTheDocument();
     expect(within(band).getByRole('link', { name: 'Task: Call mum, done' })).toHaveClass(
       'line-through',
@@ -795,5 +796,39 @@ describe('Calendar interactions', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(calls).toEqual([]);
     expect(router.state.location.pathname).toBe(`/s/${viewer}/calendar`);
+  });
+});
+
+describe('Calendar "In Inbox" markers (P13Markers)', () => {
+  it('week: an unsent event chip and an unsent task chip have the marker link', async () => {
+    calendarServer({
+      events: [
+        occ(1, '2030-01-16T09:00', '2030-01-16T10:00', { title: 'Unsent', home: 'inbox' }),
+        occ(2, '2030-01-16T11:00', '2030-01-16T12:00', { title: 'Filed' }),
+      ],
+      tasks: [
+        fullTask(taskEntry(1, { title: 'Pay rent', home: 'inbox' }), { dueDate: '2030-01-16' }),
+      ],
+    });
+    renderAt(`/s/${S}/calendar?view=week&date=2030-01-16`);
+    await screen.findByRole('button', { name: /^Unsent/ });
+    // a link of its own over the chip's corner (never inside the button)
+    expect(
+      screen.getByRole('link', { name: 'In Inbox: open Unsent in the Inbox' }),
+    ).toHaveAttribute('href', `/s/${S}/inbox/items/${uuid(5001)}`);
+    expect(screen.queryByRole('link', { name: /open Filed in the Inbox/ })).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'In Inbox: open Pay rent in the Inbox' }),
+    ).toHaveAttribute('href', `/s/${S}/inbox/items/${taskEntry(1).id}`);
+  });
+
+  it('month: an unsent event has the marker link next to its entry', async () => {
+    calendarServer({
+      events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00', { title: 'Unsent', home: 'inbox' })],
+    });
+    renderAt(`/s/${S}/calendar?view=month&date=2030-01-16`);
+    await screen.findByRole('button', { name: /Unsent/ });
+    const link = screen.getByRole('link', { name: 'In Inbox: open Unsent in the Inbox' });
+    expect(link.closest('button')).toBeNull();
   });
 });

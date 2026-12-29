@@ -1,6 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearToasts, showToast, showUpdateFailed, TOAST_MS } from '../lib/toast.ts';
+import {
+  clearToasts,
+  setToastNavigator,
+  showToast,
+  showUpdateFailed,
+  TOAST_MS,
+} from '../lib/toast.ts';
 import { Toaster } from './Toaster.tsx';
 
 afterEach(() => {
@@ -26,6 +32,27 @@ describe('Toaster', () => {
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByText('Project archived')).toBeNull();
     expect(TOAST_MS).toBe(5000);
+  });
+
+  it('Undo and Open: Open follows the registered navigator and closes the toast (PR 13)', () => {
+    const go = vi.fn();
+    setToastNavigator(go);
+    render(<Toaster />);
+    act(
+      () =>
+        void showToast('“Dentist” is an event now and moved to the Inbox', {
+          open: '/s/s1/inbox/items/i1',
+          action: { label: 'Undo', onClick: () => undefined },
+        }),
+    );
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(go).toHaveBeenCalledWith('/s/s1/inbox/items/i1');
+    expect(screen.queryByText(/is an event now/)).toBeNull();
+    setToastNavigator(null);
+    // no path: no Open
+    act(() => void showToast('Version saved'));
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
   });
 
   it('the failure toast', () => {
