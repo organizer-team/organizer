@@ -72,7 +72,7 @@ test('drag to create: the frame stays docked beside the panel, follows the times
     startLocal: '2030-01-16T10:00',
     endLocal: '2030-01-16T12:30',
   });
-  await expect(page.getByRole('button', { name: /^Planning\s*,\s*10:00 AM/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Planning\s*,\s*10:00\sAM/ })).toBeVisible();
   await expect(page.getByTestId('create-draft')).toHaveCount(0);
 });
 
@@ -81,8 +81,10 @@ test('Tue 17:45 – Wed 00:45 shows two segments and nothing in All day', async 
     events: [e2eEvent(1, 'Late show', '2030-01-15T17:45', '2030-01-16T00:45')],
   });
   await page.goto(WEEK);
-  const first = page.getByRole('button', { name: /^Late show\s*,\s*5:45 PM ↦ ends Wed 12:45 AM/ });
-  const second = page.getByRole('button', { name: /^Late show\s*,\s*from Tue 5:45 PM/ });
+  const first = page.getByRole('button', {
+    name: /^Late show\s*,\s*5:45\sPM ↦ ends Wed\s12:45\sAM/,
+  });
+  const second = page.getByRole('button', { name: /^Late show\s*,\s*from Tue\s5:45\sPM/ });
   await expect(first).toBeVisible();
   await expect(second).toBeAttached();
   await expect(

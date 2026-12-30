@@ -1,3 +1,5 @@
+import { nb } from './format.ts';
+
 /** The device's IANA zone (sent as `tz`). */
 export function deviceTimeZone(): string {
   try {
@@ -44,7 +46,7 @@ export function formatDate(date: string, now = new Date()): string {
   );
   const get = (t: Intl.DateTimeFormatPartTypes) => p.find((x) => x.type === t)?.value ?? '';
   const base = `${get('day')} ${strip(get('month'))}`;
-  return value.getFullYear() === now.getFullYear() ? base : `${base} ${value.getFullYear()}`;
+  return nb(value.getFullYear() === now.getFullYear() ? base : `${base} ${value.getFullYear()}`);
 }
 
 /** Short weekday of a date in the device locale: "Sat". */
@@ -54,7 +56,7 @@ export function weekdayShort(date: string): string {
 
 /** `2026-12-18` → "Thu 18 Dec" (the date button text of the task sheet). */
 export function formatWeekdayDate(date: string, now = new Date()): string {
-  return `${weekdayShort(date)} ${formatDate(date, now)}`;
+  return nb(`${weekdayShort(date)} ${formatDate(date, now)}`);
 }
 
 /**

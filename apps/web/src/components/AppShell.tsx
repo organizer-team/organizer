@@ -165,15 +165,84 @@ export function AppShell({
   const rail = current === 'medium' || collapsed;
   return (
     <div className="flex h-dvh overflow-hidden bg-surface text-ink">
-      <div className="shrink-0">
-        <Sidebar
-          {...data}
-          spaceId={spaceId}
-          collapsed={rail}
-          onToggleCollapse={current === 'wide' ? toggleCollapsed : undefined}
-        />
-      </div>
+      <AnimatedSidebar rail={rail} reduced={reduced || current !== 'wide'}>
+        {(shownRail) => (
+          <Sidebar
+            {...data}
+            spaceId={spaceId}
+            collapsed={shownRail}
+            onToggleCollapse={current === 'wide' ? toggleCollapsed : undefined}
+          />
+        )}
+      </AnimatedSidebar>
       {main}
+    </div>
+  );
+}
+
+/** The expanded sidebar's and the rail's widths (px, `Sidebar`'s `w-[248px]` and `w-16`). */
+export const SIDEBAR_WIDTH = 248;
+export const RAIL_WIDTH = 64;
+/** The collapse / expand slide (ms, 2026-12-30). */
+export const SIDEBAR_SLIDE_MS = 220;
+
+type Phase = 'idle' | 'collapsing' | 'expanding';
+
+/**
+ * The wide sidebar's Collapse / Expand (2026-12-30): its box slides between the two widths and the
+ * main area (flex-1) follows in the same transition. Collapsing keeps the expanded sidebar while
+ * the box narrows (clipped, labels fading out; icons keep their place), then shows the rail;
+ * expanding shows the expanded sidebar at once (labels fading in) while the box widens. Reduced
+ * motion (or another layout): no animation.
+ */
+function AnimatedSidebar({
+  rail,
+  reduced,
+  children,
+}: {
+  rail: boolean;
+  reduced: boolean;
+  children: (shownRail: boolean) => ReactNode;
+}) {
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [prevRail, setPrevRail] = useState(rail);
+  if (prevRail !== rail) {
+    setPrevRail(rail);
+    setPhase(reduced ? 'idle' : rail ? 'collapsing' : 'expanding');
+  }
+  // the end of the slide (transitionend, with a timer as a fallback when it never fires)
+  useEffect(() => {
+    if (phase === 'idle') return;
+    const t = window.setTimeout(() => setPhase('idle'), SIDEBAR_SLIDE_MS + 80);
+    return () => window.clearTimeout(t);
+  }, [phase]);
+  // expanding: the labels start hidden and fade in from the next frame
+  const [fadeIn, setFadeIn] = useState(false);
+  useEffect(() => {
+    if (phase !== 'expanding') return;
+    const id = requestAnimationFrame(() => setFadeIn(true));
+    return () => {
+      cancelAnimationFrame(id);
+      setFadeIn(false);
+    };
+  }, [phase]);
+  const shownRail = rail && phase !== 'collapsing';
+  const labels = phase === 'collapsing' || (phase === 'expanding' && !fadeIn) ? 'hidden' : 'shown';
+  return (
+    <div
+      data-sidebar-box=""
+      data-sidebar-phase={phase}
+      data-sidebar-labels={labels}
+      className="shrink-0 overflow-hidden"
+      style={{
+        width: rail ? RAIL_WIDTH : SIDEBAR_WIDTH,
+        transition: reduced ? undefined : `width ${SIDEBAR_SLIDE_MS}ms ease-in-out`,
+      }}
+      onTransitionEnd={(e) => {
+        if (e.target === e.currentTarget && e.propertyName === 'width') setPhase('idle');
+      }}
+    >
+      {children(shownRail)}
     </div>
   );
 }

@@ -264,7 +264,7 @@ export function Sidebar({
     >
       <div className={cn('flex items-center', rail ? 'flex-col' : 'gap-2.5 px-2 pt-1 pb-3')}>
         {!rail && (
-          <span className="flex-1">
+          <span data-sidebar-label="" className="flex-1">
             <Wordmark />
           </span>
         )}
@@ -345,8 +345,13 @@ export function Sidebar({
               <Search aria-hidden="true" className={rail ? 'size-[18px]' : 'size-4'} />
               {!rail && (
                 <>
-                  <span className="flex-1 text-left">Search</span>
-                  <kbd className="rounded-[5px] border border-sidebar-border px-1.5 py-px font-sans text-[11px]">
+                  <span data-sidebar-label="" className="flex-1 text-left">
+                    Search
+                  </span>
+                  <kbd
+                    data-sidebar-label=""
+                    className="rounded-[5px] border border-sidebar-border px-1.5 py-px font-sans text-[11px]"
+                  >
                     ⌘K
                   </kbd>
                 </>
@@ -412,6 +417,7 @@ export function Sidebar({
             >
               {!rail && (
                 <h2
+                  data-sidebar-label=""
                   id={`nav-${section.label}`}
                   className="px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.06em] text-sidebar-muted uppercase"
                 >
@@ -445,10 +451,15 @@ export function Sidebar({
                             className={cn('shrink-0', rail ? 'size-5' : 'size-[18px]')}
                             strokeWidth={1.8}
                           />
-                          {!rail && <span className="flex-1">{title}</span>}
+                          {!rail && (
+                            <span data-sidebar-label="" className="flex-1">
+                              {title}
+                            </span>
+                          )}
                           {!rail && count !== undefined && (
                             <span
                               data-testid={`count-${path}`}
+                              data-sidebar-label=""
                               aria-hidden="true"
                               className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
                             >
@@ -512,7 +523,7 @@ export function Sidebar({
               )}
             />
             {!rail && (
-              <span className="flex min-w-0 flex-col">
+              <span data-sidebar-label="" className="flex min-w-0 flex-col">
                 <span className="truncate text-sm font-medium">{user?.name ?? 'Loading…'}</span>
                 {user && <span className="truncate text-xs text-sidebar-muted">{user.email}</span>}
               </span>
@@ -541,7 +552,9 @@ export function Sidebar({
             )}
           />
           {!rail && (
-            <span aria-hidden="true">{live === 'connected' ? 'Live' : liveShort[live]}</span>
+            <span data-sidebar-label="" aria-hidden="true">
+              {live === 'connected' ? 'Live' : liveShort[live]}
+            </span>
           )}
         </span>
       </div>

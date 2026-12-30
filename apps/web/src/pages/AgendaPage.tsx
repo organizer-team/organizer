@@ -1,4 +1,6 @@
+import { nb } from '../lib/format.ts';
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
+import { OverdueButton } from '../components/task/OverdueReschedule.tsx';
 import type {
   AgendaDeadline,
   AgendaEvent,
@@ -89,19 +91,19 @@ function dateParts(date: string, opts: Intl.DateTimeFormatOptions) {
 /** "Tuesday 22 December" (the header; names in the device locale, the mockup's order). */
 export function longDate(date: string): string {
   const p = dateParts(date, { weekday: 'long', day: 'numeric', month: 'long' });
-  return `${p.weekday} ${p.day} ${p.month}`;
+  return nb(`${p.weekday} ${p.day} ${p.month}`);
 }
 
 /** "Tue 22 Dec" (section headings, shown upper case). */
 export function headingDate(date: string): string {
   const p = dateParts(date, { weekday: 'short', day: 'numeric', month: 'short' });
-  return `${p.weekday.replace(/\.$/, '')} ${p.day} ${p.month.replace(/\.$/, '')}`;
+  return nb(`${p.weekday.replace(/\.$/, '')} ${p.day} ${p.month.replace(/\.$/, '')}`);
 }
 
 /** "18 Dec" (an overdue row's date). */
 export function shortDate(date: string): string {
   const p = dateParts(date, { day: 'numeric', month: 'short' });
-  return `${p.day} ${p.month.replace(/\.$/, '')}`;
+  return nb(`${p.day} ${p.month.replace(/\.$/, '')}`);
 }
 
 /** "15:30" of an instant in the device zone (24-hour, as in the mockup). */
@@ -155,7 +157,7 @@ function AgendaContent({ base }: { base: string }) {
   const panel = <AgendaFiltersPanel spaceId={spaceId} filters={filters} onChange={setFilters} />;
   const data = agenda.data;
   const doneBy = useDoneByName(spaceId, data);
-  const rowProps = { canEdit, taskLink, eventLink, onCheck: quick.check, nowMs, doneBy };
+  const rowProps = { spaceId, canEdit, taskLink, eventLink, onCheck: quick.check, nowMs, doneBy };
   const empty =
     data &&
     data.now.length === 0 &&
@@ -522,6 +524,7 @@ type PanelLinkFn = ReturnType<typeof usePanelLink>;
 type SectionKind = 'overdue' | 'today' | 'tomorrow';
 
 interface RowProps {
+  spaceId: string;
   canEdit: boolean;
   taskLink: PanelLinkFn;
   eventLink: PanelLinkFn;
@@ -559,9 +562,12 @@ function RowShell({
   extra,
   hasExtra = false,
   timeFirst = false,
+  timeNode,
   ...rest
 }: {
   time: string;
+  /** Replaces the time text (the Overdue section's reschedule button). */
+  timeNode?: ReactNode;
   late?: boolean;
   muted?: boolean;
   marker: ReactNode;
@@ -583,7 +589,7 @@ function RowShell({
         late ? 'text-danger' : 'text-muted',
       )}
     >
-      {time}
+      {timeNode ?? time}
     </span>
   );
   const timeOnLine2 = !timeFirst && !!time;
@@ -662,6 +668,7 @@ function TaskRow({
   onCheck,
   section,
   doneBy,
+  spaceId,
 }: RowProps & { task: AgendaTask }) {
   const l = taskLink(task.id);
   // The query cache notifies a tick later, so without this React restores the controlled checkbox
@@ -709,6 +716,18 @@ function TaskRow({
   return (
     <RowShell
       time={time}
+      timeNode={
+        // one tap reschedules an overdue task (2026-12-30)
+        section === 'overdue' && canEdit && !task.done && task.dueDate ? (
+          <OverdueButton
+            spaceId={spaceId}
+            task={{ id: task.id, version: task.version, dueDate: task.dueDate }}
+            className={rowControl}
+          >
+            {time}
+          </OverdueButton>
+        ) : undefined
+      }
       late={section === 'overdue'}
       marker={
         canEdit ? (

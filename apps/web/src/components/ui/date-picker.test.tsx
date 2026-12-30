@@ -9,6 +9,7 @@ import {
   formatDateField,
   parseDateField,
   placePopover,
+  quickDueDates,
   type DatePickerProps,
 } from './date-picker.tsx';
 
@@ -369,5 +370,20 @@ describe('the placeholder under an overlay (2026-12-30)', () => {
   it('without an overlay the pattern stays the placeholder', () => {
     render(<Harness initial="" />);
     expect(field().getAttribute('placeholder')).toBeTruthy();
+  });
+});
+
+describe('quickDueDates (2026-12-30)', () => {
+  it('Today, Tomorrow and Next week: the next week-start day strictly after today', () => {
+    // Wednesday 30 Dec 2026
+    expect(quickDueDates('2026-12-30', 'monday')).toEqual([
+      { label: 'Today', date: '2026-12-30' },
+      { label: 'Tomorrow', date: '2026-12-31' },
+      { label: 'Next week', date: '2027-01-04' },
+    ]);
+    expect(quickDueDates('2026-12-30', 'sunday')[2]!.date).toBe('2027-01-03');
+    expect(quickDueDates('2026-12-30', 'saturday')[2]!.date).toBe('2027-01-02');
+    // on the week-start day itself: a week later
+    expect(quickDueDates('2027-01-04', 'monday')[2]!.date).toBe('2027-01-11');
   });
 });

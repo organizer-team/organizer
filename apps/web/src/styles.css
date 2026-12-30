@@ -70,6 +70,19 @@
   }
 }
 
+/* The wide sidebar's collapse / expand (AppShell, 2026-12-30): the labels fade with the slide */
+[data-sidebar-box] [data-sidebar-label] {
+  transition: opacity 160ms ease-out;
+}
+[data-sidebar-box][data-sidebar-labels='hidden'] [data-sidebar-label] {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-sidebar-box] [data-sidebar-label] {
+    transition: none;
+  }
+}
+
 @layer base {
   html,
   body {
@@ -125,6 +138,12 @@
 [data-panel-fields] [data-control='field']:not([data-popover] *):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 6px;
+}
+/* a title's ring only for keyboard focus (the last input was a key press, `TitleArea`): a title
+   focused by a click, or autofocused after a click, shows no frame */
+/* prettier-ignore */
+[data-panel-fields] [data-title-field]:not([data-keyboard-focus]):not([data-popover] *):focus-visible {
+  outline: none;
 }
 [data-panel-fields] [data-control='field'][aria-invalid='true']:not([data-popover] *) {
   box-shadow:

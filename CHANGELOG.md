@@ -1,8 +1,98 @@
 # Changelog
 
-## 2026-12-30 · Web: Calendar grid: multi-day timed events, interactive All day row and Month, live draft frame, docked panel
+## 2026-12-30 · Web: event panel (Same day, duration, saves with Undo), no-break dates, sheets above the keyboard, animated sidebar, overdue reschedule
 
 Not committed yet.
+
+**Changes**
+
+- Event panel (`components/event/EventPanel.tsx`): "Same day" replaces "Multi-day" (checked: no end
+  date; new events checked, an existing multi-day event unchecked; an end before the start with Same day
+  is the inline error "The end is before the start."). Toggling All day or Same day keeps the hidden
+  dates and times while the panel is open (they follow a changed start date). Duration field
+  (`lib/duration.ts`): 15 min … 4 h and Custom… (hours, minutes) for timed events, 1–5, 7, 14 days and
+  Custom… for all-day; a duration sets the end (crossing midnight unticks Same day), a start change keeps
+  it, an end change updates it ("6 h 45"); the current length is always an option. The draft frame
+  follows. New-event title: no frame at rest, the focus ring only after keyboard input; one message,
+  only after Enter on an empty title or a title emptied (none for invalid times).
+- Existing event's time changes (decision 72 updated): every date, time, duration, All day or Same day
+  change saves at once in a burst (1 s after the last change, when focus moves to another panel field,
+  before any other field save, or on close) with one toast "Moved to Thu 31 Dec, 2:00 PM · Undo"; a
+  recurring event asks the scope once per burst (on ✕ / Esc / scrim too; Cancel keeps the panel open);
+  "Only this" and "All events" move every shown occurrence at once (`moveOccurrences`, rolled back on an
+  error); "This and following" has no Undo (it splits the series). Bursts chain on the versions the
+  panel's own saves produce (no self-conflict); Undo restores the burst's starting times and draws them
+  back if it fails.
+- No-break dates and times (`lib/format.ts` `nb`, `formatRange`, `plain`): every rendered date, time and
+  duration keeps its spaces non-breaking; a range may break only around its dash; used by `dates.ts`,
+  `time.ts`, `duration.ts`, `inbox-meta.ts`, Calendar, Agenda, both panels, lists, Activity, history,
+  tooltips, date picker, toasts; `aria-label`s keep normal spaces.
+- Bottom sheets above the on-screen keyboard (`lib/visual-viewport.ts`, `bottom-sheet.tsx`): on
+  `visualViewport` resize and scroll the sheet's bottom sits on the keyboard and its max height is the
+  visible height minus the top gap (iOS `offsetTop` included); the header and handle stay visible and the
+  focused field scrolls into view inside the sheet body. No viewport meta change
+  (`interactive-widget=resizes-content` is not supported on iOS Safari). Event, task and Inbox panels.
+- Sidebar (`AppShell.tsx`, `Sidebar.tsx`): Collapse / Expand slides 248 ↔ 64 px in 220 ms, labels
+  fade, the main area follows; reduced motion: no animation; state persisted as before.
+- Overdue reschedule (`components/task/OverdueReschedule.tsx`, `date-picker.tsx` `quick`): the
+  "overdue" label is a button ("Overdue since Tue 29 Dec, reschedule") in the task panel, Agenda
+  Overdue and Tasks rows; the picker offers Today, Tomorrow, Next week (the next `weekStart` day after
+  today), the calendar and No date (also in the task panel's Due picker); a pick saves at once
+  (`dueDate`, `baseVersion`) with "Moved to Tomorrow · Undo" (Undo with the version the move produced); a
+  routine keeps its rule and start; viewers and archived tasks see the text only.
+- Tests: `EventPanel.test.tsx` (Same day, hidden values, duration, title message, bursts, two bursts,
+  overlap with a title save, 409 on a burst and on Undo, scoped rollback, all occurrences move),
+  `duration.test.ts`, `format.test.ts`, `bottom-sheet.test.tsx` (keyboard, `offsetTop`), `AppShell`,
+  `date-picker`, `TaskPanel`, `AgendaPage`, `TasksPage` tests; e2e `event-panel.spec.ts`,
+  `overdue-reschedule.spec.ts`, `sheet-keyboard.spec.ts` (390 × 844, a scripted `visualViewport`),
+  `sidebar-animation.spec.ts` (new); regexes of five specs for the no-break spaces.
+- Snapshots (`apps/web/e2e/__screenshots__/visual.spec.ts/`): `event-panel`, `event-panel-empty`,
+  `event-panel-390`, `task-panel-empty`, `date-picker-1440`, `date-picker-390`, `calendar`,
+  `calendar-1920`.
+- Docs: `docs/user-stories.md` (EV-03 note, decision 72 updated, TK-05, NV-01, NV-08 notes).
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (web 943, api 553, shared 241, rules 213, tokens 140, collab
+  47, auth 27, db 15, editor 11 passed; 68 s).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 29 files, 552 tests passed (33 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 247 passed, 3 skipped (72 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Strict review: two rounds, approved (round 1 blocker: a second time burst of a recurring event
+  conflicted with the panel's own first save; fixed).
+
+**Open**
+
+- Not checked on a real phone (the keyboard test scripts `visualViewport`).
+- A recurring event's pending time change is dropped when the panel is unmounted by a navigation
+  without a close (another event opened, a URL change); a route-leave guard could ask the scope.
+- An "All events" shift of a second burst answered before the first save landed is computed from the
+  cached series start (a narrow race).
+- After a 1 s pause without moving focus, a recurring event's scope question opens by itself.
+- Sidebar: the button reads "Collapse sidebar" during the 220 ms slide; icons shift slightly when the
+  rail takes over.
+- "h" / "min" in duration labels are not localised (`Intl` cannot write "6 h 45").
+
+## 2026-12-30 · CHANGELOG: commit line of the calendar grid
+
+Commit: ships with feat/event-panel.
+
+**Changes**
+
+- `CHANGELOG.md`: commit line of "Web: Calendar grid: multi-day timed events, interactive All day row
+  and Month, live draft frame, docked panel" (`2aad1f9 (feat/calendar-grid)`). Nothing else changed.
+
+**Verified**
+
+- `git log main`: `2aad1f9` (merged as `5e8666b`).
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Web: Calendar grid: multi-day timed events, interactive All day row and Month, live draft frame, docked panel
+
+Commit: 2aad1f9 (feat/calendar-grid).
 
 **Changes**
 

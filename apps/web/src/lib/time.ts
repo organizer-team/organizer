@@ -1,5 +1,6 @@
 import { instantToLocal, localToInstant } from '@organizer/rules';
 import { deviceTimeZone } from './dates.ts';
+import { nb } from './format.ts';
 
 // Date and wall-clock helpers of the Agenda, the Calendar and the event panel (plan section 5, step 5).
 // Local date-times are `YYYY-MM-DDTHH:mm` strings in a named zone (the device's unless given); the
@@ -116,26 +117,30 @@ export function formatTime(local: string): string {
   const h = Number(local.slice(11, 13));
   const m = local.slice(14, 16);
   const hour = h % 12 === 0 ? 12 : h % 12;
-  return `${hour}:${m} ${h < 12 ? 'AM' : 'PM'}`;
+  return nb(`${hour}:${m} ${h < 12 ? 'AM' : 'PM'}`);
 }
 
 /** "Mon, Dec 28" of a date. */
 export function formatDay(date: string): string {
-  return utcDate(date).toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+  return nb(
+    utcDate(date).toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }),
+  );
 }
 
 /** "December 2026" of a date. */
 export function formatMonth(date: string): string {
-  return utcDate(date).toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
+  return nb(
+    utcDate(date).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }),
+  );
 }
 
 /** Milliseconds from `now` until the next local midnight of the device. */

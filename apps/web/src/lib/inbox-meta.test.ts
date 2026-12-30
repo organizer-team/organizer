@@ -12,10 +12,10 @@ const minus = (ms: number) => new Date(now.getTime() - ms).toISOString();
 describe('addedAgo', () => {
   it('minutes, hours, yesterday, days', () => {
     expect(addedAgo(minus(20_000), now)).toBe('just now');
-    expect(addedAgo(minus(10 * 60_000), now)).toBe('10 min ago');
-    expect(addedAgo(minus(60 * 60_000), now)).toBe('1 h ago');
+    expect(addedAgo(minus(10 * 60_000), now)).toBe('10\u00a0min ago');
+    expect(addedAgo(minus(60 * 60_000), now)).toBe('1\u00a0h ago');
     expect(addedAgo(new Date(2026, 11, 21, 9, 0).toISOString(), now)).toBe('yesterday');
-    expect(addedAgo(new Date(2026, 11, 20, 18, 0).toISOString(), now)).toBe('2 days ago');
+    expect(addedAgo(new Date(2026, 11, 20, 18, 0).toISOString(), now)).toBe('2\u00a0days ago');
   });
 });
 
@@ -27,18 +27,20 @@ describe('inboxMeta', () => {
       createdAt: new Date(2026, 11, 20, 12, 0).toISOString(),
     });
     expect(inboxMeta(row(t), { meId: 'me', names, now })).toBe(
-      `Task · due ${shortDate('2026-12-22')} · added 2 days ago`,
+      `Task · due ${shortDate('2026-12-22')} · added 2\u00a0days ago`,
     );
   });
   it('recent items name the creator: you, a member, nobody unknown', () => {
     const mine = taskItem(1, { createdAt: minus(10 * 60_000), createdBy: 'me' });
-    expect(inboxMeta(row(mine), { meId: 'me', names, now })).toBe('Task · added 10 min ago by you');
+    expect(inboxMeta(row(mine), { meId: 'me', names, now })).toBe(
+      'Task · added 10\u00a0min ago by you',
+    );
     const anna = docItem(2, { createdAt: minus(60 * 60_000), createdBy: 'u-anna' });
     expect(inboxMeta(row(anna), { meId: 'me', names, now })).toBe(
-      'Document · added 1 h ago by Anna',
+      'Document · added 1\u00a0h ago by Anna',
     );
     const gone = docItem(3, { createdAt: minus(60 * 60_000), createdBy: 'u-x' });
-    expect(inboxMeta(row(gone), { meId: 'me', names, now })).toBe('Document · added 1 h ago');
+    expect(inboxMeta(row(gone), { meId: 'me', names, now })).toBe('Document · added 1\u00a0h ago');
   });
   it('an event shows its start (all-day: the date)', () => {
     const e = eventItem(1, {
@@ -51,6 +53,6 @@ describe('inboxMeta', () => {
     );
   });
   it('shortDate: weekday, day, month without dots', () => {
-    expect(shortDate('2026-12-22')).toMatch(/^\S+ 22 \S+$/);
+    expect(shortDate('2026-12-22')).toMatch(/^\S+\u00a022\u00a0\S+$/);
   });
 });

@@ -37,7 +37,7 @@ async function openDay(page: Page) {
     events: [e2eEvent(1, 'Dentist', `${d}T09:00`, `${d}T10:00`)],
   });
   await page.goto(`/s/${FAMILY}/calendar?view=day&date=${d}`);
-  const block = page.getByRole('button', { name: /^Dentist\s*,\s*9:00 AM/ });
+  const block = page.getByRole('button', { name: /^Dentist\s*,\s*9:00\sAM/ });
   await expect(block).toBeVisible();
   const cdp = await page.context().newCDPSession(page);
   return { api, block, cdp, d };

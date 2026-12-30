@@ -1,3 +1,4 @@
+import { nb } from './format.ts';
 import type { InboxItem } from '@organizer/shared';
 import { formatTime24 } from './dates.ts';
 
@@ -31,10 +32,10 @@ export function addedAgo(createdAt: string, now = new Date()): string {
   const at = new Date(createdAt);
   const diff = Math.max(0, now.getTime() - at.getTime());
   if (diff < MINUTE) return 'just now';
-  if (diff < HOUR) return `${Math.floor(diff / MINUTE)} min ago`;
-  if (diff < DAY) return `${Math.floor(diff / HOUR)} h ago`;
+  if (diff < HOUR) return `${nb(`${Math.floor(diff / MINUTE)} min`)} ago`;
+  if (diff < DAY) return `${nb(`${Math.floor(diff / HOUR)} h`)} ago`;
   const days = Math.max(1, dayNumber(now) - dayNumber(at));
-  return days === 1 ? 'yesterday' : `${days} days ago`;
+  return days === 1 ? 'yesterday' : `${nb(`${days} days`)} ago`;
 }
 
 function parts(value: Date, timeZone?: string) {
@@ -45,7 +46,7 @@ function parts(value: Date, timeZone?: string) {
     ...(timeZone ? { timeZone } : {}),
   }).formatToParts(value);
   const get = (t: Intl.DateTimeFormatPartTypes) => p.find((x) => x.type === t)?.value ?? '';
-  return `${strip(get('weekday'))} ${get('day')} ${strip(get('month'))}`;
+  return nb(`${strip(get('weekday'))} ${get('day')} ${strip(get('month'))}`);
 }
 
 /** `2026-12-22` → "Tue 22 Dec" (device locale; the date as written, no zone shift). */
@@ -57,7 +58,7 @@ export function shortDate(date: string): string {
 /** An instant → "Thu 8 Jan, 15:30" in the device zone. */
 export function shortDateTime(instant: string): string {
   const at = new Date(instant);
-  return `${parts(at)}, ${formatTime24(at)}`;
+  return nb(`${parts(at)}, ${formatTime24(at)}`);
 }
 
 /**

@@ -5,7 +5,7 @@ import { AppProviders } from '../../App.tsx';
 import { fakeApi, seededQueryClient } from '../../fixtures.ts';
 import { AskDateDialog, askHints } from './AskDateDialog.tsx';
 
-// today 2026-12-30 (a Wednesday); every 7 days from Fri 25 Dec, due that day
+// today 2026-12-30 (a Wednesday); every 7 days from Fri\u00a025\u00a0Dec, due that day
 const routine = {
   id: '00000000-0000-4000-8000-000000000001',
   title: 'Water the plants',
@@ -61,8 +61,8 @@ describe('AskDateDialog', () => {
     const { dialog } = renderDialog();
     const radios = within(dialog).getAllByRole('radio');
     expect(radios.map((r) => r.closest('label')!.textContent)).toEqual([
-      'By schedule · Fri 1 Jan 2027',
-      'From completion · Wed 6 Jan 2027',
+      'By schedule · Fri\u00a01\u00a0Jan\u00a02027',
+      'From completion · Wed\u00a06\u00a0Jan\u00a02027',
       'Pick a date',
       'No date',
     ]);

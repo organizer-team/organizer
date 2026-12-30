@@ -67,7 +67,7 @@ test('Agenda header and row parts', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'New event' })).toHaveCount(0);
   await expect(page.getByLabel('Add task for today')).toHaveCount(0);
   const today = page.getByRole('region', { name: 'Today' });
-  await expect(today.getByRole('heading')).toHaveText(/Today · Tue 22 Dec/i);
+  await expect(today.getByRole('heading')).toHaveText(/Today · Tue\s22\sDec/i);
   const row = (title: string) => today.getByRole('listitem').filter({ hasText: title });
   await expect(row('Stand-up').locator('[data-part="time"]')).toHaveText('09:00–09:30');
   await expect(row('Stand-up').locator('[data-part="meta"]')).toHaveText('Ended');

@@ -14,7 +14,9 @@ import { AppProviders } from '../App.tsx';
 import { agendaPrefsKey } from '../api/agenda.ts';
 import { EventPanelRoute, TaskPanelRoute } from '../components/task/PanelLayout.tsx';
 import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } from '../fixtures.ts';
-import { toInstant } from '../lib/time.ts';
+import { todayLocal } from '../lib/dates.ts';
+import { addDays, toInstant } from '../lib/time.ts';
+import { quickDueDates } from '../components/ui/date-picker.tsx';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
 import { mockMatchMedia } from '../test-media.ts';
@@ -163,8 +165,10 @@ function agendaServer(answer: () => AgendaResponse, spaceId = S) {
       writes.push({ method: 'PATCH', path: `/api/tasks/${String(params.id)}`, body });
       return HttpResponse.json(
         fullTask(taskEntry(1, { id: String(params.id) }), {
-          status: body.status as 'done',
-          done: body.status === 'done',
+          ...(body.status !== undefined
+            ? { status: body.status as 'done', done: body.status === 'done' }
+            : {}),
+          ...(body.dueDate !== undefined ? { dueDate: body.dueDate as string | null } : {}),
           version: Number(body.baseVersion) + 1,
         }),
       );
@@ -528,9 +532,9 @@ describe('Agenda', () => {
   });
 
   it('date helpers and the NOW line position', () => {
-    expect(longDate('2026-12-22')).toBe('Tuesday 22 December');
-    expect(headingDate('2026-12-22')).toBe('Tue 22 Dec');
-    expect(shortDate('2026-12-18')).toBe('18 Dec');
+    expect(longDate('2026-12-22')).toBe('Tuesday\u00a022\u00a0December');
+    expect(headingDate('2026-12-22')).toBe('Tue\u00a022\u00a0Dec');
+    expect(shortDate('2026-12-18')).toBe('18\u00a0Dec');
     const t = Date.parse(at('2026-12-25T12:00'));
     const early = agendaEvent(1, '2026-12-25T09:00', '2026-12-25T10:00');
     const later = agendaEvent(2, '2026-12-25T13:00', '2026-12-25T14:00');
@@ -889,5 +893,31 @@ describe('locationOf: the home chip of an Agenda row (2026-12-29)', () => {
     expect(
       locationOf(agendaEvent(2, '2026-12-25T09:00', '2026-12-25T10:00', { home: 'calendar' })),
     ).toBeNull();
+  });
+});
+
+describe('Agenda: overdue reschedule (2026-12-30)', () => {
+  it("the Overdue row's date is a button: Next week saves the date at once, with Undo", async () => {
+    const today = todayLocal();
+    const due = addDays(today, -1);
+    const { writes } = agendaServer(() => ({
+      ...empty,
+      overdue: [agendaTask(1, { dueDate: due, title: 'Late task', version: 4 })],
+      overdueTotal: 1,
+    }));
+    renderAgenda();
+    const overdue = await section('Overdue');
+    const button = await within(overdue).findByRole('button', {
+      name: /^Overdue since \S+ \d+ \S+( \d{4})?, reschedule$/,
+    });
+    await userEvent.click(button);
+    const pop = await screen.findByRole('dialog', { name: 'Reschedule' });
+    const next = quickDueDates(today, 'monday')[2]!.date;
+    await userEvent.click(within(pop).getByRole('button', { name: /^Next week/ }));
+    await waitFor(() => expect(writes.at(-1)?.body).toEqual({ baseVersion: 4, dueDate: next }));
+    expect(screen.queryByRole('dialog', { name: 'Reschedule' })).toBeNull();
+    expect(await screen.findByText(/^Moved to /)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(writes.at(-1)?.body).toEqual({ baseVersion: 5, dueDate: due }));
   });
 });

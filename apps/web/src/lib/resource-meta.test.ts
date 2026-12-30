@@ -28,12 +28,12 @@ describe('resourceMeta (WResources.dc.html)', () => {
       updatedAt: new Date(2026, 11, 3, 9).toISOString(),
       updatedBy: 'u-anna',
     });
-    expect(inEnUS(() => resourceMeta(old, { names, now }))).toBe('Document · edited 3 Dec');
+    expect(inEnUS(() => resourceMeta(old, { names, now }))).toBe('Document · edited 3\u00a0Dec');
     const recent = docItem(2, {
       updatedAt: new Date(2026, 11, 22, 11, 0).toISOString(),
       updatedBy: 'u-anna',
     });
-    expect(resourceMeta(recent, { names, now })).toBe('Document · Anna · 1 h ago');
+    expect(resourceMeta(recent, { names, now })).toBe('Document · Anna · 1\u00a0h ago');
   });
 
   it('routines, tasks and events', () => {

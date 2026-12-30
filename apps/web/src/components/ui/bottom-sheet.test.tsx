@@ -452,3 +452,63 @@ describe('more stacked sheets (2026-12-30)', () => {
     expect(screen.getByTestId('outer')).toHaveAttribute('data-sheet-covered');
   });
 });
+
+describe('the on-screen keyboard (2026-12-30)', () => {
+  function fakeViewport(height: number) {
+    const target = new EventTarget();
+    const vv = Object.assign(target, { height, offsetTop: 0, offsetLeft: 0, scale: 1, width: 390 });
+    vi.stubGlobal('visualViewport', vv);
+    return {
+      shrink(h: number, offsetTop = 0) {
+        vv.height = h;
+        vv.offsetTop = offsetTop;
+        act(() => {
+          vv.dispatchEvent(new Event('resize'));
+        });
+      },
+    };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sits on top of the keyboard and fits the visual viewport; the focused field scrolls into the body', async () => {
+    const vp = fakeViewport(window.innerHeight);
+    render(<Harness />);
+    const sheet = await openSheet();
+    expect(sheet.style.bottom).toBe('');
+    expect(sheet).not.toHaveAttribute('data-keyboard');
+    const body = sheet.querySelector<HTMLElement>('[data-sheet-body]')!;
+    const choose = screen.getByRole('button', { name: 'Choose' });
+    // the body is 100 px tall, scrolled to the top; the button lies at 300–340 px
+    body.getBoundingClientRect = () => ({ top: 100, bottom: 200 }) as DOMRect;
+    choose.getBoundingClientRect = () => ({ top: 300, bottom: 340 }) as DOMRect;
+    choose.focus();
+    vp.shrink(window.innerHeight - 300);
+    expect(sheet).toHaveAttribute('data-keyboard');
+    expect(sheet.style.bottom).toBe('300px');
+    expect(sheet.style.maxHeight).toBe(`calc(${window.innerHeight - 300}px - 1.5rem)`);
+    expect(sheet.style.minHeight).toBe('0px');
+    expect(body.scrollTop).toBe(148);
+    vp.shrink(window.innerHeight);
+    expect(sheet.style.bottom).toBe('');
+  });
+
+  it('iOS: the visual viewport scrolled down (offsetTop): bottom = innerHeight - offsetTop - height', async () => {
+    const vp = fakeViewport(window.innerHeight);
+    render(<Harness />);
+    const sheet = await openSheet();
+    vp.shrink(window.innerHeight - 400, 100);
+    expect(sheet.style.bottom).toBe('300px');
+    expect(sheet.style.maxHeight).toBe(`calc(${window.innerHeight - 400}px - 1.5rem)`);
+  });
+
+  it('a sheet opened while the keyboard is up fits at once; closing all sheets forgets the inset', async () => {
+    fakeViewport(window.innerHeight - 300);
+    const first = render(<Harness />);
+    const sheet = await openSheet();
+    expect(sheet.style.bottom).toBe('300px');
+    first.unmount();
+    vi.stubGlobal('visualViewport', undefined);
+    render(<Harness />);
+    expect((await openSheet()).style.bottom).toBe('');
+  });
+});
