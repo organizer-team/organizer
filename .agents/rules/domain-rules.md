@@ -157,4 +157,3 @@ description: Core domain rules for spaces, entities, roles, revisions, trash, an
 - Schema changes are additive migrations (`db/migrations/NNNN_name.sql`); an applied migration is never
   edited (the runner refuses a changed checksum). `db/schema.sql` is no longer edited on its own: it is the
   snapshot of baseline plus migrations and changes only together with a new migration (see "Schema changes").
-

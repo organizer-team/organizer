@@ -116,4 +116,3 @@ spaceId, kind, version }`, `kind` the new kind) for the live spaces the user is 
 - Tests mint tokens locally (`apps/api/src/auth.test.ts`): RSA keys from jose `generateKeyPair`, a local JWKS
   passed to `buildApp({ keySet })`, tokens signed with `SignJWT` (with `resource_access: { organizer: {
 roles: ['user'] } }`); no network.
-

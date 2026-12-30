@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "db/**"
+globs: 'db/**'
 description: Rules for additive database migrations, RLS policies, triggers, and schema checks.
 ---
 
@@ -87,4 +87,3 @@ kind_changed_at, created_at)`, one row per project, area, folder, document, task
 - Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
   `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
   later capture-classify PRs (an enum value cannot be used in the transaction that added it).
-

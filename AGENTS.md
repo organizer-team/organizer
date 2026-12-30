@@ -30,7 +30,6 @@ A Stop hook (`.claude/hooks/require-changelog.sh`) stops Claude from finishing w
 - Stage exact paths, never `git add -A` or `git add .`. Commit only when asked; never push unless asked.
 - Never `docker … prune`. Never read or commit `.env` files.
 
-
 ## Banned commands
 
 The following commands are denied in `.claude/settings.json` and must never be run:
@@ -82,7 +81,6 @@ Detailed sections from `CLAUDE.md` live under `.agents/`:
   retries (`retry: 0`). Tests wait for observable state (`expect(…)`, `findBy*`, `waitFor`,
   `expect.poll`, a server answer the test releases), never a fixed sleep; a fixed wait only to check
   that something does not happen. Testing Library's wait limit is 5 s (`src/test-setup.ts`) for loaded runners.
-
 
 ## Commands
 

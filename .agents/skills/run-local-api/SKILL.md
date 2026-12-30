@@ -46,4 +46,3 @@ WEB_BASE_URL=http://localhost:5173
 
 Then `pnpm dev:api` and, in a second terminal, `pnpm --filter @organizer/web dev` (http://localhost:5173).
 Collab reads the root `.env.collab` instead, with the login `organizer_collab_login` (see Collab).
-

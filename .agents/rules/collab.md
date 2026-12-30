@@ -68,4 +68,3 @@ version, created }` (`created` false: no changes, no revision); collab reads the
   `KEYCLOAK_ISSUER` (required), `KEYCLOAK_AUDIENCE`, `KEYCLOAK_CLIENT_ID` (default `organizer`),
   `JWT_CLOCK_TOLERANCE_SEC` (30), `COLLAB_PORT` (1234), `STORE_DEBOUNCE_MS` (2000), `STORE_MAX_DEBOUNCE_MS`
   (10000), `CHECKPOINT_INTERVAL_MS` (600000). `GET /health`, `GET /health/ready` like the API.
-
