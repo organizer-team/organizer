@@ -1,17 +1,20 @@
 # Changelog
 
-## 2026-12-31 · Fix time-of-day flake in `EventPanel.test.tsx`
+## 2026-12-31 · Fix `EventPanel.test.tsx` midnight flake and update e2e menu/snapshot expectations
 
 Not committed yet.
 
 **Changes**
 
 - `apps/web/src/components/event/EventPanel.test.tsx`: pinned the start date/time (`2030-01-18` `10:00` → `11:00`, then end `09:00`) in `"a title with invalid times: no 'not created' message (the time error shows)"` so the test no longer fails between 23:00 and 23:59 local/UTC time when the default new-event range crosses midnight.
+- `apps/web/e2e/inbox.spec.ts`: added `'Send to…'` to the expected row menu items list.
+- `apps/web/e2e/__screenshots__/visual.spec.ts/settings-appearance.png`: regenerated snapshot for the new "Confirm moving items back to Inbox" control in Appearance settings.
 
 **Verified**
 
 - `cd apps/web && TZ=UTC ./node_modules/.bin/vitest run src/components/event/EventPanel.test.tsx` (exit 0; `1 passed (1)`, `73 passed (73)`; wall 25.6 s)
-- `./node_modules/.bin/prettier --check apps/web/src/components/event/EventPanel.test.tsx CHANGELOG.md && ./node_modules/.bin/eslint apps/web/src/components/event/EventPanel.test.tsx` (exit 0)
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/inbox.spec.ts e2e/visual.spec.ts -g "row menu|settings section"` (exit 0; `2 passed`)
+- `./node_modules/.bin/prettier --check apps/web/src/components/event/EventPanel.test.tsx apps/web/e2e/inbox.spec.ts CHANGELOG.md && ./node_modules/.bin/eslint apps/web/src/components/event/EventPanel.test.tsx apps/web/e2e/inbox.spec.ts` (exit 0)
 
 **Open**
 
