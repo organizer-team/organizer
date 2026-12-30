@@ -1,5 +1,5 @@
 /**
- * Gate of the database integration tests (apps/api, apps/collab). Returns `DB_TEST_ADMIN_URL`
+ * Gate of the database integration tests (packages/db, apps/api, apps/collab). Returns `DB_TEST_ADMIN_URL`
  * (a superuser on a scratch server). Without it:
  * - `CI=true`: throws, so the test file fails with a clear message (database tests never skip
  *   silently in CI). `SKIP_DB_TESTS=1` is the explicit opt-out for a CI job that runs them

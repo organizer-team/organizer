@@ -12,41 +12,50 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 const meta: Meta = { title: 'Foundation/Tokens', parameters: { layout: 'padded' } };
 export default meta;
 
-/** Swatches of every colour token in all four combinations (each panel sets its own attributes). */
-export const Colours: StoryObj = {
-  render: () => (
-    <div className="grid gap-6 lg:grid-cols-2">
-      {styles.flatMap((style) =>
-        themes.map((theme) => (
-          <section
-            key={`${style}-${theme}`}
-            data-theme={theme}
-            data-style={style}
-            aria-label={`${style} ${theme}`}
-            className="rounded-lg border border-border bg-surface p-4 text-ink"
-          >
-            <h2 className="font-heading text-xl font-semibold text-heading capitalize">
-              {style} · {theme}
-            </h2>
-            <ul className="mt-3 grid grid-cols-2 gap-2">
-              {colorTokenNames.map((name) => (
-                <li key={name} className="flex items-center gap-2 text-sm">
-                  <span
-                    aria-hidden="true"
-                    className="size-6 shrink-0 rounded-sm border border-border-strong"
-                    style={{ backgroundColor: `var(--${name})` }}
-                  />
-                  <span>{name}</span>
-                  <code className="text-xs text-muted">{colors[style][theme][name]}</code>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )),
-      )}
-    </div>
-  ),
-};
+type Style = (typeof styles)[number];
+type Theme = (typeof themes)[number];
+
+/**
+ * Swatches of every colour token in one style and theme (the panel sets its own attributes). One
+ * story per combination: the single story of all four panels (140 swatches, every one checked by
+ * axe's colour-contrast rule) was the slowest story and timed out at 15 s under load (2026-12-30).
+ */
+function Swatches({ style, theme }: { style: Style; theme: Theme }) {
+  return (
+    <section
+      data-theme={theme}
+      data-style={style}
+      aria-label={`${style} ${theme}`}
+      className="rounded-lg border border-border bg-surface p-4 text-ink"
+    >
+      <h2 className="font-heading text-xl font-semibold text-heading capitalize">
+        {style} · {theme}
+      </h2>
+      <ul className="mt-3 grid grid-cols-2 gap-2">
+        {colorTokenNames.map((name) => (
+          <li key={name} className="flex items-center gap-2 text-sm">
+            <span
+              aria-hidden="true"
+              className="size-6 shrink-0 rounded-sm border border-border-strong"
+              style={{ backgroundColor: `var(--${name})` }}
+            />
+            <span>{name}</span>
+            <code className="text-xs text-muted">{colors[style][theme][name]}</code>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const colours = (style: Style, theme: Theme): StoryObj => ({
+  render: () => <Swatches style={style} theme={theme} />,
+});
+
+export const ColoursCalmLight = colours('calm', 'light');
+export const ColoursCalmDark = colours('calm', 'dark');
+export const ColoursVividLight = colours('vivid', 'light');
+export const ColoursVividDark = colours('vivid', 'dark');
 
 export const TypeScale: StoryObj = {
   render: () => (

@@ -21,7 +21,7 @@ export function rolesSection(schema: string): string {
 }
 
 /**
- * Vitest global setup of apps/api and apps/collab (`@organizer/db/test-roles`): creates the
+ * Vitest global setup of packages/db, apps/api and apps/collab (`@organizer/db/test-roles`): creates the
  * cluster-wide roles of db/schema.sql (organizer_app, organizer_auth, organizer_collab) once, before
  * the test files run in parallel, by running the schema's own roles section. Without it, the first
  * run on a fresh server could fail: several files load the schema at once and race on CREATE ROLE

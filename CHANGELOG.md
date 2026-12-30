@@ -1,8 +1,70 @@
 # Changelog
 
-## 2026-12-30 · Web: stacked sheets cover the sheet below, drill-down in one sheet
+## 2026-12-30 · Tests: database role race and Storybook timeouts
 
 Not committed yet.
+
+**Changes**
+
+- Database tests (`packages/db/vitest.config.ts`, new): `packages/db` now uses the shared global setup
+  `src/test-roles.ts` (already used by apps/api and apps/collab), which creates the cluster roles
+  `organizer_app`, `organizer_auth`, `organizer_collab` once per run under `pg_advisory_lock`. Cause:
+  `packages/db` had no vitest config, so `migrate-0008.db.test.ts` and `migrate-0011.db.test.ts` applied
+  `0001_baseline.sql` in parallel workers; its `create role` is guarded only by an existence check, so on
+  a fresh server two transactions passed the check and one failed with SQLSTATE 23505 `duplicate key
+  value violates unique constraint "pg_authid_rolname_index"`. No migration edited; `db/run.sh` and
+  `check-snapshot.sh` apply in one process (no race). Doc comments of `test-roles.ts` and `test-gate.ts`
+  name `packages/db`.
+- Storybook (`apps/web/src/stories/Tokens.stories.tsx`): `Colours` (four style × theme panels, 140
+  swatches checked by axe's colour-contrast rule in one story, and the first story of its file, paying
+  the file's cold start of about 650 ms) is split into `ColoursCalmLight`, `ColoursCalmDark`,
+  `ColoursVividLight`, `ColoursVividDark`; every swatch is still checked (stories 549 → 552). Animations
+  were ruled out (the runner already pauses them).
+- Other flakes in the recent entries: none besides these two (the "an earlier run failed" notes of
+  e2e lines were planned test updates).
+
+**Verified**
+
+- Fresh-server loop (`db-fresh-loop.sh N`, scratch script: a new postgres:16 per run, the db tests as
+  its first command, then `docker rm -f`): before the fix 5 of 5 failed (0008 twice, 0011 three times,
+  SQLSTATE 23505); after it 20 of 20 passed (Tests 15 passed each), and 5 of 5 in a second check (30 s).
+- On a fresh server, first command `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (web 877, api 553, shared
+  241, rules 213, tokens 140, collab 47, auth 27, db 15, editor 11 passed; 69 s).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 29 files, 552 tests passed (36 s); 5 runs in a
+  row all exit 0 (552 passed each); `--maxWorkers=1` exit 0 (80.9 s); `taskset -c 0,1 nice -n 19` exit 0
+  (95.5 s). Colours before: 1442 ms (default), 444 ms (throttled); after: the four panels 768 / 308 /
+  285 / 193 ms (default), 222 / 190 / 118 / 117 ms (throttled).
+- `pnpm --filter @organizer/web e2e`: exit 0, 229 passed, 3 skipped (70 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Strict review: approved.
+
+**Open**
+
+- `Drawer > Narrow Open` timed out once under load; unchanged, cause unproven (nothing slow found in the
+  story; it is the only story of its file, so it always pays the cold start).
+- The per-file cold start (about 650 ms, about 250 ms of it the a11y addon's lazy axe-core import)
+  remains; preloading axe-core would need it as a declared dependency of apps/web.
+
+## 2026-12-30 · CHANGELOG: commit line of the sheet stack
+
+Commit: ships with fix/test-flakes.
+
+**Changes**
+
+- `CHANGELOG.md`: commit line of "Web: stacked sheets cover the sheet below, drill-down in one sheet"
+  (`488b64b (fix/sheet-stack)`). Nothing else changed.
+
+**Verified**
+
+- `git log main`: `488b64b` (merged as `2e985fc`).
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Web: stacked sheets cover the sheet below, drill-down in one sheet
+
+Commit: 488b64b (fix/sheet-stack).
 
 **Changes**
 
