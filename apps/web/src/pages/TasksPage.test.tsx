@@ -291,7 +291,11 @@ describe('Tasks screen', () => {
     expect(within(done).getByText('16 Dec', { exact: false })).toBeInTheDocument();
     expect(within(done).queryByText(/Overdue/)).toBeNull();
     const open = screen.getByText('Task 2').closest('li')!;
-    expect(within(open).getByText('Overdue · 5 Jan 2020')).toBeInTheDocument();
+    // "Overdue" is the reschedule button, the date follows it (2026-12-30)
+    expect(
+      within(open).getByRole('button', { name: /^Overdue since \S+ 5 Jan 2020, reschedule$/ })
+        .parentElement,
+    ).toHaveTextContent('Overdue · 5 Jan 2020');
   });
 
   it('"Assigned to me" filters by me; New task opens the empty card', async () => {
@@ -313,7 +317,9 @@ describe('Tasks screen', () => {
   it('overdue due dates in the danger colour', async () => {
     tasksApi([[taskEntry(1, { dueDate: '2020-01-02' })]]);
     renderTasks();
-    expect(await screen.findByText(/Overdue · /)).toHaveClass('text-danger');
+    const button = await screen.findByRole('button', { name: /^Overdue since .+, reschedule$/ });
+    expect(button).toHaveClass('text-danger');
+    expect(button.parentElement).toHaveClass('text-danger');
   });
 
   it('row ⋯: Change type › (filed task) and Create project / area first, then the statuses (PR 13)', async () => {

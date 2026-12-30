@@ -15,10 +15,11 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { useReducedMotion } from '../../lib/breakpoint.ts';
+import { useNarrow, useReducedMotion } from '../../lib/breakpoint.ts';
 import { pushLayer } from '../../lib/layers.ts';
 import { pressedOnToast } from '../../lib/toast.ts';
 import { cn } from '../../lib/utils.ts';
+import { scrollIntoScroller, useViewportInset } from '../../lib/visual-viewport.ts';
 import { LayerContext } from './layer.tsx';
 
 /** Released past this share of the sheet's height, a drag closes it. */
@@ -245,6 +246,13 @@ function useCoverHeight(below: HTMLElement | null): number | undefined {
   return below && cover?.el === below ? cover.h : undefined;
 }
 
+/** Scrolls the focused element inside `body` into view (the body scrolls, never the page). */
+function revealFocusedIn(body: HTMLElement) {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== body && body.contains(active))
+    scrollIntoScroller(active, body);
+}
+
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (typeof ref === 'function') ref(value);
   else if (ref) (ref as { current: T | null }).current = value;
@@ -406,8 +414,29 @@ export function BottomSheet({
   const floor = Math.max(cover ?? 0, minHeight ?? 0);
   const moved = dragStyle('y', 1, drag.offset, drag.dragging, reduced);
   // the floor never beats the maximum height (the class clamps `--sheet-floor` to it)
-  const style: CSSProperties | undefined =
+  const floorStyle: CSSProperties | undefined =
     floor > 0 ? ({ ...moved, '--sheet-floor': `${floor}px` } as CSSProperties) : moved;
+  // the on-screen keyboard (2026-12-30): the sheet sits on top of it and fits the visual viewport
+  // minus the top gap, so its handle, header and the focused field stay on screen; no minimum
+  // height then (a panel's or the cover floor would push its top out)
+  const inset = useViewportInset(open);
+  // the top gap follows the width live (3 rem below 600 px, 1.5 rem from 600 px)
+  const narrow = useNarrow();
+  const gap = narrow ? '3rem' : '1.5rem';
+  const style: CSSProperties | undefined = inset
+    ? {
+        ...floorStyle,
+        bottom: `${inset.bottom}px`,
+        maxHeight: `calc(${inset.height}px - ${gap})`,
+        minHeight: 0,
+      }
+    : floorStyle;
+  // the focused field is scrolled into view inside the body (never the page), also when the
+  // keyboard shrinks the sheet after the focus moved
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (inset && bodyRef.current) revealFocusedIn(bodyRef.current);
+  }, [inset]);
   const setRefs = (el: HTMLDivElement | null) => {
     setLayer(el);
     assignRef(contentRef, el);
@@ -459,6 +488,7 @@ export function BottomSheet({
           onInteractOutside={outside}
           onKeyDown={onKeyDown}
           data-sheet-covered={covered ? '' : undefined}
+          data-keyboard={inset ? '' : undefined}
           style={style}
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[calc(100dvh-3rem)] w-full flex-col rounded-t-2xl border border-b-0 border-border-card bg-surface-raised pb-[env(safe-area-inset-bottom)] text-ink shadow-xl focus:outline-none',
@@ -522,6 +552,10 @@ export function BottomSheet({
               {header}
               {top}
               <div
+                ref={bodyRef}
+                onFocus={() => {
+                  if (inset && bodyRef.current) revealFocusedIn(bodyRef.current);
+                }}
                 data-sheet-body=""
                 className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto', bodyClassName)}
               >

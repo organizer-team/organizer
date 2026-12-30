@@ -134,7 +134,9 @@ const monthTitle = (iso: string) => {
     calendar: 'gregory',
     month: 'long',
     year: 'numeric',
-  }).format(new Date(y!, m! - 1, 1));
+  })
+    .format(new Date(y!, m! - 1, 1))
+    .replace(/ /g, '\u00a0');
 };
 const weekdayName = (iso: string, style: 'short' | 'long') => {
   const [y, m, d] = iso.split('-').map(Number);
@@ -151,7 +153,7 @@ const noSubscribe = () => () => {};
  * The user's Week start from the `/api/me` cache, subscribed (a change in Settings re-renders);
  * Monday without a query client (isolated tests) or before /api/me loaded.
  */
-function useWeekStart(explicit?: WeekStart): WeekStart {
+export function useWeekStart(explicit?: WeekStart): WeekStart {
   const qc = useContext(QueryClientContext);
   const stored = useSyncExternalStore(
     qc ? (notify) => qc.getQueryCache().subscribe(notify) : noSubscribe,
@@ -162,6 +164,98 @@ function useWeekStart(explicit?: WeekStart): WeekStart {
 
 const clampDate = (iso: string, min?: string, max?: string) =>
   min && iso < min ? min : max && iso > max ? max : iso;
+
+/** Where a date came from: typed into the field, a day of the calendar, a quick choice. */
+export type DateSource = 'typed' | 'calendar' | 'quick';
+
+const weekStartIndex: Record<WeekStart, number> = { sunday: 0, monday: 1, saturday: 6 };
+
+/**
+ * The quick choices of a task date (2026-12-30): Today, Tomorrow and Next week, the next
+ * `weekStart` day strictly after today (a Monday week start on a Monday: the Monday after).
+ */
+export function quickDueDates(
+  today: string,
+  weekStart: WeekStart,
+): { label: 'Today' | 'Tomorrow' | 'Next week'; date: string }[] {
+  const ahead = (weekStartIndex[weekStart] - weekdayIndex(today) + 7) % 7 || 7;
+  return [
+    { label: 'Today', date: today },
+    { label: 'Tomorrow', date: addDays(today, 1) },
+    { label: 'Next week', date: addDays(today, ahead) },
+  ];
+}
+
+const choiceClass =
+  'flex min-h-9 items-center justify-between gap-3 rounded-md px-2.5 text-left text-sm hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus-ring';
+
+/**
+ * A task date picker's content (2026-12-30): the quick choices on top (Today, Tomorrow, Next
+ * week, each with its weekday), then the month grid, then "No date" (when `clearable`). `onPick`
+ * gets the date (`''` for No date) and where it came from.
+ */
+export function DateChoices({
+  value,
+  weekStart,
+  clearable,
+  onPick,
+  onClose,
+  label,
+  min,
+  max,
+}: {
+  value: string;
+  weekStart: WeekStart;
+  clearable: boolean;
+  onPick: (iso: string, source: DateSource) => void;
+  onClose: () => void;
+  label: string;
+  min?: string;
+  max?: string;
+}) {
+  const today = todayLocal();
+  return (
+    <div data-date-choices="" className="flex flex-col gap-2">
+      <div role="group" aria-label="Quick choices" className="flex flex-col">
+        {quickDueDates(today, weekStart).map((q) => (
+          <button
+            key={q.label}
+            type="button"
+            data-quick={q.date}
+            className={choiceClass}
+            onClick={() => onPick(q.date, 'quick')}
+          >
+            <span>{q.label}</span>
+            <span className="text-xs whitespace-nowrap text-muted">{weekdayDayMonth(q.date)}</span>
+          </button>
+        ))}
+      </div>
+      <Calendar
+        value={value}
+        min={min}
+        max={max}
+        weekStart={weekStart}
+        onSelect={(iso) => onPick(iso, 'calendar')}
+        onClose={onClose}
+        label={label}
+      />
+      {clearable && (
+        <button type="button" className={choiceClass} onClick={() => onPick('', 'quick')}>
+          No date
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** "Mon 4 Jan" (a quick choice's hint; device locale, no year). */
+function weekdayDayMonth(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+    .format(new Date(y!, m! - 1, d!))
+    .replace(/[.,]/g, '')
+    .replace(/[ \u202f]/g, '\u00a0');
+}
 
 /** The month grid (role grid, roving focus). */
 export function Calendar({
@@ -359,7 +453,7 @@ export function placePopover(
   return { top, left, side };
 }
 
-function Popover({
+export function Popover({
   anchor,
   label,
   onLeave,
@@ -442,8 +536,8 @@ function Popover({
 export type DatePickerProps = {
   /** `YYYY-MM-DD`, or '' for no date. */
   value: string;
-  /** A committed new value (`YYYY-MM-DD`, or '' when cleared). */
-  onValueChange: (value: string) => void;
+  /** A committed new value (`YYYY-MM-DD`, or '' when cleared) and where it came from. */
+  onValueChange: (value: string, source: DateSource) => void;
   id?: string;
   'aria-label'?: string;
   'aria-labelledby'?: string;
@@ -466,6 +560,10 @@ export type DatePickerProps = {
   mode?: 'inline' | 'popover';
   /** Shown over the field while it does not have the focus (the task sheet's "Thu 18 Dec"). */
   overlay?: ReactNode;
+  /** A task date (2026-12-30): Today, Tomorrow, Next week above the calendar and No date under it. */
+  quick?: boolean;
+  /** Each new value (a counter) opens the calendar (the task panel's "overdue" button). */
+  openRequest?: number;
 };
 
 /** The date field with its calendar (see the top of this file). */
@@ -486,6 +584,8 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     weekStart: explicitWeekStart,
     mode,
     overlay,
+    quick = false,
+    openRequest,
     ...aria
   },
   ref,
@@ -528,7 +628,7 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
       if (value === '') return setError(null);
       if (!clearable) return setError('Enter a date');
       setError(null);
-      return onValueChange('');
+      return onValueChange('', 'typed');
     }
     const iso = parseDateField(t);
     if (!iso) return setError(`Not a date: type it like ${example}`);
@@ -536,15 +636,21 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     if (max && iso > max) return setError(`Choose ${formatDateField(max)} or earlier`);
     setError(null);
     setText(formatDateField(iso));
-    if (iso !== value) onValueChange(iso);
+    if (iso !== value) onValueChange(iso, 'typed');
   };
-  const pick = (iso: string) => {
+  const pick = (iso: string, source: DateSource = 'calendar') => {
     setError(null);
     setText(formatDateField(iso));
     setOpen(false);
     input.current?.focus();
-    if (iso !== value) onValueChange(iso);
+    if (iso !== value) onValueChange(iso, source);
   };
+  // the calendar opens on request (a new `openRequest`)
+  const [request, setRequest] = useState(openRequest);
+  if (request !== openRequest) {
+    setRequest(openRequest);
+    if (openRequest !== undefined && !disabled) setOpen(true);
+  }
   const closeCalendar = () => {
     setOpen(false);
     input.current?.focus();
@@ -564,17 +670,30 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     return () => document.removeEventListener('pointerdown', onDown);
   }, [open]);
 
-  const calendar = open && (
-    <Calendar
-      value={value}
-      min={min}
-      max={max}
-      weekStart={weekStart}
-      onSelect={pick}
-      onClose={closeCalendar}
-      label={`Choose ${aria['aria-label'] ?? 'a date'}`}
-    />
-  );
+  const calendar =
+    open &&
+    (quick ? (
+      <DateChoices
+        value={value}
+        min={min}
+        max={max}
+        weekStart={weekStart}
+        clearable={clearable}
+        onPick={pick}
+        onClose={closeCalendar}
+        label={`Choose ${aria['aria-label'] ?? 'a date'}`}
+      />
+    ) : (
+      <Calendar
+        value={value}
+        min={min}
+        max={max}
+        weekStart={weekStart}
+        onSelect={(iso) => pick(iso)}
+        onClose={closeCalendar}
+        label={`Choose ${aria['aria-label'] ?? 'a date'}`}
+      />
+    ));
   const describedBy = [aria['aria-describedby'], error ? errorId : undefined]
     .filter(Boolean)
     .join(' ');

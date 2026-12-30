@@ -4,6 +4,7 @@ import { useAuthors } from '../../api/authors.ts';
 import { useItemRevisions, useRestoreItemVersion } from '../../api/items.ts';
 import { itemsOf } from '../../api/para.ts';
 import { formatTime24, formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
+import { nb } from '../../lib/format.ts';
 import { KindIcon, kindLabels } from '../storage/pickers.tsx';
 import { Button } from '../ui/button.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
@@ -88,7 +89,7 @@ export function describeItemRevision(r: RevisionSummary, older?: RevisionSummary
 /** "Thu 3 Dec, 14:05" (day before month, as everywhere in the app). */
 const stamp = (at: string) => {
   const d = new Date(at);
-  return `${formatWeekdayDate(todayLocal(d))}, ${formatTime24(d)}`;
+  return nb(`${formatWeekdayDate(todayLocal(d))}, ${formatTime24(d)}`);
 };
 
 export function ItemHistory({

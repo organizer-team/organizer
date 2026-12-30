@@ -12,6 +12,7 @@ import {
   firstOccurrenceKey,
   occurrenceDeviceTimes,
   patchOccurrence,
+  moveOccurrences,
   placeOccurrence,
   refreshEvent,
   undoEventChange,
@@ -25,7 +26,7 @@ import {
 import { entityKey } from '../../api/keys.ts';
 import { conflictOf } from '../../api/para.ts';
 import { isNotFound, type Owner } from '../../api/task.ts';
-import { deviceTimeZone, todayLocal } from '../../lib/dates.ts';
+import { deviceTimeZone, formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
 import { markPending } from '../../lib/optimistic.ts';
 import { describeRule } from '../../lib/repeat.ts';
 import { RuleShiftRefused, shiftRule } from '../../lib/rule-shift.ts';
@@ -34,9 +35,14 @@ import {
   addDays,
   addMinutes,
   convertLocal,
+  daysBetween,
+  formatTime,
   minutesBetween,
   nextHourRange,
 } from '../../lib/time.ts';
+import { DAY_PRESETS, MINUTE_PRESETS, formatDays, formatDuration } from '../../lib/duration.ts';
+import { Select } from '../ui/select.tsx';
+import { nb } from '../../lib/format.ts';
 import { showToast, showUpdateFailed } from '../../lib/toast.ts';
 import { useUserName } from '../ContainerDialogs.tsx';
 import { LinkEditor } from '../task/LinkEditor.tsx';
@@ -54,7 +60,7 @@ import {
   Unavailable,
 } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
-import { Checkbox, FieldButton, TextInput, TimeInput } from '../ui/field.tsx';
+import { Checkbox, FieldButton, TextInput, TimeInput, TitleArea } from '../ui/field.tsx';
 import { DatePicker } from '../ui/date-picker.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
 import { AnchoredPopover } from '../ui/popover.tsx';
@@ -150,42 +156,45 @@ function useEventSaver(spaceId: string, id: string) {
     occurrence: string,
     fields: Record<string, unknown>,
     baseVersion?: number,
+    /** No "Event changed" toast (the panel's time changes show their own). */
+    quiet = false,
   ): Promise<CalendarEvent | null> => {
     const job = async () => {
       const current = qc.getQueryData<CalendarEvent>(key);
       if (!current) return null;
       const unmark = markPending('event', id);
       try {
-        const r = await patchOccurrence(
-          api,
-          current,
-          occurrence,
-          scope,
-          fields,
-          baseVersion ?? current.version,
-        );
+        const names = Object.keys(fields);
+        // like `save`: never below the version this panel's own last write of these fields made
+        const base =
+          baseVersion === undefined
+            ? current.version
+            : Math.max(baseVersion, ...names.map((f) => own.current[f] ?? 0));
+        const r = await patchOccurrence(api, current, occurrence, scope, fields, base);
+        for (const f of names) own.current[f] = r.event.version;
         qc.setQueryData(key, r.event);
         void refreshEvent(qc, spaceId, '');
         // the version the server changed (it may be newer than the cached one): every scoped write
         // adds exactly one version, so Undo never reverts someone else's change
         const before = r.event.version - 1;
-        showToast(
-          'Event changed',
-          scope === 'following'
-            ? {}
-            : {
-                action: {
-                  label: 'Undo',
-                  onClick: () => {
-                    void undoEventChange(api, id, before, r.event.version, nameOf)
-                      .then((e) => {
-                        if (e) qc.setQueryData(key, e);
-                      })
-                      .finally(() => void refreshEvent(qc, spaceId, id));
+        if (!quiet)
+          showToast(
+            'Event changed',
+            scope === 'following'
+              ? {}
+              : {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => {
+                      void undoEventChange(api, id, before, r.event.version, nameOf)
+                        .then((e) => {
+                          if (e) qc.setQueryData(key, e);
+                        })
+                        .finally(() => void refreshEvent(qc, spaceId, id));
+                    },
                   },
                 },
-              },
-        );
+          );
         return r.event;
       } catch (err) {
         const c = conflictOf(err, CalendarEvent);
@@ -244,8 +253,11 @@ export function EventPanel(props: EventPanelProps) {
   const { requestClose: guardedClose, dialog } = useDiscardGuard(ref, onClose);
   /** A new event's close: saves its typed title first (set by `NewEventBody`). */
   const newClose = useRef<(() => void) | null>(null);
+  /** An existing event's close: a recurring event's unsaved time change asks its scope first. */
+  const closeGuardRef = useRef<((close: () => void) => boolean) | null>(null);
   const requestClose = () => {
     if (eventId === NEW_EVENT && newClose.current) newClose.current();
+    else if (closeGuardRef.current?.(guardedClose)) return;
     else guardedClose();
   };
   const [view, setView] = useState<{ id: string; sub: EventSub }>({
@@ -304,58 +316,204 @@ export function EventPanel(props: EventPanelProps) {
         // another Calendar drag or tap while the empty panel is open starts a fresh form
         <NewEventBody key={JSON.stringify(props.prefill ?? null)} {...props} closeRef={newClose} />
       ) : (
-        <EventBody key={eventId} {...props} sub={sub} setSub={setSub} />
+        <EventBody
+          key={eventId}
+          {...props}
+          sub={sub}
+          setSub={setSub}
+          closeGuardRef={closeGuardRef}
+        />
       )}
       {dialog}
     </Sheet>
   );
 }
 
-/** The editable times of a panel: timed (device-local) or all-day dates. */
+/** Times moved by whole days (timed: floating wall clock). */
+function shiftByDays(t: EventTimes, days: number): EventTimes {
+  if (days === 0) return t;
+  return t.allDay
+    ? { allDay: true, startDate: addDays(t.startDate, days), endDate: addDays(t.endDate, days) }
+    : {
+        allDay: false,
+        start: addMinutes(t.start, days * 1440),
+        end: addMinutes(t.end, days * 1440),
+      };
+}
+
+const dayOf = (t: EventTimes) => (t.allDay ? t.startDate : t.start.slice(0, 10));
+const endDayOf = (t: EventTimes) => (t.allDay ? t.endDate : t.end.slice(0, 10));
+
+/** The Duration field: presets, the current length when it is none of them, and Custom…. */
+function DurationField({
+  times,
+  readOnly,
+  onMinutes,
+  onDays,
+}: {
+  times: EventTimes;
+  readOnly: boolean;
+  onMinutes: (m: number) => void;
+  onDays: (d: number) => void;
+}) {
+  const id = useId();
+  const [custom, setCustom] = useState(false);
+  const allDay = times.allDay;
+  const length = allDay
+    ? daysBetween(times.startDate, times.endDate) + 1
+    : minutesBetween(times.start, times.end);
+  const presets: readonly number[] = allDay ? DAY_PRESETS : MINUTE_PRESETS;
+  const label = allDay ? formatDays : formatDuration;
+  const valid = allDay ? length >= 1 : length >= 0;
+  const values = [...presets];
+  // the current length is always an option (also 0 min: start = end), so the field never blanks
+  if (valid && !values.includes(length)) values.push(length);
+  values.sort((x, y) => x - y);
+  const options = [
+    ...values.map((v) => ({ value: String(v), label: label(v) })),
+    { value: 'custom', label: 'Custom…' },
+  ];
+  const value = custom ? 'custom' : valid ? String(length) : '';
+  const hours = allDay ? 0 : Math.floor(Math.max(0, length) / 60);
+  const minutes = allDay ? 0 : Math.max(0, length) % 60;
+  const whole = (v: string) => (/^\d{1,4}$/.test(v) ? Number(v) : null);
+  return (
+    <Row label="Duration" htmlFor={id}>
+      <div className="flex flex-col gap-2">
+        <Select
+          id={id}
+          value={value}
+          placeholder="—"
+          disabled={readOnly}
+          options={options}
+          onValueChange={(v) => {
+            if (v === 'custom') return setCustom(true);
+            setCustom(false);
+            if (allDay) onDays(Number(v));
+            else onMinutes(Number(v));
+          }}
+        />
+        {custom && !readOnly && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {allDay ? (
+              <label className="flex items-center gap-2">
+                <TextInput
+                  className="w-20"
+                  type="number"
+                  min={1}
+                  aria-label="Days"
+                  defaultValue={String(Math.max(1, length))}
+                  onChange={(e) => {
+                    const n = whole(e.target.value);
+                    if (n !== null && n >= 1) onDays(n);
+                  }}
+                />
+                days
+              </label>
+            ) : (
+              <>
+                <label className="flex items-center gap-2">
+                  <TextInput
+                    className="w-20"
+                    type="number"
+                    min={0}
+                    aria-label="Hours"
+                    defaultValue={String(hours)}
+                    onChange={(e) => {
+                      const n = whole(e.target.value);
+                      // a zero length is not a duration: ignored (the field keeps the last one)
+                      if (n !== null && n * 60 + minutes > 0) onMinutes(n * 60 + minutes);
+                    }}
+                  />
+                  h
+                </label>
+                <label className="flex items-center gap-2">
+                  <TextInput
+                    className="w-20"
+                    type="number"
+                    min={0}
+                    max={59}
+                    aria-label="Minutes"
+                    defaultValue={String(minutes)}
+                    onChange={(e) => {
+                      const n = whole(e.target.value);
+                      if (n !== null && n < 60 && hours * 60 + n > 0) onMinutes(hours * 60 + n);
+                    }}
+                  />
+                  min
+                </label>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </Row>
+  );
+}
+
+/**
+ * The editable times of a panel: timed (device-local) or all-day dates (2026-12-30, decisions 1–3).
+ * "Same day" (ticked: the end date is hidden and equals the start date) replaces "Multi-day"; the
+ * values hidden by All day or Same day are kept while the panel is open and come back when the box
+ * is switched back (moved with the start date when it changed meanwhile); Duration sets the end.
+ */
 function TimeFields({
   times: given,
   readOnly,
   onChange,
   onFocusIn,
+  onFocusOut,
 }: {
   times: EventTimes;
   readOnly: boolean;
   onChange: (t: EventTimes) => void;
   /** Focus entered the time fields (the panel keeps the version seen then). */
   onFocusIn?: () => void;
+  /** Focus left the time fields for `next` (null: nowhere focusable). */
+  onFocusOut?: (next: Element | null) => void;
 }) {
   const id = useId();
   // while a time field has focus it shows its own value: a live update does not overwrite it
   const [local, setLocal] = useState<EventTimes | null>(null);
   const times = local ?? given;
+  const startDate = dayOf(times);
+  const endDate = endDayOf(times);
+  const [same, setSame] = useState(endDate === startDate);
+  const sameDay = same && endDate === startDate;
+  /** Values hidden by All day and Same day (kept while the panel is open). */
+  const kept = useRef<{ timed?: EventTimes; allDay?: EventTimes; span?: number }>({});
+  const error = times.allDay ? times.endDate < times.startDate : times.end < times.start;
+
   const emit = (t: EventTimes) => {
+    // an end on another day (a duration over midnight, a longer all-day span) unticks Same day
+    if (endDayOf(t) !== dayOf(t)) setSame(false);
     if (local !== null) setLocal(t);
     onChange(t);
   };
-  const startDate = times.allDay ? times.startDate : times.start.slice(0, 10);
-  const endDate = times.allDay ? times.endDate : times.end.slice(0, 10);
-  const [multi, setMulti] = useState(endDate !== startDate);
-  const multiDay = multi || endDate !== startDate;
-  const error = times.allDay ? times.endDate < times.startDate : times.end < times.start;
 
   const setAllDay = (allDay: boolean) => {
     if (allDay === times.allDay) return;
-    if (allDay) emit({ allDay: true, startDate, endDate });
-    else {
-      const start = `${startDate}T09:00`;
+    const back = allDay ? kept.current.allDay : kept.current.timed;
+    if (allDay) kept.current.timed = times;
+    else kept.current.allDay = times;
+    if (back) {
+      // the hidden values, moved with the start date if it changed meanwhile
+      const t = shiftByDays(back, daysBetween(dayOf(back), startDate));
+      if (endDayOf(t) === dayOf(t)) setSame(true);
+      emit(t);
+      return;
+    }
+    if (allDay) emit({ allDay: true, startDate, endDate: sameDay ? startDate : endDate });
+    else
       emit({
         allDay: false,
-        start,
-        end: endDate === startDate ? `${startDate}T10:00` : `${endDate}T10:00`,
+        start: `${startDate}T09:00`,
+        end: `${sameDay ? startDate : endDate}T10:00`,
       });
-    }
   };
   const setStart = (date: string, time?: string) => {
     if (times.allDay) {
-      const span = Math.max(
-        0,
-        minutesBetween(`${times.startDate}T00:00`, `${times.endDate}T00:00`) / 1440,
-      );
+      const span = Math.max(0, daysBetween(times.startDate, times.endDate));
       emit({ allDay: true, startDate: date, endDate: addDays(date, span) });
     } else {
       // the end keeps the duration
@@ -376,10 +534,23 @@ function TimeFields({
         end: `${date}T${time ?? times.end.slice(11)}`,
       });
   };
+  const setSameDay = (on: boolean) => {
+    setSame(on);
+    if (on) {
+      if (endDate === startDate) return;
+      kept.current.span = daysBetween(startDate, endDate);
+      setEnd(startDate);
+    } else if (kept.current.span !== undefined) {
+      const span = kept.current.span;
+      kept.current.span = undefined;
+      setEnd(addDays(startDate, span));
+    }
+  };
   const dateBox = 'min-w-0 flex-[1_1_9rem]';
   const timeBox = 'w-auto flex-none';
   const complete = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && Number(v.slice(0, 4)) >= 1000;
   const time = (v: string) => /^\d{2}:\d{2}$/.test(v);
+  const showEnd = !times.allDay || !sameDay;
 
   return (
     <div
@@ -391,7 +562,9 @@ function TimeFields({
         }
       }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLocal(null);
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setLocal(null);
+        onFocusOut?.(e.relatedTarget instanceof Element ? e.relatedTarget : null);
       }}
     >
       {/* a date and a time share a row: the date takes the remaining width, the time its natural
@@ -419,37 +592,54 @@ function TimeFields({
           )}
         </div>
       </Row>
-      <Row label="Ends" htmlFor={`${id}-ed`}>
-        <div className="flex flex-wrap gap-2">
-          {multiDay && (
-            <DatePicker
-              id={`${id}-ed`}
-              className={dateBox}
-              aria-label="End date"
-              value={endDate}
-              min={startDate}
-              disabled={readOnly}
-              clearable={false}
-              onValueChange={(v) => complete(v) && setEnd(v)}
-            />
-          )}
-          {/* a single-day event: the end time under the start time (the second track) */}
-          {!times.allDay && !multiDay && <span aria-hidden="true" className={dateBox} />}
-          {!times.allDay && (
-            <TimeInput
-              id={multiDay ? undefined : `${id}-ed`}
-              aria-label="End time"
-              className={timeBox}
-              data-field-track={multiDay ? undefined : '2'}
-              step={900}
-              value={times.end.slice(11)}
-              disabled={readOnly}
-              onChange={(e) => time(e.target.value) && setEnd(endDate, e.target.value)}
-            />
-          )}
-          {times.allDay && !multiDay && <span className="text-sm text-muted">Same day</span>}
-        </div>
-      </Row>
+      {showEnd && (
+        <Row label="Ends" htmlFor={`${id}-ed`}>
+          <div className="flex flex-wrap gap-2">
+            {!sameDay && (
+              <DatePicker
+                id={`${id}-ed`}
+                className={dateBox}
+                aria-label="End date"
+                value={endDate}
+                min={startDate}
+                disabled={readOnly}
+                clearable={false}
+                onValueChange={(v) => complete(v) && setEnd(v)}
+              />
+            )}
+            {/* a single-day event: the end time under the start time (the second track) */}
+            {!times.allDay && sameDay && <span aria-hidden="true" className={dateBox} />}
+            {!times.allDay && (
+              <TimeInput
+                id={sameDay ? `${id}-ed` : undefined}
+                aria-label="End time"
+                className={timeBox}
+                data-field-track={sameDay ? '2' : undefined}
+                step={900}
+                value={times.end.slice(11)}
+                disabled={readOnly}
+                onChange={(e) => time(e.target.value) && setEnd(endDate, e.target.value)}
+              />
+            )}
+          </div>
+        </Row>
+      )}
+      <DurationField
+        times={times}
+        readOnly={readOnly}
+        onMinutes={(m) =>
+          !times.allDay &&
+          emit({ allDay: false, start: times.start, end: addMinutes(times.start, m) })
+        }
+        onDays={(d) =>
+          times.allDay &&
+          emit({
+            allDay: true,
+            startDate: times.startDate,
+            endDate: addDays(times.startDate, d - 1),
+          })
+        }
+      />
       <div className="flex flex-wrap gap-4 text-sm">
         <label className="flex items-center gap-2">
           <Checkbox
@@ -461,14 +651,11 @@ function TimeFields({
         </label>
         <label className="flex items-center gap-2">
           <Checkbox
-            checked={multiDay}
+            checked={sameDay}
             disabled={readOnly}
-            onChange={(e) => {
-              setMulti(e.target.checked);
-              if (!e.target.checked && endDate !== startDate) setEnd(startDate);
-            }}
+            onChange={(e) => setSameDay(e.target.checked)}
           />
-          Multi-day
+          Same day
         </label>
       </div>
       {error && (
@@ -481,7 +668,106 @@ function TimeFields({
   );
 }
 
+/** How long the panel waits after the last time change before it saves the burst. */
+export const TIME_BURST_MS = 1000;
+
+const sameTimes = (a: EventTimes, b: EventTimes) => JSON.stringify(a) === JSON.stringify(b);
+
+/** "Thu 31 Dec, 2:00 PM" (all-day: "Thu 31 Dec"): the start of moved times, for the toast. */
+export function movedLabel(t: EventTimes): string {
+  if (t.allDay) return formatWeekdayDate(t.startDate);
+  return nb(`${formatWeekdayDate(t.start.slice(0, 10))}, ${formatTime(t.start)}`);
+}
+
 const valid = (t: EventTimes) => (t.allDay ? t.endDate >= t.startDate : t.end >= t.start);
+
+export const TITLE_HINT = 'Enter a title to create the event.';
+export const TITLE_REQUIRED = 'A title is required';
+
+/**
+ * A new event's title (2026-12-30, decision 5): borderless like the other panel fields (the focus
+ * ring only on keyboard focus, `TitleArea`), one message under it: the hint, "Creating…", or "A
+ * title is required" only after a save attempt (Enter) or after the field was typed in and left
+ * empty; a plain open and blur shows nothing new.
+ */
+function NewEventTitle({
+  busy,
+  initialTitle,
+  onDraft,
+  onSave,
+}: {
+  busy: boolean;
+  initialTitle?: string;
+  onDraft: (text: string) => void;
+  /** `failed`: the create was refused; `held`: not sent (invalid times, a create running). */
+  onSave: (title: string) => Promise<'created' | 'failed' | 'held'>;
+}) {
+  const [text, setText] = useState(initialTitle ?? '');
+  const [required, setRequired] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const typed = useRef(false);
+  const commit = (attempt: boolean) => {
+    const t = text.trim();
+    if (t === '') {
+      if (attempt || typed.current) setRequired(true);
+      return;
+    }
+    setRequired(false);
+    setFailed(false);
+    void onSave(t).then((r) => setFailed(r === 'failed'));
+  };
+  const message = busy
+    ? { text: 'Creating…', alert: false }
+    : required
+      ? { text: TITLE_REQUIRED, alert: true }
+      : failed
+        ? { text: 'The event was not created. Press Enter to try again.', alert: true }
+        : { text: TITLE_HINT, alert: false };
+  const enter = useRef(false);
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor="task-title" className="sr-only">
+        Title
+      </label>
+      <TitleArea
+        variant="inline"
+        id="task-title"
+        value={text}
+        readOnly={busy}
+        maxLength={200}
+        autoFocus
+        placeholder="Event title"
+        aria-invalid={required || undefined}
+        aria-describedby="new-event-title-message"
+        className="text-2xl leading-tight font-semibold"
+        onValue={(v) => {
+          typed.current = true;
+          setText(v);
+          onDraft(v);
+          if (v.trim() !== '') setRequired(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          enter.current = true;
+          e.currentTarget.blur();
+        }}
+        onBlur={() => {
+          const attempt = enter.current;
+          enter.current = false;
+          commit(attempt);
+        }}
+      />
+      <p
+        id="new-event-title-message"
+        role={message.alert ? 'alert' : undefined}
+        className={message.alert ? 'text-xs text-danger' : 'text-sm text-muted'}
+      >
+        {message.text}
+      </p>
+    </div>
+  );
+}
 
 export const DISCARD_NEW_EVENT = 'Discard new event?';
 
@@ -561,18 +847,15 @@ function NewEventBody({
   });
   return (
     <div className="flex flex-col gap-3">
-      <TitleField
-        task={{ title: '', version: 1 }}
-        readOnly={create.isPending}
-        placeholder="Event title"
-        initialDraft={initialTitle}
-        autoFocus
-        changedBy={() => ''}
+      <NewEventTitle
+        busy={create.isPending}
+        initialTitle={initialTitle}
         onDraft={(text) => (draft.current = text)}
         onSave={(title) => {
-          // null keeps the typed title in the field ("Not saved"): invalid times, a failed create,
-          // or a create already started by the close
-          if (!valid(times) || started.current) return Promise.resolve(null);
+          // false keeps the typed title in the field: invalid times, a failed create, or a create
+          // already started by the close
+          // held: invalid times (their own error shows) or a create already started by the close
+          if (!valid(times) || started.current) return Promise.resolve('held' as const);
           started.current = true;
           const run = create.mutateAsync({ title, times, ...linkTo }).then(
             (e) => {
@@ -588,14 +871,11 @@ function NewEventBody({
           void run.finally(() => {
             if (inflight.current === run) inflight.current = null;
           });
-          return run.then((ok) => (ok ? undefined : null));
+          return run.then((ok) => (ok ? ('created' as const) : ('failed' as const)));
         }}
       />
       <TimeFields times={times} readOnly={create.isPending} onChange={setTimes} />
       <PublishDraft draft={{ eventId: 'new', times }} />
-      <p className="text-sm text-muted">
-        {create.isPending ? 'Creating…' : 'Enter a title to create the event.'}
-      </p>
       <ConfirmDialog
         open={asking}
         title={DISCARD_NEW_EVENT}
@@ -742,9 +1022,12 @@ function EventBody({
   onRemoved,
   sub,
   setSub,
+  closeGuardRef,
 }: EventPanelProps & {
   sub: EventSub;
   setSub: (s: EventSub) => void;
+  /** Set while mounted: handles a close itself (returns true) while a recurring change waits. */
+  closeGuardRef: { current: ((close: () => void) => boolean) | null };
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -766,6 +1049,35 @@ function EventBody({
   const [draftTimes, setDraftTimes] = useState<EventTimes | null>(null);
   /** The version when focus entered the time fields (a change by someone else since: 409). */
   const timesBase = useRef<number | null>(null);
+  /** The burst being sent (its scope question, its save): resolved when done. */
+  const flushing = useRef<Promise<void>>(Promise.resolve());
+  /** The times changed since the last save: from, to, the base version, the pending save. */
+  const burst = useRef<{
+    from: EventTimes;
+    to: EventTimes;
+    base: number;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    /** The save of the render that saw the last change. */
+    flush: (closing?: boolean) => Promise<boolean | void>;
+    recurring: boolean;
+  } | null>(null);
+  // closing the panel saves a pending change of a single event at once
+  useEffect(() => () => void burst.current?.flush(true), []);
+  // closing with a recurring event's unsaved time change: the scope question first, then the save
+  // and the close; Cancel keeps the panel open with the old times (2026-12-30)
+  useEffect(() => {
+    closeGuardRef.current = (close) => {
+      const b = burst.current;
+      if (!b?.recurring) return false;
+      void b.flush().then((r) => {
+        if (r !== false) close();
+      });
+      return true;
+    };
+    return () => {
+      closeGuardRef.current = null;
+    };
+  }, [closeGuardRef]);
   const repeatAnchor = useRef<HTMLButtonElement>(null);
   const linksAnchor = useRef<HTMLDivElement>(null);
   const linksEdit = useRef<HTMLElement | null>(null);
@@ -801,16 +1113,21 @@ function EventBody({
   const shownTimes = occKey ? occurrenceDeviceTimes(event, occKey) : timesOf(event);
   const times = draftTimes ?? shownTimes;
   const ask = (mode: ScopeQuestion['mode'], allowThis = true) =>
-    new Promise<OccurrenceScope | null>((resolve) =>
-      setQuestion({
+    new Promise<OccurrenceScope | null>((resolve) => {
+      // one question at a time: a question still open answers Cancel first
+      questionRef.current?.resolve(null);
+      const q: ScopeQuestion = {
         mode,
         allowThis,
         resolve: (scope) => {
-          setQuestion(null);
+          if (questionRef.current === q) questionRef.current = null;
+          setQuestion((cur) => (cur === q ? null : cur));
           resolve(scope);
         },
-      }),
-    );
+      };
+      questionRef.current = q;
+      setQuestion(q);
+    });
   /**
    * Saves a field change: a single event at once; a recurring one after the scope question (Cancel:
    * nothing is saved). `allowThis`: false for fields an occurrence cannot override (location,
@@ -821,10 +1138,153 @@ function EventBody({
     base?: number,
     allowThis = true,
   ): Promise<CalendarEvent | null> => {
+    // a pending time change is sent first (its own question), so the two never overlap
+    if (burst.current) await burst.current.flush();
+    else await flushing.current;
     if (!occKey) return save(fields, base);
     const scope = await ask('change', allowThis);
     if (!scope) return null;
     return saveScoped(scope, occKey, fields, base);
+  };
+  /**
+   * A change of the times (2026-12-30, decision 8): shown at once (the Calendar block follows),
+   * saved when the burst of changes pauses (`TIME_BURST_MS`), one toast "Moved to …" with Undo per
+   * burst; a recurring event asks the scope once per burst and every shown occurrence of that scope
+   * moves at once.
+   */
+  const changeTimes = (t: EventTimes) => {
+    setDraftTimes(t);
+    const prev = burst.current;
+    clearTimeout(prev?.timer);
+    // invalid times (the end before the start) are shown and wait for the next change
+    const timer = valid(t)
+      ? setTimeout(() => void burst.current?.flush(), TIME_BURST_MS)
+      : undefined;
+    burst.current = {
+      // the times shown now (a previous burst may still be on its way: not the cached event)
+      from: prev?.from ?? times,
+      base: prev?.base ?? timesBase.current ?? event.version,
+      to: t,
+      timer,
+      flush,
+      recurring: occKey !== null,
+    };
+  };
+  const endBurst = () => {
+    if (!burst.current) setDraftTimes(null);
+  };
+  const refusedRule = (err: unknown) => {
+    if (!(err instanceof RuleShiftRefused)) throw err;
+    showToast('Couldn’t move: the repeat rule can’t follow this day', { tone: 'error' });
+  };
+  /** Undo of a single event's burst: one PATCH back to its starting times; refused: drawn back. */
+  const undoSingle = async (saved: CalendarEvent, from: EventTimes, to: EventTimes) => {
+    const latest = qc.getQueryData<CalendarEvent>(entityKey('event', saved.id)) ?? saved;
+    let patch: Patch;
+    try {
+      patch = timePatch(latest, from);
+    } catch (err) {
+      return refusedRule(err);
+    }
+    placeOccurrence(qc, spaceId, saved.id, null, from);
+    const back = await save(patch, saved.version);
+    if (!back) placeOccurrence(qc, spaceId, saved.id, null, to);
+  };
+  /** Undo of a recurring event's burst with its scope ("All events": the series PATCH). */
+  const undoScoped = async (
+    saved: CalendarEvent,
+    key: string,
+    scope: OccurrenceScope,
+    from: EventTimes,
+    to: EventTimes,
+  ) => {
+    const latest = qc.getQueryData<CalendarEvent>(entityKey('event', saved.id)) ?? saved;
+    let back: Record<string, unknown>;
+    try {
+      back = scopedTimeFields(latest, key, scope, to, from);
+    } catch (err) {
+      return refusedRule(err);
+    }
+    const rollback = moveOccurrences(qc, spaceId, saved.id, key, scope, to, from);
+    // "All events" is the series PATCH (the key may have moved with the series)
+    const done =
+      scope === 'all'
+        ? await save(back as Patch, saved.version)
+        : await saveScoped('this', key, back, saved.version, true);
+    if (!done) rollback();
+  };
+  /** Sends the burst; other saves wait for it (`flushing`). */
+  const flush = (closing = false) => {
+    const run = flushNow(closing);
+    flushing.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  const flushNow = async (closing = false): Promise<boolean | void> => {
+    const b = burst.current;
+    if (!b) return;
+    clearTimeout(b.timer);
+    burst.current = null;
+    if (!valid(b.to) || sameTimes(b.from, b.to)) return endBurst();
+    const ev = qc.getQueryData<CalendarEvent>(entityKey('event', eventId)) ?? event;
+    const moved = `Moved to ${movedLabel(b.to)}`;
+    if (!occKey) {
+      let patch: Patch;
+      try {
+        patch = timePatch(ev, b.to);
+      } catch (err) {
+        refusedRule(err);
+        return endBurst();
+      }
+      const saved = await save(patch, b.base);
+      if (saved) {
+        timesBase.current = saved.version;
+        placeOccurrence(qc, spaceId, ev.id, null, b.to);
+        showToast(moved, {
+          action: {
+            label: 'Undo',
+            onClick: () => void undoSingle(saved, b.from, b.to),
+          },
+        });
+      }
+      if (!closing) endBurst();
+      return;
+    }
+    // a recurring event: the panel closing cannot ask, the burst is dropped
+    if (closing) return;
+    const switched = b.to.allDay !== b.from.allDay;
+    const scope = await ask('change', !switched);
+    if (!scope) {
+      endBurst();
+      return false;
+    }
+    let fields: Record<string, unknown>;
+    try {
+      fields = scopedTimeFields(ev, occKey, scope, b.from, b.to);
+    } catch (err) {
+      refusedRule(err);
+      return endBurst();
+    }
+    const rollback = moveOccurrences(qc, spaceId, ev.id, occKey, scope, b.from, b.to);
+    const saved = await saveScoped(scope, occKey, fields, b.base, true);
+    if (!saved) {
+      rollback();
+      return endBurst();
+    }
+    timesBase.current = saved.version;
+    placeOccurrence(qc, spaceId, ev.id, occKey, b.to);
+    // "This and following" split the series: no Undo (like a Calendar drag)
+    if (scope === 'following') showToast(moved);
+    else
+      showToast(moved, {
+        action: {
+          label: 'Undo',
+          onClick: () => void undoScoped(saved, occKey, scope, b.from, b.to),
+        },
+      });
+    endBurst();
   };
   const startDate = times.allDay ? times.startDate : times.start.slice(0, 10);
 
@@ -1034,54 +1494,16 @@ function EventBody({
           times={times}
           readOnly={readOnly}
           onFocusIn={() => {
-            timesBase.current = event.version;
+            // the version seen now, unless this panel's own last time save is newer
+            timesBase.current = Math.max(event.version, timesBase.current ?? 0);
           }}
-          onChange={(t) => {
-            if (!valid(t)) {
-              setDraftTimes(t);
-              return;
-            }
-            if (occKey) {
-              // recurring: the scope first, then that scope's fields (Cancel: the old times)
-              setDraftTimes(t);
-              const switched = t.allDay !== shownTimes.allDay;
-              void ask('change', !switched)
-                .then((scope) => {
-                  if (!scope) return null;
-                  const fields = scopedTimeFields(event, occKey, scope, shownTimes, t);
-                  return saveScoped(scope, occKey, fields, timesBase.current ?? undefined).then(
-                    (saved) => {
-                      // drawn at the new times until the calendar list is refetched
-                      if (saved) placeOccurrence(qc, spaceId, event.id, occKey, t);
-                      return saved;
-                    },
-                  );
-                })
-                .catch((err: unknown) => {
-                  if (!(err instanceof RuleShiftRefused)) throw err;
-                  showToast('Couldn’t move: the repeat rule can’t follow this day', {
-                    tone: 'error',
-                  });
-                })
-                .finally(() => setDraftTimes(null));
-              return;
-            }
-            let patch: Patch;
-            try {
-              patch = timePatch(event, t);
-            } catch (err) {
-              if (!(err instanceof RuleShiftRefused)) throw err;
-              showToast('Couldn’t move: the repeat rule can’t follow this day', { tone: 'error' });
-              return;
-            }
-            setDraftTimes(t);
-            void save(patch, timesBase.current ?? undefined)
-              .then((saved) => {
-                // drawn at the new times until the calendar list is refetched
-                if (saved) placeOccurrence(qc, spaceId, event.id, null, t);
-              })
-              .finally(() => setDraftTimes(null));
+          onFocusOut={(next) => {
+            // focus moved to another field of the panel: a recurring change asks its scope now,
+            // not while the user types elsewhere (a popover or a dialog outside it does not count)
+            const b = burst.current;
+            if (b?.recurring && next?.closest('[data-panel-fields]')) void b.flush();
           }}
+          onChange={changeTimes}
         />
         <div className="relative">
           <Row label="Repeat">

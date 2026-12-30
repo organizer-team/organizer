@@ -21,7 +21,11 @@ describe('RepeatEditor', () => {
   it('Daily, By schedule: preview and the rule', async () => {
     const { onDone, preview } = setup();
     await userEvent.click(screen.getByRole('radio', { name: 'Daily' }));
-    expect(preview()).toEqual(['18 Jan 2030', '19 Jan 2030', '20 Jan 2030']);
+    expect(preview()).toEqual([
+      '18\u00a0Jan\u00a02030',
+      '19\u00a0Jan\u00a02030',
+      '20\u00a0Jan\u00a02030',
+    ]);
     // the one-line summary (TaskRepeat.dc.html)
     expect(screen.getByTestId('repeat-summary')).toHaveTextContent(
       /^Daily · next due \S+ 18 Jan 2030$/,
@@ -42,7 +46,11 @@ describe('RepeatEditor', () => {
     expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Mon' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Wed' }));
-    expect(preview()).toEqual(['21 Jan 2030', '23 Jan 2030', '28 Jan 2030']);
+    expect(preview()).toEqual([
+      '21\u00a0Jan\u00a02030',
+      '23\u00a0Jan\u00a02030',
+      '28\u00a0Jan\u00a02030',
+    ]);
     await userEvent.click(screen.getByRole('radio', { name: 'From completion' }));
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(
@@ -57,9 +65,17 @@ describe('RepeatEditor', () => {
     const { onDone, preview } = setup();
     await userEvent.click(screen.getByRole('radio', { name: 'Monthly' }));
     expect(screen.getByRole('radio', { name: 'On day 18' })).toBeChecked();
-    expect(preview()).toEqual(['18 Jan 2030', '18 Feb 2030', '18 Mar 2030']);
+    expect(preview()).toEqual([
+      '18\u00a0Jan\u00a02030',
+      '18\u00a0Feb\u00a02030',
+      '18\u00a0Mar\u00a02030',
+    ]);
     await userEvent.click(screen.getByRole('radio', { name: 'On the third Friday' }));
-    expect(preview()).toEqual(['18 Jan 2030', '15 Feb 2030', '15 Mar 2030']);
+    expect(preview()).toEqual([
+      '18\u00a0Jan\u00a02030',
+      '15\u00a0Feb\u00a02030',
+      '15\u00a0Mar\u00a02030',
+    ]);
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(
       expect.objectContaining({ repeatRule: 'FREQ=MONTHLY;BYDAY=3FR' }),
@@ -86,10 +102,18 @@ describe('RepeatEditor', () => {
     await userEvent.clear(every);
     await userEvent.type(every, '3');
     // By schedule: from the due date (Jan 18)
-    expect(preview()).toEqual(['18 Jan 2030', '21 Jan 2030', '24 Jan 2030']);
+    expect(preview()).toEqual([
+      '18\u00a0Jan\u00a02030',
+      '21\u00a0Jan\u00a02030',
+      '24\u00a0Jan\u00a02030',
+    ]);
     // From completion: counted from today (Jan 1), one step at a time
     await userEvent.click(screen.getByRole('radio', { name: 'From completion' }));
-    expect(preview()).toEqual(['4 Jan 2030', '7 Jan 2030', '10 Jan 2030']);
+    expect(preview()).toEqual([
+      '4\u00a0Jan\u00a02030',
+      '7\u00a0Jan\u00a02030',
+      '10\u00a0Jan\u00a02030',
+    ]);
     await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }));
     expect(preview()).toEqual([]);
     expect(screen.getByText('You’ll pick each next date')).toBeInTheDocument();
@@ -116,7 +140,7 @@ describe('RepeatEditor', () => {
       within(screen.getByRole('region', { name: 'Next dates' }))
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(['18 Jan 2030', '25 Jan 2030', '1 Feb 2030']);
+    ).toEqual(['18\u00a0Jan\u00a02030', '25\u00a0Jan\u00a02030', '1\u00a0Feb\u00a02030']);
     await userEvent.click(screen.getByRole('radio', { name: 'On date' }));
     await userEvent.type(screen.getByLabelText('End date'), '2030-03-01{Enter}');
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -132,7 +156,11 @@ describe('RepeatEditor', () => {
     await userEvent.clear(every);
     await userEvent.type(every, '3');
     await chooseOption(screen.getByLabelText('Unit'), 'days');
-    expect(preview()).toEqual(['18 Jan 2030', '21 Jan 2030', '24 Jan 2030']);
+    expect(preview()).toEqual([
+      '18\u00a0Jan\u00a02030',
+      '21\u00a0Jan\u00a02030',
+      '24\u00a0Jan\u00a02030',
+    ]);
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(
       expect.objectContaining({ repeatRule: 'FREQ=DAILY;INTERVAL=3' }),
@@ -147,11 +175,11 @@ describe('RepeatEditor', () => {
     const n = screen.getByLabelText('Number of times');
     await userEvent.clear(n);
     await userEvent.type(n, '2');
-    expect(preview()).toEqual(['18 Jan 2030', '19 Jan 2030']);
+    expect(preview()).toEqual(['18\u00a0Jan\u00a02030', '19\u00a0Jan\u00a02030']);
     await userEvent.click(screen.getByRole('radio', { name: 'On date' }));
     expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();
     await userEvent.type(screen.getByLabelText('End date'), '2030-01-19{Enter}');
-    expect(preview()).toEqual(['18 Jan 2030', '19 Jan 2030']);
+    expect(preview()).toEqual(['18\u00a0Jan\u00a02030', '19\u00a0Jan\u00a02030']);
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(
       expect.objectContaining({ repeatRule: 'FREQ=DAILY;UNTIL=20300119' }),

@@ -1,4 +1,5 @@
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
+import { OverdueButton } from '../components/task/OverdueReschedule.tsx';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
 import { ArrowDownUp, MoreHorizontal } from 'lucide-react';
@@ -699,7 +700,23 @@ function TaskRow({
             overdue ? 'font-semibold text-danger' : 'text-muted',
           )}
         >
-          {overdue ? `Overdue · ${formatDate(task.dueDate)}` : formatDue(task.dueDate)}
+          {overdue && canEdit ? (
+            // one tap reschedules (2026-12-30); the button's visible text is part of its name
+            <>
+              <OverdueButton
+                spaceId={spaceId}
+                task={{ id: task.id, version: task.version, dueDate: task.dueDate }}
+                className={rowControl}
+              >
+                Overdue
+              </OverdueButton>
+              {` · ${formatDate(task.dueDate)}`}
+            </>
+          ) : overdue ? (
+            `Overdue · ${formatDate(task.dueDate)}`
+          ) : (
+            formatDue(task.dueDate)
+          )}
         </span>
       )
     );

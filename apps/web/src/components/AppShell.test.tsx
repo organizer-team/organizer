@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -114,7 +114,7 @@ describe('AppShell', () => {
     const first = renderApp();
     expect(sidebar()).toHaveAttribute('data-collapsed', 'false');
     await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
-    expect(sidebar()).toHaveAttribute('data-collapsed', 'true');
+    await waitFor(() => expect(sidebar()).toHaveAttribute('data-collapsed', 'true'));
     expect(localStorage.getItem(SIDEBAR_COLLAPSED_KEY)).toBe('true');
     first.unmount();
 
@@ -126,11 +126,11 @@ describe('AppShell', () => {
     expect(localStorage.getItem(SIDEBAR_COLLAPSED_KEY)).toBe('false');
   });
 
-  it('toggles with Ctrl+\\ and Cmd+\\', () => {
+  it('toggles with Ctrl+\\ and Cmd+\\', async () => {
     mockMatchMedia({ width: 1440 });
     renderApp();
     fireEvent.keyDown(window, { key: '\\', ctrlKey: true });
-    expect(sidebar()).toHaveAttribute('data-collapsed', 'true');
+    await waitFor(() => expect(sidebar()).toHaveAttribute('data-collapsed', 'true'));
     fireEvent.keyDown(window, { key: '\\', metaKey: true });
     expect(sidebar()).toHaveAttribute('data-collapsed', 'false');
     fireEvent.keyDown(window, { key: '\\' });
@@ -143,21 +143,67 @@ describe('AppShell', () => {
     renderApp();
     screen.getByRole('button', { name: 'Collapse sidebar' }).focus();
     await user.keyboard('{Enter}');
-    expect(sidebar()).toHaveAttribute('data-collapsed', 'true');
+    await waitFor(() => expect(sidebar()).toHaveAttribute('data-collapsed', 'true'));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand sidebar' }));
   });
 
-  it('keeps focus on a nav link when the shortcut toggles the rail', () => {
+  it('keeps focus on a nav link when the shortcut toggles the rail', async () => {
     mockMatchMedia({ width: 1440 });
     renderApp();
     const link = screen.getByRole('link', { name: 'Projects' });
     link.focus();
     fireEvent.keyDown(link, { key: '\\', ctrlKey: true });
-    expect(sidebar()).toHaveAttribute('data-collapsed', 'true');
+    await waitFor(() => expect(sidebar()).toHaveAttribute('data-collapsed', 'true'));
     expect(document.activeElement).toBe(link);
     fireEvent.keyDown(link, { key: '\\', ctrlKey: true });
     expect(sidebar()).toHaveAttribute('data-collapsed', 'false');
     expect(document.activeElement).toBe(link);
+  });
+
+  it('collapse slides the box to the rail width (labels fade, then the rail), expand slides back', async () => {
+    mockMatchMedia({ width: 1440 });
+    const user = userEvent.setup();
+    renderApp();
+    const box = sidebar().closest<HTMLElement>('[data-sidebar-box]')!;
+    expect(box.style.width).toBe('248px');
+    expect(box.style.transition).toBe('width 220ms ease-in-out');
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    // the box narrows at once; the expanded sidebar stays inside it with its labels fading out
+    expect(box.style.width).toBe('64px');
+    expect(box).toHaveAttribute('data-sidebar-phase', 'collapsing');
+    expect(box).toHaveAttribute('data-sidebar-labels', 'hidden');
+    expect(sidebar()).toHaveAttribute('data-collapsed', 'false');
+    await waitFor(() => expect(box).toHaveAttribute('data-sidebar-phase', 'idle'));
+    expect(sidebar()).toHaveAttribute('data-collapsed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+    expect(box.style.width).toBe('248px');
+    expect(sidebar()).toHaveAttribute('data-collapsed', 'false');
+    expect(box).toHaveAttribute('data-sidebar-phase', 'expanding');
+    await waitFor(() => expect(box).toHaveAttribute('data-sidebar-labels', 'shown'));
+    await waitFor(() => expect(box).toHaveAttribute('data-sidebar-phase', 'idle'));
+  });
+
+  it('reduced motion: collapse and expand switch at once, without a transition', async () => {
+    mockMatchMedia({ width: 1440 });
+    const mm = window.matchMedia;
+    vi.stubGlobal('matchMedia', (q: string) =>
+      q.includes('prefers-reduced-motion')
+        ? ({
+            matches: true,
+            media: q,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          } as unknown as MediaQueryList)
+        : mm(q),
+    );
+    const user = userEvent.setup();
+    renderApp();
+    const box = sidebar().closest<HTMLElement>('[data-sidebar-box]')!;
+    expect(box.style.transition).toBe('');
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(sidebar()).toHaveAttribute('data-collapsed', 'true');
+    expect(box.style.width).toBe('64px');
+    expect(box).toHaveAttribute('data-sidebar-phase', 'idle');
   });
 
   it('ignores the shortcut at 960 px (the stored choice does not flip)', () => {

@@ -13,7 +13,10 @@ import {
   sampleSpaces,
   seededQueryClient,
 } from '../../fixtures.ts';
-import { todayLocal } from '../../lib/dates.ts';
+import { formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
+import { plain } from '../../lib/format.ts';
+import { addDays } from '../../lib/time.ts';
+import { quickDueDates } from '../ui/date-picker.tsx';
 import { setToastNavigator } from '../../lib/toast.ts';
 import { AreaPage, ProjectPage } from '../../pages/ContainerPage.tsx';
 import { TasksPage } from '../../pages/TasksPage.tsx';
@@ -638,7 +641,7 @@ describe('repeat editor in the panel', () => {
       within(preview)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
-    ).toEqual(['18 Jan 2030', '15 Feb 2030', '15 Mar 2030']);
+    ).toEqual(['18\u00a0Jan\u00a02030', '15\u00a0Feb\u00a02030', '15\u00a0Mar\u00a02030']);
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(calls).toContainEqual({
@@ -1264,7 +1267,7 @@ describe('sheet header (TaskDetail.dc.html)', () => {
     expect(within(history).getByText(/Created · Alex Morgan/)).toBeVisible();
     const restore = within(history).getAllByRole('button', { name: /Restore the version/ });
     expect(restore).toHaveLength(1);
-    expect(restore[0]).toHaveAccessibleName(/^Restore the version of \S+ 12 Dec( 2026)?, \d/);
+    expect(restore[0]).toHaveAccessibleName(/^Restore the version of \S+\s12\sDec(\s2026)?,\s\d/);
     await userEvent.click(restore[0]!);
     await waitFor(() =>
       expect(calls.find((c) => c.path.endsWith('/revisions/1/restore'))?.body).toEqual({
@@ -1403,7 +1406,7 @@ describe('createdLine', () => {
         now,
       ),
     );
-    expect(line).toBe('Created 12 Dec by Anna · edited 5 min ago');
+    expect(line).toBe('Created 12\u00a0Dec by Anna · edited 5\u00a0min ago');
     expect(
       createdLine(
         { createdAt: now.toISOString(), createdBy: null, updatedAt: now.toISOString(), version: 1 },
@@ -1562,7 +1565,7 @@ describe('change type of a filed task (P13ChangeType, P13Moved)', () => {
       within(sub)
         .getAllByRole('menuitem')
         .map((m) => m.textContent),
-    ).toEqual(['Event · all-day Tue 8 Jan 2030', 'Document', 'Inbox entry']);
+    ).toEqual(['Event · all-day Tue\u00a08\u00a0Jan\u00a02030', 'Document', 'Inbox entry']);
   });
 
   it('hidden for an archived task (CC-05 c5)', async () => {
@@ -1635,5 +1638,116 @@ describe('change type of a filed task (P13ChangeType, P13Moved)', () => {
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/s/${S}/inbox/items/${t1().id}`),
     );
+  });
+});
+
+describe('overdue reschedule (2026-12-30)', () => {
+  const today = todayLocal();
+  const yesterday = addDays(today, -1);
+  const late = (over: Partial<Task> = {}) =>
+    fullTask(taskEntry(1), { dueDate: yesterday, ...over });
+  const patches = (calls: Call[]) => calls.filter((c) => c.method === 'PATCH');
+
+  it('the panel\'s "overdue" is a button: Tomorrow saves at once; Undo restores the date', async () => {
+    const { calls } = taskServer([late()]);
+    renderAt(`/s/${S}/tasks/${late().id}`);
+    const p = await panel();
+    const button = await within(p).findByRole('button', {
+      name: plain(`Overdue since ${formatWeekdayDate(yesterday)}, reschedule`),
+    });
+    expect(button).toHaveTextContent('overdue');
+    await userEvent.click(button);
+    const quick = await within(p).findByRole('group', { name: 'Quick choices' });
+    expect(
+      within(quick)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Today/),
+      expect.stringMatching(/^Tomorrow/),
+      expect.stringMatching(/^Next week/),
+    ]);
+    expect(within(p).getByRole('button', { name: 'No date' })).toBeVisible();
+    await userEvent.click(within(quick).getByRole('button', { name: /^Tomorrow/ }));
+    await waitFor(() =>
+      expect(patches(calls).at(-1)?.body).toEqual({ baseVersion: 1, dueDate: addDays(today, 1) }),
+    );
+    expect(await screen.findByText('Moved to Tomorrow')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(patches(calls).at(-1)?.body).toEqual({ baseVersion: 2, dueDate: yesterday }),
+    );
+    expect(patches(calls)).toHaveLength(2);
+  });
+
+  it('Undo sends the version the move produced: a later change conflicts instead of being overwritten', async () => {
+    const { calls } = taskServer([late()]);
+    renderAt(`/s/${S}/tasks/${late().id}`);
+    const p = await panel();
+    await userEvent.click(await within(p).findByRole('button', { name: /^Overdue since/ }));
+    await userEvent.click(await within(p).findByRole('button', { name: /^Tomorrow/ }));
+    await waitFor(() => expect(patches(calls)).toHaveLength(1));
+    // another change after the move (version 3)
+    await chooseOption(within(p).getByLabelText('Status'), 'In progress');
+    await waitFor(() => expect(patches(calls)).toHaveLength(2));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(patches(calls).at(-1)?.body).toEqual({ baseVersion: 2, dueDate: yesterday }),
+    );
+  });
+
+  it('a routine moves the same way: only its due date is sent (rule and start untouched)', async () => {
+    const routine = late({
+      repeatRule: 'FREQ=WEEKLY',
+      repeatStart: addDays(today, -8),
+      repeatMode: 'by_schedule',
+    });
+    const { calls, store } = taskServer([routine]);
+    renderAt(`/s/${S}/tasks/${routine.id}`);
+    const p = await panel();
+    await userEvent.click(await within(p).findByRole('button', { name: /^Overdue since/ }));
+    await userEvent.click(await within(p).findByRole('button', { name: /^Next week/ }));
+    const next = quickDueDates(today, 'monday')[2]!.date;
+    await waitFor(() =>
+      expect(patches(calls).at(-1)?.body).toEqual({ baseVersion: 1, dueDate: next }),
+    );
+    expect(store.get(routine.id)).toMatchObject({
+      repeatRule: 'FREQ=WEEKLY',
+      repeatStart: addDays(today, -8),
+    });
+  });
+
+  it('No date clears it ("Due date removed"); a typed date saves without a toast', async () => {
+    const { calls } = taskServer([late()]);
+    renderAt(`/s/${S}/tasks/${late().id}`);
+    const p = await panel();
+    const due = await within(p).findByLabelText('Due');
+    fireEvent.change(due, { target: { value: addDays(today, -2) } });
+    fireEvent.blur(due);
+    await waitFor(() => expect(patches(calls)).toHaveLength(1));
+    expect(screen.queryByText(/^Moved to/)).toBeNull();
+    await userEvent.click(await within(p).findByRole('button', { name: /^Overdue since/ }));
+    await userEvent.click(await within(p).findByRole('button', { name: 'No date' }));
+    await waitFor(() =>
+      expect(patches(calls).at(-1)?.body).toEqual({ baseVersion: 2, dueDate: null }),
+    );
+    expect(await screen.findByText('Due date removed')).toBeVisible();
+  });
+
+  it('a Tasks row: the overdue date is a button with the quick choices; Today saves it', async () => {
+    const { calls } = taskServer([late({ version: 3 })]);
+    renderAt(`/s/${S}/tasks`);
+    const button = await screen.findByRole('button', {
+      name: plain(`Overdue since ${formatWeekdayDate(yesterday)}, reschedule`),
+    });
+    expect(button).toHaveTextContent(/^Overdue$/);
+    expect(button.parentElement).toHaveTextContent(/^Overdue · /);
+    await userEvent.click(button);
+    const pop = await screen.findByRole('dialog', { name: 'Reschedule' });
+    await userEvent.click(within(pop).getByRole('button', { name: /^Today/ }));
+    await waitFor(() =>
+      expect(patches(calls).at(-1)?.body).toEqual({ baseVersion: 3, dueDate: today }),
+    );
+    expect(await screen.findByText('Moved to Today')).toBeVisible();
   });
 });

@@ -251,7 +251,7 @@ describe('Calendar views and URL', () => {
       'true',
     );
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'January 2030' }),
+      await screen.findByRole('heading', { level: 1, name: /^January\s2030$/ }),
     ).toBeInTheDocument();
   });
 
@@ -259,7 +259,7 @@ describe('Calendar views and URL', () => {
     calendarServer({});
     renderAt(`/s/${S}/calendar?date=2026-12-22&view=week`);
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'December 2026' }),
+      await screen.findByRole('heading', { level: 1, name: /^December\s2026$/ }),
     ).toBeInTheDocument();
     expect(screen.getByText('Week 52')).toBeInTheDocument();
     expect(isoWeek('2027-01-01')).toBe(53);
@@ -299,8 +299,8 @@ describe('Calendar content', () => {
       ],
     });
     renderAt(WEEK);
-    const a = await block(/^Event 1,\s*9:00 AM\s*–\s*10:00 AM/);
-    const b = await block(/^Event 2,\s*9:30 AM\s*–\s*11:00 AM/);
+    const a = await block(/^Event 1,\s*9:00\sAM\s*–\s*10:00\sAM/);
+    const b = await block(/^Event 2,\s*9:30\sAM\s*–\s*11:00\sAM/);
     expect(a.style.width).toBe('50%');
     expect(a.style.left).toBe('0%');
     expect(b.style.left).toBe('50%');
@@ -1191,8 +1191,8 @@ describe('Calendar: multi-day timed events (2026-12-30)', () => {
   it('Tue 17:45 – Wed 00:45: two segments with the continuation, nothing in All day', async () => {
     calendarServer({ events: [late()] });
     const { router } = renderAt(WEEK);
-    const first = await block(/^Late show,\s*5:45 PM ↦ ends Wed 12:45 AM/);
-    const second = screen.getByRole('button', { name: /^Late show,\s*from Tue 5:45 PM/ });
+    const first = await block(/^Late show,\s*5:45\sPM ↦ ends Wed\s12:45\sAM/);
+    const second = screen.getByRole('button', { name: /^Late show,\s*from Tue\s5:45\sPM/ });
     expect(first.style.top).toBe(`${px(17 * 60 + 45)}px`);
     expect(first.style.height).toBe(`${px(6 * 60 + 15)}px`);
     expect(second.style.top).toBe('0px');
@@ -1230,7 +1230,7 @@ describe('Calendar: multi-day timed events (2026-12-30)', () => {
   it('only the last segment resizes; it changes the whole event’s end', async () => {
     const { calls } = calendarServer({ events: [late()] });
     renderAt(WEEK);
-    const first = await block(/^Late show,\s*5:45 PM/);
+    const first = await block(/^Late show,\s*5:45\sPM/);
     expect(first.querySelector('[data-resize]')).toBeNull();
     const second = screen.getByRole('button', { name: /^Late show,\s*from Tue/ });
     drag(second.querySelector('[data-resize]')!, [250, px(45)], [250, px(105)]);
@@ -1535,7 +1535,7 @@ describe('Calendar: All day row and Month are interactive (2026-12-30)', () => {
     monthRects();
     const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
     renderAt(MONTH);
-    const entry = await screen.findByRole('button', { name: /Event 1\s*until 10:00 AM/ });
+    const entry = await screen.findByRole('button', { name: /Event 1\s*until 10:00\sAM/ });
     drag(entry, cell(2, 2), [cell(2, 2)[0] + 20, cell(2, 2)[1]]);
     await new Promise((r) => setTimeout(r, 50));
     expect(calls).toEqual([]);

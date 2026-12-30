@@ -144,8 +144,19 @@ export type TitleAreaProps = Omit<TextAreaProps, 'rows' | 'onChange'> & {
  * title wraps visually but stays one logical line: Enter leaves the field (blur saves) and line
  * breaks become spaces. `onKeyDown` runs first; prevent its default to handle Enter yourself.
  */
+/**
+ * How the user last interacted (2026-12-30, decision 5): a key press (Tab, Enter or N that opened a
+ * panel) makes the next title focus a keyboard focus with the ring; a pointer press does not.
+ */
+let lastInput: 'keyboard' | 'pointer' = 'pointer';
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', () => (lastInput = 'keyboard'), true);
+  document.addEventListener('pointerdown', () => (lastInput = 'pointer'), true);
+  document.addEventListener('mousedown', () => (lastInput = 'pointer'), true);
+}
+
 export const TitleArea = forwardRef<HTMLTextAreaElement, TitleAreaProps>(function TitleArea(
-  { onValue, onKeyDown, className, value, ...props },
+  { onValue, onKeyDown, onFocus, onBlur, className, value, ...props },
   forwarded,
 ) {
   const inner = useRef<HTMLTextAreaElement | null>(null);
@@ -194,6 +205,16 @@ export const TitleArea = forwardRef<HTMLTextAreaElement, TitleAreaProps>(functio
         }
       }}
       onChange={(e) => onValue(flattenTitle(e.target.value))}
+      // the panels draw a title's focus ring only for keyboard focus (also an autofocus after a
+      // panel opened from the keyboard), never after a click (decision 5; styles.css)
+      onFocus={(e) => {
+        if (lastInput === 'keyboard') e.currentTarget.setAttribute('data-keyboard-focus', '');
+        onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        e.currentTarget.removeAttribute('data-keyboard-focus');
+        onBlur?.(e);
+      }}
       {...props}
     />
   );

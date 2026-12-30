@@ -1,3 +1,4 @@
+import { formatRange } from '../lib/format.ts';
 import {
   inboxEntryLabel,
   type ActivityEntry,
@@ -158,7 +159,7 @@ export function ActivityContent({ spaceId, base }: { spaceId: string; base: stri
         : `${filters.types.length} kinds`;
   const periodSummary =
     filters.period === 'custom' && filters.from && filters.to
-      ? `${formatDate(filters.from)} – ${formatDate(filters.to)}`
+      ? formatRange(formatDate(filters.from), formatDate(filters.to))
       : periods.find((p) => p.value === filters.period)!.label;
   const where = filters.scope === 'all' ? 'all my spaces' : spaceName;
   const summary = `${whoSummary === 'Me' ? 'My' : whoSummary} · ${typesSummary.toLowerCase()} · ${where}`;

@@ -57,6 +57,7 @@ import { readListPrefs, saveListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
+import { formatRange, nb, plain } from '../lib/format.ts';
 import { FilterBar } from '../components/ui/filter-sheet.tsx';
 import {
   addDays,
@@ -207,7 +208,7 @@ function CalendarContent({ base }: { base: string }) {
       ? formatMonth(date)
       : view === 'day'
         ? formatDay(date)
-        : `${formatDay(days[0]!)} – ${formatDay(days[days.length - 1]!)}`;
+        : formatRange(formatDay(days[0]!), formatDay(days[days.length - 1]!));
   const views: CalendarView[] = wide ? ['day', 'week', 'month'] : ['day', 'list'];
   const viewLabel: Record<CalendarView, string> = {
     day: 'Day',
@@ -529,8 +530,8 @@ const weekday = (date: string) => formatDay(date).slice(0, 3);
 /** The other end of a multi-day segment: "↦ ends Wed 12:45 AM" (first day), "from Tue 5:45 PM". */
 function continuation(seg: Segment): string {
   return seg.part === 0
-    ? `↦ ends ${weekday(seg.end.slice(0, 10))} ${formatTime(seg.end)}`
-    : `from ${weekday(seg.start.slice(0, 10))} ${formatTime(seg.start)}`;
+    ? `↦ ends ${nb(`${weekday(seg.end.slice(0, 10))} ${formatTime(seg.end)}`)}`
+    : `from ${nb(`${weekday(seg.start.slice(0, 10))} ${formatTime(seg.start)}`)}`;
 }
 
 /** A move of an occurrence by whole days (all-day dates keep their length, timed its times). */
@@ -1029,7 +1030,7 @@ function TimeGrid({
               <span data-continuation="">{continuation(p)}</span>
               <span className="sr-only">
                 {' '}
-                – {weekday(p.end.slice(0, 10))} {formatTime(p.end)}
+                – {nb(`${weekday(p.end.slice(0, 10))} ${formatTime(p.end)}`)}
               </span>
             </>
           )}
@@ -1215,7 +1216,7 @@ function TimeGrid({
           {days.map((d, i) => (
             <ul
               key={d}
-              aria-label={`Tasks ${formatDay(d)}`}
+              aria-label={plain(`Tasks ${formatDay(d)}`)}
               data-drop-date={d}
               style={{ gridColumn: `${i + 1} / ${i + 2}` }}
               className="flex min-h-6 flex-col gap-0.5 px-0.5"
@@ -1255,7 +1256,7 @@ function TimeGrid({
               <div
                 key={d}
                 role="group"
-                aria-label={formatDay(d)}
+                aria-label={plain(formatDay(d))}
                 data-date={d}
                 onPointerDown={(e: ReactPointerEvent<HTMLDivElement>) => {
                   if (!canCreate || e.button !== 0 || e.target !== e.currentTarget) return;
@@ -1440,7 +1441,7 @@ function MonthGrid({
               <div
                 key={d}
                 role="group"
-                aria-label={formatDay(d)}
+                aria-label={plain(formatDay(d))}
                 data-drop-date={d}
                 onPointerDown={(e) => {
                   if (onEmpty(e)) dd.pressEmpty(e);
@@ -1510,8 +1511,8 @@ function MonthGrid({
                             {seg.parts === 1
                               ? ` until ${formatTime(seg.end)}`
                               : seg.part === 0
-                                ? ` until ${weekday(seg.end.slice(0, 10))} ${formatTime(seg.end)}`
-                                : `, from ${weekday(seg.start.slice(0, 10))} ${formatTime(seg.start)}`}
+                                ? ` until ${nb(`${weekday(seg.end.slice(0, 10))} ${formatTime(seg.end)}`)}`
+                                : `, from ${nb(`${weekday(seg.start.slice(0, 10))} ${formatTime(seg.start)}`)}`}
                           </span>
                         </button>
                         {o.home === 'inbox' && (
@@ -1668,14 +1669,14 @@ function ListView({
         const tasks = data.tasks.filter((t) => t.dueDate === d);
         const empty = allDay.length + segs.length + tasks.length === 0;
         return (
-          <section key={d} aria-label={formatDay(d)}>
+          <section key={d} aria-label={plain(formatDay(d))}>
             <div className="mb-1 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-heading">{formatDay(d)}</h3>
               {onCreateDay && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label={`New event on ${formatDay(d)}`}
+                  aria-label={plain(`New event on ${formatDay(d)}`)}
                   onClick={() => onCreateDay(d)}
                 >
                   <Plus aria-hidden="true" />
@@ -1711,7 +1712,7 @@ function ListView({
                     <span className="w-24 shrink-0 text-xs tabular-nums text-muted">
                       {/* a multi-day event: its part of the day and where it continues */}
                       {s.parts === 1
-                        ? `${formatTime(s.start)} – ${formatTime(s.end)}`
+                        ? formatRange(formatTime(s.start), formatTime(s.end))
                         : s.part === 0
                           ? `${formatTime(s.start)} ${continuation(s)}`
                           : continuation(s)}

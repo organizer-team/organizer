@@ -83,7 +83,7 @@ describe('Archive: inbox entries', () => {
 
 describe('archiveMeta (WArchive.dc.html)', () => {
   const at = '2026-11-02T10:00:00.000Z';
-  const year = new Date().getFullYear() === 2026 ? '' : ' 2026';
+  const year = new Date().getFullYear() === 2026 ? '' : '\u00a02026';
   const name = (id: string) => (id === uuid(1) ? 'you' : undefined);
   const e = (type: ArchiveEntry['type'], over: Partial<ArchiveEntry> = {}): ArchiveEntry => ({
     type,
@@ -95,20 +95,20 @@ describe('archiveMeta (WArchive.dc.html)', () => {
   });
   it('per kind: status, linked items, done, event date', () => {
     expect(archiveMeta(e('project', { status: 'completed', archivedBy: uuid(1) }), name)).toBe(
-      `Completed · archived 2 Nov${year} by you`,
+      `Completed · archived 2\u00a0Nov${year} by you`,
     );
     expect(archiveMeta(e('area', { linkCount: 14 }), name)).toBe(
-      `Archived 2 Nov${year} · 14 linked items`,
+      `Archived 2\u00a0Nov${year} · 14 linked items`,
     );
     expect(archiveMeta(e('task', { done: true }), name)).toBe(
-      `Task · done · archived 2 Nov${year}`,
+      `Task · done · archived 2\u00a0Nov${year}`,
     );
     expect(
       archiveMeta(e('event', { allDay: true, startDate: '2026-10-12', startsAt: at }), name),
-    ).toBe(`Event · 12 Oct${year} · archived 2 Nov${year}`);
-    expect(archiveMeta(e('document'), name)).toBe(`Document · archived 2 Nov${year}`);
+    ).toBe(`Event · 12\u00a0Oct${year} · archived 2\u00a0Nov${year}`);
+    expect(archiveMeta(e('document'), name)).toBe(`Document · archived 2\u00a0Nov${year}`);
     // an older server without the fields
-    expect(archiveMeta(e('project'), name)).toBe(`Project · archived 2 Nov${year}`);
+    expect(archiveMeta(e('project'), name)).toBe(`Project · archived 2\u00a0Nov${year}`);
   });
 });
 

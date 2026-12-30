@@ -41,13 +41,15 @@ import { describeRule } from '../../lib/repeat.ts';
 import { useCanEdit } from '../../lib/role.ts';
 import { showToast, showUpdateFailed } from '../../lib/toast.ts';
 import { cn } from '../../lib/utils.ts';
+import { nb } from '../../lib/format.ts';
 import { AskDateDialog, statusLabels } from './AskDateDialog.tsx';
 import { useUserName } from '../ContainerDialogs.tsx';
+import { overdueLabel, showMovedToast } from './OverdueReschedule.tsx';
 import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { homeLabel } from '../../api/storage.ts';
 import { Button } from '../ui/button.tsx';
 import { FieldButton, TextArea, TitleArea } from '../ui/field.tsx';
-import { DatePicker } from '../ui/date-picker.tsx';
+import { DatePicker, type DateSource } from '../ui/date-picker.tsx';
 import { FieldRow } from '../ui/field-row.tsx';
 import { Select } from '../ui/select.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
@@ -742,13 +744,15 @@ export function createdLine(
 }
 
 export function formatStamp(at: string): string {
-  return new Date(at).toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  return nb(
+    new Date(at).toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }),
+  );
 }
 
 export interface TaskPanelProps {
@@ -928,6 +932,8 @@ function TaskBody({
   const { save, complete } = useTaskSaver(spaceId, taskId);
   const itemMenu = useItemMenu(spaceId);
   const [asking, setAsking] = useState(false);
+  // the "overdue" button opens the Due field's date choices (a new request each tap)
+  const [dueOpen, setDueOpen] = useState(0);
   const ids = { status: useId(), due: useId(), assignee: useId() };
   const repeatAnchor = useRef<HTMLButtonElement>(null);
   const linksAnchor = useRef<HTMLDivElement>(null);
@@ -971,6 +977,15 @@ function TaskBody({
       return;
     }
     void save({ status });
+  };
+
+  // a date chosen in the picker (a quick choice or a day) saves with "Moved to … · Undo"; a typed
+  // one saves quietly like the other fields
+  const saveDue = async (next: string | null, source: DateSource) => {
+    const prev = task.dueDate;
+    const t = await save({ dueDate: next });
+    if (t && source !== 'typed')
+      showMovedToast(next, () => void save({ dueDate: prev }, t.version));
   };
 
   const memberList = members.data ?? [];
@@ -1106,7 +1121,9 @@ function TaskBody({
               className="min-w-0 flex-1"
               value={task.dueDate ?? ''}
               disabled={readOnly}
-              onValueChange={(v) => void save({ dueDate: v === '' ? null : v })}
+              quick
+              openRequest={dueOpen}
+              onValueChange={(v, source) => void saveDue(v === '' ? null : v, source)}
               inputClassName="text-transparent focus:text-ink"
               overlay={
                 <span
@@ -1125,9 +1142,24 @@ function TaskBody({
                 </span>
               }
             />
-            {!task.done && task.dueDate !== null && task.dueDate < todayLocal() && (
-              <span className="shrink-0 text-sm font-semibold text-danger">overdue</span>
-            )}
+            {!task.done &&
+              task.dueDate !== null &&
+              task.dueDate < todayLocal() &&
+              (readOnly ? (
+                <span className="shrink-0 text-sm font-semibold text-danger">overdue</span>
+              ) : (
+                <Button
+                  variant={null}
+                  size="inline"
+                  type="button"
+                  data-overdue-button=""
+                  aria-label={overdueLabel(task.dueDate)}
+                  onClick={() => setDueOpen((n) => n + 1)}
+                  className="shrink-0 rounded-sm font-semibold text-danger underline-offset-2 hover:underline"
+                >
+                  overdue
+                </Button>
+              ))}
           </div>
         </Row>
         <Row label="Assignee" htmlFor={ids.assignee}>

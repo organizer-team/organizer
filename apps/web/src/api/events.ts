@@ -18,6 +18,7 @@ import {
   minutesBetween,
   addMinutes,
   toInstant,
+  toLocal,
 } from '../lib/time.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useUserName } from '../components/ContainerDialogs.tsx';
@@ -154,25 +155,84 @@ export function placeOccurrence(
   key: string | null,
   t: EventTimes,
 ) {
-  const device = deviceTimeZone();
   updateOccurrence(
     qc,
     spaceId,
     (o) => o.eventId === eventId && (key === null || o.key === key),
-    t.allDay
-      ? {
-          allDay: true,
-          startDate: t.startDate,
-          endDate: t.endDate,
-          startsAt: `${t.startDate}T00:00:00.000Z`,
-          endsAt: `${addDays(t.endDate, 1)}T00:00:00.000Z`,
-        }
-      : {
-          allDay: false,
-          startsAt: toInstant(t.start, device).toISOString(),
-          endsAt: toInstant(t.end, device).toISOString(),
-        },
+    placement(t),
   );
+}
+
+/** The occurrence fields that draw device-local panel times. */
+function placement(t: EventTimes): Partial<Occurrence> {
+  if (t.allDay)
+    return {
+      allDay: true,
+      startDate: t.startDate,
+      endDate: t.endDate,
+      startsAt: `${t.startDate}T00:00:00.000Z`,
+      endsAt: `${addDays(t.endDate, 1)}T00:00:00.000Z`,
+    };
+  const device = deviceTimeZone();
+  return {
+    allDay: false,
+    startsAt: toInstant(t.start, device).toISOString(),
+    endsAt: toInstant(t.end, device).toISOString(),
+  };
+}
+
+const dayOfTimes = (t: EventTimes) => (t.allDay ? t.startDate : t.start.slice(0, 10));
+
+/** Times moved by whole days (timed: floating wall clock). */
+function shiftTimes(t: EventTimes, days: number): EventTimes {
+  if (days === 0) return t;
+  return t.allDay
+    ? { allDay: true, startDate: addDays(t.startDate, days), endDate: addDays(t.endDate, days) }
+    : {
+        allDay: false,
+        start: addMinutes(t.start, days * 1440),
+        end: addMinutes(t.end, days * 1440),
+      };
+}
+
+/**
+ * The panel's time change of a recurring event drawn at once (2026-12-30, decision 8) in every
+ * cached calendar range: "Only this event" the opened occurrence, "This and following" it and the
+ * later ones, "All events" every occurrence of the event. Each occurrence gets the new times moved by
+ * its own day offset from the opened one. Returns the rollback (the ranges as they were).
+ */
+export function moveOccurrences(
+  qc: QueryClient,
+  spaceId: string,
+  eventId: string,
+  key: string,
+  scope: OccurrenceScope,
+  from: EventTimes,
+  to: EventTimes,
+): () => void {
+  const filter = { queryKey: listKey(spaceId, 'calendar') };
+  const snapshot = qc.getQueriesData<CalendarResponse>(filter);
+  const device = deviceTimeZone();
+  const fromDay = dayOfTimes(from);
+  const match = (o: Occurrence) =>
+    o.eventId === eventId &&
+    (scope === 'all' || (scope === 'following' ? o.key >= key : o.key === key));
+  qc.setQueriesData<CalendarResponse>(filter, (old) =>
+    old
+      ? {
+          ...old,
+          events: old.events.map((o) => {
+            if (!match(o)) return o;
+            const day = o.allDay ? (o.startDate ?? '') : toLocal(o.startsAt, device).slice(0, 10);
+            const offset = o.key === key || !day ? 0 : daysBetween(fromDay, day);
+            return { ...o, ...placement(shiftTimes(to, offset)) };
+          }),
+        }
+      : old,
+  );
+  return () => {
+    for (const [k, data] of snapshot) qc.setQueryData(k, data);
+  };
 }
 
 /** A move of one occurrence: the new device-local times (timed) or dates (all-day). */
