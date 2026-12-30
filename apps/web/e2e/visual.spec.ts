@@ -305,6 +305,45 @@ test.describe('panels at 1440 px, empty and filled', () => {
   });
 });
 
+// the routine "Ask me" sheet and an open date picker (2026-12-30, decision 71)
+for (const width of [390, 1440])
+  test.describe(`date picker at ${width} px`, () => {
+    test.use({ viewport: { width, height: width === 390 ? 844 : 900 } });
+
+    test('ask sheet', async ({ page }) => {
+      // the mock again with an "Ask me" routine (routes added later win)
+      await mockApi(page, {
+        familyRole: 'owner',
+        now: NOW,
+        tasks: [
+          {
+            ...e2eTask(7, 'Water the plants'),
+            dueDate: TODAY,
+            repeatRule: 'FREQ=DAILY;INTERVAL=7',
+            repeatStart: TODAY,
+            repeatMode: 'ask',
+          },
+        ],
+      });
+      await open(page, `${S}/tasks`, 'Tasks');
+      await page.getByRole('checkbox', { name: 'Done: Water the plants' }).click();
+      const sheet = page.getByRole('dialog', { name: 'Next due date' });
+      await expect(sheet.getByText(/From completion · /)).toBeVisible();
+      await sheet.getByRole('radio', { name: /Pick a date/ }).check();
+      await sheet.getByRole('button', { name: 'Open calendar' }).click();
+      await expect(sheet.getByRole('grid')).toBeVisible();
+      await snap(page, `ask-sheet-${width}`);
+    });
+
+    test('date picker open in the task panel', async ({ page }) => {
+      await open(page, `${S}/tasks/${tasks[1]!.id}`, 'Tasks');
+      const panel = page.getByRole('dialog', { name: 'Task details' });
+      await panel.getByRole('button', { name: 'Open calendar' }).click();
+      await expect(panel.getByRole('grid')).toBeVisible();
+      await snap(page, `date-picker-${width}`);
+    });
+  });
+
 const screens: [string, string, string | RegExp][] = [
   ['inbox', `${S}/inbox`, 'Inbox'],
   ['projects', `${S}/projects`, 'Projects'],

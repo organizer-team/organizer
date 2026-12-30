@@ -46,7 +46,8 @@ import { useUserName } from '../ContainerDialogs.tsx';
 import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { homeLabel } from '../../api/storage.ts';
 import { Button } from '../ui/button.tsx';
-import { DateInput, FieldButton, TextArea, TitleArea } from '../ui/field.tsx';
+import { FieldButton, TextArea, TitleArea } from '../ui/field.tsx';
+import { DatePicker } from '../ui/date-picker.tsx';
 import { FieldRow } from '../ui/field-row.tsx';
 import { Select } from '../ui/select.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
@@ -801,6 +802,8 @@ export function TaskPanel(props: TaskPanelProps) {
   return (
     <Sheet
       panelFields
+      // about the filled panel's height (591 px at 1440 px), so loading does not make it jump
+      minHeightClass="min-h-[min(560px,calc(100dvh-3rem))]"
       label="Task details"
       sheetRef={ref}
       onRequestClose={requestClose}
@@ -1095,37 +1098,33 @@ function TaskBody({
           />
         </Row>
         <Row label="Due" htmlFor={ids.due}>
-          {/* TaskDetail.dc.html shows "Thu 18 Dec": the native date field stays (labelled, typed into,
-              its picker), its own text hidden under that text until it has the focus */}
+          {/* TaskDetail.dc.html shows "Thu 18 Dec": the date field stays (labelled, typed into, its
+              calendar), its own text hidden under that text until it has the focus */}
           <div className="flex items-center gap-2">
-            <span className="relative flex min-w-0 flex-1">
-              <DateInput
-                id={ids.due}
-                value={task.dueDate ?? ''}
-                disabled={readOnly}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  // a typed year passes through 0002, 0020, 0202: save only a complete date
-                  if (v === '') void save({ dueDate: null });
-                  else if (Number(v.slice(0, 4)) >= 1000) void save({ dueDate: v });
-                }}
-                className="peer text-transparent focus:text-ink"
-              />
-              <span
-                aria-hidden="true"
-                data-testid="due-text"
-                className={cn(
-                  'pointer-events-none absolute inset-y-0 left-0 flex items-center text-sm peer-focus:hidden',
-                  task.dueDate === null
-                    ? 'text-muted'
-                    : !task.done && task.dueDate < todayLocal()
-                      ? 'font-semibold text-danger'
-                      : 'text-ink',
-                )}
-              >
-                {task.dueDate === null ? 'No date' : formatWeekdayDate(task.dueDate)}
-              </span>
-            </span>
+            <DatePicker
+              id={ids.due}
+              className="min-w-0 flex-1"
+              value={task.dueDate ?? ''}
+              disabled={readOnly}
+              onValueChange={(v) => void save({ dueDate: v === '' ? null : v })}
+              inputClassName="text-transparent focus:text-ink"
+              overlay={
+                <span
+                  aria-hidden="true"
+                  data-testid="due-text"
+                  className={cn(
+                    'pointer-events-none absolute inset-y-0 left-0 flex items-center text-sm peer-focus:hidden',
+                    task.dueDate === null
+                      ? 'text-muted'
+                      : !task.done && task.dueDate < todayLocal()
+                        ? 'font-semibold text-danger'
+                        : 'text-ink',
+                  )}
+                >
+                  {task.dueDate === null ? 'No date' : formatWeekdayDate(task.dueDate)}
+                </span>
+              }
+            />
             {!task.done && task.dueDate !== null && task.dueDate < todayLocal() && (
               <span className="shrink-0 text-sm font-semibold text-danger">overdue</span>
             )}

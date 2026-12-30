@@ -25,7 +25,8 @@ import {
 import { showToast } from '../lib/toast.ts';
 import { Button } from './ui/button.tsx';
 import { Modal } from './ui/dialog.tsx';
-import { DateInput, Radio, TextArea, TextInput } from './ui/field.tsx';
+import { Radio, TextArea, TextInput } from './ui/field.tsx';
+import { DatePicker } from './ui/date-picker.tsx';
 
 type Editable = (ProjectListEntry | AreaListEntry) & { deadline?: string | null };
 
@@ -246,11 +247,7 @@ function ContainerForm({
           <label htmlFor={`${ids}-deadline`} className="text-sm font-medium">
             Deadline
           </label>
-          <DateInput
-            id={`${ids}-deadline`}
-            value={deadline}
-            onChange={(e) => setDeadline(e.target.value)}
-          />
+          <DatePicker id={`${ids}-deadline`} value={deadline} onValueChange={setDeadline} />
         </div>
       )}
       {isProject && (

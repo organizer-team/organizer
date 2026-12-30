@@ -6,8 +6,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { Button, HeaderAction } from './button.tsx';
 import {
   Checkbox,
-  DateInput,
-  DateTimeInput,
   FieldButton,
   Radio,
   SearchInput,
@@ -17,6 +15,7 @@ import {
   TitleArea,
 } from './field.tsx';
 import { readFileSync } from 'node:fs';
+import { DatePicker } from './date-picker.tsx';
 import { FieldRow } from './field-row.tsx';
 import { Modal } from './dialog.tsx';
 import { Select } from './select.tsx';
@@ -26,9 +25,8 @@ describe('form controls', () => {
     render(
       <>
         <TextInput aria-label="text" />
-        <DateInput aria-label="date" />
+        <DatePicker aria-label="date" value="" onValueChange={() => {}} />
         <TimeInput aria-label="time" />
-        <DateTimeInput aria-label="datetime" />
         <FieldButton>pick</FieldButton>
       </>,
     );
@@ -36,14 +34,14 @@ describe('form controls', () => {
       screen.getByLabelText('text'),
       screen.getByLabelText('date'),
       screen.getByLabelText('time'),
-      screen.getByLabelText('datetime'),
       screen.getByRole('button', { name: 'pick' }),
     ]) {
       expect(el).toHaveClass('h-10', 'px-[11px]', 'border', 'border-border-strong', 'text-sm');
       expect(el).toHaveClass('rounded-lg', 'focus-visible:outline-focus-ring');
     }
-    expect(screen.getByLabelText('date')).toHaveAttribute('type', 'date');
-    expect(screen.getByLabelText('datetime')).toHaveAttribute('type', 'datetime-local');
+    // no native date input: the app's date picker is a text field (2026-12-30)
+    expect(screen.getByLabelText('date')).toHaveAttribute('type', 'text');
+    expect(document.querySelector('input[type="date"], input[type="datetime-local"]')).toBeNull();
   });
 
   it('compact is 36 px; an icon moves the text past it', () => {
@@ -276,7 +274,7 @@ describe('FieldRow, Button, HeaderAction', () => {
   it('FieldRow: a 112 px label column labelling its control', () => {
     render(
       <FieldRow label="Due" htmlFor="due">
-        <DateInput id="due" />
+        <DatePicker id="due" value="" onValueChange={() => {}} />
       </FieldRow>,
     );
     const row = screen.getByLabelText('Due').closest('[data-field-row]');

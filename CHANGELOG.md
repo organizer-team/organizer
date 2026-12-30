@@ -1,8 +1,75 @@
 # Changelog
 
-## 2026-12-30 · Projects and Areas: two masonry columns, drag between columns, live drag placeholder
+## 2026-12-30 · Web: own date picker, routine "ask" choices, sheet follow-ups
 
 Not committed yet.
+
+**Changes**
+
+- Date picker (`components/ui/date-picker.tsx`, own code, no new dependency): a text field in the
+  device's locale format (Latin digits, Gregorian calendar; typing parsed on blur / Enter; invalid text
+  stays with an inline error and the value unchanged; empty clears where clearable) plus a calendar:
+  inline under the field inside a sheet or dialog, else an anchored popover (`role="dialog"`, flips up,
+  shifts, never outside the viewport; Tab cycles inside, leaving past the ends closes). Week start from
+  the `weekStart` preference (live); today marked; arrows, PageUp/Down, Home/End, Enter, Esc. Replaces
+  every native date input: task Due, repeat End date, event start and end dates, project deadline,
+  Escalate deadline, Activity From / To, the ask sheet (`DateInput`, `DateTimeInput` removed). Time
+  inputs stay native.
+- "Next due date" sheet (`AskDateDialog`, repeat mode `ask`): radio list By schedule · date (default,
+  `nextDueDate` omitted), From completion · date (`nextFromCompletion`, sent), Pick a date (sent), No
+  date (`null`), dates from `@organizer/rules` as in the API; "ends the routine" when UNTIL passed or
+  COUNT reached; "…" while a COUNT routine's count is still loading; Complete disabled until the chosen
+  value is known. The field's legend is screen-reader only. No API change.
+- Bottom sheets: drag to close needs max(30 % of the height, 120 px). Item panels get a minimum height
+  (task 560 px, event 640 px, Inbox entry 420 px, capped at 100dvh − 3rem).
+- Scrim: checked in Light and Dark × Calm and Vivid; no defect found (black 55 % everywhere); an e2e
+  test now asserts it for the sheet, the palette and the drawer.
+- Tests: `date-picker.test.tsx`, `AskDateDialog.test.tsx` (new), bottom-sheet threshold, panel and
+  page tests updated; e2e `date-picker.spec.ts` (new: ask routine at 1440 × 900 and 390 × 844 with each
+  choice, calendar inside the viewport, flip up, repeat End date at 390, scrim colours); stories
+  `DatePicker.stories.tsx` (new), `FormControls`, `ListDialogs`.
+- Snapshots (`apps/web/e2e/__screenshots__/visual.spec.ts/`): new `ask-sheet-390`, `ask-sheet-1440`,
+  `date-picker-390`, `date-picker-1440`; updated `event-panel-390`, `event-panel`, `event-panel-empty`,
+  `task-panel-empty`.
+- Docs: `docs/user-stories.md` (decision 71, TK-11 note on the ask choices).
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (web 865, api 553, shared 241, rules 213, tokens 140, collab
+  47, auth 27, db 15, editor 11 passed; 66 s).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 29 files, 549 tests passed (41 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 226 passed, 3 skipped (74 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Strict review: two rounds, approved (round 1 blocker: From completion could send `null` before the
+  task read; fixed).
+
+**Open**
+
+- Not checked on a real phone.
+- Native time inputs: their popup is drawn outside the page, so overflow could not be checked.
+- The light scrim in the photo was not reproduced.
+- The Inbox panel's minimum height is an estimate (no filled entry in the mocks).
+
+## 2026-12-30 · CHANGELOG: commit line of card columns
+
+Commit: ships with fix/date-picker.
+
+**Changes**
+
+- `CHANGELOG.md`: commit line of "Projects and Areas: two masonry columns, drag between columns, live
+  drag placeholder" (`95cb5df (feat/card-columns)`). Nothing else changed.
+
+**Verified**
+
+- `git log main`: `95cb5df` (merged as `b45875e`).
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Projects and Areas: two masonry columns, drag between columns, live drag placeholder
+
+Commit: 95cb5df (feat/card-columns).
 
 **Changes**
 

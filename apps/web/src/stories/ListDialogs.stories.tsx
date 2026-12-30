@@ -75,7 +75,14 @@ const ask: Story = {
   render: () => (
     <WithApi>
       <AskDateDialog
-        task={{ id: S, title: 'Water the plants' }}
+        task={{
+          id: S,
+          title: 'Water the plants',
+          repeatRule: 'FREQ=WEEKLY;BYDAY=FR',
+          repeatStart: '2026-01-02',
+          repeatCount: 0,
+          dueDate: null,
+        }}
         onClose={() => {}}
         onConfirm={() => {}}
       />

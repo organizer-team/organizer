@@ -112,6 +112,27 @@ describe('BottomSheet', () => {
     expect(screen.getByRole('button', { name: 'Open sheet' })).toHaveFocus();
   });
 
+  it('a short sheet: the release distance is 30 % of its height but at least 120 px', async () => {
+    render(<Harness />);
+    const sheet = await openSheet();
+    // a 200 px sheet: 30 % is 60 px, so 120 px applies
+    vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue({ height: 200 } as DOMRect);
+    drag(handleArea(sheet), 100, 2000);
+    expect(screen.getByRole('dialog', { name: 'Move' })).toBeInTheDocument();
+    drag(handleArea(sheet), 130, 2000);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('a tall sheet: 30 % of its height applies when it is above 120 px', async () => {
+    render(<Harness />);
+    const sheet = await openSheet();
+    vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue({ height: 600 } as DOMRect);
+    drag(handleArea(sheet), 170, 2000);
+    expect(screen.getByRole('dialog', { name: 'Move' })).toBeInTheDocument();
+    drag(handleArea(sheet), 190, 2000);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('a fast downward flick closes it even under the distance', async () => {
     render(<Harness />);
     const sheet = await openSheet();

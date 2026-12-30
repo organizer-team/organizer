@@ -276,6 +276,8 @@ function EntrySheet({
       {itemMenu.dialog}
       <Sheet
         panelFields
+        // about the filled entry's height (title, text, links, Ready), so loading does not jump
+        minHeightClass="min-h-[min(420px,calc(100dvh-3rem))]"
         label={item.type === 'inbox' ? 'Inbox entry' : 'Document'}
         sheetRef={ref}
         onRequestClose={onClose}
