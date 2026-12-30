@@ -184,6 +184,9 @@ test.describe('the scrim is black at 55 % in every theme', () => {
         await page.keyboard.press('Escape');
         await expect(scrim).toHaveCount(0);
         // the search palette
+        await expect(
+          page.getByRole('button', { name: /^(Search|Open navigation)/ }).first(),
+        ).toBeVisible();
         await page.keyboard.press('Control+k');
         await expect(page.getByRole('dialog', { name: 'Search' })).toBeVisible();
         await expectDark();

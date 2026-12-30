@@ -104,3 +104,54 @@ test('an existing event: a time change saves at once, one toast, Undo puts it ba
   });
   await expect(page.getByRole('button', { name: /^Dentist\s*,\s*9:00\sAM/ })).toBeVisible();
 });
+
+test('recurring event: time edit never auto-opens scope dialog; moving focus opens it', async ({
+  page,
+}) => {
+  await mockApi(page, {
+    events: [
+      {
+        ...e2eEvent(1, 'Standup', '2030-01-16T09:00', '2030-01-16T10:00'),
+        rrule: 'FREQ=DAILY',
+      },
+    ],
+  });
+  await page.goto(WEEK);
+  await page
+    .getByRole('button', { name: /^Standup\s*,\s*9:00\sAM/ })
+    .first()
+    .click();
+  const panel = page.getByRole('dialog', { name: 'Event details' });
+  await expect(panel.getByLabel('Start time')).toHaveValue('09:00');
+  await panel.getByLabel('Start time').fill('11:00');
+  // fixed wait only to verify the scope dialog does NOT auto-open after a pause
+  await page.waitForTimeout(3000);
+  await expect(page.getByRole('dialog', { name: 'Change a repeating event' })).toHaveCount(0);
+  // moving focus out of the time fields opens the scope dialog
+  await panel.getByLabel('Location').focus();
+  await expect(page.getByRole('dialog', { name: 'Change a repeating event' })).toBeVisible();
+});
+
+test('recurring event: clicking another event while a time edit is pending asks scope first', async ({
+  page,
+}) => {
+  await mockApi(page, {
+    events: [
+      {
+        ...e2eEvent(1, 'Standup', '2030-01-16T09:00', '2030-01-16T10:00'),
+        rrule: 'FREQ=DAILY',
+      },
+      e2eEvent(2, 'Lunch', '2030-01-16T12:00', '2030-01-16T13:00'),
+    ],
+  });
+  await page.goto(WEEK);
+  await page
+    .getByRole('button', { name: /^Standup\s*,\s*9:00\sAM/ })
+    .first()
+    .click();
+  const panel = page.getByRole('dialog', { name: 'Event details' });
+  await expect(panel.getByLabel('Start time')).toHaveValue('09:00');
+  await panel.getByLabel('Start time').fill('11:00');
+  await page.getByRole('button', { name: /^Lunch\s*,\s*12:00\sPM/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Change a repeating event' })).toBeVisible();
+});

@@ -29,6 +29,9 @@ async function dragBy(page: Page, from: Locator, dx: number, dy: number) {
 
 async function openPalette(page: Page) {
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /^(Search|Open navigation)/ }).first(),
+  ).toBeVisible();
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Search' });
   await expect(palette).toBeVisible();

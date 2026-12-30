@@ -1,5 +1,5 @@
 import { ApiError, inboxEntryLabel } from '@organizer/shared';
-import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react';
 import {
   Navigate,
   Outlet,
@@ -254,14 +254,21 @@ function ShellLayout() {
   }, [params.spaceId, known]);
   const [searching, setSearching] = useState(false);
   // Cmd/Ctrl+K: the search palette (not inside the editor, whose own Ctrl+K adds a link, nor in a
-  // text field; the palette's own field is fine)
-  useEffect(() => {
+  // text field; the palette's own field is fine). Attached in useLayoutEffect so it is active as
+  // soon as the shell paints.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey)
         return;
       const t = e.target as HTMLElement | null;
       if (t?.isContentEditable) return;
-      if (t && /^(INPUT|TEXTAREA)$/.test(t.tagName) && !t.hasAttribute('data-palette-input'))
+      if (
+        t &&
+        !t.hasAttribute('data-palette-input') &&
+        (t.tagName === 'TEXTAREA' ||
+          (t instanceof HTMLInputElement &&
+            !/^(checkbox|radio|button|submit|reset|range|color|file|image)$/i.test(t.type)))
+      )
         return;
       e.preventDefault();
       setSearching(true);

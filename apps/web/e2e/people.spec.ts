@@ -88,6 +88,7 @@ test('Cmd+K → type → open a task', async ({ page }) => {
   });
   await page.goto(`/s/${FAMILY}/projects`);
   await expect(page.getByRole('button', { name: /^Space: ?Family/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Search/ })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   const dialog = page.getByRole('dialog', { name: 'Search' });
   await dialog.getByRole('combobox', { name: 'Search' }).fill('milk');

@@ -31,6 +31,8 @@ export interface SidebarProps {
   spaceId: string;
   /** The 64 px icon rail. */
   collapsed?: boolean;
+  /** The target collapsed state (switches the collapse/expand button at the start of the slide). */
+  targetCollapsed?: boolean;
   /** Shows the collapse/expand button when given. */
   onToggleCollapse?: () => void;
   /** In the drawer (narrow layouts): larger touch targets. */
@@ -154,6 +156,7 @@ function SidebarLink({
 export function Sidebar({
   spaceId,
   collapsed = false,
+  targetCollapsed,
   onToggleCollapse,
   inDrawer = false,
   onNavigate,
@@ -204,6 +207,7 @@ export function Sidebar({
     void navigate(to);
   };
   const rail = collapsed && !inDrawer;
+  const toggleRail = (targetCollapsed ?? collapsed) && !inDrawer;
   // The nav list scrolls on its own with a hidden scrollbar; a fade at its bottom edge says that
   // more entries are below (hidden at the end).
   const listRef = useRef<HTMLDivElement>(null);
@@ -254,7 +258,7 @@ export function Sidebar({
       className={cn(
         'flex h-full flex-col gap-1.5 border-r border-sidebar-border bg-sidebar text-sidebar-ink',
         rail
-          ? 'w-16 items-center py-3.5'
+          ? 'w-16 items-center py-3.5 pr-px'
           : // in the drawer: the page's one narrow edge (`--spacing-edge`, styles.css); its width
             // is the drawer's
             inDrawer
@@ -271,17 +275,17 @@ export function Sidebar({
         {rail && !onToggleCollapse && <Logo />}
         {onToggleCollapse &&
           item(
-            rail ? 'Expand sidebar' : 'Collapse sidebar',
+            toggleRail ? 'Expand sidebar' : 'Collapse sidebar',
             <Button
               variant="ghost"
               size={null}
               type="button"
               onClick={onToggleCollapse}
-              aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={toggleRail ? 'Expand sidebar' : 'Collapse sidebar'}
               aria-keyshortcuts="Meta+Backslash Control+Backslash"
               className={iconButton}
             >
-              {rail ? (
+              {toggleRail ? (
                 <PanelLeftOpen aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
               ) : (
                 <PanelLeftClose aria-hidden="true" className="size-[18px]" strokeWidth={1.8} />
@@ -448,7 +452,7 @@ export function Sidebar({
                         >
                           <Icon
                             aria-hidden="true"
-                            className={cn('shrink-0', rail ? 'size-5' : 'size-[18px]')}
+                            className="size-[18px] shrink-0"
                             strokeWidth={1.8}
                           />
                           {!rail && (
