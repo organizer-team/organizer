@@ -3265,7 +3265,7 @@ begin
   update entities set title = 'Survivor 2' where id = t;                     -- v5
   set constraints t9_entity_revision immediate;
   n := restore_revision('document', t, 2);
-  perform test.check((select home = 'inbox' and folder_id is null and title = 'Survivor' and version = n from documents where id = t)
+  perform test.check((select d.home = 'inbox' and d.folder_id is null and e.title = 'Survivor' and d.version = n from documents d join entities e on e.id = d.id where d.id = t)
                      and (select restored_from = 2 from revisions where entity_id = t and version = n),
                      'restoring an item version whose folder was deleted forever restores it into the Inbox');
   perform test.as_admin();

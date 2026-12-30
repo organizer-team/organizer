@@ -27,7 +27,8 @@ const ENTRY = uuid(8501);
 const rows = [
   inboxEntryItem(1, {
     title: 'Call about the gym membership',
-    description: 'Ask whether I can pause it for February.\nContract number is on the card in my wallet.',
+    description:
+      'Ask whether I can pause it for February.\nContract number is on the card in my wallet.',
     links: [{ id: area(1).id, title: 'Health', kind: 'area' }],
   }),
   inboxEntryItem(2, { title: '', description: 'https://example.com/standing-desk-review' }),

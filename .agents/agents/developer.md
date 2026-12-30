@@ -2,7 +2,7 @@
 name: developer
 description: Implements a task from a written spec, including tests. Use for any code change that has a clear spec; give it the full spec, the files involved and the test command.
 tools: [read_file, write_file, edit_file, run_command, manage_task, send_message]
-model: inherit
+model: Gemini Neon (Low)
 subagent: true
 mainAgent: false
 commandExecutionPolicy: sandbox
