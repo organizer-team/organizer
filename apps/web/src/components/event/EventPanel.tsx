@@ -12,6 +12,7 @@ import {
   firstOccurrenceKey,
   occurrenceDeviceTimes,
   patchOccurrence,
+  placeOccurrence,
   refreshEvent,
   undoEventChange,
   scopedTimeFields,
@@ -59,6 +60,13 @@ import { ConfirmDialog } from '../ui/confirm.tsx';
 import { AnchoredPopover } from '../ui/popover.tsx';
 import { Sheet } from '../ui/sheet.tsx';
 import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
+import { usePanelDocked, usePublishDraft, type PanelDraft } from '../calendar/draft.tsx';
+
+/** Publishes the panel's times to the Calendar's draft frame (nothing elsewhere). */
+function PublishDraft({ draft }: { draft: PanelDraft }) {
+  usePublishDraft(draft);
+  return null;
+}
 
 /** The sheet's view: the fields, the repeat or link editor, or the history. */
 type EventSub = 'main' | 'repeat' | 'links' | 'history';
@@ -246,6 +254,8 @@ export function EventPanel(props: EventPanelProps) {
   });
   const sub = view.id === eventId ? view.sub : 'main';
   const setSub = (s: EventSub) => setView({ id: eventId, sub: s });
+  // Calendar from 1024 px: docked on the right, the calendar stays usable (2026-12-30)
+  const docked = usePanelDocked();
 
   useEffect(() => {
     if (eventId !== NEW_EVENT) ref.current?.focus();
@@ -262,6 +272,7 @@ export function EventPanel(props: EventPanelProps) {
   return (
     <Sheet
       panelFields
+      docked={docked}
       // about the filled panel's height (707 px at 1440 px), so loading does not make it jump
       minHeightClass="min-h-[min(640px,calc(100dvh-3rem))]"
       label="Event details"
@@ -290,7 +301,8 @@ export function EventPanel(props: EventPanelProps) {
       }
     >
       {eventId === NEW_EVENT ? (
-        <NewEventBody {...props} closeRef={newClose} />
+        // another Calendar drag or tap while the empty panel is open starts a fresh form
+        <NewEventBody key={JSON.stringify(props.prefill ?? null)} {...props} closeRef={newClose} />
       ) : (
         <EventBody key={eventId} {...props} sub={sub} setSub={setSub} />
       )}
@@ -580,6 +592,7 @@ function NewEventBody({
         }}
       />
       <TimeFields times={times} readOnly={create.isPending} onChange={setTimes} />
+      <PublishDraft draft={{ eventId: 'new', times }} />
       <p className="text-sm text-muted">
         {create.isPending ? 'Creating…' : 'Enter a title to create the event.'}
       </p>
@@ -1008,6 +1021,14 @@ function EventBody({
         />
       </div>
 
+      {/* only times being changed are drawn: a calendar drag or a refetch is never overridden */}
+      <PublishDraft
+        draft={{
+          eventId: event.id,
+          occurrenceKey: occKey,
+          ...(draftTimes ? { times: draftTimes } : {}),
+        }}
+      />
       <div className="flex flex-col gap-3">
         <TimeFields
           times={times}
@@ -1028,7 +1049,13 @@ function EventBody({
                 .then((scope) => {
                   if (!scope) return null;
                   const fields = scopedTimeFields(event, occKey, scope, shownTimes, t);
-                  return saveScoped(scope, occKey, fields, timesBase.current ?? undefined);
+                  return saveScoped(scope, occKey, fields, timesBase.current ?? undefined).then(
+                    (saved) => {
+                      // drawn at the new times until the calendar list is refetched
+                      if (saved) placeOccurrence(qc, spaceId, event.id, occKey, t);
+                      return saved;
+                    },
+                  );
                 })
                 .catch((err: unknown) => {
                   if (!(err instanceof RuleShiftRefused)) throw err;
@@ -1048,7 +1075,12 @@ function EventBody({
               return;
             }
             setDraftTimes(t);
-            void save(patch, timesBase.current ?? undefined).finally(() => setDraftTimes(null));
+            void save(patch, timesBase.current ?? undefined)
+              .then((saved) => {
+                // drawn at the new times until the calendar list is refetched
+                if (saved) placeOccurrence(qc, spaceId, event.id, null, t);
+              })
+              .finally(() => setDraftTimes(null));
           }}
         />
         <div className="relative">

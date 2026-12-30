@@ -135,3 +135,16 @@
 [data-panel-fields] [data-field-icon]:has(+ [data-control='field']):not([data-popover] *) {
   display: none;
 }
+
+/* Calendar (2026-12-30): its interactive surfaces never select text, nor does the page while a
+   calendar drag runs; text inputs stay selectable */
+[data-calendar-surface],
+body[data-calendar-dragging] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-calendar-surface] :is(input, textarea, [contenteditable='true']),
+body[data-calendar-dragging] :is(input, textarea, [contenteditable='true']) {
+  -webkit-user-select: text;
+  user-select: text;
+}

@@ -401,6 +401,25 @@ export interface E2eEvent {
   version: number;
   /** Moved occurrences ("Only this event"): key → new local times. */
   exceptions: Record<string, { fields: { startLocal: string; endLocal: string } }>;
+  /** An all-day event (2026-12-30): its dates, end inclusive (`startLocal`/`endLocal` unused). */
+  allDay?: boolean;
+  startDate?: string | null;
+  endDate?: string | null;
+}
+
+/** An all-day event over `startDate`–`endDate` (end inclusive). */
+export function e2eAllDayEvent(
+  n: number,
+  title: string,
+  startDate: string,
+  endDate: string,
+): E2eEvent {
+  return {
+    ...e2eEvent(n, title, `${startDate}T00:00`, `${endDate}T00:00`),
+    allDay: true,
+    startDate,
+    endDate,
+  };
 }
 
 export function e2eEvent(
@@ -433,17 +452,30 @@ function fullEvent(e: E2eEvent) {
     folderId: null,
     title: e.title,
     description: '',
-    allDay: false,
-    startLocal: e.startLocal,
-    endLocal: e.endLocal,
-    startDate: null,
-    endDate: null,
+    ...(e.allDay
+      ? {
+          allDay: true,
+          startLocal: null,
+          endLocal: null,
+          startDate: e.startDate,
+          endDate: e.endDate,
+          startsAt: `${e.startDate}T00:00:00.000Z`,
+          endsAt: `${addDaysIso(e.endDate ?? '', 1)}T00:00:00.000Z`,
+          recurrenceEndsAt: e.rrule ? null : `${addDaysIso(e.endDate ?? '', 1)}T00:00:00.000Z`,
+        }
+      : {
+          allDay: false,
+          startLocal: e.startLocal,
+          endLocal: e.endLocal,
+          startDate: null,
+          endDate: null,
+          startsAt: iso(e.startLocal),
+          endsAt: iso(e.endLocal),
+          recurrenceEndsAt: e.rrule ? null : iso(e.endLocal),
+        }),
     timezone: 'UTC',
     rrule: e.rrule,
     exceptions: e.exceptions,
-    startsAt: iso(e.startLocal),
-    endsAt: iso(e.endLocal),
-    recurrenceEndsAt: e.rrule ? null : iso(e.endLocal),
     location: null,
     position: 'a0',
   };
@@ -453,6 +485,25 @@ function fullEvent(e: E2eEvent) {
 function occurrences(state: ApiState, from: string, to: string) {
   const out: Record<string, unknown>[] = [];
   for (const e of state.events) {
+    if (e.allDay && e.startDate && e.endDate) {
+      if (e.endDate < from || e.startDate >= to) continue;
+      out.push({
+        eventId: e.id,
+        key: e.startDate,
+        title: e.title,
+        startsAt: `${e.startDate}T00:00:00.000Z`,
+        endsAt: `${addDaysIso(e.endDate, 1)}T00:00:00.000Z`,
+        allDay: true,
+        startDate: e.startDate,
+        endDate: e.endDate,
+        timezone: 'UTC',
+        recurring: false,
+        modified: false,
+        location: null,
+        home: 'calendar',
+      });
+      continue;
+    }
     const span = Date.parse(iso(e.endLocal)) - Date.parse(iso(e.startLocal));
     const starts: string[] = [];
     if (e.rrule) {
@@ -1036,8 +1087,18 @@ async function contentRoute(
     };
   }
   if (path === '/api/events' && method === 'POST') {
-    const b = body as { title: string; startLocal: string; endLocal: string };
-    const e = e2eEvent(state.events.length + 100, b.title, b.startLocal, b.endLocal);
+    const b = body as {
+      title: string;
+      startLocal: string;
+      endLocal: string;
+      allDay?: boolean;
+      startDate?: string;
+      endDate?: string;
+    };
+    const e =
+      b.allDay && b.startDate && b.endDate
+        ? e2eAllDayEvent(state.events.length + 100, b.title, b.startDate, b.endDate)
+        : e2eEvent(state.events.length + 100, b.title, b.startLocal, b.endLocal);
     state.events.push(e);
     state.writes.push({ method, path, body });
     return { status: 201, body: fullEvent(e) };

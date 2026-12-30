@@ -5,6 +5,7 @@ import {
   bandItems,
   daysFrom,
   isBandOccurrence,
+  lanedBars,
   layoutDay,
   movedRange,
   timedSegments,
@@ -38,6 +39,8 @@ const seg = (id: string, startMin: number, endMin: number): Segment => ({
   startMin,
   endMin,
   start: '',
+  part: 0,
+  parts: 1,
   end: '',
 });
 
@@ -72,7 +75,7 @@ describe('overlap layout', () => {
 describe('segments and band (device zone)', () => {
   const days = daysFrom('2026-12-28', 7);
 
-  it('timed events become segments in minutes; all-day and multi-day go to the band', () => {
+  it('timed events become segments per day; only all-day events go to the band', () => {
     const timed = occ(1, '2026-12-28T09:30', '2026-12-28T10:45');
     const multi = occ(2, '2026-12-29T20:00', '2026-12-31T09:00');
     const allDay = occ(3, '2026-12-30T00:00', '2026-12-31T00:00', {
@@ -84,16 +87,58 @@ describe('segments and band (device zone)', () => {
     });
     const midnight = occ(4, '2026-12-28T22:00', '2026-12-29T00:00');
     const segs = timedSegments([timed, multi, allDay, midnight], days, BERLIN);
-    expect(segs.map((s) => [s.occurrence.title, s.date, s.startMin, s.endMin])).toEqual([
-      ['Event 1', '2026-12-28', 570, 645],
-      ['Event 4', '2026-12-28', 1320, 1440],
+    expect(
+      segs.map((s) => [s.occurrence.title, s.date, s.startMin, s.endMin, s.part, s.parts]),
+    ).toEqual([
+      ['Event 1', '2026-12-28', 570, 645, 0, 1],
+      // a timed multi-day event: one segment per covered day, never in the band
+      ['Event 2', '2026-12-29', 1200, 1440, 0, 3],
+      ['Event 2', '2026-12-30', 0, 1440, 1, 3],
+      ['Event 2', '2026-12-31', 0, 540, 2, 3],
+      ['Event 4', '2026-12-28', 1320, 1440, 0, 1],
     ]);
-    expect(isBandOccurrence(midnight, BERLIN)).toBe(false);
-    const band = bandItems([timed, multi, allDay], days, BERLIN);
-    expect(band.map((b) => [b.occurrence.title, b.from, b.to])).toEqual([
-      ['Event 2', '2026-12-29', '2026-12-31'],
+    expect(isBandOccurrence(midnight)).toBe(false);
+    expect(isBandOccurrence(multi)).toBe(false);
+    const band = bandItems([timed, multi, allDay], days);
+    expect(band.map((b) => [b.occurrence.title, b.from, b.to, !!b.endsAfter])).toEqual([
       // clipped to the week
-      ['Event 3', '2026-12-30', '2027-01-03'],
+      ['Event 3', '2026-12-30', '2027-01-03', true],
+    ]);
+  });
+
+  it('Tue 17:45 – Wed 00:45: two segments; a segment ending at midnight stays on its day', () => {
+    const late = occ(5, '2026-12-29T17:45', '2026-12-30T00:45');
+    expect(timedSegments([late], days, BERLIN).map((s) => [s.date, s.startMin, s.endMin])).toEqual([
+      ['2026-12-29', 1065, 1440],
+      ['2026-12-30', 0, 45],
+    ]);
+    const toMidnight = occ(6, '2026-12-29T17:45', '2026-12-31T00:00');
+    expect(timedSegments([toMidnight], days, BERLIN).map((s) => s.date)).toEqual([
+      '2026-12-29',
+      '2026-12-30',
+    ]);
+  });
+
+  it('lanedBars: overlapping all-day bars take separate lanes, clipped to the week', () => {
+    const ad = (n: number, startDate: string, endDate: string) =>
+      occ(n, `${startDate}T00:00`, `${endDate}T00:00`, {
+        allDay: true,
+        key: startDate,
+        startDate,
+        endDate,
+      });
+    const bars = lanedBars(
+      [
+        ad(1, '2026-12-26', '2026-12-29'),
+        ad(2, '2026-12-29', '2026-12-30'),
+        ad(3, '2026-12-31', '2026-12-31'),
+      ],
+      days,
+    );
+    expect(bars.map((b) => [b.occurrence.title, b.from, b.to, b.lane, !!b.startsBefore])).toEqual([
+      ['Event 1', '2026-12-28', '2026-12-29', 0, true],
+      ['Event 2', '2026-12-29', '2026-12-30', 1, false],
+      ['Event 3', '2026-12-31', '2026-12-31', 0, false],
     ]);
   });
 

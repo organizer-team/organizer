@@ -19,6 +19,7 @@ export function Sheet({
   footer,
   panelFields = false,
   minHeightClass,
+  docked = false,
   children,
 }: {
   label: string;
@@ -42,10 +43,51 @@ export function Sheet({
    * so it does not jump while its content loads (2026-12-30). A literal Tailwind class.
    */
   minHeightClass?: string;
+  /**
+   * Docked on the right of the screen (the Calendar from 1024 px, 2026-12-30): a non-modal panel
+   * in the page's flow, no scrim and no focus trap, so the screen next to it stays usable.
+   */
+  docked?: boolean;
   children: ReactNode;
 }) {
   // the Escape Radix held back for `onKeyDown`
   const heldEscape = useRef<Event | null>(null);
+  const body = panelFields ? (
+    <div data-panel-fields="" className="contents">
+      {children}
+    </div>
+  ) : (
+    children
+  );
+  if (docked)
+    return (
+      <section
+        ref={sheetRef as RefObject<HTMLElement | null>}
+        role="dialog"
+        aria-modal="false"
+        aria-label={label}
+        tabIndex={-1}
+        data-sheet=""
+        data-docked-panel=""
+        onKeyDown={(e) => {
+          if (onKeyDown) onKeyDown(e, e.key === 'Escape');
+          else if (e.key === 'Escape') onRequestClose();
+        }}
+        className="sticky top-4 flex max-h-[calc(100dvh-2rem)] w-[400px] shrink-0 flex-col self-start overflow-hidden rounded-xl border border-border-card bg-surface-raised text-ink shadow-lg focus:outline-none"
+      >
+        <div className="flex min-h-[52px] items-center gap-2 border-b border-border px-5 pb-2 pt-2 text-[13px] text-muted">
+          {header}
+        </div>
+        {top}
+        <div
+          data-sheet-body=""
+          className="relative flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto p-5"
+        >
+          {body}
+        </div>
+        {footer}
+      </section>
+    );
   return (
     <BottomSheet
       open
@@ -85,13 +127,7 @@ export function Sheet({
       footer={footer}
       bodyClassName="relative gap-[18px] p-5 max-[600px]:px-edge"
     >
-      {panelFields ? (
-        <div data-panel-fields="" className="contents">
-          {children}
-        </div>
-      ) : (
-        children
-      )}
+      {body}
     </BottomSheet>
   );
 }

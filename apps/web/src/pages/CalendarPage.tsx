@@ -1,5 +1,20 @@
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import { useEdgeAutoScroll, useTouchPress } from '../components/calendar/useCalendarGesture.ts';
+import {
+  CalendarDraftProvider,
+  DRAFT_EVENT_ID,
+  usePanelDocked,
+  usePanelDraft,
+  withPanelDraft,
+} from '../components/calendar/draft.tsx';
+import {
+  applyDayDrag,
+  dragTarget,
+  shiftTarget,
+  targetOf,
+} from '../components/calendar/day-drag.ts';
+import { useDayDrag } from '../components/calendar/useDayDrag.ts';
+import { revealInGrid, useNoTextSelection } from '../components/calendar/reveal.ts';
 import type { CalendarResponse, Occurrence, Task } from '@organizer/shared';
 import { ChevronLeft, ChevronRight, Plus, Repeat } from 'lucide-react';
 import {
@@ -11,7 +26,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   useCalendar,
   useMoveOccurrence,
@@ -28,9 +43,11 @@ import { Button, HeaderAction } from '../components/ui/button.tsx';
 import {
   bandItems,
   daysFrom,
+  lanedBars,
   layoutDay,
   movedRange,
   occurrenceId,
+  splitRange,
   timedSegments,
   type Placed,
   type Segment,
@@ -68,6 +85,10 @@ import { PageHeader } from './PageHeader.tsx';
 // time to create; recurring events ask for the scope. < 768 px: Day and a list, click to create.
 // Touch (any width, 2026-12-29): swipes scroll natively, a tap opens an event, a long-press lifts an
 // event (drag moves, its handle resizes) or starts a draft on empty time (components/calendar).
+// 2026-12-30: a timed event over several local days is one segment per day in the grid (never the
+// All day row); the All day row and Month create (click, drag a range), move and resize by days;
+// the open panel's times are drawn live (the draft frame, an edited event's block); from 1024 px
+// the event panel is docked on the right; no text is selected while dragging.
 
 export type CalendarView = 'week' | 'month' | 'day' | 'list';
 
@@ -103,16 +124,22 @@ export function viewRange(
 export function CalendarPage() {
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/calendar`;
+  const docked = useMediaQuery('(min-width: 1024px)');
   return (
-    <PanelLayout base={base}>
-      <CalendarContent base={base} />
-    </PanelLayout>
+    <CalendarDraftProvider docked={docked}>
+      <PanelLayout base={base} dock={docked}>
+        <CalendarContent base={base} />
+      </PanelLayout>
+    </CalendarDraftProvider>
   );
 }
 
 function CalendarContent({ base }: { base: string }) {
-  const { spaceId = '' } = useParams();
+  const { spaceId = '', eventId: openEventId, taskId: openTaskId } = useParams();
+  const panelDraft = usePanelDraft();
+  const docked = usePanelDocked();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const wide = useMediaQuery('(min-width: 768px)');
   const narrow = useNarrow();
@@ -158,15 +185,22 @@ function CalendarContent({ base }: { base: string }) {
   };
   const onCreate = (prefill?: EventPrefill) => {
     if (!canEdit) return;
+    // a panel already open (docked: the calendar stays usable) is swapped, not stacked
+    const open = openEventId !== undefined || openTaskId !== undefined;
+    const prev = (location.state as { panel?: boolean } | null)?.panel;
     void navigate(
       { pathname: eventPanelUrl(base, 'new'), search: params.toString() ? `?${params}` : '' },
-      { state: { panel: true, prefill } },
+      { state: { panel: open ? prev : true, prefill }, replace: open },
     );
   };
   const openEvent = (o: Occurrence) => {
     const l = eventLink(o.eventId, o.recurring ? o.key : undefined);
     void navigate(l.to, { state: l.state, replace: l.replace });
   };
+
+  const shown = calendar.data
+    ? { ...calendar.data, events: withPanelDraft(calendar.data.events, panelDraft) }
+    : undefined;
 
   const title =
     view === 'month'
@@ -273,16 +307,21 @@ function CalendarContent({ base }: { base: string }) {
         </div>
       ) : calendar.data ? (
         <div className="mt-4">
+          {/* the open panel's times drawn live: a new event's draft, an edited event's preview */}
           {view === 'month' ? (
             <MonthGrid
               days={days}
               month={date.slice(0, 7)}
-              data={calendar.data}
+              data={shown!}
               today={today}
               canDrag={canDrag}
+              canCreate={canEdit}
+              canTouchDrag={canEdit}
               onOpenEvent={openEvent}
               taskLink={taskLink}
+              onMove={onMove}
               onMoveTask={(task, dueDate) => moveTask.mutate({ task, dueDate })}
+              onCreate={onCreate}
             />
           ) : view === 'list' ? (
             <ListView
@@ -297,7 +336,7 @@ function CalendarContent({ base }: { base: string }) {
           ) : (
             <TimeGrid
               days={days}
-              data={calendar.data}
+              data={shown!}
               today={today}
               canDrag={canDrag}
               canCreate={canEdit}
@@ -313,6 +352,10 @@ function CalendarContent({ base }: { base: string }) {
         </div>
       ) : null}
 
+      {/* below 1024 px the bottom sheet covers the lower screen: room to scroll the draft above it */}
+      {panelDraft && !docked && (
+        <div aria-hidden="true" data-sheet-room="" className="h-[min(640px,calc(100dvh-3rem))]" />
+      )}
       <RecurringScopeDialog
         open={asking !== null}
         title={asking?.occurrence.title ?? ''}
@@ -425,8 +468,7 @@ function dropProps(
 
 interface DragState {
   id: string;
-  /** `band`: an all-day or multi-day entry of the top band, moved by whole days. */
-  mode: 'move' | 'resize' | 'band';
+  mode: 'move' | 'resize';
   x: number;
   y: number;
   col: number;
@@ -469,7 +511,44 @@ export function isoWeek(date: string): number {
   return Math.ceil(((t.getTime() - yearStart) / 86_400_000 + 1) / 7);
 }
 
-/** Week and Day: the top band and the time grid. */
+/**
+ * A segment's whole occurrence moved (whole days and minutes) or resized (its end) by the grid
+ * drag: every segment of a multi-day event moves the whole event (2026-12-30).
+ */
+function nextRange(seg: Segment, deltaMin: number, deltaDays: number, resize: boolean) {
+  const shifted = { start: seg.start, end: seg.end };
+  if (deltaDays !== 0 && !resize) {
+    shifted.start = `${addDays(seg.start.slice(0, 10), deltaDays)}${seg.start.slice(10)}`;
+    shifted.end = `${addDays(seg.end.slice(0, 10), deltaDays)}${seg.end.slice(10)}`;
+  }
+  return movedRange(shifted, deltaMin, resize);
+}
+
+/** "Wed" of a date. */
+const weekday = (date: string) => formatDay(date).slice(0, 3);
+/** The other end of a multi-day segment: "↦ ends Wed 12:45 AM" (first day), "from Tue 5:45 PM". */
+function continuation(seg: Segment): string {
+  return seg.part === 0
+    ? `↦ ends ${weekday(seg.end.slice(0, 10))} ${formatTime(seg.end)}`
+    : `from ${weekday(seg.start.slice(0, 10))} ${formatTime(seg.start)}`;
+}
+
+/** A move of an occurrence by whole days (all-day dates keep their length, timed its times). */
+function moveByDays(o: Occurrence, days: number): MoveInput {
+  const from = targetOf(o);
+  return { occurrence: o, from, to: shiftTarget(from, days) };
+}
+
+/** The key a moved occurrence has after "All events" (its new start in the event's zone). */
+function movedKey(m: MoveInput): string {
+  if (m.to.allDay) return m.to.startDate;
+  return convertLocal(m.to.start, deviceTimeZone(), m.occurrence.timezone).slice(0, 16);
+}
+
+/** A press on an empty spot (no entry, link or button under it). */
+const onEmpty = (e: { target: EventTarget }) => !(e.target as Element).closest('button, a');
+
+/** Week and Day: the All day row and the time grid. */
 function TimeGrid({
   days,
   data,
@@ -501,6 +580,7 @@ function TimeGrid({
 }) {
   const columnsRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const bandRef = useRef<HTMLElement>(null);
   const [drag, setDragState] = useState<DragState | null>(null);
   const [create, setCreateState] = useState<CreateState | null>(null);
   // the latest values for the window listeners (state updaters must stay free of side effects)
@@ -519,12 +599,17 @@ function TimeGrid({
   // swallowed until this time; a lifted event keeps its resize handle until a touch elsewhere
   const suppressClick = useRef(0);
   const [lifted, setLifted] = useState<string | null>(null);
+  // the segments of a multi-day event share the hover (2026-12-30)
+  const [hover, setHover] = useState<string | null>(null);
   const { press, pending } = useTouchPress();
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollTopNow = () => scrollRef.current?.scrollTop ?? 0;
   const now = useNowMinutes();
-  const segments = timedSegments(data.events, days);
-  const band = bandItems(data.events, days);
+  const panelDraft = usePanelDraft();
+  // the new event's draft of the open panel is drawn as the draft frame, apart from the events
+  const draftOcc = data.events.find((o) => o.eventId === DRAFT_EVENT_ID);
+  const events = data.events.filter((o) => o.eventId !== DRAFT_EVENT_ID);
+  const segments = timedSegments(events, days);
   const placed = days.map((d) => layoutDay(segments.filter((s) => s.date === d)));
   const tasksOn = (d: string) => data.tasks.filter((t) => t.dueDate === d);
   const cols = days.length;
@@ -540,6 +625,28 @@ function TimeGrid({
     return Math.min(cols - 1, Math.max(0, Math.floor(((clientX - rect.left) / rect.width) * cols)));
   };
 
+  // the All day row (2026-12-30): create (a click, a drag over days), move and resize by days
+  const bandDrag = useDayDrag({
+    rootRef: bandRef,
+    dayAt: (x) => colAt(x),
+    canMouse: canDrag,
+    canTouch: canTouchDrag,
+    canCreate,
+    onCreate: (a, b) => onCreate({ allDay: true, startDate: days[a]!, endDate: days[b]! }),
+    onCommit: (d) => {
+      const t = dragTarget(d);
+      if (t && d.occurrence) onMove({ occurrence: d.occurrence, ...t });
+    },
+  });
+  const creating = !!create || bandDrag.drag?.kind === 'create';
+  // while a new create runs, the open panel's draft is not drawn
+  const band = bandItems(applyDayDrag(creating ? events : data.events, bandDrag.drag, days), days);
+  const draftSegs =
+    draftOcc && !draftOcc.allDay && !creating
+      ? splitRange(draftOcc, toLocal(draftOcc.startsAt), toLocal(draftOcc.endsAt), days)
+      : [];
+  useNoTextSelection(!!drag || !!create || !!bandDrag.drag);
+
   // keyboard moves re-render the entry; `alt` is its id once a series move re-keyed it
   const refocus = useRef<{ eventId: string; occurrence: string; alt?: string } | null>(null);
   const expectKey = (o: Occurrence, key: string) => {
@@ -547,12 +654,7 @@ function TimeGrid({
       refocus.current = { ...refocus.current, alt: occurrenceId({ eventId: o.eventId, key }) };
   };
   const commitMove = (seg: Segment, deltaMin: number, deltaDays: number, resize: boolean) => {
-    const shifted = { start: seg.start, end: seg.end };
-    if (deltaDays !== 0 && !resize) {
-      shifted.start = `${addDays(seg.start.slice(0, 10), deltaDays)}${seg.start.slice(10)}`;
-      shifted.end = `${addDays(seg.end.slice(0, 10), deltaDays)}${seg.end.slice(10)}`;
-    }
-    const next = movedRange(shifted, deltaMin, resize);
+    const next = nextRange(seg, deltaMin, deltaDays, resize);
     const from: MoveTarget = { allDay: false, start: seg.start, end: seg.end };
     if (next.start === seg.start && next.end === seg.end) return;
     // after "All events" the occurrence has a new key (its new start in the event's zone)
@@ -560,35 +662,17 @@ function TimeGrid({
     onMove({ occurrence: seg.occurrence, from, to: { allDay: false, ...next } });
   };
 
-  // pointer drag of an event (move or resize)
-  /** An all-day or multi-day entry moved by whole days. */
+  /** An all-day entry moved by whole days (keyboard). */
   const commitBand = (o: Occurrence, days: number) => {
-    if (o.allDay) {
-      const startDate = o.startDate ?? o.startsAt.slice(0, 10);
-      const endDate = o.endDate ?? startDate;
-      expectKey(o, addDays(startDate, days));
-      onMove({
-        occurrence: o,
-        from: { allDay: true, startDate, endDate },
-        to: { allDay: true, startDate: addDays(startDate, days), endDate: addDays(endDate, days) },
-      });
-      return;
-    }
-    const start = toLocal(o.startsAt);
-    const end = toLocal(o.endsAt);
-    const shift = (l: string) => `${addDays(l.slice(0, 10), days)}${l.slice(10)}`;
-    expectKey(o, shift(toLocal(o.startsAt, o.timezone)).slice(0, 16));
-    onMove({
-      occurrence: o,
-      from: { allDay: false, start, end },
-      to: { allDay: false, start: shift(start), end: shift(end) },
-    });
+    const m = moveByDays(o, days);
+    expectKey(o, movedKey(m));
+    onMove(m);
   };
 
   const dragAt = (x: number, y: number) => {
     const d = dragRef.current;
     if (!d) return;
-    const scrolled = d.mode === 'band' ? 0 : scrollTopNow() - d.sy;
+    const scrolled = scrollTopNow() - d.sy;
     const deltaMin = snap((y - d.y + scrolled) / PX_PER_MIN);
     const col = d.mode !== 'resize' ? colAt(x) : null;
     const deltaDays = col === null ? 0 : col - d.col;
@@ -630,16 +714,11 @@ function TimeGrid({
       if (d?.touch) {
         if (d.moved || d.longPress) suppressClick.current = Date.now() + 700;
         // a lift released without moving stays lifted (handle shown) until a touch elsewhere
-        setLifted(!d.moved && d.mode !== 'band' ? d.id : null);
+        setLifted(!d.moved ? d.id : null);
         if (!d.moved) return;
       }
       if (d && d.moved) {
         if (!d.touch) justDragged.current = true;
-        if (d.mode === 'band') {
-          const b = band.find((x) => x.id === d.id);
-          if (b && d.deltaDays !== 0) commitBand(b.occurrence, d.deltaDays);
-          return;
-        }
         const seg = segments.find((s) => s.id === d.id);
         if (seg) commitMove(seg, d.deltaMin, d.deltaDays, d.mode === 'resize');
       }
@@ -761,6 +840,22 @@ function TimeGrid({
     window.addEventListener('pointerdown', clear, true);
     return () => window.removeEventListener('pointerdown', clear, true);
   }, []);
+  // the open panel's draft or event comes into view (above the bottom sheet when narrow)
+  const revealKey = panelDraft ? JSON.stringify(panelDraft) : '';
+  useEffect(() => {
+    if (!panelDraft || dragRef.current || createRef.current) return;
+    const root = rootRef.current;
+    const id = panelDraft.eventId;
+    const key = panelDraft.occurrenceKey;
+    const el =
+      id === 'new'
+        ? root?.querySelector<HTMLElement>('[data-testid="create-draft"]')
+        : ((key
+            ? root?.querySelector<HTMLElement>(`[data-occurrence="${CSS.escape(`${id}|${key}`)}"]`)
+            : null) ?? root?.querySelector<HTMLElement>(`[data-event-link="${CSS.escape(id)}"]`));
+    if (el) revealInGrid(el);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealKey]);
   const keepFocus = (eventId: string, occurrence: string) => {
     refocus.current = { eventId, occurrence };
   };
@@ -797,20 +892,41 @@ function TimeGrid({
     commitMove(seg, k[0], k[1], false);
   };
 
-  const preview = (p: Placed): { date: string; top: number; height: number } | null => {
-    if (!drag || drag.id !== p.id || !drag.moved) return null;
-    const resize = drag.mode === 'resize';
-    const startMin = resize ? p.startMin : p.startMin + drag.deltaMin;
-    const length = Math.max(15, p.endMin - p.startMin + (resize ? drag.deltaMin : 0));
-    const date = resize ? p.date : addDays(p.date, drag.deltaDays);
-    return { date, top: startMin * PX_PER_MIN, height: length * PX_PER_MIN };
+  // the dragged occurrence drawn at its new range: one preview segment per day; the segments
+  // shown now keep their elements (the pointer is on one of them) and take the preview's places
+  const dragSegs = drag ? segments.filter((s) => s.id === drag.id) : [];
+  const previewSegs =
+    drag?.moved && dragSegs[0]
+      ? splitRange(
+          dragSegs[0].occurrence,
+          ...((r) => [r.start, r.end] as const)(
+            nextRange(dragSegs[0], drag.deltaMin, drag.deltaDays, drag.mode === 'resize'),
+          ),
+          days,
+        )
+      : null;
+  const extraPreview = previewSegs ? previewSegs.slice(dragSegs.length) : [];
+
+  const preview = (p: Placed): { date: string; top: number; height: number } | null | 'hidden' => {
+    if (!previewSegs || drag?.id !== p.id) return null;
+    const pv = previewSegs[dragSegs.findIndex((s) => s.date === p.date)];
+    if (!pv) return 'hidden';
+    return {
+      date: pv.date,
+      top: pv.startMin * PX_PER_MIN,
+      height: Math.max(15, pv.endMin - pv.startMin) * PX_PER_MIN,
+    };
   };
 
   const block = (p: Placed) => {
     const o = p.occurrence;
     const past = p.date < today || (p.date === now.date && p.endMin <= now.minutes);
-    const pv = preview(p);
+    const pvAny = preview(p);
+    const hidden = pvAny === 'hidden';
+    const pv = pvAny === 'hidden' ? null : pvAny;
     const isLifted = lifted === p.id;
+    const multi = p.parts > 1;
+    const last = p.part === p.parts - 1;
     const pos = {
       top: `${pv ? pv.top : p.startMin * PX_PER_MIN}px`,
       height: `${Math.max(pv ? pv.height : (p.endMin - p.startMin) * PX_PER_MIN, 18)}px`,
@@ -821,16 +937,21 @@ function TimeGrid({
         : {}),
     };
     const unsent = o.home === 'inbox';
+    // a single event keeps its element when moved within the day (its key is its start); the
+    // later days of a multi-day event have their own
+    const key = `${o.recurring ? p.id : o.eventId}${p.part > 0 ? `@${p.part}` : ''}`;
     const chip = (
       // eslint-disable-next-line no-restricted-syntax -- raw button: row target
       <button
-        // a single event keeps its element when moved within the day (its key is its start)
-        key={o.recurring ? p.id : o.eventId}
+        key={key}
         type="button"
         data-event-link={o.eventId}
         data-occurrence={p.id}
+        data-segment={multi ? `${p.part + 1}/${p.parts}` : undefined}
         onBlur={onBlurEntry}
         aria-describedby={canDrag ? 'calendar-drag-help' : undefined}
+        onPointerEnter={multi ? () => setHover(p.id) : undefined}
+        onPointerLeave={multi ? () => setHover(null) : undefined}
         onClick={(e) => {
           if (justDragged.current || Date.now() < suppressClick.current) {
             justDragged.current = false;
@@ -874,7 +995,12 @@ function TimeGrid({
           past
             ? 'border-border-card bg-surface-raised text-muted'
             : 'border-transparent bg-primary-soft text-on-primary-soft',
+          // the days of a multi-day event read as one: square inner edges, a shared hover
+          multi && p.part > 0 && 'rounded-t-none',
+          multi && !last && 'rounded-b-none',
+          multi && hover === p.id && 'z-10 ring-1 ring-primary',
           pv && 'z-20 opacity-80 shadow-lg',
+          hidden && 'invisible',
           canDrag && 'cursor-grab',
           (canDrag || canTouchDrag) && 'select-none',
           // lifted: raised, and touch-none so the next touch on it drags instead of scrolling
@@ -889,10 +1015,26 @@ function TimeGrid({
           </span>
         </span>
         <span className="block truncate">
-          {formatTime(p.start)}
-          <span className="sr-only"> – {formatTime(p.end)}</span>
+          {!multi ? (
+            <>
+              {formatTime(p.start)}
+              <span className="sr-only"> – {formatTime(p.end)}</span>
+            </>
+          ) : p.part === 0 ? (
+            <>
+              {formatTime(p.start)} <span data-continuation="">{continuation(p)}</span>
+            </>
+          ) : (
+            <>
+              <span data-continuation="">{continuation(p)}</span>
+              <span className="sr-only">
+                {' '}
+                – {weekday(p.end.slice(0, 10))} {formatTime(p.end)}
+              </span>
+            </>
+          )}
         </span>
-        {(canDrag || isLifted) && (
+        {(canDrag || isLifted) && last && (
           <span
             aria-hidden="true"
             data-resize="true"
@@ -910,9 +1052,12 @@ function TimeGrid({
     if (!unsent) return chip;
     // the "In Inbox" link over the chip's corner: a sibling, never inside the button
     return (
-      <Fragment key={o.recurring ? p.id : o.eventId}>
+      <Fragment key={key}>
         {chip}
-        <span style={pos} className="pointer-events-none absolute z-10">
+        <span
+          style={pos}
+          className={cn('pointer-events-none absolute z-10', hidden && 'invisible')}
+        >
           <InInboxMarker
             compact
             id={o.eventId}
@@ -924,13 +1069,33 @@ function TimeGrid({
     );
   };
 
+  /** A frame without an element of its own: the new event's draft, a preview's extra day. */
+  const frame = (s: Segment, testId: string | undefined, k: string) => (
+    <div
+      key={k}
+      aria-hidden="true"
+      data-testid={testId}
+      className={cn(
+        'pointer-events-none absolute inset-x-0.5 rounded-md',
+        testId
+          ? 'z-10 bg-primary/20 ring-1 ring-primary'
+          : 'z-20 bg-primary-soft opacity-80 shadow-lg',
+      )}
+      style={{
+        top: s.startMin * PX_PER_MIN,
+        height: Math.max(18, (s.endMin - s.startMin) * PX_PER_MIN),
+      }}
+    />
+  );
+
   const template = { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` };
 
   return (
     <div
       ref={rootRef}
       data-calendar-grid
-      className="touch-pan-x touch-pan-y rounded-xl border border-border-card bg-surface-raised [-webkit-touch-callout:none]"
+      data-calendar-surface
+      className="touch-pan-x touch-pan-y rounded-xl border border-border-card bg-surface-raised select-none [-webkit-touch-callout:none]"
     >
       {canDrag && (
         <p id="calendar-drag-help" className="sr-only">
@@ -958,72 +1123,95 @@ function TimeGrid({
           ))}
         </div>
       </div>
-      <section aria-label="All day" className="flex border-b border-border">
+      <section ref={bandRef} aria-label="All day" className="flex border-b border-border">
         <div className="w-14 shrink-0 px-1 py-1 text-right text-xs text-muted">All day</div>
-        <div className="grid flex-1 gap-y-0.5 py-1" style={template}>
-          {band.map((b) => (
-            <div
-              key={b.occurrence.recurring ? b.id : b.occurrence.eventId}
-              style={{
-                gridColumn: `${days.indexOf(b.from) + 1} / ${days.indexOf(b.to) + 2}`,
-              }}
-              className="relative mx-0.5 flex min-w-0"
-            >
-              {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
-              <button
-                type="button"
-                data-event-link={b.occurrence.eventId}
-                data-occurrence={b.id}
-                aria-describedby={canDrag ? 'calendar-band-help' : undefined}
-                onBlur={onBlurEntry}
-                onKeyDown={onBandKey(b.occurrence, b.id)}
-                onPointerDown={(e: ReactPointerEvent) => {
-                  const touch = e.pointerType === 'touch';
-                  if (!(touch ? canTouchDrag : canDrag) || e.button !== 0) return;
-                  const col = colAt(e.clientX);
-                  const start = () =>
-                    setDrag({
-                      id: b.id,
-                      mode: 'band',
-                      x: e.clientX,
-                      y: e.clientY,
-                      sy: 0,
-                      col: col ?? 0,
-                      deltaMin: 0,
-                      deltaDays: 0,
-                      moved: false,
-                      ...(touch ? { touch, longPress: true } : {}),
-                    });
-                  if (touch) press(e, start);
-                  else start();
-                }}
-                onClick={(e) => {
-                  if (justDragged.current || Date.now() < suppressClick.current) {
-                    justDragged.current = false;
-                    e.preventDefault();
-                    return;
-                  }
-                  onOpenEvent(b.occurrence);
-                }}
-                className={cn(
-                  'min-w-0 flex-1 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong select-none',
-                  b.occurrence.home === 'inbox' && 'pr-16',
-                  drag?.id === b.id && drag.touch && 'relative z-20 shadow-lg ring-2 ring-primary',
-                )}
-              >
-                {b.occurrence.title}
-                <span className="sr-only">, all day</span>
-              </button>
-              {b.occurrence.home === 'inbox' && (
-                <InInboxMarker
-                  compact
-                  id={b.occurrence.eventId}
-                  title={b.occurrence.title}
-                  className="absolute top-1/2 right-1 -translate-y-1/2"
+        <div
+          data-allday-row=""
+          className={cn('grid flex-1 gap-y-0.5 py-1', canCreate && 'cursor-cell')}
+          style={template}
+          onPointerDown={bandDrag.pressEmpty}
+          onClick={bandDrag.clickEmpty}
+        >
+          {band.map((b) => {
+            const span = {
+              gridColumn: `${days.indexOf(b.from) + 1} / ${days.indexOf(b.to) + 2}`,
+            };
+            if (b.occurrence.eventId === DRAFT_EVENT_ID)
+              return (
+                <div
+                  key="draft"
+                  aria-hidden="true"
+                  data-testid="create-draft"
+                  style={span}
+                  className="pointer-events-none mx-0.5 h-5 rounded bg-primary/20 ring-1 ring-primary"
                 />
-              )}
-            </div>
-          ))}
+              );
+            const dragged = bandDrag.drag?.id === b.id;
+            const handles = canDrag || canTouchDrag;
+            return (
+              <div
+                key={b.occurrence.recurring ? b.id : b.occurrence.eventId}
+                style={span}
+                className="relative mx-0.5 flex min-w-0"
+              >
+                {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
+                <button
+                  type="button"
+                  data-event-link={b.occurrence.eventId}
+                  data-occurrence={b.id}
+                  aria-describedby={canDrag ? 'calendar-band-help' : undefined}
+                  onBlur={onBlurEntry}
+                  onKeyDown={onBandKey(b.occurrence, b.id)}
+                  onPointerDown={(e: ReactPointerEvent) =>
+                    bandDrag.pressEntry(e, b.occurrence, b.id)
+                  }
+                  onClick={(e) => {
+                    if (bandDrag.swallow()) {
+                      e.preventDefault();
+                      return;
+                    }
+                    onOpenEvent(b.occurrence);
+                  }}
+                  className={cn(
+                    'relative min-w-0 flex-1 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong select-none',
+                    b.startsBefore && 'rounded-l-none',
+                    b.endsAfter && 'rounded-r-none',
+                    canDrag && 'cursor-grab',
+                    b.occurrence.home === 'inbox' && 'pr-16',
+                    dragged && bandDrag.drag?.moved && 'z-20 opacity-80 shadow-lg',
+                    dragged &&
+                      bandDrag.drag?.touch &&
+                      'relative z-20 shadow-lg ring-2 ring-primary',
+                  )}
+                >
+                  {handles && !b.startsBefore && (
+                    <span
+                      aria-hidden="true"
+                      data-resize="start"
+                      className="absolute inset-y-0 left-0 w-2 cursor-ew-resize"
+                    />
+                  )}
+                  {b.occurrence.title}
+                  <span className="sr-only">, all day</span>
+                  {handles && !b.endsAfter && (
+                    <span
+                      aria-hidden="true"
+                      data-resize="end"
+                      className="absolute inset-y-0 right-0 w-2 cursor-ew-resize"
+                    />
+                  )}
+                </button>
+                {b.occurrence.home === 'inbox' && (
+                  <InInboxMarker
+                    compact
+                    id={b.occurrence.eventId}
+                    title={b.occurrence.title}
+                    className="absolute top-1/2 right-1 -translate-y-1/2"
+                  />
+                )}
+              </div>
+            );
+          })}
           {days.map((d, i) => (
             <ul
               key={d}
@@ -1097,6 +1285,13 @@ function TimeGrid({
                 }}
               >
                 {placed[i]!.map(block)}
+                {extraPreview
+                  .filter((s) => s.date === d)
+                  .map((s) => frame(s, undefined, `preview@${s.part}`))}
+                {/* the open panel's new event: the frame stays and follows the panel */}
+                {draftSegs
+                  .filter((s) => s.date === d)
+                  .map((s) => frame(s, 'create-draft', `draft@${s.part}`))}
                 {create && create.date === d && (create.moved || create.touch) && (
                   <div
                     aria-hidden="true"
@@ -1122,108 +1317,326 @@ function TimeGrid({
   );
 }
 
-/** Month: six weeks of day cells with events and task chips (chips drag to another day). */
+/** Month bars: the height of one lane and the top of the first one inside a week row (px). */
+const LANE_PX = 22;
+const BAR_PX = 20;
+const BARS_TOP_PX = 27;
+
+/**
+ * Month: six weeks of day cells. All-day events are bars across their days (continuing on the
+ * next week's row), timed events one entry per covered day, then deadlines and task chips (chips
+ * drag to another day). A click on a day creates an all-day event there, a drag over days one
+ * over the range; bars and entries move by days, a bar's edges resize it (2026-12-30).
+ */
 function MonthGrid({
   days,
   month,
   data,
   today,
   canDrag,
+  canCreate,
+  canTouchDrag,
   onOpenEvent,
   taskLink,
+  onMove,
   onMoveTask,
+  onCreate,
 }: {
   days: string[];
   month: string;
   data: CalendarResponse;
   today: string;
   canDrag: boolean;
+  canCreate: boolean;
+  canTouchDrag: boolean;
   onOpenEvent: (o: Occurrence) => void;
   taskLink: TaskLinkFn;
+  onMove: (m: MoveInput) => void;
   onMoveTask: (task: Task, date: string) => void;
+  onCreate: (p: EventPrefill) => void;
 }) {
-  const band = bandItems(data.events, days);
-  const timed = timedSegments(data.events, days);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const rows = useRef<(HTMLDivElement | null)[]>([]);
+  const weeks = Array.from({ length: Math.ceil(days.length / 7) }, (_, w) =>
+    days.slice(w * 7, w * 7 + 7),
+  );
+  /** The day under a pointer: its week row by height, its column by width. */
+  const dayAt = (x: number, y: number): number | null => {
+    const els = rows.current.slice(0, weeks.length);
+    let r = els.findIndex((el) => !!el && y < el.getBoundingClientRect().bottom);
+    if (r === -1) r = els.length - 1;
+    const rect = els[r]?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return null;
+    return r * 7 + Math.min(6, Math.max(0, Math.floor(((x - rect.left) / rect.width) * 7)));
+  };
+  const dd = useDayDrag({
+    rootRef,
+    dayAt,
+    canMouse: canDrag,
+    canTouch: canTouchDrag,
+    canCreate,
+    onCreate: (a, b) => onCreate({ allDay: true, startDate: days[a]!, endDate: days[b]! }),
+    onCommit: (d) => {
+      const t = dragTarget(d);
+      if (t && d.occurrence) onMove({ occurrence: d.occurrence, ...t });
+    },
+  });
+  useNoTextSelection(!!dd.drag);
+  const base =
+    dd.drag?.kind === 'create'
+      ? data.events.filter((o) => o.eventId !== DRAFT_EVENT_ID)
+      : data.events;
+  // the dragged entry stays where it is (faded; the pointer is on it), its preview is a ghost
+  const events = applyDayDrag(base, dd.drag, days);
+  const dragId = dd.drag && dd.drag.kind !== 'create' && dd.drag.moved ? dd.drag.id : undefined;
+  const timed = timedSegments(base, days);
+  const ghosts = dragId ? timedSegments(events, days).filter((s) => s.id === dragId) : [];
+  const entryClass = (id: string) =>
+    cn(
+      dragId === id && 'opacity-40',
+      dd.drag?.id === id && dd.drag.touch && 'relative z-20 shadow-lg ring-2 ring-primary',
+    );
+  const open = (o: Occurrence) => (e: { preventDefault: () => void }) => {
+    if (dd.swallow()) {
+      e.preventDefault();
+      return;
+    }
+    onOpenEvent(o);
+  };
+  const handles = canDrag || canTouchDrag;
+
   return (
-    <div className="grid grid-cols-7 overflow-hidden rounded-xl border border-border-card bg-surface-raised">
-      {days.slice(0, 7).map((d) => (
-        <div
-          key={`h-${d}`}
-          className="border-b border-border px-1 py-1 text-center text-xs text-muted"
-        >
-          {formatDay(d).slice(0, 3)}
-        </div>
-      ))}
-      {days.map((d) => {
-        const items = [
-          ...band
-            .filter((b) => b.from <= d && b.to >= d)
-            .map((b) => ({ o: b.occurrence, seg: undefined })),
-          ...timed
-            .filter((s) => s.date === d)
-            .sort((a, b) => a.startMin - b.startMin)
-            .map((s) => ({ o: s.occurrence, seg: s })),
-        ];
+    <div
+      ref={rootRef}
+      data-calendar-surface
+      data-month-grid
+      className="touch-pan-x touch-pan-y overflow-hidden rounded-xl border border-border-card bg-surface-raised select-none [-webkit-touch-callout:none]"
+    >
+      <div className="grid grid-cols-7">
+        {days.slice(0, 7).map((d) => (
+          <div
+            key={`h-${d}`}
+            className="border-b border-border px-1 py-1 text-center text-xs text-muted"
+          >
+            {formatDay(d).slice(0, 3)}
+          </div>
+        ))}
+      </div>
+      {weeks.map((week, w) => {
+        const bars = lanedBars(events, week);
+        // the dragged bar's own element, where it was
+        const held = dragId ? lanedBars(base, week).filter((b) => b.id === dragId) : [];
+        const lanes = bars.reduce((n, b) => Math.max(n, b.lane + 1), 0);
         return (
           <div
-            key={d}
-            role="group"
-            aria-label={formatDay(d)}
-            data-drop-date={d}
-            className={cn(
-              'flex min-h-24 flex-col gap-0.5 border-t border-l border-border p-1',
-              d.slice(0, 7) !== month && 'bg-surface-raised/50',
-            )}
-            {...dropProps(d, data, canDrag, onMoveTask)}
+            key={week[0]}
+            ref={(el) => {
+              rows.current[w] = el;
+            }}
+            data-week-row={w}
+            className="relative grid grid-cols-7"
           >
-            <span
-              className={cn(
-                'self-end text-xs',
-                d === today
-                  ? 'rounded-full bg-primary px-1.5 font-semibold text-on-primary'
-                  : 'text-muted',
-              )}
-            >
-              {Number(d.slice(8, 10))}
-            </span>
-            {items.map(({ o, seg }) => (
-              <div key={`${o.eventId}|${o.key}`} className="relative flex min-w-0">
-                {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
-                <button
-                  type="button"
-                  data-event-link={o.eventId}
-                  onClick={() => onOpenEvent(o)}
+            {week.map((d) => (
+              <div
+                key={d}
+                role="group"
+                aria-label={formatDay(d)}
+                data-drop-date={d}
+                onPointerDown={(e) => {
+                  if (onEmpty(e)) dd.pressEmpty(e);
+                }}
+                onClick={dd.clickEmpty}
+                className={cn(
+                  'flex min-h-24 min-w-0 flex-col gap-0.5 border-t border-l border-border p-1',
+                  d.slice(0, 7) !== month && 'bg-surface-raised/50',
+                  canCreate && 'cursor-cell',
+                )}
+                {...dropProps(d, data, canDrag, onMoveTask)}
+              >
+                <span
                   className={cn(
-                    'min-w-0 flex-1 truncate rounded px-1 text-left text-xs text-ink hover:bg-surface-raised',
-                    o.home === 'inbox' && 'pr-14',
+                    'h-5 self-end text-xs leading-5',
+                    d === today
+                      ? 'rounded-full bg-primary px-1.5 font-semibold text-on-primary'
+                      : 'text-muted',
                   )}
                 >
-                  {seg && <span className="text-muted">{formatTime(seg.start)} </span>}
-                  {o.title}
-                  <span className="sr-only">
-                    {seg ? ` until ${formatTime(seg.end)}` : ', all day'}
-                  </span>
-                </button>
-                {o.home === 'inbox' && (
-                  <InInboxMarker
-                    compact
-                    id={o.eventId}
-                    title={o.title}
-                    className="absolute top-1/2 right-0.5 -translate-y-1/2"
-                  />
-                )}
+                  {Number(d.slice(8, 10))}
+                </span>
+                {/* room for the week's bars (drawn over the cells) */}
+                {lanes > 0 && <div aria-hidden="true" style={{ height: lanes * LANE_PX - 2 }} />}
+                {timed
+                  .filter((s) => s.date === d)
+                  .sort((a, b) => a.startMin - b.startMin)
+                  .map((seg) => {
+                    const o = seg.occurrence;
+                    const k = `${seg.id}@${seg.part}`;
+                    if (o.eventId === DRAFT_EVENT_ID)
+                      return (
+                        <div
+                          key={k}
+                          aria-hidden="true"
+                          data-testid="create-draft"
+                          className="truncate rounded bg-primary/20 px-1 text-xs ring-1 ring-primary"
+                        >
+                          {formatTime(seg.start)} {o.title}
+                        </div>
+                      );
+                    return (
+                      <div key={k} className="relative flex min-w-0">
+                        {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
+                        <button
+                          type="button"
+                          data-event-link={o.eventId}
+                          data-occurrence={seg.id}
+                          onPointerDown={(e: ReactPointerEvent) => dd.pressEntry(e, o, seg.id)}
+                          onClick={open(o)}
+                          className={cn(
+                            'min-w-0 flex-1 truncate rounded px-1 text-left text-xs text-ink hover:bg-surface-raised',
+                            canDrag && 'cursor-grab',
+                            o.home === 'inbox' && 'pr-14',
+                            entryClass(seg.id),
+                          )}
+                        >
+                          {seg.part === 0 ? (
+                            <span className="text-muted">{formatTime(seg.start)} </span>
+                          ) : (
+                            <span aria-hidden="true" className="text-muted">
+                              ↦{' '}
+                            </span>
+                          )}
+                          {o.title}
+                          <span className="sr-only">
+                            {seg.parts === 1
+                              ? ` until ${formatTime(seg.end)}`
+                              : seg.part === 0
+                                ? ` until ${weekday(seg.end.slice(0, 10))} ${formatTime(seg.end)}`
+                                : `, from ${weekday(seg.start.slice(0, 10))} ${formatTime(seg.start)}`}
+                          </span>
+                        </button>
+                        {o.home === 'inbox' && (
+                          <InInboxMarker
+                            compact
+                            id={o.eventId}
+                            title={o.title}
+                            className="absolute top-1/2 right-0.5 -translate-y-1/2"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                {ghosts
+                  .filter((s) => s.date === d)
+                  .map((s) => (
+                    <div
+                      key={`ghost@${s.part}`}
+                      aria-hidden="true"
+                      data-testid="drag-preview"
+                      className="pointer-events-none truncate rounded bg-primary-soft px-1 text-xs text-on-primary-soft shadow-lg"
+                    >
+                      {s.part === 0 ? `${formatTime(s.start)} ` : '↦ '}
+                      {s.occurrence.title}
+                    </div>
+                  ))}
+                {data.projects
+                  .filter((p) => p.deadline === d)
+                  .map((p) => (
+                    <DeadlineChip key={`deadline:${p.id}`} project={p} />
+                  ))}
+                {data.tasks
+                  .filter((t) => t.dueDate === d)
+                  .map((t) => (
+                    <TaskChip key={t.id} task={t} canDrag={canDrag} taskLink={taskLink} />
+                  ))}
               </div>
             ))}
-            {data.projects
-              .filter((p) => p.deadline === d)
-              .map((p) => (
-                <DeadlineChip key={`deadline:${p.id}`} project={p} />
-              ))}
-            {data.tasks
-              .filter((t) => t.dueDate === d)
-              .map((t) => (
-                <TaskChip key={t.id} task={t} canDrag={canDrag} taskLink={taskLink} />
-              ))}
+            <div className="pointer-events-none absolute inset-x-0" style={{ top: BARS_TOP_PX }}>
+              {[
+                ...bars.map((b) => ({ b, ghost: b.id === dragId })),
+                ...held.map((b) => ({ b, ghost: false })),
+              ].map(({ b, ghost }) => {
+                const o = b.occurrence;
+                const left = week.indexOf(b.from);
+                const span = week.indexOf(b.to) - left + 1;
+                const style = {
+                  left: `${(left / 7) * 100}%`,
+                  width: `${(span / 7) * 100}%`,
+                  top: b.lane * LANE_PX,
+                  height: BAR_PX,
+                };
+                if (o.eventId === DRAFT_EVENT_ID || ghost)
+                  return (
+                    <div
+                      key={ghost ? 'ghost' : 'draft'}
+                      aria-hidden="true"
+                      data-testid={ghost ? 'drag-preview' : 'create-draft'}
+                      style={style}
+                      className="absolute px-0.5"
+                    >
+                      <div
+                        className={cn(
+                          'h-full truncate rounded px-1.5 text-xs leading-5',
+                          ghost
+                            ? 'bg-primary-soft text-on-primary-soft shadow-lg'
+                            : 'bg-primary/20 ring-1 ring-primary',
+                        )}
+                      >
+                        {ghost ? o.title : null}
+                      </div>
+                    </div>
+                  );
+                return (
+                  <div
+                    key={`${o.recurring ? b.id : o.eventId}`}
+                    style={style}
+                    className="pointer-events-auto absolute flex px-0.5"
+                  >
+                    {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
+                    <button
+                      type="button"
+                      data-event-link={o.eventId}
+                      data-occurrence={b.id}
+                      data-month-bar=""
+                      onPointerDown={(e: ReactPointerEvent) => dd.pressEntry(e, o, b.id)}
+                      onClick={open(o)}
+                      className={cn(
+                        'relative min-w-0 flex-1 truncate rounded bg-primary-soft px-1.5 text-left text-xs leading-5 text-on-primary-soft',
+                        b.startsBefore && 'rounded-l-none',
+                        b.endsAfter && 'rounded-r-none',
+                        canDrag && 'cursor-grab',
+                        o.home === 'inbox' && 'pr-14',
+                        entryClass(b.id),
+                      )}
+                    >
+                      {handles && !b.startsBefore && (
+                        <span
+                          aria-hidden="true"
+                          data-resize="start"
+                          className="absolute inset-y-0 left-0 w-2 cursor-ew-resize"
+                        />
+                      )}
+                      {o.title}
+                      <span className="sr-only">, all day</span>
+                      {handles && !b.endsAfter && (
+                        <span
+                          aria-hidden="true"
+                          data-resize="end"
+                          className="absolute inset-y-0 right-0 w-2 cursor-ew-resize"
+                        />
+                      )}
+                    </button>
+                    {o.home === 'inbox' && (
+                      <InInboxMarker
+                        compact
+                        id={o.eventId}
+                        title={o.title}
+                        className="absolute top-1/2 right-1 -translate-y-1/2"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         );
       })}
@@ -1291,9 +1704,17 @@ function ListView({
                   </li>
                 ))}
                 {segs.map((s) => (
-                  <li key={s.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
+                  <li
+                    key={`${s.id}@${s.part}`}
+                    className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm"
+                  >
                     <span className="w-24 shrink-0 text-xs tabular-nums text-muted">
-                      {formatTime(s.start)} – {formatTime(s.end)}
+                      {/* a multi-day event: its part of the day and where it continues */}
+                      {s.parts === 1
+                        ? `${formatTime(s.start)} – ${formatTime(s.end)}`
+                        : s.part === 0
+                          ? `${formatTime(s.start)} ${continuation(s)}`
+                          : continuation(s)}
                     </span>
                     {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
                     <button

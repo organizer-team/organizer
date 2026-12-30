@@ -1,8 +1,85 @@
 # Changelog
 
-## 2026-12-30 · Tests: database role race and Storybook timeouts
+## 2026-12-30 · Web: Calendar grid: multi-day timed events, interactive All day row and Month, live draft frame, docked panel
 
 Not committed yet.
+
+**Changes**
+
+- Timed events over more than one local day are shown only in the time grid, one segment per covered
+  day (shared hover and selection, the same event; "5:45 PM ↦ ends Wed 12:45 AM" / "from Tue 5:45 PM");
+  the All day row holds only all-day events; Month shows a timed multi-day event as an entry on each
+  covered day ("↦ title" after the first), List view uses the same wording. Dragging any segment moves
+  the whole event; the last segment's handle resizes the end (`lib/calendar-layout.ts` `splitRange`,
+  `timedSegments`, `lanedBars`).
+- Draft frame (`components/calendar/draft.tsx`): the event panel publishes its form's times; a new
+  event's frame (drag or click to create) stays while the panel is open and follows it (start, end,
+  dates, All day: to the All day row), removed on close, replaced on save; an existing event's block
+  follows the panel while its times are being changed. After a save the times are written into the
+  calendar cache (`placeOccurrence`), so the block does not jump back before the refetch; a drag of an
+  open event is not overridden by the panel.
+- Docked panel: from 1024 px the event panel in Calendar is a non-modal panel on the right (`Sheet`
+  `docked`, `PanelLayout` `dock`; no scrim, the calendar stays usable, Esc closes it); opening scrolls
+  the shown occurrence into view. Below 1024 px it stays the bottom sheet and the grid scrolls the frame
+  above the sheet's top (a spacer as tall as the sheet while a draft exists). Crossing 1024 px keeps the
+  calendar mounted. Other pages unchanged; a task panel opened from Calendar stays a sheet.
+- All day row (Day, Week) and Month (`useDayDrag.ts`, `day-drag.ts`): click or tap a day creates an
+  all-day event on it, press-and-drag over days creates one over the range (a draft bar that stays and
+  follows the panel); drag an event to another day (bars keep their length; a timed event in Month
+  keeps its times); drag a bar's start or end edge to change its dates; recurring events through the
+  scope dialog; viewers cannot create or drag. Month draws multi-day all-day events as bars across the
+  days, continuing over week rows. Touch: long-press (~400 ms) starts a move, resize or range; a plain
+  tap opens; a tap within 700 ms after a drag is ignored.
+- No text selection while dragging in the calendar (`user-select: none` on `[data-calendar-surface]`
+  and `body[data-calendar-dragging]`, inputs restored).
+- Tests: `calendar-layout.test.ts`, `CalendarPage.test.tsx` (segments, no All day placement, Month bars
+  over week rows, draft frame and edit preview, held PATCH and held refetch, All day and Month create,
+  move, resize, recurring scope, viewer read only in Month and the Week All day row, docked reveal, one
+  wrapper across 1024 px, no text selection); e2e `calendar-grid.spec.ts` (new, 1440 × 900) and
+  `calendar-grid-touch.spec.ts` (new: 390 × 844 sheet with the frame above it; long-press move in Month
+  at 1024 × 768 with touch, since Month does not exist below 768 px; the page clock drives the
+  long-press); `mock.ts` all-day events. Snapshots: none changed.
+- Docs: `docs/user-stories.md` (decision 72; notes on EV-03, EV-07, EV-08, EV-09, EV-11).
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (web 905, api 553, shared 241, rules 213, tokens 140, collab
+  47, auth 27, db 15, editor 11 passed; 79 s).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 29 files, 552 tests passed (37 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 237 passed, 3 skipped (72 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Strict review: three rounds, approved (round 1: an open event's block jumped back after a drag;
+  round 2: a panel time edit jumped back after its save; both fixed).
+
+**Open**
+
+- Not checked on a real phone or tablet.
+- Decision 2's "saved only on save" for an existing event: the panel still saves each time change at
+  once (its fields belong to feat/event-panel); the block follows the panel live.
+- A recurring change with "All events" or "This and following" moves only the opened occurrence at
+  once; the others follow on the refetch.
+- A timed multi-day segment has no start handle (as single-day events).
+
+## 2026-12-30 · CHANGELOG: commit line of test flakes
+
+Commit: ships with feat/calendar-grid.
+
+**Changes**
+
+- `CHANGELOG.md`: commit line of "Tests: database role race and Storybook timeouts"
+  (`e74a6c8 (fix/test-flakes)`). Nothing else changed.
+
+**Verified**
+
+- `git log main`: `e74a6c8` (merged as `f674ba1`).
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Tests: database role race and Storybook timeouts
+
+Commit: e74a6c8 (fix/test-flakes).
 
 **Changes**
 

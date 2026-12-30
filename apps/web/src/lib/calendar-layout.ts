@@ -1,5 +1,5 @@
 import type { Occurrence } from '@organizer/shared';
-import { addDays, atMinutes, minutesBetween, minutesOf, toLocal } from './time.ts';
+import { addDays, atMinutes, daysBetween, minutesBetween, minutesOf, toLocal } from './time.ts';
 
 // The Calendar's pure layout (plan section 5, step 5): timed occurrences cut into per-day segments
 // in the device zone, overlaps side by side, all-day and multi-day occurrences in the top band.
@@ -16,6 +16,9 @@ export interface Segment {
   /** The occurrence's whole local start and end (device zone). */
   start: string;
   end: string;
+  /** The segment's index among the occurrence's days (0: the first day) and their count. */
+  part: number;
+  parts: number;
 }
 
 export interface Placed extends Segment {
@@ -27,30 +30,57 @@ export interface Placed extends Segment {
 export const occurrenceId = (o: Pick<Occurrence, 'eventId' | 'key'>) => `${o.eventId}|${o.key}`;
 
 /**
- * Whether an occurrence goes to the top band: all-day, or timed and longer than one local day (it
- * covers more than one date; an end at midnight belongs to the day before).
+ * Whether an occurrence goes to the top band (the All day row): all-day occurrences only. A timed
+ * occurrence longer than one local day is split into one time-grid segment per day (2026-12-30).
  */
-export function isBandOccurrence(o: Occurrence, zone?: string): boolean {
-  if (o.allDay) return true;
-  const start = toLocal(o.startsAt, zone);
-  const end = toLocal(o.endsAt, zone);
-  const lastDay =
-    minutesOf(end) === 0 && end > start ? addDays(end.slice(0, 10), -1) : end.slice(0, 10);
-  return lastDay > start.slice(0, 10);
+export function isBandOccurrence(o: Occurrence): boolean {
+  return o.allDay;
 }
 
-/** The timed segments of one-day occurrences on `days` (device zone). */
+/** The last local day a timed range covers (an end at midnight belongs to the day before). */
+export function lastDayOf(start: string, end: string): string {
+  return minutesOf(end) === 0 && end > start ? addDays(end.slice(0, 10), -1) : end.slice(0, 10);
+}
+
+/**
+ * The per-day segments of one timed range (device-local `start` and `end`) on `days`: the first
+ * day from its start, the days between whole, the last until its end (Tue 17:45 – Wed 00:45:
+ * Tue 17:45–24:00 and Wed 00:00–00:45).
+ */
+export function splitRange(
+  o: Occurrence,
+  start: string,
+  end: string,
+  days: string[],
+  id = occurrenceId(o),
+): Segment[] {
+  const first = start.slice(0, 10);
+  const last = end > start ? lastDayOf(start, end) : first;
+  const count = daysBetween(first, last) + 1;
+  const out: Segment[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const date = addDays(first, i);
+    if (!days.includes(date)) continue;
+    const startMin = i === 0 ? minutesOf(start) : 0;
+    const endMin =
+      i === count - 1
+        ? count === 1
+          ? Math.min(startMin + Math.max(minutesBetween(start, end), 0), 1440)
+          : minutesOf(end) === 0
+            ? 1440
+            : minutesOf(end)
+        : 1440;
+    out.push({ id, occurrence: o, date, startMin, endMin, start, end, part: i, parts: count });
+  }
+  return out;
+}
+
+/** The timed segments of `days` (device zone): one per covered day of each timed occurrence. */
 export function timedSegments(events: Occurrence[], days: string[], zone?: string): Segment[] {
   const out: Segment[] = [];
   for (const o of events) {
-    if (isBandOccurrence(o, zone)) continue;
-    const start = toLocal(o.startsAt, zone);
-    const end = toLocal(o.endsAt, zone);
-    const date = start.slice(0, 10);
-    if (!days.includes(date)) continue;
-    const startMin = minutesOf(start);
-    const endMin = Math.min(startMin + Math.max(minutesBetween(start, end), 0), 1440);
-    out.push({ id: occurrenceId(o), occurrence: o, date, startMin, endMin, start, end });
+    if (o.allDay) continue;
+    out.push(...splitRange(o, toLocal(o.startsAt, zone), toLocal(o.endsAt, zone), days));
   }
   return out;
 }
@@ -99,36 +129,55 @@ export interface BandItem {
   /** First and last shown date within the range. */
   from: string;
   to: string;
+  /** The occurrence starts before / ends after the shown days (the bar continues). */
+  startsBefore?: boolean;
+  endsAfter?: boolean;
 }
 
-/** The band entries of `days`: all-day and multi-day occurrences clipped to the range. */
-export function bandItems(events: Occurrence[], days: string[], zone?: string): BandItem[] {
+/** The band entries of `days`: all-day occurrences clipped to the range. */
+export function bandItems(events: Occurrence[], days: string[]): BandItem[] {
   const first = days[0];
   const last = days[days.length - 1];
   if (!first || !last) return [];
   const out: BandItem[] = [];
   for (const o of events) {
-    if (!isBandOccurrence(o, zone)) continue;
-    let from: string;
-    let to: string;
-    if (o.allDay) {
-      from = o.startDate ?? o.startsAt.slice(0, 10);
-      to = o.endDate ?? from;
-    } else {
-      const start = toLocal(o.startsAt, zone);
-      const end = toLocal(o.endsAt, zone);
-      from = start.slice(0, 10);
-      to = minutesOf(end) === 0 ? addDays(end.slice(0, 10), -1) : end.slice(0, 10);
-    }
+    if (!o.allDay) continue;
+    const from = o.startDate ?? o.startsAt.slice(0, 10);
+    const to = o.endDate ?? from;
     if (to < first || from > last) continue;
     out.push({
       id: occurrenceId(o),
       occurrence: o,
       from: from < first ? first : from,
       to: to > last ? last : to,
+      startsBefore: from < first,
+      endsAfter: to > last,
     });
   }
   return out.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : 1));
+}
+
+export interface LanedBar extends BandItem {
+  /** The bar's row inside its week (0: the top lane). */
+  lane: number;
+}
+
+/**
+ * The bars of one week (Month, the All day row): all-day occurrences clipped to `days`, each in the
+ * first lane free over its days, so a multi-day bar spans its columns and continues on the next
+ * week's row.
+ */
+export function lanedBars(events: Occurrence[], days: string[]): LanedBar[] {
+  const lanes: string[][] = [];
+  return bandItems(events, days).map((b) => {
+    let lane = lanes.findIndex((l) => l.every((d) => d < b.from || d > b.to));
+    if (lane === -1) {
+      lane = lanes.length;
+      lanes.push([]);
+    }
+    for (let d = b.from; d <= b.to; d = addDays(d, 1)) lanes[lane]!.push(d);
+    return { ...b, lane };
+  });
 }
 
 /** The dates of `n` days from `start`. */

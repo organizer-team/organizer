@@ -142,6 +142,39 @@ function updateOccurrence(
   );
 }
 
+/**
+ * Draws an occurrence at saved panel times in every cached calendar range (until the refetch), so
+ * the Calendar never shows the old times between a panel save and the refreshed list (2026-12-30).
+ * `key` null: every occurrence of a single event.
+ */
+export function placeOccurrence(
+  qc: QueryClient,
+  spaceId: string,
+  eventId: string,
+  key: string | null,
+  t: EventTimes,
+) {
+  const device = deviceTimeZone();
+  updateOccurrence(
+    qc,
+    spaceId,
+    (o) => o.eventId === eventId && (key === null || o.key === key),
+    t.allDay
+      ? {
+          allDay: true,
+          startDate: t.startDate,
+          endDate: t.endDate,
+          startsAt: `${t.startDate}T00:00:00.000Z`,
+          endsAt: `${addDays(t.endDate, 1)}T00:00:00.000Z`,
+        }
+      : {
+          allDay: false,
+          startsAt: toInstant(t.start, device).toISOString(),
+          endsAt: toInstant(t.end, device).toISOString(),
+        },
+  );
+}
+
 /** A move of one occurrence: the new device-local times (timed) or dates (all-day). */
 export type MoveTarget =
   | { allDay: false; start: string; end: string }
