@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-30 · User stories: sidebar drop and "Send to…"
+
+Not committed yet.
+
+**Changes**
+
+- `docs/user-stories.md`: added decisions 73–78 (decided 2026-12-29) and epic `Send to` (`SN-01`–`SN-06`) covering web sidebar drop targets (Tasks, Calendar, Resources, Inbox, Projects, Areas), single- and multi-item moves with kind change and carry-over (explicit exception to decision 59 / capture-classify decision 7), Projects/Areas chips picker linking, Inbox confirmation with per-device "Don't ask again" resettable in Settings, "Send to…" (`S` on web, long-press menu on mobile), permissions/states/conflicts/offline, Open/Undo behaviour, and backend notes (existing routes plus `move-batch` and two-step atomicity caveats); updated `v1 scope summary` and `Draft screen list` (`S-03`, `S-34`, `S-43`, `S-44`).
+- `docs/architecture/capture-classify.md`: added the decision-7 exception note in section 1 (decision table row 7) and section 5.4 for sidebar drop and "Send to…" to Tasks, Calendar, or Resources.
+
+**Verified**
+
+- `./node_modules/.bin/prettier --check docs/user-stories.md docs/architecture/capture-classify.md CHANGELOG.md` (exit 0; `All matched files use Prettier code style!`; wall < 1 s)
+- `git status --short` (only `docs/architecture/capture-classify.md`, `docs/user-stories.md`, and `CHANGELOG.md` modified; no code changes)
+- Docs-only change; no automated test suite applies.
+
+**Open**
+
+- Implementation of `SN-01`–`SN-06` (web and mobile); consider adding `POST /api/items/move-batch` if per-item `move` calls for batch return to Inbox or Resources root become a bottleneck.
+
 ## 2026-12-30 · Event panel follow-ups, sidebar polish, and Ctrl+K flake fix
 
 Not committed yet.
