@@ -29,7 +29,14 @@ const Description = z.string().max(10000);
 export const ProjectStatus = z.enum(['active', 'completed']);
 export type ProjectStatus = z.infer<typeof ProjectStatus>;
 
-/** A project: holds only links. `position` orders the Active list. */
+/** A card column of the Projects (Active) and Areas lists (0011): 0 left, 1 right. */
+export const CardColumn = z.union([z.literal(0), z.literal(1)]);
+export type CardColumn = z.infer<typeof CardColumn>;
+
+/**
+ * A project: holds only links. `column` and `position` order the Active list (manual order:
+ * column, position).
+ */
 export const Project = z.object({
   ...EntityBase,
   title: z.string(),
@@ -38,17 +45,19 @@ export const Project = z.object({
   status: ProjectStatus,
   completedAt: Timestamp.nullable(),
   position: z.string(),
+  column: CardColumn,
   /** Last activity: the project's own changes and link adds/removes (no version of its own). */
   activityAt: Timestamp,
 });
 export type Project = z.infer<typeof Project>;
 
-/** A PARA area: flat, holds only links. `position` orders the Areas list. */
+/** A PARA area: flat, holds only links. `column` and `position` order the Areas list. */
 export const Area = z.object({
   ...EntityBase,
   title: z.string(),
   description: z.string(),
   position: z.string(),
+  column: CardColumn,
   /** Last activity: the area's own changes and link adds/removes (no version of its own). */
   activityAt: Timestamp,
 });
@@ -308,8 +317,13 @@ export const MoveFolderBody = z.strictObject({
 });
 export type MoveFolderBody = z.infer<typeof MoveFolderBody>;
 
-/** `POST /api/projects/:id/move` and `/api/areas/:id/move`: reorder in their list. */
-export const ReorderBody = z.strictObject({ position: Position });
+/**
+ * `POST /api/projects/:id/move` and `/api/areas/:id/move`: reorder in their list and/or move to the
+ * other card column (0011). At least one of them; a new `column` without `position` appends to it.
+ */
+export const ReorderBody = z
+  .strictObject({ position: Position.optional(), column: CardColumn.optional() })
+  .refine((b) => b.position !== undefined || b.column !== undefined);
 export type ReorderBody = z.infer<typeof ReorderBody>;
 
 /** `POST /api/projects/:id/complete` and `…/reopen`. */

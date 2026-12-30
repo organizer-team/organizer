@@ -200,7 +200,16 @@ export function applyLiveMessage(
     if (qc.isMutating({ mutationKey: entityMutationKey(kind, m.id) }) > 0) return;
     if (isPending(kind, m.id)) return;
     const cached = cachedVersion(qc, m.id, keysFor(kind, m.id, m.spaceId));
-    if (m.version !== null && cached !== null && cached >= m.version && op === 'updated') return;
+    // a card column change makes no version (0011): a project or area at the cached version is
+    // still refetched, only an older event is skipped
+    const columned = kind === 'project' || kind === 'area';
+    if (
+      m.version !== null &&
+      cached !== null &&
+      (columned ? cached > m.version : cached >= m.version) &&
+      op === 'updated'
+    )
+      return;
   }
   for (const queryKey of keysFor(kind, m.id, m.spaceId)) void qc.invalidateQueries({ queryKey });
   for (const owner of linkOwnersFor(kind))

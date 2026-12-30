@@ -288,9 +288,12 @@ export function useMoveContainer(spaceId: string, kind: ContainerKind) {
   const qc = useQueryClient();
   const prefix = listKey(spaceId, plural[kind]);
   return useMutation({
-    mutationFn: (v: { id: string; position: string; toIndex: number }) =>
+    mutationFn: (v: { id: string; position: string; column?: 0 | 1 }) =>
       api.request('POST', `/api/${plural[kind]}/${v.id}/move`, {
-        body: { position: v.position },
+        body:
+          v.column === undefined
+            ? { position: v.position }
+            : { position: v.position, column: v.column },
         schema: kind === 'project' ? Project : Area,
       }),
     onMutate: (v) =>
@@ -302,12 +305,21 @@ export function useMoveContainer(spaceId: string, kind: ContainerKind) {
             return p?.sort === 'manual' && p.status !== 'completed';
           })
           .forEach(([key]) =>
-            updateListItems<{ id: string; position: string }>(qc, key, (items) => {
-              const moving = items.find((i) => i.id === v.id);
-              if (!moving) return items;
-              const rest = items.filter((i) => i.id !== v.id);
-              rest.splice(v.toIndex, 0, { ...moving, position: v.position });
-              return rest;
+            // the manual order is (column, position, id), 0011
+            updateListItems<{ id: string; position: string; column: number }>(qc, key, (items) => {
+              if (!items.some((i) => i.id === v.id)) return items;
+              const sortKey = (i: { id: string; position: string; column: number }) =>
+                [i.column, i.position, i.id] as const;
+              return items
+                .map((i) =>
+                  i.id === v.id ? { ...i, position: v.position, column: v.column ?? i.column } : i,
+                )
+                .sort((x, y) => {
+                  const [a, b] = [sortKey(x), sortKey(y)];
+                  if (a[0] !== b[0]) return a[0] - b[0];
+                  if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1;
+                  return a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0;
+                });
             }),
           ),
       ),

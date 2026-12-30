@@ -533,6 +533,57 @@ describe.skipIf(!adminUrl)('live updates over SSE (real database)', () => {
     sm.close();
   });
 
+  it('a card column move (0011) sends project.updated / area.updated with the same version', async () => {
+    const owner = await mint('col-owner');
+    const member = await mint('col-member');
+    const space = await newSpace(owner, 'Columns');
+    await join(owner, space, member, 'col-member');
+    const project = (
+      await call('POST', '/api/projects', owner, { spaceId: space, title: 'P' })
+    ).json() as {
+      id: string;
+      version: number;
+      column: number;
+    };
+    const area = (
+      await call('POST', '/api/areas', owner, { spaceId: space, title: 'A' })
+    ).json() as {
+      id: string;
+      version: number;
+      column: number;
+    };
+    expect([project.column, area.column]).toEqual([0, 0]);
+    const sm = await ready(member);
+    for (const [kind, obj] of [
+      ['project', project],
+      ['area', area],
+    ] as const) {
+      // column only: appended to the empty right column, whose first key 'a0' equals the card's
+      // current key, so only the column changes: no new version, still a notification
+      let res = await call('POST', `/api/${kind}s/${obj.id}/move`, owner, { column: 1 });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ column: 1, position: 'a0', version: obj.version });
+      await sm.next((m) => m.type === `${kind}.updated` && 'id' in m && m.id === obj.id);
+      expect(
+        sm.messages.filter((m) => m.type === `${kind}.updated` && 'id' in m && m.id === obj.id),
+      ).toEqual([{ type: `${kind}.updated`, id: obj.id, spaceId: space, version: obj.version }]);
+      // the same move again is a no-op: no message
+      res = await call('POST', `/api/${kind}s/${obj.id}/move`, owner, { column: 1 });
+      expect(res.statusCode).toBe(200);
+    }
+    // a later change proves the stream is current: nothing arrived for the no-op moves
+    const marker = (
+      await call('POST', '/api/areas', owner, { spaceId: space, title: 'M' })
+    ).json() as {
+      id: string;
+    };
+    await sm.next((m) => m.type === 'area.created' && 'id' in m && m.id === marker.id);
+    for (const obj of [project, area]) {
+      expect(sm.messages.filter((m) => 'id' in m && m.id === obj.id)).toHaveLength(1);
+    }
+    sm.close();
+  });
+
   it('i: app.close() resolves with open streams and ends them', async () => {
     const other = await buildApp({
       config,

@@ -361,6 +361,7 @@ export function e2eProject(n: number, title: string, spaceId = FAMILY) {
     status: 'active',
     completedAt: null,
     position: `a${n}`,
+    column: 0,
     activityAt: TS,
   };
 }
@@ -482,6 +483,17 @@ function occurrences(state: ApiState, from: string, to: string) {
   return out.sort((a, b) => (String(a.startsAt) < String(b.startsAt) ? -1 : 1));
 }
 
+/** Projects / areas in a list's order: manual = (column, position); title; others by position. */
+function sortCards(cards: Record<string, unknown>[], sort: string | null) {
+  const key = (p: Record<string, unknown>) =>
+    sort === 'title'
+      ? String(p.title)
+      : sort === 'manual' || sort === null
+        ? `${Number(p.column ?? 0)}:${String(p.position)}`
+        : String(p.position);
+  return [...cards].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+}
+
 /** Content routes of the lists step; null when not handled. */
 async function contentRoute(
   state: ApiState,
@@ -494,14 +506,13 @@ async function contentRoute(
   if (/^\/api\/spaces\/[^/]+\/projects$/.test(path) && method === 'GET') {
     if (url.searchParams.get('status') === 'completed') return page([]);
     const sort = url.searchParams.get('sort');
-    const key = (p: Record<string, unknown>) => String(sort === 'title' ? p.title : p.position);
-    const items = [...state.projects].sort((a, b) => (key(a) < key(b) ? -1 : 1));
+    const items = sortCards(state.projects, sort);
     if (url.searchParams.get('order') === 'desc' && sort !== 'manual') items.reverse();
     return page(items.map((p) => ({ ...p, ...card })));
   }
   if (/^\/api\/spaces\/[^/]+\/areas$/.test(path) && method === 'GET')
     return page(
-      state.areas.map((a) => ({
+      sortCards(state.areas, url.searchParams.get('sort')).map((a) => ({
         ...a,
         openTasks: [],
         openTaskCount: 0,
@@ -690,10 +701,24 @@ async function contentRoute(
     state.writes.push({ method, path, body });
     return { status: 201, body: p };
   }
-  const move = /^\/api\/projects\/([^/]+)\/move$/.exec(path);
+  const move = /^\/api\/(projects|areas)\/([^/]+)\/move$/.exec(path);
   if (move && method === 'POST') {
-    const p = state.projects.find((x) => x.id === move[1]);
-    if (p) p.position = (body as { position: string }).position;
+    const all = move[1] === 'projects' ? state.projects : state.areas;
+    const p = all.find((x) => x.id === move[2]);
+    const b = body as { position?: string; column?: number };
+    if (p) {
+      if (b.column !== undefined) p.column = b.column;
+      if (b.position !== undefined) p.position = b.position;
+      else {
+        // a new column without a position appends to it
+        const last = all
+          .filter((x) => x !== p && x.column === p.column)
+          .map((x) => String(x.position))
+          .sort()
+          .pop();
+        p.position = `${last ?? 'a'}V`;
+      }
+    }
     state.writes.push({ method, path, body });
     return { status: 200, body: p };
   }
@@ -1168,6 +1193,7 @@ export function e2eArea(n: number, title: string, spaceId = FAMILY) {
     title,
     description: '',
     position: `a${n}`,
+    column: 0,
     activityAt: TS,
   };
 }

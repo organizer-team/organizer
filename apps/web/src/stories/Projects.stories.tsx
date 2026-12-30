@@ -28,6 +28,17 @@ const compact: Story = { render: screen({}, { sort: 'deadline', order: 'asc', vi
 const empty: Story = {
   render: screen({ 'GET /api/spaces/:id/projects': { items: [], nextCursor: null } }),
 };
+/** One column below 600 px of list width: the left group, the thin divider, the right group. */
+const narrow: Story = {
+  render: screen(),
+  decorators: [
+    (Story) => (
+      <div style={{ width: 390 }}>
+        <Story />
+      </div>
+    ),
+  ],
+};
 const loading: Story = { render: screen({ 'GET /api/spaces/:id/projects': 'loading' }) };
 const failed: Story = { render: screen({ 'GET /api/spaces/:id/projects': 'error' }) };
 const completed: Story = {
@@ -46,6 +57,8 @@ export const CompactLightCalm: Story = { ...compact, ...lightCalm };
 export const CompactLightVivid: Story = { ...compact, ...lightVivid };
 export const CompactDarkCalm: Story = { ...compact, ...darkCalm };
 export const CompactDarkVivid: Story = { ...compact, ...darkVivid };
+export const NarrowLightCalm: Story = { ...narrow, ...lightCalm };
+export const NarrowDarkCalm: Story = { ...narrow, ...darkCalm };
 export const EmptyLightCalm: Story = { ...empty, ...lightCalm };
 export const EmptyLightVivid: Story = { ...empty, ...lightVivid };
 export const EmptyDarkCalm: Story = { ...empty, ...darkCalm };

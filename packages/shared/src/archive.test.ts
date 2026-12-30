@@ -69,6 +69,7 @@ describe('archive answers', () => {
       status: 'active',
       completedAt: null,
       position: 'a0',
+      column: 0,
       activityAt: '2027-01-01T00:00:00.000Z',
     };
     expect(ArchiveProjectResult.parse({ object: project, affected: 1, shared: 2 }).affected).toBe(

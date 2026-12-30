@@ -102,7 +102,7 @@ describe('applyLiveMessage', () => {
     await running;
   });
 
-  it('own edit: skipped when every cached copy already has that version', () => {
+  it('own edit: skipped when every cached copy already has a newer version', () => {
     const qc = createQueryClient();
     const key = [...listKey(S, 'projects'), {}];
     qc.setQueryData(key, {
@@ -111,13 +111,28 @@ describe('applyLiveMessage', () => {
     });
     applyLiveMessage(
       qc,
-      { type: 'project.updated', id: P, spaceId: S, version: 4 },
+      { type: 'project.updated', id: P, spaceId: S, version: 3 },
       { meId: undefined },
     );
     expect(stale(qc, key)).toBe(false);
     applyLiveMessage(
       qc,
       { type: 'project.updated', id: P, spaceId: S, version: 5 },
+      { meId: undefined },
+    );
+    expect(stale(qc, key)).toBe(true);
+  });
+
+  it('a card column move (no new version, 0011) of a project or area still refetches the lists', () => {
+    const qc = createQueryClient();
+    const key = [...listKey(S, 'projects'), { sort: 'manual' }];
+    qc.setQueryData(key, {
+      pages: [{ items: [project(1, { version: 4 })], nextCursor: null }],
+      pageParams: [null],
+    });
+    applyLiveMessage(
+      qc,
+      { type: 'project.updated', id: P, spaceId: S, version: 4 },
       { meId: undefined },
     );
     expect(stale(qc, key)).toBe(true);

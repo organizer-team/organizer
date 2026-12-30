@@ -50,6 +50,7 @@ export interface Areas {
   activity_at: Generated<Timestamp>;
   archived_at: Timestamp | null;
   archived_by: string | null;
+  column: Generated<number>;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
@@ -246,6 +247,7 @@ export interface Projects {
   activity_at: Generated<Timestamp>;
   archived_at: Timestamp | null;
   archived_by: string | null;
+  column: Generated<number>;
   completed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;

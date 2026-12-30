@@ -1311,6 +1311,82 @@ begin
   delete from test.notices;
 end $$;
 
+-- Card columns (0011): "column" is 0 or 1; a column move makes no version, no revision and no
+-- changed_fields (like activity_at), but still notifies <kind>.updated; editors write it, viewers cannot.
+select test.as_user('a');
+do $$
+declare sp uuid := gen_random_uuid(); pr uuid; ar uuid; v int; r int;
+begin
+  insert into spaces (id, title) values (sp, 'Columns');
+  perform test.add_member(sp, test.id('b'), 'viewer');
+  perform test.add_member(sp, test.id('c'), 'editor');
+  insert into projects (space_id, title, "column") values (sp, 'Col', 1) returning id into pr;
+  insert into areas (space_id, title) values (sp, 'Col') returning id into ar;
+  perform test.check((select "column" from projects where id = pr) = 1
+                     and (select "column" from areas where id = ar) = 0,
+                     'organizer_app may insert a project''s column; it defaults to 0 (left)');
+  perform test.fails_c(format('update projects set "column" = 2 where id = %L', pr),
+                       'a project column is 0 or 1', '23514', 'projects_column_check');
+  perform test.fails_c(format('update areas set "column" = -1 where id = %L', ar),
+                       'an area column is 0 or 1', '23514', 'areas_column_check');
+  delete from test.notices;
+  perform test.as_user('c');
+  select version into v from projects where id = pr;
+  select count(*) into r from revisions where entity_id = pr;
+  update projects set "column" = 0 where id = pr;
+  perform test.check((select "column" from projects where id = pr) = 0, 'an editor moves a project to another column');
+  perform test.check((select version from projects where id = pr) = v
+                     and (select count(*) from revisions where entity_id = pr) = r,
+                     'a column move makes no version and no revision');
+  perform test.one_notice(test.n('project.updated', pr, sp, v), 'a column move alone notifies project.updated');
+  update projects set "column" = 1, position = 'a1' where id = pr;
+  perform test.check((select changed_fields from revisions where entity_id = pr and version = v + 1) = array['position'],
+                     'a move with a new position: one version, column not in changed_fields');
+  delete from test.notices;
+  update areas set "column" = 1 where id = ar;
+  perform test.check((select version from areas where id = ar) = 1
+                     and (select count(*) from revisions where entity_id = ar) = 1,
+                     'an area column move makes no version and no revision');
+  perform test.one_notice(test.n('area.updated', ar, sp, 1), 'a column move alone notifies area.updated');
+  perform test.as_user('b');
+  perform test.zero_rows(format('update areas set "column" = 0 where id = %L', ar),
+                         'a viewer cannot change an area''s column (RLS)');
+  perform test.as_admin();
+  perform test.check((select "column" from areas where id = ar) = 1, 'the viewer''s update changed nothing');
+  delete from test.notices;
+end $$;
+
+-- Card columns (0011): archived projects and areas are read only for "column"; restoring an active
+-- version over a completed project appends it like a reopen, to the column with fewer active cards.
+select test.as_user('c');
+do $$
+declare sp uuid; pr uuid; ar uuid; p0 uuid; p1 uuid; pz uuid; n int;
+begin
+  select id into sp from spaces where title = 'Columns';
+  insert into projects (space_id, title, "column") values (sp, 'Arch', 0) returning id into pr;
+  insert into areas (space_id, title, "column") values (sp, 'Arch', 0) returning id into ar;
+  update projects set archived_at = now() where id = pr;
+  update areas set archived_at = now() where id = ar;
+  perform test.fails_c(format('update projects set "column" = 1 where id = %L', pr),
+                       'an archived project''s column cannot change', '55000', 'archived');
+  perform test.fails_c(format('update areas set "column" = 1 where id = %L', ar),
+                       'an archived area''s column cannot change', '55000', 'archived');
+  -- live projects of the space: the earlier "Col" (column 1); add two on the left and one to complete
+  insert into projects (space_id, title, "column", position) values (sp, 'L0', 0, 'a0') returning id into p0;
+  insert into projects (space_id, title, "column", position) values (sp, 'L1', 0, 'a5') returning id into p1;
+  insert into projects (space_id, title, "column", position) values (sp, 'Z', 0, 'a9') returning id into pz;
+  update projects set status = 'completed', completed_at = now() where id = pz;
+  -- active now: left L0, L1; right Col: the right column is shorter
+  n := restore_revision('project', pz, 1);
+  perform test.check((select status = 'active' and "column" = 1
+                             and position > (select max(position) from projects
+                                              where space_id = sp and status = 'active' and "column" = 1 and id <> pz)
+                        from projects where id = pz),
+                     'restoring an active version over a completed project appends it to the shorter column');
+  perform test.as_admin();
+  delete from test.notices;
+end $$;
+
 reset role;
 -- restore the real sender, identical to schema.sql
 create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void

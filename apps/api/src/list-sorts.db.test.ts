@@ -302,7 +302,8 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
     });
 
     const keyOf = {
-      manual: (r: Obj) => r.position,
+      // 0011: the manual order is card column, then position
+      manual: (r: Obj) => `${r.column as number}|${r.position}`,
       deadline: (r: Obj) => r.deadline as string | null,
       title: titleKey,
       updated: (r: Obj) => r.activityAt as string,
@@ -437,6 +438,145 @@ describe.skipIf(!adminUrl)('list sorts and card data: projects, areas (real data
       for (const query of [`cursor=${doneCursor}`, `status=completed&cursor=${activeCursor}`]) {
         const res = await call('GET', `/api/spaces/${t.space}/projects?${query}`, t.viewer);
         expect([query, ...err(res)]).toEqual([query, 400, { error: 'invalid_request' }]);
+      }
+    });
+  });
+
+  describe('card columns (0011)', () => {
+    let t: Awaited<ReturnType<typeof team>>;
+    const move = (kind: string, id: string, body: object) =>
+      call('POST', `/api/${kind}/${id}/move`, t.editor, body);
+    const manualIds = async (kind: string, limit = 100) =>
+      ids(await allPages(t.viewer, `/api/spaces/${t.space}/${kind}`, limit));
+
+    beforeAll(async () => {
+      t = await team('cols');
+    });
+
+    it('create appends to the column with fewer cards (ties: left); lists return column', async () => {
+      for (const kind of ['projects', 'areas']) {
+        const made: Obj[] = [];
+        for (const title of ['one', 'two', 'three']) {
+          made.push(await create(t.editor, kind, { spaceId: t.space, title }));
+        }
+        expect(made.map((o) => o.column)).toEqual([0, 1, 0]);
+        // move "two" to the left: right is now empty, so the next card goes right
+        expect((await move(kind, made[1]!.id, { column: 0 })).statusCode).toBe(200);
+        const next = await create(t.editor, kind, { spaceId: t.space, title: 'four' });
+        expect(next.column).toBe(1);
+        const list = await allPages(t.viewer, `/api/spaces/${t.space}/${kind}`, 100);
+        expect(list.map((o) => [o.title, o.column])).toEqual([
+          ['one', 0],
+          ['three', 0],
+          ['two', 0],
+          ['four', 1],
+        ]);
+      }
+    });
+
+    it('move: column alone appends to it, column with position, position alone; bad bodies 400', async () => {
+      const list = await allPages(t.viewer, `/api/spaces/${t.space}/areas`, 100);
+      const [one, three, two, four] = list;
+      // column only: appended after the last card of the right column
+      let res = await move('areas', one!.id, { column: 1 });
+      expect(res.statusCode).toBe(200);
+      const moved = json(res);
+      expect(moved.column).toBe(1);
+      expect(moved.position > four!.position).toBe(true);
+      expect(await manualIds('areas')).toEqual([three!.id, two!.id, four!.id, one!.id]);
+      // column and position: to the top of the left column
+      const top = 'Zz'; // before every 'a…' key
+      expect(top < three!.position).toBe(true);
+      res = await move('areas', four!.id, { column: 0, position: top });
+      expect([res.statusCode, json(res).column, json(res).position]).toEqual([200, 0, top]);
+      expect(await manualIds('areas')).toEqual([four!.id, three!.id, two!.id, one!.id]);
+      // position alone keeps the column
+      res = await move('areas', one!.id, { position: 'a0' });
+      expect([res.statusCode, json(res).column]).toEqual([200, 1]);
+      for (const body of [
+        {},
+        { column: 2 },
+        { column: '1' },
+        { column: null },
+        { position: '!' },
+      ]) {
+        const r = await move('areas', one!.id, body);
+        expect([JSON.stringify(body), r.statusCode]).toEqual([JSON.stringify(body), 400]);
+      }
+      // a viewer cannot move
+      res = await call('POST', `/api/areas/${one!.id}/move`, t.viewer, { column: 0 });
+      expect(res.statusCode).toBe(403);
+    });
+
+    it('reopen appends to the shorter column; a completed project cannot be moved', async () => {
+      const before = await allPages(t.viewer, `/api/spaces/${t.space}/projects`, 100);
+      // projects: one, three, two (left) and four (right)
+      const done = before[0]!;
+      let res = await call('POST', `/api/projects/${done.id}/complete`, t.editor, {
+        baseVersion: done.version,
+      });
+      expect(res.statusCode).toBe(200);
+      const completed = json(res);
+      res = await move('projects', done.id, { column: 1 });
+      expect(err(res)).toEqual([422, { error: 'invalid_request' }]);
+      // now left has 2 (three, two), right 1 (four): reopening goes right, at its end
+      res = await call('POST', `/api/projects/${done.id}/reopen`, t.editor, {
+        baseVersion: completed.version,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(json(res).column).toBe(1);
+      expect((await manualIds('projects')).at(-1)).toBe(done.id);
+    });
+
+    it('manual order is column, position, id; the cursor crosses the column boundary', async () => {
+      for (const kind of ['projects', 'areas']) {
+        const all = await allPages(t.viewer, `/api/spaces/${t.space}/${kind}`, 100);
+        const want = expectedOrder(all, (r) => `${r.column as number}|${r.position}`, false);
+        expect(ids(all)).toEqual(want);
+        expect(all.some((r) => r.column === 0) && all.some((r) => r.column === 1)).toBe(true);
+        for (const limit of [1, 2, 3]) expect(await manualIds(kind, limit)).toEqual(want);
+      }
+      // a manual cursor from before the columns (key = position only) is 400
+      const any = (await allPages(t.viewer, `/api/spaces/${t.space}/areas`, 100))[0]!;
+      const old = Buffer.from(JSON.stringify(['manual', 'asc', any.position, any.id])).toString(
+        'base64url',
+      );
+      const res = await call('GET', `/api/spaces/${t.space}/areas?cursor=${old}`, t.viewer);
+      expect(err(res)).toEqual([400, { error: 'invalid_request' }]);
+    });
+
+    it('an archived area or project cannot change its column (409 archived)', async () => {
+      for (const kind of ['areas', 'projects']) {
+        const a = await create(t.editor, kind, { spaceId: t.space, title: 'Archived' });
+        const res = await call('POST', `/api/${kind}/${a.id}/archive`, t.editor, {
+          baseVersion: a.version,
+        });
+        expect(res.statusCode).toBe(200);
+        const other = a.column === 0 ? 1 : 0;
+        for (const body of [{ column: other, position: a.position }, { column: other }]) {
+          expect([kind, ...err(await move(kind, a.id, body))]).toEqual([
+            kind,
+            409,
+            { error: 'archived' },
+          ]);
+        }
+      }
+    });
+
+    it('other sorts ignore the columns', async () => {
+      for (const kind of ['projects', 'areas']) {
+        const all = await allPages(t.viewer, `/api/spaces/${t.space}/${kind}`, 100);
+        for (const order of ['asc', 'desc'] as const) {
+          const want = expectedOrder(all, titleKey, order === 'desc');
+          for (const limit of [1, 100]) {
+            const got = await allPages(
+              t.viewer,
+              `/api/spaces/${t.space}/${kind}?sort=title&order=${order}`,
+              limit,
+            );
+            expect(ids(got)).toEqual(want);
+          }
+        }
       }
     });
   });
