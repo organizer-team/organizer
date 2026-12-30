@@ -1999,14 +1999,14 @@ begin
   update areas set title = 'Carol area 2' where title = 'Carol area';
   get diagnostics n1 = row_count;
   update entities set title = 'Carol doc 2' where title = 'Carol doc';
-  set constraints t9_entity_revision immediate;
   get diagnostics n2 = row_count;
+  set constraints t9_entity_revision immediate;
   update entities set title = 'Build X 2' where id = test.id('task_team');
-  set constraints t9_entity_revision immediate;
   get diagnostics n3 = row_count;
-  update entities set title = 'Carol event 2' where title = 'Carol event';
   set constraints t9_entity_revision immediate;
+  update entities set title = 'Carol event 2' where title = 'Carol event';
   get diagnostics n4 = row_count;
+  set constraints t9_entity_revision immediate;
   update projects set title = 'Carol project 2' where title = 'Carol project';
   get diagnostics n5 = row_count;
   perform test.check(n1 = 1 and n2 = 1 and n3 = 1 and n4 = 1 and n5 = 1,
