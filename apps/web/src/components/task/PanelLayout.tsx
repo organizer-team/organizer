@@ -102,11 +102,14 @@ export function PanelLayout({
   base,
   owner,
   home,
+  dock = false,
   children,
 }: {
   base: string;
   owner?: Owner;
   home?: 'inbox';
+  /** The Calendar from 1024 px: the event panel is docked on the right, the screen narrows. */
+  dock?: boolean;
   children: ReactNode;
 }) {
   const params = useParams();
@@ -128,9 +131,10 @@ export function PanelLayout({
     return undefined;
   }, [taskId]);
   const context: PanelContext = { base, owner, home };
+  // one tree whether docked or not (only the classes change), so the screen never remounts
   return (
-    <div className="min-w-0">
-      {children}
+    <div className={dock ? 'flex min-w-0 items-start gap-4' : 'min-w-0'}>
+      <div className={dock ? 'min-w-0 flex-1' : 'contents'}>{children}</div>
       <Outlet context={context} />
     </div>
   );

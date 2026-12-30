@@ -93,6 +93,7 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 69. (decided 2026-12-29) **Sidebar order:** "Space": Inbox, Tasks, Projects, Areas, Resources; "Views": Agenda, Calendar, Activity; the same in the rail and the drawer.
 70. (decided 2026-12-29, amends 26 and 45) **Two card columns on Projects and Areas:** the Active projects and the areas show their cards in two independent columns (Compact and Detailed), each stacked without gaps; where two columns do not fit (below ~600 px of list width) one column: the whole left column, a thin divider line, the whole right column. With Manual a card belongs to a column (left or right) with a position in it; the manual order is (column, position), stored on the server and shared with every member (migration 0011: `column` on `projects` and `areas`, backfilled so card i of the old order is in column i % 2). Dragging moves a card within its column or into the other one at any position (an empty column still accepts drops; in one column the divider separates the groups and stays a drop target); keyboard drag: left/right change the column (one column: up/down past the divider). A new card and a reopened project go to the end of the column with fewer cards (ties: left). Other sorts ignore the columns and fill them automatically (each next card into the shorter column), without dragging; the Completed group stays one column. Drag feedback in every sortable list: the dragged item follows the pointer, the others slide aside live and a semi-transparent placeholder shows where it will land (no target frame); Esc or a drop outside restores the order; with reduced motion there is no slide animation. A column move alone makes no new version; other members see it live.
 71. (decided 2026-12-30) **One app date picker:** no native date input anywhere (task due date, repeat end date, event start and end dates, project and escalation deadlines, the Activity range, the "Ask me" sheet). A text field shows the date in the device locale's numeric format; typing is allowed and parsed on blur or Enter (the locale order or `YYYY-MM-DD`); invalid or out-of-range text keeps the old value with an inline error. Its calendar opens inline under the field inside a sheet (the sheet grows) and elsewhere as a popover anchored to the field that flips above it, shifts sideways and never leaves the viewport (a window shorter than the calendar scrolls inside it). The week starts on the user's Week start preference; today is marked; arrows, PageUp/PageDown (Shift: a year), Home/End, Enter and Esc work; every day is labelled for screen readers. Time fields stay native.
+72. (decided 2026-12-30) **Calendar grid:** a timed event over more than one local day is drawn only in the time grid, one segment per covered day (Tue 17:45 – Wed 00:45: Tue 17:45–24:00 and Wed 00:00–00:45; "↦ ends Wed 00:45" / "from Tue 17:45"; the segments share hover and selection and open the same event; dragging any of them moves the whole event, the last one's bottom edge resizes its end); the All day row holds only all-day events; in Month it is an entry on each covered day. The open event panel's times are drawn live: a new event's draft frame stays while the create panel is open and follows its start, end, dates and All day (an all-day draft in the All day row or as a Month bar), is removed on close and replaced by the event when it is created; an existing event's block moves and resizes with the panel's times. From ~1024 px the Calendar's event panel is docked on the right (no scrim, the calendar stays usable and narrows); below it stays the bottom sheet and the grid scrolls the draft above the sheet's top edge; other pages keep their panels. The All day row and Month create (a click or tap on a day: an all-day event there; a drag over days: over the range), move (by whole days; all-day bars keep their length, a timed event dropped on another day in Month keeps its times; the same day sends nothing) and resize (a bar's start or end edge); recurring events ask for the scope; viewers cannot; on touch a long-press starts a move, resize or range, a tap opens or creates. Month draws all-day events as bars across their days, continued on the next week row. No calendar surface selects text while dragging.
 
 ---
 
@@ -1434,6 +1435,8 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Web status:** not done: All day and Multi-day in the panel, all-day and multi-day events in the Calendar's top band and the Agenda (2026-12-25); open: a timed event crossing midnight is drawn in the top band, not continued in the next column.
 
+**Note (2026-12-30, decision 72, c3 and c4):** a timed event that crosses midnight is continued in the next day's column (one segment per covered day, with "↦ ends …" / "from …"), never in the All day row; in Month it is an entry on each covered day; all-day multi-day events are one bar across their days in Week and Month (Month: continued on the next week row). The Agenda is unchanged.
+
 ### EV-04 Time zones
 **As a** member working across time zones, **I want** event times shown correctly for me, **so that** I don't miss meetings.
 
@@ -1502,6 +1505,8 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Web status:** not done: Month view (six weeks, today highlighted, events, task chips with done struck through, chips dragged to another day), Today / ‹ / ›, live updates, "Couldn’t load the calendar" with Retry (2026-12-25); open: "+N more", the type filter, task checkboxes, project deadlines, the empty text.
 
+**Note (2026-12-30, decision 72):** Month is interactive: a click or tap on a day creates an all-day event there, a drag over days one over the range (a draft bar follows the panel); bars and entries move by days (a timed event keeps its times), a bar's start or end edge resizes it; recurring events ask for the scope; on touch a long-press starts the move (closes "no long-press move in Month"). Month only exists from 768 px.
+
 ### EV-08 Calendar week and day views
 **As a** member, **I want** week and day views, **so that** I can see my schedule hour by hour.
 
@@ -1519,6 +1524,8 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 **Touch model (web, 2026-12-29, Day / Week / Month):** a swipe always scrolls (native, `touch-action: pan-x pan-y`); a tap on an event opens it; a tap on empty time does nothing; a long-press (400 ms, a short vibration where available) on empty time starts a draft that a drag extends and the release opens as the new event form; a long-press on an event lifts it: drag to move, the bottom handle to resize, saved as a mouse drag (recurring scope dialog); a finger that moves before the long-press scrolls instead; a lift released in place stays lifted until a touch elsewhere, a scroll or 4 s idle; near the grid's edges a drag auto-scrolls; mouse unchanged; the event panel's time fields stay the non-drag way. EV-09 c1 on touch: a long-press, not a tap.
 
+**Note (2026-12-30, decision 72):** from ~1024 px the Calendar's event panel (create and edit) is docked on the right, the calendar beside it stays usable (another event or a new draft can be opened from it); opening scrolls the draft or event into view; below ~1024 px it is the bottom sheet and the grid scrolls the draft above the sheet's top edge. No text is selected while dragging anywhere in the calendar.
+
 ### EV-09 Create an event from the calendar
 **As an** editor or owner, **I want** to create an event by clicking the calendar, **so that** the time is filled in for me.
 
@@ -1532,6 +1539,8 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 **Platform:** both (drag-select: web) · **Priority:** Must
 
 **Web status:** not done: a click or tap on empty time in Week / Day opens a one-hour event, a drag opens it with that range; the list view's + opens an all-day event; viewers get nothing (2026-12-25); open: empty days in Month and the all-day strip.
+
+**Note (2026-12-30, decision 72, c2 done on the web):** a click (tap) on a day in the All day row or in Month opens an all-day event on that day, a drag over days one over the range; the draft frame (the time grid, the All day row, Month) stays while the create panel is open and follows its times, dates and All day; it is removed on close and replaced by the event on create.
 
 ### EV-10 Delete an event
 **As an** editor or owner, **I want** to delete an event, **so that** cancelled things disappear, with a chance to undo.
@@ -1562,6 +1571,8 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 **Platform:** web · **Priority:** Should
 
 **Web status:** done (2026-12-25): drag to move (15-minute snap, across days) and resize by the bottom edge, keyboard (arrows 15 min / 1 day, Shift+arrows resize), task chips dragged to another day, recurring scope choice, optimistic with rollback and the toast, "Event moved" / "Due date changed" with Undo (none for "This and following"), all-day and multi-day items moved by days (drag, ←/→), a weekly or monthly rule follows a cross-day "All events" / "This and following" move, a change by someone else since the calendar was drawn rolls back with "Updated by … — your change was not applied", viewers cannot drag.
+
+**Note (2026-12-30, decision 72):** a multi-day timed event moves as a whole from any of its day segments; its last segment's bottom edge resizes its end (the first segment has no start handle). The All day row and Month move bars by days and resize them by their start or end edge (recurring: the scope dialog); Month moves timed events by days with their times kept. While the panel is open the edited event's block follows its time fields (each change saves at once, as before).
 
 ### Could
 - EV-12 Location field.

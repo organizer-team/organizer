@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
 import { EventPanelRoute, TaskPanelRoute } from '../components/task/PanelLayout.tsx';
@@ -942,10 +943,14 @@ describe('Calendar on touch screens (2026-12-29)', () => {
     hold();
     // window.innerHeight is 768 in jsdom: 760 is inside the bottom edge zone
     move(250, 760);
-    const before = parseFloat(ev.style.top);
+    // the preview's place in the week: past midnight it continues on the next day (2026-12-30)
+    const place = () =>
+      (Number(/translateX\((-?[\d.]+)%\)/.exec(ev.style.transform)?.[1] ?? 0) / 100) * px(1440) +
+      parseFloat(ev.style.top);
+    const before = place();
     hold(500);
     expect(grid.scrollTop).toBeGreaterThan(0);
-    expect(parseFloat(ev.style.top)).toBeGreaterThan(before);
+    expect(place()).toBeGreaterThan(before);
     up(250, 760);
     vi.useRealTimers();
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -1142,5 +1147,599 @@ describe('Calendar on touch screens (2026-12-29)', () => {
         endLocal: '2030-01-16T11:00',
       }),
     );
+  });
+});
+
+/** An all-day occurrence over `startDate`–`endDate` (end inclusive). */
+const allDay = (n: number, startDate: string, endDate: string, over: Partial<Occurrence> = {}) =>
+  occ(n, startDate, endDate, {
+    allDay: true,
+    key: startDate,
+    startDate,
+    endDate,
+    startsAt: `${startDate}T00:00:00.000Z`,
+    endsAt: `${endDate}T00:00:00.000Z`,
+    ...over,
+  });
+const MONTH = `/s/${S}/calendar?view=month&date=2030-01-16`;
+/** Month (Monday start): six week rows of 100 px from 2029-12-31, the columns 100 px wide. */
+function monthRects() {
+  const base = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const row = this.getAttribute('data-week-row');
+    if (row === null) return base.call(this);
+    const top = Number(row) * 100;
+    return {
+      x: 0,
+      y: top,
+      left: 0,
+      top,
+      width: 700,
+      height: 100,
+      right: 700,
+      bottom: top + 100,
+      toJSON: () => ({}),
+    };
+  });
+}
+/** The centre of a Month day (row, column). */
+const cell = (row: number, col: number): [number, number] => [col * 100 + 50, row * 100 + 50];
+
+describe('Calendar: multi-day timed events (2026-12-30)', () => {
+  const late = () => occ(1, '2030-01-15T17:45', '2030-01-16T00:45', { title: 'Late show' });
+
+  it('Tue 17:45 – Wed 00:45: two segments with the continuation, nothing in All day', async () => {
+    calendarServer({ events: [late()] });
+    const { router } = renderAt(WEEK);
+    const first = await block(/^Late show,\s*5:45 PM ↦ ends Wed 12:45 AM/);
+    const second = screen.getByRole('button', { name: /^Late show,\s*from Tue 5:45 PM/ });
+    expect(first.style.top).toBe(`${px(17 * 60 + 45)}px`);
+    expect(first.style.height).toBe(`${px(6 * 60 + 15)}px`);
+    expect(second.style.top).toBe('0px');
+    expect(second.style.height).toBe(`${px(45)}px`);
+    expect(within(screen.getByRole('group', { name: 'Tue, Jan 15' })).getByText(/Late show/));
+    expect(within(screen.getByRole('group', { name: 'Wed, Jan 16' })).getByText(/Late show/));
+    const band = screen.getByRole('region', { name: 'All day' });
+    expect(within(band).queryByRole('button')).toBeNull();
+    // the segments share the hover and open the same event
+    fireEvent.pointerEnter(second);
+    expect(first).toHaveClass('ring-1');
+    expect(second).toHaveClass('ring-1');
+    fireEvent.pointerLeave(second);
+    expect(first).not.toHaveClass('ring-1');
+    await userEvent.click(second);
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5001)}`),
+    );
+  });
+
+  it('dragging the second day’s segment moves the whole event by a day', async () => {
+    const { calls } = calendarServer({ events: [late()] });
+    renderAt(WEEK);
+    const second = await block(/^Late show,\s*from Tue/);
+    drag(second, [250, 10], [350, 10]);
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startLocal: '2030-01-16T17:45',
+        endLocal: '2030-01-17T00:45',
+      }),
+    );
+  });
+
+  it('only the last segment resizes; it changes the whole event’s end', async () => {
+    const { calls } = calendarServer({ events: [late()] });
+    renderAt(WEEK);
+    const first = await block(/^Late show,\s*5:45 PM/);
+    expect(first.querySelector('[data-resize]')).toBeNull();
+    const second = screen.getByRole('button', { name: /^Late show,\s*from Tue/ });
+    drag(second.querySelector('[data-resize]')!, [250, px(45)], [250, px(105)]);
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startLocal: '2030-01-15T17:45',
+        endLocal: '2030-01-16T01:45',
+      }),
+    );
+  });
+
+  it('Month: a timed multi-day event is an entry on each covered day', async () => {
+    calendarServer({ events: [occ(1, '2030-01-15T20:00', '2030-01-17T09:00', { title: 'Trip' })] });
+    renderAt(MONTH);
+    for (const d of ['Tue, Jan 15', 'Wed, Jan 16', 'Thu, Jan 17'])
+      expect(
+        await within(await screen.findByRole('group', { name: d })).findByRole('button', {
+          name: /Trip/,
+        }),
+      ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Trip/ })).toHaveLength(3);
+  });
+});
+
+describe('Calendar: Month bars and no text selection (2026-12-30)', () => {
+  it('a multi-day all-day event is one bar per week row, across its days', async () => {
+    calendarServer({ events: [allDay(1, '2030-01-18', '2030-01-22', { title: 'Trip' })] });
+    renderAt(MONTH);
+    const bars = await screen.findAllByRole('button', { name: 'Trip, all day' });
+    expect(bars).toHaveLength(2);
+    const [a, b] = bars.map((el) => el.parentElement!);
+    // Fri–Sun of the third week row, then Mon–Tue of the fourth
+    expect(a!.style.left).toBe(`${(4 / 7) * 100}%`);
+    expect(a!.style.width).toBe(`${(3 / 7) * 100}%`);
+    expect(b!.style.left).toBe('0%');
+    expect(b!.style.width).toBe(`${(2 / 7) * 100}%`);
+    expect(bars[0]).toHaveClass('rounded-r-none');
+    expect(bars[1]).toHaveClass('rounded-l-none');
+    expect(bars[0]!.closest('[data-week-row]')).toHaveAttribute('data-week-row', '2');
+    expect(bars[1]!.closest('[data-week-row]')).toHaveAttribute('data-week-row', '3');
+  });
+
+  it('the grids select no text; the page selects none while dragging', async () => {
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { view } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    const grid = view.container.querySelector('[data-calendar-grid]')!;
+    expect(grid).toHaveAttribute('data-calendar-surface');
+    expect(grid).toHaveClass('select-none');
+    fireEvent.pointerDown(ev, { clientX: 250, clientY: 100, button: 0, pointerId: 1 });
+    expect(document.body).toHaveAttribute('data-calendar-dragging');
+    fireEvent.pointerUp(window, { clientX: 250, clientY: 100, pointerId: 1 });
+    expect(document.body).not.toHaveAttribute('data-calendar-dragging');
+    const css = readFileSync('src/styles.css', 'utf8');
+    expect(css).toMatch(
+      /\[data-calendar-surface\],\s*body\[data-calendar-dragging\] \{\s*-webkit-user-select: none;\s*user-select: none;/,
+    );
+    expect(css).toMatch(
+      /:is\(input, textarea, \[contenteditable='true'\]\)[^{]*\{\s*-webkit-user-select: text;/,
+    );
+  });
+});
+
+describe('Calendar: the draft frame follows the panel (2026-12-30)', () => {
+  it('a dragged draft stays while the panel is open and follows its times and All day', async () => {
+    calendarServer({});
+    renderAt(WEEK);
+    const wed = await screen.findByRole('group', { name: 'Wed, Jan 16' });
+    drag(wed, [250, px(8 * 60)], [250, px(10 * 60)]);
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    const frame = await within(wed).findByTestId('create-draft');
+    expect(frame.style.top).toBe(`${px(8 * 60)}px`);
+    expect(frame.style.height).toBe(`${px(120)}px`);
+    fireEvent.change(within(panel).getByLabelText('End time'), { target: { value: '11:30' } });
+    await waitFor(() =>
+      expect(within(wed).getByTestId('create-draft').style.height).toBe(`${px(210)}px`),
+    );
+    fireEvent.change(within(panel).getByLabelText('Start time'), { target: { value: '13:00' } });
+    // the start moves the frame and keeps the length
+    await waitFor(() =>
+      expect(within(wed).getByTestId('create-draft').style.top).toBe(`${px(13 * 60)}px`),
+    );
+    expect(within(wed).getByTestId('create-draft').style.height).toBe(`${px(210)}px`);
+    await userEvent.click(within(panel).getByRole('checkbox', { name: 'All day' }));
+    const band = screen.getByRole('region', { name: 'All day' });
+    await waitFor(() => expect(within(band).getByTestId('create-draft')).toBeInTheDocument());
+    expect(within(wed).queryByTestId('create-draft')).toBeNull();
+    // closing removes it
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close event' }));
+    await waitFor(() => expect(screen.queryByTestId('create-draft')).toBeNull());
+  });
+
+  it('saving replaces the draft by the event', async () => {
+    const { rows } = calendarServer({});
+    const created = sampleEvent({
+      id: uuid(5100),
+      spaceId: S,
+      title: 'Planning',
+      startLocal: '2030-01-16T08:00',
+      endLocal: '2030-01-16T10:00',
+      timezone: ZONE,
+    });
+    rows.set(created.id, created);
+    server.use(http.post(`${API}/api/events`, () => HttpResponse.json(created, { status: 201 })));
+    const { router } = renderAt(WEEK);
+    const wed = await screen.findByRole('group', { name: 'Wed, Jan 16' });
+    drag(wed, [250, px(8 * 60)], [250, px(10 * 60)]);
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    expect(await within(wed).findByTestId('create-draft')).toBeInTheDocument();
+    await userEvent.type(within(panel).getByRole('textbox', { name: 'Title' }), 'Planning{Enter}');
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${created.id}`),
+    );
+    await waitFor(() => expect(screen.queryByTestId('create-draft')).toBeNull());
+  });
+
+  it('editing an event’s times moves its block live; it stays there until the list refetches', async () => {
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    renderAt(WEEK);
+    await userEvent.click(await block(/^Event 1/));
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    const start = await within(panel).findByLabelText('Start time');
+    // the calendar refetch after the PATCH waits for an answer the test releases
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let held = 0;
+    server.use(
+      http.get(`${API}/api/spaces/${S}/calendar`, async () => {
+        held += 1;
+        await gate;
+      }),
+    );
+    const tops: string[] = [];
+    fireEvent.change(start, { target: { value: '14:00' } });
+    await waitFor(() => expect(held).toBeGreaterThan(0));
+    for (let i = 0; i < 5; i += 1) {
+      tops.push((await block(/^Event 1/)).style.top);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    release();
+    await waitFor(() => expect(within(panel).getByLabelText('Start time')).toHaveValue('14:00'));
+    tops.push((await block(/^Event 1/)).style.top);
+    expect(new Set(tops)).toEqual(new Set([`${px(14 * 60)}px`]));
+  });
+});
+
+describe('Calendar: the docked panel (2026-12-30)', () => {
+  it('from 1024 px the event panel is docked: no scrim, the calendar stays usable', async () => {
+    calendarServer({
+      events: [
+        occ(1, '2030-01-16T09:00', '2030-01-16T10:00'),
+        occ(2, '2030-01-17T09:00', '2030-01-17T10:00'),
+      ],
+    });
+    const { router } = renderAt(WEEK);
+    await userEvent.click(await block(/^Event 1/));
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    expect(panel).toHaveAttribute('data-docked-panel');
+    expect(panel).toHaveAttribute('aria-modal', 'false');
+    expect(screen.queryByTestId('sheet-scrim')).toBeNull();
+    // the calendar beside it still opens another event
+    await userEvent.click(await block(/^Event 2/));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5002)}`),
+    );
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Event details' }), { key: 'Escape' });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar`));
+  });
+
+  it('below 1024 px it stays the bottom sheet', async () => {
+    mockMatchMedia({ width: 900 });
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    renderAt(WEEK);
+    await userEvent.click(await block(/^Event 1/));
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    expect(panel).not.toHaveAttribute('data-docked-panel');
+    expect(screen.getByTestId('sheet-scrim')).toBeInTheDocument();
+  });
+});
+
+describe('Calendar: All day row and Month are interactive (2026-12-30)', () => {
+  const panelDates = async () => {
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    return {
+      panel,
+      start: within(panel).getByLabelText('Start date').getAttribute('data-value'),
+      end: within(panel).queryByLabelText('End date')?.getAttribute('data-value') ?? null,
+      allDay: (within(panel).getByRole('checkbox', { name: 'All day' }) as HTMLInputElement)
+        .checked,
+    };
+  };
+
+  it('All day row: a click creates a one-day all-day event, a drag a range', async () => {
+    calendarServer({});
+    const { router } = renderAt(WEEK);
+    const thu = await screen.findByRole('list', { name: 'Tasks Thu, Jan 17' });
+    await userEvent.pointer({
+      keys: '[MouseLeft]',
+      target: thu,
+      coords: { clientX: 350, clientY: 10 },
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/new`));
+    expect(await panelDates()).toMatchObject({ start: '2030-01-17', allDay: true });
+    const band = screen.getByRole('region', { name: 'All day' });
+    expect(within(band).getByTestId('create-draft').style.gridColumn).toBe('4 / 5');
+    // a drag Tue → Thu
+    const tue = screen.getByRole('list', { name: 'Tasks Tue, Jan 15' });
+    drag(tue, [150, 10], [350, 10]);
+    await waitFor(async () =>
+      expect(await panelDates()).toMatchObject({
+        start: '2030-01-15',
+        end: '2030-01-17',
+        allDay: true,
+      }),
+    );
+    expect(within(band).getByTestId('create-draft').style.gridColumn).toBe('2 / 5');
+  });
+
+  it('All day row: dragging a bar’s end edge resizes it, its start edge too', async () => {
+    const { calls } = calendarServer({ events: [allDay(1, '2030-01-15', '2030-01-16')] });
+    renderAt(WEEK);
+    const bar = await block(/^Event 1\s*,\s*all day/);
+    drag(bar.querySelector('[data-resize="end"]')!, [295, 10], [495, 10]);
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startDate: '2030-01-15',
+        endDate: '2030-01-18',
+      }),
+    );
+    drag(
+      (await block(/^Event 1\s*,\s*all day/)).querySelector('[data-resize="start"]')!,
+      [105, 10],
+      [5, 10],
+    );
+    await waitFor(() =>
+      expect(calls[1]?.body).toEqual({
+        baseVersion: 8,
+        startDate: '2030-01-14',
+        endDate: '2030-01-18',
+      }),
+    );
+  });
+
+  it('Month: a click on a day creates there; a drag over days creates over the range', async () => {
+    monthRects();
+    calendarServer({});
+    renderAt(MONTH);
+    const thu = await screen.findByRole('group', { name: 'Thu, Jan 24' });
+    await userEvent.pointer({
+      keys: '[MouseLeft]',
+      target: thu,
+      coords: { clientX: cell(3, 3)[0], clientY: cell(3, 3)[1] },
+    });
+    expect(await panelDates()).toMatchObject({ start: '2030-01-24', allDay: true });
+    expect(await screen.findByTestId('create-draft')).toBeInTheDocument();
+    // Mon Jan 21 → Wed Jan 23, then on into the next week row: Tue Jan 29
+    drag(screen.getByRole('group', { name: 'Mon, Jan 21' }), cell(3, 0), cell(4, 1));
+    await waitFor(async () =>
+      expect(await panelDates()).toMatchObject({ start: '2030-01-21', end: '2030-01-29' }),
+    );
+    // the draft bar spans both week rows
+    expect(screen.getAllByTestId('create-draft')).toHaveLength(2);
+  });
+
+  it('Month: a click on an event opens it', async () => {
+    monthRects();
+    calendarServer({ events: [allDay(1, '2030-01-18', '2030-01-18')] });
+    const { router } = renderAt(MONTH);
+    await userEvent.click(await screen.findByRole('button', { name: 'Event 1, all day' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5001)}`),
+    );
+  });
+
+  it('Month: a bar moves to another week keeping its length; its end edge resizes it', async () => {
+    monthRects();
+    const { calls } = calendarServer({ events: [allDay(1, '2030-01-18', '2030-01-19')] });
+    renderAt(MONTH);
+    const bar = await screen.findByRole('button', { name: 'Event 1, all day' });
+    drag(bar, cell(2, 4), cell(3, 4));
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startDate: '2030-01-25',
+        endDate: '2030-01-26',
+      }),
+    );
+    const moved = await screen.findByRole('button', { name: 'Event 1, all day' });
+    drag(moved.querySelector('[data-resize="end"]')!, cell(3, 5), cell(4, 0));
+    await waitFor(() =>
+      expect(calls[1]?.body).toEqual({
+        baseVersion: 8,
+        startDate: '2030-01-25',
+        endDate: '2030-01-28',
+      }),
+    );
+  });
+
+  it('Month: a timed event dropped on another day keeps its times; the same day sends nothing', async () => {
+    monthRects();
+    const { calls } = calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    renderAt(MONTH);
+    const entry = await screen.findByRole('button', { name: /Event 1\s*until 10:00 AM/ });
+    drag(entry, cell(2, 2), [cell(2, 2)[0] + 20, cell(2, 2)[1]]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
+    drag(entry, cell(2, 2), cell(2, 4));
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startLocal: '2030-01-18T09:00',
+        endLocal: '2030-01-18T10:00',
+      }),
+    );
+  });
+
+  it('Month: a recurring event asks for the scope', async () => {
+    monthRects();
+    rruleOf.set(uuid(5001), 'FREQ=WEEKLY;BYDAY=FR');
+    const { calls } = calendarServer({
+      events: [allDay(1, '2030-01-18', '2030-01-18', { recurring: true })],
+    });
+    renderAt(MONTH);
+    drag(await screen.findByRole('button', { name: 'Event 1, all day' }), cell(2, 4), cell(2, 5));
+    const dialog = await screen.findByRole('dialog', { name: 'Change a repeating event' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Only this event' }));
+    await waitFor(() =>
+      expect(calls[0]).toEqual({
+        method: 'PATCH',
+        path: `/api/events/${uuid(5001)}/occurrences/2030-01-18`,
+        body: {
+          baseVersion: 7,
+          scope: 'this',
+          startDate: '2030-01-19',
+          endDate: '2030-01-19',
+        },
+      }),
+    );
+    rruleOf.delete(uuid(5001));
+  });
+
+  it('viewer: no create, move or resize in the All day row or Month', async () => {
+    monthRects();
+    const viewer = sampleSpaces[2]!.id;
+    const { calls } = calendarServer({ events: [allDay(1, '2030-01-18', '2030-01-19')] }, viewer);
+    const { router } = renderAt(`/s/${viewer}/calendar?view=month&date=2030-01-16`);
+    const bar = await screen.findByRole('button', { name: 'Event 1, all day' });
+    expect(bar.querySelector('[data-resize]')).toBeNull();
+    drag(bar, cell(2, 4), cell(3, 4));
+    const thu = screen.getByRole('group', { name: 'Thu, Jan 24' });
+    drag(thu, cell(3, 3), cell(3, 5));
+    fireEvent.click(thu, { clientX: cell(3, 3)[0], clientY: cell(3, 3)[1] });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
+    expect(router.state.location.pathname).toBe(`/s/${viewer}/calendar`);
+    expect(screen.queryByTestId('create-draft')).toBeNull();
+  });
+
+  it('touch: a long-press moves a Month bar, a tap opens it, a tap on a day creates', async () => {
+    monthRects();
+    const { calls } = calendarServer({ events: [allDay(1, '2030-01-18', '2030-01-18')] });
+    const { router } = renderAt(MONTH);
+    const bar = await screen.findByRole('button', { name: 'Event 1, all day' });
+    const touch = { pointerType: 'touch', pointerId: 7, button: 0, isPrimary: true };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    fireEvent.pointerDown(bar, { ...touch, clientX: cell(2, 4)[0], clientY: cell(2, 4)[1] });
+    act(() => vi.advanceTimersByTime(450));
+    expect(bar).toHaveClass('ring-2');
+    fireEvent.pointerMove(window, { ...touch, clientX: cell(2, 6)[0], clientY: cell(2, 6)[1] });
+    fireEvent.pointerUp(window, { ...touch, clientX: cell(2, 6)[0], clientY: cell(2, 6)[1] });
+    // the click after the long-press is swallowed
+    fireEvent.click(bar);
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar`);
+    // later, a tap on a day (no long-press) creates there
+    act(() => vi.advanceTimersByTime(800));
+    const fri = screen.getByRole('group', { name: 'Fri, Jan 25' });
+    fireEvent.pointerDown(fri, { ...touch, clientX: cell(3, 4)[0], clientY: cell(3, 4)[1] });
+    fireEvent.pointerUp(window, { ...touch, clientX: cell(3, 4)[0], clientY: cell(3, 4)[1] });
+    fireEvent.click(fri, { clientX: cell(3, 4)[0], clientY: cell(3, 4)[1] });
+    vi.useRealTimers();
+    await waitFor(() =>
+      expect(calls[0]?.body).toEqual({
+        baseVersion: 7,
+        startDate: '2030-01-20',
+        endDate: '2030-01-20',
+      }),
+    );
+    expect(await panelDates()).toMatchObject({ start: '2030-01-25', allDay: true });
+  });
+});
+
+describe('Calendar: review fixes (2026-12-30)', () => {
+  it('docked panel open: a drag of that event stays at its new place while the PATCH runs', async () => {
+    const { calls } = calendarServer({
+      events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')],
+    });
+    renderAt(WEEK);
+    await userEvent.click(await block(/^Event 1/));
+    expect(await screen.findByRole('dialog', { name: 'Event details' })).toHaveAttribute(
+      'data-docked-panel',
+    );
+    // the PATCH waits for an answer the test releases
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    let held = 0;
+    server.use(
+      http.patch(`${API}/api/events/:id`, async () => {
+        held += 1;
+        await gate;
+      }),
+    );
+    drag(await block(/^Event 1/), [250, 100], [250, 148]);
+    await waitFor(() => expect(held).toBe(1));
+    expect((await block(/^Event 1/)).style.top).toBe(`${px(600)}px`);
+    release();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((await block(/^Event 1/)).style.top).toBe(`${px(600)}px`);
+  });
+
+  it('List: a multi-day timed event shows where it continues on each day', async () => {
+    mockMatchMedia({ width: 500 });
+    calendarServer({ events: [occ(1, '2030-01-15T17:45', '2030-01-16T00:45')] });
+    renderAt(`/s/${S}/calendar?view=list&date=2030-01-14`);
+    const tue = await screen.findByRole('region', { name: 'Tue, Jan 15' });
+    expect(within(tue).getByText('5:45 PM ↦ ends Wed 12:45 AM')).toBeInTheDocument();
+    const wed = screen.getByRole('region', { name: 'Wed, Jan 16' });
+    expect(within(wed).getByText('from Tue 5:45 PM')).toBeInTheDocument();
+  });
+
+  it('viewer: the Week All day row creates, moves and resizes nothing', async () => {
+    const viewer = sampleSpaces[2]!.id;
+    const { calls } = calendarServer({ events: [allDay(1, '2030-01-15', '2030-01-16')] }, viewer);
+    const { router } = renderAt(`/s/${viewer}/calendar?view=week&date=2030-01-16`);
+    const bar = await block(/^Event 1\s*,\s*all day/);
+    expect(bar.querySelector('[data-resize]')).toBeNull();
+    drag(bar, [150, 10], [450, 10]);
+    const thu = screen.getByRole('list', { name: 'Tasks Thu, Jan 17' });
+    drag(thu, [350, 10], [550, 10]);
+    fireEvent.click(thu, { clientX: 350, clientY: 10 });
+    // a fixed wait only to check that nothing happens
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([]);
+    expect(router.state.location.pathname).toBe(`/s/${viewer}/calendar`);
+    expect(screen.queryByTestId('create-draft')).toBeNull();
+  });
+
+  it('a click on empty time keeps its one-hour draft frame while the panel is open', async () => {
+    calendarServer({});
+    renderAt(WEEK);
+    const wed = await screen.findByRole('group', { name: 'Wed, Jan 16' });
+    drag(wed, [250, px(14 * 60)], [250, px(14 * 60)]);
+    await screen.findByRole('dialog', { name: 'Event details' });
+    const frame = await within(wed).findByTestId('create-draft');
+    expect(frame.style.top).toBe(`${px(14 * 60)}px`);
+    expect(frame.style.height).toBe(`${px(60)}px`);
+  });
+
+  it('opening the docked panel scrolls the event into the grid’s view', async () => {
+    calendarServer({ events: [occ(1, '2030-01-16T21:00', '2030-01-16T22:00')] });
+    const { view } = renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    const grid = view.container.querySelector<HTMLElement>(
+      '[data-calendar-grid] .overflow-y-auto',
+    )!;
+    let top = 7 * HOUR_PX;
+    grid.style.overflowY = 'auto';
+    Object.defineProperty(grid, 'scrollHeight', { configurable: true, get: () => 24 * HOUR_PX });
+    Object.defineProperty(grid, 'clientHeight', { configurable: true, get: () => 400 });
+    Object.defineProperty(grid, 'scrollTop', {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => {
+        top = Math.max(0, Math.min(24 * HOUR_PX - 400, v));
+      },
+    });
+    const rect = (t: number, h: number) =>
+      ({
+        x: 0,
+        y: t,
+        left: 0,
+        top: t,
+        width: 100,
+        height: h,
+        right: 100,
+        bottom: t + h,
+      }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this === grid) return rect(100, 400);
+      if (this.getAttribute('data-event-link'))
+        return rect(100 + parseFloat((this as HTMLElement).style.top) - top, px(60));
+      return rect(0, 700);
+    });
+    await userEvent.click(ev);
+    await screen.findByRole('dialog', { name: 'Event details' });
+    // 21:00 was below the grid's view (07:00 + 400 px): now it is inside
+    await waitFor(() => expect(top).toBeGreaterThan(px(21 * 60 + 60) - 400 - 1));
+  });
+
+  it('the calendar keeps its elements across the 1024 px switch', async () => {
+    const media = mockMatchMedia({ width: 1440 });
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    const { view } = renderAt(WEEK);
+    await block(/^Event 1/);
+    const grid = view.container.querySelector('[data-calendar-grid]');
+    act(() => media.set({ width: 900 }));
+    expect(view.container.querySelector('[data-calendar-grid]')).toBe(grid);
   });
 });
