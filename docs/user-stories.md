@@ -94,6 +94,12 @@ Sections: decisions · epics and stories · v1 scope summary · backend changes 
 70. (decided 2026-12-29, amends 26 and 45) **Two card columns on Projects and Areas:** the Active projects and the areas show their cards in two independent columns (Compact and Detailed), each stacked without gaps; where two columns do not fit (below ~600 px of list width) one column: the whole left column, a thin divider line, the whole right column. With Manual a card belongs to a column (left or right) with a position in it; the manual order is (column, position), stored on the server and shared with every member (migration 0011: `column` on `projects` and `areas`, backfilled so card i of the old order is in column i % 2). Dragging moves a card within its column or into the other one at any position (an empty column still accepts drops; in one column the divider separates the groups and stays a drop target); keyboard drag: left/right change the column (one column: up/down past the divider). A new card and a reopened project go to the end of the column with fewer cards (ties: left). Other sorts ignore the columns and fill them automatically (each next card into the shorter column), without dragging; the Completed group stays one column. Drag feedback in every sortable list: the dragged item follows the pointer, the others slide aside live and a semi-transparent placeholder shows where it will land (no target frame); Esc or a drop outside restores the order; with reduced motion there is no slide animation. A column move alone makes no new version; other members see it live.
 71. (decided 2026-12-30) **One app date picker:** no native date input anywhere (task due date, repeat end date, event start and end dates, project and escalation deadlines, the Activity range, the "Ask me" sheet). A text field shows the date in the device locale's numeric format; typing is allowed and parsed on blur or Enter (the locale order or `YYYY-MM-DD`); invalid or out-of-range text keeps the old value with an inline error. Its calendar opens inline under the field inside a sheet (the sheet grows) and elsewhere as a popover anchored to the field that flips above it, shifts sideways and never leaves the viewport (a window shorter than the calendar scrolls inside it). The week starts on the user's Week start preference; today is marked; arrows, PageUp/PageDown (Shift: a year), Home/End, Enter and Esc work; every day is labelled for screen readers. Time fields stay native.
 72. (decided 2026-12-30) **Calendar grid:** a timed event over more than one local day is drawn only in the time grid, one segment per covered day (Tue 17:45 – Wed 00:45: Tue 17:45–24:00 and Wed 00:00–00:45; "↦ ends Wed 00:45" / "from Tue 17:45"; the segments share hover and selection and open the same event; dragging any of them moves the whole event, the last one's bottom edge resizes its end); the All day row holds only all-day events; in Month it is an entry on each covered day. The open event panel's times are drawn live: a new event's draft frame stays while the create panel is open and follows its start, end, dates and All day (an all-day draft in the All day row or as a Month bar), is removed on close and replaced by the event when it is created; an existing event's block moves and resizes with the panel's times. Updated 2026-12-30 (event panel): every date, time, Duration, All day or Same day change of an existing event saves at once like the other panel fields (no preview waiting for a save): the change is drawn at once, saved when the burst of changes pauses (1 s), with one toast per burst "Moved to Thu 31 Dec, 2:00 PM" whose Undo puts back the times the burst started from (one PATCH; a recurring event: the same scope, "All events" as the series PATCH); a recurring event asks the scope once per burst, and after "All events" or "This and following" every shown occurrence of that scope moves at once (optimistic, rolled back on an error); "This and following" splits the series and has no Undo (as a Calendar drag); closing the panel (✕, Esc, the scrim) saves a pending change of a single event at once; for a recurring event it asks the scope first, then saves and closes, and Cancel keeps the panel open with the old times; only a navigation away or an unmount without a close drops a recurring event's pending change. A recurring event's pending change is also sent (its scope asked) when the focus moves to another panel field, and before any other field of the panel is saved, so two scope questions never overlap. From ~1024 px the Calendar's event panel is docked on the right (no scrim, the calendar stays usable and narrows); below it stays the bottom sheet and the grid scrolls the draft above the sheet's top edge; other pages keep their panels. The All day row and Month create (a click or tap on a day: an all-day event there; a drag over days: over the range), move (by whole days; all-day bars keep their length, a timed event dropped on another day in Month keeps its times; the same day sends nothing) and resize (a bar's start or end edge); recurring events ask for the scope; viewers cannot; on touch a long-press starts a move, resize or range, a tap opens or creates. Month draws all-day events as bars across their days, continued on the next week row. No calendar surface selects text while dragging.
+73. (decided 2026-12-29) **Sidebar drop targets (web):** Tasks, Calendar, Resources, Inbox, Projects and Areas in the web sidebar accept drops of task, event, document and Inbox entry rows from any list (Inbox, Tasks, Resources, project and area pages, Agenda). Agenda, Activity, Archive and Trash are not targets. While dragging, a target shows what will happen ("Move to Tasks", "Link to a project…"); non-targets show nothing. Viewers cannot drag; archived and trashed items cannot be dragged; dropping an item onto a target where it already lives with the same kind is a no-op (no toast).
+74. (decided 2026-12-29, exception to 59 / capture-classify decision 7) **Drop onto Tasks, Calendar or Resources:** if the item is another kind, it becomes a task / event / document (carry-over as in decision 60; an event without a date is all-day on the device's today) and is filed there at once (Resources: the root). This is an explicit exception to decision 59 (capture-classify decision 7) for this gesture and "Send to…" only; changing the type anywhere else still returns the item to the Inbox. Toast: `“…” is a task now and moved to Tasks · Undo · Open` (or `Moved “…” to Tasks` when the kind did not change); Undo restores both the kind and the place.
+75. (decided 2026-12-29) **Drop onto Projects or Areas:** opens the shared multi-select project/area chips picker; the item is linked to the chosen project(s) or area(s) and stays where it is (kind and home unchanged).
+76. (decided 2026-12-29) **Drop onto Inbox:** moves the item back to the Inbox keeping its kind and fields, after a confirmation dialog (`Move 3 items back to the Inbox? They keep their type; file them again with Ready.`) with a "Don't ask again" checkbox, remembered per device and resettable in Settings; without the question it acts at once with a toast and Undo.
+77. (decided 2026-12-29) **Several items & Open in the toast:** dragging a row that is part of the selection drags the whole selection ("3 items" badge); mixed kinds are allowed (`kind-batch` + `send-batch`, `links/batch`); results are per item — failures stay selected on the source screen with their reason, and one Undo covers the rest. All moved items go to one place, so **Open** always applies: one item opens the item itself (task/event panel, document); several items open the target list (Tasks; Calendar on the day of the first moved event; Resources root; Inbox), scrolled to the moved items and highlighted for a few seconds; Projects/Areas opens the chosen project or area page (several chosen: the first); partial result opens only the moved items.
+78. (decided 2026-12-29) **"Send to…" action:** keyboard shortcut `S` on a row or selection (web) and the long-press menu (mobile; no drag onto the mobile tab bar) offer the same targets, behaviour, toasts, Undo and Open as sidebar drag-and-drop, so keyboard and touch users have the full feature.
 
 ---
 
@@ -2289,6 +2295,96 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 
 ---
 
+## Epic: Send to
+
+Decisions 73–78. Story ids SN-01 onwards.
+
+### SN-01 Drag an item onto Tasks, Calendar or Resources
+**As an** editor or owner on the web, **I want** to drag a row onto Tasks, Calendar or Resources in the sidebar, **so that** I can classify and file it in one move.
+
+**Acceptance criteria**
+1. **Given** I am viewing a list of tasks, events, documents or Inbox entries (Inbox, Tasks, Resources, project and area pages, Agenda), **when** I start dragging a row over the sidebar, **then** valid targets (Tasks, Calendar, Resources, Inbox, Projects, Areas) show what will happen ("Move to Tasks", "Link to a project…"), and non-targets (Agenda, Activity, Archive, Trash) show nothing.
+2. **Given** I drag an item onto Tasks, Calendar or Resources and its kind differs from the target, **when** I drop it, **then** it becomes a task, event or document (carry-over as in decision 60; an event without a date becomes all-day on my device's today) and is filed straight to that home (Resources: the root), with the toast `“<title>” is a <kind> now and moved to <target> · Undo · Open`.
+3. **Given** I drag an item onto Tasks, Calendar or Resources and its kind already matches the target (e.g. an unsent task in the Inbox onto Tasks, or a document in a folder onto Resources), **when** I drop it, **then** it moves straight to that home (Resources: the root), with the toast `Moved “<title>” to <target> · Undo · Open`.
+4. **Given** I press Undo in the toast after a cross-kind move, **when** Undo runs, **then** both the item's previous kind and its previous place are restored.
+5. **Given** I press Open in the toast after moving one item, **when** Open runs, **then** the item itself opens (task panel, event panel or document page).
+
+**Platform:** web · **Priority:** Should
+**Notes:** Explicit exception to decision 59 (capture-classify decision 7) for this gesture and "Send to…" only; changing the type anywhere else still returns the item to the Inbox.
+**Web status:** done (2026-12-30).
+
+### SN-02 Drag an item onto Projects or Areas
+**As an** editor or owner on the web, **I want** to drag a row onto Projects or Areas in the sidebar, **so that** I can link it without leaving the list.
+
+**Acceptance criteria**
+1. **Given** I drag a row over Projects or Areas in the sidebar, **when** I hover, **then** it shows "Link to a project…" or "Link to an area…".
+2. **Given** I drop the row onto Projects or Areas, **when** the drop completes, **then** the shared multi-select chips picker opens for projects or areas.
+3. **Given** I choose one or more projects or areas and confirm, **when** the links are saved, **then** the item is linked to them, keeps its kind and home unchanged, and a toast shows with Undo (unlinks) and Open.
+4. **Given** I press Open in the toast, **when** Open runs, **then** the chosen project or area page opens (if several were chosen, the first).
+
+**Platform:** web · **Priority:** Should
+**Notes:** Uses the shared multi-select chips picker (S-15) and `POST /api/links/batch`.
+**Web status:** done (2026-12-30).
+
+### SN-03 Drag an item onto Inbox
+**As an** editor or owner on the web, **I want** to drag a filed item onto Inbox in the sidebar, **so that** I can put it back for re-triage without losing its type or fields.
+
+**Acceptance criteria**
+1. **Given** I drop one or more filed items onto Inbox in the sidebar, **when** "Don't ask again" is not set on this device, **then** a confirmation dialog appears (`Move 3 items back to the Inbox? They keep their type; file them again with Ready.`, singular for one item) with a "Don't ask again" checkbox.
+2. **Given** I confirm the dialog, **when** the move succeeds, **then** the item returns to the Inbox keeping its kind and fields, and a toast shows with Undo and Open.
+3. **Given** I tick "Don't ask again" and confirm, **when** I later drop an item onto Inbox on this device, **then** it moves at once without the dialog, with a toast, Undo and Open.
+4. **Given** I suppressed the confirmation on this device, **when** I open Profile & settings (S-34), **then** I can reset "Don't ask again" so the dialog asks again.
+5. **Given** I cancel the dialog, **when** it closes, **then** nothing changes.
+
+**Platform:** web · **Priority:** Should
+**Notes:** "Don't ask again" is stored per device (localStorage on web, device storage on mobile).
+**Web status:** done (2026-12-30).
+
+### SN-04 Drag several selected items
+**As an** editor or owner on the web, **I want** to drag a selection of rows onto a sidebar target at once, **so that** I can file or link a batch in one gesture.
+
+**Acceptance criteria**
+1. **Given** several rows are selected (mixed kinds allowed), **when** I drag any row that is part of the selection, **then** the whole selection drags together with a "<N> items" badge (e.g. "3 items").
+2. **Given** I drop the selection onto a valid target, **when** it runs, **then** the target's action applies to each item (Tasks/Calendar/Resources: kind change if needed and filed; Projects/Areas: linked via the picker; Inbox: moved back after confirmation if enabled).
+3. **Given** all items succeed, **when** the toast appears, **then** one Undo covers every moved or linked item, and Open opens the target list (Tasks; Calendar on the day of the first moved event; Resources root; Inbox), scrolled to the moved items and highlighted for a few seconds (for Projects/Areas, the first chosen project or area page).
+4. **Given** some items fail while others succeed, **when** the batch finishes, **then** the failed items stay selected on the source screen with their reason, one Undo covers the succeeded items, and Open shows only the moved items.
+
+**Platform:** web · **Priority:** Should
+**Notes:** Uses `POST /api/items/kind-batch` + `POST /api/items/send-batch` for cross-kind moves, `POST /api/links/batch` for Projects/Areas.
+**Web status:** done (2026-12-30).
+
+### SN-05 "Send to…" action (keyboard and mobile)
+**As an** editor or owner using the keyboard on the web or using mobile, **I want** a "Send to…" action with the same targets as sidebar drag-and-drop, **so that** I have the full feature without dragging.
+
+**Acceptance criteria**
+1. **Given** I am on the web with a row focused or a selection active, **when** I press `S`, **then** a "Send to…" menu opens with Tasks, Calendar, Resources, Inbox, Projects and Areas.
+2. **Given** I am on mobile, **when** I long-press a row (or use the selection menu), **then** "Send to…" is offered with the same six targets; dragging onto the mobile tab bar is not supported.
+3. **Given** I choose any target in "Send to…", **when** it runs, **then** it behaves identically to dropping on that sidebar target (SN-01 to SN-04): same kind change and carry-over, same Inbox confirmation dialog, same Projects/Areas picker, same toasts, Undo and Open.
+
+**Platform:** both · **Priority:** Should
+**Notes:** Decision 78. `S` is ignored while typing in a text field.
+**Web status:** done (2026-12-30): conditions 1 and 3; condition 2 is mobile.
+
+### SN-06 Permissions, states, conflicts and errors
+**As a** member, **I want** Send to and sidebar drag to respect permissions, item state, concurrent edits and connection failures, **so that** nothing is lost or silently overwritten.
+
+**Acceptance criteria**
+1. **Given** I am a viewer in the active space, **when** I view any list, **then** rows are not draggable and "Send to…" (`S` / long-press) is not offered.
+2. **Given** an item is archived or in the trash, **when** I view it in Archive or Trash, **then** it cannot be dragged and "Send to…" is not offered.
+3. **Given** an item is already in the target with the same kind (e.g. a filed task dropped on Tasks, a document at the Resources root dropped on Resources, an item in the Inbox dropped on Inbox), **when** I drop it or choose that target, **then** it is a no-op and no toast appears.
+4. **Given** someone changed an item since I loaded it (stale `baseVersion` / 409 conflict), **when** I drop or send it, **then** that item is not changed and shows the conflict reason; in a batch it stays selected on the source screen with its reason while the other items succeed.
+5. **Given** I am offline or the server returns an error, **when** I drop or send, **then** nothing changes and a toast shows the reason.
+
+**Platform:** both · **Priority:** Should
+**Notes:** Decision 73.
+**Web status:** done (2026-12-30).
+
+**Backend note:** No new API is expected — the feature uses the existing `POST /api/items/kind-batch` (and `POST /api/items/:id/kind`), `POST /api/items/send-batch` (and `POST /api/items/:id/send`), `POST /api/links/batch`, and `POST /api/<kind>/:id/move`. Two caveats to keep in mind:
+1. **No `move-batch` route:** moving several filed items back to the Inbox (or several documents from folders to the Resources root) has no batch endpoint; the client can call `POST /api/<kind>/:id/move` per item, or a `POST /api/items/move-batch` route can be added later.
+2. **Two-step `kind-batch` + `send-batch` is not atomic:** if `kind-batch` succeeds and `send-batch` fails (e.g. network drop or concurrent change), the item stays in the Inbox with its new kind; similarly, Undo of a cross-kind move runs two steps (change kind back, then send/move back — if a document's original folder was deleted or archived meanwhile, it cannot return to that folder).
+
+---
+
 ## v1 scope summary
 
 | Epic | Must | Should | Could / Won't (one line each in the epic) |
@@ -2307,7 +2403,8 @@ Design: `docs/architecture/capture-classify.md` (ADR-029 to ADR-039). Story ids 
 | Mobile specifics (MB) | 6 | MB-07 | MB-08–11 |
 | Settings & account (ST) | 8 | — | ST-08–10 |
 | Activity (AC) | — | AC-01–05 | Won't: quotas, undo of edits, push |
-| **Total** | **112** | **9** | |
+| Send to (SN) | — | SN-01–06 | |
+| **Total** | **112** | **15** | |
 
 NV-03 is replaced by PA-01 and PA-08 and is not counted.
 
@@ -2346,7 +2443,7 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 |---|---|---|---|
 | S-01 | Sign-in | both | ON-01, ON-02, ON-05 |
 | S-02 | Session expired dialog | both | ON-06 |
-| S-03 | App shell: sidebar (web) / pill tab bar + Home with chips (mobile; the old tabs Spaces / Tasks / Calendar / Search / Settings are replaced, decision 41) | both | NV-01, NV-08, NV-09, PA-01, CE-01, CE-03 |
+| S-03 | App shell: sidebar with drop targets (web) / pill tab bar + Home with chips (mobile; the old tabs Spaces / Tasks / Calendar / Search / Settings are replaced, decision 41) | both | NV-01, NV-08, NV-09, PA-01, CE-01, CE-03, SN-01–SN-04 |
 | S-04 | Space switcher (menu / bottom sheet), incl. Space settings, Archive and Trash (mobile) and "Deleted spaces" | both | NV-02, SP-04, TR-04 |
 | S-05 | Create space dialog | both | SP-01 |
 | S-06 | Space settings: General, Members, Invites, Danger zone | both | SP-02–SP-10 |
@@ -2377,7 +2474,7 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 | S-31 | Quick create menu | both | NV-06 |
 | S-32 | Not found / no access / in trash screens | both | NV-07, ON-05 |
 | S-33 | System states: maintenance, crash, update required, slow/timeout | both | CE-04–CE-07 |
-| S-34 | Profile & settings: Profile, Appearance (Theme, Style), Calendar, Account (sign out, delete), About | both | ST-01–ST-07, ST-11 |
+| S-34 | Profile & settings: Profile, Appearance (Theme, Style), Calendar, Account (sign out, delete), reset "Don't ask again" confirmations, About | both | ST-01–ST-07, ST-11, SN-03 |
 | S-35 | Share to Organizer sheet | mobile | MB-07 |
 | S-36 | Empty states for first use | both | ON-03, PA-02 |
 | S-37 | Agenda (Now block, Overdue / Today / Tomorrow, NOW line) | both | NV-13 |
@@ -2386,6 +2483,8 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 | S-40 | Projects / Areas list variants: sort menu with direction, Compact / Detailed | both | PA-17, PA-18 |
 | S-41 | Area page (badge, Projects block, Tasks / Docs / Events tabs or columns) | both | PA-06 |
 | S-42 | Collapsed sidebar: icon rail and narrow-window drawer | web | NV-01, NV-09 |
+| S-43 | "Send to…" menu / picker (web `S` shortcut / mobile long-press) | both | SN-05, SN-06 |
+| S-44 | "Move back to Inbox" confirmation dialog (with "Don't ask again") | both | SN-03, SN-05 |
 
 ---
 
@@ -2407,6 +2506,7 @@ Changes to the "decided and implemented" backend, collected from the decisions a
 - DB does not reject whitespace-only titles; only the API does.
 - API (Zod, UTF-16 units) and DB (`char_length`, code points) count the 200 limit differently; titles with many emoji may be refused by the API below 200 characters.
 - (2026-12-22) Already supported for the new stories: the calendar route returns expanded occurrences (past and future), tasks due in range (done included) and project deadlines in range (NV-13 Today and Tomorrow); today's overdue tasks can be read with `GET …/tasks?dueBefore=`; `tasks.completed_at` (`completedAt`) exists for every task; routines log `task_completions(completed_at, completed_by)`; the tasks view sorts `due|created|title` asc/desc with a keyset cursor; Theme and first day of week are stored per account in `users.settings` (`PATCH /api/me` `preferences`). Per-device preferences (sidebar collapsed, list sort and view, Agenda filters) are client only, no backend.
+- (2026-12-29) **Send to (SN-01–SN-06):** no new API is expected; uses existing `POST /api/items/kind-batch` (and `POST /api/items/:id/kind`), `POST /api/items/send-batch` (and `POST /api/items/:id/send`), `POST /api/links/batch` and `POST /api/<kind>/:id/move`. Caveats: (1) there is no `move-batch` route for moving several filed items back to Inbox or several documents from folders to the Resources root (call `…/move` per item, or add `POST /api/items/move-batch` later); (2) two-step `kind-batch` + `send-batch` is not atomic (if `send-batch` fails, the item stays in the Inbox with its new kind; cross-kind Undo is likewise two-step and cannot return a document to a folder deleted or archived meanwhile).
 
 ## Open questions
 1–12 answered on 2026-12-12, 13–31 answered on 2026-12-22; numbers kept because stories refer to them.

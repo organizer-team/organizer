@@ -48,6 +48,8 @@ import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx
 import { FilterBar, type ActiveFilter } from '../components/ui/filter-sheet.tsx';
 import { addDays, msUntilMidnight, toLocal } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
+import { useOptionalSendTo } from '../components/SendToProvider.tsx';
+import type { SendableItem } from '../lib/send-to.ts';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 import { Checkbox, FieldButton } from '../components/ui/field.tsx';
@@ -579,6 +581,11 @@ function RowShell({
   hasExtra?: boolean;
   /** Two lines: the time leads line 1 (event rows) instead of starting line 2. */
   timeFirst?: boolean;
+  draggable?: boolean;
+  onDragStart?: (e: React.DragEvent<HTMLLIElement>) => void;
+  onDragEnd?: () => void;
+  onFocusCapture?: () => void;
+  onMouseEnter?: () => void;
 }) {
   const timeText = (
     <span
@@ -671,6 +678,16 @@ function TaskRow({
   spaceId,
 }: RowProps & { task: AgendaTask }) {
   const l = taskLink(task.id);
+  const sendTo = useOptionalSendTo();
+  const sendable: SendableItem = {
+    type: 'task',
+    id: task.id,
+    title: task.title,
+    version: task.version,
+    home: task.home,
+    folderId: null,
+    date: task.dueDate,
+  };
   // The query cache notifies a tick later, so without this React restores the controlled checkbox
   // to the old `checked` right after the click (a one-tick untick); it flips in the click's own
   // event and follows the cached row again as soon as that changes (the flip, a refetch, a rollback).
@@ -754,6 +771,9 @@ function TaskRow({
       extra={extra}
       hasExtra={task.isRoutine || task.home === 'inbox'}
       metaText={meta(status, locationOf(task))}
+      draggable={canEdit}
+      onDragStart={(e) => sendTo?.startDrag([sendable], e)}
+      onDragEnd={() => sendTo?.endDrag()}
     />
   );
 }
@@ -779,8 +799,18 @@ const isNow = (e: AgendaEvent, nowMs: number) =>
   Date.parse(e.startsAt) <= nowMs &&
   nowMs < Date.parse(e.endsAt);
 
-function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }) {
+function EventRow({ event, canEdit, eventLink, nowMs }: RowProps & { event: AgendaEvent }) {
   const l = eventLink(event.id, event.recurring ? event.key : undefined);
+  const sendTo = useOptionalSendTo();
+  const sendable: SendableItem = {
+    type: 'event',
+    id: event.id,
+    title: event.title,
+    version: 1,
+    home: event.home,
+    folderId: null,
+    date: event.startsAt.slice(0, 10),
+  };
   const now = isNow(event, nowMs);
   // no colour is stored for projects and areas yet: the default event colour (the current one
   // in the accent colour, an ended one muted)
@@ -818,6 +848,9 @@ function EventRow({ event, eventLink, nowMs }: RowProps & { event: AgendaEvent }
       }
       extra={extra}
       hasExtra={event.recurring || event.home === 'inbox'}
+      draggable={canEdit}
+      onDragStart={(e) => sendTo?.startDrag([sendable], e)}
+      onDragEnd={() => sendTo?.endDrag()}
       timeFirst
       metaText={meta(
         event.ended ? 'Ended' : now ? 'Now' : null,

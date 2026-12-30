@@ -182,6 +182,7 @@ test('row menu: Link to…, Link & file, Create project / area, Archive, Delete;
   await page.getByRole('button', { name: 'Actions for Renew bike insurance' }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveText([
+    'Send to…',
     'Link to…',
     'Create project from this…',
     'Create area from this…',

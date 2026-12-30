@@ -1223,8 +1223,10 @@ describe('EventPanel times: Same day, kept values, duration (2026-12-30)', () =>
     const { calls } = eventServer(sampleEvent());
     renderAt(`/s/${S}/calendar/events/new`);
     const p = await panel();
-    fireEvent.change(within(p).getByLabelText('End time'), { target: { value: '00:00' } });
-    fireEvent.change(within(p).getByLabelText('Start time'), { target: { value: '23:00' } });
+    setDate(field(p, 'Start date'), '2030-01-18');
+    fireEvent.change(field(p, 'Start time'), { target: { value: '10:00' } });
+    await waitFor(() => expect(field(p, 'End time')).toHaveValue('11:00'));
+    fireEvent.change(field(p, 'End time'), { target: { value: '09:00' } });
     await userEvent.type(within(p).getByLabelText('Title'), 'Late{Enter}');
     expect(within(p).getByText('The end is before the start.')).toBeInTheDocument();
     expect(within(p).queryByText(/was not created/)).toBeNull();

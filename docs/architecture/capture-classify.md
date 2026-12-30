@@ -41,7 +41,7 @@ migrations of section 14 land.
 | 4 | Homes `inbox`, `resources` (documents), `tasks`, `calendar` | ADR-030 |
 | 5 | Two-step classification: configure in the Inbox, then Send | ADR-030 |
 | 6 | Configured unsent dated items appear in Tasks, Agenda, Calendar, counts ("in Inbox") | ADR-030 |
-| 7 | A type change of a sent item moves it back to the Inbox | ADR-030 |
+| 7 | A type change of a sent item moves it back to the Inbox *(exception: sidebar drop / "Send to…" onto Tasks, Calendar or Resources, user-stories decision 74)* | ADR-030 |
 | 8 | Field carry-over on the first change to a kind | ADR-031 |
 | 9 | Escalation to a new project or area | ADR-032 |
 | 10 | History records the kind; restoring another kind's revision changes the kind | ADR-033 |
@@ -339,6 +339,12 @@ The same `POST /api/items/:id/kind`. The item lands in the Inbox as configured-b
 shows "Moved to Inbox" with "Undo". Undo changes the type back (lossless: the old row is dormant, not
 deleted); the item stays in the Inbox and is sent again with Send. Returning it to its previous home is
 not designed (the folder may be gone or archived meanwhile). A document leaving Resources keeps its folder links hidden (ADR-036).
+
+**Exception (2026-12-29, user-stories decision 74, epic Send to in `docs/user-stories.md`):** dragging an
+item onto Tasks, Calendar or Resources in the web sidebar, or choosing them in "Send to…", is an explicit
+exception to decision 7 — it changes the type and files the item straight to that target (Resources: the
+root), and Undo restores both the kind and the place. Changing the type anywhere else still returns the
+item to the Inbox.
 
 ### 5.5 Escalate (decision 9)
 

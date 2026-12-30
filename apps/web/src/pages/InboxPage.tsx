@@ -1,3 +1,6 @@
+import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvider.tsx';
+import { useHighlightItem } from '../lib/highlight.ts';
+import type { SendableItem } from '../lib/send-to.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { InboxItem, ItemType } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
@@ -141,6 +144,12 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
   const [help, setHelp] = useState(false);
   const counts = useCounts(spaceId);
   const itemMenu = useItemMenu(spaceId);
+  const sendTo = useOptionalSendTo();
+  const handleSendFailed = (failed: Map<string, string>) => {
+    setReasons((old) => new Map([...old, ...failed]));
+    setSelected(new Set(failed.keys()));
+    if (failed.size > 0) setSelectMode(true);
+  };
   const me = useMe();
   const members = useMembers(spaceId);
   const former = useFormerMembers(spaceId);
@@ -247,6 +256,30 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
     const at = items.find((i) => i.id === cursor);
     return at ? [refOf(at)] : [];
   };
+  const sendableOf = (item: InboxItem): SendableItem => ({
+    ...refOf(item),
+    date:
+      item.type === 'task'
+        ? item.dueDate
+        : item.type === 'event'
+          ? (item.startDate ?? item.startLocal?.slice(0, 10) ?? null)
+          : null,
+  });
+  const sendTargetsFor = (row?: InboxItem): SendableItem[] => {
+    if (row && !selected.has(row.id)) return [sendableOf(row)];
+    if (selection.length > 0) return selection.map(sendableOf);
+    const at = items.find((i) => i.id === cursor);
+    return at ? [sendableOf(at)] : [];
+  };
+  useSendToShortcut({
+    canEdit,
+    getItems: () => {
+      if (selection.length > 0) return selection.map(sendableOf);
+      const focused = items.find((i) => i.id === cursor);
+      return focused ? [sendableOf(focused)] : [];
+    },
+    onBatchFailed: handleSendFailed,
+  });
 
   const toggle = (id: string, shift: boolean) => {
     setSelected((old) => {
@@ -477,6 +510,17 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 onReady={() => classify([refOf(item)], { op: 'ready' }, false)}
                 onChoosePlace={() => setDialog({ kind: 'place', items: [refOf(item)] })}
                 onLink={() => setDialog({ kind: 'link', items: targetsFor(item) })}
+                onSendTo={() =>
+                  sendTo?.openSendToMenu(sendTargetsFor(item), {
+                    onBatchFailed: handleSendFailed,
+                  })
+                }
+                onDragStart={(e) =>
+                  sendTo?.startDrag(sendTargetsFor(item), e, {
+                    onBatchFailed: handleSendFailed,
+                  })
+                }
+                onDragEnd={() => sendTo?.endDrag()}
                 onLinkFile={() => setDialog({ kind: 'linkFile', items: targetsFor(item) })}
                 onMove={() => {
                   const files = targetsFor(item).filter(canFile);
@@ -542,6 +586,18 @@ function InboxContent({ spaceId, base }: { spaceId: string; base: string }) {
                 </Button>
               }
             />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={selection.length === 0}
+              onClick={() =>
+                sendTo?.openSendToMenu(selection.map(sendableOf), {
+                  onBatchFailed: handleSendFailed,
+                })
+              }
+            >
+              Send to…
+            </Button>
             <Button
               size="sm"
               variant="secondary"
@@ -668,6 +724,9 @@ function InboxRow({
   onReady,
   onChoosePlace,
   onLink,
+  onSendTo,
+  onDragStart,
+  onDragEnd,
   onLinkFile,
   onMove,
   onArchive,
@@ -692,6 +751,9 @@ function InboxRow({
   onReady: () => void;
   onChoosePlace: () => void;
   onLink: () => void;
+  onSendTo?: () => void;
+  onDragStart?: (e: React.DragEvent<HTMLLIElement>) => void;
+  onDragEnd?: () => void;
   onLinkFile: () => void;
   onMove: () => void;
   onArchive: () => void;
@@ -760,6 +822,7 @@ function InboxRow({
       actions={[
         // P13ChangeType order: Link to…, (Type ▾ is the row's button), Create project / area,
         // then the rest, Delete last
+        ...(onSendTo ? [{ label: 'Send to…', onSelect: onSendTo }] : []),
         { label: 'Link to…', onSelect: onLink },
         { label: 'Create project from this…', onSelect: () => onEscalate('project') },
         { label: 'Create area from this…', onSelect: () => onEscalate('area') },
@@ -771,10 +834,16 @@ function InboxRow({
       ]}
     />
   );
+  const { active: highlighted, bindRef: highlightRef } = useHighlightItem(item.id);
   return (
     // selection mode: a tap on the row toggles it (the checkbox and X are the keyboard ways)
     <li
+      ref={highlightRef}
+      draggable={canEdit}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       data-selected={selected || undefined}
+      data-highlighted={highlighted || undefined}
       data-row={item.id}
       onFocusCapture={onFocus}
       onClick={
@@ -798,6 +867,7 @@ function InboxRow({
         "@min-[40rem]/list:min-h-16 @min-[40rem]/list:grid-cols-[auto_minmax(16rem,max-content)_1fr_auto_auto] @min-[40rem]/list:items-center @min-[40rem]/list:[grid-template-areas:'lead_main_chips_ctrl_menu']",
         selecting && canEdit && 'cursor-pointer',
         selected && 'bg-surface',
+        highlighted && 'bg-plum-soft transition-colors',
         current && 'outline-2 -outline-offset-2 outline-focus-ring',
       )}
     >

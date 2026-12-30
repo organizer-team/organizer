@@ -16,6 +16,7 @@ import { useCreateSpace, useMe, useSpaces } from './api/hooks.ts';
 import { saveReturnTo } from './auth/return-to.ts';
 import { useSession } from './auth/session.tsx';
 import { AppShell } from './components/AppShell.tsx';
+import { SendToProvider } from './components/SendToProvider.tsx';
 import { ConnectionBanner } from './components/ConnectionBanner.tsx';
 import { ContainerDialog } from './components/ContainerDialogs.tsx';
 import { CreateSpaceDialog } from './components/CreateSpaceDialog.tsx';
@@ -326,85 +327,87 @@ function ShellLayout() {
   // NV-07: a space that is not mine (unknown, no access, deleted) shows the not-found screen
   if (params.spaceId && spaces.data && !known) return <NotFoundPage />;
   return (
-    <AppShell
-      spaceId={spaceId}
-      banner={<ConnectionBanner connection={status.connection} />}
-      data={{
-        spaces: list,
-        user: me.data
-          ? { name: me.data.displayName, email: me.data.email, avatarUrl: me.data.avatarUrl }
-          : undefined,
-        live,
-        onCapture: canCreate ? capture : undefined,
-        onNewTask: canCreate ? newTask : undefined,
-        onNewEvent: canCreate ? newEvent : undefined,
-        onNewDocument: canCreate ? newDocument : undefined,
-        onNewProject: canCreate ? () => setNewContainer('project') : undefined,
-        onNewArea: canCreate ? () => setNewContainer('area') : undefined,
-        onNewFolder: canCreate ? newFolder : undefined,
-        onSearch: () => setSearching(true),
-        counts: counts.data,
-        deletedSpacesCount: trashedSpaces.data?.length,
-        onCreateSpace: () => {
-          create.reset();
-          setCreating(true);
-        },
-      }}
-    >
-      <Outlet />
-      <CaptureDialog
-        open={capturing}
-        spaceName={list.find((s) => s.id === spaceId)?.name ?? ''}
-        saving={captureEntry.isPending}
-        onClose={() => setCapturing(false)}
-        onSave={(v) =>
-          captureEntry.mutateAsync({ title: v.title, text: v.text }).then((e) => {
-            setCapturing(false);
-            showToast(`Saved “${inboxEntryLabel(e)}” to the Inbox`);
-          })
-        }
-      />
-      <SearchPalette
-        open={searching}
-        onOpenChange={setSearching}
+    <SendToProvider spaceId={spaceId} canEdit={canCreate}>
+      <AppShell
         spaceId={spaceId}
-        commands={commands}
-      />
-      {spaceId && (
-        <ContainerDialog
-          kind={newContainer ?? 'project'}
-          spaceId={spaceId}
-          open={newContainer !== null}
-          onOpenChange={(o) => !o && setNewContainer(null)}
-        />
-      )}
-      <NameDialog
-        open={newFolderIn !== undefined}
-        title="New folder"
-        label="Folder name"
-        submitLabel="Create"
-        onClose={() => setNewFolderIn(undefined)}
-        onSubmit={(name) => {
-          const parentId = newFolderIn ?? null;
-          setNewFolderIn(undefined);
-          folderActions.create.mutate({ parentId, title: name });
+        banner={<ConnectionBanner connection={status.connection} />}
+        data={{
+          spaces: list,
+          user: me.data
+            ? { name: me.data.displayName, email: me.data.email, avatarUrl: me.data.avatarUrl }
+            : undefined,
+          live,
+          onCapture: canCreate ? capture : undefined,
+          onNewTask: canCreate ? newTask : undefined,
+          onNewEvent: canCreate ? newEvent : undefined,
+          onNewDocument: canCreate ? newDocument : undefined,
+          onNewProject: canCreate ? () => setNewContainer('project') : undefined,
+          onNewArea: canCreate ? () => setNewContainer('area') : undefined,
+          onNewFolder: canCreate ? newFolder : undefined,
+          onSearch: () => setSearching(true),
+          counts: counts.data,
+          deletedSpacesCount: trashedSpaces.data?.length,
+          onCreateSpace: () => {
+            create.reset();
+            setCreating(true);
+          },
         }}
-      />
-      <CreateSpaceDialog
-        open={creating}
-        onOpenChange={setCreating}
-        pending={create.isPending}
-        error={create.isError ? createErrorText(create.error) : null}
-        onSubmit={(name) =>
-          create.mutate(name, {
-            onSuccess: (space) => {
-              setCreating(false);
-              void navigate(`/s/${space.id}/inbox`);
-            },
-          })
-        }
-      />
-    </AppShell>
+      >
+        <Outlet />
+        <CaptureDialog
+          open={capturing}
+          spaceName={list.find((s) => s.id === spaceId)?.name ?? ''}
+          saving={captureEntry.isPending}
+          onClose={() => setCapturing(false)}
+          onSave={(v) =>
+            captureEntry.mutateAsync({ title: v.title, text: v.text }).then((e) => {
+              setCapturing(false);
+              showToast(`Saved “${inboxEntryLabel(e)}” to the Inbox`);
+            })
+          }
+        />
+        <SearchPalette
+          open={searching}
+          onOpenChange={setSearching}
+          spaceId={spaceId}
+          commands={commands}
+        />
+        {spaceId && (
+          <ContainerDialog
+            kind={newContainer ?? 'project'}
+            spaceId={spaceId}
+            open={newContainer !== null}
+            onOpenChange={(o) => !o && setNewContainer(null)}
+          />
+        )}
+        <NameDialog
+          open={newFolderIn !== undefined}
+          title="New folder"
+          label="Folder name"
+          submitLabel="Create"
+          onClose={() => setNewFolderIn(undefined)}
+          onSubmit={(name) => {
+            const parentId = newFolderIn ?? null;
+            setNewFolderIn(undefined);
+            folderActions.create.mutate({ parentId, title: name });
+          }}
+        />
+        <CreateSpaceDialog
+          open={creating}
+          onOpenChange={setCreating}
+          pending={create.isPending}
+          error={create.isError ? createErrorText(create.error) : null}
+          onSubmit={(name) =>
+            create.mutate(name, {
+              onSuccess: (space) => {
+                setCreating(false);
+                void navigate(`/s/${space.id}/inbox`);
+              },
+            })
+          }
+        />
+      </AppShell>
+    </SendToProvider>
   );
 }
 
