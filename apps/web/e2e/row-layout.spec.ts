@@ -225,12 +225,18 @@ test('Inbox loaded at 1440 px shrinks its chips at 1024 px and shows them again 
   const wide = await expectRowRules(page, row);
   expect(wide.shown).toBeGreaterThan(0);
   await resize(page, 1024, 900);
-  await expect.poll(async () => (await expectRowRules(page, row)).shown).toBeLessThan(wide.shown);
+  await expect
+    .poll(() => row.locator('[data-chip]:not([data-collapsed])').count())
+    .toBeLessThan(wide.shown);
+  await expectRowRules(page, row);
   await resize(page, 700, 900);
   await expectRowRules(page, row);
   // growing shows more chips again
   await resize(page, 1440, 900);
-  await expect.poll(async () => (await expectRowRules(page, row)).shown).toBe(wide.shown);
+  await expect
+    .poll(() => row.locator('[data-chip]:not([data-collapsed])').count())
+    .toBe(wide.shown);
+  await expectRowRules(page, row);
 });
 
 test('Tasks loaded at 1024 px, narrowed to 760 px', async ({ page }) => {

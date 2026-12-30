@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-31 · Fix resize race in `e2e/row-layout.spec.ts`
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/row-layout.spec.ts`: in `"Inbox loaded at 1440 px shrinks its chips at 1024 px and shows them again when widened"`, poll the visible chip count (`row.locator('[data-chip]:not([data-collapsed])').count()`) until `ResizeObserver` settles before running `expectRowRules(page, row)`, instead of calling `expectRowRules` (which contains synchronous `expect` assertions) inside `expect.poll`.
+
+**Verified**
+
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/row-layout.spec.ts -g "shrinks its chips at 1024 px" --repeat-each=3` (exit 0; `3 passed (4.8s)`)
+- `./node_modules/.bin/prettier --check apps/web/e2e/row-layout.spec.ts CHANGELOG.md && ./node_modules/.bin/eslint apps/web/e2e/row-layout.spec.ts` (exit 0)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Fix `EventPanel.test.tsx` midnight flake and update e2e menu/snapshot expectations
 
 Not committed yet.
