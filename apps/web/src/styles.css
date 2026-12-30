@@ -167,3 +167,28 @@ body[data-calendar-dragging] :is(input, textarea, [contenteditable='true']) {
   -webkit-user-select: text;
   user-select: text;
 }
+
+/* The document text (2026-12-30): its blocks start on the page's text edge (the title's), not
+   54 px inside it; BlockNote's side menu (the 24 px "+" and drag handle) hangs in the gutter to the
+   left, the handle's right edge 4 px from the edge like the page icon's. Below 768 px the gutter is
+   inside the column and only as wide as the handle, so "+" is hidden there (the slash menu adds
+   blocks). Below 600 px the body text is one step down: 15 px on a 24 px line (16 px / 1.5 wide). */
+.document-editor .bn-editor {
+  padding-inline: 0;
+}
+.bn-side-menu {
+  padding-right: 4px;
+}
+@media (max-width: 767.98px) {
+  .bn-side-menu .bn-button:not([draggable='true']) {
+    display: none;
+  }
+}
+@media (max-width: 599.98px) {
+  .document-editor .bn-default-styles {
+    font-size: 15px;
+  }
+  .document-editor .bn-block-outer {
+    line-height: 1.6;
+  }
+}

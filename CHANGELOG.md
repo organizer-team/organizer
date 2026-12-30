@@ -1,8 +1,48 @@
 # Changelog
 
-## 2026-12-30 · Fix all CI test suites for ADR-040
+## 2026-12-30 · Document page: compact header, icon, aligned text edge
 
 Not committed yet.
+
+**Changes**
+
+- Narrow top bar slot (`apps/web/src/components/TopBarSlot.tsx`, `apps/web/src/components/AppShell.tsx`): added `TopBarSlotProvider` / `TopBarPortal` (active below 600 px when the narrow AppShell header is shown) so a page can place content after the hamburger and hide the `"organizer"` app name.
+- Document header & icon (`apps/web/src/pages/DocumentPage.tsx`): moved `DocumentBreadcrumb` into the top bar below 600 px (truncating ancestor segments from the left while keeping the title whole); moved link chips (`+ Link` last) into the single sticky header row; replaced `ConnectionIndicator` and `SaveIndicator` with compact `DocumentStatus` (dot with tooltip and `aria-label`, visible text only when saving, offline, connecting, or reconnecting); hid the `History` button below 600 px (`Version history` remains in `⋯`); added a generic `FileText` page icon in the left gutter next to the title; reduced document title from 40 px to 36 px (`text-4xl`).
+- Text edge & narrow body typography (`apps/web/src/pages/DocumentPage.tsx`, `apps/web/src/styles.css`): aligned title text (`-ml-3`), description (`px-0`), and BlockNote editor blocks (`padding-inline: 0`) on one vertical text edge, with the page icon and drag handle aligned 4 px left of that edge (`max-md:pl-7` inner gutter below 768 px, `+` hidden below 768 px); reduced editor body below 600 px from 16 px / 1.5 to 15 px / 1.6 (24 px line height; wide unchanged).
+- Tests & stories (`apps/web/src/pages/DocumentPage.test.tsx`, `apps/web/src/stories/Documents.stories.tsx`, `apps/web/e2e/documents.spec.ts`, `apps/web/e2e/__screenshots__/documents.spec.ts/document.png`, `apps/web/e2e/__screenshots__/documents.spec.ts/document-1920.png`): added unit tests for top-bar breadcrumb, header chips, compact status states, and page icon; added 390 px Storybook stories; added Playwright e2e geometry and font-size checks at 390 × 844 and 1440 × 900; updated the two document visual snapshots.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres pnpm test` (exit 0; all 10 workspace test suites passed, including `apps/api` 43 files / 551 tests, `apps/web` 64 files / 950 tests, `apps/collab` 4 files / 47 tests; wall 1m10s)
+- `pnpm --filter @organizer/web test-storybook` (exit 0; 29 files passed, 556 tests passed; wall 32s)
+- `pnpm --filter @organizer/web e2e` (exit 0; 249 passed, 3 skipped; wall 1m12s)
+- `pnpm lint` (exit 0)
+- `pnpm typecheck` (exit 0; wall 3m18s)
+- `pnpm format:check` (exit 0; `All matched files use Prettier code style!`)
+
+**Open**
+
+- Not checked on a real phone.
+
+## 2026-12-30 · Record commit for ADR-040 CI test fixes
+
+Commit: ships with fix/document-header.
+
+**Changes**
+
+- `CHANGELOG.md`: filled in the commit line of `2026-12-30 · Fix all CI test suites for ADR-040` (`cb119d1`, PR #161).
+
+**Verified**
+
+- `git log --oneline -5`.
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Fix all CI test suites for ADR-040
+
+Commit: `cb119d1` (PR #161; `a3e0237`, `c2726de`).
 
 **Changes**
 

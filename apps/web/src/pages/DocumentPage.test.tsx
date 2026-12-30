@@ -17,7 +17,8 @@ import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } fro
 import { mockMatchMedia } from '../test-media.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, taskEntry, uuid } from '../test/para-fixtures.ts';
-import { DocumentBreadcrumb, DocumentPage, SAVE_WAIT_MS } from './DocumentPage.tsx';
+import { DocumentBreadcrumb, DocumentPage, DocumentStatus, SAVE_WAIT_MS } from './DocumentPage.tsx';
+import { AppShell } from '../components/AppShell.tsx';
 
 const S = personalSpace.id;
 const VIEWER_SPACE = sampleSpaces[2]!.id; // Book club: viewer
@@ -173,7 +174,10 @@ function Live() {
   return null;
 }
 
-function renderPage(spaceId = S, opts: { open?: boolean; scope?: 'read-write' | 'readonly' } = {}) {
+function renderPage(
+  spaceId = S,
+  opts: { open?: boolean; scope?: 'read-write' | 'readonly'; shell?: boolean } = {},
+) {
   const live: { h: LiveHandlers | null } = { h: null };
   const liveConnector = (h: LiveHandlers) => {
     live.h = h;
@@ -188,7 +192,16 @@ function renderPage(spaceId = S, opts: { open?: boolean; scope?: 'read-write' | 
   });
   const router = createMemoryRouter(
     [
-      { path: '/s/:spaceId/documents/:id', element: <DocumentPage /> },
+      {
+        path: '/s/:spaceId/documents/:id',
+        element: opts.shell ? (
+          <AppShell spaceId={spaceId} layout="narrow">
+            <DocumentPage />
+          </AppShell>
+        ) : (
+          <DocumentPage />
+        ),
+      },
       { path: '*', element: <p>elsewhere</p> },
     ],
     {
@@ -341,11 +354,100 @@ describe('DocumentPage', () => {
     docServer(sampleDoc());
     const { provider } = renderPage();
     await screen.findByRole('status', { name: 'Connection: Connected' });
-    expect(await screen.findByText('Saved')).toBeVisible();
+    // saved: only the green dot shows; the word is for screen readers and the tooltip
+    expect(await screen.findByText('Saved')).toHaveClass('sr-only');
+    expect(screen.getByTestId('document-status')).toHaveAttribute('title', 'Connected · Saved');
     act(() => provider().unsynced(2));
-    expect(screen.getByText('Saving…')).toBeVisible();
+    expect(screen.getByText('Saving…')).not.toHaveClass('sr-only');
+    expect(screen.getByTestId('document-status')).toHaveAttribute('data-tone', 'busy');
     act(() => provider().unsynced(0));
-    expect(screen.getByText('Saved')).toBeVisible();
+    expect(screen.getByText('Saved')).toHaveClass('sr-only');
+    expect(screen.getByTestId('document-status')).toHaveAttribute('data-tone', 'ok');
+  });
+
+  describe('compact status (2026-12-30)', () => {
+    const status = () => screen.getByTestId('document-status');
+    const dot = () => screen.getByTestId('document-status-dot');
+
+    it('connected and saved: a green dot, no visible words', () => {
+      render(<DocumentStatus status="connected" save={{ saving: false, ready: true }} />);
+      expect(status()).toHaveAttribute('data-tone', 'ok');
+      expect(dot()).toHaveClass('bg-success');
+      expect(status()).toHaveAttribute('title', 'Connected · Saved');
+      expect(screen.getByRole('status', { name: 'Connection: Connected' })).toBeInTheDocument();
+      expect(screen.getByText('Connected')).toHaveClass('sr-only');
+      expect(screen.getByText('Saved')).toHaveClass('sr-only');
+    });
+
+    it('saving: an amber dot and "Saving…" shown', () => {
+      render(<DocumentStatus status="connected" save={{ saving: true, ready: true }} />);
+      expect(status()).toHaveAttribute('data-tone', 'busy');
+      expect(dot()).toHaveClass('bg-accent');
+      expect(status()).toHaveAttribute('title', 'Connected · Saving…');
+      expect(screen.getByText('Saving…')).not.toHaveClass('sr-only');
+    });
+
+    it('offline: a grey dot and "Offline" shown, the kept-changes note for screen readers', () => {
+      render(<DocumentStatus status="offline" save={{ saving: false, ready: true }} />);
+      expect(status()).toHaveAttribute('data-tone', 'offline');
+      expect(dot()).toHaveClass('bg-muted');
+      const s = screen.getByRole('status', { name: 'Connection: Offline' });
+      expect(s).toHaveTextContent(/^Offline/);
+      expect(within(s).getByText(/changes are kept/)).toHaveClass('sr-only');
+    });
+
+    it('viewer: the connection only', () => {
+      render(<DocumentStatus status="connected" />);
+      expect(status()).toHaveAttribute('title', 'Connected');
+      expect(screen.queryByTestId('document-save-state')).toBeNull();
+    });
+  });
+
+  it('header row: the link chips ("+ Link" last) beside the status and actions; the page icon', async () => {
+    docServer(sampleDoc());
+    renderPage();
+    expect(await title()).toHaveValue('Trip notes');
+    const row = screen.getByTestId('page-header');
+    const links = within(row).getByTestId('document-links');
+    expect(within(links).getByRole('button', { name: 'Add link' })).toBeVisible();
+    expect(within(row).getByTestId('document-status')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'History' })).toBeInTheDocument();
+    expect(within(row).getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
+    // one generic page icon next to the title, hidden from screen readers
+    const icon = screen.getByTestId('document-icon');
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+    expect(icon.parentElement).toContainElement(screen.getByLabelText('Title'));
+  });
+
+  it('below 600 px the breadcrumb is in the top bar instead of the app name', async () => {
+    mockMatchMedia({ width: 390 });
+    docServer(sampleDoc());
+    renderPage(S, { shell: true });
+    expect(await title()).toHaveValue('Trip notes');
+    const slot = screen.getByTestId('top-bar-slot');
+    const crumbs = await within(slot).findByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByRole('link', { name: 'Holiday' })).toHaveAttribute(
+      'href',
+      `/s/${S}/projects/p1`,
+    );
+    expect(within(crumbs).getByText('Trip notes')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByText('organizer')).toBeNull();
+    expect(screen.getAllByRole('navigation', { name: 'Breadcrumb' })).toHaveLength(1);
+    // the chips stay in the page's header row
+    expect(
+      within(screen.getByTestId('page-header')).getByRole('button', { name: 'Add link' }),
+    ).toBeVisible();
+  });
+
+  it('600 px and wider (narrow shell): the breadcrumb stays in the page, the app name in the bar', async () => {
+    mockMatchMedia({ width: 700 });
+    docServer(sampleDoc());
+    renderPage(S, { shell: true });
+    expect(await title()).toHaveValue('Trip notes');
+    expect(screen.getByText('organizer')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('page-header')).getByRole('navigation', { name: 'Breadcrumb' }),
+    ).toBeInTheDocument();
   });
 
   it('leave confirmation (DC-07): unsent edits ask before leaving and register beforeunload', async () => {

@@ -5,7 +5,7 @@ import { PrepareFailed, useKnownKind } from '../api/items.ts';
 import { StaleKindRedirect, SwitchedItemPanel } from '../components/item/KindSwitch.tsx';
 import { DocumentMeta, type CollabReply, type ItemLinksResponse } from '@organizer/shared';
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal } from 'lucide-react';
+import { FileText, MoreHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useApi } from '../api/context.tsx';
@@ -49,6 +49,7 @@ import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { cn } from '../lib/utils.ts';
 import { onLiveMessage } from '../live/live.ts';
 import { TextInput, TitleArea } from '../components/ui/field.tsx';
+import { TopBarPortal, useInTopBar } from '../components/TopBarSlot.tsx';
 
 // The document page (plan section 5, step 6; DC-01…DC-10, VH-04, VH-05, CE-01): full width, the
 // title (metadata, PATCH with `baseVersion`), links, the connection state, the people in the
@@ -107,36 +108,64 @@ function Unavailable({ id, closed }: { id: string; closed?: boolean }) {
   );
 }
 
-/** Connected / Reconnecting / Offline (edits kept locally and sent on reconnect). */
-export function ConnectionIndicator({ status }: { status: CollabStatus }) {
+/**
+ * The header's compact status (2026-12-30): one small dot with the whole state as its tooltip and
+ * accessible text. Green: connected and saved; amber: saving (a title change on its way or editor
+ * changes the co-editing server has not confirmed) or connecting; grey: offline (edits kept
+ * locally and sent on reconnect). A visible word only when not connected and saved: "Saving…",
+ * "Offline", "Connecting…", "Reconnecting…". `save` is undefined when saving does not apply
+ * (viewers, archived) and `ready` false before the first sync.
+ */
+export function DocumentStatus({
+  status,
+  save,
+}: {
+  status: CollabStatus;
+  save?: { saving: boolean; ready: boolean };
+}) {
+  const saveText = save && (save.saving ? 'Saving…' : save.ready ? 'Saved' : undefined);
+  const tooltip = [statusLabels[status], saveText].filter(Boolean).join(' · ');
+  const tone =
+    status === 'offline' ? 'offline' : status !== 'connected' || save?.saving ? 'busy' : 'ok';
   return (
     <span
-      role="status"
-      aria-label={`Connection: ${statusLabels[status]}`}
-      className="flex items-center gap-1.5 text-xs text-muted"
+      data-testid="document-status"
+      data-tone={tone}
+      title={tooltip}
+      className="flex min-h-6 items-center gap-1.5 text-xs text-muted"
     >
       <span
-        aria-hidden="true"
-        className={cn(
-          'size-2 rounded-full',
-          status === 'connected' ? 'bg-success' : status === 'offline' ? 'bg-danger' : 'bg-accent',
+        role="status"
+        aria-label={`Connection: ${statusLabels[status]}`}
+        className="inline-flex items-center gap-1.5"
+      >
+        <span
+          aria-hidden="true"
+          data-testid="document-status-dot"
+          className={cn(
+            'size-2 shrink-0 rounded-full',
+            tone === 'ok' ? 'bg-success' : tone === 'offline' ? 'bg-muted' : 'bg-accent',
+          )}
+        />
+        {status === 'connected' ? (
+          <span className="sr-only">{statusLabels[status]}</span>
+        ) : (
+          statusLabels[status]
         )}
-      />
-      {statusLabels[status]}
-      {status === 'offline' && (
-        <span className="sr-only"> — changes are kept and sent when you’re back online</span>
+        {status === 'offline' && (
+          <span className="sr-only"> — changes are kept and sent when you’re back online</span>
+        )}
+      </span>
+      {saveText && (
+        <span
+          data-testid="document-save-state"
+          className={saveText === 'Saved' ? 'sr-only' : undefined}
+        >
+          {saveText}
+        </span>
       )}
     </span>
   );
-}
-
-/**
- * The header's save state: "Saving…" while a title change is on its way or the editor has local
- * changes the co-editing server has not confirmed, else "Saved" (after the first sync).
- */
-export function SaveIndicator({ saving, ready }: { saving: boolean; ready: boolean }) {
-  if (!saving && !ready) return null;
-  return <span className="text-xs text-muted">{saving ? 'Saving…' : 'Saved'}</span>;
 }
 
 /** The other people in the document: up to 5 avatars, then "+N". */
@@ -217,7 +246,9 @@ export function DocumentTitle({
           setPending(t);
           void onSave(t, at.current.version).finally(() => setPending(null));
         }}
-        className="font-heading text-[40px] leading-[1.15] font-semibold text-heading"
+        // the text (not the hover frame) on the page's text edge: the frame's 12 px (border and
+        // padding) hang into the gutter (2026-12-30); 36 / 40 px (was 40 px / 1.15)
+        className="-ml-3 w-[calc(100%+12px)] font-heading text-4xl font-semibold text-heading"
       />
     </>
   );
@@ -352,11 +383,17 @@ export function DocumentBreadcrumb({
   title,
   from,
   home,
+  variant = 'row',
 }: {
   spaceId: string;
   title: string;
   from?: { path: string; label: string };
   home?: ItemLinksResponse['home'];
+  /**
+   * `row`: in the page's header row (wide); `topBar`: in the narrow top bar (below 600 px), one
+   * line, the ancestors truncated from the left, the title kept whole as far as possible.
+   */
+  variant?: 'row' | 'topBar';
 }) {
   const spaces = useSpaces();
   const spaceName = spaces.data?.find((s) => s.id === spaceId)?.name ?? 'Space';
@@ -381,8 +418,41 @@ export function DocumentBreadcrumb({
           : [];
   // Editor.dc.html: "Resources / Home / title"; the space only when there is no other place
   const crumbs = trail.length > 0 ? trail : [{ to: root, label: spaceName }];
+  if (variant === 'topBar')
+    return (
+      <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+        <ol className="flex min-w-0 items-center gap-1 text-[15px] text-sidebar-muted">
+          {/* rtl box: the ellipsis cuts the start of the trail; the inner span reads ltr */}
+          <li
+            dir="rtl"
+            data-testid="breadcrumb-trail"
+            className="min-w-0 shrink overflow-hidden text-left text-ellipsis whitespace-nowrap"
+          >
+            <span dir="ltr">
+              {crumbs.map((c) => (
+                <span key={c.to}>
+                  <Link
+                    to={c.to}
+                    className="rounded px-0.5 py-2 hover:text-sidebar-ink hover:underline focus-visible:outline-sidebar-focus-ring"
+                  >
+                    {c.label}
+                  </Link>
+                  <span aria-hidden="true"> / </span>
+                </span>
+              ))}
+            </span>
+          </li>
+          <li
+            aria-current="page"
+            className="min-w-0 max-w-full shrink-0 truncate px-0.5 font-medium text-sidebar-ink"
+          >
+            {title || 'Untitled'}
+          </li>
+        </ol>
+      </nav>
+    );
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+    <nav aria-label="Breadcrumb" className="min-w-0 shrink">
       <ol className="flex flex-wrap items-center gap-1 text-muted">
         {crumbs.map((c) => (
           <li key={c.to} className="flex min-w-0 items-center gap-1">
@@ -496,6 +566,7 @@ function DocumentBody({
   const [confirmRestore, setConfirmRestore] = useState<number | null>(null);
   const [titleSaves, setTitleSaves] = useState(0);
   const itemMenu = useItemMenu(spaceId);
+  const inTopBar = useInTopBar();
   const revisions = useRevisions(doc.id, historyOpen);
   // a type change or a cross-kind restore from here waits until collab stored every edit
   // (CC-05 c3); not saved in time: nothing is sent
@@ -655,6 +726,15 @@ function DocumentBody({
 
   const revisionList = itemsOf(revisions.data);
   const selected = revisionList.find((r) => r.version === preview);
+  const breadcrumb = (variant: 'row' | 'topBar') => (
+    <DocumentBreadcrumb
+      spaceId={spaceId}
+      title={doc.title}
+      from={state.from}
+      home={links.data?.home}
+      variant={variant}
+    />
+  );
 
   return (
     // the history panel beside the editor needs the wide container while it is open
@@ -662,118 +742,15 @@ function DocumentBody({
       {leaveGuard}
       <div
         data-testid="page-header"
-        className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface py-3 text-[13px]"
+        className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface py-2 text-[13px]"
       >
-        <DocumentBreadcrumb
-          spaceId={spaceId}
-          title={doc.title}
-          from={state.from}
-          home={links.data?.home}
-        />
-        <ConnectionIndicator status={collab.status} />
-        {canEdit && !archived && (
-          <SaveIndicator
-            saving={titleSaves > 0 || collab.unsynced > 0}
-            ready={collab.synced || titleSaves > 0}
-          />
-        )}
-        <PresenceAvatars peers={peers} />
-        <Button
-          variant="secondary"
-          size="sm"
-          className="ml-auto"
-          onClick={() => setHistoryOpen(true)}
+        {/* below 600 px the breadcrumb is in the top bar (replacing the app name) */}
+        {inTopBar ? <TopBarPortal>{breadcrumb('topBar')}</TopBarPortal> : breadcrumb('row')}
+        {/* the links, wrapping to a second line only when needed, "+ Link" last */}
+        <div
+          data-testid="document-links"
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5"
         >
-          History
-        </Button>
-        {itemMenu.dialog}
-        <DocumentMenu
-          title={doc.title}
-          canEdit={canEdit}
-          archived={archived}
-          extra={itemMenu.items(
-            {
-              type: 'document',
-              id: doc.id,
-              title: doc.title,
-              version: doc.version,
-              home: doc.home,
-              folderId: doc.folderId,
-            },
-            // hidden for viewers and archived documents (CC-05 c5); also in the Inbox (no tabs here)
-            { canEdit: canEdit && !archived, prepare: saved },
-          )}
-          onHistory={() => setHistoryOpen(true)}
-          onSaveVersion={() => void saveVersion()}
-          onCopy={() => {
-            const url = `${window.location.origin}${documentPath(spaceId, doc.id)}`;
-            void navigator.clipboard
-              ?.writeText(url)
-              .then(() => showToast('Link copied'))
-              .catch(() => showUpdateFailed());
-          }}
-          onArchive={() => {
-            api
-              .request('POST', `/api/documents/${doc.id}/archive`, {
-                body: { baseVersion: doc.version },
-                schema: DocumentMeta,
-              })
-              .then((d) => {
-                qc.setQueryData(key, d);
-                showToast('Document archived', {
-                  action: {
-                    label: 'Undo',
-                    onClick: () => {
-                      api
-                        .request('POST', `/api/documents/${doc.id}/unarchive`, {
-                          schema: DocumentMeta,
-                        })
-                        .catch(() => showUpdateFailed())
-                        .finally(refresh);
-                    },
-                  },
-                });
-              })
-              .catch(() => showUpdateFailed())
-              .finally(refresh);
-          }}
-          onUnarchive={() => {
-            api
-              .request('POST', `/api/documents/${doc.id}/unarchive`, { schema: DocumentMeta })
-              .then((d) => {
-                qc.setQueryData(key, d);
-                showToast('Document unarchived');
-              })
-              .catch(() => showUpdateFailed())
-              .finally(refresh);
-          }}
-          onDelete={() => {
-            api
-              .request('DELETE', `/api/documents/${doc.id}`)
-              .then(() => {
-                void navigate(back.path);
-                showToast('Document moved to Trash', {
-                  action: {
-                    label: 'Undo',
-                    onClick: () => {
-                      api
-                        .request('POST', `/api/documents/${doc.id}/restore`, {
-                          body: {},
-                          schema: DocumentMeta,
-                        })
-                        .catch(() => showUpdateFailed())
-                        .finally(refresh);
-                    },
-                  },
-                });
-              })
-              .catch(() => showToast('Couldn’t delete this document.', { tone: 'error' }))
-              .finally(refresh);
-          }}
-        />
-      </div>
-      <header className="mx-auto flex w-full max-w-[760px] flex-col gap-3 pt-6">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {!canEdit && (
             <span className="rounded-full border border-border-strong px-2 py-0.5 text-xs">
               View only
@@ -786,17 +763,139 @@ function DocumentBody({
             onEdit={canEdit && !archived ? () => setLinking(true) : undefined}
           />
         </div>
+        <div className="ml-auto flex items-center gap-2">
+          <DocumentStatus
+            status={collab.status}
+            save={
+              canEdit && !archived
+                ? {
+                    saving: titleSaves > 0 || collab.unsynced > 0,
+                    ready: collab.synced || titleSaves > 0,
+                  }
+                : undefined
+            }
+          />
+          <PresenceAvatars peers={peers} />
+          {/* below 600 px History is in ⋯ only (Version history), so the row fits */}
+          <Button
+            variant="secondary"
+            size="sm"
+            className="max-[600px]:hidden"
+            onClick={() => setHistoryOpen(true)}
+          >
+            History
+          </Button>
+          {itemMenu.dialog}
+          <DocumentMenu
+            title={doc.title}
+            canEdit={canEdit}
+            archived={archived}
+            extra={itemMenu.items(
+              {
+                type: 'document',
+                id: doc.id,
+                title: doc.title,
+                version: doc.version,
+                home: doc.home,
+                folderId: doc.folderId,
+              },
+              // hidden for viewers and archived documents (CC-05 c5); also in the Inbox (no tabs here)
+              { canEdit: canEdit && !archived, prepare: saved },
+            )}
+            onHistory={() => setHistoryOpen(true)}
+            onSaveVersion={() => void saveVersion()}
+            onCopy={() => {
+              const url = `${window.location.origin}${documentPath(spaceId, doc.id)}`;
+              void navigator.clipboard
+                ?.writeText(url)
+                .then(() => showToast('Link copied'))
+                .catch(() => showUpdateFailed());
+            }}
+            onArchive={() => {
+              api
+                .request('POST', `/api/documents/${doc.id}/archive`, {
+                  body: { baseVersion: doc.version },
+                  schema: DocumentMeta,
+                })
+                .then((d) => {
+                  qc.setQueryData(key, d);
+                  showToast('Document archived', {
+                    action: {
+                      label: 'Undo',
+                      onClick: () => {
+                        api
+                          .request('POST', `/api/documents/${doc.id}/unarchive`, {
+                            schema: DocumentMeta,
+                          })
+                          .catch(() => showUpdateFailed())
+                          .finally(refresh);
+                      },
+                    },
+                  });
+                })
+                .catch(() => showUpdateFailed())
+                .finally(refresh);
+            }}
+            onUnarchive={() => {
+              api
+                .request('POST', `/api/documents/${doc.id}/unarchive`, { schema: DocumentMeta })
+                .then((d) => {
+                  qc.setQueryData(key, d);
+                  showToast('Document unarchived');
+                })
+                .catch(() => showUpdateFailed())
+                .finally(refresh);
+            }}
+            onDelete={() => {
+              api
+                .request('DELETE', `/api/documents/${doc.id}`)
+                .then(() => {
+                  void navigate(back.path);
+                  showToast('Document moved to Trash', {
+                    action: {
+                      label: 'Undo',
+                      onClick: () => {
+                        api
+                          .request('POST', `/api/documents/${doc.id}/restore`, {
+                            body: {},
+                            schema: DocumentMeta,
+                          })
+                          .catch(() => showUpdateFailed())
+                          .finally(refresh);
+                      },
+                    },
+                  });
+                })
+                .catch(() => showToast('Couldn’t delete this document.', { tone: 'error' }))
+                .finally(refresh);
+            }}
+          />
+        </div>
+      </div>
+      {/* One text edge for the title, the description and the text (2026-12-30): the page icon and
+          the block handle hang in the gutter to its left, their right edges 4 px from it. Below
+          768 px the gutter (28 px: the 24 px icon or handle and the gap) is inside the column;
+          wider it lies outside. */}
+      <header className="mx-auto flex w-full max-w-[760px] flex-col gap-3 pt-2 max-md:pl-7">
         {archived && (
           <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-muted">
             This document is archived and read only.
           </p>
         )}
-        <DocumentTitle
-          doc={doc}
-          readOnly={!canEdit || archived || leaving || changingKind}
-          autoFocus={state.focusTitle === true && canEdit}
-          onSave={saveTitle}
-        />
+        <div className="relative">
+          <FileText
+            aria-hidden="true"
+            data-testid="document-icon"
+            strokeWidth={1.75}
+            className="pointer-events-none absolute top-[13px] right-[calc(100%+4px)] size-6 text-muted"
+          />
+          <DocumentTitle
+            doc={doc}
+            readOnly={!canEdit || archived || leaving || changingKind}
+            autoFocus={state.focusTitle === true && canEdit}
+            onSave={saveTitle}
+          />
+        </div>
         <DocumentDescription
           doc={doc}
           readOnly={!canEdit || archived || leaving || changingKind}
@@ -807,7 +906,7 @@ function DocumentBody({
       <div className="flex items-start gap-6">
         <div
           className={cn(
-            'mx-auto min-w-0 max-w-[760px] flex-1',
+            'mx-auto min-w-0 max-w-[760px] flex-1 max-md:pl-7',
             historyOpen && preview === null && 'hidden lg:block',
           )}
         >
