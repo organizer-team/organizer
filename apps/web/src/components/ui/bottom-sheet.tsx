@@ -1,6 +1,11 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
+  createContext,
+  useContext,
   useEffect,
+  useLayoutEffect,
+  useMemo,
+  useSyncExternalStore,
   useRef,
   useState,
   type CSSProperties,
@@ -151,6 +156,95 @@ export function useDragToClose({
   };
 }
 
+// The open sheets, the top one last (2026-12-30): a sheet opened from inside another one covers
+// it (its top edge at or above the lower sheet's top), the lower one stays mounted behind with its
+// handle hidden. Not the drawer and no popover: only BottomSheet registers here.
+// In opening order, except that a sheet rendered inside another (React tree, through portals) is
+// always above it: nested sheets mounted open in one commit register inner first.
+interface SheetToken {
+  parent: SheetToken | null;
+}
+let sheetEntries: { el: HTMLElement; token: SheetToken }[] = [];
+let sheetStack: HTMLElement[] = [];
+const sheetListeners = new Set<() => void>();
+const emitSheets = () => sheetListeners.forEach((l) => l());
+const isInside = (t: SheetToken, outer: SheetToken) => {
+  for (let p = t.parent; p; p = p.parent) if (p === outer) return true;
+  return false;
+};
+function pushSheet(el: HTMLElement, token: SheetToken): () => void {
+  // below the first open sheet rendered inside this one, else on top
+  const i = sheetEntries.findIndex((e) => isInside(e.token, token));
+  const entry = { el, token };
+  sheetEntries =
+    i < 0
+      ? [...sheetEntries, entry]
+      : [...sheetEntries.slice(0, i), entry, ...sheetEntries.slice(i)];
+  sheetStack = sheetEntries.map((e) => e.el);
+  emitSheets();
+  return () => {
+    sheetEntries = sheetEntries.filter((e) => e.el !== el);
+    sheetStack = sheetEntries.map((e) => e.el);
+    emitSheets();
+  };
+}
+/** The sheet this one is rendered inside (React tree, through portals). */
+const SheetParentContext = createContext<SheetToken | null>(null);
+/** The trigger of each open sheet that has one: the opener to fall back to (see `opener`). */
+const sheetTriggers = new WeakMap<HTMLElement, HTMLElement>();
+const subscribeSheets = (l: () => void) => {
+  sheetListeners.add(l);
+  return () => {
+    sheetListeners.delete(l);
+  };
+};
+/** The open sheet directly below `el` (null: none, or `el` is not open). */
+function useSheetBelow(el: HTMLElement | null): HTMLElement | null {
+  return useSyncExternalStore(
+    subscribeSheets,
+    () => {
+      const i = el ? sheetStack.indexOf(el) : -1;
+      return i > 0 ? sheetStack[i - 1]! : null;
+    },
+    () => null,
+  );
+}
+/** True while another sheet is open above `el`. */
+function useSheetCovered(el: HTMLElement | null): boolean {
+  return useSyncExternalStore(
+    subscribeSheets,
+    () => {
+      const i = el ? sheetStack.indexOf(el) : -1;
+      return i >= 0 && i < sheetStack.length - 1;
+    },
+    () => false,
+  );
+}
+
+/**
+ * The minimum height (px) that puts a sheet's top edge at or above the top edge of `below`
+ * (sheets sit on the bottom of the viewport); follows `below`'s size and the window.
+ */
+function useCoverHeight(below: HTMLElement | null): number | undefined {
+  const [cover, setCover] = useState<{ el: HTMLElement; h: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!below) return;
+    const measure = () => {
+      const top = below.getBoundingClientRect().top;
+      setCover({ el: below, h: Math.max(0, Math.ceil(window.innerHeight - top)) });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    ro?.observe(below);
+    return () => {
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, [below]);
+  return below && cover?.el === below ? cover.h : undefined;
+}
+
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (typeof ref === 'function') ref(value);
   else if (ref) (ref as { current: T | null }).current = value;
@@ -180,7 +274,10 @@ export function dragStyle(
  * at the top (a "Close" button for assistive tech, 44 px tall) drags it down: released past 30 %
  * of its height (at least 120 px) or after a fast flick it closes, else it snaps back. Only the handle drags (inner
  * content scrolls freely). Every close (Escape, scrim, handle, drag) goes through `onOpenChange`
- * (false), so a dirty guard there applies to all of them.
+ * (false), so a dirty guard there applies to all of them. A sheet opened from inside another
+ * one (2026-12-30) is at least as tall as it (its top edge at or above the lower one's, then its
+ * content grows it up to the maximum); the lower one stays mounted behind its own scrim with its
+ * handle hidden, and only the top one closes on Escape, scrim or handle (Radix layers).
  */
 export function BottomSheet({
   open,
@@ -202,6 +299,7 @@ export function BottomSheet({
   contentRef,
   bodyClassName,
   className,
+  minHeight,
   ...rest
 }: {
   open: boolean;
@@ -230,6 +328,8 @@ export function BottomSheet({
   contentRef?: Ref<HTMLDivElement>;
   bodyClassName?: string;
   className?: string;
+  /** A minimum height (px), e.g. a drill-down that must not shrink; the cover rule still applies. */
+  minHeight?: number;
   'aria-label'?: string;
   'data-menu-sheet'?: string;
   'data-filter-sheet'?: string;
@@ -237,8 +337,12 @@ export function BottomSheet({
   'data-testid'?: string;
 }) {
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  // focus goes back to the opener without scrolling (a covered sheet keeps its scroll, 2026-12-30)
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const reduced = useReducedMotion();
   const close = () => onOpenChange(false);
+  // covered by a sheet above: its handle neither drags nor closes
+  const covered = useSheetCovered(open ? layer : null);
   const drag = useDragToClose({
     axis: 'y',
     sign: 1,
@@ -247,13 +351,16 @@ export function BottomSheet({
     size: () => layer?.getBoundingClientRect().height || window.innerHeight,
     onClose: close,
     open,
-    enabled: dismissible,
+    enabled: dismissible && !covered,
     captureOnDown: true,
     onTap: close,
   });
   // a tap on a toast (its Undo) is not a tap outside the sheet
   const outside = (e: Event) => {
-    if (!dismissible || pressedOnToast(e.target)) e.preventDefault();
+    // nor is a press on a covered sheet below (only reachable without the scrim, e.g. scripted)
+    const onCovered =
+      e.target instanceof Element && e.target.closest('[data-sheet-covered]') !== null;
+    if (!dismissible || pressedOnToast(e.target) || onCovered) e.preventDefault();
   };
   const block = dismissible ? undefined : (e: Event) => e.preventDefault();
   // the Toaster renders in here while it is open (lib/layers.ts)
@@ -261,13 +368,57 @@ export function BottomSheet({
     if (!open || !layer) return;
     return pushLayer(layer);
   }, [open, layer]);
+  // the sheet stack: covering the sheet below, hiding the handle while covered
+  const parent = useContext(SheetParentContext);
+  const token = useMemo<SheetToken>(() => ({ parent }), [parent]);
+  useLayoutEffect(() => {
+    if (!open || !layer) return;
+    if (triggerRef.current) sheetTriggers.set(layer, triggerRef.current);
+    return pushSheet(layer, token);
+  }, [open, layer, token]);
+  // the element focused when it opened, and, when that one sits in another sheet or a flyout menu
+  // (a ⋯ entry, closing at the same moment), that sheet's or menu's trigger: focus returns there
+  const opener = useRef<{ el: HTMLElement | null; fallback: HTMLElement | null }>({
+    el: null,
+    fallback: null,
+  });
+  useLayoutEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    // never the body: nothing had the focus
+    const el = active instanceof HTMLElement && active !== document.body ? active : null;
+    const host = el?.closest<HTMLElement>('[data-sheet-content]');
+    // a wide ⋯ flyout's entry: the button that controls that menu
+    const menu = el?.closest<HTMLElement>('[role="menu"][id]');
+    const menuTrigger = menu
+      ? document.querySelector<HTMLElement>(
+          `[aria-controls="${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(menu.id) : menu.id}"]`,
+        )
+      : null;
+    opener.current = { el, fallback: (host && sheetTriggers.get(host)) ?? menuTrigger };
+  }, [open]);
+  const lastBelow = useRef<HTMLElement | null>(null);
+  const below = useSheetBelow(open ? layer : null);
+  useEffect(() => {
+    if (below) lastBelow.current = below;
+  }, [below]);
+  const cover = useCoverHeight(below);
+  const floor = Math.max(cover ?? 0, minHeight ?? 0);
+  const moved = dragStyle('y', 1, drag.offset, drag.dragging, reduced);
+  // the floor never beats the maximum height (the class clamps `--sheet-floor` to it)
+  const style: CSSProperties | undefined =
+    floor > 0 ? ({ ...moved, '--sheet-floor': `${floor}px` } as CSSProperties) : moved;
   const setRefs = (el: HTMLDivElement | null) => {
     setLayer(el);
     assignRef(contentRef, el);
   };
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
-      {trigger && <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>}
+      {trigger && (
+        <DialogPrimitive.Trigger ref={triggerRef} asChild>
+          {trigger}
+        </DialogPrimitive.Trigger>
+      )}
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
           data-overlay-scrim=""
@@ -286,18 +437,47 @@ export function BottomSheet({
             block?.(e);
           }}
           onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={(e) => {
+            const t = triggerRef.current;
+            if (t?.isConnected) {
+              e.preventDefault();
+              t.focus({ preventScroll: true });
+              return;
+            }
+            // no trigger (a Modal): the element focused when it opened, else the sheet below
+            const { el, fallback } = opener.current;
+            const back = [el, fallback, lastBelow.current].find(
+              (x) =>
+                x !== document.body &&
+                x?.isConnected &&
+                !x.closest('[data-sheet-content][data-state="closed"]'),
+            );
+            e.preventDefault();
+            back?.focus({ preventScroll: true });
+          }}
           onPointerDownOutside={outside}
           onInteractOutside={outside}
           onKeyDown={onKeyDown}
-          style={dragStyle('y', 1, drag.offset, drag.dragging, reduced)}
+          data-sheet-covered={covered ? '' : undefined}
+          style={style}
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[calc(100dvh-3rem)] w-full flex-col rounded-t-2xl border border-b-0 border-border-card bg-surface-raised pb-[env(safe-area-inset-bottom)] text-ink shadow-xl focus:outline-none',
             // as tall as its content, at most nearly the full height (then the body scrolls)
             'min-[600px]:max-h-[calc(100dvh-1.5rem)] min-[600px]:max-w-[640px]',
             className,
+            // covering the sheet below / not shrinking while drilling, never above the maximum;
+            // after `className`, so a caller's min-h-* (an item panel's) never drops it
+            floor > 0 &&
+              'min-h-[min(var(--sheet-floor),calc(100dvh-3rem))] min-[600px]:min-h-[min(var(--sheet-floor),calc(100dvh-1.5rem))]',
           )}
         >
-          <div data-swipe-handle="" className="shrink-0 touch-none select-none" {...drag.handlers}>
+          <div
+            data-swipe-handle=""
+            // covered by a sheet above: no handle (visibility keeps the layout and the scroll)
+            className={cn('shrink-0 touch-none select-none', covered && 'invisible')}
+            aria-hidden={covered || undefined}
+            {...drag.handlers}
+          >
             {dismissible ? (
               <button
                 type="button"
@@ -307,7 +487,7 @@ export function BottomSheet({
                 // a pointer tap is the drag's `onTap` (the handle captures the pointer); this
                 // is Enter or Space (a click without a pointer, `detail` 0)
                 onClick={(e) => {
-                  if (e.detail === 0) close();
+                  if (e.detail === 0 && !covered) close();
                 }}
               >
                 <span aria-hidden="true" className="h-1 w-10 rounded-full bg-border-strong" />
@@ -337,17 +517,19 @@ export function BottomSheet({
               {description}
             </DialogPrimitive.Description>
           )}
-          <LayerContext.Provider value={layer}>
-            {header}
-            {top}
-            <div
-              data-sheet-body=""
-              className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto', bodyClassName)}
-            >
-              {children}
-            </div>
-            {footer}
-          </LayerContext.Provider>
+          <SheetParentContext.Provider value={token}>
+            <LayerContext.Provider value={layer}>
+              {header}
+              {top}
+              <div
+                data-sheet-body=""
+                className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto', bodyClassName)}
+              >
+                {children}
+              </div>
+              {footer}
+            </LayerContext.Provider>
+          </SheetParentContext.Provider>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

@@ -604,7 +604,9 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
           aria-describedby={describedBy || undefined}
           aria-invalid={error ? true : undefined}
           disabled={disabled}
-          placeholder={placeholder ?? datePattern()}
+          // an `overlay` shows while the field is not focused: its own placeholder would be drawn
+          // under it ("No date" over "mm/dd/yyyy", 2026-12-30), so it has none then
+          placeholder={overlay && !focused ? undefined : (placeholder ?? datePattern())}
           value={text}
           onChange={(e) => {
             setText(e.target.value);

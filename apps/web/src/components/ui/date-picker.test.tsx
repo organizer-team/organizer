@@ -355,3 +355,19 @@ describe('placePopover', () => {
     expect(p.top + 320).toBeLessThanOrEqual(400 - 8);
   });
 });
+
+describe('the placeholder under an overlay (2026-12-30)', () => {
+  it('an empty field with an overlay shows only the overlay ("No date"), not the pattern', async () => {
+    render(<Harness initial="" overlay={<span data-testid="over">No date</span>} />);
+    expect(field()).not.toHaveAttribute('placeholder');
+    expect(screen.getByTestId('over')).toHaveTextContent('No date');
+    // focused, the overlay hides (peer-focus) and the pattern helps typing
+    await userEvent.click(field());
+    expect(field().getAttribute('placeholder')).toBeTruthy();
+  });
+
+  it('without an overlay the pattern stays the placeholder', () => {
+    render(<Harness initial="" />);
+    expect(field().getAttribute('placeholder')).toBeTruthy();
+  });
+});

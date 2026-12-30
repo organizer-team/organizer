@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mockMatchMedia } from '../../test-media.ts';
 import { ItemTypeMenuItems } from '../item/ItemMenu.tsx';
 import { Button } from './button.tsx';
+import { useState } from 'react';
+import { Modal } from './dialog.tsx';
 import { ActionMenu, ActionMenuItem } from './menus.tsx';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -82,6 +84,24 @@ describe('ActionMenu with the Change type submenu', () => {
     expect(trigger).toHaveFocus();
   });
 
+  it('narrow: drilling keeps the sheet height; the header has a back arrow and the title', async () => {
+    mockMatchMedia({ width: 390 });
+    const { trigger } = renderMenu();
+    await userEvent.click(trigger);
+    const sheet = await screen.findByRole('dialog', { name: 'Actions for Call Anna' });
+    vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue({ height: 420, top: 424 } as DOMRect);
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Change type' }));
+    expect(sheet.style.getPropertyValue('--sheet-floor')).toBe('420px');
+    // clamped to the maximum height on a short window
+    expect(sheet.className).toContain('min-h-[min(var(--sheet-floor),calc(100dvh-3rem))]');
+    const header = sheet.querySelector<HTMLElement>('[data-menu-sheet-header]')!;
+    expect(within(header).getByRole('button', { name: 'Back' })).toBeVisible();
+    expect(header).toHaveTextContent('Change type');
+    await userEvent.click(within(header).getByRole('button', { name: 'Back' }));
+    expect(within(sheet).getByRole('button', { name: 'Archive' })).toBeVisible();
+    expect(sheet.querySelector('[data-menu-sheet-header]')).toBeNull();
+  });
+
   it('narrow: a plain entry runs and closes the sheet; Escape closes it too', async () => {
     mockMatchMedia({ width: 390 });
     const { onArchive, trigger } = renderMenu();
@@ -94,5 +114,40 @@ describe('ActionMenu with the Change type submenu', () => {
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(trigger).toHaveFocus();
+  });
+});
+
+describe('a Modal opened from a ⋯ sheet entry', () => {
+  it('390 px: Escape closes it and focus returns to the ⋯ trigger', async () => {
+    mockMatchMedia({ width: 390 });
+    function WithConfirm() {
+      const [ask, setAsk] = useState(false);
+      return (
+        <>
+          <ActionMenu
+            label="Actions for Call Anna"
+            trigger={
+              <Button variant="ghost" size="icon" aria-label="Actions for Call Anna">
+                <MoreHorizontal aria-hidden="true" />
+              </Button>
+            }
+          >
+            <ActionMenuItem onSelect={() => setAsk(true)}>Delete</ActionMenuItem>
+          </ActionMenu>
+          <Modal open={ask} onOpenChange={setAsk} title="Delete Call Anna?">
+            <button type="button">Confirm</button>
+          </Modal>
+        </>
+      );
+    }
+    render(<WithConfirm />);
+    const trigger = screen.getByRole('button', { name: 'Actions for Call Anna' });
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    const modal = await screen.findByRole('dialog', { name: 'Delete Call Anna?' });
+    await waitFor(() => expect(modal.contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 });

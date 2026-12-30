@@ -1,8 +1,73 @@
 # Changelog
 
-## 2026-12-30 · Web: own date picker, routine "ask" choices, sheet follow-ups
+## 2026-12-30 · Web: stacked sheets cover the sheet below, drill-down in one sheet
 
 Not committed yet.
+
+**Changes**
+
+- `BottomSheet` (`components/ui/bottom-sheet.tsx`): every open sheet registers in a sheet stack
+  (opening order; a sheet rendered inside another is always above it, `SheetParentContext`). A sheet
+  opened above another gets a floor (`--sheet-floor` = window height − the lower sheet's top, re-measured
+  on resize and by a ResizeObserver, clamped to the usual max), so its top edge is at or above the lower
+  one's; it still grows by its content. The covered sheet stays mounted behind the scrim (state and
+  scroll kept), its handle hidden, drag and keyboard close off; Esc, scrim and handle close only the
+  top. Focus goes into the top sheet and returns to the element that opened it (saved on open; else the
+  trigger of the sheet it came from, a ⋯ flyout's button, or the sheet below; never the page body), with
+  `preventScroll`, also for sheets without a trigger (every `Modal`). Same at every width.
+- ⋯ actions sheet (`menus.tsx`): drill-down (Change type ›) replaces the content in the same sheet with a
+  back arrow and the submenu's title; the sheet keeps at least its height while drilling.
+- Date picker: no placeholder while the "No date" overlay shows (it was drawn over "mm/dd/yyyy").
+- Sheets opened from a sheet (all through `BottomSheet`): task panel: ⋯ actions (Change type ›),
+  Create project / area, the ask sheet, the discard confirm; Inbox panel: ⋯ actions, the entry menu,
+  the place picker, Link to, the history "Restore as" confirm; event panel: the recurring-scope dialog,
+  a confirm, the history confirm.
+- Tests: `bottom-sheet.test.tsx` (cover floor, mounted lower sheet, hidden handle, Esc / scrim / handle
+  close only the top, a press on the covered handle, focus return with and without a trigger, nesting
+  order, a later outside sheet on top, floor kept over a caller's `min-h-*`), `menus.test.tsx`
+  (drill-down height, back, focus back on ⋯ from a Modal at 390 px), `date-picker.test.tsx`; e2e
+  `sheet-stack.spec.ts` (new: task and Inbox panels at 390 × 844, top ≤ the panel's top, scroll and
+  focus restored; 1440 the same rule with a centred sheet). Snapshots: none changed.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (web 877, api 553, shared 241, rules 213, tokens 140, collab
+  47, auth 27, db 15, editor 11 passed; 67 s).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 29 files, 549 tests passed (57 s); the run
+  before it exited 1: `Tokens.stories.tsx > Colours` timed out at 15 s (548 passed; a story this change
+  does not touch).
+- `pnpm --filter @organizer/web e2e`: exit 0, 229 passed, 3 skipped (70 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Strict review: two rounds, approved (round 1 blocker: focus went to the page body after a sheet
+  without a trigger; fixed).
+
+**Open**
+
+- Not checked on a real phone.
+- Only the ⋯ sheets and Create project / area are covered end to end; the other sheet-from-sheet places
+  rely on the shared `BottomSheet`.
+- Storybook timeouts under load (`Tokens > Colours` here, `Drawer > Narrow Open` in a developer run).
+
+## 2026-12-30 · CHANGELOG: commit line of the date picker
+
+Commit: ships with fix/sheet-stack.
+
+**Changes**
+
+- `CHANGELOG.md`: commit line of "Web: own date picker, routine "ask" choices, sheet follow-ups"
+  (`bae0476 (fix/date-picker)`). Nothing else changed.
+
+**Verified**
+
+- `git log main`: `bae0476` (merged as `f529683`).
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Web: own date picker, routine "ask" choices, sheet follow-ups
+
+Commit: bae0476 (fix/date-picker).
 
 **Changes**
 
