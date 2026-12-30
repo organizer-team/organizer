@@ -5,6 +5,7 @@ import { StaleKindRedirect } from '../item/KindSwitch.tsx';
 import { useQueryClient } from '@tanstack/react-query';
 import { Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useBlocker } from 'react-router';
 import { useApi } from '../../api/context.tsx';
 import {
   NEW_EVENT,
@@ -463,6 +464,7 @@ function TimeFields({
   onChange,
   onFocusIn,
   onFocusOut,
+  onEnter,
 }: {
   times: EventTimes;
   readOnly: boolean;
@@ -471,6 +473,8 @@ function TimeFields({
   onFocusIn?: () => void;
   /** Focus left the time fields for `next` (null: nowhere focusable). */
   onFocusOut?: (next: Element | null) => void;
+  /** Enter pressed in a time input. */
+  onEnter?: () => void;
 }) {
   const id = useId();
   // while a time field has focus it shows its own value: a live update does not overwrite it
@@ -565,6 +569,14 @@ function TimeFields({
         if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
         setLocal(null);
         onFocusOut?.(e.relatedTarget instanceof Element ? e.relatedTarget : null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter') return;
+        const el = e.target as HTMLElement | null;
+        if (!el || el.tagName !== 'INPUT') return;
+        if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio'))
+          return;
+        onEnter?.();
       }}
     >
       {/* a date and a time share a row: the date takes the remaining width, the time its natural
@@ -1051,6 +1063,8 @@ function EventBody({
   const timesBase = useRef<number | null>(null);
   /** The burst being sent (its scope question, its save): resolved when done. */
   const flushing = useRef<Promise<void>>(Promise.resolve());
+  /** The active flush promise, if any (used by close guard and route-leave blocker). */
+  const pendingFlush = useRef<Promise<boolean | void> | null>(null);
   /** The times changed since the last save: from, to, the base version, the pending save. */
   const burst = useRef<{
     from: EventTimes;
@@ -1064,20 +1078,60 @@ function EventBody({
   // closing the panel saves a pending change of a single event at once
   useEffect(() => () => void burst.current?.flush(true), []);
   // closing with a recurring event's unsaved time change: the scope question first, then the save
-  // and the close; Cancel keeps the panel open with the old times (2026-12-30)
+  // and the close; Cancel keeps the panel open with the pending edits preserved
   useEffect(() => {
     closeGuardRef.current = (close) => {
       const b = burst.current;
-      if (!b?.recurring) return false;
-      void b.flush().then((r) => {
-        if (r !== false) close();
-      });
-      return true;
+      if (b?.recurring) {
+        void b.flush().then((r) => {
+          if (r !== false) close();
+        });
+        return true;
+      }
+      if (pendingFlush.current) {
+        void pendingFlush.current.then((r) => {
+          if (r !== false) close();
+        });
+        return true;
+      }
+      return false;
     };
     return () => {
       closeGuardRef.current = null;
     };
   }, [closeGuardRef]);
+  // route-leave guard: a pending recurring change is never dropped silently on navigation
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search) &&
+      (Boolean(burst.current?.recurring) || pendingFlush.current !== null),
+  );
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    let active = true;
+    const wait = burst.current?.recurring
+      ? burst.current.flush()
+      : (pendingFlush.current ?? Promise.resolve());
+    void wait.then((r) => {
+      if (!active) return;
+      if (r === false) blocker.reset();
+      else blocker.proceed();
+    });
+    return () => {
+      active = false;
+    };
+  }, [blocker]);
+  // page unload with a pending change uses the browser's leave prompt
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!burst.current && !pendingFlush.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
   const repeatAnchor = useRef<HTMLButtonElement>(null);
   const linksAnchor = useRef<HTMLDivElement>(null);
   const linksEdit = useRef<HTMLElement | null>(null);
@@ -1156,10 +1210,12 @@ function EventBody({
     setDraftTimes(t);
     const prev = burst.current;
     clearTimeout(prev?.timer);
-    // invalid times (the end before the start) are shown and wait for the next change
-    const timer = valid(t)
-      ? setTimeout(() => void burst.current?.flush(), TIME_BURST_MS)
-      : undefined;
+    const recurring = occKey !== null;
+    // non-recurring: save after a pause; recurring: never auto-open the scope dialog
+    const timer =
+      !recurring && valid(t)
+        ? setTimeout(() => void burst.current?.flush(), TIME_BURST_MS)
+        : undefined;
     burst.current = {
       // the times shown now (a previous burst may still be on its way: not the cached event)
       from: prev?.from ?? times,
@@ -1167,7 +1223,7 @@ function EventBody({
       to: t,
       timer,
       flush,
-      recurring: occKey !== null,
+      recurring,
     };
   };
   const endBurst = () => {
@@ -1215,22 +1271,31 @@ function EventBody({
   };
   /** Sends the burst; other saves wait for it (`flushing`). */
   const flush = (closing = false) => {
-    const run = flushNow(closing);
+    const prev = flushing.current;
+    const run = flushNow(closing, prev);
+    pendingFlush.current = run;
+    void run.finally(() => {
+      if (pendingFlush.current === run) pendingFlush.current = null;
+    });
     flushing.current = run.then(
       () => undefined,
       () => undefined,
     );
     return run;
   };
-  const flushNow = async (closing = false): Promise<boolean | void> => {
+  const flushNow = async (
+    closing = false,
+    prev: Promise<void> = Promise.resolve(),
+  ): Promise<boolean | void> => {
     const b = burst.current;
     if (!b) return;
     clearTimeout(b.timer);
     burst.current = null;
     if (!valid(b.to) || sameTimes(b.from, b.to)) return endBurst();
-    const ev = qc.getQueryData<CalendarEvent>(entityKey('event', eventId)) ?? event;
     const moved = `Moved to ${movedLabel(b.to)}`;
     if (!occKey) {
+      await prev;
+      const ev = qc.getQueryData<CalendarEvent>(entityKey('event', eventId)) ?? event;
       let patch: Patch;
       try {
         patch = timePatch(ev, b.to);
@@ -1257,9 +1322,13 @@ function EventBody({
     const switched = b.to.allDay !== b.from.allDay;
     const scope = await ask('change', !switched);
     if (!scope) {
-      endBurst();
+      // Cancel: preserve the pending edits so nothing is lost
+      if (!burst.current) burst.current = b;
       return false;
     }
+    // wait for any earlier save so we compute the shift from the server's latest series start
+    await prev;
+    const ev = qc.getQueryData<CalendarEvent>(entityKey('event', eventId)) ?? event;
     let fields: Record<string, unknown>;
     try {
       fields = scopedTimeFields(ev, occKey, scope, b.from, b.to);
@@ -1497,11 +1566,14 @@ function EventBody({
             // the version seen now, unless this panel's own last time save is newer
             timesBase.current = Math.max(event.version, timesBase.current ?? 0);
           }}
-          onFocusOut={(next) => {
-            // focus moved to another field of the panel: a recurring change asks its scope now,
-            // not while the user types elsewhere (a popover or a dialog outside it does not count)
+          onFocusOut={() => {
+            // focus left the time fields (inside or outside the panel): ask scope now
             const b = burst.current;
-            if (b?.recurring && next?.closest('[data-panel-fields]')) void b.flush();
+            if (b?.recurring) void b.flush();
+          }}
+          onEnter={() => {
+            const b = burst.current;
+            if (b?.recurring) void b.flush();
           }}
           onChange={changeTimes}
         />

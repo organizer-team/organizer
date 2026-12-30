@@ -1,8 +1,51 @@
 # Changelog
 
-## 2026-12-30 · Document page: compact header, icon, aligned text edge
+## 2026-12-30 · Event panel follow-ups, sidebar polish, and Ctrl+K flake fix
 
 Not committed yet.
+
+**Changes**
+
+- Recurring scope timing & navigation guard (`apps/web/src/components/event/EventPanel.tsx`): disabled the 1 s auto-open timer for recurring event time edits (non-recurring events still save after 1 s); recurring scope is now asked only when focus leaves the time fields, Enter is pressed in a time field, or the panel is closed (✕, Esc, scrim); added a React Router `useBlocker` route-leave guard so navigating away, clicking another event, or pressing Back while a recurring burst is pending asks the scope first (Cancel stays on the page with the panel open and preserves edits; confirm saves then proceeds) plus a `beforeunload` prompt; chained `flushNow` on the in-flight save so a second "All events" burst computes its shift from the server's latest series start.
+- Sidebar slide polish (`apps/web/src/components/AppShell.tsx`, `apps/web/src/components/Sidebar.tsx`): passed `targetCollapsed` so the collapse/expand button's label, tooltip, and icon switch at the start of the slide ("Expand sidebar" while collapsing); unified nav icon size to `18px` and added `pr-px` in rail mode so icons stay at `x = 22px` during and after the transition without shifting the expanded sidebar.
+- Global Ctrl+K shortcut & e2e flake (`apps/web/src/routes.tsx`, `apps/web/e2e/overlays.spec.ts`, `apps/web/e2e/people.spec.ts`, `apps/web/e2e/date-picker.spec.ts`): attached the global Cmd/Ctrl+K listener in `useLayoutEffect` before paint and stopped ignoring non-text `<input>` elements (e.g. checkboxes); updated all Ctrl+K / Meta+K e2e specs to wait for the shell's search/navigation button before pressing the shortcut.
+- Tests & snapshots (`apps/web/src/components/event/EventPanel.test.tsx`, `apps/web/src/components/AppShell.test.tsx`, `apps/web/e2e/event-panel.spec.ts`, `apps/web/e2e/__screenshots__/visual.spec.ts/shell-900.png`): added unit tests for recurring scope timing, route-leave guard (Cancel and confirm), chained second burst, and sidebar label/icon alignment; added 1440 px e2e tests for recurring scope timing and clicking another event; regenerated `shell-900.png` for the rail icon alignment.
+
+**Verified**
+
+- `TZ=UTC DB_TEST_ADMIN_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres npx -y pnpm@12.28.0 test` (exit 0; all 10 workspace suites passed; wall 1m9s)
+- `npx -y pnpm@12.28.0 --filter @organizer/web test-storybook` (exit 0; 29 files passed, 556 tests passed; wall 33s)
+- `npx -y pnpm@12.28.0 --filter @organizer/web e2e` (exit 0; 251 passed, 3 skipped; wall 1m12s)
+- `npx -y pnpm@12.28.0 --filter @organizer/web exec playwright test e2e/overlays.spec.ts -g "search palette is a bottom sheet centred" --repeat-each=30 --workers=2` (exit 0; 30 passed; wall 27.9s)
+- `npx -y pnpm@12.28.0 --filter @organizer/web exec playwright test e2e/people.spec.ts -g "Cmd\+K" --repeat-each=30 --workers=2` (exit 0; 30 passed; wall 25.0s)
+- `npx -y pnpm@12.28.0 --filter @organizer/web exec playwright test e2e/date-picker.spec.ts -g "light calm: sheet, palette, drawer" --repeat-each=30 --workers=2` (exit 0; 30 passed; wall ~45s)
+- `npx -y pnpm@12.28.0 lint` (exit 0)
+- `npx -y pnpm@12.28.0 typecheck` (exit 0; wall 24.8s)
+- `npx -y pnpm@12.28.0 format:check` (exit 0; `All matched files use Prettier code style!`)
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Record commit for document header polish
+
+Commit: ships with fix/panel-followups.
+
+**Changes**
+
+- `CHANGELOG.md`: filled in the commit line of `2026-12-30 · Document page: compact header, icon, aligned text edge` (`d99eefd`, PR #162; `3ef1833`).
+
+**Verified**
+
+- `git log --oneline -5`.
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Document page: compact header, icon, aligned text edge
+
+Commit: `d99eefd` (PR #162; `3ef1833`).
 
 **Changes**
 

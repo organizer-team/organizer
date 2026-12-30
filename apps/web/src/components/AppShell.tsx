@@ -181,6 +181,7 @@ export function AppShell({
             {...data}
             spaceId={spaceId}
             collapsed={shownRail}
+            targetCollapsed={rail}
             onToggleCollapse={current === 'wide' ? toggleCollapsed : undefined}
           />
         )}

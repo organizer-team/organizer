@@ -430,9 +430,9 @@ describe('EventPanel', () => {
     it('a time change with "All events" shifts the series by the difference', async () => {
       const { calls } = eventServer(weekly());
       const p = await openOccurrence();
-      fireEvent.change(await within(p).findByLabelText('Start time'), {
-        target: { value: '11:00' },
-      });
+      const start = await within(p).findByLabelText('Start time');
+      fireEvent.change(start, { target: { value: '11:00' } });
+      fireEvent.blur(start);
       await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
       await waitFor(() =>
         expect(calls[0]).toEqual({
@@ -448,14 +448,14 @@ describe('EventPanel', () => {
       );
     });
 
-    it('Cancel saves nothing and shows the old value again', async () => {
+    it('Cancel saves nothing and preserves the pending edits', async () => {
       const { calls } = eventServer(weekly());
       const p = await openOccurrence();
-      fireEvent.change(await within(p).findByLabelText('Start time'), {
-        target: { value: '11:00' },
-      });
+      const start = await within(p).findByLabelText('Start time');
+      fireEvent.change(start, { target: { value: '11:00' } });
+      fireEvent.blur(start);
       await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-      await waitFor(() => expect(within(p).getByLabelText('Start time')).toHaveValue('09:00'));
+      await waitFor(() => expect(within(p).getByLabelText('Start time')).toHaveValue('11:00'));
       expect(calls).toEqual([]);
     });
 
@@ -1339,6 +1339,7 @@ describe('EventPanel: time changes save at once with Undo (2026-12-30, decision 
       const start = await within(p).findByLabelText('Start time');
       fireEvent.change(start, { target: { value: '10:00' } });
       fireEvent.change(start, { target: { value: '11:00' } });
+      fireEvent.blur(start);
       const dialog = await screen.findByRole('dialog', { name: 'Change a repeating event' });
       await userEvent.click(within(dialog).getByRole('button', { name: 'All events' }));
       // drawn before the server answers: every occurrence two hours later
@@ -1385,9 +1386,9 @@ describe('EventPanel: time changes save at once with Undo (2026-12-30, decision 
     it('"This and following" moves the opened and later occurrences only', async () => {
       eventServer(sampleEvent({ rrule: 'FREQ=WEEKLY;BYDAY=FR' }));
       const p = await open();
-      fireEvent.change(await within(p).findByLabelText('Start time'), {
-        target: { value: '11:00' },
-      });
+      const start = await within(p).findByLabelText('Start time');
+      fireEvent.change(start, { target: { value: '11:00' } });
+      fireEvent.blur(start);
       await userEvent.click(await screen.findByRole('button', { name: 'This and following' }));
       await waitFor(() =>
         expect(cachedStarts()).toEqual([
@@ -1414,13 +1415,16 @@ describe('EventPanel: time bursts, review fixes (2026-12-30)', () => {
   it('a second burst of a recurring event is sent over the version the first produced', async () => {
     const { calls } = eventServer(weekly());
     const p = await openOccurrence();
-    fireEvent.change(await within(p).findByLabelText('Start time'), { target: { value: '10:00' } });
+    const start1 = await within(p).findByLabelText('Start time');
+    fireEvent.change(start1, { target: { value: '10:00' } });
+    fireEvent.blur(start1);
     await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
     await waitFor(() => expect(calls).toHaveLength(1));
     await screen.findByText(/^Moved to /);
     const start = within(p).getByLabelText('Start time');
     start.focus();
     fireEvent.change(start, { target: { value: '11:00' } });
+    fireEvent.blur(start);
     await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[0]?.body).toMatchObject({ baseVersion: 3 });
@@ -1588,9 +1592,119 @@ describe('EventPanel: time bursts, review fixes (2026-12-30)', () => {
       state: { panel: true, occurrence: KEY },
     });
     const p = await panel();
-    fireEvent.change(await within(p).findByLabelText('Start time'), { target: { value: '11:00' } });
+    const start = await within(p).findByLabelText('Start time');
+    fireEvent.change(start, { target: { value: '11:00' } });
+    fireEvent.blur(start);
     await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
     await screen.findByText('Couldn’t update. Try again');
     expect(lastClient!.getQueryData(rangeKey)).toEqual(before);
+  });
+
+  it('recurring time edit never auto-opens scope dialog after a pause', async () => {
+    eventServer(weekly());
+    const p = await openOccurrence();
+    const start = await within(p).findByLabelText('Start time');
+    fireEvent.change(start, { target: { value: '11:00' } });
+    // wait longer than TIME_BURST_MS (1000 ms) to verify no auto-open
+    await new Promise((r) => setTimeout(r, 1300));
+    expect(screen.queryByRole('dialog', { name: 'Change a repeating event' })).toBeNull();
+  });
+
+  it('recurring scope dialog opens on Enter in a time field and on Esc close', async () => {
+    const { calls } = eventServer(weekly());
+    const p = await openOccurrence();
+    const start = await within(p).findByLabelText('Start time');
+    fireEvent.change(start, { target: { value: '11:00' } });
+    fireEvent.keyDown(start, { key: 'Enter' });
+    expect(
+      await screen.findByRole('dialog', { name: 'Change a repeating event' }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Change a repeating event' })).toBeNull();
+    // pending edit is preserved; Esc on the panel asks scope again
+    fireEvent.keyDown(p, { key: 'Escape' });
+    expect(
+      await screen.findByRole('dialog', { name: 'Change a repeating event' }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Only this event' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body).toMatchObject({ scope: 'this', startLocal: '2030-01-25T11:00' });
+  });
+
+  it('route-leave guard: Cancel stays on page with edits preserved; confirm saves and navigates', async () => {
+    const { calls } = eventServer(weekly());
+    const router = renderAt(`/s/${S}/calendar`);
+    await router.navigate(`/s/${S}/calendar/events/${uuid(5001)}`, {
+      state: { panel: true, occurrence: KEY },
+    });
+    const p = await panel();
+    const start = await within(p).findByLabelText('Start time');
+    fireEvent.change(start, { target: { value: '11:00' } });
+    // attempt to navigate to another route while burst is pending
+    void router.navigate(`/s/${S}/calendar/events/${uuid(5002)}`);
+    expect(
+      await screen.findByRole('dialog', { name: 'Change a repeating event' }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5001)}`);
+    expect(within(p).getByLabelText('Start time')).toHaveValue('11:00');
+    expect(calls).toEqual([]);
+    // navigate again and confirm
+    void router.navigate(`/s/${S}/calendar/events/${uuid(5002)}`);
+    expect(
+      await screen.findByRole('dialog', { name: 'Change a repeating event' }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Only this event' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/${uuid(5002)}`),
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toMatchObject({ scope: 'this', startLocal: '2030-01-25T11:00' });
+  });
+
+  it('chained second burst ("All events" race) computes shift from server latest series start', async () => {
+    const { calls } = eventServer(weekly());
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((r) => (releaseFirst = r));
+    let ev = weekly();
+    server.use(
+      http.patch(`${API}/api/events/:id/occurrences/:key`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body });
+        if (calls.length === 1) await firstHeld;
+        ev = {
+          ...ev,
+          startLocal: (body.startLocal as string) ?? ev.startLocal,
+          endLocal: (body.endLocal as string) ?? ev.endLocal,
+          version: ev.version + 1,
+        };
+        return HttpResponse.json({ event: ev });
+      }),
+    );
+    const p = await openOccurrence();
+    const start = await within(p).findByLabelText('Start time');
+    // burst 1: 09:00 -> 10:00 (+1h)
+    fireEvent.change(start, { target: { value: '10:00' } });
+    fireEvent.keyDown(start, { key: 'Enter' });
+    await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    // burst 2 answered BEFORE burst 1 returns: 10:00 -> 11:00 (+1h from 10:00)
+    fireEvent.change(start, { target: { value: '11:00' } });
+    fireEvent.keyDown(start, { key: 'Enter' });
+    await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
+    releaseFirst();
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[0]?.body).toMatchObject({
+      baseVersion: 3,
+      scope: 'all',
+      startLocal: '2030-01-18T10:00',
+      endLocal: '2030-01-18T11:00',
+    });
+    expect(calls[1]?.body).toMatchObject({
+      baseVersion: 4,
+      scope: 'all',
+      startLocal: '2030-01-18T11:00',
+      endLocal: '2030-01-18T12:00',
+    });
   });
 });

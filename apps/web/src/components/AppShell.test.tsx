@@ -173,12 +173,23 @@ describe('AppShell', () => {
     expect(box).toHaveAttribute('data-sidebar-phase', 'collapsing');
     expect(box).toHaveAttribute('data-sidebar-labels', 'hidden');
     expect(sidebar()).toHaveAttribute('data-collapsed', 'false');
+    // button label/icon switches at the start of the slide
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
+    // nav icon keeps identical size and horizontal offset during and after the transition
+    const linkDuring = screen.getByRole('link', { name: 'Projects' });
+    expect(linkDuring).toHaveClass('px-2.5');
+    expect(linkDuring.querySelector('svg')).toHaveClass('size-[18px]');
     await waitFor(() => expect(box).toHaveAttribute('data-sidebar-phase', 'idle'));
     expect(sidebar()).toHaveAttribute('data-collapsed', 'true');
+    expect(sidebar()).toHaveClass('pr-px');
+    const linkAfter = screen.getByRole('link', { name: 'Projects' });
+    expect(linkAfter.querySelector('svg')).toHaveClass('size-[18px]');
     await user.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(box.style.width).toBe('248px');
     expect(sidebar()).toHaveAttribute('data-collapsed', 'false');
     expect(box).toHaveAttribute('data-sidebar-phase', 'expanding');
+    // button label/icon switches at the start of the expand slide
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
     await waitFor(() => expect(box).toHaveAttribute('data-sidebar-labels', 'shown'));
     await waitFor(() => expect(box).toHaveAttribute('data-sidebar-phase', 'idle'));
   });
