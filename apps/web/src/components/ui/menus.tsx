@@ -208,7 +208,8 @@ export function FilterMenu({
 // ---------------------------------------------------------------------------------------------
 // The ⋯ action menu (2026-12-29): a Radix dropdown on wide screens (collision handling: it flips
 // and shifts so neither the menu nor a submenu is cut), a bottom sheet below the narrow-list
-// breakpoint (`useNarrow`), where a submenu replaces the sheet's content with a "Back" row.
+// breakpoint (`useNarrow`), where a submenu replaces the sheet's content, with a back arrow and its title in the header; the sheet
+// keeps at least its height while drilling (2026-12-30).
 
 /** Distance kept from the viewport edges by flyouts. */
 export const MENU_COLLISION_PADDING = 8;
@@ -298,42 +299,63 @@ function SheetActionMenu({
     }
     wasSub.current = sub ? sub.label : null;
   }, [sub]);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  /** The sheet's height when the drill-down began: it never shrinks below it while drilling. */
+  const [floor, setFloor] = useState<number | undefined>(undefined);
   const ctx: SheetMenu = {
     close: () => {
       setOpen(false);
       setSub(null);
+      setFloor(undefined);
     },
-    drill: (l, content) => setSub({ label: l, content }),
+    drill: (l, content) => {
+      const h = sheetRef.current?.getBoundingClientRect().height;
+      setFloor((f) => Math.max(f ?? 0, h ? Math.ceil(h) : 0) || undefined);
+      setSub({ label: l, content });
+    },
   };
   return (
     <BottomSheet
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
-        if (!o) setSub(null);
+        if (!o) {
+          setSub(null);
+          setFloor(undefined);
+        }
       }}
       trigger={trigger}
       title={label}
+      hideTitle={sub !== null}
+      contentRef={sheetRef}
+      minHeight={floor}
       data-menu-sheet=""
+      // a submenu: a back arrow and its title in the header (the content below is replaced)
+      header={
+        sub && (
+          <div data-menu-sheet-header="" className="flex items-center gap-1 px-2 pb-1">
+            <button
+              ref={backRef}
+              type="button"
+              aria-label="Back"
+              className="flex size-11 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-surface focus-visible:outline-2 focus-visible:outline-focus-ring"
+              onClick={() => setSub(null)}
+            >
+              <ChevronLeft aria-hidden="true" className="size-5" />
+            </button>
+            <p aria-hidden="true" className="truncate text-[15px] font-semibold text-ink">
+              {sub.label}
+            </p>
+          </div>
+        )
+      }
     >
       <SheetMenuContext.Provider value={ctx}>
         <div ref={bodyRef} className="flex flex-col px-2 pb-2">
           {sub ? (
-            <>
-              <button
-                ref={backRef}
-                type="button"
-                className={cn(sheetItem, 'text-primary')}
-                onClick={() => setSub(null)}
-              >
-                <ChevronLeft aria-hidden="true" className="size-4" />
-                Back
-              </button>
-              <p className="px-3 pt-1 text-[13px] font-semibold text-ink">{sub.label}</p>
-              <div role="group" aria-label={sub.label} className="flex flex-col">
-                {sub.content}
-              </div>
-            </>
+            <div role="group" aria-label={sub.label} className="flex flex-col">
+              {sub.content}
+            </div>
           ) : (
             children
           )}

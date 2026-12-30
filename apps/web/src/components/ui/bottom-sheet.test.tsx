@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { showToast } from '../../lib/toast.ts';
 import { Toaster } from '../Toaster.tsx';
 import { BottomSheet } from './bottom-sheet.tsx';
+import { Modal } from './dialog.tsx';
 
 /** A sheet with a trigger; `guard` returning false keeps it open (a dirty form's guard). */
 function Harness({ guard }: { guard?: () => boolean }) {
@@ -239,5 +240,215 @@ describe('BottomSheet', () => {
     // closed: back on the page
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});
+
+/** A sheet with a button that opens a second sheet from inside it. */
+function Stacked() {
+  const [lower, setLower] = useState(false);
+  const [upper, setUpper] = useState(false);
+  const [count, setCount] = useState(0);
+  return (
+    <BottomSheet
+      open={lower}
+      onOpenChange={setLower}
+      trigger={<button type="button">Open panel</button>}
+      title="Panel"
+      data-testid="lower"
+    >
+      <button type="button" onClick={() => setCount((c) => c + 1)}>
+        Count {count}
+      </button>
+      <BottomSheet
+        open={upper}
+        onOpenChange={setUpper}
+        trigger={<button type="button">More</button>}
+        title="Actions"
+        data-testid="upper"
+      >
+        <button type="button">Archive</button>
+      </BottomSheet>
+    </BottomSheet>
+  );
+}
+
+describe('a sheet opened from a sheet (2026-12-30)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function openBoth() {
+    const innerHeight = window.innerHeight;
+    // the lower sheet's top edge 200 px below the top of the viewport
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const top = this.dataset.testid === 'lower' ? 200 : innerHeight - 150;
+      return { top, bottom: innerHeight, height: innerHeight - top } as DOMRect;
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Open panel' }));
+    const lower = await screen.findByRole('dialog', { name: 'Panel' });
+    await userEvent.click(screen.getByRole('button', { name: 'Count 0' }));
+    const more = screen.getByRole('button', { name: 'More' });
+    await userEvent.click(more);
+    const upper = await screen.findByRole('dialog', { name: 'Actions' });
+    return { lower, upper, more, innerHeight };
+  }
+
+  it('the top sheet is at least as tall as the lower one; the lower one stays with its state, handle hidden', async () => {
+    render(<Stacked />);
+    const { lower, upper, innerHeight } = await openBoth();
+    // top edge at or above the lower one's: min-height = viewport - lower top
+    await waitFor(() =>
+      expect(upper.style.getPropertyValue('--sheet-floor')).toBe(`${innerHeight - 200}px`),
+    );
+    expect(upper.className).toContain('min-h-[min(var(--sheet-floor),calc(100dvh-3rem))]');
+    expect(lower).toBeInTheDocument();
+    expect(lower).toHaveAttribute('data-sheet-covered');
+    expect(handleArea(lower)).toHaveClass('invisible');
+    expect(handleArea(upper)).not.toHaveClass('invisible');
+    expect(upper).not.toHaveAttribute('data-sheet-covered');
+    // the lower sheet keeps its state
+    expect(lower).toHaveTextContent('Count 1');
+    // the lower one alone has no cover height
+    expect(lower.style.getPropertyValue('--sheet-floor')).toBe('');
+  });
+
+  it('Escape closes only the top; focus returns to its opener; the lower handle is back', async () => {
+    render(<Stacked />);
+    const { lower, upper, more } = await openBoth();
+    await waitFor(() => expect(upper.contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Actions' })).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'Panel' })).toBe(lower);
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(handleArea(lower)).not.toHaveClass('invisible');
+    expect(lower).not.toHaveAttribute('data-sheet-covered');
+  });
+
+  it('the handle and the scrim close only the top', async () => {
+    render(<Stacked />);
+    const { upper } = await openBoth();
+    const handle = upper.querySelector<HTMLElement>('[data-sheet-handle]')!;
+    fireEvent.pointerDown(handle, { clientY: 10, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(handle, { clientY: 10, pointerId: 1 });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Actions' })).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'Panel' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    await screen.findByRole('dialog', { name: 'Actions' });
+    const scrims = screen.getAllByTestId('sheet-scrim');
+    expect(scrims).toHaveLength(2);
+    fireEvent.pointerDown(scrims.at(-1)!, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(scrims.at(-1)!, { button: 0, pointerId: 1 });
+    fireEvent.click(scrims.at(-1)!);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Actions' })).toBeNull());
+    expect(screen.getByRole('dialog', { name: 'Panel' })).toBeInTheDocument();
+  });
+});
+
+describe('more stacked sheets (2026-12-30)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a pointer press on the covered sheet's handle closes nothing", async () => {
+    render(<Stacked />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open panel' }));
+    const lower = await screen.findByRole('dialog', { name: 'Panel' });
+    await userEvent.click(screen.getByRole('button', { name: 'More' }));
+    await screen.findByRole('dialog', { name: 'Actions' });
+    const handle = lower.querySelector<HTMLElement>('[data-sheet-handle]')!;
+    fireEvent.pointerDown(handle, { clientY: 10, pointerId: 1, button: 0 });
+    fireEvent.pointerUp(handle, { clientY: 10, pointerId: 1 });
+    await act(async () => undefined);
+    expect(screen.getByRole('dialog', { name: 'Actions' })).toBeInTheDocument();
+    // the covered one is hidden from assistive tech while the top one is open
+    expect(lower).toHaveAttribute('data-state', 'open');
+    expect(lower).toBeInTheDocument();
+  });
+
+  it('a trigger-less Modal opened from a button in a sheet returns focus to that button', async () => {
+    function WithModal() {
+      const [ask, setAsk] = useState(false);
+      return (
+        <BottomSheet open onOpenChange={() => undefined} title="Panel">
+          <button type="button" onClick={() => setAsk(true)}>
+            Delete
+          </button>
+          <Modal open={ask} onOpenChange={setAsk} title="Delete it?">
+            <button type="button">Confirm</button>
+          </Modal>
+        </BottomSheet>
+      );
+    }
+    render(<WithModal />);
+    const del = await screen.findByRole('button', { name: 'Delete' });
+    await userEvent.click(del);
+    const modal = await screen.findByRole('dialog', { name: 'Delete it?' });
+    await waitFor(() => expect(modal.contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete it?' })).toBeNull());
+    await waitFor(() => expect(del).toHaveFocus());
+  });
+
+  it('nested sheets mounted open in one commit stack by nesting (the inner one on top)', async () => {
+    render(
+      <BottomSheet open onOpenChange={() => undefined} title="Outer" data-testid="outer">
+        <BottomSheet open onOpenChange={() => undefined} title="Inner" data-testid="inner">
+          <p>Inner</p>
+        </BottomSheet>
+      </BottomSheet>,
+    );
+    const outer = await screen.findByTestId('outer');
+    const inner = await screen.findByTestId('inner');
+    await waitFor(() => expect(outer).toHaveAttribute('data-sheet-covered'));
+    expect(inner).not.toHaveAttribute('data-sheet-covered');
+  });
+
+  it("a caller's min-h-* class never drops the cover floor", async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 200,
+      height: 500,
+    } as DOMRect);
+    render(
+      <BottomSheet open onOpenChange={() => undefined} title="Outer">
+        <BottomSheet
+          open
+          onOpenChange={() => undefined}
+          title="Inner"
+          className="min-h-[min(36rem,calc(100dvh-3rem))]"
+          data-testid="inner"
+        >
+          <p>Inner</p>
+        </BottomSheet>
+      </BottomSheet>,
+    );
+    const inner = await screen.findByTestId('inner');
+    await waitFor(() => expect(inner.style.getPropertyValue('--sheet-floor')).not.toBe(''));
+    expect(inner.className).toContain('min-h-[min(var(--sheet-floor),calc(100dvh-3rem))]');
+    expect(inner.className).not.toContain('min-h-[min(36rem');
+  });
+
+  it('a sheet opened later outside any sheet goes on top of a nested one', async () => {
+    function Later() {
+      const [late, setLate] = useState(false);
+      return (
+        <>
+          <BottomSheet open onOpenChange={() => undefined} title="Outer" data-testid="outer">
+            <BottomSheet open onOpenChange={() => undefined} title="Inner" data-testid="inner">
+              <button type="button" onClick={() => setLate(true)}>
+                Late
+              </button>
+            </BottomSheet>
+          </BottomSheet>
+          <BottomSheet open={late} onOpenChange={setLate} title="Session" data-testid="session">
+            <p>Session</p>
+          </BottomSheet>
+        </>
+      );
+    }
+    render(<Later />);
+    const inner = await screen.findByTestId('inner');
+    fireEvent.click(screen.getByRole('button', { name: 'Late' }));
+    const session = await screen.findByTestId('session');
+    await waitFor(() => expect(inner).toHaveAttribute('data-sheet-covered'));
+    expect(session).not.toHaveAttribute('data-sheet-covered');
+    expect(screen.getByTestId('outer')).toHaveAttribute('data-sheet-covered');
   });
 });
