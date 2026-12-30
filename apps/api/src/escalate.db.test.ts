@@ -110,7 +110,8 @@ describe.skipIf(!adminUrl)('escalate (capture-classify.md 5.5, ADR-032; real dat
         // appended after the earlier one
         const table = to === 'project' ? 'projects' : 'areas';
         const { rows: pos } = await h.q(
-          `select id, position from ${table} where space_id = $1 order by position collate "C"`,
+          // the manual order (0011): column, position; the new one went to the emptier right column
+          `select id, position from ${table} where space_id = $1 order by "column", position collate "C"`,
           [t.space],
         );
         expect(pos.map((r) => r.id)).toEqual([existing.id, container.id]);

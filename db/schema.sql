@@ -385,11 +385,18 @@ create table projects (
   -- last activity (sorting): the row's own changes and link adds/removes (trigger t2_activity,
   -- link_write_log); no version, no revision, not in changed_fields (meta_changed_fields)
   activity_at  timestamptz not null default now(),
+  -- card column of the Active list (0011): 0 left, 1 right; manual order ("column", position); written
+  -- by a move, create and reopen; no version, no revision, not in changed_fields (meta_changed_fields)
+  "column"     smallint not null default 0,
   unique (space_id, id),
   check ((status = 'completed') = (completed_at is not null)),
+  constraint projects_column_check check ("column" in (0, 1)),
   constraint projects_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade
 );
 create index projects_list_idx on projects (space_id, status, position)
+  where deleted_at is null and archived_at is null;
+-- the manual order of the Active list by card column (0011)
+create index projects_column_idx on projects (space_id, status, "column", position)
   where deleted_at is null and archived_at is null;
 create index projects_deadline_idx on projects (space_id, deadline)
   where deadline is not null and deleted_at is null and archived_at is null;
@@ -415,10 +422,14 @@ create table areas (
   archived_at timestamptz,                     -- archive (ADR-021), no expiry
   archived_by uuid references users (id) on delete set null,  -- set by trigger t2_archive
   activity_at timestamptz not null default now(),  -- as projects.activity_at
+  "column"    smallint not null default 0,          -- as projects."column" (0011)
   unique (space_id, id),
+  constraint areas_column_check check ("column" in (0, 1)),
   constraint areas_entity_fkey foreign key (space_id, id) references entities (space_id, id) on delete cascade
 );
 create index areas_list_idx on areas (space_id, position) where deleted_at is null and archived_at is null;
+create index areas_column_idx on areas (space_id, "column", position)
+  where deleted_at is null and archived_at is null;
 -- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
 create index areas_title_trgm_idx on areas using gin (title gin_trgm_ops);
 -- search_candidates: newest first per space, stops early (ADR-026)
@@ -1000,6 +1011,8 @@ $$;
 -- tasks.completed_by is excluded like deleted_by: it changes only with status (counted), and the FK
 -- action (on delete set null) must not create a version. activity_at (projects, areas) is excluded:
 -- moving it (a link added or removed) makes no version, revision, notification or conflict.
+-- "column" (projects, areas; 0011) is excluded likewise (a card column move makes no version), but
+-- notify_change still sends <kind>.updated for it.
 create function meta_changed_fields(p_old jsonb, p_new jsonb) returns text[]
 language sql immutable as $$
   with
@@ -1007,12 +1020,14 @@ language sql immutable as $$
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
                                'unversioned_contributor_ids','start_at','end_at',
-                               'recurrence_end_at','completed_by','activity_at','dormant'] as j),
+                               'recurrence_end_at','completed_by','activity_at','dormant',
+                               'column'] as j),
     n as (select p_new - array['version','updated_at','updated_by','ydoc','content',
                                'plain_text','has_unversioned_changes','content_updated_at',
                                'deleted_by','archived_by','created_by','space_id','home_changed_at',
                                'unversioned_contributor_ids','start_at','end_at',
-                               'recurrence_end_at','completed_by','activity_at','dormant'] as j)
+                               'recurrence_end_at','completed_by','activity_at','dormant',
+                               'column'] as j)
   select coalesce(array_agg(key order by key), '{}')
   from n, jsonb_each(n.j)
   where value is distinct from (select j from o) -> key
@@ -1203,6 +1218,10 @@ begin
   select coalesce(array_agg(f), '{}') into v_changed
     from unnest(public.meta_changed_fields(v_old, v_new)) f
    where f not in ('archived_at', 'deleted_at');
+  -- the card column (0011) makes no version, but an archived project or area is read only for it too
+  if (v_old -> 'column') is distinct from (v_new -> 'column') then
+    v_changed := array_append(v_changed, 'column');
+  end if;
   -- archived_at may be cleared (unarchive), never moved to another time while archived
   if old.archived_at is not null and new.archived_at is not null
      and new.archived_at is distinct from old.archived_at then
@@ -1213,7 +1232,7 @@ begin
      or public.is_system_move() then
     select coalesce(array_agg(f), '{}') into v_changed
       from unnest(v_changed) f
-     where f not in ('home', 'folder_id', 'position', 'parent_id');
+     where f not in ('home', 'folder_id', 'position', 'parent_id', 'column');
   end if;
   if cardinality(v_changed) > 0 then
     raise exception 'archived objects are read only (changed: %)', array_to_string(v_changed, ', ')
@@ -2084,7 +2103,9 @@ begin
     if tg_op = 'INSERT' then
       v_op := 'created';
     elsif cardinality(public.meta_changed_fields(to_jsonb(old), v_row)) = 0
-          and (v_row -> 'version') is not distinct from (to_jsonb(old) -> 'version') then
+          and (v_row -> 'version') is not distinct from (to_jsonb(old) -> 'version')
+          -- a card column change alone (0011: no version) still notifies <kind>.updated
+          and (v_row -> 'column') is not distinct from (to_jsonb(old) -> 'column') then
       return null;
     elsif old.deleted_at is null and new.deleted_at is not null then
       v_op := 'deleted';
@@ -2776,6 +2797,7 @@ declare
   v_rev revisions;
   v_new int;
   v_gone boolean;
+  v_col smallint;
   n int;
 begin
   select * into v_rev from revisions
@@ -2803,13 +2825,23 @@ begin
   perform mark_restore(p_type, p_entity, p_version);
 
   if p_type = 'project' then
+    -- an active snapshot over a completed project is appended like a reopen (0011): to the card column
+    -- with fewer active cards (ties: left), after the last card of that column
+    select case when count(*) filter (where p."column" = 1) < count(*) filter (where p."column" = 0)
+                then 1 else 0 end
+      into v_col
+      from projects p
+     where p.space_id = v_rev.space_id and p.status = 'active'
+       and p.deleted_at is null and p.archived_at is null;
     update projects x set title = r.title, description = r.description, deadline = r.deadline,
            status = r.status, completed_at = r.completed_at,
-           -- an active snapshot over a completed project: appended to the Active list, as reopen
+           "column" = case when r.status = 'active' and x.status = 'completed' then v_col
+                           else x."column" end,
            position = case when r.status = 'active' and x.status = 'completed'
                            then position_after((select max(p.position) filter (where is_valid_position(p.position))
                                                   from projects p
-                                                 where p.space_id = x.space_id and p.status = 'active'))
+                                                 where p.space_id = x.space_id and p.status = 'active'
+                                                   and p."column" = v_col))
                            else r.position end
       from jsonb_populate_record(null::projects, v_rev.snapshot) r
      where x.id = p_entity;
@@ -4493,6 +4525,9 @@ grant update (id, space_id, title, description, deadline, status, completed_at, 
   on projects to organizer_app;
 grant update (id, space_id, title, description, position, deleted_at, archived_at)
   on areas to organizer_app;
+-- card column (0011): written by create, move and reopen
+grant insert ("column") on projects, areas to organizer_app;
+grant update ("column") on projects, areas to organizer_app;
 grant update (id, space_id, parent_id, title, position, deleted_at, archived_at)
   on folders to organizer_app;
 -- content, ydoc, plain_text and has_unversioned_changes are written only by the co-editing server

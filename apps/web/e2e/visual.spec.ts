@@ -33,7 +33,8 @@ const projects = [
   { ...e2eProject(2, 'Kitchen shelves'), deadline: plus(20) },
   e2eProject(3, 'Plan summer holiday'),
   e2eProject(4, 'Tax return 2026'),
-];
+  // two card columns (0011): the backfill's i % 2
+].map((p, i) => ({ ...p, column: i % 2 }));
 const tasks = [
   { ...e2eTask(1, 'Shortlist three flats'), dueDate: plus(-2) },
   { ...e2eTask(2, 'Book viewing at Hillevliet'), dueDate: TODAY },
@@ -53,7 +54,7 @@ const areas = [
   e2eArea(3, 'Health'),
   e2eArea(4, 'Kids'),
   e2eArea(5, 'Work'),
-];
+].map((a, i) => ({ ...a, column: i % 2 }));
 const ts = '2026-12-20T10:00:00.000Z';
 const purge = '2027-01-19T10:00:00.000Z';
 

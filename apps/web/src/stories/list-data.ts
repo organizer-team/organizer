@@ -30,7 +30,9 @@ export const sampleProjects = [
     upcomingEventCount: 1,
     areas: [{ id: uuid(2001), title: 'Home' }],
   }),
+  // the right card column (0011)
   project(2, {
+    column: 1,
     title: 'Trip to Lisbon',
     deadline: '2030-05-01',
     docCount: 1,
@@ -67,7 +69,7 @@ export const sampleAreas = [
     openTaskCount: 1,
     docCount: 2,
   }),
-  area(2, { title: 'Health', description: 'Body and mind.' }),
+  area(2, { column: 1, title: 'Health', description: 'Body and mind.' }),
 ];
 
 export const sampleTasks = [

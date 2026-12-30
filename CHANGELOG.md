@@ -1,8 +1,82 @@
 # Changelog
 
-## 2026-12-29 · Web: narrow edges, dark overlays, bottom sheets, row layout by list width
+## 2026-12-30 · Projects and Areas: two masonry columns, drag between columns, live drag placeholder
 
 Not committed yet.
+
+**Changes**
+
+- Database (`db/migrations/0011_card_columns.sql`, `db/schema.sql`, `pnpm db:codegen`): `projects.column`,
+  `areas.column` (smallint 0|1, default 0, CHECK `<table>_column_check`); backfill card i of each space's
+  manual order (live rows first, then archived / trashed) into column i % 2, positions kept; partial
+  indexes `projects_column_idx`, `areas_column_idx`; `organizer_app` INSERT and UPDATE on it. Excluded from
+  `meta_changed_fields`: a column-only move makes no version or revision, but `notify_change` still sends
+  `<kind>.updated` (same version) and `archive_guard` still counts it (archived rows read only for it).
+  `restore_revision`: an active version restored over a completed project goes into the column with
+  fewer active cards (ties left), after its last card.
+- API: `POST /api/projects|areas/:id/move` `{ position?, column? }` (at least one; a new column without
+  position appends to it); create and reopen append to the column with fewer cards (ties left); lists
+  return `column`; `sort=manual` orders by column, position, id (cursor key `<column>|<position>`, an old
+  manual cursor 400). Shapes in `@organizer/shared` (`ReorderBody`, `Project`, `Area`).
+- Web: Projects (Active) and Areas show two independent gapless columns in Compact and Detailed
+  (`SortableColumns`); below 600 px of list width (container query) one column, left group, a thin
+  divider, right group. Manual sort: drag within or across columns (empty column: dashed drop zone;
+  narrow: across the divider), keyboard Left/Right change column, Up/Down past the divider; manual sort
+  loads every page before handles appear (stops after a failed page; Load more retries). Other sorts:
+  cards balanced into the shorter column, no drag. Completed projects: one column in both views.
+- Web, every `SortableList`: pointer drag from the handle with a lifted copy, live reflow (180 ms slide),
+  a 40 % placeholder at the target, no target frame; animated settle; Esc, pointer cancel or a drop
+  outside restores; reduced motion: no slides; keyboard moves show the placeholder briefly. A failed
+  move (`onMove` returns false) restores at once. Live client refetches on a same-version
+  `project.updated` / `area.updated`.
+- Tests: `tests.sql` (CHECK, grants, no version / revision / changed_fields, notification, archived
+  55000, restore into the shorter column); `packages/db/src/migrate-0011.db.test.ts` (backfill);
+  `list-sorts.db.test.ts`, `stream.db.test.ts` and others (moves, append, create, reopen, order, cursor,
+  other sorts, archived 409, live notice); web `SortableList.test.tsx` (new), `ContainersPage.test.tsx`,
+  `live.test.tsx`; e2e `card-columns.spec.ts` (new: 1440 and 390 × Projects and Areas), `lists.spec.ts`,
+  `filed.spec.ts`, `mock.ts`, `visual.spec.ts`; stories `NarrowLightCalm`, `NarrowDarkCalm`.
+- Snapshots updated: `apps/web/e2e/__screenshots__/visual.spec.ts/` `projects.png`, `projects-1920.png`,
+  `areas-compact-390.png`, `areas-detailed-390.png`.
+- Docs: `docs/user-stories.md` (decision 70, PA-17 c11, PA-18 c8), `docs/database/README.md`, CLAUDE.md
+  (PARA routes, 0011 under Schema changes).
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… pnpm test`: exit 0 (api 553, web 826, shared 241, rules 213, tokens 140, collab 47,
+  auth 27, db 15, editor 11 passed; 75 s).
+- `pnpm db:test`: exit 0, ALL TESTS PASSED (8 s). `pnpm db:check-snapshot`: exit 0, snapshot ok (5 s).
+- `pnpm --filter @organizer/web test-storybook`: exit 0, 28 files, 545 tests passed (50 s).
+- `pnpm --filter @organizer/web e2e`: exit 0, 214 passed, 3 skipped (67 s).
+- `pnpm lint`, `pnpm typecheck`, `pnpm format:check`: exit 0.
+- Strict review: two rounds, approved (round 1 blocker: archived rows could change column; fixed).
+
+**Open**
+
+- Two concurrent creates may pick the same column (no lock; accepted).
+- A column-only move into an empty column whose appended key equals the old one makes no version (by
+  design: column changes are unversioned).
+- No check on a real phone or with a second live member.
+
+## 2026-12-30 · CHANGELOG: commit line of narrow edges
+
+Commit: ships with feat/card-columns.
+
+**Changes**
+
+- `CHANGELOG.md`: commit line of "Web: narrow edges, dark overlays, bottom sheets, row layout by list
+  width" (`94cb9c5 (fix/narrow-edges)`). Nothing else changed.
+
+**Verified**
+
+- `git log main`: `94cb9c5` (merged as `a566b95`).
+
+**Open**
+
+- None.
+
+## 2026-12-29 · Web: narrow edges, dark overlays, bottom sheets, row layout by list width
+
+Commit: 94cb9c5 (fix/narrow-edges).
 
 **Changes**
 

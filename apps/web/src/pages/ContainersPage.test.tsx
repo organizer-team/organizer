@@ -4,10 +4,11 @@ import userEvent from '@testing-library/user-event';
 import { generateKeyBetween } from 'fractional-indexing';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
 import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { API, server, testApi } from '../test/msw.ts';
+import { at, mockLayout, release, startDrag } from '../test/drag.ts';
 import { area, plainArea, plainProject, project, uuid } from '../test/para-fixtures.ts';
 import { AREAS_PREFS_KEY, AreasPage, PROJECTS_PREFS_KEY, ProjectsPage } from './ContainersPage.tsx';
 
@@ -18,6 +19,8 @@ async function pickSort(label: string) {
 }
 
 const viewerSpace = sampleSpaces[2]!;
+
+afterEach(() => vi.restoreAllMocks());
 
 function renderScreen(screenName: 'projects' | 'areas', spaceId = personalSpace.id) {
   const fake = fakeApi();
@@ -136,6 +139,11 @@ describe('Projects screen', () => {
   });
 
   it('asks for card data with the device zone, 100 per page, and loads the next cursor page', async () => {
+    // a sort other than manual: manual order loads every page by itself (drag needs them)
+    localStorage.setItem(
+      PROJECTS_PREFS_KEY,
+      JSON.stringify({ sort: 'deadline', order: 'asc', view: 'detailed' }),
+    );
     const seen = projectsApi([[project(1)], [project(2)]]);
     renderScreen('projects');
     await screen.findByText('Project 1');
@@ -143,7 +151,7 @@ describe('Projects screen', () => {
     expect(first.get('include')).toBe('openTasks');
     expect(first.get('tz')).toBeTruthy();
     expect(first.get('limit')).toBe('100');
-    expect(first.get('sort')).toBe('manual');
+    expect(first.get('sort')).toBe('deadline');
     expect(first.get('cursor')).toBeNull();
     expect(screen.getByText('1+ active · 0 completed')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
@@ -240,14 +248,15 @@ describe('Projects screen', () => {
         return HttpResponse.json({ error: 'internal_error' }, { status: 500 });
       }),
     );
+    mockLayout('two');
     renderScreen('projects');
     const list = await screen.findByRole('list', { name: 'Active projects' });
-    const rows = within(list)
-      .getAllByRole('listitem')
-      .filter((li) => li.parentElement === list);
-    fireEvent.dragStart(rows[2]!);
-    fireEvent.dragOver(rows[0]!);
-    fireEvent.drop(rows[0]!);
+    startDrag(screen.getByRole('button', { name: 'Reorder Project 3' }), [
+      at(0, 2),
+      at(0, 1.5),
+      at(0, -0.3),
+    ]);
+    act(() => release(at(0, -0.3)));
     expect(await screen.findByText('Couldn’t update. Try again')).toBeInTheDocument();
     expect(moves).toEqual([{ position: generateKeyBetween(null, 'a1') }]);
     await waitFor(() =>
@@ -257,6 +266,136 @@ describe('Projects screen', () => {
           .map((h) => h.textContent),
       ).toEqual(['Project 1', 'Project 2', 'Project 3']),
     );
+  });
+
+  it('two columns by the stored column; a drag into the other column sends column and position', async () => {
+    const page = [project(1), project(3, { position: 'a3' }), project(2, { column: 1 })];
+    projectsApi([page]);
+    const moves: unknown[] = [];
+    server.use(
+      http.post(`${API}/api/projects/:id/move`, async ({ request }) => {
+        const body = (await request.json()) as { position: string; column: 0 | 1 };
+        moves.push(body);
+        // the server's order after the move: (column, position)
+        page.splice(0, 3, project(3, { position: 'a3' }), project(2, { column: 1 }), {
+          ...project(1),
+          ...body,
+        });
+        return HttpResponse.json(plainProject(page[2]!));
+      }),
+    );
+    mockLayout('two');
+    renderScreen('projects');
+    const list = await screen.findByRole('list', { name: 'Active projects' });
+    const titles = (col: number) =>
+      within(list.querySelector<HTMLElement>(`[data-column="${col}"]`)!)
+        .queryAllByRole('heading')
+        .map((h) => h.textContent);
+    expect(titles(0)).toEqual(['Project 1', 'Project 3']);
+    expect(titles(1)).toEqual(['Project 2']);
+    // Project 1 under Project 2 in the right column
+    startDrag(screen.getByRole('button', { name: 'Reorder Project 1' }), [
+      at(0, 0),
+      at(0, 0.4),
+      at(1, 1),
+    ]);
+    // live: the placeholder already in the right column, nothing sent yet
+    expect(titles(1)).toEqual(['Project 2', 'Project 1']);
+    expect(list.querySelector('[data-placeholder="true"]')).toHaveTextContent('Project 1');
+    expect(moves).toEqual([]);
+    act(() => release(at(1, 1)));
+    await waitFor(() =>
+      expect(moves).toEqual([{ position: generateKeyBetween('a2', null), column: 1 }]),
+    );
+    expect(titles(0)).toEqual(['Project 3']);
+    expect(titles(1)).toEqual(['Project 2', 'Project 1']);
+  });
+
+  it('a drop into an empty right column; keyboard ArrowRight moves to the other column', async () => {
+    const page = [project(1), project(2)];
+    projectsApi([page]);
+    const moves: { id: string; body: unknown }[] = [];
+    server.use(
+      http.post(`${API}/api/projects/:id/move`, async ({ request, params }) => {
+        const body = (await request.json()) as { position: string; column: 0 | 1 };
+        moves.push({ id: String(params.id), body });
+        const i = page.findIndex((p) => p.id === params.id);
+        page[i] = { ...page[i]!, ...body };
+        page.sort((x, y) => x.column - y.column || (x.position < y.position ? -1 : 1));
+        return HttpResponse.json(plainProject(page.find((p) => p.id === params.id)!));
+      }),
+    );
+    mockLayout('two');
+    renderScreen('projects');
+    await screen.findByRole('list', { name: 'Active projects' });
+    startDrag(screen.getByRole('button', { name: 'Reorder Project 2' }), [
+      at(0, 1),
+      at(0, 1.3),
+      at(1, 0),
+    ]);
+    act(() => release(at(1, 0)));
+    await waitFor(() =>
+      expect(moves).toEqual([{ id: project(2).id, body: { position: 'a0', column: 1 } }]),
+    );
+    const handle = screen.getByRole('button', { name: 'Reorder Project 1' });
+    handle.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await waitFor(() => expect(moves).toHaveLength(2));
+    expect(moves[1]).toEqual({
+      id: project(1).id,
+      body: { position: generateKeyBetween(null, 'a0'), column: 1 },
+    });
+  });
+
+  it('manual order: every page is loaded before the cards can be dragged', async () => {
+    const seen = projectsApi([[project(1)], [project(2)]]);
+    renderScreen('projects');
+    expect(await screen.findByRole('button', { name: 'Reorder Project 2' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reorder Project 1' })).toBeInTheDocument();
+    expect(activeRequests(seen).map((s) => s.url.searchParams.get('cursor'))).toEqual([null, '1']);
+  });
+
+  it.each([500, 404])(
+    'manual order: a next page answering %i is not retried by itself; no handles',
+    async (status) => {
+      let second = 0;
+      server.use(
+        http.get(`${API}/api/spaces/${personalSpace.id}/projects`, ({ request }) => {
+          const url = new URL(request.url);
+          if (url.searchParams.get('status') === 'completed')
+            return HttpResponse.json({ items: [], nextCursor: null });
+          if (url.searchParams.get('cursor') === null)
+            return HttpResponse.json({ items: [project(1)], nextCursor: '1' });
+          second++;
+          return HttpResponse.json({ error: 'internal_error' }, { status });
+        }),
+      );
+      renderScreen('projects');
+      await screen.findByText('Project 1');
+      // one fetch: a 5xx with the app's 3 retries, a 4xx once
+      const attempts = status >= 500 ? 4 : 1;
+      await waitFor(() => expect(second).toBe(attempts));
+      // a fixed wait only to check that no further fetch starts by itself
+      await new Promise((r) => setTimeout(r, 300));
+      expect(second).toBe(attempts);
+      expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
+    },
+  );
+
+  it('other sorts: the cards alternate into the two columns and cannot be dragged', async () => {
+    projectsApi([[project(1), project(2), project(3)]]);
+    renderScreen('projects');
+    await pickSort('Title');
+    const list = await screen.findByRole('list', { name: 'Active projects' });
+    await waitFor(() =>
+      expect(
+        within(list.querySelector<HTMLElement>('[data-column="1"]')!)
+          .queryAllByRole('heading')
+          .map((h) => h.textContent),
+      ).toEqual(['Project 2']),
+    );
+    expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
   });
 
   it('creates a project with title, deadline and areas', async () => {

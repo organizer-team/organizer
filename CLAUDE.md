@@ -258,6 +258,13 @@ kind_changed_at, created_at)`, one row per project, area, folder, document, task
   `collab_store_document`, `collab_create_checkpoint` and
   `collab_lock_document_version` handle a dormant document. Only new and replaced objects, no data
   change: rolling back the application needs no schema rollback.
+- Card columns (0011, decision 70): `projects.column`, `areas.column` (smallint 0|1, default 0; backfill
+  i % 2 of each space's manual order); indexes `projects_column_idx`, `areas_column_idx`; `organizer_app`
+  INSERT and UPDATE on it; excluded from `meta_changed_fields`: a column-only move makes no version or
+  revision but still notifies `<kind>.updated` (same version); written only by create, reopen and `…/move`;
+  `archive_guard` (replaced) still counts it, so archived rows are read only for it; never restored from a
+  snapshot, but `restore_revision` (replaced) puts a project restored active over a completed one into the
+  column with fewer active cards, like a reopen.
 - Capture-classify enums (0005, ADR-034): new values `item_home` `tasks`, `calendar` and `entity_type`
   `inbox`, new type `entity_kind` (`inbox, document, task, event, project, area, folder`); unused until
   later capture-classify PRs (an enum value cannot be used in the transaction that added it).
@@ -599,18 +606,18 @@ completedBy, dueDate, nextDueDate, taskVersion }` (`taskVersion` read only: the 
 - PARA routes (`apps/api/src/routes/para.ts`, mappers `content/para-map.ts`, shapes in `@organizer/shared`
   `para.ts`; GET, DELETE, restore and history of projects, areas and folders are the common routes above):
   `POST /api/projects` `{ spaceId, title, description?, deadline? (YYYY-MM-DD), areaIds? }` → 201 Project
-  (`deadline` a date string, `status`, `completedAt`; appended to Active; `areaIds` insert `project_areas`
+  (`deadline` a date string, `status`, `completedAt`, `column`; appended to Active, into the column with fewer cards (ties: left); `areaIds` insert `project_areas`
   in the same transaction: an invisible or trashed area 404, another space's 422 `cross_space`);
   `POST /api/areas` `{ spaceId, title, description? }`; projects and areas expose `activityAt` (read
   only: the row's own changes and link adds/removes, no version, not in `changed_fields`); `POST /api/folders` `{ spaceId, parentId?, title,
 position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder_too_deep`); PATCH
   `{ baseVersion, … }` of projects (title, description, deadline), areas (title, description), folders
   (title) never changes home, parent, position or status; `POST /api/projects/:id/complete|reopen`
-  `{ baseVersion }` (stale: 409 conflict; reopen appends to Active); moves without `baseVersion` (last write
+  `{ baseVersion }` (stale: 409 conflict; reopen appends to Active, into the column with fewer cards); moves without `baseVersion` (last write
   wins): `POST /api/documents|tasks|events/:id/move` `{ home?, folderId?, position? }` (neither home nor
   folder: reorder in place; `folderId: null` without `home`: 400; tasks and events only between `inbox`
   and their own home, a folder or another home 400), `POST /api/folders/:id/move` `{ parentId? (null = root), position? }` (422
-  `cycle` / `folder_too_deep`, 409 `parent_trashed`), `POST /api/projects|areas/:id/move` `{ position }`
+  `cycle` / `folder_too_deep`, 409 `parent_trashed`), `POST /api/projects|areas/:id/move` `{ position?, column? (0|1) }` (at least one; a new `column` without `position` appends to it)
   (completed project: 422 `invalid_request`); a new home without `position` appends (Resources: folders and
   items share one order). Lists: `GET /api/spaces/:id/inbox` (live items with home `inbox`; items with `type` and `links: [{ id, title, kind: project|area }]`
   (direct links to active projects and areas, one more query per page), `home_changed_at desc, id`),
@@ -619,7 +626,7 @@ position? }` (parent 404 / 422 `cross_space` / 409 `parent_trashed`, 422 `folder
   item entry `links: [{ id, title, kind: project|area }]` like the Inbox; and for a folder `{ entry: "link", linkId,
 position, item }` while the item is active, in Resources and not directly in that folder, all by `position, id`; folder not active: 404),
   `…/projects?status=active|completed&sort=&order=&include=&tz=` (PA-17; active: `sort=manual|deadline|
-title|updated|created`, default `manual` = position; `order=asc|desc` (ignored for manual); `deadline`
+title|updated|created`, default `manual` = (`column`, position), cards in two columns, 0011; `order=asc|desc` (ignored for manual); `deadline`
   undated last in both orders, `title` `lower(title)` byte order, `updated` = `activity_at`; ties by id in
   the same direction; cursor `[sort, order, key, id]`, another sort or order 400; completed: always
   `completed_at desc, id`, `sort`/`order` ignored), `…/areas?sort=manual|title|updated|created&order=&include=

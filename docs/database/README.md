@@ -230,7 +230,16 @@ passwords and has no guest mode.
   on every logged link add or remove of that project or area (both ends of `project_areas`; `FOR NO
   KEY UPDATE SKIP LOCKED`, so it never waits and cannot deadlock); changes of
   linked items do not move it; no version, revision, notification or `changed_fields` entry, excluded by
-  `meta_changed_fields`; not writable by `organizer_app`), `folders` (Resources only, nested by `parent_id`, null
+  `meta_changed_fields`; not writable by `organizer_app`), and `"column"` (0011, smallint 0 | 1, CHECK
+  `<table>_column_check`: the card column of the Active projects / Areas list, 0 left, 1 right; the
+  manual order is `"column", position`, indexes `projects_column_idx`, `areas_column_idx`; written by a
+  move, create and reopen (`organizer_app` INSERT and UPDATE grant); excluded by `meta_changed_fields`
+  like `activity_at` (no version, revision or `changed_fields` entry; never taken from a
+  snapshot: `restore_revision` keeps it, except that restoring an active version over a completed
+  project puts it into the column with fewer active cards, like a reopen), but `archive_guard` still
+  counts it (archived rows are read only for it too) and `notify_change` still sends `<kind>.updated`
+  for a change of it alone;
+  backfilled: card i of each space's manual order in column i % 2), `folders` (Resources only, nested by `parent_id`, null
   = the Resources root; trigger `t4_cycles` refuses a loop, `t4_depth` more than 20 levels:
   `folder_too_deep`, SQLSTATE 23514). Before both, trigger `t4_0lock` (`folder_lock_tree`) takes
   `pg_advisory_xact_lock(hashtextextended('folders:' || space_id, 0))` on every folder insert with a parent

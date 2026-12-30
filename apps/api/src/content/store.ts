@@ -357,19 +357,56 @@ export async function appendInResources(
   return after(rows[0]?.p ?? null);
 }
 
-/** Position after the last project of the Active list, or the last area. */
+/**
+ * Position after the last project of the Active list, or the last area, in card column `column`
+ * (0011: the manual order is column, position).
+ */
 export async function appendInList(
   trx: Transaction<DB>,
   kind: 'project' | 'area',
   spaceId: string,
+  column: 0 | 1,
 ): Promise<string> {
   const where =
     kind === 'project'
-      ? sql`space_id = ${spaceId} and status = 'active'`
-      : sql`space_id = ${spaceId}`;
+      ? sql`space_id = ${spaceId} and status = 'active' and "column" = ${column}`
+      : sql`space_id = ${spaceId} and "column" = ${column}`;
   const { rows } = await sql<{ p: string | null }>`
     select ${maxPos(TABLE[kind], where)} as p`.execute(trx);
   return after(rows[0]?.p ?? null);
+}
+
+/**
+ * The card column with fewer cards in the list (active, not completed projects / active areas;
+ * ties: 0, the left one): where create and reopen append (0011).
+ */
+export async function shorterColumn(
+  trx: Transaction<DB>,
+  kind: 'project' | 'area',
+  spaceId: string,
+): Promise<0 | 1> {
+  const extra = kind === 'project' ? sql`and t.status = 'active'` : sql``;
+  const { rows } = await sql<{ left: number; right: number }>`
+    select count(*) filter (where t."column" = 0)::int as "left",
+           count(*) filter (where t."column" = 1)::int as "right"
+      from ${sql.table(TABLE[kind])} t
+     where t.space_id = ${spaceId} and ${activeInList(kind)} ${extra}`.execute(trx);
+  const r = rows[0];
+  return r !== undefined && r.right < r.left ? 1 : 0;
+}
+
+/**
+ * Column and position of a project or area appended to the shorter column (create, reopen). Not
+ * locked: two concurrent creates may both pick the same column (accepted; the columns only drift by
+ * a card, and any member can drag it over).
+ */
+export async function appendToShorter(
+  trx: Transaction<DB>,
+  kind: 'project' | 'area',
+  spaceId: string,
+): Promise<{ column: 0 | 1; position: string }> {
+  const column = await shorterColumn(trx, kind, spaceId);
+  return { column, position: await appendInList(trx, kind, spaceId, column) };
 }
 
 /** Two API values are the same (JSON-equal, or the same instant for timestamps). */

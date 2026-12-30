@@ -219,7 +219,8 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
       title: 'Work',
       description: 'd',
     });
-    expect([a1.position, a2.position]).toEqual(['a0', 'a1']);
+    // 0011: each new card goes to the column with fewer cards (ties: left), appended there
+    expect([a1.column, a1.position, a2.column, a2.position]).toEqual([0, 'a0', 1, 'a0']);
     const p1 = await create(t.editor, 'projects', {
       spaceId: t.space,
       title: 'Launch',
@@ -251,7 +252,7 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
       title: 'Second',
       areaIds: [a2.id],
     });
-    expect(p2.position).toBe('a1');
+    expect([p2.column, p2.position]).toEqual([1, 'a0']);
     expect(
       (await q(`select area_position from project_areas where project_id = $1`, [p2.id])).rows,
     ).toEqual([{ area_position: 'a1' }]);
@@ -366,10 +367,9 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     // a completed project cannot be reordered
     res = await call('POST', `/api/projects/${p1.id}/move`, t.editor, { position: 'a5' });
     expect(err(res)).toEqual([422, { error: 'invalid_request' }]);
-    // reopen appends at the end of Active
+    // reopen appends at the end of the shorter column of Active (0011: p3 is alone on the left)
     res = await call('POST', `/api/projects/${p1.id}/reopen`, t.editor, { baseVersion: 4 });
-    expect(json(res)).toMatchObject({ version: 5, status: 'active', completedAt: null });
-    expect(json(res).position > p3.position).toBe(true);
+    expect(json(res)).toMatchObject({ version: 5, status: 'active', completedAt: null, column: 1 });
     expect(ids((await page(t.viewer, `/api/spaces/${t.space}/projects`)).items)).toEqual([
       p3.id,
       p1.id,
@@ -379,8 +379,11 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     expect(json(res)).toMatchObject({ version: 5 });
 
     // reorder (no baseVersion), invalid key, viewer
-    res = await call('POST', `/api/projects/${p1.id}/move`, t.editor, { position: 'Zz' });
-    expect(json(res)).toMatchObject({ position: 'Zz', version: 6 });
+    res = await call('POST', `/api/projects/${p1.id}/move`, t.editor, {
+      column: 0,
+      position: 'Zz',
+    });
+    expect(json(res)).toMatchObject({ position: 'Zz', column: 0, version: 6 });
     expect(ids((await page(t.viewer, `/api/spaces/${t.space}/projects`)).items)).toEqual([
       p1.id,
       p3.id,
@@ -437,10 +440,11 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     const a = await create(t.editor, 'areas', { spaceId: t.space, title: 'A' });
     const b = await create(t.editor, 'areas', { spaceId: t.space, title: 'B' });
     const c = await create(t.editor, 'areas', { spaceId: t.space, title: 'C' });
+    // manual order (0011): column, position; a and c on the left, b on the right
     expect(ids(await allPages(t.viewer, `/api/spaces/${t.space}/areas`, 2))).toEqual([
       a.id,
-      b.id,
       c.id,
+      b.id,
     ]);
     let res = await call('POST', `/api/areas/${c.id}/move`, t.editor, { position: 'Z0' });
     expect(json(res)).toMatchObject({ position: 'Z0', version: 2 });

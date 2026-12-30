@@ -137,6 +137,7 @@ test('Create project from a document in the Inbox opens the new project', async 
       status: 'active',
       completedAt: null,
       position: 'a0',
+      column: 0,
       activityAt: NOW,
     };
     api.projects.push(project);

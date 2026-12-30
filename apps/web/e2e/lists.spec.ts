@@ -40,8 +40,15 @@ test('reorder by drag', async ({ page }) => {
   });
   await page.goto(`/s/${FAMILY}/projects`);
   await expect(heads(page)).toHaveText(['First', 'Second', 'Third']);
-  const rows = page.getByRole('list', { name: 'Active projects' }).locator(':scope > li');
-  await rows.nth(2).dragTo(rows.nth(0));
+  // by the six-dot handle (pointer drag with a live placeholder, 2026-12-29)
+  const from = await page.getByRole('button', { name: 'Reorder Third' }).boundingBox();
+  const to = await page.getByRole('heading', { name: 'First' }).boundingBox();
+  if (!from || !to) throw new Error('no layout');
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y - 10, { steps: 4 });
+  await page.mouse.move(to.x + 20, to.y - 4, { steps: 10 });
+  await page.mouse.up();
   await expect(heads(page)).toHaveText(['Third', 'First', 'Second']);
   expect(api.writes.some((w) => w.path.endsWith('/move'))).toBe(true);
 });

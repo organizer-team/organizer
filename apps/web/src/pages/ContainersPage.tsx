@@ -9,7 +9,7 @@ import {
   MoreHorizontal,
   Repeat,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import {
   itemsOf,
@@ -20,7 +20,12 @@ import {
   type ContainerKind,
 } from '../api/para.ts';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
-import { LoadMore, SortableList } from '../components/SortableList.tsx';
+import {
+  LoadMore,
+  SortableColumns,
+  SortableList,
+  type Placement,
+} from '../components/SortableList.tsx';
 import { Button, HeaderAction, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
 import { ActionMenu, ActionMenuItem, SortMenu } from '../components/ui/menus.tsx';
 import { NewButton } from '../components/ui/new-button.tsx';
@@ -131,23 +136,36 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
   const items = itemsOf<Entry>(active.data);
   const completed = isProject ? itemsOf<Entry>(completedQuery.data) : [];
   const manual = prefs.sort === 'manual';
+  // a manual drop computes its key from the neighbours in a column: every page must be loaded first
+  // (stops after a failed page: "Load more" is then the manual retry, and a success resumes it)
+  const loadAll = manual && canEdit && active.hasNextPage && !active.isFetchNextPageError;
+  const { isFetchingNextPage, fetchNextPage } = active;
+  useEffect(() => {
+    if (loadAll && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
+  }, [loadAll, isFetchingNextPage, fetchNextPage]);
+  const canDrag = manual && canEdit && !active.hasNextPage;
   const more = (has: boolean) => (has ? '+' : '');
   const counts = isProject
     ? `${items.length}${more(active.hasNextPage)} active · ${completed.length}${more(completedQuery.hasNextPage)} completed`
     : `${items.length}${more(active.hasNextPage)} ${items.length === 1 ? 'area' : 'areas'}`;
 
-  const onMove = (id: string, toIndex: number) => {
-    const rest = items.filter((i) => i.id !== id);
-    const before = rest[toIndex - 1]?.position ?? null;
-    const after = rest[toIndex]?.position ?? null;
+  /** A card dropped at `to` (column, index without it): a key between its new neighbours there. */
+  const onMove = (id: string, to: Placement): boolean => {
+    const moving = items.find((i) => i.id === id);
+    if (!moving) return false;
+    const column = to.col === 1 ? 1 : 0;
+    const rest = items.filter((i) => i.id !== id && i.column === column);
+    const before = rest[to.index - 1]?.position ?? null;
+    const after = rest[to.index]?.position ?? null;
     let position: string;
     try {
       position = generateKeyBetween(before, after);
     } catch {
       showUpdateFailed();
-      return;
+      return false;
     }
-    move.mutate({ id, position, toIndex });
+    move.mutate(column === moving.column ? { id, position } : { id, position, column });
+    return true;
   };
 
   const actions = (entry: Entry) =>
@@ -179,9 +197,15 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
       />
     );
 
+  // two independent columns (2026-12-29): each stacks its cards with no row alignment
+  const columnClass =
+    prefs.view === 'detailed'
+      ? 'gap-4'
+      : 'divide-y divide-border rounded-xl border border-border-card bg-surface-raised';
+  // the Completed list stays one column
   const listClass =
     prefs.view === 'detailed'
-      ? 'grid grid-cols-1 items-start gap-4 lg:grid-cols-2'
+      ? 'flex flex-col gap-4'
       : 'flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised';
 
   return (
@@ -226,15 +250,16 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
             {isProject ? 'No active projects.' : 'No areas yet.'}
           </p>
         ) : (
-          <SortableList
+          <SortableColumns
             aria-label={isProject ? 'Active projects' : 'Areas'}
             items={items}
             getId={(i) => i.id}
             getLabel={(i) => i.title}
-            enabled={manual && canEdit}
+            columnOf={manual ? (i) => i.column : undefined}
+            enabled={canDrag}
             onMove={onMove}
             renderItem={render}
-            className={listClass}
+            columnClassName={columnClass}
           />
         )}
         <LoadMore

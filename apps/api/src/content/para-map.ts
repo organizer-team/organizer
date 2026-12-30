@@ -25,6 +25,10 @@ function base(row: RowOf['project'] | RowOf['area'] | RowOf['folder']) {
 /** activity_at; a revision snapshot written before the column existed falls back to updated_at. */
 const activityOf = (r: RowOf['project'] | RowOf['area']) => iso(r.activity_at ?? r.updated_at);
 
+/** The card column (0011); a revision snapshot written before the column existed: 0 (left). */
+const columnOf = (r: RowOf['project'] | RowOf['area']) =>
+  ((r as { column?: number | null }).column ?? 0) === 1 ? 1 : 0;
+
 /** `deadline` is a `date`: pg returns it as `YYYY-MM-DD` (createDb), as does a revision snapshot. */
 export const toProject = (r: RowOf['project']): Project =>
   Project.parse({
@@ -35,6 +39,7 @@ export const toProject = (r: RowOf['project']): Project =>
     status: r.status,
     completedAt: r.completed_at === null ? null : iso(r.completed_at),
     position: r.position,
+    column: columnOf(r),
     activityAt: activityOf(r),
   });
 
@@ -44,6 +49,7 @@ export const toArea = (r: RowOf['area']): Area =>
     title: r.title,
     description: r.description,
     position: r.position,
+    column: columnOf(r),
     activityAt: activityOf(r),
   });
 

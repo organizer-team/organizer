@@ -37,6 +37,7 @@ import { positionAfter } from '../content/position.js';
 import {
   activeInList,
   appendInList,
+  appendToShorter,
   appendInResources,
   getActive,
   getLive,
@@ -119,13 +120,17 @@ async function setProjectStatus(
     throw editConflict(toProject(row), fields.length > 0 ? fields : ['version']);
   }
   if (row.status === status) return row;
-  const position =
-    status === 'active' ? await appendInList(trx, 'project', row.space_id) : row.position;
+  // reopen appends to the shorter card column (0011)
+  const place =
+    status === 'active'
+      ? await appendToShorter(trx, 'project', row.space_id)
+      : { column: row.column, position: row.position };
   const { rows } = await sql<RowOf['project']>`
     update projects
        set status = ${status}::project_status,
            completed_at = ${status === 'completed' ? sql`now()` : sql`null`},
-           position = ${position}
+           position = ${place.position},
+           "column" = ${place.column}
      where id = ${id} returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
   return rows[0];
@@ -150,7 +155,7 @@ export async function createProject(trx: Transaction<DB>, body: CreateProjectBod
       title: body.title,
       description: body.description ?? '',
       deadline: body.deadline ?? null,
-      position: await appendInList(trx, 'project', body.spaceId),
+      ...(await appendToShorter(trx, 'project', body.spaceId)),
     })
     .returningAll()
     .executeTakeFirstOrThrow();
@@ -191,7 +196,7 @@ export async function createArea(trx: Transaction<DB>, body: CreateAreaBody) {
       space_id: body.spaceId,
       title: body.title,
       description: body.description ?? '',
-      position: await appendInList(trx, 'area', body.spaceId),
+      ...(await appendToShorter(trx, 'area', body.spaceId)),
     })
     .returningAll()
     .executeTakeFirstOrThrow();
@@ -243,22 +248,30 @@ export function registerParaRoutes(
     });
   }
 
-  // Reorder in the Projects (Active only) or Areas list; no baseVersion, the last write wins.
+  // Reorder in the Projects (Active only) or Areas list and/or move to the other card column (0011:
+  // `column` without `position` appends to that column); no baseVersion, the last write wins. A column
+  // change makes no version (meta_changed_fields) but notifies <kind>.updated.
   for (const kind of ['project', 'area'] as const) {
     app.post(`/api/${TABLE[kind]}/:id/move`, async (request) => {
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
-      const { position } = parse(ReorderBody, request.body);
-      checkPosition(position);
+      const body = parse(ReorderBody, request.body);
+      checkPosition(body.position);
       const row = await tx(me.id, async (trx) => {
         const cur = await lockLive(trx, kind, id);
         // a completed project has no manual order (Completed is by completion time)
         if (kind === 'project' && (cur as RowOf['project']).status !== 'active') {
           throw new ApiError(422, 'invalid_request');
         }
-        if (cur.position === position) return cur;
+        const column = (body.column ?? cur.column) as 0 | 1;
+        const position =
+          body.position ??
+          (column === cur.column
+            ? cur.position
+            : await appendInList(trx, kind, cur.space_id, column));
+        if (cur.position === position && cur.column === column) return cur;
         const { rows } = await sql<RowOf['project'] | RowOf['area']>`
-          update ${sql.table(TABLE[kind])} set position = ${position}
+          update ${sql.table(TABLE[kind])} set position = ${position}, "column" = ${column}
            where id = ${id} returning *`.execute(trx);
         if (!rows[0]) throw forbidden();
         return rows[0];

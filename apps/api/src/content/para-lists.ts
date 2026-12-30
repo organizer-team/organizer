@@ -18,7 +18,8 @@ import { activeInList, liveFoldersCte, requireLiveSpace, type RowOf } from './st
  * The Projects and Areas lists (PA-17, PA-18, para-model i.5): `GET /api/spaces/:id/projects|areas`.
  *
  * Sorts of the Active projects and of areas (`order` asc or desc; ties by id in the same direction):
- * - `manual`: `position` (the list order; `order` ignored, the cursor records `asc`);
+ * - `manual`: card `column`, then `position` (0011; `order` ignored, the cursor records `asc`, its key
+ *   is `<column>|<position>`, so a cursor from before the columns is 400);
  * - `deadline` (projects): the deadline, projects without one last in both orders;
  * - `title`: `lower(title)` in byte order (`collate "C"`), so case-insensitive and deterministic;
  * - `updated`: `activity_at`; `created`: `created_at`.
@@ -37,7 +38,7 @@ const Uuid = z.uuid();
 const OrderZ = z.enum(['asc', 'desc']);
 const UtcText = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
 const CURSORS = {
-  manual: z.tuple([z.literal('manual'), z.literal('asc'), z.string(), Uuid]),
+  manual: z.tuple([z.literal('manual'), z.literal('asc'), z.string().regex(/^[01]\|.+$/), Uuid]),
   deadline: z.tuple([z.literal('deadline'), OrderZ, z.iso.date().nullable(), Uuid]),
   title: z.tuple([z.literal('title'), OrderZ, z.string(), Uuid]),
   updated: z.tuple([z.literal('updated'), OrderZ, UtcText, Uuid]),
@@ -54,7 +55,7 @@ const utcText = (col: RawBuilder<unknown>) =>
 function keyExpr(sort: Sort): RawBuilder<string | null> {
   switch (sort) {
     case 'manual':
-      return sql`t.position`;
+      return sql`t."column"::text || '|' || t.position`;
     case 'deadline':
       return sql`t.deadline::text`;
     case 'title':
@@ -70,7 +71,7 @@ function orderBy(sort: Sort, order: Order): RawBuilder<unknown> {
   const dir = order === 'desc' ? sql`desc` : sql`asc`;
   switch (sort) {
     case 'manual':
-      return sql`t.position, t.id`;
+      return sql`t."column", t.position, t.id`;
     case 'deadline':
       return sql`t.deadline ${dir} nulls last, t.id ${dir}`;
     case 'title':
@@ -89,8 +90,12 @@ function afterCursor(sort: Sort, order: Order, cursor: string): RawBuilder<unkno
   const [, , key, id] = decodeCursor(cursor, CURSORS[sort]);
   const cmp = order === 'desc' ? sql`<` : sql`>`;
   switch (sort) {
-    case 'manual':
-      return sql`(t.position, t.id) > (${key}::text collate "C", ${id}::uuid)`;
+    case 'manual': {
+      const bar = key!.indexOf('|');
+      const column = Number(key!.slice(0, bar));
+      const position = key!.slice(bar + 1);
+      return sql`(t."column", t.position, t.id) > (${column}::smallint, ${position}::text collate "C", ${id}::uuid)`;
+    }
     case 'deadline':
       // nulls last in both orders
       return key === null

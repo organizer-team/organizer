@@ -45,6 +45,7 @@ describe('Project', () => {
       status: 'active',
       completedAt: null,
       position: 'a0',
+      column: 0,
       activityAt: '2027-01-01T00:00:00.000Z',
     };
     expect(Project.parse(p)).toEqual(p);
@@ -128,6 +129,7 @@ describe('Project', () => {
       status: 'active',
       completedAt: null,
       position: 'a0',
+      column: 0,
       activityAt: '2027-01-01T00:00:00.000Z',
     };
     expect(ProjectListEntry.safeParse(project).success).toBe(true);
@@ -175,6 +177,12 @@ describe('folders', () => {
     expect(MoveFolderBody.safeParse({ parentId: null }).success).toBe(true);
     expect(MoveFolderBody.safeParse({ home: 'inbox' }).success).toBe(false);
     expect(ReorderBody.safeParse({}).success).toBe(false);
+    // card columns (0011): position and/or column 0|1
+    expect(ReorderBody.safeParse({ position: 'a1' }).success).toBe(true);
+    expect(ReorderBody.safeParse({ column: 1 }).success).toBe(true);
+    expect(ReorderBody.safeParse({ column: 0, position: 'a1' }).success).toBe(true);
+    expect(ReorderBody.safeParse({ column: 2 }).success).toBe(false);
+    expect(ReorderBody.safeParse({ column: '1' }).success).toBe(false);
   });
 });
 
