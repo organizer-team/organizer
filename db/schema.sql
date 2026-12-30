@@ -354,15 +354,15 @@ create table entities (
   id              uuid primary key default gen_random_uuid(),
   space_id        uuid not null references spaces (id) on delete cascade,
   kind            entity_kind not null,
+  -- shared version counter of the id across its kinds (ADR-035)
+  version         int not null default 1,
+  kind_changed_at timestamptz,           -- last type change (collab store cut-off; PR 8)
+  created_at      timestamptz not null default now(),
   -- shared title and description for switchable items (0012)
   title           text not null default ''
                     constraint entities_title_check check (title = btrim(title) and char_length(title) <= 200),
   description     text not null default ''
                     constraint entities_description_check check (char_length(description) <= 10000),
-  -- shared version counter of the id across its kinds (ADR-035)
-  version         int not null default 1,
-  kind_changed_at timestamptz,           -- last type change (collab store cut-off; PR 8)
-  created_at      timestamptz not null default now(),
   unique (space_id, id),
   constraint entities_title_required_check check (kind not in ('task', 'event') or char_length(title) >= 1)
 );
@@ -1803,7 +1803,6 @@ begin
   end if;
   if v_mark.entity_id is not null then
     if tg_op = 'INSERT' then
-      -- the fields the type change wrote (carry-over and the request's fields)
       v_changed := coalesce((select array_agg(c order by c) from unnest(kind_change_columns(v_type)) c
                               where v_mark.vals ? c and v_new ->> c is not null
                                 and c not in ('completed_at', 'start_at', 'end_at',
@@ -1815,14 +1814,11 @@ begin
     end if;
   end if;
 
-  -- a restore only for a row marked by restore_revision, change_item_kind or collab_create_checkpoint
-  -- (restore_marks)
   if tg_op = 'UPDATE' or v_mark.entity_id is not null then
     select m.version into v_restored from restore_marks m
      where m.txid = txid_current() and m.entity_type = v_type and m.entity_id = new.id;
   end if;
 
-  -- the undo of a routine completion: only for a task row marked by undo_task_completion (undo_marks)
   if tg_op = 'UPDATE' and v_type = 'task' then
     select m.undid_version into v_undid from undo_marks m
      where m.txid = txid_current() and m.task_id = new.id;
@@ -1837,8 +1833,6 @@ begin
     else 'update'
   end;
 
-  -- app.author_ids and app.revision_source are honoured only for a checkpoint (v_cp cannot be
-  -- forged by a caller), so no other role can forge the authors or the source of a revision.
   if v_cp then
     v_authors := coalesce(
       (select array_agg(trim(a)::uuid)
@@ -1852,9 +1846,6 @@ begin
   end if;
   v_authors := array_remove(v_authors, null);
 
-  -- Attribution (ADR-018): a checkpoint takes the initiating user (NULL when automatic) and the
-  -- contributors from collab_create_checkpoint; any other change is the current user's (the API's
-  -- app.user_id; without it, as for the sign-up trigger, the row's updated_by).
   if v_cp then
     v_created_by := nullif(current_setting('app.revision_created_by', true), '')::uuid;
     v_contributors := v_authors;
@@ -1863,8 +1854,6 @@ begin
     v_contributors := array_remove(array[v_created_by], null);
   end if;
 
-  -- a system change (0008): only for a row marked by mark_system_change (system_marks, the table
-  -- owner only) in this transaction; authored by nobody, source system
   if tg_op = 'UPDATE' and system_marked(new.id) then
     v_source := 'system';
     v_authors := '{}';
@@ -2928,13 +2917,10 @@ begin
   if not has_role(v_rev.space_id, 'editor') then
     raise exception 'only owner or editor can restore a version' using errcode = '42501';
   end if;
-  -- an archived object is read only (c.2), also when the snapshot equals the current state
   if entity_state(p_type, p_entity) = 'archived' then
     raise exception 'archived objects are read only' using errcode = '55000', constraint = 'archived';
   end if;
 
-  -- a document whose snapshot folder was deleted forever goes to the Inbox (tasks and events have
-  -- no folder since 0008)
   v_gone := (p_type = 'document'
              and (v_rev.snapshot ->> 'folder_id') is not null
              and not folder_exists((v_rev.snapshot ->> 'folder_id')::uuid))
@@ -2956,8 +2942,6 @@ begin
   end if;
 
   if p_type = 'project' then
-    -- an active snapshot over a completed project is appended like a reopen (0011): to the card column
-    -- with fewer active cards (ties: left), after the last card of that column
     select case when count(*) filter (where p."column" = 1) < count(*) filter (where p."column" = 0)
                 then 1 else 0 end
       into v_col
@@ -2999,7 +2983,6 @@ begin
            due_date = r.due_date, completed_at = r.completed_at, labels = r.labels,
            repeat_rule = r.repeat_rule, repeat_start = r.repeat_start,
            repeat_mode = coalesce(r.repeat_mode, t.repeat_mode),
-           -- homes per kind (0008): a snapshot from Resources (a folder) restores into Tasks
            home = case when r.home = 'inbox' then 'inbox' else 'tasks' end::item_home,
            folder_id = null, position = r.position
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
@@ -3010,7 +2993,6 @@ begin
            end_date = r.end_date, timezone = r.timezone, rrule = r.rrule,
            exceptions = r.exceptions, location = r.location,
            reminders = r.reminders, attendee_ids = r.attendee_ids,
-           -- homes per kind (0008): a snapshot from Resources (a folder) restores into the Calendar
            labels = r.labels, home = case when r.home = 'inbox' then 'inbox' else 'calendar' end::item_home,
            folder_id = null, position = r.position
       from jsonb_populate_record(null::events, v_rev.snapshot) r
@@ -3030,7 +3012,6 @@ begin
     raise exception 'object not found' using errcode = 'P0002';
   end if;
 
-  -- the version the restore wrote: the registry counter, which the row copies (ADR-035, 0006)
   select e.version into v_new from entities e where e.id = p_entity;
   return v_new;
 end $$;
@@ -3545,8 +3526,6 @@ declare
   v_all text;
   v_plan json;
   v_cost float8;
-  -- tests only: app.search_form = 'per_space' | 'all' forces one form (both give the same rows; it
-  -- changes only the plan, never which spaces or rows qualify)
   v_form text := current_setting('app.search_form', true);
   v_sql text := '';
 begin
@@ -3559,10 +3538,6 @@ begin
   if p_pattern is null or p_pattern = '' or char_length(p_pattern) > 1000 then
     raise exception 'search_candidates: bad pattern' using errcode = '22023';
   end if;
-  -- the text pass needs a run of 3 letters or digits (2026-12-16): without one the pattern has no
-  -- trigram and would read every document. Unescaped (`\x` is x); `%`, `_` (wildcards or literal)
-  -- are not alnum, so they break a run. [[:alnum:]] under the database's ctype is what pg_trgm
-  -- treats as word characters (iswalnum); the API's hasTextRun agrees. The API never asks.
   if p_pass = 'text' and regexp_replace(p_pattern, '\\(.)', '\1', 'g') !~ '[[:alnum:]]{3}' then
     raise exception 'search_candidates: the text pass needs 3 letters or digits in a row'
       using errcode = '22023', constraint = 'search_text_too_short';
@@ -3580,7 +3555,6 @@ begin
    where m.user_id = v_user and s.deleted_at is null;
   if v_spaces is null then return; end if;
 
-  -- folders in the trash themselves or under a trashed folder (their items are hidden with them)
   with recursive ff (id, trashed) as (
     select f.id, f.deleted_at is not null from public.folders f
      where f.space_id = any(v_spaces) and f.parent_id is null
@@ -3591,10 +3565,9 @@ begin
   )
   select coalesce(array_agg(ff.id) filter (where ff.trashed), '{}') into v_hidden from ff;
 
-  -- one branch per kind: $1 pattern, $2 spaces, $3 hidden folders, $4 limit, $5 boost space,
-  -- $6..$9 cursor. Each kind takes the cheaper of two forms by the planner's estimate for this
-  -- pattern: per space a LIMIT over <table>_search_idx (early stop for common patterns), or one
-  -- query over all the caller's spaces (one trigram bitmap scan and a top-N sort for rare ones).
+  -- title pass: all 7 kinds (items match entities.title).
+  -- text pass: all 4 item kinds (entities.description, plus documents.plain_text for documents),
+  -- excluding items whose entities.title already matched (so title matches rank first).
   foreach v_branch in array case when p_pass = 'title'
       then array['project:projects', 'area:areas', 'folder:folders', 'document:documents',
                  'task:tasks', 'event:events', 'inbox:inbox_entries']
@@ -3903,7 +3876,7 @@ declare
   n int;
 begin
   perform set_config('app.system_move', '', true);
-  perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
+  perform set_config('app.completing', '', true);
   perform trash_require_owner(p_space);
   for v_r in
     select 'project'::entity_type as t, x.id from projects x where x.space_id = p_space and x.deleted_at is not null
