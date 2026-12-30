@@ -107,7 +107,7 @@ async function linkedItems(
   ownerId: string,
 ): Promise<LinkedRow[]> {
   const part = (kind: ItemKind) => sql`
-    select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, t.title,
+    select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, e.title,
            ${kind === 'task' ? sql`t.status::text` : sql`null::text`} as status,
            ${kind === 'task' ? sql`t.version` : sql`null::int`} as version,
            ${kind === 'task' ? sql`t.due_date::text` : sql`null::text`} as due_date,
@@ -118,9 +118,11 @@ async function linkedItems(
            ${kind === 'event' ? sql`t.end_at` : sql`null::timestamptz`} as ends_at,
            ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
            ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date,
-           ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line,
+           ${kind === 'inbox' ? firstLineExpr('e') : sql`null::text`} as first_line,
            t.home::text as home
-      from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
+      from item_links l
+      join ${sql.table(TABLE[kind])} t on t.id = l.item_id
+      join entities e on e.id = t.id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId} and ${activeInList(kind)}`;
   const { rows } = await sql<LinkedRow>`
     ${liveFoldersCte(spaceId)}

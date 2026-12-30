@@ -98,7 +98,7 @@ export async function loadCalendar(
     // 00:00 UTC (`events_range_idx`). The expansion keeps only what overlaps.
     const { rows: ranged } = await sql<RowOf['event']>`
       ${liveFoldersCte(spaceId)}
-      select t.* from events t
+      select t.*, e.title, e.description from events t join entities e on e.id = t.id
        where t.space_id = ${spaceId} and ${activeInList('event')}
          and t.start_at < ${range.to}::timestamptz + interval '1 day'
          and (t.recurrence_end_at is null
@@ -112,7 +112,7 @@ export async function loadCalendar(
     const toLocal = `${addDays(q.to, 2)}T00:00`;
     const { rows: moved } = await sql<RowOf['event']>`
       ${liveFoldersCte(spaceId)}
-      select t.* from events t
+      select t.*, e.title, e.description from events t join entities e on e.id = t.id
        where t.space_id = ${spaceId} and ${activeInList('event')}
          and t.rrule is not null and t.exceptions <> '{}'::jsonb
          and exists (
@@ -164,7 +164,7 @@ export async function loadCalendar(
     // due dates in [from, to), done ones included (the client may hide them)
     const { rows } = await sql<RowOf['task']>`
       ${liveFoldersCte(spaceId)}
-      select t.* from tasks t
+      select t.*, e.title, e.description from tasks t join entities e on e.id = t.id
        where t.space_id = ${spaceId} and ${activeInList('task')}
          and t.due_date >= ${q.from}::date and t.due_date < ${q.to}::date
        order by t.due_date, t.id`.execute(trx);

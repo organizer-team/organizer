@@ -201,9 +201,11 @@ async function loadCards(
                                                    'isRoutine', x.repeat_rule is not null)
                                  order by x.due_date nulls last, x.id)
                           filter (where x.rn <= 10), '[]'::json) as open_tasks
-          from (select t.id, t.title, t.due_date, t.repeat_rule,
+          from (select t.id, e.title, t.due_date, t.repeat_rule,
                        row_number() over (order by t.due_date nulls last, t.id) as rn
-                  from item_links l join tasks t on t.id = l.item_id
+                  from item_links l
+                  join tasks t on t.id = l.item_id
+                  join entities e on e.id = t.id
                  where ${owned} and t.status <> 'done' and ${activeInList('task')}) x
       ) ot`.execute(trx);
   for (const r of rows) {

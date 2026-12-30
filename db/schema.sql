@@ -354,12 +354,23 @@ create table entities (
   id              uuid primary key default gen_random_uuid(),
   space_id        uuid not null references spaces (id) on delete cascade,
   kind            entity_kind not null,
+  -- shared title and description for switchable items (0012)
+  title           text not null default ''
+                    constraint entities_title_check check (title = btrim(title) and char_length(title) <= 200),
+  description     text not null default ''
+                    constraint entities_description_check check (char_length(description) <= 10000),
   -- shared version counter of the id across its kinds (ADR-035)
   version         int not null default 1,
   kind_changed_at timestamptz,           -- last type change (collab store cut-off; PR 8)
   created_at      timestamptz not null default now(),
-  unique (space_id, id)
+  unique (space_id, id),
+  constraint entities_title_required_check check (kind not in ('task', 'event') or char_length(title) >= 1)
 );
+-- Trigram indexes on entities for the four switchable item kinds (search_candidates, ADR-026, 0012)
+create index entities_title_trgm_idx on entities using gin (title gin_trgm_ops)
+  where kind in ('inbox', 'document', 'task', 'event');
+create index entities_description_trgm_idx on entities using gin (description gin_trgm_ops)
+  where kind in ('inbox', 'document', 'task', 'event');
 
 -- ---------------------------------------------------------------- projects, areas, folders (PARA)
 
@@ -474,7 +485,6 @@ create table documents (
   home                    item_home not null default 'inbox',
   folder_id               uuid,
   home_changed_at         timestamptz not null default now(),
-  title                   text not null check (title = btrim(title) and char_length(title) <= 200),
   labels                  text[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it
   position                text not null default 'a0' collate "C" check (is_valid_position(position)),
   is_pinned               boolean not null default false,  -- reserved, not used by the API; clients must not display or write it
@@ -516,8 +526,6 @@ create index documents_home_idx   on documents (space_id, home, folder_id, posit
 create index documents_inbox_idx  on documents (space_id, home_changed_at desc, id)
   where home = 'inbox' and deleted_at is null and archived_at is null and not dormant;
 create index documents_labels_idx on documents using gin (labels);
--- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
-create index documents_title_trgm_idx on documents using gin (title gin_trgm_ops) where not dormant;
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index documents_search_idx on documents (space_id, updated_at desc, id) where not dormant;
 create index documents_plain_text_trgm_idx on documents using gin (plain_text gin_trgm_ops) where not dormant;
@@ -528,8 +536,6 @@ create table tasks (
   home            item_home not null default 'inbox',
   folder_id       uuid,
   home_changed_at timestamptz not null default now(),
-  title           text not null check (title = btrim(title) and char_length(title) between 1 and 200),
-  description     text not null default '' check (char_length(description) <= 10000),  -- plain text
   status          task_status not null default 'todo',
   priority        smallint not null default 0 check (priority between 0 and 3),
   -- D5, para-model i.9: references users, so leaving the space keeps it (shown as a former member);
@@ -583,15 +589,11 @@ create index tasks_due_idx      on tasks (space_id, due_date, id)
   where deleted_at is null and archived_at is null and not dormant;
 create index tasks_created_idx  on tasks (space_id, created_at, id)
   where deleted_at is null and archived_at is null and not dormant;
-create index tasks_title_idx    on tasks (space_id, title collate "C", id)
-  where deleted_at is null and archived_at is null and not dormant;
 create index tasks_assignee_idx on tasks (space_id, assignee_id)
   where deleted_at is null and archived_at is null and not dormant;
 comment on column tasks.labels is
   'Reserved, not used by the API; clients must not display or write it.';
 create index tasks_labels_idx   on tasks using gin (labels);
--- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
-create index tasks_title_trgm_idx on tasks using gin (title gin_trgm_ops) where not dormant;
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index tasks_search_idx on tasks (space_id, updated_at desc, id) where not dormant;
 
@@ -632,8 +634,6 @@ create table events (
   home            item_home not null default 'inbox',
   folder_id       uuid,
   home_changed_at timestamptz not null default now(),
-  title           text not null check (title = btrim(title) and char_length(title) between 1 and 200),
-  description     text not null default '' check (char_length(description) <= 10000),  -- plain text
   all_day         boolean not null default false,
   start_local     timestamp,                       -- timed: wall-clock start in timezone
   end_local       timestamp,
@@ -703,8 +703,6 @@ comment on column events.attendee_ids is
 comment on column events.labels is
   'Reserved, not used by the API; clients must not display or write it.';
 create index events_labels_idx on events using gin (labels);
--- global search (para-model i.6): trigram index for `title ILIKE '%q%'`
-create index events_title_trgm_idx on events using gin (title gin_trgm_ops) where not dormant;
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index events_search_idx on events (space_id, updated_at desc, id) where not dormant;
 
@@ -718,8 +716,6 @@ create table inbox_entries (
   home            item_home not null default 'inbox',
   folder_id       uuid,
   home_changed_at timestamptz not null default now(),
-  title           text not null default '' check (title = btrim(title) and char_length(title) <= 200),
-  text            text not null default '' check (char_length(text) <= 10000),  -- plain text
   position        text not null default 'a0' collate "C" check (is_valid_position(position)),
   version         int not null default 1,
   created_by      uuid references users (id) on delete set null,
@@ -739,11 +735,6 @@ create table inbox_entries (
 );
 create index inbox_entries_inbox_idx on inbox_entries (space_id, home_changed_at desc, id)
   where not dormant and deleted_at is null and archived_at is null;
--- global search (para-model i.6, capture-classify.md 11): title pass and text pass
-create index inbox_entries_title_trgm_idx on inbox_entries using gin (title gin_trgm_ops)
-  where not dormant and deleted_at is null;
-create index inbox_entries_text_trgm_idx on inbox_entries using gin (text gin_trgm_ops)
-  where not dormant and deleted_at is null;
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index inbox_entries_search_idx on inbox_entries (space_id, updated_at desc, id)
   where not dormant and deleted_at is null;
@@ -968,6 +959,23 @@ create table kind_marks (
 create function kind_marked(p_entity uuid) returns boolean
 language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
   select exists (select 1 from kind_marks where txid = txid_current() and entity_id = p_entity)
+$$;
+
+-- Owner-only (no grants, 0012): records an UPDATE of entities.title / entities.description in the
+-- current transaction so a combined PATCH (entities + kind table) produces one version and one
+-- revision, while a title/description-only UPDATE flushes at commit via t9_entity_revision.
+create table entity_meta_changes (
+  txid            bigint not null,
+  entity_id       uuid not null,
+  old_title       text not null,
+  old_description text not null,
+  primary key (txid, entity_id)
+);
+
+create function entity_meta_pending(p_id uuid) returns boolean
+language sql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+  select exists (select 1 from public.entity_meta_changes m
+                  where m.txid = txid_current() and m.entity_id = p_id)
 $$;
 
 -- ================================================================ access helpers
@@ -1273,13 +1281,89 @@ end $$;
 -- tg_argv[0]); an id that is already in the registry is refused (42501), so a plain INSERT can never
 -- attach a second kind to an existing id. The one exception (0010): the new kind's row of a type
 -- change while change_item_kind marks the id (kind_marks) and the registry row already has that kind.
+create function entity_archive_guard() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if new.title is not distinct from old.title
+     and new.description is not distinct from old.description then
+    return new;
+  end if;
+  if old.kind not in ('inbox', 'document', 'task', 'event') then
+    return new;
+  end if;
+  if public.item_state(old.kind::text::public.entity_type, old.id) = 'archived' then
+    raise exception 'archived objects are read only'
+      using errcode = '55000', constraint = 'archived';
+  end if;
+  return new;
+end $$;
+
+create function entity_meta_bump() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_inserted boolean;
+begin
+  if new.title is not distinct from old.title
+     and new.description is not distinct from old.description then
+    return new;
+  end if;
+  if old.kind not in ('inbox', 'document', 'task', 'event') then
+    return new;
+  end if;
+  if public.kind_marked(new.id) then
+    return new;
+  end if;
+  insert into public.entity_meta_changes (txid, entity_id, old_title, old_description)
+  values (txid_current(), new.id, old.title, old.description)
+  on conflict (txid, entity_id) do nothing;
+  get diagnostics v_inserted = row_count;
+  if v_inserted then
+    new.version := old.version + 1;
+  end if;
+  return new;
+end $$;
+
+create function entity_meta_flush() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_type public.entity_type;
+begin
+  if old.kind not in ('inbox', 'document', 'task', 'event') then
+    return null;
+  end if;
+  if not exists (select 1 from public.entity_meta_changes m
+                  where m.txid = txid_current() and m.entity_id = new.id) then
+    return null;
+  end if;
+  v_type := new.kind::text::public.entity_type;
+  -- Touch the live kind row so bump_version, write_revision and notify_change run once
+  -- and consume the entity_meta_changes row.
+  execute format('update public.%I set position = position where id = $1 and not dormant',
+                 public.entity_table(v_type))
+    using new.id;
+  return null;
+end $$;
+
 create function entity_register() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_e public.entities;
 begin
-  if exists (select 1 from public.entities e where e.id = new.id) then
+  select * into v_e from public.entities e where e.id = new.id;
+  if v_e.id is not null then
     -- the new kind's row of a type change (0010): the registry row already has this kind
-    if public.kind_marked(new.id)
-       and exists (select 1 from public.entities e where e.id = new.id and e.kind = tg_argv[0]::public.entity_kind) then
+    if public.kind_marked(new.id) and v_e.kind = tg_argv[0]::public.entity_kind then
+      return new;
+    end if;
+    -- a new item whose entities row (with title/description) was inserted first (0012)
+    if v_e.kind = tg_argv[0]::public.entity_kind
+       and v_e.space_id = new.space_id
+       and v_e.version = 1
+       and v_e.kind in ('inbox', 'document', 'task', 'event')
+       and not exists (select 1 from public.documents x where x.id = new.id)
+       and not exists (select 1 from public.tasks x where x.id = new.id)
+       and not exists (select 1 from public.events x where x.id = new.id)
+       and not exists (select 1 from public.inbox_entries x where x.id = new.id) then
       return new;
     end if;
     raise exception 'this id is already an entity' using errcode = '42501', constraint = 'entity_exists';
@@ -1412,11 +1496,11 @@ end $$;
 create function kind_change_columns(p_type entity_type) returns text[]
 language sql immutable set search_path = pg_catalog, public, pg_temp as $$
   select case p_type
-    when 'inbox' then array['title', 'text']
-    when 'document' then array['title', 'content', 'plain_text']
-    when 'task' then array['title', 'description', 'status', 'completed_at', 'priority', 'assignee_id',
+    when 'inbox' then '{}'::text[]
+    when 'document' then array['content', 'plain_text']
+    when 'task' then array['status', 'completed_at', 'priority', 'assignee_id',
                            'due_date', 'repeat_rule', 'repeat_start', 'repeat_mode']
-    when 'event' then array['title', 'description', 'all_day', 'start_local', 'end_local', 'start_date',
+    when 'event' then array['all_day', 'start_local', 'end_local', 'start_date',
                             'end_date', 'timezone', 'rrule', 'exceptions', 'start_at', 'end_at',
                             'recurrence_end_at', 'location']
     else '{}'::text[]
@@ -1472,6 +1556,8 @@ declare
   v_state text;
   v_home item_home;
   v_vals jsonb := coalesce(p_values, '{}'::jsonb);
+  v_new_title text;
+  v_new_desc text;
 begin
   -- markers a caller may have forged are never honoured here
   perform set_config('app.system_move', '', true);
@@ -1521,10 +1607,26 @@ begin
     insert into restore_marks (txid, entity_type, entity_id, version)
     values (txid_current(), p_kind, p_id, p_restore_version)
     on conflict (txid, entity_type, entity_id) do update set version = excluded.version;
+    -- Old-shape snapshots (before 0012): inbox used 'text', document had no 'description'
+    v_new_title := coalesce(v_vals ->> 'title', v_e.title);
+    v_new_desc := coalesce(
+      v_vals ->> 'description',
+      case when p_kind = 'inbox' then v_vals ->> 'text' end,
+      case when p_kind = 'document' then '' end,
+      v_e.description
+    );
+  else
+    v_new_title := case when v_vals ? 'title' then coalesce(v_vals ->> 'title', '') else v_e.title end;
+    v_new_desc := case when v_vals ? 'description' then coalesce(v_vals ->> 'description', '') else v_e.description end;
   end if;
   insert into kind_marks (txid, entity_id, from_kind, from_home, vals)
   values (txid_current(), p_id, v_e.kind, v_home, v_vals);
-  update entities set kind = p_kind::text::entity_kind, kind_changed_at = now() where id = p_id;
+  update entities
+     set kind = p_kind::text::entity_kind,
+         kind_changed_at = now(),
+         title = v_new_title,
+         description = v_new_desc
+   where id = p_id;
   delete from kind_marks where txid = txid_current() and entity_id = p_id;
   delete from restore_marks where txid = txid_current() and entity_id = p_id;
   return (select e.version from entities e where e.id = p_id);
@@ -1589,10 +1691,9 @@ declare
   v_old jsonb;
   v_new jsonb;
   v_bump boolean;
+  v_meta_pending boolean := false;
 begin
   if tg_op = 'INSERT' then
-    -- the new kind's row of a type change (0010, kind_marks): the version line continues (ADR-035)
-    -- and the creator is the item's (supplied by change_item_kind)
     if tg_table_name in ('documents', 'tasks', 'events', 'inbox_entries') and kind_marked(new.id) then
       new.version := entity_bump_version(new.id);
       new.created_at := now();
@@ -1603,8 +1704,6 @@ begin
     new.version := 1;
     new.created_at := now();
     new.updated_at := now();
-    -- L4: under the API (app.user_id set) the creator is always the current user, whatever the
-    -- insert supplied; without it (sign-up trigger, superuser) the supplied created_by is kept.
     if app_user_id() is not null then
       new.created_by := app_user_id();
     end if;
@@ -1618,31 +1717,33 @@ begin
          or (is_checkpoint()
              and (content_changed(v_old, v_new)
                   or coalesce((v_old ->> 'has_unversioned_changes')::boolean, false)));
-  -- the woken row of a type change (0010) always makes a version, also with no field changed
   if not v_bump and tg_table_name in ('documents', 'tasks', 'events', 'inbox_entries') then
     v_bump := kind_marked(new.id);
   end if;
+  if tg_table_name in ('documents', 'tasks', 'events', 'inbox_entries') then
+    v_meta_pending := entity_meta_pending(new.id);
+    if v_meta_pending then
+      v_bump := true;
+    end if;
+  end if;
 
   if v_bump then
-    -- ADR-035 (0006): the registry row is the counter; it is locked and bumped, the kind row keeps a
-    -- copy (the same number). Spaces are not in the registry.
     if tg_table_name = 'spaces' then
       new.version := old.version + 1;
+    elsif v_meta_pending then
+      select e.version into new.version from entities e where e.id = new.id;
     else
       new.version := entity_bump_version(new.id);
     end if;
     new.updated_at := now();
-    -- a system change (0008, system_marks) is nobody's edit: the last editor stays
     if tg_table_name <> 'spaces' and system_marked(new.id) then
       new.updated_by := old.updated_by;
     else
       new.updated_by := coalesce(app_user_id(), old.updated_by);
     end if;
   else
-    -- a content-only edit is tracked by content_updated_at (set by collab_store_document)
     new.version := old.version;
     new.updated_at := old.updated_at;
-    -- NULL passes so the FK action on delete set null (a superuser deleting a user row) can clear it
     new.updated_by := case when new.updated_by is null then null else old.updated_by end;
   end if;
   return new;
@@ -1663,17 +1764,15 @@ declare
   v_contributors uuid[];
   v_undid int;
   v_mark kind_marks;
-  -- A genuine checkpoint: this function is security definer, so is_checkpoint() alone would be true
-  -- for any caller that sets app.checkpoint. Only document_content_guard (invoker's rights, where
-  -- is_checkpoint() cannot be forged) clears the flag in a checkpoint, so that transition proves it.
+  v_meta entity_meta_changes;
+  v_e entities;
   v_cp boolean := false;
 begin
-  -- a dormant row makes no revision (0006, capture-classify.md 2.2; the update triggers also carry
-  -- WHEN (not new.dormant))
   if coalesce((v_new ->> 'dormant')::boolean, false) then return null; end if;
-  -- a type change (0010): the new kind's row, inserted or woken, while change_item_kind marks the id
   if v_type in ('document', 'task', 'event', 'inbox') then
     select * into v_mark from kind_marks m where m.txid = txid_current() and m.entity_id = new.id;
+    select * into v_e from entities e where e.id = new.id;
+    v_new := v_new || jsonb_build_object('title', v_e.title, 'description', v_e.description);
   end if;
   if v_type = 'document' and tg_op = 'UPDATE' then
     v_cp := is_checkpoint() and coalesce((to_jsonb(old) ->> 'has_unversioned_changes')::boolean, false)
@@ -1682,7 +1781,20 @@ begin
   if tg_op = 'UPDATE' then
     if new.version = old.version then return null; end if;
     v_old := to_jsonb(old);
-    v_changed := meta_changed_fields(v_old, v_new);
+    v_changed := meta_changed_fields(v_old, to_jsonb(new));
+    if v_type in ('document', 'task', 'event', 'inbox') then
+      delete from entity_meta_changes m
+       where m.txid = txid_current() and m.entity_id = new.id
+      returning * into v_meta;
+      if v_meta.entity_id is not null then
+        if v_e.title is distinct from v_meta.old_title then
+          v_changed := array_append(v_changed, 'title');
+        end if;
+        if v_e.description is distinct from v_meta.old_description then
+          v_changed := array_append(v_changed, 'description');
+        end if;
+      end if;
+    end if;
     if v_cp
        and (content_changed(v_old, v_new)
             or coalesce((v_old ->> 'has_unversioned_changes')::boolean, false)) then
@@ -1854,6 +1966,12 @@ begin
   end loop;
 end $$;
 
+create trigger t1_archived before update of title, description on entities
+  for each row execute function entity_archive_guard();
+create trigger t3_entity_meta before update of title, description on entities
+  for each row execute function entity_meta_bump();
+create constraint trigger t9_entity_revision after update of title, description on entities
+  deferrable initially deferred for each row execute function entity_meta_flush();
 create trigger t1_entity_kind before update of kind on entities
   for each row execute function entity_kind_guard();
 create trigger t2_entity_kind after update of kind on entities
@@ -2798,6 +2916,8 @@ declare
   v_new int;
   v_gone boolean;
   v_col smallint;
+  v_title text;
+  v_desc text;
   n int;
 begin
   select * into v_rev from revisions
@@ -2823,6 +2943,17 @@ begin
              and not folder_exists((v_rev.snapshot ->> 'parent_id')::uuid));
 
   perform mark_restore(p_type, p_entity, p_version);
+
+  if p_type in ('document', 'task', 'event', 'inbox') then
+    v_title := coalesce(v_rev.snapshot ->> 'title', '');
+    -- Old-shape snapshots (before 0012): inbox used 'text', document had no 'description'
+    v_desc := coalesce(
+      v_rev.snapshot ->> 'description',
+      case when p_type = 'inbox' then v_rev.snapshot ->> 'text' end,
+      ''
+    );
+    update entities e set title = v_title, description = v_desc where e.id = p_entity;
+  end if;
 
   if p_type = 'project' then
     -- an active snapshot over a completed project is appended like a reopen (0011): to the card column
@@ -2855,12 +2986,12 @@ begin
       from jsonb_populate_record(null::folders, v_rev.snapshot) r
      where x.id = p_entity;
   elsif p_type = 'document' then
-    update documents d set title = r.title, home = case when v_gone then 'inbox' else r.home end,
+    update documents d set home = case when v_gone then 'inbox' else r.home end,
            folder_id = case when v_gone then null else r.folder_id end, position = r.position
       from jsonb_populate_record(null::documents, v_rev.snapshot) r
      where d.id = p_entity and not d.dormant;
   elsif p_type = 'task' then
-    update tasks t set title = r.title, description = r.description, status = r.status,
+    update tasks t set status = r.status,
            priority = r.priority,
            assignee_id = case when r.assignee_id is not distinct from t.assignee_id
                                 or member_key_share(t.space_id, r.assignee_id)
@@ -2874,7 +3005,7 @@ begin
       from jsonb_populate_record(null::tasks, v_rev.snapshot) r
      where t.id = p_entity and not t.dormant;
   elsif p_type = 'event' then
-    update events e set title = r.title, description = r.description, all_day = r.all_day,
+    update events e set all_day = r.all_day,
            start_local = r.start_local, end_local = r.end_local, start_date = r.start_date,
            end_date = r.end_date, timezone = r.timezone, rrule = r.rrule,
            exceptions = r.exceptions, location = r.location,
@@ -2885,8 +3016,7 @@ begin
       from jsonb_populate_record(null::events, v_rev.snapshot) r
      where e.id = p_entity and not e.dormant;
   elsif p_type = 'inbox' then
-    -- inbox entries (0009): title, text, position; the home is always the Inbox
-    update inbox_entries x set title = r.title, text = r.text, position = r.position
+    update inbox_entries x set position = r.position
       from jsonb_populate_record(null::inbox_entries, v_rev.snapshot) r
      where x.id = p_entity and not x.dormant;
   else
@@ -3408,6 +3538,8 @@ declare
   v_cursor boolean := p_after_rank is not null;
   v_branch text;
   v_kind text;
+  v_is_item boolean;
+  v_from text;
   v_where text;
   v_per_space text;
   v_all text;
@@ -3466,23 +3598,30 @@ begin
   foreach v_branch in array case when p_pass = 'title'
       then array['project:projects', 'area:areas', 'folder:folders', 'document:documents',
                  'task:tasks', 'event:events', 'inbox:inbox_entries']
-      else array['document:documents', 'inbox:inbox_entries'] end loop
+      else array['document:documents', 'task:tasks', 'event:events', 'inbox:inbox_entries'] end loop
     v_kind := split_part(v_branch, ':', 1);
+    v_is_item := v_kind in ('document', 'task', 'event', 'inbox');
+    v_from := case
+      when v_is_item then format('public.%I t join public.entities e on e.id = t.id', split_part(v_branch, ':', 2))
+      else format('public.%I t', split_part(v_branch, ':', 2))
+    end;
     v_where := format('%s and %s',
       case v_kind
         when 'folder' then 'not (t.id = any($3))'
         when 'project' then 't.deleted_at is null'
         when 'area' then 't.deleted_at is null'
         else 'not t.dormant and t.deleted_at is null and (t.folder_id is null or not (t.folder_id = any($3)))' end,
-      case when p_pass = 'title' then 't.title ilike $1'
-           when v_kind = 'inbox' then 't.text ilike $1 and not (t.title ilike $1)'
-           else 't.plain_text ilike $1 and not (t.title ilike $1)' end);
+      case
+        when p_pass = 'title' and v_is_item then 'e.title ilike $1'
+        when p_pass = 'title' then 't.title ilike $1'
+        when v_kind = 'document' then '(e.description ilike $1 or t.plain_text ilike $1) and not (e.title ilike $1)'
+        else 'e.description ilike $1 and not (e.title ilike $1)' end);
     v_per_space := format(
       'select c.type, c.id, c.updated_at, sp.rank
          from (select x as space_id, case when x = $5 then 0 else 1 end as rank
                  from unnest($2) as x) sp
          cross join lateral (
-           select %1$L::public.entity_type as type, t.id, t.updated_at from public.%2$I t
+           select %1$L::public.entity_type as type, t.id, t.updated_at from %2$s
             where t.space_id = sp.space_id and %3$s
               and t.updated_at <= case when sp.rank = $6 then $7 else ''infinity''::timestamptz end
               and (sp.rank is distinct from $6 or t.updated_at < $7
@@ -3491,17 +3630,17 @@ begin
             order by t.updated_at desc, t.id limit $4) c
         where $6 is null or sp.rank >= $6
         order by sp.rank, c.updated_at desc, c.id limit $4',
-      v_kind, split_part(v_branch, ':', 2), v_where);
+      v_kind, v_from, v_where);
     v_all := format(
       'select x.type, x.id, x.updated_at, x.rank
          from (select %1$L::public.entity_type as type, t.id, t.updated_at,
                       case when t.space_id = $5 then 0 else 1 end as rank
-                 from public.%2$I t where t.space_id = any($2) and %3$s) x
+                 from %2$s where t.space_id = any($2) and %3$s) x
         where $6 is null or x.rank > $6
            or (x.rank = $6 and (x.updated_at < $7
                or (x.updated_at = $7 and (x.id > $8 or (x.id = $8 and x.type > $9)))))
         order by x.rank, x.updated_at desc, x.id limit $4',
-      v_kind, split_part(v_branch, ':', 2), v_where);
+      v_kind, v_from, v_where);
     if v_form = 'all' then
       v_sql := v_sql || case when v_sql = '' then '' else ' union all ' end || '(' || v_all || ')';
       continue;
@@ -3579,17 +3718,21 @@ begin
       select 'folder'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, 'resources'
         from folders x where x.space_id = p_space and x.deleted_at is not null
       union all
-      select 'document'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
-        from documents x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+      select 'document'::entity_type, x.id, e.title, x.deleted_at, x.deleted_by, trash_section(x.home)
+        from documents x join entities e on e.id = x.id
+       where x.space_id = p_space and x.deleted_at is not null and not x.dormant
       union all
-      select 'task'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
-        from tasks x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+      select 'task'::entity_type, x.id, e.title, x.deleted_at, x.deleted_by, trash_section(x.home)
+        from tasks x join entities e on e.id = x.id
+       where x.space_id = p_space and x.deleted_at is not null and not x.dormant
       union all
-      select 'event'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
-        from events x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+      select 'event'::entity_type, x.id, e.title, x.deleted_at, x.deleted_by, trash_section(x.home)
+        from events x join entities e on e.id = x.id
+       where x.space_id = p_space and x.deleted_at is not null and not x.dormant
       union all
-      select 'inbox'::entity_type, x.id, x.title, x.deleted_at, x.deleted_by, trash_section(x.home)
-        from inbox_entries x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
+      select 'inbox'::entity_type, x.id, e.title, x.deleted_at, x.deleted_by, trash_section(x.home)
+        from inbox_entries x join entities e on e.id = x.id
+       where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     )
     select e.t, e.id, e.title, e.deleted_at, e.deleted_by, e.sec, e.deleted_at + interval '30 days'
       from entries e
@@ -3772,8 +3915,10 @@ begin
     union all select 'inbox', x.id from inbox_entries x where x.space_id = p_space and x.deleted_at is not null and not x.dormant
     order by 1, 2
   loop
-    execute format('select x.deleted_at, x.title from %I x join entities e on e.id = x.id and e.kind = $2
-                     where x.id = $1 for update of x', entity_table(v_r.t))
+    execute format('select x.deleted_at, %s from %I x join entities e on e.id = x.id and e.kind = $2
+                     where x.id = $1 for update of x',
+                   case when v_r.t in ('document', 'task', 'event', 'inbox') then 'e.title' else 'x.title' end,
+                   entity_table(v_r.t))
       into v_deleted, v_title using v_r.id, v_r.t::text::entity_kind;
     get diagnostics n = row_count;
     if n = 0 then
@@ -4466,6 +4611,11 @@ end $$;
 -- triggers t0_entity, t9_entity_gone and bump_version's entity_bump_version write it
 create policy entities_select on entities for select to organizer_app
   using (has_role(space_id, 'viewer'));
+create policy entities_insert on entities for insert to organizer_app
+  with check (kind in ('inbox', 'document', 'task', 'event') and has_role(space_id, 'editor'));
+create policy entities_update on entities for update to organizer_app
+  using (kind in ('inbox', 'document', 'task', 'event') and has_role(space_id, 'editor'))
+  with check (kind in ('inbox', 'document', 'task', 'event') and has_role(space_id, 'editor'));
 
 -- revisions: members can read; only triggers (security definer) can write
 create policy revisions_select on revisions for select to organizer_app
@@ -4501,20 +4651,20 @@ grant insert (id, space_id, title, description, deadline, status, completed_at, 
   on projects to organizer_app;
 grant insert (id, space_id, title, description, position) on areas to organizer_app;
 grant insert (id, space_id, parent_id, title, position) on folders to organizer_app;
-grant insert (id, space_id, home, folder_id, title, labels, position, is_pinned)
+grant insert (id, space_id, home, folder_id, labels, position, is_pinned)
   on documents to organizer_app;
-grant insert (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
+grant insert (id, space_id, home, folder_id, status, priority, assignee_id,
               due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode)
   on tasks to organizer_app;
 -- events: the derived start_at, end_at, recurrence_end_at are written by the API (computed with the
 -- expansion's zone code, para-model f.2); exceptions may be written on create (the new series of a
 -- "this and following" split, f.4; CHECK events_exceptions_check guards it).
-grant insert (id, space_id, home, folder_id, title, description, all_day, start_local, end_local,
+grant insert (id, space_id, home, folder_id, all_day, start_local, end_local,
               start_date, end_date, timezone, rrule, exceptions, start_at, end_at, recurrence_end_at,
               location, reminders, attendee_ids, labels, position)
   on events to organizer_app;
 -- inbox entries (0009): home and folder_id never (always the Inbox, defaults and CHECK)
-grant insert (id, space_id, title, text, position) on inbox_entries to organizer_app;
+grant insert (id, space_id, position) on inbox_entries to organizer_app;
 -- UPDATE: version, created_at and updated_at are trigger-owned (bump_version) and not granted (an
 -- UPDATE naming them is 42501); neither are *_by, home_changed_at, repeat_count or the co-editing
 -- columns. The derived event instants (start_at, end_at, recurrence_end_at) are written by the API.
@@ -4532,19 +4682,19 @@ grant update (id, space_id, parent_id, title, position, deleted_at, archived_at)
   on folders to organizer_app;
 -- content, ydoc, plain_text and has_unversioned_changes are written only by the co-editing server
 -- (collab_store_document, collab_create_checkpoint; ADR-018). home_changed_at only by trigger t2_home.
-grant update (id, space_id, home, folder_id, title, labels, position, is_pinned,
+grant update (id, space_id, home, folder_id, labels, position, is_pinned,
               deleted_at, archived_at)
   on documents to organizer_app;
 -- repeat_count: never (complete_task, undo_task_completion and trigger t1_routine write it).
-grant update (id, space_id, home, folder_id, title, description, status, priority, assignee_id,
+grant update (id, space_id, home, folder_id, status, priority, assignee_id,
               due_date, completed_at, labels, position, repeat_rule, repeat_start, repeat_mode,
               deleted_at, archived_at)
   on tasks to organizer_app;
-grant update (id, space_id, home, folder_id, title, description, all_day, start_local, end_local,
+grant update (id, space_id, home, folder_id, all_day, start_local, end_local,
               start_date, end_date, timezone, rrule, exceptions, start_at, end_at, recurrence_end_at,
               location, reminders, attendee_ids, labels, position, deleted_at, archived_at)
   on events to organizer_app;
-grant update (id, space_id, title, text, position, deleted_at, archived_at)
+grant update (id, space_id, position, deleted_at, archived_at)
   on inbox_entries to organizer_app;
 -- Links: created_by and created_at are set by trigger t0_link_creator; only positions change after insert.
 grant select, delete on project_areas, item_links to organizer_app;
@@ -4563,8 +4713,10 @@ grant select on link_log to organizer_app;
 -- task_completions: read only; written by complete_task and undo_task_completion (security definer)
 grant select on task_completions to organizer_app;
 grant select on space_former_members to organizer_app;
--- entities: read only (0006); no INSERT, UPDATE or DELETE (triggers write it)
+-- entities: read + item title/description write (0006, 0012); no DELETE (triggers write it)
 grant select on entities to organizer_app;
+grant insert (id, space_id, kind, title, description) on entities to organizer_app;
+grant update (title, description) on entities to organizer_app;
 
 -- keycloak_sub is resolved to users.id by organizer_auth; the app role does not read it
 -- UPDATE: only the name set in Organizer and the preferences, and only the own row (users_update);

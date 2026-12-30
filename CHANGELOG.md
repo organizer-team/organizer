@@ -1,8 +1,85 @@
 # Changelog
 
-## 2026-12-30 · Web: event panel (Same day, duration, saves with Undo), no-break dates, sheets above the keyboard, animated sidebar, overdue reschedule
+## 2026-12-30 · Items: shared title and description in the entities registry
 
 Not committed yet.
+
+**Changes**
+
+- Database (`db/migrations/0012_shared_title_description.sql`, `db/schema.sql`, `packages/db/src/types.ts`):
+  added `title` (trimmed, ≤ 200; non-empty required for `task` and `event`) and `description` (plain text,
+  ≤ 10 000) to `entities` for switchable items (`inbox`, `document`, `task`, `event`); backfilled from the
+  kind row changed most recently (`updated_at desc`, ties broken by active kind `not dormant`); dropped
+  `title`/`description`/`text` and old per-table trigram indexes from `documents`, `tasks`, `events`,
+  `inbox_entries` (pre-migration dump required for rollback). Added `entities_title_trgm_idx` and
+  `entities_description_trgm_idx`, column-level `INSERT`/`UPDATE` grants and RLS on `entities`,
+  `t1_archived` (`entity_archive_guard`), `entity_meta_changes` + `t3_entity_meta` + deferred
+  `t9_entity_revision` (single version and revision for entity-only and combined PATCHes), `write_revision`
+  merging `entities.title`/`description`, `restore_revision` and `change_item_kind` restoring them
+  (including pre-0012 `inbox` `text` snapshots), `search_candidates` over `entities.title` (ranked first)
+  and `entities.description` + `documents.plain_text`, and `list_trash` / `empty_trash`.
+- Shared (`packages/shared/src/content.ts`): `DocumentMeta`, `CreateDocumentBody`, `UpdateDocumentBody`
+  and `KindChangeDocumentFields` gain `description`; `InboxEntry`, `CreateInboxEntryBody`,
+  `UpdateInboxEntryBody`, `KindChangeInboxFields` and `inboxEntryLabel` rename `text` → `description`
+  (breaking API change, no alias — web is the only client); `DocumentMeta` ordered before `InboxEntry` in
+  `AnyItem` and `RevisionDetail`.
+- API (`apps/api/src/content/`, `apps/api/src/routes/`): `store.ts` (`insertItemEntity`, `loadRow`,
+  `getActive`, `patchRow`, `restoreRow`), `routes/content.ts`, `series.ts`, `carry-over.ts` (no longer
+  copies `title`/`description`), `kind-change.ts`, `tasks-list.ts`, `search.ts`, `para-lists.ts`,
+  `activity.ts`, `calendar.ts`, `agenda.ts`, `archive.ts`, `routines.ts`, `occurrences.ts`, `history.ts`,
+  `routes/links.ts`, `routes/trash.ts`, `routes/para.ts`.
+- Web (`apps/web/src/`): `DocumentPage.tsx` adds borderless growing `DocumentDescription` under the page
+  title; `InboxItemPanel.tsx` renames "Text" → "Description" and shows `Description` on the Document tab;
+  `classify.tsx` updates `TypeMenu` to show the chosen kind's icon and name (`Task ⌄`, `Event ⌄`,
+  `Document ⌄`, accessible name `Type: Task, change`) in normal style vs muted unset `Type ⌄`, marks the
+  current kind with a check in the menu, and updates the menu hints; `PanelLayout.tsx` opens
+  `InboxItemPanel` for any Inbox item (`home === 'inbox'`) from Tasks/Events/Agenda/Projects/Areas/Search
+  and transitions to the normal panel when Ready files it.
+- Docs: `docs/architecture/decisions.md` (ADR-040: Title and description in the registry).
+
+**Verified**
+
+- `vitest run --root packages/shared`: exit 0, 20 files, 241 passed (1.24 s).
+- `tsc -p apps/api/tsconfig.json --noEmit`: exit 0.
+- `tsc -p apps/web/tsconfig.json --noEmit`: exit 0.
+- `eslint .`: exit 0 (51 s).
+- Migration `0001`–`0012` applied cleanly via `migrate-cli.ts` against Postgres 16 (exit 0).
+- `DB_TEST_ADMIN_URL=… vitest run --root apps/api`: exit 1 (474 passed, 74 failed, 5 skipped — old test
+  fixtures/assertions for `inbox` `text` → `description`, `carryOver`, and raw SQL in `.db.test.ts` still
+  need updating).
+- `vitest run --root apps/web`: exit 1 (57/64 files, 836 passed, 86 failed — old test assertions for
+  `"Text"` label and `"Type"` button accessible name still need updating).
+
+**Open**
+
+- Update remaining test fixtures/assertions in `db/tests.sql`, `apps/api/src/*.test.ts`,
+  `apps/collab/src/collab.db.test.ts`, `apps/web/src/**/*.test.tsx`, and `apps/web/e2e/`, then run
+  `pnpm db:test`, `pnpm db:check-snapshot`, `pnpm --filter @organizer/web test-storybook`, and
+  `pnpm --filter @organizer/web e2e`.
+- Sync inline SQL comments in `0012_shared_title_description.sql` with `db/schema.sql` for
+  `db:check-snapshot`.
+- Update `docs/user-stories.md`, `docs/architecture/capture-classify.md`, `docs/database/README.md`, and
+  `CLAUDE.md` for ADR-040 / decision 8.
+
+## 2026-12-30 · Housekeeping: fill in event-panel commit line
+
+Commit: ships with feat/shared-title.
+
+**Changes**
+
+- Filled in the commit line of the 2026-12-30 event-panel entry (`fb08cab`, merged in `1691ddc`).
+
+**Verified**
+
+- `git log -n 5 --oneline`.
+
+**Open**
+
+- None.
+
+## 2026-12-30 · Web: event panel (Same day, duration, saves with Undo), no-break dates, sheets above the keyboard, animated sidebar, overdue reschedule
+
+Commit: fb08cab (merged in 1691ddc).
 
 **Changes**
 

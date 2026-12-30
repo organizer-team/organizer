@@ -80,6 +80,7 @@ import {
   activeInList,
   appendPosition,
   getLive,
+  insertItemEntity,
   kindHome,
   storedHome,
   liveFoldersCte,
@@ -125,7 +126,13 @@ function homeOf(row: RowOf[ItemKind]) {
 }
 
 export const toDocument = (r: RowOf['document']): DocumentMeta =>
-  DocumentMeta.parse({ ...base(r), ...homeOf(r), title: r.title, position: r.position });
+  DocumentMeta.parse({
+    ...base(r),
+    ...homeOf(r),
+    title: r.title,
+    description: r.description ?? '',
+    position: r.position,
+  });
 
 export const toTask = (r: RowOf['task']): Task =>
   Task.parse({
@@ -185,7 +192,8 @@ export const toInboxEntry = (r: RowOf['inbox']): InboxEntry =>
     home: 'inbox',
     folderId: null,
     title: r.title,
-    text: r.text,
+    // Old-shape revision snapshots (before 0012) stored `text` instead of `description`
+    description: r.description ?? (r as unknown as { text?: string }).text ?? '',
   });
 
 /** The mappers of the item kinds (type change, cross-kind restore). */
@@ -222,7 +230,7 @@ export function itemRevisionDetail(rev: RevisionRow) {
 
 /** API field of a PATCH body → the columns it writes (for the conflict check). */
 export const FIELD_COLUMNS = {
-  document: { title: ['title'] },
+  document: { title: ['title'], description: ['description'] },
   task: {
     title: ['title'],
     description: ['description'],
@@ -239,7 +247,7 @@ export const FIELD_COLUMNS = {
   },
   // the derived start_at, end_at, recurrence_end_at never appear in changed_fields
   event: EVENT_FIELD_COLUMNS,
-  inbox: { title: ['title'], text: ['text'] },
+  inbox: { title: ['title'], description: ['description'] },
 } as const satisfies Record<ItemKind, Record<string, readonly string[]>>;
 
 /**
@@ -400,7 +408,7 @@ export async function moveItem<K extends TypedKind>(
            position = ${position}
      where id = ${id} returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
-  return rows[0];
+  return { ...rows[0], title: row.title, description: row.description };
 }
 
 /**
@@ -574,7 +582,7 @@ export function registerContentRoutes(
       await requireLiveSpace(trx, id);
       const { rows } = await sql<RowOf['document']>`
         ${liveFoldersCte(id)}
-        select t.* from documents t
+        select t.*, e.title, e.description from documents t join entities e on e.id = t.id
          where t.space_id = ${id} and ${activeInList('document')}
            ${cond(after !== undefined, () => sql`(t.position, t.id) > (${after![0]}::text collate "C", ${after![1]}::uuid)`)}
          order by t.position, t.id
@@ -590,19 +598,26 @@ export function registerContentRoutes(
     checkPosition(body.position);
     const row = await tx(me.id, async (trx) => {
       const place = await placeNew(trx, 'document', body);
+      const id = await insertItemEntity(
+        trx,
+        'document',
+        body.spaceId,
+        body.title,
+        body.description ?? '',
+      );
       const row = await trx
         .insertInto('documents')
         .values({
+          id,
           space_id: body.spaceId,
           home: place.home,
           folder_id: place.folderId,
-          title: body.title,
           position: place.position,
         })
         .returningAll()
         .executeTakeFirstOrThrow();
       await linkNew(trx, 'document', row.id, body.linkTo);
-      return row;
+      return { ...row, title: body.title, description: body.description ?? '' };
     });
     return reply.code(201).send(toDocument(row));
   });
@@ -615,6 +630,7 @@ export function registerContentRoutes(
       patchRow(trx, 'document', id, body, FIELD_COLUMNS.document, toDocument, async () => {
         const set: Record<string, unknown> = {};
         if (body.title !== undefined) set.title = body.title;
+        if (body.description !== undefined) set.description = body.description;
         return set;
       }),
     );
@@ -651,14 +667,20 @@ export function registerContentRoutes(
     const row = await tx(me.id, async (trx) => {
       const { position, ...home } = await placeNew(trx, 'task', body);
       const status = body.status ?? 'todo';
+      const id = await insertItemEntity(
+        trx,
+        'task',
+        body.spaceId,
+        body.title,
+        body.description ?? '',
+      );
       const row = await trx
         .insertInto('tasks')
         .values({
+          id,
           space_id: body.spaceId,
           home: home.home,
           folder_id: home.folderId,
-          title: body.title,
-          description: body.description ?? '',
           status,
           completed_at: status === 'done' ? sql<Date>`now()` : null,
           due_date: rule.due,
@@ -672,7 +694,7 @@ export function registerContentRoutes(
         .returningAll()
         .executeTakeFirstOrThrow();
       await linkNew(trx, 'task', row.id, body.linkTo);
-      return row;
+      return { ...row, title: body.title, description: body.description ?? '' };
     });
     return reply.code(201).send(toTask(row));
   });
@@ -721,18 +743,20 @@ export function registerContentRoutes(
     const row = await tx(me.id, async (trx) => {
       await requireLiveSpace(trx, body.spaceId);
       const position = await appendPosition(trx, 'inbox', body.spaceId, INBOX);
+      const title = body.title ?? '';
+      const description = body.description ?? '';
+      const id = await insertItemEntity(trx, 'inbox', body.spaceId, title, description);
       const row = await trx
         .insertInto('inbox_entries')
         .values({
+          id,
           space_id: body.spaceId,
-          title: body.title ?? '',
-          text: body.text ?? '',
           position,
         })
         .returningAll()
         .executeTakeFirstOrThrow();
       await linkNew(trx, 'inbox', row.id, body.linkTo);
-      return row;
+      return { ...row, title, description };
     });
     return reply.code(201).send(toInboxEntry(row));
   });
@@ -745,7 +769,7 @@ export function registerContentRoutes(
       patchRow(trx, 'inbox', id, body, FIELD_COLUMNS.inbox, toInboxEntry, async () => {
         const set: Record<string, unknown> = {};
         if (body.title !== undefined) set.title = body.title;
-        if (body.text !== undefined) set.text = body.text;
+        if (body.description !== undefined) set.description = body.description;
         return set;
       }),
     );
@@ -766,7 +790,7 @@ export function registerContentRoutes(
       // `from` (a series without an end always; a zero-length event at `from` counts).
       const { rows } = await sql<RowOf['event'] & { _start: string }>`
         ${liveFoldersCte(id)}
-        select t.*, to_json(t.start_at) #>> '{}' as "_start" from events t
+        select t.*, e.title, e.description, to_json(t.start_at) #>> '{}' as "_start" from events t join entities e on e.id = t.id
          where t.space_id = ${id} and ${activeInList('event')}
            and t.start_at < ${q.to}::timestamptz
            and (t.recurrence_end_at is null or t.recurrence_end_at > ${q.from}::timestamptz
@@ -796,14 +820,20 @@ export function registerContentRoutes(
     const derived = derivedColumns(fields);
     const row = await tx(me.id, async (trx) => {
       const { position, ...home } = await placeNew(trx, 'event', body);
+      const id = await insertItemEntity(
+        trx,
+        'event',
+        body.spaceId,
+        body.title,
+        body.description ?? '',
+      );
       const row = await trx
         .insertInto('events')
         .values({
+          id,
           space_id: body.spaceId,
           home: home.home,
           folder_id: home.folderId,
-          title: body.title,
-          description: body.description ?? '',
           all_day: allDay,
           start_local: fields.startLocal,
           end_local: fields.endLocal,
@@ -818,7 +848,7 @@ export function registerContentRoutes(
         .returningAll()
         .executeTakeFirstOrThrow();
       await linkNew(trx, 'event', row.id, body.linkTo);
-      return row;
+      return { ...row, title: body.title, description: body.description ?? '' };
     });
     return reply.code(201).send(toEvent(row));
   });

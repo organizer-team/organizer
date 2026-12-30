@@ -22,6 +22,7 @@ import { decodeCursor, toPage } from '../content/cursor.js';
 import { toArea, toFolder, toProject } from '../content/para-map.js';
 import {
   firstLineExpr,
+  isItemKind,
   ITEM_KINDS,
   parse,
   requireLiveSpace,
@@ -98,10 +99,12 @@ async function previewItems(
   ownerId: string,
 ): Promise<PreviewLinkRow[]> {
   const part = (kind: ItemKind) => sql`
-    select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, t.title,
+    select l.id as link_id, l.position, null::text as other, ${kind}::text as type, t.id, e.title,
            null::text as status, item_state(${kind}::entity_type, t.id) = 'archived' as archived,
-           ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
-      from item_links l join ${sql.table(TABLE[kind])} t on t.id = l.item_id
+           ${kind === 'inbox' ? firstLineExpr('e') : sql`null::text`} as first_line
+      from item_links l
+      join ${sql.table(TABLE[kind])} t on t.id = l.item_id
+      join entities e on e.id = t.id
      where ${sql.ref(`l.${ownerCol}`)} = ${ownerId}
        and coalesce(item_state(${kind}::entity_type, t.id) in ('live', 'archived'), false)`;
   const { rows } = await sql<PreviewLinkRow>`
@@ -119,9 +122,15 @@ async function getTrashed<K extends Kind>(
   kind: K,
   id: string,
 ): Promise<RowOf[K] & { _purge_at: Date }> {
-  const { rows } = await sql<RowOf[K] & { _purge_at: Date }>`
-    select t.*, t.deleted_at + interval '30 days' as "_purge_at" from ${sql.table(TABLE[kind])} t
-     where t.id = ${id} and t.deleted_at is not null`.execute(trx);
+  const { rows } = isItemKind(kind)
+    ? await sql<RowOf[K] & { _purge_at: Date }>`
+        select t.*, e.title, e.description, t.deleted_at + interval '30 days' as "_purge_at"
+          from ${sql.table(TABLE[kind])} t
+          join entities e on e.id = t.id
+         where t.id = ${id} and t.deleted_at is not null`.execute(trx)
+    : await sql<RowOf[K] & { _purge_at: Date }>`
+        select t.*, t.deleted_at + interval '30 days' as "_purge_at" from ${sql.table(TABLE[kind])} t
+         where t.id = ${id} and t.deleted_at is not null`.execute(trx);
   const row = rows[0];
   if (!row) throw notFound();
   await requireLiveSpace(trx, row.space_id);
@@ -144,8 +153,8 @@ export function registerTrashRoutes(app: FastifyInstance, db: Kysely<DB>): void 
       // itemsInside only for the rows of this page (trash_items_inside walks a folder's subtree)
       const { rows } = await sql<TrashRow>`
         select p.*, case when p.entity_type = 'folder' then trash_items_inside(p.id) end as items_inside,
-               (select ${firstLineExpr()} from inbox_entries t
-                 where p.entity_type = 'inbox' and t.id = p.id) as first_line
+               (select ${firstLineExpr('e')} from entities e
+                 where p.entity_type = 'inbox' and e.id = p.id) as first_line
           from (select x.entity_type, x.id, x.title, x.deleted_at, x.deleted_by, x.purge_at,
                        ${utcText(sql`x.deleted_at`)} as at_text
                   from list_trash(${id}, ${q.section ?? null}::text, ${q.q ?? null}::text) x

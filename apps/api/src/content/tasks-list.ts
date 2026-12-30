@@ -81,7 +81,7 @@ function afterCursor(q: TasksListQuery, cursor: string): RawBuilder<unknown> {
     const col = sql.raw(q.sort === 'created' ? 't.created_at' : 't.updated_at');
     inner = sql`(${col}, t.id) ${cmp} (${key}::timestamptz, ${id}::uuid)`;
   } else {
-    inner = sql`(t.title collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
+    inner = sql`(e.title collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
   }
   return sql`(t.status > ${status}::task_status or (t.status = ${status}::task_status and ${inner}))`;
 }
@@ -92,15 +92,16 @@ function checkCursorSort(q: TasksListQuery, cursor: string): void {
   if (head[0] !== q.sort) throw invalidRequest();
 }
 
-function orderBy(q: TasksListQuery, alias: string): RawBuilder<unknown> {
+function orderBy(q: TasksListQuery, alias: string, titleAlias = alias): RawBuilder<unknown> {
   const dir = q.order === 'desc' ? sql`desc` : sql`asc`;
   const a = sql.raw(alias);
+  const ta = sql.raw(titleAlias);
   // the status groups come first, always in the enum order (todo, in_progress, done)
   const st = sql`${a}.status asc`;
   if (q.sort === 'due') return sql`${st}, ${a}.due_date ${dir} nulls last, ${a}.id ${dir}`;
   if (q.sort === 'created') return sql`${st}, ${a}.created_at ${dir}, ${a}.id ${dir}`;
   if (q.sort === 'updated') return sql`${st}, ${a}.updated_at ${dir}, ${a}.id ${dir}`;
-  return sql`${st}, ${a}.title collate "C" ${dir}, ${a}.id ${dir}`;
+  return sql`${st}, ${ta}.title collate "C" ${dir}, ${a}.id ${dir}`;
 }
 
 function sortKey(q: TasksListQuery, r: ListRow): unknown[] {
@@ -207,14 +208,16 @@ export async function listTasks(
   const { rows } = await sql<ListRow>`
     ${liveFoldersCte(spaceId)}${subtree},
     page as (
-      select t.id, t.title, t.description, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
+      select t.id, e.title, e.description, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
              t.updated_at, to_json(t.created_at) #>> '{}' as created_key,
              to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
              t.repeat_mode, t.completed_at
-        from tasks t left join users u on u.id = t.assignee_id
+        from tasks t
+        join entities e on e.id = t.id
+        left join users u on u.id = t.assignee_id
        where ${and(where)}
-       order by ${orderBy(q, 't')}
+       order by ${orderBy(q, 't', 'e')}
        limit ${q.limit + 1}
     ),
     up (start_id, id, parent_id, title, depth) as (

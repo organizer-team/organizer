@@ -105,7 +105,7 @@ const inboxWithEntries: Story = {
   render: screenAt('inbox', {
     'GET /api/spaces/:id/inbox': page([
       inboxEntryItem(1, { title: 'Gift ideas for Mia' }),
-      inboxEntryItem(2, { text: 'Ask Sam about the lease\nand the deposit' }),
+      inboxEntryItem(2, { description: 'Ask Sam about the lease\nand the deposit' }),
       ...inboxRows,
     ]),
   }),

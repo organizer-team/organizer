@@ -96,7 +96,6 @@ export interface Documents {
   plain_text: Generated<string>;
   position: Generated<string>;
   space_id: string;
-  title: string;
   unversioned_contributor_ids: Generated<string[]>;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
@@ -109,11 +108,20 @@ export interface Documents {
 
 export interface Entities {
   created_at: Generated<Timestamp>;
+  description: Generated<string>;
   id: Generated<string>;
   kind: EntityKind;
   kind_changed_at: Timestamp | null;
   space_id: string;
+  title: Generated<string>;
   version: Generated<number>;
+}
+
+export interface EntityMetaChanges {
+  entity_id: string;
+  old_description: string;
+  old_title: string;
+  txid: Int8;
 }
 
 export interface Events {
@@ -128,7 +136,6 @@ export interface Events {
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
-  description: Generated<string>;
   dormant: Generated<boolean>;
   end_at: Timestamp;
   end_date: string | null;
@@ -155,7 +162,6 @@ export interface Events {
   start_date: string | null;
   start_local: string | null;
   timezone: Generated<string>;
-  title: string;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
   version: Generated<number>;
@@ -192,8 +198,6 @@ export interface InboxEntries {
   id: Generated<string>;
   position: Generated<string>;
   space_id: string;
-  text: Generated<string>;
-  title: Generated<string>;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
   version: Generated<number>;
@@ -361,7 +365,6 @@ export interface Tasks {
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
-  description: Generated<string>;
   dormant: Generated<boolean>;
   due_date: string | null;
   folder_id: string | null;
@@ -380,7 +383,6 @@ export interface Tasks {
   repeat_start: string | null;
   space_id: string;
   status: Generated<TaskStatus>;
-  title: string;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
   version: Generated<number>;
@@ -411,6 +413,7 @@ export interface DB {
   deleted_accounts: DeletedAccounts;
   documents: Documents;
   entities: Entities;
+  entity_meta_changes: EntityMetaChanges;
   events: Events;
   folders: Folders;
   inbox_entries: InboxEntries;

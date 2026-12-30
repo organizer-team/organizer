@@ -31,6 +31,7 @@ export function docItem(n: number, over: Partial<DocumentMeta> = {}): TypedItem 
     home: 'inbox',
     folderId: null,
     title: `Doc ${n}`,
+    description: '',
     position: `a${n}`,
     ...over,
   };
@@ -117,7 +118,7 @@ export function inboxEntryItem(
     home: 'inbox',
     folderId: null,
     title: '',
-    text: `Entry ${n}\nmore`,
+    description: `Entry ${n}\nmore`,
     links: [],
     ...over,
   };

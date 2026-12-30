@@ -71,6 +71,10 @@ export async function archiveRow<K extends ItemKind | 'folder'>(
     update ${sql.table(TABLE[kind])} set archived_at = now()
      where id = ${id} returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
+  if (isItemKind(kind)) {
+    const r = row as RowOf[ItemKind];
+    return { ...rows[0], title: r.title, description: r.description } as RowOf[K];
+  }
   return rows[0];
 }
 
@@ -177,5 +181,12 @@ export async function unarchiveRow<K extends Kind>(
     update ${sql.table(TABLE[kind])} set archived_at = null ${set}
      where id = ${id} returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
-  return { row: rows[0], movedToInbox: move, movedToRoot: toRoot };
+  const out = isItemKind(kind)
+    ? ({
+        ...rows[0],
+        title: (row as RowOf[ItemKind]).title,
+        description: (row as RowOf[ItemKind]).description,
+      } as RowOf[K])
+    : rows[0];
+  return { row: out, movedToInbox: move, movedToRoot: toRoot };
 }

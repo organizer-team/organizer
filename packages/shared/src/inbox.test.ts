@@ -27,7 +27,7 @@ const entry = {
   home: 'inbox',
   folderId: null,
   title: '',
-  text: 'Buy milk',
+  description: 'Buy milk',
 };
 
 describe('inbox entries (capture-classify.md 4)', () => {
@@ -38,7 +38,7 @@ describe('inbox entries (capture-classify.md 4)', () => {
     expect(InboxItem.parse({ ...entry, type: 'inbox', links: [] }).type).toBe('inbox');
   });
 
-  it('CreateInboxEntryBody: title and text optional; home, folderId, position, folder links 400', () => {
+  it('CreateInboxEntryBody: title and description optional; home, folderId, position, folder links 400', () => {
     expect(CreateInboxEntryBody.parse({ spaceId: id })).toEqual({ spaceId: id });
     expect(CreateInboxEntryBody.parse({ spaceId: id, title: ' T ' }).title).toBe('T');
     expect(
@@ -49,13 +49,14 @@ describe('inbox entries (capture-classify.md 4)', () => {
       { folderId: null },
       { position: 'a0' },
       { title: 'x'.repeat(201) },
-      { text: 'x'.repeat(10001) },
+      { description: 'x'.repeat(10001) },
+      { text: 'old' },
       { linkTo: [{ type: 'folder', id }] },
     ]) {
       expect(CreateInboxEntryBody.safeParse({ spaceId: id, ...extra }).success).toBe(false);
     }
-    expect(UpdateInboxEntryBody.safeParse({ baseVersion: 1, text: 'x' }).success).toBe(true);
-    expect(UpdateInboxEntryBody.safeParse({ text: 'x' }).success).toBe(false);
+    expect(UpdateInboxEntryBody.safeParse({ baseVersion: 1, description: 'x' }).success).toBe(true);
+    expect(UpdateInboxEntryBody.safeParse({ description: 'x' }).success).toBe(false);
   });
 
   it('list shapes accept type inbox with firstLine', () => {
@@ -87,20 +88,24 @@ describe('inbox entries (capture-classify.md 4)', () => {
   });
 
   it('inboxEntryLabel: the title, else the first non-blank line, else "Untitled"', () => {
-    expect(inboxEntryLabel({ title: 'Idea', text: 'body' })).toBe('Idea');
-    expect(inboxEntryLabel({ title: '', text: '\n   \n  Buy milk  \nand bread' })).toBe('Buy milk');
+    expect(inboxEntryLabel({ title: 'Idea', description: 'body' })).toBe('Idea');
+    expect(inboxEntryLabel({ title: '', description: '\n   \n  Buy milk  \nand bread' })).toBe(
+      'Buy milk',
+    );
     expect(inboxEntryLabel({ title: '', firstLine: 'From the list' })).toBe('From the list');
-    expect(inboxEntryLabel({ title: '', text: ' \n ' })).toBe('Untitled');
+    expect(inboxEntryLabel({ title: '', description: ' \n ' })).toBe('Untitled');
     expect(inboxEntryLabel({ title: '' })).toBe('Untitled');
     expect(firstLineOf('x'.repeat(250))).toHaveLength(200);
   });
 });
 
 describe('inbox entry limits count code points (ADR-038c)', () => {
-  it('10 000 emoji text and a 200 emoji title are accepted, one more is refused', () => {
-    const ok = { spaceId: id, title: '😀'.repeat(200), text: '😀'.repeat(10000) };
+  it('10 000 emoji description and a 200 emoji title are accepted, one more is refused', () => {
+    const ok = { spaceId: id, title: '😀'.repeat(200), description: '😀'.repeat(10000) };
     expect(CreateInboxEntryBody.safeParse(ok).success).toBe(true);
-    expect(CreateInboxEntryBody.safeParse({ ...ok, text: '😀'.repeat(10001) }).success).toBe(false);
+    expect(CreateInboxEntryBody.safeParse({ ...ok, description: '😀'.repeat(10001) }).success).toBe(
+      false,
+    );
     expect(CreateInboxEntryBody.safeParse({ ...ok, title: '😀'.repeat(201) }).success).toBe(false);
   });
 

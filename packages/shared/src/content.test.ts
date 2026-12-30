@@ -249,6 +249,7 @@ describe('content request schemas', () => {
       home: 'inbox',
       folderId: null,
       title: '',
+      description: '',
       position: 'a0',
     };
     expect(DocumentMeta.parse(doc)).toEqual(doc);

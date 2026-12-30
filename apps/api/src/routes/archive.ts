@@ -149,16 +149,22 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       await requireLiveSpace(trx, id);
       const notTrashedUnder = (col: string) =>
         sql`(${sql.ref(col)} is null or ${sql.ref(col)} in (select id from folder_flags where not trashed))`;
-      const part = (kind: Kind, extra: RawBuilder<unknown>) => sql`
-        select ${kind}::text as type, t.id, t.title, t.archived_at as at, t.archived_by,
-               ${utcText(sql`t.archived_at`)} as at_text,
-               ${kind === 'project' || kind === 'task' ? sql`t.status::text` : sql`null::text`} as status,
-               ${kind === 'event' ? sql`t.start_at` : sql`null::timestamptz`} as starts_at,
-               ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
-               ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date,
-               ${kind === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
-          from ${sql.table(TABLE[kind])} t
-         where t.space_id = ${id} and t.archived_at is not null and t.deleted_at is null and ${extra}`;
+      const part = (kind: Kind, extra: RawBuilder<unknown>) => {
+        const isItem =
+          kind === 'document' || kind === 'task' || kind === 'event' || kind === 'inbox';
+        return sql`
+          select ${kind}::text as type, t.id, ${isItem ? sql`e.title` : sql`t.title`} as title,
+                 t.archived_at as at, t.archived_by,
+                 ${utcText(sql`t.archived_at`)} as at_text,
+                 ${kind === 'project' || kind === 'task' ? sql`t.status::text` : sql`null::text`} as status,
+                 ${kind === 'event' ? sql`t.start_at` : sql`null::timestamptz`} as starts_at,
+                 ${kind === 'event' ? sql`t.all_day` : sql`null::boolean`} as all_day,
+                 ${kind === 'event' ? sql`t.start_date::text` : sql`null::text`} as start_date,
+                 ${kind === 'inbox' ? firstLineExpr('e') : sql`null::text`} as first_line
+            from ${sql.table(TABLE[kind])} t
+            ${isItem ? sql`join entities e on e.id = t.id` : sql``}
+           where t.space_id = ${id} and t.archived_at is not null and t.deleted_at is null and ${extra}`;
+      };
       // sections: an item's home (0008, as list_trash / trash_section); the Inbox holds every item
       // kind, Resources folders and documents, Tasks only tasks, the Calendar only events
       const inHome = (kind: ItemKind, home: string) =>

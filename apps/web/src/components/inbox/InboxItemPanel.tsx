@@ -297,10 +297,7 @@ function EntrySheet({
               history={history}
               onHistory={() => setHistory((h) => !h)}
             >
-              {itemMenu.items(
-                { ...refOf(item), ...('text' in item ? { text: item.text } : {}) },
-                { canEdit, changeType: false },
-              )}
+              {itemMenu.items(refOf(item), { canEdit, changeType: false })}
             </EntryMenu>
             <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
               <X aria-hidden="true" />
@@ -372,10 +369,10 @@ function EntryFields({ spaceId, id, canEdit }: { spaceId: string; id: string; ca
   const entry = useInboxEntry(id);
   const update = useUpdateInboxEntry(spaceId, id);
   const titleId = useId();
-  const textId = useId();
+  const descId = useId();
   const counterId = useId();
   const [title, setTitle] = useState<string | null>(null);
-  const [text, setText] = useState<string | null>(null);
+  const [description, setDescription] = useState<string | null>(null);
   if (!entry.data)
     return (
       <p aria-busy="true" className="text-sm text-muted">
@@ -384,23 +381,23 @@ function EntryFields({ spaceId, id, canEdit }: { spaceId: string; id: string; ca
     );
   const e = entry.data;
   const shownTitle = title ?? e.title;
-  const shownText = text ?? e.text;
-  const save = (patch: { title?: string; text?: string }) => {
+  const shownDesc = description ?? e.description;
+  const save = (patch: { title?: string; description?: string }) => {
     const changed =
       (patch.title !== undefined && patch.title.trim() !== e.title) ||
-      (patch.text !== undefined && patch.text !== e.text);
+      (patch.description !== undefined && patch.description !== e.description);
     if (!changed || !canEdit) return;
     update.mutate(
       { baseVersion: e.version, ...patch },
       {
         onSettled: () => {
           setTitle(null);
-          setText(null);
+          setDescription(null);
         },
       },
     );
   };
-  const n = textLength(shownText);
+  const n = textLength(shownDesc);
   return (
     <>
       <label htmlFor={titleId} className="flex flex-col gap-1 text-sm">
@@ -415,23 +412,23 @@ function EntryFields({ spaceId, id, canEdit }: { spaceId: string; id: string; ca
         />
       </label>
       <div className="flex flex-col gap-1 text-sm">
-        <label htmlFor={textId} className="font-medium">
-          Text
+        <label htmlFor={descId} className="font-medium">
+          Description
         </label>
         <TextArea
-          id={textId}
+          id={descId}
           rows={6}
-          value={shownText}
+          value={shownDesc}
           readOnly={!canEdit}
           aria-describedby={counterId}
-          onChange={(ev) => setText(ev.target.value)}
+          onChange={(ev) => setDescription(ev.target.value)}
           onBlur={() => {
-            if (text === null) return;
-            if (textLength(text) > TEXT_MAX) {
+            if (description === null) return;
+            if (textLength(description) > TEXT_MAX) {
               showToast('At most 10 000 characters', { tone: 'error' });
               return;
             }
-            save({ text });
+            save({ description });
           }}
         />
         <span id={counterId} className={cn('text-xs text-muted', n > TEXT_MAX && 'text-danger')}>
@@ -454,20 +451,26 @@ function DocumentFields({
   const api = useApi();
   const qc = useQueryClient();
   const id = useId();
+  const descId = useId();
+  const counterId = useId();
   const [title, setTitle] = useState<string | null>(null);
-  const rename = useMutation({
-    mutationFn: (t: string) =>
+  const [description, setDescription] = useState<string | null>(null);
+  const updateDoc = useMutation({
+    mutationFn: (patch: { title?: string; description?: string }) =>
       api.request('PATCH', `/api/documents/${item.id}`, {
-        body: { baseVersion: item.version, title: t },
+        body: { baseVersion: item.version, ...patch },
         schema: DocumentMeta,
       }),
     onSuccess: (d) => qc.setQueryData(entityKey('document', d.id), d),
     onError: () => showToast('Couldn’t update. Try again', { tone: 'error' }),
     onSettled: () => {
       setTitle(null);
+      setDescription(null);
       return refreshStorage(qc, spaceId);
     },
   });
+  const shownDesc = description ?? item.description;
+  const n = textLength(shownDesc);
   return (
     <>
       <label htmlFor={id} className="flex flex-col gap-1 text-sm">
@@ -479,11 +482,37 @@ function DocumentFields({
           maxLength={200}
           onValue={setTitle}
           onBlur={() => {
-            if (title !== null && title.trim() !== item.title) rename.mutate(title.trim());
+            if (title !== null && title.trim() !== item.title)
+              updateDoc.mutate({ title: title.trim() });
             else setTitle(null);
           }}
         />
       </label>
+      <div className="flex flex-col gap-1 text-sm">
+        <label htmlFor={descId} className="font-medium">
+          Description
+        </label>
+        <TextArea
+          id={descId}
+          rows={4}
+          value={shownDesc}
+          readOnly={!canEdit}
+          aria-describedby={counterId}
+          onChange={(ev) => setDescription(ev.target.value)}
+          onBlur={() => {
+            if (description === null) return;
+            if (textLength(description) > TEXT_MAX) {
+              showToast('At most 10 000 characters', { tone: 'error' });
+              return;
+            }
+            if (description !== item.description) updateDoc.mutate({ description });
+            else setDescription(null);
+          }}
+        />
+        <span id={counterId} className={cn('text-xs text-muted', n > TEXT_MAX && 'text-danger')}>
+          Plain text · {n.toLocaleString('en-US').replace(',', ' ')} / 10 000
+        </span>
+      </div>
       <Button asChild variant="secondary" className="self-start">
         <Link
           to={documentPath(spaceId, item.id)}

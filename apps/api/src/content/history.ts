@@ -261,8 +261,13 @@ export async function restoreVersion<K extends Kind>(
   // e.g. events: the derived instants of the snapshot, written first so the new revision has them
   if (beforeRestore) await beforeRestore(rev);
   await sql`select restore_revision(${kind}::entity_type, ${id}, ${version})`.execute(trx);
-  const { rows } = await sql<RowOf[K]>`
-    select * from ${sql.table(TABLE[kind])} where id = ${id}`.execute(trx);
+  const { rows } = isItemKind(kind)
+    ? await sql<RowOf[K]>`
+        select t.*, e.title, e.description from ${sql.table(TABLE[kind])} t
+          join entities e on e.id = t.id
+         where t.id = ${id}`.execute(trx)
+    : await sql<RowOf[K]>`
+        select * from ${sql.table(TABLE[kind])} where id = ${id}`.execute(trx);
   const restored = rows[0]!;
   // the snapshot had a folder, the restored row has none: restore_revision replaced a gone folder
   const lost = folder !== null && parentFolderOf(kind, restored) === null;

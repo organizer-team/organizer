@@ -88,6 +88,7 @@ describe('trash previews', () => {
       home: 'inbox',
       folderId: null,
       title: 'D',
+      description: '',
       position: 'a0',
       content: [{ type: 'paragraph' }],
     };

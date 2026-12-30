@@ -307,13 +307,11 @@ async function loadTargets(
     const ids = sql`${itemIds}::uuid[]`;
     parts.push(sql`select x.type, x.id, x.title, entity_state(x.type::entity_type, x.id) as state,
           x.first_line
-        from (select 'document'::text as type, t.id, t.title, null::text as first_line
-                from documents t where t.id = any(${ids})
-              union all select 'task', t.id, t.title, null from tasks t where t.id = any(${ids})
-              union all select 'event', t.id, t.title, null from events t where t.id = any(${ids})
-              union all select 'inbox', t.id, t.title,
-                               case when t.title = '' then ${firstLineExpr('t')} end
-                from inbox_entries t where t.id = any(${ids})) x`);
+        from (select e.kind::text as type, e.id, e.title,
+                     case when e.kind = 'inbox' and e.title = '' then ${firstLineExpr('e')} end as first_line
+                from entities e
+               where e.id = any(${ids})
+                 and e.kind in ('document', 'task', 'event', 'inbox')) x`);
   }
   const out = new Map<string, TargetInfo>();
   if (parts.length === 0) return out;
