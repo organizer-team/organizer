@@ -302,7 +302,7 @@ export function useQuickCheck(spaceId: string) {
     check,
     /** The routine waiting for its next date ("Ask me"), or null. */
     asking: asking?.task ?? null,
-    confirm: (nextDueDate: string | null) => {
+    confirm: (nextDueDate: string | null | undefined) => {
       if (asking) toggle.send({ task: asking.task, nextDueDate }, asking.flip);
       setAsking(null);
     },

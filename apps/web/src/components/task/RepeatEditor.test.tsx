@@ -118,7 +118,7 @@ describe('RepeatEditor', () => {
         .map((li) => li.textContent),
     ).toEqual(['18 Jan 2030', '25 Jan 2030', '1 Feb 2030']);
     await userEvent.click(screen.getByRole('radio', { name: 'On date' }));
-    await userEvent.type(screen.getByLabelText('End date'), '2030-03-01');
+    await userEvent.type(screen.getByLabelText('End date'), '2030-03-01{Enter}');
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(
       expect.objectContaining({ repeatRule: 'FREQ=WEEKLY;BYDAY=FR;UNTIL=20300301T235959' }),
@@ -150,7 +150,7 @@ describe('RepeatEditor', () => {
     expect(preview()).toEqual(['18 Jan 2030', '19 Jan 2030']);
     await userEvent.click(screen.getByRole('radio', { name: 'On date' }));
     expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled();
-    await userEvent.type(screen.getByLabelText('End date'), '2030-01-19');
+    await userEvent.type(screen.getByLabelText('End date'), '2030-01-19{Enter}');
     expect(preview()).toEqual(['18 Jan 2030', '19 Jan 2030']);
     await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledWith(

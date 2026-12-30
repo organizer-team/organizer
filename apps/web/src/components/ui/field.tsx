@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronDown, Clock, Search } from 'lucide-react';
+import { ChevronDown, Clock, Search } from 'lucide-react';
 import {
   forwardRef,
   useCallback,
@@ -201,37 +201,12 @@ export const TitleArea = forwardRef<HTMLTextAreaElement, TitleAreaProps>(functio
 
 type DateProps = Omit<TextInputProps, 'type' | 'icon' | 'variant'> & { showIcon?: boolean };
 
-/** A date field (`YYYY-MM-DD`, the browser's own picker). */
-export const DateInput = forwardRef<HTMLInputElement, DateProps>(function DateInput(
-  { showIcon = false, ...props },
-  ref,
-) {
-  return (
-    <TextInput ref={ref} type="date" icon={showIcon ? <CalendarDays /> : undefined} {...props} />
-  );
-});
-
 /** A time field (`HH:mm`). */
 export const TimeInput = forwardRef<HTMLInputElement, DateProps>(function TimeInput(
   { showIcon = false, ...props },
   ref,
 ) {
   return <TextInput ref={ref} type="time" icon={showIcon ? <Clock /> : undefined} {...props} />;
-});
-
-/** A local date and time field (`YYYY-MM-DDTHH:mm`). */
-export const DateTimeInput = forwardRef<HTMLInputElement, DateProps>(function DateTimeInput(
-  { showIcon = false, ...props },
-  ref,
-) {
-  return (
-    <TextInput
-      ref={ref}
-      type="datetime-local"
-      icon={showIcon ? <CalendarDays /> : undefined}
-      {...props}
-    />
-  );
 });
 
 /** A search field: the magnifier 12 px inside the left edge. */

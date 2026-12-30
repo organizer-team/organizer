@@ -189,7 +189,9 @@ describe('EventPanel', () => {
     eventServer(sampleEvent());
     renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
     const p = await panel();
-    const date = await within(p).findByLabelText('Start date');
+    const field = await within(p).findByLabelText('Start date');
+    // the date picker's outer element is the row's flex item
+    const date = field.closest<HTMLElement>('[data-date-picker]')!;
     const time = within(p).getByLabelText('Start time');
     expect(date.parentElement).toBe(time.parentElement);
     expect(date.parentElement).toHaveClass('flex', 'flex-wrap');
@@ -206,7 +208,7 @@ describe('EventPanel', () => {
     renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
     const p = await panel();
     expect(await within(p).findByLabelText('Title')).toHaveValue('Dentist');
-    expect(within(p).getByLabelText('Start date')).toHaveValue('2030-01-18');
+    expect(within(p).getByLabelText('Start date')).toHaveAttribute('data-value', '2030-01-18');
     expect(within(p).getByLabelText('Start time')).toHaveValue('09:00');
     expect(within(p).getByLabelText('End time')).toHaveValue('10:00');
     expect(within(p).getByRole('checkbox', { name: 'All day' })).not.toBeChecked();
@@ -257,9 +259,9 @@ describe('EventPanel', () => {
     const { calls } = eventServer(sampleEvent({ rrule: 'FREQ=WEEKLY;BYDAY=FR' }));
     renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
     const p = await panel();
-    fireEvent.change(await within(p).findByLabelText('Start date'), {
-      target: { value: '2030-01-21' },
-    });
+    const start = await within(p).findByLabelText('Start date');
+    fireEvent.change(start, { target: { value: '2030-01-21' } });
+    fireEvent.blur(start);
     await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
     await waitFor(() =>
       expect(calls[0]?.body).toEqual(
@@ -275,9 +277,9 @@ describe('EventPanel', () => {
     const { calls } = eventServer(sampleEvent({ rrule: 'FREQ=MONTHLY;BYDAY=3FR' }));
     renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
     const p = await panel();
-    fireEvent.change(await within(p).findByLabelText('Start date'), {
-      target: { value: '2030-01-31' },
-    });
+    const start = await within(p).findByLabelText('Start date');
+    fireEvent.change(start, { target: { value: '2030-01-31' } });
+    fireEvent.blur(start);
     await userEvent.click(await screen.findByRole('button', { name: 'All events' }));
     expect(
       await screen.findByText('Couldn’t move: the repeat rule can’t follow this day'),
@@ -301,7 +303,10 @@ describe('EventPanel', () => {
     it('shows the occurrence it was opened from', async () => {
       eventServer(weekly());
       const p = await openOccurrence();
-      expect(await within(p).findByLabelText('Start date')).toHaveValue('2030-01-25');
+      expect(await within(p).findByLabelText('Start date')).toHaveAttribute(
+        'data-value',
+        '2030-01-25',
+      );
     });
 
     it('title on blur: "Only this event" patches that occurrence; Undo restores the version', async () => {

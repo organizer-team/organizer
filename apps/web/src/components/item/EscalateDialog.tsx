@@ -5,7 +5,8 @@ import { itemsOf, useAreasList } from '../../api/para.ts';
 import { titleOf, type ItemRef } from '../../api/storage.ts';
 import { Button } from '../ui/button.tsx';
 import { Modal } from '../ui/dialog.tsx';
-import { DateInput, TextArea, TextInput } from '../ui/field.tsx';
+import { TextArea, TextInput } from '../ui/field.tsx';
+import { DatePicker } from '../ui/date-picker.tsx';
 import { MultiPicker } from '../ui/multi-picker.tsx';
 
 // Create project / area from this (P13Escalate, P13EscalateOverflow, CC-08, decision 5): Title (the
@@ -103,11 +104,7 @@ export function EscalateDialog({
                 <span className="font-medium">
                   Deadline <span className="font-normal text-muted">· optional</span>
                 </span>
-                <DateInput
-                  id={ids.deadline}
-                  value={deadline}
-                  onChange={(e) => setDeadline(e.target.value)}
-                />
+                <DatePicker id={ids.deadline} value={deadline} onValueChange={setDeadline} />
               </label>
               <div className="flex flex-col gap-1 text-sm">
                 <span className="font-medium" aria-hidden="true">

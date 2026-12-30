@@ -173,6 +173,10 @@ describe('panel fields (2026-12-29)', () => {
     expect(title).toHaveClass('field-sizing-content', 'overflow-hidden');
     // the Due text starts on the content edge like the other values
     expect(within(body as HTMLElement).getByTestId('due-text')).toHaveClass('left-0');
+    // a minimum height near the filled layout's, so the panel does not jump while it loads
+    expect(screen.getByRole('dialog', { name: 'Task details' })).toHaveClass(
+      'min-h-[min(560px,calc(100dvh-3rem))]',
+    );
   });
 });
 
@@ -354,7 +358,9 @@ describe('autosave per field', () => {
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, status: 'in_progress' }),
     );
-    fireEvent.change(within(p).getByLabelText('Due'), { target: { value: '2030-01-02' } });
+    const due = within(p).getByLabelText('Due');
+    fireEvent.change(due, { target: { value: '2030-01-02' } });
+    fireEvent.blur(due);
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 2, dueDate: '2030-01-02' }),
     );
@@ -600,9 +606,10 @@ describe('autosave per field', () => {
     await chooseOption(await within(await panel()).findByLabelText('Status'), 'Done');
     const dialog = await screen.findByRole('dialog', { name: 'Next due date' });
     expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
-    fireEvent.change(within(dialog).getByLabelText('Next due date'), {
-      target: { value: '2030-02-01' },
-    });
+    await userEvent.click(within(dialog).getByRole('radio', { name: /Pick a date/ }));
+    const field = within(dialog).getByRole('textbox', { name: 'Next due date' });
+    fireEvent.change(field, { target: { value: '2030-02-01' } });
+    fireEvent.blur(field);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Complete' }));
     await waitFor(() =>
       expect(calls).toContainEqual({
@@ -1096,14 +1103,17 @@ describe('review fixes', () => {
     );
   });
 
-  it('due date: a partly typed year is not saved', async () => {
+  it('due date: typing saves on blur only; a partly typed year is refused inline', async () => {
     const { calls } = taskServer([t1()]);
     renderAt(`/s/${S}/tasks/${t1().id}`);
     const due = await within(await panel()).findByLabelText('Due');
-    fireEvent.change(due, { target: { value: '0002-01-05' } });
     fireEvent.change(due, { target: { value: '0020-01-05' } });
     expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
+    fireEvent.blur(due);
+    expect(await within(await panel()).findByRole('alert')).toHaveTextContent(/Not a date/);
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
     fireEvent.change(due, { target: { value: '2030-01-05' } });
+    fireEvent.blur(due);
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, dueDate: '2030-01-05' }),
     );

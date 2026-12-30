@@ -467,9 +467,10 @@ describe('Tasks screen', () => {
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Done: Task 1' }));
     const dialog = await screen.findByRole('dialog', { name: 'Next due date' });
     expect(completes).toEqual([]);
-    fireEvent.change(within(dialog).getByLabelText('Next due date'), {
-      target: { value: '2030-05-06' },
-    });
+    await userEvent.click(within(dialog).getByRole('radio', { name: /Pick a date/ }));
+    const field = within(dialog).getByRole('textbox', { name: 'Next due date' });
+    fireEvent.change(field, { target: { value: '2030-05-06' } });
+    fireEvent.blur(field);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Complete' }));
     await waitFor(() =>
       expect(completes).toEqual([

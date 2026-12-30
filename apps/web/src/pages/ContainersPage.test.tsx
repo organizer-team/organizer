@@ -421,9 +421,9 @@ describe('Projects screen', () => {
       'Enter a title of 1 to 200 characters.',
     );
     await userEvent.type(within(dialog).getByLabelText('Title'), '  Trip ');
-    fireEvent.change(within(dialog).getByLabelText('Deadline'), {
-      target: { value: '2027-05-01' },
-    });
+    const deadline = within(dialog).getByLabelText('Deadline');
+    fireEvent.change(deadline, { target: { value: '2027-05-01' } });
+    fireEvent.blur(deadline);
     await userEvent.click(within(dialog).getByRole('textbox', { name: 'Areas' }));
     await userEvent.click(await within(dialog).findByRole('checkbox', { name: 'Health' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));

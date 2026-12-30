@@ -5,8 +5,6 @@ import { useId, useState, type ReactNode } from 'react';
 import { HeaderAction, Button } from '../components/ui/button.tsx';
 import {
   Checkbox,
-  DateInput,
-  DateTimeInput,
   FieldButton,
   Radio,
   SearchInput,
@@ -14,11 +12,18 @@ import {
   TextInput,
   TimeInput,
 } from '../components/ui/field.tsx';
+import { DatePicker } from '../components/ui/date-picker.tsx';
 import { FieldRow } from '../components/ui/field-row.tsx';
 import { Select } from '../components/ui/select.tsx';
 
 const meta: Meta = { title: 'UI/Form controls', parameters: { layout: 'padded' } };
 export default meta;
+
+/** A date picker holding its own value (stories only). */
+function DemoDate(props: { id?: string; 'aria-label'?: string; showIcon?: boolean }) {
+  const [value, setValue] = useState('2030-01-02');
+  return <DatePicker {...props} value={value} onValueChange={setValue} />;
+}
 
 /** The focus look, drawn without the focus (so every panel shows it at once). */
 const focusLook = 'outline-2 outline-offset-2 outline-focus-ring';
@@ -96,16 +101,9 @@ function Controls() {
         defaultValue={'Line one\nLine two\nLine three'}
       />,
     ],
-    ['Date', <DateInput key="da" aria-label="Date" defaultValue="2030-01-02" />],
-    [
-      'Date, icon',
-      <DateInput key="di" aria-label="Date, icon" showIcon defaultValue="2030-01-02" />,
-    ],
+    ['Date', <DemoDate key="da" aria-label="Date" />],
+    ['Date, icon', <DemoDate key="di" aria-label="Date, icon" showIcon />],
     ['Time', <TimeInput key="ti" aria-label="Time" defaultValue="09:30" />],
-    [
-      'Date and time',
-      <DateTimeInput key="dt" aria-label="Date and time" defaultValue="2030-01-02T09:30" />,
-    ],
     [
       'Select',
       <Select
@@ -198,7 +196,7 @@ function Rows() {
         <Select id={`${id}-s`} value={status} onValueChange={setStatus} options={statuses} />
       </FieldRow>
       <FieldRow label="Due" htmlFor={`${id}-d`}>
-        <DateInput id={`${id}-d`} defaultValue="2030-01-02" />
+        <DemoDate id={`${id}-d`} />
       </FieldRow>
       <FieldRow label="Assignee">
         <FieldButton icon={<User />}>Sam Lee</FieldButton>

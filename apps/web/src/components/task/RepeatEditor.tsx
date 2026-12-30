@@ -17,7 +17,8 @@ import {
   type RepeatDraft,
 } from '../../lib/repeat.ts';
 import { Button } from '../ui/button.tsx';
-import { Checkbox, DateInput, Radio, TextInput } from '../ui/field.tsx';
+import { Checkbox, Radio, TextInput } from '../ui/field.tsx';
+import { DatePicker } from '../ui/date-picker.tsx';
 import { Select } from '../ui/select.tsx';
 
 const frequencies: { value: Frequency; label: string }[] = [
@@ -264,13 +265,13 @@ export function RepeatEditor({
                         : 'After N times'}
                 </label>
                 {e === 'date' && draft.end === 'date' && (
-                  <DateInput
+                  <DatePicker
                     aria-label="End date"
                     // never cut: at least a full date, the rest of the row when there is room
                     className="w-auto min-w-[10rem] flex-1"
                     value={draft.until}
                     min={anchor}
-                    onChange={(ev) => set({ until: ev.target.value })}
+                    onValueChange={(v) => set({ until: v })}
                   />
                 )}
                 {e === 'count' && draft.end === 'count' && (

@@ -28,7 +28,7 @@ import { Avatar } from '../components/Avatar.tsx';
 import { Page } from '../components/Page.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button, pillClass } from '../components/ui/button.tsx';
-import { DateInput } from '../components/ui/field.tsx';
+import { DatePicker } from '../components/ui/date-picker.tsx';
 import { FilterMenu } from '../components/ui/menus.tsx';
 import {
   ACTIVITY_KINDS,
@@ -177,21 +177,23 @@ export function ActivityContent({ spaceId, base }: { spaceId: string; base: stri
     });
   const dates = (
     <span className="flex items-center gap-1 text-sm">
-      <DateInput
+      <DatePicker
         compact
         aria-label="From"
         value={filters.from ?? ''}
         max={filters.to ?? undefined}
-        onChange={(e) => e.target.value && setFilters({ from: e.target.value })}
+        clearable={false}
+        onValueChange={(v) => v && setFilters({ from: v })}
         className="w-40"
       />
       –
-      <DateInput
+      <DatePicker
         compact
         aria-label="To"
         value={filters.to ?? ''}
         min={filters.from ?? undefined}
-        onChange={(e) => e.target.value && setFilters({ to: e.target.value })}
+        clearable={false}
+        onValueChange={(v) => v && setFilters({ to: v })}
         className="w-40"
       />
     </span>

@@ -53,7 +53,8 @@ import {
   Unavailable,
 } from '../task/TaskPanel.tsx';
 import { Button } from '../ui/button.tsx';
-import { Checkbox, DateInput, FieldButton, TextInput, TimeInput } from '../ui/field.tsx';
+import { Checkbox, FieldButton, TextInput, TimeInput } from '../ui/field.tsx';
+import { DatePicker } from '../ui/date-picker.tsx';
 import { ConfirmDialog } from '../ui/confirm.tsx';
 import { AnchoredPopover } from '../ui/popover.tsx';
 import { Sheet } from '../ui/sheet.tsx';
@@ -261,6 +262,8 @@ export function EventPanel(props: EventPanelProps) {
   return (
     <Sheet
       panelFields
+      // about the filled panel's height (707 px at 1440 px), so loading does not make it jump
+      minHeightClass="min-h-[min(640px,calc(100dvh-3rem))]"
       label="Event details"
       sheetRef={ref}
       onRequestClose={requestClose}
@@ -383,13 +386,14 @@ function TimeFields({
           width (never cut); when they do not fit, the time wraps under the date (2026-12-29) */}
       <Row label="Starts" htmlFor={`${id}-sd`}>
         <div className="flex flex-wrap gap-2">
-          <DateInput
+          <DatePicker
             id={`${id}-sd`}
             className={dateBox}
             aria-label="Start date"
             value={startDate}
             disabled={readOnly}
-            onChange={(e) => complete(e.target.value) && setStart(e.target.value)}
+            clearable={false}
+            onValueChange={(v) => complete(v) && setStart(v)}
           />
           {!times.allDay && (
             <TimeInput
@@ -406,14 +410,15 @@ function TimeFields({
       <Row label="Ends" htmlFor={`${id}-ed`}>
         <div className="flex flex-wrap gap-2">
           {multiDay && (
-            <DateInput
+            <DatePicker
               id={`${id}-ed`}
               className={dateBox}
               aria-label="End date"
               value={endDate}
               min={startDate}
               disabled={readOnly}
-              onChange={(e) => complete(e.target.value) && setEnd(e.target.value)}
+              clearable={false}
+              onValueChange={(v) => complete(v) && setEnd(v)}
             />
           )}
           {/* a single-day event: the end time under the start time (the second track) */}

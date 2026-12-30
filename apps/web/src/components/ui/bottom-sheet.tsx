@@ -18,6 +18,8 @@ import { LayerContext } from './layer.tsx';
 
 /** Released past this share of the sheet's height, a drag closes it. */
 export const DRAG_CLOSE_SHARE = 0.3;
+/** …but at least this far (px), so a tiny drag never closes a short sheet (2026-12-30). */
+export const DRAG_CLOSE_MIN_PX = 120;
 /** A downward flick (px/ms over the last moves) closes it whatever the distance… */
 export const FLICK_VELOCITY = 0.5;
 /** …once it moved at least this far (a tap with a jitter is no flick). */
@@ -35,6 +37,7 @@ export function useDragToClose({
   axis,
   sign,
   share,
+  minDistance = 0,
   size,
   onClose,
   open,
@@ -45,6 +48,8 @@ export function useDragToClose({
   axis: 'x' | 'y';
   sign: 1 | -1;
   share: number;
+  /** The release distance never needs less than this (px). */
+  minDistance?: number;
   size: () => number;
   onClose: () => void;
   open: boolean;
@@ -115,7 +120,7 @@ export function useDragToClose({
       onTap?.();
       return;
     }
-    const limit = (size() || 0) * share;
+    const limit = Math.max((size() || 0) * share, minDistance);
     if (d > limit || (d >= FLICK_MIN_PX && velocity > FLICK_VELOCITY)) {
       setOffset(d);
       onClose();
@@ -173,7 +178,7 @@ export function dragStyle(
  * 3 rem of the page stay visible, from 600 px 1.5 rem), then its body scrolls. Radix Dialog: focus trap, focus back to the trigger (or the
  * element focused before), Escape and a tap on the scrim close it (`dismissible`). A grab handle
  * at the top (a "Close" button for assistive tech, 44 px tall) drags it down: released past 30 %
- * of its height or after a fast flick it closes, else it snaps back. Only the handle drags (inner
+ * of its height (at least 120 px) or after a fast flick it closes, else it snaps back. Only the handle drags (inner
  * content scrolls freely). Every close (Escape, scrim, handle, drag) goes through `onOpenChange`
  * (false), so a dirty guard there applies to all of them.
  */
@@ -238,6 +243,7 @@ export function BottomSheet({
     axis: 'y',
     sign: 1,
     share: DRAG_CLOSE_SHARE,
+    minDistance: DRAG_CLOSE_MIN_PX,
     size: () => layer?.getBoundingClientRect().height || window.innerHeight,
     onClose: close,
     open,

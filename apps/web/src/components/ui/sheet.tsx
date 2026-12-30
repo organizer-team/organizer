@@ -18,6 +18,7 @@ export function Sheet({
   top,
   footer,
   panelFields = false,
+  minHeightClass,
   children,
 }: {
   label: string;
@@ -36,6 +37,11 @@ export function Sheet({
   footer?: ReactNode;
   /** An item panel (task, event, Inbox): its fields are bare (`[data-panel-fields]` in styles.css). */
   panelFields?: boolean;
+  /**
+   * An item panel's minimum height (about its filled layout, never above the sheet's own maximum),
+   * so it does not jump while its content loads (2026-12-30). A literal Tailwind class.
+   */
+  minHeightClass?: string;
   children: ReactNode;
 }) {
   // the Escape Radix held back for `onKeyDown`
@@ -49,6 +55,7 @@ export function Sheet({
       title={label}
       hideTitle
       data-sheet=""
+      className={minHeightClass}
       contentRef={sheetRef as RefObject<HTMLDivElement | null>}
       // the panels focus themselves (the sheet, or the empty panel's title)
       onOpenAutoFocus={(e) => e.preventDefault()}
