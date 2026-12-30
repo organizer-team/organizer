@@ -1,0 +1,11 @@
+{
+  "require-changelog": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./.agents/hooks/require-changelog.sh",
+        "timeout": 10
+      }
+    ]
+  }
+}
