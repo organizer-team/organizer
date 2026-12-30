@@ -196,6 +196,12 @@ const viewer: Story = {
   ...wide,
 };
 const offline: Story = { render: page({ offline: true }), ...wide };
+// a phone (2026-12-30): the compact header row (chips, status dot, ⋯; History in ⋯) and the text
+// edge with the icon in the inner gutter
+const narrow: Story = {
+  render: page({}),
+  globals: { viewport: { value: 'w390', isRotated: false } },
+};
 const notFound: Story = { render: page({ missing: true }), ...wide };
 const slashMenu: Story = {
   render: page({ empty: true }),
@@ -264,6 +270,10 @@ export const OfflineLightCalm = variant(offline, 'lightCalm');
 export const OfflineLightVivid = variant(offline, 'lightVivid');
 export const OfflineDarkCalm = variant(offline, 'darkCalm');
 export const OfflineDarkVivid = variant(offline, 'darkVivid');
+export const NarrowLightCalm = variant(narrow, 'lightCalm');
+export const NarrowLightVivid = variant(narrow, 'lightVivid');
+export const NarrowDarkCalm = variant(narrow, 'darkCalm');
+export const NarrowDarkVivid = variant(narrow, 'darkVivid');
 export const NotFoundLightCalm = variant(notFound, 'lightCalm');
 export const NotFoundLightVivid = variant(notFound, 'lightVivid');
 export const NotFoundDarkCalm = variant(notFound, 'darkCalm');

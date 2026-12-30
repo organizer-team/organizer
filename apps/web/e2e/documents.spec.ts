@@ -146,6 +146,78 @@ test('a viewer cannot type', async ({ browser }) => {
   await ctx.close();
 });
 
+// One text edge (2026-12-30): the title's text and the first block's text start on the same x; the
+// page icon and the block drag handle hang left of it with equal right edges; nothing left of the
+// 16 px screen edge on a phone; title 36 px everywhere, body 15 px below 600 px (16 px wide); the
+// title starts close under the top bar (N px: 110 below the narrow top bar at 390, 125 below the
+// main area's top at 1440, which has no top bar).
+const TITLE_PX = 36;
+for (const [width, height, bodyPx, n] of [
+  [390, 844, 15, 110],
+  [1440, 900, 16, 125],
+] as const)
+  test(`document page text edge at ${width} px`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await signedIn(page);
+    await mockOidc(page);
+    const api = await mockApi(page, { relay });
+    api.documents.push(e2eDocument(41, `Edge ${width}`));
+    await page.goto(`/s/${FAMILY}/documents/${String(api.documents[0]!.id)}`);
+    await connected(page);
+    const titleInput = page.getByRole('textbox', { name: 'Title' });
+    await expect(titleInput).toHaveValue(`Edge ${width}`);
+    await page.evaluate(() => document.fonts.ready);
+
+    const titleText = await titleInput.evaluate((el) => {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft),
+        top: r.top,
+        fontSize: s.fontSize,
+      };
+    });
+    expect(titleText.fontSize).toBe(`${TITLE_PX}px`);
+
+    const block = page.locator('.document-editor .bn-block-outer').first();
+    const inline = block.locator('.bn-inline-content').first();
+    const blockText = await inline.evaluate((el) => ({
+      left: el.getBoundingClientRect().left,
+      fontSize: getComputedStyle(el).fontSize,
+    }));
+    expect(blockText.fontSize).toBe(`${bodyPx}px`);
+    expect(Math.abs(titleText.left - blockText.left)).toBeLessThanOrEqual(1);
+
+    // the handle shows on the block under the pointer (or the focused one)
+    await editor(page).click();
+    await block.hover();
+    const handle = page.locator('.bn-side-menu [draggable="true"]').first();
+    await expect(handle).toBeVisible();
+    const h = (await handle.boundingBox())!;
+    const icon = (await page.getByTestId('document-icon').boundingBox())!;
+    expect(h.x + h.width).toBeLessThan(titleText.left);
+    expect(icon.x + icon.width).toBeLessThan(titleText.left);
+    expect(Math.abs(h.x + h.width - (icon.x + icon.width))).toBeLessThanOrEqual(1);
+
+    if (width < 600) {
+      // nothing on the page left of the 16 px edge
+      for (const box of [h, icon]) expect(box.x).toBeGreaterThanOrEqual(15.5);
+      const header = (await page.getByTestId('page-header').boundingBox())!;
+      expect(header.x).toBeGreaterThanOrEqual(15.5);
+      // the breadcrumb is in the top bar, the app name is not shown
+      const bar = page.getByRole('banner');
+      await expect(bar.getByRole('navigation', { name: 'Breadcrumb' })).toBeVisible();
+      await expect(bar.getByText('organizer', { exact: true })).toHaveCount(0);
+      const barBox = (await bar.boundingBox())!;
+      expect(titleText.top - (barBox.y + barBox.height)).toBeLessThanOrEqual(n);
+    } else {
+      const main = (await page.locator('#main').boundingBox())!;
+      expect(titleText.top - main.y).toBeLessThanOrEqual(n);
+    }
+    await ctx.close();
+  });
+
 // Wide windows (2026-12-27): the sticky top bar spans the editor container (760 px, centred), its
 // last action ends at the container's right edge; visual snapshots at 1440 and 1920 px.
 for (const [width, height] of [
