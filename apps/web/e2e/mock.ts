@@ -605,7 +605,8 @@ async function contentRoute(
     kind === 'task' ? 'tasks' : kind === 'event' ? 'calendar' : 'resources';
   const asKind = (row: Record<string, unknown>, kind: string) => {
     const template = e2eInbox(String(row.spaceId)).find((i) => i.type === kind);
-    const title = String(row.title ?? '') || String(row.text ?? '').split('\n')[0] || 'Untitled';
+    const title =
+      String(row.title ?? '') || String(row.description ?? '').split('\n')[0] || 'Untitled';
     const next: Record<string, unknown> =
       kind === 'inbox'
         ? {
@@ -614,7 +615,7 @@ async function contentRoute(
             home: 'inbox',
             folderId: null,
             title,
-            text: '',
+            description: '',
             links: row.links ?? [],
           }
         : { ...template, id: row.id, title, links: row.links ?? [] };
@@ -623,7 +624,7 @@ async function contentRoute(
     return next;
   };
   if (path === '/api/inbox-entries' && method === 'POST') {
-    const b = body as { spaceId: string; title?: string; text?: string };
+    const b = body as { spaceId: string; title?: string; description?: string };
     const n = state.inbox.length + state.writes.length + 1;
     const entry = {
       ...base(`00000000-0000-4000-8000-${String(8800 + n).padStart(12, '0')}`, b.spaceId),
@@ -631,7 +632,7 @@ async function contentRoute(
       home: 'inbox',
       folderId: null,
       title: b.title ?? '',
-      text: b.text ?? '',
+      description: b.description ?? '',
       links: [],
     };
     state.inbox.unshift(entry);
@@ -1158,6 +1159,7 @@ export function e2eDocument(n: number, title: string, spaceId = FAMILY) {
     home: 'resources',
     folderId: null,
     title,
+    description: '',
     position: `a${n}`,
   };
 }
@@ -1283,7 +1285,13 @@ export function e2eInbox(spaceId = FAMILY): Record<string, unknown>[] {
   });
   return [
     task(1, 'Renew bike insurance', null),
-    { ...base(id(2), spaceId), ...item, type: 'document', title: 'Ideas for the kitchen shelves' },
+    {
+      ...base(id(2), spaceId),
+      ...item,
+      type: 'document',
+      title: 'Ideas for the kitchen shelves',
+      description: '',
+    },
     {
       ...base(id(3), spaceId),
       ...item,

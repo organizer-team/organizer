@@ -60,7 +60,7 @@ describe.skipIf(!adminUrl)(
       expect(task.home).toBe('tasks');
       const toDoc = await kind(t.editor, task.id, { kind: 'document', baseVersion: task.version });
       expect(toDoc.previousKind).toBe('task');
-      expect(toDoc.carried).toEqual(['title', 'content']);
+      expect(toDoc.carried).toEqual(['content']);
       expect(toDoc.warnings).toEqual([]);
       expect(toDoc.item).toMatchObject({
         id: task.id,
@@ -87,9 +87,7 @@ describe.skipIf(!adminUrl)(
         items: { version: number; changedFields: string[] }[];
       };
       expect(revs.items[0]).toMatchObject({ version: task.version + 1 });
-      expect(revs.items[0]!.changedFields).toEqual(
-        expect.arrayContaining(['kind', 'home', 'title']),
-      );
+      expect(revs.items[0]!.changedFields).toEqual(expect.arrayContaining(['kind', 'home']));
 
       // back with no fields: the task wakes with its values, in the Inbox
       const back = await kind(t.editor, task.id, { kind: 'task', baseVersion: task.version + 1 });
@@ -153,7 +151,7 @@ describe.skipIf(!adminUrl)(
       const t = await h.team('kc-fields');
       const e = await create(t.editor, 'inbox-entries', {
         spaceId: t.space,
-        text: '\n Buy milk \nand bread',
+        description: '\n Buy milk \nand bread',
       });
       const outsider = await h.mint('kc-outsider');
       const outsiderId = ((await h.call('GET', '/api/me', outsider)).json() as { id: string }).id;
@@ -176,7 +174,7 @@ describe.skipIf(!adminUrl)(
         priority: 2,
         status: 'todo',
       });
-      expect(task.carried).toEqual(['title', 'description']);
+      expect(task.carried).toEqual(['title']);
 
       // event without a date source: all-day on today
       const e2 = await create(t.editor, 'inbox-entries', { spaceId: t.space, title: 'Lunch' });
@@ -212,15 +210,15 @@ describe.skipIf(!adminUrl)(
         400,
       );
 
-      // a document text over 10 000 code points into an inbox entry: cut on a line, warning
+      // ADR-040: switching document → inbox keeps shared entities.description (does not copy plain_text)
       const doc = await create(t.editor, 'documents', { spaceId: t.space, title: 'Long' });
       await h.q('update documents set plain_text = $2 where id = $1', [
         doc.id,
         `${'a'.repeat(9990)}\n${'b'.repeat(50)}`,
       ]);
-      const cut = await kind(t.editor, doc.id, { kind: 'inbox', baseVersion: 1 });
-      expect(cut.warnings).toEqual(['description_truncated']);
-      expect(cut.item.text).toBe('a'.repeat(9990));
+      const switched = await kind(t.editor, doc.id, { kind: 'inbox', baseVersion: 1 });
+      expect(switched.warnings).toEqual([]);
+      expect(switched.item.description).toBe('');
     });
 
     it('one entity.kind_changed notification and no per-kind message', async () => {
@@ -431,7 +429,7 @@ describe.skipIf(!adminUrl)(
       const project = await create(t.editor, 'projects', { spaceId: t.space, title: 'P' });
       const e = await create(t.editor, 'inbox-entries', {
         spaceId: t.space,
-        text: 'untitled first line\nmore',
+        description: 'untitled first line\nmore',
       });
       const link = await post(t.editor, '/api/links', {
         from: { type: 'project', id: project.id },

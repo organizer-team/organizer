@@ -301,7 +301,8 @@ describe.skipIf(!adminUrl)(
     async function newDoc(sp: string, by: string): Promise<string> {
       await q(`select set_config('app.user_id', $1, false)`, [by]);
       const { rows } = await q<{ id: string }>(
-        `insert into documents (space_id, title) values ($1, 'Doc') returning id`,
+        `with _e as (insert into entities (space_id, kind, title) values ($1, 'document', 'Doc') returning id)
+         insert into documents (id, space_id) select _e.id, $1 from _e returning id`,
         [sp],
       );
       await q(`select set_config('app.user_id', '', false)`);
@@ -625,7 +626,7 @@ describe.skipIf(!adminUrl)(
         { ok: true, readOnly: false },
       ]);
       // a plain metadata change (document.updated) keeps an accessible connection open
-      await q(`update documents set title = 'Renamed' where id = $1`, [t.doc]);
+      await q(`update entities set title = 'Renamed' where id = $1`, [t.doc]);
       await new Promise((r) => setTimeout(r, 300));
       expect(e.closed).toBeNull();
       await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [
@@ -864,7 +865,8 @@ describe.skipIf(!adminUrl)(
       const t = await team();
       await q(`select set_config('app.user_id', $1, false)`, [t.owner.id]);
       const { rows } = await q<{ id: string }>(
-        `insert into inbox_entries (space_id, title, text) values ($1, 'Seed', 'Hello seed\nSecond line') returning id`,
+        `with _e as (insert into entities (space_id, kind, title, description) values ($1, 'inbox', 'Seed', 'Hello seed\nSecond line') returning id)
+         insert into inbox_entries (id, space_id) select _e.id, $1 from _e returning id`,
         [t.sp],
       );
       await q(`select set_config('app.user_id', '', false)`);
@@ -1246,7 +1248,7 @@ describe.skipIf(!adminUrl)(
       e.send({ type: 'checkpoint' });
       expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       // version 3: a rename only (no content in its revision)
-      await q(`update documents set title = 'Renamed' where id = $1`, [t.doc]);
+      await q(`update entities set title = 'Renamed' where id = $1`, [t.doc]);
       write(e.doc, 'beta');
       e.send({ type: 'checkpoint' });
       expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 4, created: true });

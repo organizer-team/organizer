@@ -240,7 +240,10 @@ export async function readLive(
   id: string,
 ): Promise<RowOf[ItemKind]> {
   const { rows } = await sql<RowOf[ItemKind]>`
-    select * from ${sql.table(TABLE[kind])} where id = ${id}`.execute(trx);
+    select t.*, e.title, e.description
+      from ${sql.table(TABLE[kind])} t
+      join entities e on e.id = t.id
+     where t.id = ${id}`.execute(trx);
   if (!rows[0]) throw notFound();
   return rows[0];
 }

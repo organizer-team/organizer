@@ -7,8 +7,19 @@ const plain = (blocks: unknown) =>
 
 describe('carrySource', () => {
   it('reads the text per kind and the date sources', () => {
-    expect(carrySource('inbox', { title: 'T', text: 'x' }).text).toBe('x');
-    expect(carrySource('document', { title: 'T', plain_text: 'p' }).text).toBe('p');
+    expect(carrySource('inbox', { title: 'T', description: 'x' })).toEqual({
+      kind: 'inbox',
+      title: 'T',
+      text: 'x',
+      dueDate: null,
+      startDate: null,
+    });
+    expect(carrySource('document', { title: 'T', plain_text: 'p', description: 'd' }).text).toBe(
+      'p',
+    );
+    expect(carrySource('document', { title: 'T', plain_text: '', description: 'd' }).text).toBe(
+      'd',
+    );
     expect(carrySource('task', { title: 'T', description: 'd', due_date: '2026-01-02' })).toEqual({
       kind: 'task',
       title: 'T',
@@ -17,141 +28,149 @@ describe('carrySource', () => {
       startDate: null,
     });
     expect(
-      carrySource('event', { all_day: false, start_local: '2026-03-04 10:00:00', description: '' })
-        .startDate,
-    ).toBe('2026-03-04');
+      carrySource('event', {
+        all_day: false,
+        start_local: '2026-03-04 10:00:00',
+        description: 'e',
+      }),
+    ).toEqual({
+      kind: 'event',
+      title: '',
+      text: 'e',
+      dueDate: null,
+      startDate: '2026-03-04',
+    });
     expect(carrySource('event', { all_day: true, start_date: '2026-03-05' }).startDate).toBe(
       '2026-03-05',
     );
   });
 });
 
-describe('carryOver (capture-classify.md 6, one test per row)', () => {
-  // row "title": the title goes to every kind
-  it('carries the title into every kind', () => {
-    const src = carrySource('task', { title: 'Call Bob', description: '', due_date: null });
-    for (const to of ['inbox', 'document', 'event'] as const) {
-      const r = carryOver(src, to, TODAY);
-      expect(r.values.title).toBe('Call Bob');
-      expect(r.carried).toContain('title');
-    }
+describe('carryOver (ADR-040: title and description shared on entities)', () => {
+  it('to inbox: carries nothing into inbox_entries', () => {
+    const src = carrySource('task', {
+      title: 'Call Bob',
+      description: 'notes',
+      due_date: '2026-04-01',
+    });
+    expect(carryOver(src, 'inbox', TODAY)).toEqual({
+      values: {},
+      carried: [],
+      warnings: [],
+    });
   });
 
-  // row "inbox.text"
-  it('inbox text → document blocks (one paragraph per line), task / event description', () => {
-    const src = carrySource('inbox', { title: 'Note', text: 'one\ntwo' });
+  it('to document: seeds content and plain_text from text without setting title or description', () => {
+    const src = carrySource('inbox', { title: 'Note', description: 'one\ntwo' });
     const doc = carryOver(src, 'document', TODAY);
     expect(plain(doc.values.content)).toEqual(['one', 'two']);
     expect(doc.values.plain_text).toBe('one\ntwo');
-    expect(doc.carried).toEqual(['title', 'content']);
-    expect(carryOver(src, 'task', TODAY).values.description).toBe('one\ntwo');
-    expect(carryOver(src, 'event', TODAY).values.description).toBe('one\ntwo');
+    expect(doc.values).not.toHaveProperty('title');
+    expect(doc.values).not.toHaveProperty('description');
+    expect(doc.carried).toEqual(['content']);
+    expect(doc.warnings).toEqual([]);
+
+    const empty = carrySource('inbox', { title: '', description: '' });
+    const emptyDoc = carryOver(empty, 'document', TODAY);
+    expect(emptyDoc.values).toEqual({ content: [], plain_text: '' });
+    expect(emptyDoc.carried).toEqual([]);
   });
 
-  // row "documents.plain_text"
-  it('document plain text → inbox text and task / event description, cut at 10 000', () => {
-    const long = `${'a'.repeat(9995)}\n${'b'.repeat(20)}`;
-    const src = carrySource('document', { title: 'Doc', plain_text: long });
-    for (const to of ['inbox', 'task', 'event'] as const) {
-      const r = carryOver(src, to, TODAY);
-      const text = to === 'inbox' ? r.values.text : r.values.description;
-      expect(text).toBe('a'.repeat(9995));
-      expect(r.warnings).toEqual(['description_truncated']);
-    }
-    expect(
-      carryOver(carrySource('document', { title: 'D', plain_text: 'p' }), 'task', TODAY).warnings,
-    ).toEqual([]);
-  });
-
-  // row "task / event description"
-  it('task / event description → inbox text, document blocks, the other kind description', () => {
-    const src = carrySource('event', {
-      title: 'E',
-      description: 'x\ny',
-      all_day: true,
-      start_date: '2026-02-01',
-    });
-    expect(carryOver(src, 'inbox', TODAY).values.text).toBe('x\ny');
-    expect(plain(carryOver(src, 'document', TODAY).values.content)).toEqual(['x', 'y']);
-    expect(carryOver(src, 'task', TODAY).values.description).toBe('x\ny');
-    const t = carrySource('task', { title: 'T', description: 'z', due_date: null });
-    expect(carryOver(t, 'event', TODAY).values.description).toBe('z');
-  });
-
-  // row "task due_date"
-  it('task due date → all-day event on that date', () => {
-    const src = carrySource('task', { title: 'T', description: '', due_date: '2026-04-01' });
-    const r = carryOver(src, 'event', TODAY);
-    expect(r.values).toMatchObject({
-      all_day: true,
-      start_date: '2026-04-01',
-      end_date: '2026-04-01',
-      timezone: 'UTC',
-    });
-    expect(r.carried).toEqual(['title', 'startDate', 'endDate']);
-    expect(carryOver(src, 'inbox', TODAY).values).not.toHaveProperty('due_date');
-    expect(carryOver(src, 'document', TODAY).values).not.toHaveProperty('due_date');
-  });
-
-  // row "event start date"
-  it('event start → task due date (all-day: start_date; timed: the local start date)', () => {
+  it('to task: carries event start date into due_date and does not set description or non-empty title', () => {
     const timed = carrySource('event', {
       title: 'E',
-      description: '',
+      description: 'details',
       all_day: false,
       start_local: '2026-05-06T09:00',
     });
     const r = carryOver(timed, 'task', TODAY);
-    expect(r.values.due_date).toBe('2026-05-06');
-    expect(r.carried).toEqual(['title', 'dueDate']);
+    expect(r.values).toEqual({ due_date: '2026-05-06' });
+    expect(r.carried).toEqual(['dueDate']);
+    expect(r.warnings).toEqual([]);
+
     const allDay = carrySource('event', { title: 'E', all_day: true, start_date: '2026-05-07' });
-    expect(carryOver(allDay, 'task', TODAY).values.due_date).toBe('2026-05-07');
+    expect(carryOver(allDay, 'task', TODAY).values).toEqual({ due_date: '2026-05-07' });
+
+    const fromInbox = carrySource('inbox', { title: 'Buy milk', description: '2%' });
+    expect(carryOver(fromInbox, 'task', TODAY)).toEqual({
+      values: {},
+      carried: [],
+      warnings: [],
+    });
+  });
+
+  it('to event: carries task due_date into all-day event and does not set description or non-empty title', () => {
+    const src = carrySource('task', { title: 'T', description: 'notes', due_date: '2026-04-01' });
+    const r = carryOver(src, 'event', TODAY);
+    expect(r.values).toEqual({
+      all_day: true,
+      start_date: '2026-04-01',
+      end_date: '2026-04-01',
+      start_local: null,
+      end_local: null,
+      timezone: 'UTC',
+    });
+    expect(r.carried).toEqual(['startDate', 'endDate']);
+    expect(r.warnings).toEqual([]);
+    expect(carryOver(src, 'inbox', TODAY).values).not.toHaveProperty('due_date');
+    expect(carryOver(src, 'document', TODAY).values).not.toHaveProperty('due_date');
   });
 
   it('does not carry times, rules, assignee, status or location', () => {
     const src = carrySource('task', {
       title: 'T',
-      description: '',
+      description: 'desc',
       due_date: null,
       repeat_rule: 'FREQ=DAILY',
       assignee_id: 'u',
       status: 'done',
+      location: 'Room 1',
     });
     const r = carryOver(src, 'event', TODAY);
     expect(Object.keys(r.values).sort()).toEqual(
-      [
-        'all_day',
-        'description',
-        'end_date',
-        'end_local',
-        'start_date',
-        'start_local',
-        'timezone',
-        'title',
-      ].sort(),
+      ['all_day', 'end_date', 'end_local', 'start_date', 'start_local', 'timezone'].sort(),
     );
   });
 
   it('ADR-038: an event without a date source is all-day on today', () => {
-    const src = carrySource('inbox', { title: 'Lunch', text: '' });
-    expect(carryOver(src, 'event', TODAY).values).toMatchObject({
+    const src = carrySource('inbox', { title: 'Lunch', description: '' });
+    const r = carryOver(src, 'event', TODAY);
+    expect(r.values).toEqual({
+      all_day: true,
       start_date: TODAY,
       end_date: TODAY,
-      all_day: true,
+      start_local: null,
+      end_local: null,
+      timezone: 'UTC',
     });
-    expect(carryOver(src, 'event', TODAY).carried).toEqual(['title']);
+    expect(r.carried).toEqual([]);
   });
 
-  it('ADR-038: an empty title becomes the first line, else "Untitled" (task, event); a document may stay empty', () => {
-    const src = carrySource('inbox', { title: '', text: '\n  Buy milk  \nand bread' });
-    expect(carryOver(src, 'task', TODAY).values.title).toBe('Buy milk');
-    expect(carryOver(src, 'task', TODAY).carried).toContain('title');
-    expect(carryOver(src, 'document', TODAY).values.title).toBe('Buy milk');
-    const empty = carrySource('inbox', { title: '', text: '' });
-    expect(carryOver(empty, 'event', TODAY).values.title).toBe('Untitled');
-    expect(carryOver(empty, 'event', TODAY).carried).not.toContain('title');
-    expect(carryOver(empty, 'document', TODAY).values.title).toBe('');
-    expect(carryOver(empty, 'document', TODAY).values.content).toEqual([]);
+  it('ADR-038: an empty title becomes the first line, else "Untitled" (task, event); a document does not set title', () => {
+    const src = carrySource('inbox', { title: '', description: '\n  Buy milk  \nand bread' });
+    const task = carryOver(src, 'task', TODAY);
+    expect(task.values.title).toBe('Buy milk');
+    expect(task.carried).toEqual(['title']);
+
+    const ev = carryOver(src, 'event', TODAY);
+    expect(ev.values.title).toBe('Buy milk');
+    expect(ev.carried).toEqual(['title']);
+
+    const doc = carryOver(src, 'document', TODAY);
+    expect(doc.values).not.toHaveProperty('title');
+
+    const empty = carrySource('inbox', { title: '   ', description: '' });
+    const emptyTask = carryOver(empty, 'task', TODAY);
+    expect(emptyTask.values.title).toBe('Untitled');
+    expect(emptyTask.carried).toEqual([]);
+
+    const emptyEv = carryOver(empty, 'event', TODAY);
+    expect(emptyEv.values.title).toBe('Untitled');
+    expect(emptyEv.carried).toEqual([]);
+
+    const emptyDoc = carryOver(empty, 'document', TODAY);
+    expect(emptyDoc.values).not.toHaveProperty('title');
+    expect(emptyDoc.values.content).toEqual([]);
   });
 });
 

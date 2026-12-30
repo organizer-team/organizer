@@ -834,5 +834,7 @@ create policy entities_update on entities for update to organizer_app
 grant insert (id, space_id, kind, title, description) on entities to organizer_app;
 grant update (title, description) on entities to organizer_app;
 
+revoke execute on function entity_archive_guard(), entity_meta_bump(), entity_meta_flush(),
+  entity_meta_pending(uuid) from public;
 grant execute on function entity_archive_guard(), entity_meta_bump(), entity_meta_flush(),
   entity_meta_pending(uuid) to organizer_app, organizer_auth;

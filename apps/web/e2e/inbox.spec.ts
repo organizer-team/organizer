@@ -56,7 +56,9 @@ test('subtitle, row meta and footer as in the mockup', async ({ page }) => {
   await expect(list.getByText('Task · due Tue 22 Dec · added 2 days ago')).toBeVisible();
   // every row: Type ▾ (88 px) and Ready (96 px), always in the same place
   const row = list.getByRole('listitem').filter({ hasText: 'Renew bike insurance' });
-  expect((await row.getByRole('button', { name: /^Type of / }).boundingBox())?.width).toBe(88);
+  expect((await row.getByRole('button', { name: 'Type: Task, change' }).boundingBox())?.width).toBe(
+    88,
+  );
   expect((await row.getByRole('button', { name: /^Ready: / }).boundingBox())?.width).toBe(96);
   await expect(page.getByRole('button', { name: 'File all ready · 4' })).toBeVisible();
   await expect(page.getByText(/^Capture first, decide later\./)).toBeVisible();

@@ -71,6 +71,7 @@ export function storageDoc(n: number, title: string, folderId: string | null = n
     home: folderId ? 'resources' : 'inbox',
     folderId,
     title,
+    description: '',
     position: `a${n}`,
   };
 }

@@ -536,7 +536,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     expect(json(res)).toMatchObject({ version: 4, title: 'Title A', dueDate: DATE });
     await q('update tasks set due_date = null where id = $1', [task.id]);
     expect(json(await call('GET', `/api/tasks/${task.id}`, t.viewer)).version).toBe(5);
-    await q(`update tasks set title = 'Title A' where id = $1`, [task.id]);
+    await q(`update entities set title = 'Title A' where id = $1`, [task.id]);
 
     // concurrent: both start from version 3 at the same time, different fields
     const [a, b] = await Promise.all([
@@ -722,7 +722,7 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
     const byPosition = async () =>
       (
         await q(
-          `select id, title from tasks where space_id = $1 order by position collate "C", id`,
+          `select t.id, e.title from tasks t join entities e on e.id = t.id where t.space_id = $1 order by t.position collate "C", t.id`,
           [t.space],
         )
       ).rows as { id: string; title: string }[];
@@ -755,8 +755,15 @@ describe.skipIf(!adminUrl)('content: documents, tasks, events (real database)', 
       i % 3 === 0 ? all[0]! : k,
     );
     await q(
-      `insert into tasks (space_id, home, title, position, created_by)
-       select $1, 'tasks', 'T' || u.i, u.k, $2 from unnest($3::text[]) with ordinality as u(k, i)`,
+      `with src as (
+         select 'T' || u.i as title, u.k as pos from unnest($3::text[]) with ordinality as u(k, i)
+       ),
+       e as (
+         insert into entities (space_id, kind, title)
+         select $1, 'task', title from src returning id, title
+       )
+       insert into tasks (id, space_id, home, position, created_by)
+       select e.id, $1, 'tasks', s.pos, $2 from e join src s on s.title = e.title`,
       [t.space, t.editorId, keys],
     );
     const seen: string[] = [];

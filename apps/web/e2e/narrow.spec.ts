@@ -72,13 +72,17 @@ test('390 px: Inbox rows put Type and Ready on their own line, in halves', async
     id: '00000000-0000-4000-8000-000000007099',
     type: 'inbox',
     title: 'Gym membership',
-    text: '',
+    description: '',
   };
   await mockApi(page, { now: NOW, inbox: [untyped, ...e2eInbox()] });
   await page.goto(`/s/${FAMILY}/inbox`);
-  const type = page.getByRole('button', { name: 'Type of Renew bike insurance' });
-  const ready = page.getByRole('button', { name: 'Ready: Renew bike insurance' });
-  const title = page.getByRole('link', { name: 'Renew bike insurance' });
+  const row = page
+    .getByRole('region', { name: 'Inbox items' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Renew bike insurance' });
+  const type = row.getByRole('button', { name: 'Type: Task, change' });
+  const ready = row.getByRole('button', { name: 'Ready: Renew bike insurance' });
+  const title = row.getByRole('link', { name: 'Renew bike insurance' });
   const [t, r, l] = [
     (await type.boundingBox())!,
     (await ready.boundingBox())!,

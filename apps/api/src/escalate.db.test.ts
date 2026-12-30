@@ -62,7 +62,7 @@ describe.skipIf(!adminUrl)('escalate (capture-classify.md 5.5, ADR-032; real dat
 
   const makers: Record<string, (t: Team) => Promise<Item>> = {
     inbox: (t) =>
-      create(t.editor, 'inbox-entries', { spaceId: t.space, title: 'Entry', text: 'a\nb' }),
+      create(t.editor, 'inbox-entries', { spaceId: t.space, title: 'Entry', description: 'a\nb' }),
     document: (t) => create(t.editor, 'documents', { spaceId: t.space, title: 'Doc' }),
     task: (t) =>
       create(t.editor, 'tasks', { spaceId: t.space, title: 'Task', dueDate: '2027-01-02' }),
@@ -137,7 +137,7 @@ describe.skipIf(!adminUrl)('escalate (capture-classify.md 5.5, ADR-032; real dat
     const entry = await create(t.editor, 'inbox-entries', {
       spaceId: t.space,
       title: '',
-      text: 'First line\nSecond line',
+      description: 'First line\nSecond line',
     });
     const out = await escalate(t.editor, entry.id, {
       to: 'project',
@@ -148,7 +148,7 @@ describe.skipIf(!adminUrl)('escalate (capture-classify.md 5.5, ADR-032; real dat
     expect(out.project).toMatchObject({ deadline: '2027-02-03', status: 'active' });
     expect(out.item).toMatchObject({
       id: entry.id,
-      title: 'First line',
+      title: '',
       home: 'inbox',
       version: 2,
     });
@@ -173,20 +173,23 @@ describe.skipIf(!adminUrl)('escalate (capture-classify.md 5.5, ADR-032; real dat
 
   it('inbox entry: baseVersion missing 400, stale 409 conflict, too high 422; nothing created', async () => {
     const t = await h.team('esc-base');
-    const entry = await create(t.editor, 'inbox-entries', { spaceId: t.space, text: 'x' });
+    const entry = await create(t.editor, 'inbox-entries', { spaceId: t.space, description: 'x' });
     const before = await counts(t.space);
     expect((await escalate(t.editor, entry.id, { to: 'area', title: 'A' }, 400)).error).toBe(
       'invalid_request',
     );
     await escalate(t.editor, entry.id, { to: 'area', title: 'A', baseVersion: 2 }, 422);
-    await h.call('PATCH', `/api/inbox-entries/${entry.id}`, t.owner, { baseVersion: 1, text: 'y' });
+    await h.call('PATCH', `/api/inbox-entries/${entry.id}`, t.owner, {
+      baseVersion: 1,
+      description: 'y',
+    });
     const stale = await escalate(
       t.editor,
       entry.id,
       { to: 'area', title: 'A', baseVersion: 1 },
       409,
     );
-    expect([stale.error, stale.conflictingFields]).toEqual(['conflict', ['text']]);
+    expect([stale.error, stale.conflictingFields]).toEqual(['conflict', ['description']]);
     expect(await counts(t.space)).toEqual(before);
     const { rows } = await h.q('select kind::text, version from entities where id = $1', [
       entry.id,

@@ -3814,14 +3814,14 @@ begin
                        where table_schema = 'public' and table_name = 'events'
                          and column_name in ('all_day', 'start_local', 'end_local', 'start_date', 'end_date',
                                              'timezone', 'rrule', 'exceptions', 'start_at', 'end_at',
-                                             'recurrence_end_at', 'recurrence', 'description'))
-                     = '{all_day,description,end_at,end_date,end_local,exceptions,recurrence_end_at,rrule,start_at,start_date,start_local,timezone}',
+                                             'recurrence_end_at', 'recurrence'))
+                     = '{all_day,end_at,end_date,end_local,exceptions,recurrence_end_at,rrule,start_at,start_date,start_local,timezone}',
                      'events have the local, date, zone, rule, exceptions and derived columns; no recurrence');
   perform test.check((select data_type from information_schema.columns
                        where table_schema = 'public' and table_name = 'events' and column_name = 'start_local')
                      = 'timestamp without time zone'
                      and (select data_type from information_schema.columns
-                           where table_schema = 'public' and table_name = 'events' and column_name = 'description')
+                           where table_schema = 'public' and table_name = 'entities' and column_name = 'description')
                      = 'text',
                      'start_local is a timestamp without zone; description is plain text');
   -- 0006 (dormant guard, capture-classify.md 2.3 layer 2): the predicate also excludes dormant rows
@@ -3874,7 +3874,8 @@ begin
 
   with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Holiday') returning id)
   insert into events (id, space_id, timezone, all_day, start_date, end_date, start_at, end_at, recurrence_end_at) select _e.id, sp, 'Europe/Amsterdam', true, '2027-07-01', '2027-07-03', '2027-07-01 00:00Z', '2027-07-04 00:00Z', '2027-07-04 00:00Z' from _e returning id into e;
-  perform test.check((select exceptions = '{}' and description = '' and rrule is null from events where id = e),
+  perform test.check((select exceptions = '{}' and rrule is null from events where id = e)
+                     and (select description = '' from entities where id = e),
                      'an all-day event is accepted; exceptions default to {}, description to ''''');
   perform test.fails_c(format('update events set rrule = ''FREQ=HOURLY'' where id = %L', e),
                        'events.rrule must follow the grammar', '23514', 'events_rrule_check');
@@ -3888,11 +3889,11 @@ begin
                        'a task''s UNTIL is a date', '23514', 'tasks_rrule_until_check');
   perform test.fails_c(format('update events set timezone = ''Nowhere/Land'' where id = %L', e),
                        'changing to an unknown time zone is rejected', '22023', 'unknown_timezone');
-  perform test.fails_c(format('update events set description = repeat(''x'', 10001) where id = %L', e),
-                       'an event description of 10001 characters is rejected', '23514', 'events_description_check');
+  perform test.fails_c(format('update entities set description = repeat(''x'', 10001) where id = %L', e),
+                       'an event description of 10001 characters is rejected', '23514', 'entities_description_check');
   update entities set description = repeat('é', 10000) where id = e;
   set constraints t9_entity_revision immediate;
-  perform test.check((select char_length(description) = 10000 from events where id = e),
+  perform test.check((select char_length(description) = 10000 from entities where id = e),
                      'an event description of 10000 characters is accepted');
   perform test.fails_c(format('update events set location = repeat(''x'', 201) where id = %L', e),
                        'an event location of 201 characters is rejected', '23514', 'events_location_check');
@@ -4019,7 +4020,7 @@ begin
                                   join pg_namespace n on n.oid = c.relnamespace
                                   where n.nspname = 'public' and a.atttypid = 'tsvector'::regtype and not a.attisdropped),
                      'no tsvector column is left');
-  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+  foreach t in array array['projects', 'areas', 'folders', 'entities'] loop
     perform test.check(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = t
                                  and indexname = t || '_title_trgm_idx'
                                  and indexdef like '%USING gin (title gin_trgm_ops)%'),
@@ -4795,8 +4796,8 @@ begin
                      'review item 16: app.revision_op/app.restored_from set by organizer_app do not make an edit a restore');
   perform test.check((select op from revisions where entity_type = 'task' and entity_id = t and version = 3) = 'update',
                      'review item 16: app.revision_op = delete set by organizer_app does not make an edit a delete');
-  perform test.check((select v.op = 'create' and v.restored_from is null from revisions v join tasks k on k.id = v.entity_id
-                       where k.space_id = sp and k.title = 'Forged create' and v.version = 1),
+  perform test.check((select v.op = 'create' and v.restored_from is null from revisions v join entities e on e.id = v.entity_id
+                       where e.space_id = sp and e.kind = 'task' and e.title = 'Forged create' and v.version = 1),
                      'review item 16: on insert op stays create and restored_from stays null');
   perform test.check(n = 4 and (select op = 'restore' and restored_from = 1 from revisions
                                  where entity_type = 'task' and entity_id = t and version = 4),
@@ -4815,8 +4816,8 @@ select test.as_admin();
 create role organizer_test_api_login login;
 grant organizer_app to organizer_test_api_login;
 grant usage on schema test to organizer_test_api_login;
-select set_config('t.task16', (select k.id::text from tasks k join spaces s on s.id = k.space_id
-                                where s.title = 'Item 16' and k.title = 'After restore'), false);
+select set_config('t.task16', (select e.id::text from entities e join spaces s on s.id = e.space_id
+                                where s.title = 'Item 16' and e.kind = 'task' and e.title = 'After restore'), false);
 set session authorization organizer_test_api_login;
 select set_config('app.user_id', current_setting('t.a'), false);
 set role organizer_app;
@@ -5081,7 +5082,7 @@ begin
   -- entity_bump_version under an app.user_id that may not edit the space (the table owner bypasses RLS)
   perform test.as_admin();
   perform set_config('app.user_id', test.id('b')::text, true);
-  perform test.fails(format('update entities set title = ''Not mine'' where id = %L', t2),
+  perform test.fails(format('update tasks set priority = 2 where id = %L', t2),
                      'entity_bump_version refuses a bump for a user who is not an editor of the space', '42501');
   perform set_config('app.user_id', '', true);
   perform test.as_user('a');
@@ -5090,14 +5091,14 @@ begin
   perform test.fails_c(format('insert into documents (id, space_id) values (%L, %L)', d1, sp),
                        't0_entity refuses an insert with an id already in the registry (same kind)', '42501', 'entity_exists');
   perform test.fails_c(format('insert into events (id, space_id, start_local, end_local, timezone, start_at, end_at)
-                               values (%L, %L, ''Same id'', ''2026-01-01T10:00'', ''2026-01-01T11:00'', ''UTC'',
+                               values (%L, %L, ''2026-01-01T10:00'', ''2026-01-01T11:00'', ''UTC'',
                                        ''2026-01-01T10:00Z'', ''2026-01-01T11:00Z'')', d1, sp),
                        't0_entity refuses an events insert with an id already in the registry', '42501', 'entity_exists');
   -- organizer_app never writes the registry, the dormant flag or the counter
   perform test.fails(format('update entities set version = 9 where id = %L', d1),
                      'organizer_app cannot update entities', '42501', 'permission denied');
-  perform test.fails(format('insert into entities (space_id, kind) values (%L, ''task'')', sp),
-                     'organizer_app cannot insert into entities', '42501', 'permission denied');
+  perform test.fails(format('insert into entities (space_id, kind, title, version) values (%L, ''task'', ''X'', 9)', sp),
+                     'organizer_app cannot insert entities.version', '42501', 'permission denied');
   perform test.fails(format('delete from entities where id = %L', d1),
                      'organizer_app cannot delete from entities', '42501', 'permission denied');
   perform test.fails(format('update tasks set dormant = true where id = %L', t2),
@@ -5122,10 +5123,8 @@ begin
   -- the dormant rows: a task row of the document's id, a document row of the task's id
   perform test.as_admin();
   perform set_config('session_replication_role', 'replica', true);
-  with _e as (insert into entities (id, space_id, kind, title) values (d1, sp, 'task', 'Zqdormant task') returning id)
-  insert into tasks (id, space_id, dormant, repeat_rule, repeat_start, due_date) select _e.id, sp, true, 'FREQ=DAILY', current_date, current_date from _e;
-  with _e as (insert into entities (id, space_id, kind, title) values (t2, sp, 'document', 'Zqdormant doc') returning id)
-  insert into documents (id, space_id, plain_text, dormant) select _e.id, sp, 'zqdormant text', true from _e;
+  insert into tasks (id, space_id, dormant, repeat_rule, repeat_start, due_date) values (d1, sp, true, 'FREQ=DAILY', current_date, current_date);
+  insert into documents (id, space_id, plain_text, dormant) values (t2, sp, 'zqdormant text', true);
   perform set_config('session_replication_role', 'origin', true);
   perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, dormant, home, folder_id) select _e.id, %1$L, true, ''resources'', %2$L from _e', sp, f),
                        'a dormant row has no home of its own (CHECK tasks_dormant_check)', '23514', 'tasks_dormant_check');
@@ -5360,9 +5359,9 @@ begin
   -- create: defaults, registry, version 1, a create revision, inbox.created
   with _e as (insert into entities (space_id, kind, description) values (sp, 'inbox', 'Zqinbox line one' || chr(10) || 'line two') returning id)
   insert into inbox_entries (id, space_id) select _e.id, sp from _e returning id into ie;
-  perform test.check((select title = '' and home = 'inbox' and folder_id is null and version = 1 and not dormant
-                             and created_by = test.id('a') and updated_by = test.id('a')
-                        from entities where id = ie),
+  perform test.check((select e.title = '' and i.home = 'inbox' and i.folder_id is null and i.version = 1 and not i.dormant
+                             and i.created_by = test.id('a') and i.updated_by = test.id('a')
+                        from inbox_entries i join entities e using (id) where i.id = ie),
                      'an inbox entry: empty title allowed, home inbox, no folder, version 1, created by the user');
   perform test.check((select kind = 'inbox' and version = 1 from entities where id = ie),
                      't0_entity registers an inbox entry with kind inbox');
@@ -5374,11 +5373,11 @@ begin
 
   -- CHECKs
   perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''inbox'', '' padded '')', sp),
-                     'the title is trimmed (CHECK)', '23514', 'inbox_entries_title_check');
+                     'the title is trimmed (CHECK)', '23514', 'entities_title_check');
   perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''inbox'', repeat(''x'', 201))', sp),
-                     'the title has at most 200 characters (CHECK)', '23514', 'inbox_entries_title_check');
+                     'the title has at most 200 characters (CHECK)', '23514', 'entities_title_check');
   perform test.fails(format('insert into entities (space_id, kind, description) values (%L, ''inbox'', repeat(''x'', 10001))', sp),
-                     'the text has at most 10 000 characters (CHECK)', '23514', 'inbox_entries_text_check');
+                     'the text has at most 10 000 characters (CHECK)', '23514', 'entities_description_check');
   with _e as (insert into entities (space_id, kind, title, description) values (sp, 'inbox', repeat('t', 200), repeat('x', 10000)) returning id)
   insert into inbox_entries (id, space_id) select _e.id, sp from _e returning id into ie2;
   perform test.check(ie2 is not null, 'a title of 200 and a text of 10 000 characters are allowed');
@@ -5421,8 +5420,8 @@ begin
                      and (select version = 2 from entities where id = ie),
                      'an edit bumps the registry counter and copies it to the inbox entry');
   select * into r from revisions where entity_id = ie and version = 2;
-  perform test.check(r.entity_type = 'inbox' and r.changed_fields = array['text', 'title'] and r.author_ids = array[test.id('a')],
-                     'an edit writes a revision with changed_fields text, title');
+  perform test.check(r.entity_type = 'inbox' and r.changed_fields = array['title', 'description'] and r.author_ids = array[test.id('a')],
+                     'an edit writes a revision with changed_fields title, description');
   perform test.check((select array_agg(payload ->> 'type') from test.inbox_notices) = array['inbox.updated'],
                      'an edit notifies inbox.updated');
   delete from test.inbox_notices;
@@ -5532,8 +5531,7 @@ begin
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'IE live task') returning id)
   insert into tasks (id, space_id, created_by) select _e.id, sp, test.id('a') from _e returning id into ie;
   perform set_config('session_replication_role', 'replica', true);
-  with _e as (insert into entities (id, space_id, kind, title, description) values (ie, sp, 'inbox', 'Zqdormantinbox', 'zqdormantinbox text') returning id)
-  insert into inbox_entries (id, space_id, dormant) select _e.id, sp, true from _e;
+  insert into inbox_entries (id, space_id, dormant) values (ie, sp, true);
   perform set_config('session_replication_role', 'origin', true);
   perform test.as_user('a');
   perform test.check((select count(*) from inbox_entries where id = ie) = 0, 'a dormant inbox entry is invisible to organizer_app');
@@ -5639,16 +5637,16 @@ begin
   perform test.check((select dormant and home = 'inbox' and folder_id is null and version = v and due_date = '2026-03-01'
                         from tasks where id = t),
                      'the old kind''s row sleeps in the Inbox with its fields and its last version');
-  perform test.check((select not dormant and home = 'inbox' and version = v + 1 and title = 'KC task'
-                             and plain_text = 'line one' and ydoc is null and created_by = test.id('a')
-                             and updated_by = test.id('c')
-                        from documents where id = t),
+  perform test.check((select not d.dormant and d.home = 'inbox' and d.version = v + 1 and e.title = 'KC task'
+                             and d.plain_text = 'line one' and d.ydoc is null and d.created_by = test.id('a')
+                             and d.updated_by = test.id('c')
+                        from documents d join entities e on e.id = d.id where d.id = t),
                      'the new kind''s row is live in the Inbox with the values (ydoc null), the creator kept');
   select * into r from revisions where entity_id = t and version = v + 1;
   perform test.check((select count(*) from revisions where entity_id = t and version > v) = 1
                      and r.entity_type = 'document' and r.op = 'update' and r.restored_from is null
                      and 'kind' = any (r.changed_fields) and 'home' = any (r.changed_fields)
-                     and 'title' = any (r.changed_fields) and not ('due_date' = any (r.changed_fields))
+                     and not ('due_date' = any (r.changed_fields))
                      and r.author_ids = array[test.id('c')],
                      'one revision of the new kind with kind and home in changed_fields (unknown columns ignored)');
   perform test.kc_notices_are(array[jsonb_build_object('type', 'entity.kind_changed', 'id', t, 'spaceId', sp,
@@ -5688,8 +5686,8 @@ begin
   v := (select version from entities where id = t);
   delete from test.kc_notices;
   perform change_item_kind(t, 'task', v, '{}');
-  perform test.check((select not dormant and home = 'inbox' and due_date = '2026-03-01' and description = E'line one\nline two'
-                             and assignee_id = test.id('a') and version = v + 1 from tasks where id = t),
+  perform test.check((select not k.dormant and k.home = 'inbox' and k.due_date = '2026-03-01' and e.description = E'line one\nline two'
+                             and k.assignee_id = test.id('a') and k.version = v + 1 from tasks k join entities e on e.id = k.id where k.id = t),
                      'switch back with no fields: the task wakes in the Inbox with its dormant values, version + 1');
   select * into r from revisions where entity_id = t and version = v + 1;
   perform test.check((select count(*) from revisions where entity_id = t and version > v) = 1

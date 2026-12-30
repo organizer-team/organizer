@@ -102,7 +102,7 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     kind: 'kind',
     home: 'home',
     title: 'title',
-    text: 'text',
+    description: 'description',
     deleted_at: 'deletedAt',
     archived_at: 'archivedAt',
   },

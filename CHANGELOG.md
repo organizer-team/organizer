@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-30 · Fix all CI test suites for ADR-040
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/migrations/0012_shared_title_description.sql`, `db/tests.sql`): revoked `PUBLIC` execute privileges on `entity_archive_guard()`, `entity_meta_bump()`, `entity_meta_flush()`, and `entity_meta_pending(uuid)` so `organizer_collab` cannot execute non-`collab_*` functions; updated remaining `db/tests.sql` checks (`events.description`, `_title_trgm_idx`, `inbox_entries` CHECKs and `changed_fields`, dormant inserts, `entities` grants, and `change_item_kind` joins) for ADR-040.
+- API (`apps/api/src/content/archive.ts`, `apps/api/src/content/kind-change.ts`, `apps/api/src/content/history.ts`): joined `entities` to return `title` and `description` in `unarchiveRow` and `readLive` (fixing 500 `internal_error` on unarchive, kind change, escalate, and cross-kind restore); renamed `COLUMN_FIELDS.inbox.text` → `description` so revision diffs and 409 conflicts report `description`.
+- API tests (`apps/api/src/content/carry-over.test.ts` and 13 `apps/api/src/*.db.test.ts` files): updated `carrySource`/`carryOver` expectations, direct SQL inserts/queries, and `inbox-entries` `text` → `description` payloads for ADR-040.
+- Collab tests (`apps/collab/src/collab.db.test.ts`): updated direct SQL document/inbox inserts and title updates to write `entities` first.
+- Web Storybook & e2e (`apps/web/src/stories/Documents.stories.tsx`, `apps/web/e2e/mock.ts`, `storage-mock.ts`, `inbox.spec.ts`, `narrow.spec.ts`, `sheet-keyboard.spec.ts`, and 10 updated Playwright screenshots): added `description` to document/inbox mocks, updated `Type: Task, change` selectors, and regenerated document and inbox visual snapshots.
+
+**Verified**
+
+- `db/migrations` + `db/tests.sql` against `postgres:16` (exit 0; `ALL TESTS PASSED`)
+- `pnpm --filter @organizer/db test` with `DB_TEST_ADMIN_URL` (exit 0; 3 passed; 15 passed; 9.33s)
+- `pnpm --filter @organizer/api test` with `DB_TEST_ADMIN_URL` (exit 0; 43 passed; 551 passed; 29.94s)
+- `pnpm --filter @organizer/collab test` with `DB_TEST_ADMIN_URL` (exit 0; 4 passed; 47 passed; 19.31s)
+- `pnpm --filter @organizer/web test` (exit 0; 64 passed; 943 passed; 53.65s)
+- `pnpm --filter @organizer/web build` (exit 0; 14s)
+- `pnpm --filter @organizer/web test-storybook` (exit 0; 29 passed; 552 passed; 45.05s)
+- `pnpm --filter @organizer/web e2e --workers=4` (exit 0; 247 passed, 3 skipped; 1.3m)
+- `pnpm deploy:test` (exit 0; 94 passed, 0 failed)
+- `pnpm lint && pnpm typecheck && pnpm format:check` (exit 0)
+
+**Open**
+
+- None.
+
 ## 2026-12-30 · Items: shared title and description in the entities registry
 
 Not committed yet.

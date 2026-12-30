@@ -927,7 +927,9 @@ describe.skipIf(!adminUrl)('links: routes, link_log, history, undo, lists (real 
       res = await call('POST', '/api/tasks', w.editor, { spaceId: w.space, title: 'Fail', linkTo });
       expect(err(res)).toEqual(expected);
     }
-    expect((await q(`select 1 from tasks where title = 'Fail'`)).rowCount).toBe(0);
+    expect(
+      (await q(`select 1 from entities where kind = 'task' and title = 'Fail'`)).rowCount,
+    ).toBe(0);
     expect(await logCount()).toBe(before);
     res = await call('POST', '/api/tasks', w.viewer, {
       spaceId: w.space,

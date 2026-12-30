@@ -740,8 +740,8 @@ describe.skipIf(!adminUrl)(
         const all = keys.map((k) => tk[k]!.id);
         const order = async (col: string, dir: string) => {
           const { rows } = await q(
-            `select id from tasks where id = any($1::uuid[])
-              order by status, ${col} ${dir} nulls last, id ${dir}`,
+            `select t.id from tasks t join entities e on e.id = t.id where t.id = any($1::uuid[])
+              order by t.status, ${col} ${dir} nulls last, t.id ${dir}`,
             [all],
           );
           return (rows as { id: string }[]).map((r) => r.id);
@@ -749,12 +749,12 @@ describe.skipIf(!adminUrl)(
         const expected: Record<string, string[]> = {
           'sort=due': dueOrder(keys),
           'sort=due&order=desc': dueOrder(keys, true),
-          'sort=updated': await order('updated_at', 'asc'),
-          'sort=updated&order=desc': await order('updated_at', 'desc'),
-          'sort=created': await order('created_at', 'asc'),
-          'sort=created&order=desc': await order('created_at', 'desc'),
-          'sort=title': await order('title collate "C"', 'asc'),
-          'sort=title&order=desc': await order('title collate "C"', 'desc'),
+          'sort=updated': await order('t.updated_at', 'asc'),
+          'sort=updated&order=desc': await order('t.updated_at', 'desc'),
+          'sort=created': await order('t.created_at', 'asc'),
+          'sort=created&order=desc': await order('t.created_at', 'desc'),
+          'sort=title': await order('e.title collate "C"', 'asc'),
+          'sort=title&order=desc': await order('e.title collate "C"', 'desc'),
         };
         // todo first, then in progress, then done; undated last inside the todo group in both orders
         const names = (xs: string[]) => xs.map((id) => keys.find((k) => tk[k]!.id === id));
