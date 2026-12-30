@@ -27,10 +27,11 @@ const ENTRY = uuid(8501);
 const rows = [
   inboxEntryItem(1, {
     title: 'Call about the gym membership',
-    text: 'Ask whether I can pause it for February.\nContract number is on the card in my wallet.',
+    description:
+      'Ask whether I can pause it for February.\nContract number is on the card in my wallet.',
     links: [{ id: area(1).id, title: 'Health', kind: 'area' }],
   }),
-  inboxEntryItem(2, { title: '', text: 'https://example.com/standing-desk-review' }),
+  inboxEntryItem(2, { title: '', description: 'https://example.com/standing-desk-review' }),
   { ...taskItem(3, { title: 'Renew bike insurance', dueDate: '2027-01-02' }), links: [] },
   { ...eventItem(4, { title: 'Dentist with Maya' }), links: [] },
   { ...docItem(5, { title: 'Ideas for the kitchen shelves' }), links: [] },

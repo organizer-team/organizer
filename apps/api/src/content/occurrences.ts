@@ -197,7 +197,7 @@ export async function writeExceptions(
     update events set exceptions = ${JSON.stringify(next)}::jsonb
      where id = ${row.id} returning *`.execute(trx);
   if (!rows[0]) throw new ApiError(403, 'forbidden');
-  return rows[0];
+  return { ...rows[0], title: row.title, description: row.description };
 }
 
 /**

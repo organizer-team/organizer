@@ -115,10 +115,8 @@ function applyFields(
   const v = { ...base };
   const f = fields as Record<string, unknown> & { [k: string]: unknown };
   if (f.title !== undefined) v.title = f.title;
-  if (to === 'inbox') {
-    if (f.text !== undefined) v.text = f.text;
-  } else if (to === 'task') {
-    if (f.description !== undefined) v.description = f.description;
+  if (f.description !== undefined) v.description = f.description;
+  if (to === 'task') {
     if (f.dueDate !== undefined) v.due_date = f.dueDate;
     if (f.assigneeId !== undefined) v.assignee_id = f.assigneeId;
     if (f.priority !== undefined) v.priority = f.priority;
@@ -142,7 +140,6 @@ function applyFields(
     } as unknown as RowOf['event'];
     const body = { baseVersion: 1, ...fields } as UpdateEventBody;
     const time = eventTimePatch(cur, body);
-    if (f.description !== undefined) v.description = f.description;
     if (f.location !== undefined) v.location = f.location;
     Object.assign(v, {
       all_day: cur.all_day,
@@ -243,7 +240,10 @@ export async function readLive(
   id: string,
 ): Promise<RowOf[ItemKind]> {
   const { rows } = await sql<RowOf[ItemKind]>`
-    select * from ${sql.table(TABLE[kind])} where id = ${id}`.execute(trx);
+    select t.*, e.title, e.description
+      from ${sql.table(TABLE[kind])} t
+      join entities e on e.id = t.id
+     where t.id = ${id}`.execute(trx);
   if (!rows[0]) throw notFound();
   return rows[0];
 }
@@ -283,7 +283,7 @@ export async function sendItem(
        set home = ${target.home}::item_home, folder_id = ${target.folderId}::uuid, position = ${position}
      where id = ${id} returning *`.execute(trx);
   if (!rows[0]) throw notFound();
-  return { row: rows[0], kind };
+  return { row: { ...rows[0], title: row.title, description: row.description }, kind };
 }
 
 /**

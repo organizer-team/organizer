@@ -174,7 +174,7 @@ describe.skipIf(!adminUrl)(
       id: string;
       spaceId: string;
       title: string;
-      text: string;
+      description: string;
       home: string;
       folderId: string | null;
       version: number;
@@ -196,11 +196,11 @@ describe.skipIf(!adminUrl)(
 
     it('creates an entry in the Inbox: empty title allowed, text, 201; viewer 403, non-member 404', async () => {
       const t = await team('create');
-      const e = await create(t.editor, { spaceId: t.space, text: 'Buy milk\nand bread' });
+      const e = await create(t.editor, { spaceId: t.space, description: 'Buy milk\nand bread' });
       expect(e).toMatchObject({
         spaceId: t.space,
         title: '',
-        text: 'Buy milk\nand bread',
+        description: 'Buy milk\nand bread',
         home: 'inbox',
         folderId: null,
         version: 1,
@@ -210,8 +210,8 @@ describe.skipIf(!adminUrl)(
         archivedBy: null,
       });
       const titled = await create(t.owner, { spaceId: t.space, title: '  Idea  ' });
-      expect([titled.title, titled.text]).toEqual(['Idea', '']);
-      expect(json(await call('GET', `/api/inbox-entries/${e.id}`, t.viewer)).text).toBe(
+      expect([titled.title, titled.description]).toEqual(['Idea', '']);
+      expect(json(await call('GET', `/api/inbox-entries/${e.id}`, t.viewer)).description).toBe(
         'Buy milk\nand bread',
       );
       const viewer = await call('POST', '/api/inbox-entries', t.viewer, { spaceId: t.space });
@@ -222,8 +222,12 @@ describe.skipIf(!adminUrl)(
       ).toBe(404);
       expect((await call('GET', `/api/inbox-entries/${e.id}`, stranger)).statusCode).toBe(404);
       expect(
-        (await call('PATCH', `/api/inbox-entries/${e.id}`, stranger, { baseVersion: 1, text: 'x' }))
-          .statusCode,
+        (
+          await call('PATCH', `/api/inbox-entries/${e.id}`, stranger, {
+            baseVersion: 1,
+            description: 'x',
+          })
+        ).statusCode,
       ).toBe(404);
     });
 
@@ -235,7 +239,7 @@ describe.skipIf(!adminUrl)(
         { folderId: null },
         { position: 'a0' },
         { title: 'x'.repeat(201) },
-        { text: 'x'.repeat(10001) },
+        { description: 'x'.repeat(10001) },
         { linkTo: [{ type: 'folder', id: t.space }] },
       ]) {
         const res = await call('POST', '/api/inbox-entries', t.owner, {
@@ -336,7 +340,7 @@ describe.skipIf(!adminUrl)(
       ).toBe(1);
 
       // POST /api/links: a project or area links an inbox entry (with or without to.type); a folder does not
-      const loose = await create(t.owner, { spaceId: t.space, text: 'loose\nsecond' });
+      const loose = await create(t.owner, { spaceId: t.space, description: 'loose\nsecond' });
       const linked = await call('POST', '/api/links', t.owner, {
         from: { type: 'project', id: project.id },
         to: { type: 'inbox', id: loose.id },
@@ -369,39 +373,43 @@ describe.skipIf(!adminUrl)(
 
     it('PATCH with baseVersion: merges other fields, 409 on the same field, 422 ahead; history and restore of a version', async () => {
       const t = await team('patch');
-      const e = await create(t.owner, { spaceId: t.space, title: 'One', text: 'first' });
+      const e = await create(t.owner, { spaceId: t.space, title: 'One', description: 'first' });
       const p1 = await call('PATCH', `/api/inbox-entries/${e.id}`, t.editor, {
         baseVersion: 1,
-        text: 'second',
+        description: 'second',
       });
-      expect([p1.statusCode, json(p1).version, json(p1).text]).toEqual([200, 2, 'second']);
+      expect([p1.statusCode, json(p1).version, json(p1).description]).toEqual([200, 2, 'second']);
       const merged = await call('PATCH', `/api/inbox-entries/${e.id}`, t.owner, {
         baseVersion: 1,
         title: 'Two',
       });
-      expect([merged.statusCode, json(merged).title, json(merged).text]).toEqual([
+      expect([merged.statusCode, json(merged).title, json(merged).description]).toEqual([
         200,
         'Two',
         'second',
       ]);
       const conflict = await call('PATCH', `/api/inbox-entries/${e.id}`, t.owner, {
         baseVersion: 1,
-        text: 'third',
+        description: 'third',
       });
       expect(conflict.statusCode).toBe(409);
       expect(conflict.json()).toMatchObject({
         error: 'conflict',
-        conflictingFields: ['text'],
-        current: { text: 'second' },
+        conflictingFields: ['description'],
+        current: { description: 'second' },
       });
       const ahead = await call('PATCH', `/api/inbox-entries/${e.id}`, t.owner, {
         baseVersion: 9,
-        text: 'x',
+        description: 'x',
       });
       expect(ahead.statusCode).toBe(422);
       expect(
-        (await call('PATCH', `/api/inbox-entries/${e.id}`, t.viewer, { baseVersion: 3, text: 'v' }))
-          .statusCode,
+        (
+          await call('PATCH', `/api/inbox-entries/${e.id}`, t.viewer, {
+            baseVersion: 3,
+            description: 'v',
+          })
+        ).statusCode,
       ).toBe(403);
 
       const revs = (await call('GET', `/api/inbox-entries/${e.id}/revisions`, t.viewer)).json() as {
@@ -409,13 +417,13 @@ describe.skipIf(!adminUrl)(
       };
       expect(revs.items.map((r) => [r.version, r.changedFields])).toEqual([
         [3, ['title']],
-        [2, ['text']],
+        [2, ['description']],
         [1, []],
       ]);
       const v1 = (await call('GET', `/api/inbox-entries/${e.id}/revisions/1`, t.viewer)).json() as {
         snapshot: Entry;
       };
-      expect([v1.snapshot.title, v1.snapshot.text, v1.snapshot.home]).toEqual([
+      expect([v1.snapshot.title, v1.snapshot.description, v1.snapshot.home]).toEqual([
         'One',
         'first',
         'inbox',
@@ -433,7 +441,7 @@ describe.skipIf(!adminUrl)(
       expect([
         restored.statusCode,
         json(restored).title,
-        json(restored).text,
+        json(restored).description,
         json(restored).version,
       ]).toEqual([200, 'One', 'first', 4]);
       const after = (
@@ -446,7 +454,7 @@ describe.skipIf(!adminUrl)(
 
     it('trash and restore; the trash list (section inbox), preview and delete forever', async () => {
       const t = await team('trash');
-      const e = await create(t.editor, { spaceId: t.space, text: '\n  First line  \nmore' });
+      const e = await create(t.editor, { spaceId: t.space, description: '\n  First line  \nmore' });
       expect((await call('DELETE', `/api/inbox-entries/${e.id}`, t.viewer)).statusCode).toBe(403);
       expect((await call('DELETE', `/api/inbox-entries/${e.id}`, t.editor)).statusCode).toBe(204);
       expect((await call('GET', `/api/inbox-entries/${e.id}`, t.editor)).statusCode).toBe(404);
@@ -459,7 +467,10 @@ describe.skipIf(!adminUrl)(
         expect.objectContaining({ type: 'inbox', id: e.id, title: '', firstLine: 'First line' }),
       ]);
       const preview = await call('GET', `/api/trash/inbox-entries/${e.id}`, t.viewer);
-      expect([preview.statusCode, json(preview).text]).toEqual([200, '\n  First line  \nmore']);
+      expect([preview.statusCode, json(preview).description]).toEqual([
+        200,
+        '\n  First line  \nmore',
+      ]);
       const back = await call('POST', `/api/inbox-entries/${e.id}/restore`, t.editor);
       expect([back.statusCode, json(back).home]).toEqual([200, 'inbox']);
       expect((await call('DELETE', `/api/inbox-entries/${e.id}`, t.editor)).statusCode).toBe(204);
@@ -494,7 +505,7 @@ describe.skipIf(!adminUrl)(
       expect([again.statusCode, again.json()]).toEqual([409, { error: 'archived' }]);
       const edit = await call('PATCH', `/api/inbox-entries/${e.id}`, t.owner, {
         baseVersion: 2,
-        text: 'x',
+        description: 'x',
       });
       expect([edit.statusCode, edit.json()]).toEqual([409, { error: 'archived' }]);
       const list = (
@@ -523,18 +534,23 @@ describe.skipIf(!adminUrl)(
       );
       const e = await create(t.owner, {
         spaceId: t.space,
-        text: 'note',
+        description: 'note',
         linkTo: [{ type: 'area', id: area.id }],
       });
       const inbox = (await call('GET', `/api/spaces/${t.space}/inbox`, t.viewer)).json() as {
-        items: { type: string; id: string; text?: string; links: { id: string; kind: string }[] }[];
+        items: {
+          type: string;
+          id: string;
+          description?: string;
+          links: { id: string; kind: string }[];
+        }[];
       };
       expect(inbox.items.map((i) => [i.type, i.id])).toEqual([
         ['inbox', e.id],
         ['task', task.id],
       ]);
       expect(inbox.items[0]).toMatchObject({
-        text: 'note',
+        description: 'note',
         links: [{ id: area.id, kind: 'area' }],
       });
       const counts = (await call('GET', `/api/spaces/${t.space}/counts`, t.viewer)).json() as {
@@ -550,7 +566,7 @@ describe.skipIf(!adminUrl)(
       const titled = await create(t.owner, { spaceId: t.space, title: 'Qwzinboxtitle' });
       const texted = await create(t.owner, {
         spaceId: t.space,
-        text: 'intro\nsome qwzinboxtext here',
+        description: 'intro\nsome qwzinboxtext here',
       });
       const r1 = (await call('GET', '/api/search?q=qwzinboxtitle', t.viewer)).json() as {
         items: { type: string; id: string; home: string; folderId: string | null }[];
@@ -595,7 +611,10 @@ describe.skipIf(!adminUrl)(
     it("the Activity feed shows an entry's create, edit and trash (target type inbox)", async () => {
       const t = await team('activity');
       const e = await create(t.owner, { spaceId: t.space, title: 'Feed' });
-      await call('PATCH', `/api/inbox-entries/${e.id}`, t.owner, { baseVersion: 1, text: 'more' });
+      await call('PATCH', `/api/inbox-entries/${e.id}`, t.owner, {
+        baseVersion: 1,
+        description: 'more',
+      });
       await call('DELETE', `/api/inbox-entries/${e.id}`, t.owner);
       const feed = (await call('GET', `/api/activity?spaceId=${t.space}`, t.viewer)).json() as {
         items: { kind: string; target: { type: string; id: string; state: string } | null }[];

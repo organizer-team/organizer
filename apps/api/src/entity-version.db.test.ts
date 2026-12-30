@@ -43,11 +43,14 @@ describe.skipIf(!adminUrl)('entity versions across sessions (real database)', ()
     return c;
   }
 
-  async function newTask(title: string): Promise<string> {
+  async function newTask(): Promise<string> {
     const c = await appTx();
     const { rows } = await c.query<{ id: string }>(
-      'insert into tasks (space_id, title) values ($1, $2) returning id',
-      [spaceId, title],
+      `with e as (
+         insert into entities (space_id, kind, title) values ($1, 'task', 'T') returning id
+       )
+       insert into tasks (id, space_id) select id, $1 from e returning id`,
+      [spaceId],
     );
     await c.query('commit');
     return rows[0]!.id;
@@ -106,9 +109,9 @@ describe.skipIf(!adminUrl)('entity versions across sessions (real database)', ()
   });
 
   it('a write holds the registry row lock until it commits', async () => {
-    const id = await newTask('Lock');
+    const id = await newTask();
     const a = await appTx();
-    await a.query(`update tasks set title = 'Lock A' where id = $1`, [id]);
+    await a.query(`update tasks set priority = 1 where id = $1`, [id]);
     const b = await connect(urlFor(adminUrl!, DB_NAME));
     clients.push(b);
     await b.query('begin');
@@ -121,13 +124,13 @@ describe.skipIf(!adminUrl)('entity versions across sessions (real database)', ()
   });
 
   it('two concurrent writes of one id get consecutive versions, the row a copy of the registry', async () => {
-    const id = await newTask('Race');
+    const id = await newTask();
     const a = await appTx();
     const b = await appTx();
-    await a.query(`update tasks set title = 'Race A' where id = $1`, [id]);
+    await a.query(`update tasks set priority = 1 where id = $1`, [id]);
     // b waits for a's row lock, then bumps the version a produced
     const bPid = (await b.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
-    const pending = b.query(`update tasks set description = 'from B' where id = $1`, [id]);
+    const pending = b.query(`update tasks set status = 'in_progress' where id = $1`, [id]);
     // b must be blocked on a's lock before a commits (polled, not a fixed wait)
     let blocked = false;
     for (let i = 0; i < 100 && !blocked; i++) {

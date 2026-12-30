@@ -19,7 +19,7 @@ export function sampleEvent(over: Partial<CalendarEvent> = {}): CalendarEvent {
     updatedBy: sampleMe.id,
     archivedAt: null,
     archivedBy: null,
-    home: 'inbox',
+    home: 'calendar',
     folderId: null,
     title: 'Dentist',
     description: '',

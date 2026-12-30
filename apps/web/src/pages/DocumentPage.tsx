@@ -48,7 +48,7 @@ import { OpenInTrash } from '../components/storage/OpenInTrash.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { cn } from '../lib/utils.ts';
 import { onLiveMessage } from '../live/live.ts';
-import { TextInput } from '../components/ui/field.tsx';
+import { TextInput, TitleArea } from '../components/ui/field.tsx';
 
 // The document page (plan section 5, step 6; DC-01…DC-10, VH-04, VH-05, CE-01): full width, the
 // title (metadata, PATCH with `baseVersion`), links, the connection state, the people in the
@@ -218,6 +218,70 @@ export function DocumentTitle({
           void onSave(t, at.current.version).finally(() => setPending(null));
         }}
         className="font-heading text-[40px] leading-[1.15] font-semibold text-heading"
+      />
+    </>
+  );
+}
+
+/**
+ * The document description (borderless, grows, plain text, ≤ 10 000): shown under the page title.
+ * Saved on blur (`PATCH /api/documents/:id` with `baseVersion`), Esc reverts.
+ */
+function DocumentDescription({
+  doc,
+  readOnly,
+  onSave,
+}: {
+  doc: DocumentMeta;
+  readOnly: boolean;
+  onSave: (description: string, baseVersion: number) => Promise<unknown>;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(doc.description);
+  const [pending, setPending] = useState<string | null>(null);
+  const at = useRef({ value: doc.description, version: doc.version, skip: false });
+  const shown = focused ? draft : (pending ?? doc.description);
+  if (readOnly && shown === '') return null;
+  return (
+    <>
+      <label htmlFor="document-description" className="sr-only">
+        Description
+      </label>
+      <TitleArea
+        id="document-description"
+        value={shown}
+        readOnly={readOnly}
+        placeholder="Add a description…"
+        onFocus={() => {
+          const value = pending ?? doc.description;
+          setFocused(true);
+          setDraft(value);
+          at.current = { value, version: doc.version, skip: false };
+        }}
+        onValue={setDraft}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            at.current.skip = true;
+            setDraft(at.current.value);
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={() => {
+          setFocused(false);
+          if (at.current.skip) {
+            at.current.skip = false;
+            return;
+          }
+          if (readOnly || draft === at.current.value) return;
+          if (Array.from(draft).length > 10000) {
+            showToast('At most 10 000 characters', { tone: 'error' });
+            return;
+          }
+          setPending(draft);
+          void onSave(draft, at.current.version).finally(() => setPending(null));
+        }}
+        className="border-0 bg-transparent px-0 py-0 text-base leading-relaxed text-muted placeholder:text-muted/70 focus-visible:ring-0"
       />
     </>
   );
@@ -539,6 +603,31 @@ function DocumentBody({
     }
   };
 
+  const saveDescription = async (description: string, baseVersion: number) => {
+    const unmark = markPending('document', doc.id);
+    setTitleSaves((n) => n + 1);
+    try {
+      const d = await api.request('PATCH', `/api/documents/${doc.id}`, {
+        body: { baseVersion, description },
+        schema: DocumentMeta,
+      });
+      qc.setQueryData(key, d);
+      void refreshDocument(qc, spaceId, '');
+    } catch (e) {
+      const c = conflictOf(e, DocumentMeta);
+      if (c) {
+        qc.setQueryData(key, c.current);
+        showToast(`Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`, {
+          tone: 'error',
+        });
+      } else showToast('Couldn’t save the description. Try again.', { tone: 'error' });
+      void qc.invalidateQueries({ queryKey: key, exact: true });
+    } finally {
+      setTitleSaves((n) => n - 1);
+      unmark();
+    }
+  };
+
   const refresh = () => void refreshDocument(qc, spaceId, doc.id);
 
   const saveVersion = async () => {
@@ -707,6 +796,11 @@ function DocumentBody({
           readOnly={!canEdit || archived || leaving || changingKind}
           autoFocus={state.focusTitle === true && canEdit}
           onSave={saveTitle}
+        />
+        <DocumentDescription
+          doc={doc}
+          readOnly={!canEdit || archived || leaving || changingKind}
+          onSave={saveDescription}
         />
       </header>
 

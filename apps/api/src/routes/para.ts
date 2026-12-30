@@ -93,7 +93,9 @@ async function loadTyped(
     const ids = refs.filter((r) => r.type === kind).map((r) => r.id);
     if (ids.length === 0) continue;
     const { rows } = await sql<RowOf[ItemKind]>`
-      select * from ${sql.table(TABLE[kind])} where id = any(${ids}::uuid[])`.execute(trx);
+      select t.*, e.title, e.description from ${sql.table(TABLE[kind])} t
+        join entities e on e.id = t.id
+       where t.id = any(${ids}::uuid[])`.execute(trx);
     const map = ITEM_MAP[kind] as (r: RowOf[ItemKind]) => object;
     for (const r of rows) out.set(r.id, { ...map(r), type: kind });
   }

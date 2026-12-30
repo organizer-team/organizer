@@ -85,18 +85,33 @@ describe.skipIf(!adminUrl)('item link queries use item_links_item_idx (real data
         [spaceId],
       );
       await c.query(
-        `insert into tasks (space_id, title) select $1, 'T' || g from generate_series(1, 400) g`,
+        `with e as (
+           insert into entities (space_id, kind, title)
+           select $1, 'task', 'T' || g from generate_series(1, 400) g
+           returning id
+         )
+         insert into tasks (id, space_id) select id, $1 from e`,
         [spaceId],
       );
       await c.query(
-        `insert into documents (space_id, title) select $1, 'D' || g from generate_series(1, 400) g`,
+        `with e as (
+           insert into entities (space_id, kind, title)
+           select $1, 'document', 'D' || g from generate_series(1, 400) g
+           returning id
+         )
+         insert into documents (id, space_id) select id, $1 from e`,
         [spaceId],
       );
       await c.query(
-        `insert into events (space_id, title, start_local, end_local, timezone, start_at, end_at, recurrence_end_at)
-         select $1, 'E' || g, '2026-01-01T10:00', '2026-01-01T11:00', 'UTC',
+        `with e as (
+           insert into entities (space_id, kind, title)
+           select $1, 'event', 'E' || g from generate_series(1, 100) g
+           returning id
+         )
+         insert into events (id, space_id, start_local, end_local, timezone, start_at, end_at, recurrence_end_at)
+         select id, $1, '2026-01-01T10:00', '2026-01-01T11:00', 'UTC',
                 '2026-01-01T10:00Z', '2026-01-01T11:00Z', '2026-01-01T11:00Z'
-           from generate_series(1, 100) g`,
+           from e`,
         [spaceId],
       );
       for (const table of ['tasks', 'documents', 'events']) {

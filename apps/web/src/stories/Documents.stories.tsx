@@ -30,6 +30,7 @@ const doc = (spaceId: string, over: object = {}) => ({
   home: 'resources',
   folderId: null,
   title: 'Trip notes',
+  description: '',
   position: 'a0',
   ...over,
 });

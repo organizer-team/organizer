@@ -93,21 +93,22 @@ export const DocumentMeta = z.object({
   ...EntityBase,
   ...HomeFields,
   title: z.string(),
+  description: z.string(),
   position: z.string(),
 });
 export type DocumentMeta = z.infer<typeof DocumentMeta>;
 
 /**
  * An inbox entry (capture-classify.md 4, the kind `inbox`): a captured note, always in the Inbox (no
- * folder). The title may be empty (shown as the first line of the text, else "Untitled"); `text` is
- * plain text (at most 10 000 characters, ADR-038), edited with `baseVersion` like a task.
+ * folder). The title may be empty (shown as the first line of the description, else "Untitled");
+ * `description` is plain text (at most 10 000 characters, ADR-038), edited with `baseVersion` like a task.
  */
 export const InboxEntry = z.object({
   ...EntityBase,
   home: z.literal('inbox'),
   folderId: z.null(),
   title: z.string(),
-  text: z.string(),
+  description: z.string(),
 });
 export type InboxEntry = z.infer<typeof InboxEntry>;
 
@@ -122,16 +123,16 @@ export function firstLineOf(text: string): string {
 
 /**
  * The label of an inbox entry wherever it is listed (capture-classify.md 4): its title, else the first
- * non-blank line of its text (`text`, or a list's `firstLine`), else "Untitled".
+ * non-blank line of its description (`description`, or a list's `firstLine`), else "Untitled".
  */
 export function inboxEntryLabel(entry: {
   title: string;
-  text?: string;
+  description?: string;
   firstLine?: string;
 }): string {
   const title = entry.title.trim();
   if (title !== '') return title;
-  return firstLineOf(entry.firstLine ?? entry.text ?? '') || 'Untitled';
+  return firstLineOf(entry.firstLine ?? entry.description ?? '') || 'Untitled';
 }
 
 /** Task statuses (D4: no `cancelled`). */
@@ -437,6 +438,7 @@ export const CreateDocumentBody = z
   .strictObject({
     spaceId: z.uuid(),
     title: DocumentTitle,
+    description: PlainDescription.optional(),
     position: Position.optional(),
     ...Placement,
   })
@@ -447,12 +449,12 @@ export type CreateDocumentBody = z.infer<typeof CreateDocumentBody>;
 export const UpdateDocumentBody = z.strictObject({
   baseVersion: BaseVersion,
   title: DocumentTitle.optional(),
+  description: PlainDescription.optional(),
 });
 export type UpdateDocumentBody = z.infer<typeof UpdateDocumentBody>;
 
-/** An inbox entry's text: plain text, at most 10 000 characters (ADR-038; Zod counts UTF-16 units). */
-// code points, as the database's char_length (ADR-038c)
-const InboxText = z
+/** Plain text description: at most 10 000 code points (ADR-038; Zod's .max counts UTF-16 units). */
+const InboxDescription = z
   .string()
   .refine((s) => Array.from(s).length <= 10000, { message: 'At most 10 000 characters' });
 
@@ -464,7 +466,7 @@ const InboxText = z
 export const CreateInboxEntryBody = z.strictObject({
   spaceId: z.uuid(),
   title: DocumentTitle.optional(),
-  text: InboxText.optional(),
+  description: InboxDescription.optional(),
   linkTo: z.array(LinkTarget).max(100).optional(),
 });
 export type CreateInboxEntryBody = z.infer<typeof CreateInboxEntryBody>;
@@ -472,7 +474,7 @@ export type CreateInboxEntryBody = z.infer<typeof CreateInboxEntryBody>;
 export const UpdateInboxEntryBody = z.strictObject({
   baseVersion: BaseVersion,
   title: DocumentTitle.optional(),
-  text: InboxText.optional(),
+  description: InboxDescription.optional(),
 });
 export type UpdateInboxEntryBody = z.infer<typeof UpdateInboxEntryBody>;
 
@@ -754,8 +756,8 @@ export const InboxEntryRevision = revisionDetail(InboxEntry);
 export const RevisionDetail = z.union([
   TaskRevision,
   EventRevision,
-  InboxEntryRevision,
   DocumentRevision,
+  InboxEntryRevision,
 ]);
 export type RevisionDetail = z.infer<typeof RevisionDetail>;
 
@@ -809,9 +811,12 @@ export const MAX_CARRIED_TEXT = 10000;
  */
 export const KindChangeInboxFields = z.strictObject({
   title: DocumentTitle.optional(),
-  text: InboxText.optional(),
+  description: InboxDescription.optional(),
 });
-export const KindChangeDocumentFields = z.strictObject({ title: DocumentTitle.optional() });
+export const KindChangeDocumentFields = z.strictObject({
+  title: DocumentTitle.optional(),
+  description: PlainDescription.optional(),
+});
 export const KindChangeTaskFields = z.strictObject({
   title: ItemTitle.optional(),
   description: PlainDescription.optional(),
@@ -858,7 +863,7 @@ export const KindChangeWarning = z.enum(['description_truncated']);
 export type KindChangeWarning = z.infer<typeof KindChangeWarning>;
 
 /** Any item in its kind's shape (the most specific shapes are tried first). */
-export const AnyItem = z.union([Task, CalendarEvent, InboxEntry, DocumentMeta]);
+export const AnyItem = z.union([Task, CalendarEvent, DocumentMeta, InboxEntry]);
 export type AnyItem = z.infer<typeof AnyItem>;
 
 /**

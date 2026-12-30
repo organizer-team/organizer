@@ -73,21 +73,42 @@ export const PATH = {
  * characters; '' when there is none. Lists that show only a title send it as `firstLine`, so a client
  * can label an entry without a title (`inboxEntryLabel` in `@organizer/shared`).
  */
-export const firstLineExpr = (alias = 't') =>
-  sql<string>`coalesce(left(btrim(substring(${sql.ref(`${alias}.text`)} from '[^\\n]*\\S[^\\n]*'), E' \\t\\r'), 200), '')`;
+export const firstLineExpr = (alias = 'e') =>
+  sql<string>`coalesce(left(btrim(substring(${sql.ref(`${alias}.description`)} from '[^\\n]*\\S[^\\n]*'), E' \\t\\r'), 200), '')`;
 
 export const ITEM_KINDS: readonly ItemKind[] = ['document', 'task', 'event', 'inbox'];
 export const isItemKind = (kind: Kind): kind is ItemKind =>
   kind === 'document' || kind === 'task' || kind === 'event' || kind === 'inbox';
 
+export interface EntityText {
+  title: string;
+  description: string;
+}
+
 export interface RowOf {
   project: Selectable<Projects>;
   area: Selectable<Areas>;
   folder: Selectable<Folders>;
-  document: Selectable<Documents>;
-  task: Selectable<Tasks>;
-  event: Selectable<Events>;
-  inbox: Selectable<InboxEntries>;
+  document: Selectable<Documents> & EntityText;
+  task: Selectable<Tasks> & EntityText;
+  event: Selectable<Events> & EntityText;
+  inbox: Selectable<InboxEntries> & EntityText;
+}
+
+/** Inserts the shared entities row (with title & description) before inserting a new item's kind row. */
+export async function insertItemEntity(
+  trx: Transaction<DB>,
+  kind: ItemKind,
+  spaceId: string,
+  title: string,
+  description = '',
+): Promise<string> {
+  const row = await trx
+    .insertInto('entities')
+    .values({ space_id: spaceId, kind, title, description })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return row.id;
 }
 
 type Loaded<K extends Kind> = RowOf[K] & { _live: boolean };
@@ -164,10 +185,17 @@ async function loadRow<K extends Kind>(
   id: string,
   lock = false,
 ): Promise<Loaded<K> | undefined> {
-  const { rows } = await sql<Loaded<K>>`
-    select t.*, ${visibleExpr(kind)} as "_live" from ${sql.table(TABLE[kind])} t
-     where t.id = ${id}
-     ${lock ? sql`for no key update of t` : sql``}`.execute(trx);
+  const { rows } = isItemKind(kind)
+    ? await sql<Loaded<K>>`
+        select t.*, e.title, e.description, ${visibleExpr(kind)} as "_live"
+          from ${sql.table(TABLE[kind])} t
+          join entities e on e.id = t.id
+         where t.id = ${id}
+         ${lock ? sql`for no key update of t` : sql``}`.execute(trx)
+    : await sql<Loaded<K>>`
+        select t.*, ${visibleExpr(kind)} as "_live" from ${sql.table(TABLE[kind])} t
+         where t.id = ${id}
+         ${lock ? sql`for no key update of t` : sql``}`.execute(trx);
   return rows[0];
 }
 
@@ -191,9 +219,15 @@ export async function getActive<K extends Kind>(
   kind: K,
   id: string,
 ): Promise<RowOf[K]> {
-  const { rows } = await sql<RowOf[K] & { _active: boolean }>`
-    select t.*, ${activeExpr(kind)} as "_active" from ${sql.table(TABLE[kind])} t
-     where t.id = ${id}`.execute(trx);
+  const { rows } = isItemKind(kind)
+    ? await sql<RowOf[K] & { _active: boolean }>`
+        select t.*, e.title, e.description, ${activeExpr(kind)} as "_active"
+          from ${sql.table(TABLE[kind])} t
+          join entities e on e.id = t.id
+         where t.id = ${id}`.execute(trx)
+    : await sql<RowOf[K] & { _active: boolean }>`
+        select t.*, ${activeExpr(kind)} as "_active" from ${sql.table(TABLE[kind])} t
+         where t.id = ${id}`.execute(trx);
   if (!rows[0]?._active) throw notFound();
   return rows[0];
 }
@@ -474,6 +508,35 @@ export async function patchRow<K extends Kind, Api>(
   const set = await buildSet(row);
   const entries = Object.entries(set);
   if (entries.length === 0) return row;
+  if (isItemKind(kind)) {
+    const entityEntries = entries.filter(([col]) => col === 'title' || col === 'description');
+    const kindEntries = entries.filter(([col]) => col !== 'title' && col !== 'description');
+    let title = (row as RowOf[ItemKind]).title;
+    let description = (row as RowOf[ItemKind]).description;
+    if (entityEntries.length > 0) {
+      const { rows: eRows } = await sql<{ title: string; description: string }>`
+        update entities
+           set ${sql.join(entityEntries.map(([col, value]) => sql`${sql.ref(col)} = ${value}`))}
+         where id = ${id} returning title, description`.execute(trx);
+      if (!eRows[0]) throw forbidden();
+      title = eRows[0].title;
+      description = eRows[0].description;
+    }
+    if (kindEntries.length > 0) {
+      const { rows } = await sql<RowOf[K]>`
+        update ${sql.table(TABLE[kind])}
+           set ${sql.join(kindEntries.map(([col, value]) => sql`${sql.ref(col)} = ${value}`))}
+         where id = ${id} returning *`.execute(trx);
+      if (!rows[0]) throw forbidden();
+      return { ...rows[0], title, description } as RowOf[K];
+    }
+    // Only title/description changed: flush t9_entity_revision now so updated_at, updated_by and
+    // version on the kind row are in sync before returning.
+    await sql`set constraints t9_entity_revision immediate`.execute(trx);
+    const updated = await loadRow(trx, kind, id);
+    if (!updated) throw forbidden();
+    return stripLive(updated);
+  }
   const { rows } = await sql<RowOf[K]>`
     update ${sql.table(TABLE[kind])}
        set ${sql.join(entries.map(([col, value]) => sql`${sql.ref(col)} = ${value}`))}
@@ -523,6 +586,10 @@ export async function restoreRow<K extends Kind>(
     update ${sql.table(TABLE[kind])} set deleted_at = null ${set}
      where id = ${id} and deleted_at is not null returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
+  if (isItemKind(kind)) {
+    const r = row as RowOf[ItemKind];
+    return { ...rows[0], title: r.title, description: r.description } as RowOf[K];
+  }
   return rows[0];
 }
 

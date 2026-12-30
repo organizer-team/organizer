@@ -666,9 +666,10 @@ describe.skipIf(!adminUrl)('PARA: projects, areas, folders, homes, moves (real d
     });
     expect(
       (
-        await q(`select count(*)::int as n from documents where space_id = $1 and title = 'x'`, [
-          t.space,
-        ])
+        await q(
+          `select count(*)::int as n from entities where space_id = $1 and kind = 'document' and title = 'x'`,
+          [t.space],
+        )
       ).rows[0],
     ).toEqual({ n: 0 });
   });

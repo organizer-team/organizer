@@ -1128,3 +1128,17 @@ condition in the feed query; no new table.
 
 Options considered: (1) an `edited` entry with `changedFields: ["kind"]` and no undo (rejected); (2) the
 new kind with undo on every entry (rejected for the stricter latest-only rule).
+
+
+## ADR-040: Title and description in the registry
+
+- **Status:** Accepted (2026-12-30)
+- **Context:** Each switchable item kind (`inbox_entries`, `documents`, `tasks`, `events`) kept its own `title` and `description`/`text` columns. Switching an item's kind copied them only on first creation; waking a dormant kind row showed its older title and description. Documents had no plain-text description.
+- **Decision:**
+  1. Move `title` (`text not null default ''`, trimmed, ≤ 200; non-empty required when `kind in ('task', 'event')`) and `description` (`text not null default ''`, plain text, ≤ 10 000) to `entities` for the four switchable item kinds (`inbox`, `document`, `task`, `event`). Projects, areas and folders keep their own columns.
+  2. Migration `0012_shared_title_description.sql` backfills `entities.title` and `entities.description` per item from the kind row changed most recently (`updated_at desc`, ties broken by the active kind `not dormant`), then drops the old columns and per-table trigram indexes (pre-migration dump required for rollback).
+  3. `organizer_app` gets column-level `INSERT (id, space_id, kind, title, description)` and `UPDATE (title, description)` on `entities` with RLS by space role (`editor`), `t1_archived` read-only guard, and `entity_meta_changes` + deferred `t9_entity_revision` so single or combined PATCHes produce one version bump and one revision with `title` and `description` in every snapshot.
+  4. `restore_revision` and cross-kind restore restore `title` and `description` on `entities` and map pre-0012 `inbox` snapshots (`text` → `description`).
+  5. `search_candidates` uses `entities_title_trgm_idx` (title pass, ranked first) and `entities_description_trgm_idx` alongside `documents_plain_text_trgm_idx` (text pass, excluding title matches).
+  6. API shapes keep `title` and `description` on all four item kinds (documents gain `description`; inbox entries rename `text` → `description` with no alias).
+- **Consequences:** Changing an item's kind never changes its title or description (decision 8 amended); documents have a plain-text description under the page title and in panels; search finds all four item kinds by title and description.

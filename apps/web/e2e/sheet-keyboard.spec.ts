@@ -107,7 +107,7 @@ test('Inbox panel: the focused title stays above the keyboard', async ({ page })
     folderId: null,
     position: 'a0',
     title: 'Call the plumber',
-    text: '',
+    description: '',
     links: [],
   };
   await mockApi(page, { inbox: [entry] });

@@ -31,11 +31,7 @@ export interface CarrySource {
 export function carrySource(kind: SwitchableKind, row: Record<string, unknown>): CarrySource {
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   const text =
-    kind === 'inbox'
-      ? str(row.text)
-      : kind === 'document'
-        ? str(row.plain_text)
-        : str(row.description);
+    kind === 'document' ? str(row.plain_text) || str(row.description) : str(row.description);
   let startDate: string | null = null;
   if (kind === 'event') {
     startDate =
@@ -95,31 +91,21 @@ export function carryOver(src: CarrySource, to: SwitchableKind, today: string): 
   const carried: string[] = [];
   const warnings: KindChangeWarning[] = [];
   const title = src.title.trim();
-  const cut = (text: string) => {
-    const r = truncateText(text);
-    if (r.truncated) warnings.push('description_truncated');
-    return r.text;
-  };
 
   if (to === 'inbox') {
-    values.title = title;
-    if (title !== '') carried.push('title');
-    values.text = cut(src.text);
-    if (src.text !== '') carried.push('text');
+    // title and description are shared on entities (0012); nothing to carry into inbox_entries
   } else if (to === 'document') {
-    // a document's title may be empty; the first line of the text fills it (ADR-038a)
-    const line = title === '' ? firstLineOf(src.text) : '';
-    values.title = title !== '' ? title : line;
-    if (values.title !== '') carried.push('title');
+    // title and description stay on entities; seed document blocks from description/text on first switch
     values.content = textToBlocks(src.text);
     values.plain_text = textToPlainText(src.text);
     if (src.text !== '') carried.push('content');
   } else {
-    const t = requiredTitle(title, src.text);
-    values.title = t.title;
-    if (title !== '' || t.fromText) carried.push('title');
-    values.description = cut(src.text);
-    if (src.text !== '') carried.push('description');
+    // tasks and events require a non-empty title (entities_title_required_check)
+    if (title === '') {
+      const t = requiredTitle(title, src.text);
+      values.title = t.title;
+      if (t.fromText) carried.push('title');
+    }
     if (to === 'task') {
       if (src.startDate !== null) {
         values.due_date = src.startDate;

@@ -55,9 +55,12 @@ describe.skipIf(!adminUrl)('recompute-events (real database)', () => {
     derived: [string, string, string | null],
   ) {
     const { rows } = await q(
-      `insert into events (space_id, title, start_local, end_local, timezone, rrule,
+      `with e as (
+         insert into entities (space_id, kind, title) values ($1, 'event', $2) returning id
+       )
+       insert into events (id, space_id, start_local, end_local, timezone, rrule,
                            start_at, end_at, recurrence_end_at, created_by)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
+       select id, $1, $3, $4, $5, $6, $7, $8, $9, $10 from e returning id`,
       [space, name, f.startLocal, f.endLocal, f.tz, f.rrule ?? null, ...derived, userId],
     );
     ids[name] = rows[0].id as string;

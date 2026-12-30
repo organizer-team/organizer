@@ -140,14 +140,19 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
   const W = sql.lit(SNIPPET_LENGTH);
   const L = sql.lit(Array.from(q.q).length);
   // `home`: an item's own home column; a folder lives in Resources; a project or area is its kind.
-  const part = (type: SearchItemType, table: string, folder: string | null, home: string) => sql`
-    select ${type}::text as type, t.id, t.space_id, t.title,
-           ${folder === null ? sql`null::uuid` : sql.ref(`t.${folder}`)} as folder_id,
-           ${home === 'column' ? sql`t.home::text` : sql`${home}::text`} as home,
-           ${type === 'task' ? sql`t.due_date::text` : sql`null::text`} as due_date,
-           ${type === 'task' ? sql`t.status::text` : sql`null::text`} as task_status,
-           ${type === 'inbox' ? firstLineExpr() : sql`null::text`} as first_line
-      from ${sql.table(table)} t where t.id = any(${ids}::uuid[])`;
+  const part = (type: SearchItemType, table: string, folder: string | null, home: string) => {
+    const isItem = type === 'document' || type === 'task' || type === 'event' || type === 'inbox';
+    return sql`
+      select ${type}::text as type, t.id, t.space_id, ${isItem ? sql`e.title` : sql`t.title`} as title,
+             ${folder === null ? sql`null::uuid` : sql.ref(`t.${folder}`)} as folder_id,
+             ${home === 'column' ? sql`t.home::text` : sql`${home}::text`} as home,
+             ${type === 'task' ? sql`t.due_date::text` : sql`null::text`} as due_date,
+             ${type === 'task' ? sql`t.status::text` : sql`null::text`} as task_status,
+             ${type === 'inbox' ? firstLineExpr('e') : sql`null::text`} as first_line
+        from ${sql.table(table)} t
+        ${isItem ? sql`join entities e on e.id = t.id` : sql``}
+       where t.id = any(${ids}::uuid[])`;
+  };
   const { rows } = await sql<SearchRow>`
     with recursive page (ord, type, id) as (
       select * from unnest(${page.map((_, i) => i)}::int[], ${page.map((c) => c.type)}::text[],
@@ -166,13 +171,18 @@ export async function search(trx: Transaction<DB>, q: SearchQuery): Promise<Sear
               union all ${part('inbox', 'inbox_entries', 'folder_id', 'column')}) x
           on x.id = p.id and x.type = p.type
     ),
-    -- the searched text of the page's documents (plain_text) and inbox entries (text, 0009)
+    -- the searched text of the page's items (entities.description, plus documents.plain_text)
     bodies as materialized (
-      select b.id, b.plain_text as body from documents b
-       where b.id in (select id from hits where type = 'document')
-      union all
-      select b.id, b.text from inbox_entries b
-       where b.id in (select id from hits where type = 'inbox')
+      select e.id,
+             case
+               when h.type = 'document' and strpos(lower(e.description), lower(${q.q})) = 0
+               then b.plain_text
+               else e.description
+             end as body
+        from hits h
+        join entities e on e.id = h.id
+        left join documents b on b.id = h.id and h.type = 'document'
+       where h.type in ('document', 'task', 'event', 'inbox')
     ),
     up (start_id, id, parent_id, title, depth) as (
       select f.id, f.id, f.parent_id, f.title, 0 from folders f
@@ -306,10 +316,15 @@ export async function resolveItems(
     { type: SearchItemType; title: string; space_id: string; state: string | null }
   >();
   if (visible.length > 0) {
-    const part = (type: SearchItemType, table: string) => sql`
-      select ${type}::text as type, t.id, t.title, t.space_id,
-             entity_state(${type}::entity_type, t.id) as state
-        from ${sql.table(table)} t where t.id = any(${visible}::uuid[])`;
+    const part = (type: SearchItemType, table: string) => {
+      const isItem = type === 'document' || type === 'task' || type === 'event' || type === 'inbox';
+      return sql`
+        select ${type}::text as type, t.id, ${isItem ? sql`e.title` : sql`t.title`} as title, t.space_id,
+               entity_state(${type}::entity_type, t.id) as state
+          from ${sql.table(table)} t
+          ${isItem ? sql`join entities e on e.id = t.id` : sql``}
+         where t.id = any(${visible}::uuid[])`;
+    };
     const { rows } = await sql<{
       type: SearchItemType;
       id: string;

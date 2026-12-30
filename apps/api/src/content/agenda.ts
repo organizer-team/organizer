@@ -209,11 +209,11 @@ export async function loadAgenda(
   let taskRows: TaskRow[] = [];
   let completionRows: CompletionRow[] = [];
   if (types.has('tasks')) {
-    const cols = sql`t.id, t.title, t.status, t.due_date, t.completed_at, t.completed_by,
+    const cols = sql`t.id, e.title, t.status, t.due_date, t.completed_at, t.completed_by,
         t.repeat_rule is not null as is_routine, t.version, t.home, t.assignee_id,
         u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url,
         ${formerExpr} as assignee_former, count(*) over () as total`;
-    const from = sql`from tasks t left join users u on u.id = t.assignee_id
+    const from = sql`from tasks t join entities e on e.id = t.id left join users u on u.id = t.assignee_id
        where t.space_id = ${spaceId} and ${activeInList('task')}
          and ${personFilter(q, userId, sql`t.assignee_id`)}
          and ${linkFilter(q, sql`t.id`)}`;
@@ -232,18 +232,20 @@ export async function loadAgenda(
                      where c.task_id = t.id and c.completed_at = t.completed_at
                        and c.completed_at >= ${todayStart}::timestamptz
                        and c.completed_at < ${tomorrowStart}::timestamptz))
-        order by t.status <> 'done', t.completed_at, t.due_date, t.title collate "C", t.id limit ${cap})
+        order by t.status <> 'done', t.completed_at, t.due_date, e.title collate "C", t.id limit ${cap})
       union all
       (select 'tomorrow' as bucket, ${cols} ${from} ${done}
           and t.due_date = ${tomorrow}::date
-        order by t.status <> 'done', t.completed_at, t.due_date, t.title collate "C", t.id limit ${cap})`.execute(
+        order by t.status <> 'done', t.completed_at, t.due_date, e.title collate "C", t.id limit ${cap})`.execute(
       trx,
     ));
     if (showDone) {
       ({ rows: completionRows } = await sql<CompletionRow>`
         ${cte}
-        select c.id, c.task_id, t.title, c.completed_at, c.completed_by, c.due_date, t.home
-          from task_completions c join tasks t on t.id = c.task_id
+        select c.id, c.task_id, e.title, c.completed_at, c.completed_by, c.due_date, t.home
+          from task_completions c
+          join tasks t on t.id = c.task_id
+          join entities e on e.id = t.id
          where c.space_id = ${spaceId} and t.space_id = ${spaceId} and ${activeInList('task')}
            and c.completed_at >= ${todayStart}::timestamptz
            and c.completed_at < ${tomorrowStart}::timestamptz

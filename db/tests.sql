@@ -219,10 +219,12 @@ begin
   perform test.check((select count(*) from spaces) = 1, 'Alice sees only her own space');
   perform set_config('t.space_a', sp::text, false);
 
-  insert into documents (space_id, title) values (sp, 'Notes') returning id into d;
-  insert into tasks (space_id, title) values (sp, 'Write schema') returning id into t;
-  insert into events (space_id, title, start_at, end_at, start_local, end_local)
-    values (sp, 'Review', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Notes') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Write schema') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Review') returning id)
+  insert into events (id, space_id, start_at, end_at, start_local, end_local) select _e.id, sp, now(), now() + interval '1 hour', localtimestamp, localtimestamp from _e returning id into e;
   perform set_config('t.doc', d::text, false);
   perform set_config('t.task', t::text, false);
   perform set_config('t.event', e::text, false);
@@ -243,13 +245,15 @@ end $$;
 do $$
 declare t uuid := test.id('task'); r revisions;
 begin
-  update tasks set title = 'Write the schema', priority = 2 where id = t;
+  update entities set title = 'Write the schema' where id = t;
+  update tasks set priority = 2 where id = t;
   select * into r from revisions where entity_id = t and version = 2;
   perform test.check(r.op = 'update' and r.changed_fields = array['priority','title'],
                      'update bumps version and records changed_fields: ' || r.changed_fields::text);
   perform test.check((r.snapshot ->> 'title') = 'Write the schema', 'snapshot holds the full state after the change');
 
-  update tasks set title = 'Write the schema' where id = t;
+  update entities set title = 'Write the schema' where id = t;
+  set constraints t9_entity_revision immediate;
   perform test.check((select version from tasks where id = t) = 2, 'a no-op update does not create a version');
 
   update tasks set status = 'done', completed_at = now() where id = t;
@@ -266,7 +270,8 @@ end $$;
 do $$
 declare n int;
 begin
-  update tasks set title = 'Stale write' where id = test.id('task') and version = 1;
+  update entities set title = 'Stale write' where id = test.id('task') and version = 1;
+  set constraints t9_entity_revision immediate;
   get diagnostics n = row_count;
   perform test.check(n = 0, 'UPDATE ... WHERE version = <stale base> touches 0 rows (server answers 409)');
 end $$;
@@ -290,7 +295,8 @@ begin
   -- the checkpoint marker cannot be forged by organizer_app
   perform set_config('app.checkpoint', 'on', false);
   perform set_config('app.author_ids', test.id('b')::text, false);
-  update documents set title = title where id = d;
+  update entities set title = title where id = d;
+  set constraints t9_entity_revision immediate;
   perform test.check((select version from documents where id = d) = 1
                      and (select has_unversioned_changes from documents where id = d),
                      'organizer_app with app.checkpoint = on: an update creates no version and keeps the flag');
@@ -325,12 +331,13 @@ begin
                      'collab_create_checkpoint creates nothing when has_unversioned_changes is false');
   perform test.as_user('a');
 
-  update documents set title = 'Renamed notes' where id = d;
+  update entities set title = 'Renamed notes' where id = d;
+  set constraints t9_entity_revision immediate;
   perform test.check((select version from documents where id = d) = 3, 'metadata change on a document creates a version');
   select * into r from revisions where entity_id = d and version = 3;
   perform test.check(r.content is null and r.created_by = test.id('a') and r.contributor_ids = array[test.id('a')],
                      'a metadata revision stores content NULL, created_by and contributor_ids = {created_by}');
-  perform test.check((select title ilike '%nam%' from documents where id = d), 'title substring search (ILIKE) works');
+  perform test.check((select title ilike '%nam%' from entities where id = d), 'title substring search (ILIKE) works');
 end $$;
 
 -- ---------------------------------------------------------------- soft delete and restore
@@ -347,7 +354,7 @@ begin
   h := (select md5(string_agg(r::text, ',' order by version)) from revisions r where entity_id = t);
   n := restore_revision('task', t, 1);
   perform test.check(n = 6, 'restoring version 1 creates version 6');
-  perform test.check((select title from tasks where id = t) = 'Write schema' and (select status from tasks where id = t) = 'todo'
+  perform test.check((select title from entities where id = t) = 'Write schema' and (select status from tasks where id = t) = 'todo'
                      and (select completed_at is null from tasks where id = t),
                      'restored task has the state of version 1');
   perform test.check((select restored_from from revisions where entity_id = t and version = 6) = 1
@@ -360,8 +367,8 @@ begin
                      'restore leaves the older revisions unchanged');
   -- version 4 is the trashed state: restoring it brings back its fields, not the trash
   n := restore_revision('task', t, 4);
-  perform test.check(n = 7 and (select deleted_at is null and title = 'Write the schema' and status = 'done'
-                                  from tasks where id = t),
+  perform test.check(n = 7 and (select x.deleted_at is null and e.title = 'Write the schema' and x.status = 'done'
+                                  from tasks x join entities e on e.id = x.id where x.id = t),
                      'restore never changes deleted_at (trash is separate)');
   perform test.check(not exists (select 1 from revisions where entity_id = t and version = 7 and 'deleted_at' = any (changed_fields)),
                      'a restore revision does not list deleted_at');
@@ -378,7 +385,7 @@ declare d uuid := test.id('doc'); n int; v int := (select version from documents
 begin
   update documents set labels = '{x}', is_pinned = true where id = d;
   n := restore_revision('document', d, 2);
-  perform test.check(n = v + 2 and (select title from documents where id = d) = 'Notes',
+  perform test.check(n = v + 2 and (select title from entities where id = d) = 'Notes',
                      'document restore brings back the title of the version');
   perform test.check((select plain_text from documents where id = d) = 'hello world'
                      and (select ydoc from documents where id = d) = '\x010203'::bytea
@@ -399,7 +406,7 @@ begin
   perform test.check((select count(*) from tasks) = 0 and (select count(*) from documents) = 0
                      and (select count(*) from revisions where space_id = test.id('space_a')::uuid) = 0,
                      'Bob cannot read Alice''s data or history');
-  perform test.fails(format('insert into tasks (space_id, title) values (%L, %L)',
+  perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''task'', %L)',
                             test.id('space_a'), 'intruder'),
                      'Bob cannot insert into Alice''s space', '42501', 'row-level security policy');
   perform test.fails('select keycloak_sub from users', 'app role cannot read keycloak_sub', '42501', 'permission denied');
@@ -539,7 +546,8 @@ begin
                      'a new space gets space_id = id and its creator as owner');
   perform test.fails(format('update spaces set space_id = %L where id = %L', test.id('space_a'), team),
                      'spaces.space_id is generated and cannot be written', '428C9');
-  insert into tasks (space_id, title) values (team, 'Team task') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'task', 'Team task') returning id)
+  insert into tasks (id, space_id) select _e.id, team from _e returning id into t;
   perform set_config('t.task_team', t::text, false);
 
   select * into r from create_invite(team, 'viewer', 'b@x.io', test.h('tok_b'));
@@ -592,7 +600,7 @@ begin
                      'a verified Bob joined as viewer');
   perform test.fails_c('select inspect_invite(test.h(''tok_b''))', 'inspect: a used invite', '22023', 'invite_used');
   perform test.check((select count(*) from tasks) = 1, 'viewer can read tasks');
-  perform test.fails(format('insert into tasks (space_id, title) values (%L, %L)',
+  perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''task'', %L)',
                             test.id('space_team'), 'viewer write'),
                      'viewer cannot insert', '42501', 'row-level security policy');
 end $$;
@@ -600,7 +608,8 @@ end $$;
 do $$
 declare n int;
 begin
-  update tasks set title = 'hacked' where id = test.id('task_team');
+  update entities set title = 'hacked' where id = test.id('task_team');
+  set constraints t9_entity_revision immediate;
   get diagnostics n = row_count;
   perform test.check(n = 0, 'viewer cannot update (0 rows)');
   perform test.fails_c('select accept_invite(test.h(''tok_b''))', 'invite cannot be used twice', '22023', 'invite_used');
@@ -614,7 +623,8 @@ do $$
 declare t2 uuid;
 begin
   perform accept_invite(test.h('tok_c'));
-  insert into tasks (space_id, title) values (test.id('space_team'), 'by Carol') returning id into t2;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'task', 'by Carol') returning id)
+  insert into tasks (id, space_id) select _e.id, test.id('space_team') from _e returning id into t2;
   perform test.check((select created_by from tasks where id = t2) = test.id('c'), 'editor can create; author recorded');
   perform set_config('t.task_c', t2::text, false);
   perform test.fails(format('delete from tasks where id = %L', t2), 'editor cannot hard-delete (no DELETE grant)',
@@ -632,29 +642,29 @@ declare other_space uuid := test.id('space_team'); x uuid;
 begin
 
   insert into folders (space_id, title) values (other_space, 'Team folder') returning id into x;
-  perform test.fails(format('insert into documents (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''wrong folder'')',
+  perform test.fails(format('insert into documents (space_id, home, folder_id) values (%L, ''resources'', %L)',
                             test.id('space_a'), x),
                      'document cannot point to a folder of another space', '23503', 'documents_space_id_folder_id_fkey');
-  perform test.fails(format('insert into documents (space_id, home, folder_id, title) values (%L, ''inbox'', %L, ''inbox in folder'')',
+  perform test.fails(format('insert into documents (space_id, home, folder_id) values (%L, ''inbox'', %L)',
                             other_space, x),
                      'an Inbox item cannot have a folder', '23514', 'documents_home_check');
   -- homes per kind (0008): tasks inbox | tasks, events inbox | calendar, documents inbox | resources;
   -- tasks and events never have a folder
-  perform test.fails(format('insert into tasks (space_id, home, title) values (%L, ''resources'', ''task in Resources'')', other_space),
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%L, ''task'', ''task in Resources'') returning id) insert into tasks (id, space_id, home) select _e.id, %L, ''resources'' from _e', other_space, other_space),
                      'a task cannot live in Resources', '23514', 'tasks_home_check');
-  perform test.fails(format('insert into tasks (space_id, home, folder_id, title) values (%L, ''tasks'', %L, ''task in folder'')', other_space, x),
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%L, ''task'', ''task in folder'') returning id) insert into tasks (id, space_id, home, folder_id) select _e.id, %L, ''tasks'', %L from _e', other_space, other_space, x),
                      'a task cannot live in a folder', '23514', 'tasks_home_check');
-  perform test.fails(format('insert into tasks (space_id, home, title) values (%L, ''calendar'', ''task in Calendar'')', other_space),
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%L, ''task'', ''task in Calendar'') returning id) insert into tasks (id, space_id, home) select _e.id, %L, ''calendar'' from _e', other_space, other_space),
                      'a task cannot live in the Calendar', '23514', 'tasks_home_check');
-  perform test.fails(format('insert into events (space_id, home, title, start_at, end_at, start_local, end_local) values (%L, ''resources'', ''e'', now(), now(), localtimestamp, localtimestamp)', other_space),
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%L, ''event'', ''e'') returning id) insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, %L, ''resources'', now(), now(), localtimestamp, localtimestamp from _e', other_space, other_space),
                      'an event cannot live in Resources', '23514', 'events_home_check');
-  perform test.fails(format('insert into events (space_id, home, title, start_at, end_at, start_local, end_local) values (%L, ''tasks'', ''e'', now(), now(), localtimestamp, localtimestamp)', other_space),
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%L, ''event'', ''e'') returning id) insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, %L, ''tasks'', now(), now(), localtimestamp, localtimestamp from _e', other_space, other_space),
                      'an event cannot live in Tasks', '23514', 'events_home_check');
-  perform test.fails(format('insert into documents (space_id, home, title) values (%L, ''tasks'', ''doc in Tasks'')', other_space),
+  perform test.fails(format('insert into documents (space_id, home) values (%L, ''tasks'')', other_space),
                      'a document cannot live in Tasks', '23514', 'documents_home_check');
   perform test.fails(format('update tasks set space_id = %L where id = %L', other_space, test.id('task')),
                      'space_id is immutable', '23514', 'space_id is immutable');
-  perform test.fails_c(format('insert into tasks (space_id, title, assignee_id) values (%L, %L, %L)',
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', %2$L) returning id) insert into tasks (id, space_id, assignee_id) select _e.id, %1$L, %3$L from _e',
                               test.id('space_a'), 'bad assignee', test.id('d')),
                        'assignee must be a member of the space', '23514', 'not_a_member');
 
@@ -674,9 +684,9 @@ end $$;
 
 do $$
 begin
-  perform test.fails(format('insert into events (space_id, title, start_at, end_at, start_local, end_local) values (%L, ''bad'', now(), now() - interval ''1 hour'', localtimestamp, localtimestamp)',
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''event'', ''bad'') returning id) insert into events (id, space_id, start_at, end_at, start_local, end_local) select _e.id, %1$L, now(), now() - interval ''1 hour'', localtimestamp, localtimestamp from _e',
                             test.id('space_a')), 'event end cannot be before start', '23514', 'events_check');
-  perform test.fails(format('insert into tasks (space_id, title, status) values (%L, ''x'', ''done'')',
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, status) select _e.id, %1$L, ''done'' from _e',
                             test.id('space_a')), 'done task requires completed_at', '23514', 'tasks_check');
 end $$;
 
@@ -718,21 +728,23 @@ declare sp uuid := test.id('space_team'); t uuid;
 begin
   perform test.check(enum_range(null::task_status)::text = '{todo,in_progress,done}',
                      'task_status is todo, in_progress, done (no cancelled)');
-  perform test.fails(format('insert into tasks (space_id, title, status) values (%L, ''x'', ''cancelled'')', sp),
+  perform test.fails(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, status) select _e.id, %1$L, ''cancelled'' from _e', sp),
                      'cancelled is not a task status', '22P02');
   perform test.check((select data_type from information_schema.columns
                        where table_schema = 'public' and table_name = 'tasks' and column_name = 'due_date') = 'date'
                      and not exists (select 1 from information_schema.columns
                                       where table_schema = 'public' and table_name = 'tasks' and column_name = 'due_at'),
                      'tasks have due_date (a date), no due_at');
-  insert into tasks (space_id, title, due_date) values (sp, 'Dated', '2027-01-31') returning id into t;
-  perform test.check((select due_date = date '2027-01-31' and description = '' from tasks where id = t),
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Dated') returning id)
+  insert into tasks (id, space_id, due_date) select _e.id, sp, '2027-01-31' from _e returning id into t;
+  perform test.check((select x.due_date = date '2027-01-31' and e.description = '' from tasks x join entities e on e.id = x.id where x.id = t),
                      'a task stores its due date as a date; the description defaults to empty text');
-  update tasks set description = repeat('é', 10000) where id = t;
-  perform test.check((select char_length(description) = 10000 from tasks where id = t),
+  update entities set description = repeat('é', 10000) where id = t;
+  set constraints t9_entity_revision immediate;
+  perform test.check((select char_length(description) = 10000 from entities where id = t),
                      'a task description of 10000 characters is accepted');
-  perform test.fails_c(format('update tasks set description = repeat(''x'', 10001) where id = %L', t),
-                       'a task description of 10001 characters is rejected', '23514', 'tasks_description_check');
+  perform test.fails_c(format('update entities set description = repeat(''x'', 10001) where id = %L', t),
+                       'a task description of 10001 characters is rejected', '23514', 'entities_description_check');
 end $$;
 
 -- ---------------------------------------------------------------- tasks: assignees, former members (i.9, D5)
@@ -741,21 +753,25 @@ end $$;
 do $$
 declare sp uuid := test.id('space_team'); t uuid; t2 uuid; t3 uuid; v int;
 begin
-  perform test.fails_c(format('insert into tasks (space_id, title, assignee_id) values (%L, ''x'', %L)', sp, test.id('d')),
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, assignee_id) select _e.id, %1$L, %2$L from _e', sp, test.id('d')),
                        'a task cannot be assigned to a non-member on insert', '23514', 'not_a_member');
-  insert into tasks (space_id, title, assignee_id) values (sp, 'Assigned to Carol', test.id('c')) returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Assigned to Carol') returning id)
+  insert into tasks (id, space_id, assignee_id) select _e.id, sp, test.id('c') from _e returning id into t;
   perform test.fails_c(format('update tasks set assignee_id = %L where id = %L', test.id('d'), t),
                        'a task cannot be reassigned to a non-member', '23514', 'not_a_member');
-  insert into tasks (space_id, title, assignee_id) values (test.id('space_a'), 'Mine', test.id('a'));
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_a'), 'task', 'Mine') returning id)
+  insert into tasks (id, space_id, assignee_id) select _e.id, test.id('space_a'), test.id('a') from _e;
   perform test.check(true, 'a task in my personal space can be assigned to me');
-  perform test.fails_c(format('insert into tasks (space_id, title, assignee_id) values (%L, ''x'', %L)',
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, assignee_id) select _e.id, %1$L, %2$L from _e',
                               test.id('space_a'), test.id('c')),
                        'a task in a personal space cannot be assigned to anyone else', '23514', 'not_a_member');
 
   -- Dave joins, is assigned, leaves
   perform test.add_member(sp, test.id('d'), 'editor');
-  insert into tasks (space_id, title, assignee_id) values (sp, 'Dave 1', test.id('d')) returning id into t2;
-  insert into tasks (space_id, title, assignee_id) values (sp, 'Dave 2', test.id('d')) returning id into t3;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Dave 1') returning id)
+  insert into tasks (id, space_id, assignee_id) select _e.id, sp, test.id('d') from _e returning id into t2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Dave 2') returning id)
+  insert into tasks (id, space_id, assignee_id) select _e.id, sp, test.id('d') from _e returning id into t3;
   perform set_config('t.task_dave', t2::text, false);
   delete from space_members where space_id = sp and user_id = test.id('d');
   perform test.check((select assignee_id = test.id('d') from tasks where id = t2),
@@ -763,8 +779,9 @@ begin
   perform test.check((select count(*) from space_former_members
                        where space_id = sp and user_id = test.id('d') and left_at = now()) = 1,
                      'removing a member records a former member row');
-  update tasks set title = 'Dave 2 edited' where id = t3;
-  perform test.check((select title = 'Dave 2 edited' and assignee_id = test.id('d') from tasks where id = t3),
+  update entities set title = 'Dave 2 edited' where id = t3;
+  set constraints t9_entity_revision immediate;
+  perform test.check((select e.title = 'Dave 2 edited' and x.assignee_id = test.id('d') from tasks x join entities e on e.id = x.id where x.id = t3),
                      'a task assigned to a former member can still be edited');
   update tasks set assignee_id = test.id('d'), priority = 1 where id = t3;
   perform test.check((select priority = 1 from tasks where id = t3),
@@ -774,7 +791,7 @@ begin
 
   -- restore_revision: a snapshot assignee who left is kept only while it is the current assignee
   v := restore_revision('task', t3, 1);
-  perform test.check((select title = 'Dave 2' and assignee_id = test.id('d') from tasks where id = t3),
+  perform test.check((select e.title = 'Dave 2' and x.assignee_id = test.id('d') from tasks x join entities e on e.id = x.id where x.id = t3),
                      'restore keeps a departed snapshot assignee who is still the current assignee');
   update tasks set assignee_id = test.id('c') where id = t2;
   v := restore_revision('task', t2, 1);
@@ -1203,9 +1220,11 @@ begin
                      'linking does not create a version of either end');
 
   -- document
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Doc') returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Doc') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into d;
   perform test.one_notice(test.n('document.created', d, sp, 1), 'document insert notifies document.created');
-  update documents set title = 'Doc 2' where id = d;
+  update entities set title = 'Doc 2' where id = d;
+  set constraints t9_entity_revision immediate;
   perform test.one_notice(test.n('document.updated', d, sp, 2), 'document metadata update notifies document.updated');
   perform test.as_admin();   -- content columns: only the table owner and the collab functions
   update documents set ydoc = '\x01'::bytea where id = d;
@@ -1219,7 +1238,8 @@ begin
                           'document checkpoint notifies document.updated with the new version');
 
   -- task
-  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Task') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Task') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t;
   perform test.one_notice(test.n('task.created', t, sp, 1), 'task insert notifies task.created');
   update tasks set priority = 3 where id = t;
   perform test.one_notice(test.n('task.updated', t, sp, 2), 'task update notifies task.updated');
@@ -1231,8 +1251,8 @@ begin
   perform test.one_notice(test.n('task.restored', t, sp, 4), 'restoring a task notifies task.restored');
 
   -- event
-  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
-    values (sp, 'calendar', 'Event', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Event') returning id)
+  insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, sp, 'calendar', now(), now() + interval '1 hour', localtimestamp, localtimestamp from _e returning id into e;
   perform test.one_notice(test.n('event.created', e, sp, 1), 'event insert notifies event.created');
   update events set location = 'Room 1' where id = e;
   perform test.one_notice(test.n('event.updated', e, sp, 2), 'event update notifies event.updated');
@@ -1406,10 +1426,12 @@ begin
   insert into projects (space_id, title) values (sp, 'L4') returning id into pr;
   insert into areas (space_id, title) values (sp, 'L4') returning id into ar;
   insert into folders (space_id, title) values (sp, 'L4') returning id into f;
-  insert into documents (space_id, title) values (sp, 'L4') returning id into d;
-  insert into tasks (space_id, title) values (sp, 'L4') returning id into t;
-  insert into events (space_id, title, start_at, end_at, start_local, end_local)
-    values (sp, 'L4', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'L4') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'L4') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'L4') returning id)
+  insert into events (id, space_id, start_at, end_at, start_local, end_local) select _e.id, sp, now(), now() + interval '1 hour', localtimestamp, localtimestamp from _e returning id into e;
   s2 := gen_random_uuid();
   insert into spaces (id, title, created_by) values (s2, 'L4 space', b);
   perform test.check((select (created_by, updated_by) = (a, a) from projects where id = pr)
@@ -1447,25 +1469,25 @@ declare sp uuid := test.id('space_team'); b uuid := test.id('b'); c text; tbl te
 begin
   foreach c in array array['content', 'ydoc', 'has_unversioned_changes', 'unversioned_contributor_ids',
                            'plain_text', 'content_updated_at'] loop
-    perform test.fails(format('insert into documents (space_id, title, %I) select %L, ''x'', %I from documents limit 1',
+    perform test.fails(format('insert into documents (space_id, %I) select %L, %I from documents limit 1',
                               c, sp, c),
                        format('organizer_app cannot supply documents.%s on insert', c), '42501', 'permission denied');
   end loop;
   foreach tbl in array array['projects', 'areas', 'folders', 'documents', 'tasks'] loop
-    perform test.fails(format('insert into %I (space_id, title, archived_at) values (%L, ''x'', now())', tbl, sp),
+    perform test.fails(format('insert into %I (space_id, archived_at) values (%L, now())', tbl, sp),
                        format('organizer_app cannot supply %s.archived_at on insert', tbl), '42501', 'permission denied');
-    perform test.fails(format('insert into %I (space_id, title, deleted_at) values (%L, ''x'', now())', tbl, sp),
+    perform test.fails(format('insert into %I (space_id, deleted_at) values (%L, now())', tbl, sp),
                        format('organizer_app cannot supply %s.deleted_at on insert', tbl), '42501', 'permission denied');
     foreach c in array array['created_by', 'updated_by', 'deleted_by', 'archived_by'] loop
-      perform test.fails(format('insert into %I (space_id, title, %I) values (%L, ''x'', %L)', tbl, c, sp, b),
+      perform test.fails(format('insert into %I (space_id, %I) values (%L, %L)', tbl, c, sp, b),
                          format('organizer_app cannot supply %s.%s on insert', tbl, c), '42501', 'permission denied');
     end loop;
-    perform test.fails(format('insert into %I (space_id, title, version, created_at) values (%L, ''x'', 7, now())', tbl, sp),
+    perform test.fails(format('insert into %I (space_id, version, created_at) values (%L, 7, now())', tbl, sp),
                        format('organizer_app cannot supply %s.version or created_at on insert', tbl), '42501', 'permission denied');
   end loop;
-  perform test.fails(format('insert into events (space_id, title, start_at, end_at, start_local, end_local, archived_at) values (%L, ''x'', now(), now(), localtimestamp, localtimestamp, now())', sp),
+  perform test.fails(format('insert into events (space_id, start_at, end_at, start_local, end_local, archived_at) values (%L, now(), now(), localtimestamp, localtimestamp, now())', sp),
                      'organizer_app cannot supply events.archived_at on insert', '42501', 'permission denied');
-  perform test.fails(format('insert into tasks (space_id, title, home_changed_at) values (%L, ''x'', now())', sp),
+  perform test.fails(format('insert into tasks (space_id, home_changed_at) values (%L, now())', sp),
                      'organizer_app cannot supply tasks.home_changed_at on insert', '42501', 'permission denied');
   perform test.fails('insert into spaces (title, deleted_at) values (''x'', now())',
                      'organizer_app cannot supply spaces.deleted_at on insert', '42501', 'permission denied');
@@ -1492,16 +1514,17 @@ begin
                        'a whitespace-only title is rejected', '23514', 'areas_title_check');
   perform test.fails_c(format('insert into folders (space_id, title) values (%L, %L)', sp, repeat('x', 201)),
                        'a title has at most 200 code points', '23514', 'folders_title_check');
-  perform test.fails_c(format('insert into tasks (space_id, title) values (%L, '''')', sp),
-                       'a task needs a title', '23514', 'tasks_title_check');
-  perform test.fails_c(format('insert into documents (space_id, title) values (%L, ''x '')', sp),
-                       'a document title is trimmed too', '23514', 'documents_title_check');
+  perform test.fails_c(format('insert into entities (space_id, kind, title) values (%L, ''task'', '''')', sp),
+                       'a task needs a title', '23514', 'entities_title_required_check');
+  perform test.fails_c(format('insert into entities (space_id, kind, title) values (%L, ''document'', ''x '')', sp),
+                       'a document title is trimmed too', '23514', 'entities_title_check');
   perform test.fails_c(format('insert into spaces (title) values (''Team '')'),
                        'a space title is trimmed', '23514', 'spaces_title_check');
   perform test.fails_c(format('insert into areas (space_id, title, description) values (%L, ''A'', %L)', sp, repeat('x', 10001)),
                        'a description has at most 10 000 code points', '23514', 'areas_description_check');
-  insert into documents (space_id, title) values (sp, '');
-  perform test.check(exists (select 1 from documents where space_id = sp and title = ''), 'a document title may be empty');
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', '') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e;
+  perform test.check(exists (select 1 from entities where space_id = sp and kind = 'document' and title = ''), 'a document title may be empty');
   perform test.check(not exists (select 1 from information_schema.columns
                                   where table_schema = 'public' and table_name = 'areas' and column_name = 'parent_id'),
                      'areas are flat (no parent_id)');
@@ -1554,7 +1577,8 @@ begin
   insert into areas (space_id, title) values (sp, 'Linked') returning id into ar;
   insert into folders (space_id, title) values (sp, 'Linked') returning id into f;
   -- a document: folders link documents only (0008)
-  insert into documents (space_id, home, title) values (sp, 'resources', 'Linked') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Linked') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into t;
   select id into other_t from tasks where id = test.id('task');                 -- Alice's personal space
   insert into areas (space_id, title) values (test.id('space_a'), 'Personal area') returning id into other_ar;
 
@@ -1680,16 +1704,23 @@ begin
   insert into folders (space_id, title) values (sp, 'Rules F') returning id into f;
   insert into folders (space_id, title) values (sp, 'Rules G') returning id into g;
   insert into folders (space_id, parent_id, title) values (sp, g, 'Rules Sub') returning id into sub;
-  insert into documents (space_id, home, title) values (sp, 'resources', 'Root') returning id into t;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'In F') returning id into t_in;
-  insert into documents (space_id, title) values (sp, 'Inbox') returning id into t_inbox;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub 2') returning id into t_sub2;
-  insert into documents (space_id, home, title) values (sp, 'resources', 'Doc') returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Root') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'In F') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_in;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Inbox') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e returning id into t_inbox;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'In Sub') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub from _e returning id into t_sub;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'In Sub 2') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub from _e returning id into t_sub2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Doc') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into d;
   -- folders link documents only (0008): a task or an event (never in Resources) is refused
-  insert into tasks (space_id, home, title) values (sp, 'tasks', 'A task') returning id into t_task;
-  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
-    values (sp, 'calendar', 'An event', now(), now(), localtimestamp, localtimestamp) returning id into t_event;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'A task') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t_task;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'An event') returning id)
+  insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, sp, 'calendar', now(), now(), localtimestamp, localtimestamp from _e returning id into t_event;
   perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t_task),
                        'a folder cannot link a task', '23514', 'link_folder_target');
   perform test.fails_c(format('insert into item_links (space_id, folder_id, item_id) values (%L, %L, %L)', sp, f, t_event),
@@ -1768,7 +1799,8 @@ begin
                      and (select count(*) from item_links where project_id = pr) = 1
                      and (select count(*) from link_log) = n,
                      'restoring a project version leaves its links and the link log unchanged');
-  update documents set title = 'Root renamed' where id = t;
+  update entities set title = 'Root renamed' where id = t;
+  set constraints t9_entity_revision immediate;
   perform restore_revision('document', t, 1);
   perform test.check((select count(*) from link_log) = n
                      and not exists (select 1 from item_links where id = l),
@@ -1821,11 +1853,14 @@ declare sp uuid := test.id('space_team'); p uuid; q uuid; d uuid; t uuid; tp uui
 begin
   insert into folders (space_id, title) values (sp, 'Projects') returning id into p;
   insert into folders (space_id, parent_id, title) values (sp, p, 'Project X') returning id into q;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', q, 'Spec') returning id into d;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', q, 'Build X') returning id into t;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', p, 'Plan') returning id into tp;
-  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
-    values (sp, 'calendar', 'Kickoff', now(), now() + interval '1 hour', localtimestamp, localtimestamp) returning id into e;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Spec') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', q from _e returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Build X') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', q from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Plan') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', p from _e returning id into tp;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Kickoff') returning id)
+  insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, sp, 'calendar', now(), now() + interval '1 hour', localtimestamp, localtimestamp from _e returning id into e;
   insert into folders (space_id, title) values (test.id('space_a'), 'Personal folder') returning id into pf;
   perform set_config('t.folder_p', p::text, false);
   perform set_config('t.folder_q', q::text, false);
@@ -1860,7 +1895,8 @@ end $$;
 do $$
 declare tp uuid := test.id('doc_plan'); r revisions;
 begin
-  update documents set title = 'Plan 2' where id = tp;
+  update entities set title = 'Plan 2' where id = tp;
+  set constraints t9_entity_revision immediate;
   perform test.check((select home_changed_at from documents where id = tp) = current_setting('t.doc_plan_arrived')::timestamptz,
                      'home_changed_at does not change while home stays');
   update documents set home = 'inbox', folder_id = null where id = tp;
@@ -1947,11 +1983,13 @@ begin
   insert into projects (space_id, title) values (sp, 'Carol project');
   insert into areas (space_id, title) values (sp, 'Carol area');
   insert into folders (space_id, title) values (sp, 'Carol folder') returning id into x;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', x, 'Carol doc');
-  insert into events (space_id, home, title, start_at, end_at, start_local, end_local) values (sp, 'calendar', 'Carol event', now(), now(), localtimestamp, localtimestamp);
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Carol doc') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', x from _e;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Carol event') returning id)
+  insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, sp, 'calendar', now(), now(), localtimestamp, localtimestamp from _e;
   perform test.check((select count(*) from projects where title = 'Carol project') + (select count(*) from areas where title = 'Carol area')
                      + (select count(*) from folders where id = x) + (select count(*) from documents where folder_id = x)
-                     + (select count(*) from events where title = 'Carol event') = 5,
+                     + (select count(*) from entities where kind = 'event' and title = 'Carol event') = 5,
                      'editor can insert projects, areas, folders, documents and events');
 end $$;
 
@@ -1960,12 +1998,15 @@ declare n1 int; n2 int; n3 int; n4 int; n5 int;
 begin
   update areas set title = 'Carol area 2' where title = 'Carol area';
   get diagnostics n1 = row_count;
-  update documents set title = 'Carol doc 2' where title = 'Carol doc';
+  update entities set title = 'Carol doc 2' where title = 'Carol doc';
   get diagnostics n2 = row_count;
-  update tasks set title = 'Build X 2' where id = test.id('task_team');
+  set constraints t9_entity_revision immediate;
+  update entities set title = 'Build X 2' where id = test.id('task_team');
   get diagnostics n3 = row_count;
-  update events set title = 'Carol event 2' where title = 'Carol event';
+  set constraints t9_entity_revision immediate;
+  update entities set title = 'Carol event 2' where title = 'Carol event';
   get diagnostics n4 = row_count;
+  set constraints t9_entity_revision immediate;
   update projects set title = 'Carol project 2' where title = 'Carol project';
   get diagnostics n5 = row_count;
   perform test.check(n1 = 1 and n2 = 1 and n3 = 1 and n4 = 1 and n5 = 1,
@@ -1990,15 +2031,15 @@ begin
                      'viewer cannot insert areas', '42501', 'row-level security policy');
   perform test.fails(format('insert into folders (space_id, title) values (%L, ''v'')', sp),
                      'viewer cannot insert folders', '42501', 'row-level security policy');
-  perform test.fails(format('insert into documents (space_id, title) values (%L, ''v'')', sp),
+  perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''document'', ''v'')', sp),
                      'viewer cannot insert documents', '42501', 'row-level security policy');
-  perform test.fails(format('insert into events (space_id, title, start_at, end_at, start_local, end_local) values (%L, ''v'', now(), now(), localtimestamp, localtimestamp)', sp),
+  perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''event'', ''v'')', sp),
                      'viewer cannot insert events', '42501', 'row-level security policy');
   perform test.zero_rows(format('update folders set title = ''v'' where id = %L', test.id('folder_p')), 'viewer cannot update folders');
   perform test.zero_rows(format('update projects set title = ''v'' where id = %L', test.id('project_launch')), 'viewer cannot update projects');
-  perform test.zero_rows(format('update documents set title = ''v'' where id = %L', test.id('doc_q')), 'viewer cannot update documents');
+  perform test.zero_rows(format('update entities set title = ''v'' where id = %L', test.id('doc_q')), 'viewer cannot update documents');
   perform test.zero_rows(format('update tasks set deleted_at = now() where id = %L', test.id('task_team')), 'viewer cannot trash tasks');
-  perform test.zero_rows(format('update events set title = ''v'' where id = %L', test.id('event_q')), 'viewer cannot update events');
+  perform test.zero_rows(format('update entities set title = ''v'' where id = %L', test.id('event_q')), 'viewer cannot update events');
   perform test.check((select count(*) from list_trash(sp)) >= 0, 'a viewer can list the trash (read only)');
   perform test.fails(format('select delete_forever(''document'', %L)', test.id('doc_x')),
                      'a viewer cannot delete forever', '42501', 'only an owner');
@@ -2070,11 +2111,16 @@ declare sp uuid := test.id('space_team'); f uuid; sub uuid; t uuid; t_f uuid; t_
 begin
   insert into folders (space_id, title) values (sp, 'Arch F') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Arch Sub') returning id into sub;
-  insert into tasks (space_id, title) values (sp, 'Arch inbox task') returning id into t;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Arch in F') returning id into t_f;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Arch in Sub') returning id into t_sub;
-  insert into documents (space_id, home, title) values (sp, 'resources', 'Arch doc') returning id into d;
-  insert into events (space_id, title, start_at, end_at, start_local, end_local) values (sp, 'Arch event', now(), now(), localtimestamp, localtimestamp) returning id into ev;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Arch inbox task') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Arch in F') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_f;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Arch in Sub') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub from _e returning id into t_sub;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Arch doc') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Arch event') returning id)
+  insert into events (id, space_id, start_at, end_at, start_local, end_local) select _e.id, sp, now(), now(), localtimestamp, localtimestamp from _e returning id into ev;
   insert into projects (space_id, title) values (sp, 'Arch project') returning id into pr;
   insert into areas (space_id, title) values (sp, 'Arch area') returning id into ar;
   perform set_config('t.arch_f', f::text, false);
@@ -2100,11 +2146,11 @@ begin
                      'the archive revision lists only archived_at');
   perform test.check(item_state('task', t) = 'archived' and not item_is_active('task', t),
                      'an archived item is archived (item_state) and not active');
-  perform test.fails_c(format('update tasks set title = ''x'' where id = %L', t),
+  perform test.fails_c(format('update entities set title = ''x'' where id = %L', t),
                        'an archived item cannot be edited', '55000', 'archived');
   perform test.fails_c(format('update tasks set position = ''a5'' where id = %L', t),
                        'an archived item cannot be moved', '55000', 'archived');
-  perform test.fails_c(format('update tasks set archived_at = null, title = ''x'' where id = %L', t),
+  perform test.fails_c(format('update tasks set archived_at = null, priority = 2 where id = %L', t),
                        'unarchiving cannot change other fields than the home', '55000', 'archived');
   perform test.fails_c(format('select restore_revision(''task'', %L, 1)', t),
                        'restoring a version of an archived object is refused', '55000', 'archived');
@@ -2115,7 +2161,7 @@ begin
   -- trashing and restoring an archived row is allowed; it stays archived
   update tasks set deleted_at = now() where id = t;
   perform test.check(item_state('task', t) = 'trashed', 'an archived item in the trash is trashed (trash wins)');
-  perform test.fails_c(format('update tasks set deleted_at = null, title = ''x'' where id = %L', t),
+  perform test.fails_c(format('update tasks set deleted_at = null, priority = 2 where id = %L', t),
                        'restoring from the trash cannot change other fields than the home', '55000', 'archived');
   update tasks set deleted_at = null where id = t;
   perform test.check((select archived_at is not null and archived_by = test.id('c') from tasks where id = t),
@@ -2141,7 +2187,7 @@ begin
   perform set_config('app.system_move', '', true);
   perform test.check((select home = 'tasks' from tasks where id = t), 'app.system_move is honoured for the table owner');
   perform set_config('app.system_move', 'on', true);
-  perform test.fails_c(format('update tasks set title = ''x'' where id = %L', t),
+  perform test.fails_c(format('update entities set title = ''x'' where id = %L', t),
                        'app.system_move exempts only the home fields', '55000', 'archived');
   perform set_config('app.system_move', '', true);
 end $$;
@@ -2159,13 +2205,13 @@ begin
                      'items under an archived folder are archived and not active');
   perform test.check((select archived_at is null from documents where id = test.id('arch_t_sub')),
                      'archiving a folder marks only the folder');
-  perform test.fails_c(format('update documents set title = ''x'' where id = %L', test.id('arch_t_sub')),
+  perform test.fails_c(format('update entities set title = ''x'' where id = %L', test.id('arch_t_sub')),
                        'an item under an archived folder is read only', '55000', 'archived');
   perform test.fails_c(format('update folders set title = ''x'' where id = %L', sub),
                        'a subfolder of an archived folder is read only', '55000', 'archived');
   perform test.fails_c(format('update folders set parent_id = null where id = %L', sub),
                        'a subfolder of an archived folder cannot be moved out', '55000', 'archived');
-  perform test.fails_c(format('insert into documents (space_id, home, folder_id, title) values (%L, ''resources'', %L, ''x'')',
+  perform test.fails_c(format('insert into documents (space_id, home, folder_id) values (%L, ''resources'', %L)',
                               test.id('space_team'), sub),
                        'no new item in an archived folder', '55000', 'archived');
   perform test.fails_c(format('insert into folders (space_id, parent_id, title) values (%L, %L, ''x'')', test.id('space_team'), f),
@@ -2198,7 +2244,8 @@ do $$
 declare f uuid; t uuid;
 begin
   insert into folders (space_id, title) values (test.id('space_team'), 'Arch to trash') returning id into f;
-  insert into documents (space_id, home, folder_id, title) values (test.id('space_team'), 'resources', f, 'Arch then trash') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'document', 'Arch then trash') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, test.id('space_team'), 'resources', f from _e returning id into t;
   update documents set archived_at = now() where id = t;
   update documents set deleted_at = now() where id = t;
   update folders set deleted_at = now() where id = f;
@@ -2233,7 +2280,8 @@ begin
   insert into projects (space_id, title) values (sp, 'Arch live project') returning id into pr2;
   insert into areas (space_id, title) values (sp, 'Arch live area') returning id into ar2;
   insert into folders (space_id, title) values (sp, 'Arch link folder') returning id into f;
-  insert into documents (space_id, home, title) values (sp, 'resources', 'Arch link task') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Arch link task') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into t;
   perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, pr, t),
                        'no link from an archived project', '55000', 'archived');
   perform test.fails_c(format('insert into project_areas (space_id, project_id, area_id) values (%L, %L, %L)', sp, pr2, ar),
@@ -2278,12 +2326,18 @@ begin
   insert into projects (space_id, title, status, completed_at) values (sp, 'Other (completed)', 'completed', now()) returning id into other;
   insert into areas (space_id, title) values (sp, 'Other archived') returning id into other_arch;
   insert into folders (space_id, title) values (sp, 'Dialog F') returning id into f;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Unique res') returning id into u_res;
-  insert into tasks (space_id, title) values (sp, 'Unique inbox') returning id into u_inbox;
-  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Shared') returning id into s_task;
-  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Shared with archived') returning id into s_arch;
-  insert into documents (space_id, home, title) values (sp, 'resources', 'Folder link only') returning id into f_only;
-  insert into tasks (space_id, title) values (sp, 'Trashed') returning id into trashed;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Unique res') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into u_res;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Unique inbox') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into u_inbox;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Shared') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into s_task;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Shared with archived') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into s_arch;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Folder link only') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into f_only;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Trashed') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into trashed;
   insert into item_links (space_id, project_id, item_id)
     select sp, pr, x from unnest(array[u_res, u_inbox, s_task, s_arch, f_only, trashed]) x;
   insert into item_links (space_id, project_id, item_id) values (sp, other, s_task);
@@ -2323,8 +2377,10 @@ declare sp uuid := test.id('space_team'); pr uuid; ar uuid; a uuid; b uuid; s uu
 begin
   -- archive: the unique items are archived (one revision each), the shared one is not
   insert into areas (space_id, title) values (sp, 'Dialog area') returning id into ar;
-  insert into tasks (space_id, home, title) values (sp, 'tasks', 'A') returning id into a;
-  insert into tasks (space_id, title) values (sp, 'B') returning id into b;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'A') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into a;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'B') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into b;
   insert into item_links (space_id, area_id, item_id) values (sp, ar, a), (sp, ar, b), (sp, ar, test.id('dialog_s_task'));
   select * into r from archive_container('area', ar, 1, 'archive');
   perform test.check(r.affected = 2 and r.shared = 1, 'archive_container archive: two affected, one shared');
@@ -2335,8 +2391,10 @@ begin
   -- inbox: the unique items move to the Inbox (one revision each)
   insert into projects (space_id, title) values (sp, 'Dialog inbox') returning id into pr;
   insert into folders (space_id, title) values (sp, 'Dialog F2') returning id into s;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', s, 'C') returning id into a;
-  insert into tasks (space_id, title) values (sp, 'D') returning id into b;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'C') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', s from _e returning id into a;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'D') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into b;
   insert into item_links (space_id, project_id, item_id) values (sp, pr, a), (sp, pr, b);
   select * into r from archive_container('project', pr, 1, 'inbox');
   perform test.check(r.affected = 1 and r.shared = 0, 'archive_container inbox: one moved (the Inbox item already is there)');
@@ -2436,8 +2494,8 @@ begin
                      and (select count(*) from revisions where entity_id = d) = n,
                      'collab_create_checkpoint of an archived document: no revision, same version, flag and member contributors kept (a former member, a tombstone, an unknown id and null dropped)');
   -- a tombstone is still the member of its own (trashed) personal space: the live-user guard drops it
-  insert into documents (space_id, title) values ((select id from spaces where created_by = gone and is_personal), 'Gone doc')
-    returning id into pd;
+  with _e as (insert into entities (space_id, kind, title) values ((select id from spaces where created_by = gone and is_personal), 'document', 'Gone doc') returning id)
+  insert into documents (id, space_id) select _e.id, (select id from spaces where created_by = gone and is_personal) from _e returning id into pd;
   perform collab_store_document(pd, '\x01'::bytea, '[]'::jsonb, '');
   update documents set archived_at = now() where id = pd;
   perform collab_create_checkpoint(pd, null, array[gone]);
@@ -2482,7 +2540,8 @@ end $$;
 do $$
 declare t uuid;
 begin
-  insert into tasks (space_id, home, title) values (test.id('space_team'), 'tasks', 'Assigned archived') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'task', 'Assigned archived') returning id)
+  insert into tasks (id, space_id, home) select _e.id, test.id('space_team'), 'tasks' from _e returning id into t;
   perform test.add_member(test.id('space_team'), test.id('d'), 'editor');
   update tasks set assignee_id = test.id('d') where id = t;
   update tasks set archived_at = now() where id = t;
@@ -2502,7 +2561,8 @@ begin
     returning id into u;
   perform test.add_member(sp, u, 'editor');
   insert into folders (space_id, title) values (sp, 'Arch assignee F') returning id into f;
-  insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned', u) returning id into t_arch;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Arch assigned') returning id)
+  insert into tasks (id, space_id, assignee_id) select _e.id, sp, u from _e returning id into t_arch;
   update tasks set archived_at = now() - interval '1 hour' where id = t_arch;
   update folders set archived_at = now() - interval '1 hour' where id = f;
   select archived_at into at1 from tasks where id = t_arch;
@@ -2512,13 +2572,14 @@ begin
                      'deleting the account of the assignee of an archived task keeps the assignee (a tombstone), the task stays archived');
   perform test.check((select archived_at = at2 from folders where id = f),
                      'deleting the account of an assignee keeps an archived folder archived');
-  insert into tasks (space_id, title, assignee_id) values (sp, 'Arch assigned to Carol', test.id('c'));
-  update tasks set archived_at = now() where title = 'Arch assigned to Carol';
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Arch assigned to Carol') returning id)
+  insert into tasks (id, space_id, assignee_id) select _e.id, sp, test.id('c') from _e;
+  update tasks set archived_at = now() where id in (select id from entities where title = 'Arch assigned to Carol');
 end $$;
 select test.as_user('c');
 do $$
 begin
-  perform test.fails_c(format('update tasks set assignee_id = null where title = %L', 'Arch assigned to Carol'),
+  perform test.fails_c(format('update tasks set assignee_id = null where id in (select id from entities where title = %L)', 'Arch assigned to Carol'),
                        'organizer_app clearing the assignee of an archived task is refused (exemption is the table owner''s only)',
                        '55000', 'archived');
 end $$;
@@ -2533,10 +2594,14 @@ begin
   perform set_config('app.user_id', test.id('c')::text, false);
   insert into folders (space_id, title) values (sp, 'Purge F') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Purge Sub') returning id into sub;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden with F') returning id into t_hidden;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Trashed separately') returning id into t_sep;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In Sub') returning id into t_sub;
-  insert into tasks (space_id, title) values (sp, 'Archived long ago') returning id into t_old;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Hidden with F') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_hidden;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Trashed separately') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_sep;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'In Sub') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub from _e returning id into t_sub;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Archived long ago') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t_old;
   insert into projects (space_id, title) values (sp, 'Archived project long ago') returning id into p_old;
   update tasks set archived_at = now() - interval '400 days' where id = t_old;
   update projects set archived_at = now() - interval '400 days' where id = p_old;
@@ -2586,14 +2651,20 @@ begin
   insert into folders (space_id, title) values (sp, 'Big folder') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Nested') returning id into sub;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Trashed sub') returning id into sub2;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Hidden 1') returning id into t_hidden;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'Hidden 2') returning id into d_in;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Separately trashed') returning id into t_sep;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub2, 'In trashed sub') returning id into t_sub;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Hidden 1') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_hidden;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Hidden 2') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub from _e returning id into d_in;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Separately trashed') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_sep;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'In trashed sub') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub2 from _e returning id into t_sub;
   insert into projects (space_id, title) values (sp, 'Project 100%_\') returning id into pr;
   insert into areas (space_id, title) values (sp, 'Area') returning id into ar;
-  insert into tasks (space_id, title) values (sp, 'Linked inbox task') returning id into t_link;
-  insert into tasks (space_id, title) values (sp, 'Percent task') returning id into t_pct;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Linked inbox task') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t_link;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Percent task') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t_pct;
   insert into project_areas (space_id, project_id, area_id) values (sp, pr, ar);
   insert into item_links (space_id, project_id, item_id) values (sp, pr, t_link);
   insert into item_links (space_id, area_id, item_id) values (sp, ar, t_hidden);
@@ -2736,8 +2807,10 @@ declare sp uuid := test.id('space_tr'); f uuid; sub uuid; t_sep uuid; t_in uuid;
 begin
   insert into folders (space_id, title) values (sp, 'Folder 2') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Sub 2') returning id into sub;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 2') returning id into t_sep;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 2') returning id into t_in;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Sep 2') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_sep;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'In sub 2') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub from _e returning id into t_in;
   update documents set archived_at = now() where id = t_sep;
   update folders set archived_at = now() where id = sub;
   update documents set deleted_at = now() where id = t_sep;
@@ -2773,8 +2846,10 @@ begin
   perform set_config('app.user_id', test.id('c')::text, false);
   insert into folders (space_id, title) values (sp, 'Folder 3') returning id into f;
   insert into folders (space_id, parent_id, title) values (sp, f, 'Sub 3') returning id into sub;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', f, 'Sep 3') returning id into t_sep;
-  insert into documents (space_id, home, folder_id, title) values (sp, 'resources', sub, 'In sub 3') returning id into t_in;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Sep 3') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', f from _e returning id into t_sep;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'In sub 3') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, sp, 'resources', sub from _e returning id into t_in;
   update documents set archived_at = now() where id = t_sep;
   update folders set archived_at = now() where id = sub;
   update documents set deleted_at = now() - interval '50 days' where id = t_sep;
@@ -2860,16 +2935,16 @@ select test.as_user('a');
 do $$
 declare sp uuid := test.id('space_rt'); t uuid; d uuid; c1 uuid; c2 uuid; v int; n int;
 begin
-  perform test.fails_c(format('insert into tasks (space_id, title, repeat_rule) values (%L, ''x'', ''FREQ=DAILY'')', sp),
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, repeat_rule) select _e.id, %1$L, ''FREQ=DAILY'' from _e', sp),
                        'a rule needs repeat_start', '23514', 'routine_needs_start');
-  perform test.fails_c(format('insert into tasks (space_id, title, repeat_rule, repeat_start) values (%L, ''x'', ''FREQ=HOURLY'', ''2027-01-01'')', sp),
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, repeat_rule, repeat_start) select _e.id, %1$L, ''FREQ=HOURLY'', ''2027-01-01'' from _e', sp),
                        'an invalid rule is rejected by the CHECK', '23514', 'tasks_repeat_rule_check');
   -- grants: repeat_count and task_completions are not the app's to write
-  perform test.fails(format('insert into tasks (space_id, title, repeat_count) values (%L, ''x'', 3)', sp),
+  perform test.fails(format('insert into tasks (space_id, repeat_count) values (%L, 3)', sp),
                      'organizer_app cannot insert repeat_count', '42501', 'permission denied');
 
-  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
-    values (sp, 'Water plants', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Water plants') returning id)
+  insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t;
   perform set_config('t.rt_task', t::text, false);
   perform test.check((select repeat_count = 0 and repeat_mode = 'by_schedule' and version = 1 from tasks where id = t),
                      'a new routine has repeat_count 0 and mode by_schedule');
@@ -2885,7 +2960,7 @@ begin
   perform test.fails_c(format('update tasks set status = ''done'', completed_at = now() where id = %L', t),
                        'app.completing set by organizer_app has no effect', '23514', 'use_complete');
   perform set_config('app.completing', '', false);
-  perform test.fails_c(format('insert into tasks (space_id, title, status, completed_at, repeat_rule, repeat_start) values (%L, ''x'', ''done'', now(), ''FREQ=DAILY'', ''2027-01-01'')', sp),
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, status, completed_at, repeat_rule, repeat_start) select _e.id, %1$L, ''done'', now(), ''FREQ=DAILY'', ''2027-01-01'' from _e', sp),
                        'a routine cannot be inserted done', '23514', 'use_complete');
   update tasks set status = 'done', completed_at = now(), repeat_rule = null where id = t;
   perform test.check((select status = 'done' and repeat_rule is null from tasks where id = t),
@@ -2902,7 +2977,8 @@ begin
                        'complete_task with a stale baseVersion', '22023', 'base_version_stale');
   perform test.fails_c(format('select complete_task(%L, %s, ''2027-01-02'', false)', t, v + 1),
                        'complete_task with a baseVersion ahead', '22023', 'base_version_ahead');
-  insert into tasks (space_id, title) values (sp, 'Plain') returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Plain') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into d;
   perform test.fails_c(format('select complete_task(%L, 1, null, false)', d),
                        'complete_task on a task without a rule', '22023', 'not_a_routine');
 
@@ -2955,7 +3031,8 @@ begin
                      and not exists (select 1 from task_completions where id = c2)
                      and exists (select 1 from revisions where entity_id = t and version = v + 3),
                      'undo restores the state before as a new version and deletes the completion row');
-  update tasks set title = 'Water the plants' where id = t;
+  update entities set title = 'Water the plants' where id = t;
+  set constraints t9_entity_revision immediate;
   perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, c1, v + 4),
                        'undo after another edit of the task (version moved on)', '22023', 'base_version_stale');
 
@@ -3047,8 +3124,8 @@ select test.as_user('a');
 do $$
 declare t uuid := test.id('rt_task'); sp uuid := test.id('space_rt'); t2 uuid; v int;
 begin
-  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
-    values (sp, 'Second', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Second') returning id)
+  insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t2;
   perform complete_task(t2, 1, '2027-01-02', false);
   update tasks set deleted_at = now() where id = t;
   -- a marker forged before calling another security definer function is cleared there
@@ -3064,8 +3141,8 @@ begin
   perform empty_trash(sp);
   perform test.check(not exists (select 1 from task_completions where task_id = t2),
                      'empty_trash deletes the completions of the tasks it removes');
-  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
-    values (sp, 'Third', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Third') returning id)
+  insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t2;
   perform complete_task(t2, 1, '2027-01-02', false);
   perform set_config('t.rt_old', t2::text, false);
 end $$;
@@ -3081,8 +3158,8 @@ begin
   insert into users (keycloak_sub, email, idp_name) values ('sub-rt', 'rt@x.io', 'Rita') returning id into u;
   perform test.add_member(sp, u, 'editor');
   perform set_config('app.user_id', u::text, true);
-  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
-    values (sp, 'Rita''s', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id into t3;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Rita''s') returning id)
+  insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t3;
   perform complete_task(t3, 1, '2027-01-02', false);
   perform set_config('app.user_id', '', true);
   perform test.delete_account(u);
@@ -3114,11 +3191,10 @@ select test.as_admin();
 do $$
 declare t uuid; young uuid; pr uuid; ar uuid; old_space uuid; old_task uuid;
 begin
-  select id into t from tasks where title = 'by Carol';
+  select id into t from entities where kind = 'task' and title = 'by Carol';
   update tasks set deleted_at = now() - interval '40 days' where id = t;
-  insert into tasks (space_id, title, deleted_at)
-    values (test.id('space_team'), 'trashed recently', now() - interval '10 days')
-    returning id into young;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'task', 'trashed recently') returning id)
+  insert into tasks (id, space_id, deleted_at) select _e.id, test.id('space_team'), now() - interval '10 days' from _e returning id into young;
   -- folder P trashed long ago: purge removes it with its subfolder and every item in them (doc_plan
   -- and doc_x are not trashed themselves)
   -- links between ends that are trashed later: purge must not fail on them or on link_log
@@ -3132,8 +3208,8 @@ begin
   -- a trashed space with a folder, an item, a project linked to it, and its link log
   insert into spaces (title, created_by) values ('Old space', test.id('a')) returning id into old_space;
   insert into folders (space_id, title) values (old_space, 'F');
-  insert into documents (space_id, home, folder_id, title)
-    values (old_space, 'resources', (select id from folders where space_id = old_space), 'In old space') returning id into old_task;
+  with _e as (insert into entities (space_id, kind, title) values (old_space, 'document', 'In old space') returning id)
+  insert into documents (id, space_id, home, folder_id) select _e.id, old_space, 'resources', (select id from folders where space_id = old_space) from _e returning id into old_task;
   insert into projects (space_id, title) values (old_space, 'Old space project');
   insert into item_links (space_id, project_id, item_id)
     values (old_space, (select id from projects where space_id = old_space), old_task);
@@ -3176,7 +3252,8 @@ begin
   perform set_config('app.user_id', test.id('a')::text, false);
   insert into folders (space_id, title) values (sp, 'Doomed') returning id into f;
   insert into folders (space_id, title) values (sp, 'Kept') returning id into g;
-  insert into documents (space_id, title) values (sp, 'Survivor') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Survivor') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e returning id into t;
   update documents set home = 'resources', folder_id = f where id = t;        -- v2: in Doomed
   update documents set home = 'resources', folder_id = g where id = t;        -- v3: in Kept
   update documents set home = 'inbox', folder_id = null where id = t;         -- v4: Inbox
@@ -3185,9 +3262,10 @@ begin
   perform purge_trash(interval '30 days');
   perform test.check(not folder_exists(f) and folder_exists(g), 'folder_exists tells a purged folder from a live one');
   perform test.as_user('a');
-  update documents set title = 'Survivor 2' where id = t;                     -- v5
+  update entities set title = 'Survivor 2' where id = t;                     -- v5
+  set constraints t9_entity_revision immediate;
   n := restore_revision('document', t, 2);
-  perform test.check((select home = 'inbox' and folder_id is null and title = 'Survivor' and version = n from documents where id = t)
+  perform test.check((select d.home = 'inbox' and d.folder_id is null and e.title = 'Survivor' and d.version = n from documents d join entities e on e.id = d.id where d.id = t)
                      and (select restored_from = 2 from revisions where entity_id = t and version = n),
                      'restoring an item version whose folder was deleted forever restores it into the Inbox');
   perform test.as_admin();
@@ -3206,9 +3284,10 @@ declare sp uuid := test.id('space_team'); f uuid; t uuid; e uuid; n int;
 begin
   perform set_config('app.user_id', test.id('a')::text, false);
   insert into folders (space_id, title) values (sp, 'Old home') returning id into f;
-  insert into tasks (space_id, home, title) values (sp, 'tasks', 'Old snapshot task') returning id into t;
-  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
-    values (sp, 'calendar', 'Old snapshot event', now(), now(), localtimestamp, localtimestamp) returning id into e;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Old snapshot task') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Old snapshot event') returning id)
+  insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, sp, 'calendar', now(), now(), localtimestamp, localtimestamp from _e returning id into e;
   update tasks set home = 'inbox' where id = t;
   update events set home = 'inbox' where id = e;
   perform set_config('app.user_id', '', false);
@@ -3397,8 +3476,10 @@ begin
   perform set_config('app.user_id', test.id('c')::text, false);
   insert into spaces (title, created_by) values ('Collab space', test.id('c')) returning id into sp;
   perform test.add_member(sp, test.id('a'), 'editor');
-  insert into documents (space_id, title) values (sp, 'Co-edited') returning id into d;
-  insert into documents (space_id, title) values (sp, 'Trashed later') returning id into d2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Co-edited') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Trashed later') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e returning id into d2;
   perform set_config('app.user_id', '', false);
   perform set_config('t.collab_space', sp::text, false);
   perform set_config('t.collab_doc', d::text, false);
@@ -3411,7 +3492,7 @@ do $$
 declare d uuid := test.id('collab_doc'); sp uuid := test.id('collab_space'); v int; at timestamptz; n int;
 begin
   perform test.fails('select * from documents', 'organizer_collab cannot read documents directly', '42501');
-  perform test.fails(format('update documents set title = ''x'' where id = %L', d),
+  perform test.fails(format('update entities set title = ''x'' where id = %L', d),
                      'organizer_collab cannot update documents directly', '42501');
   perform test.fails('select * from revisions', 'organizer_collab cannot read revisions directly', '42501');
   perform test.fails('select purge_trash()', 'organizer_collab cannot execute other functions', '42501');
@@ -3468,7 +3549,8 @@ select test.as_user('c');
 do $$
 declare d uuid := test.id('collab_doc'); r documents;
 begin
-  update documents set title = 'Co-edited, renamed' where id = d;
+  update entities set title = 'Co-edited, renamed' where id = d;
+  set constraints t9_entity_revision immediate;
   select * into r from documents where id = d;
   perform test.check(r.version = 2 and r.has_unversioned_changes,
                      'a metadata change creates a version and does not touch has_unversioned_changes');
@@ -3479,7 +3561,8 @@ begin
   -- a forged author list is ignored outside a checkpoint
   perform set_config('app.author_ids', test.id('b')::text, false);
   perform set_config('app.revision_source', 'manual', false);
-  update documents set title = 'Renamed, forged authors' where id = test.id('collab_doc2');
+  update entities set title = 'Renamed, forged authors' where id = test.id('collab_doc2');
+  set constraints t9_entity_revision immediate;
   perform test.check((select author_ids = array[test.id('c')] and source = 'user' from revisions
                        where entity_id = test.id('collab_doc2') and version = 2),
                      'app.author_ids and app.revision_source set by organizer_app are ignored');
@@ -3490,7 +3573,8 @@ begin
   perform set_config('app.revision_created_by', test.id('a')::text, false);
   perform set_config('app.author_ids', test.id('a')::text, false);
   perform set_config('app.revision_source', 'manual', false);
-  update documents set title = 'Renamed with forged checkpoint settings' where id = test.id('collab_doc2');
+  update entities set title = 'Renamed with forged checkpoint settings' where id = test.id('collab_doc2');
+  set constraints t9_entity_revision immediate;
   perform test.check((select created_by = test.id('c') and author_ids = array[test.id('c')]
                              and contributor_ids = array[test.id('c')] and source = 'user'
                              and content is null and not ('content' = any (changed_fields))
@@ -3563,7 +3647,8 @@ begin
                      'a content restore checkpoint records op restore, restored_from and the requester');
   -- a metadata-only version (6, a rename) after content "one" (5), then new content "three" (7)
   perform set_config('app.user_id', test.id('c')::text, false);
-  update documents set title = 'Renamed again' where id = d;
+  update entities set title = 'Renamed again' where id = d;
+  set constraints t9_entity_revision immediate;
   perform set_config('app.user_id', '', false);
   set role organizer_collab;
   perform collab_store_document(d, '\x0e'::bytea, '[{"type":"paragraph","content":"three"}]', 'three');
@@ -3577,8 +3662,8 @@ end $$;
 do $$
 declare d uuid;
 begin
-  insert into documents (space_id, title, deleted_at) values (test.id('collab_space'), 'Trashed lock', now())
-    returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('collab_space'), 'document', 'Trashed lock') returning id)
+  insert into documents (id, space_id, deleted_at) select _e.id, test.id('collab_space'), now() from _e returning id into d;
   execute 'set local role organizer_collab';
   perform test.fails(format('select collab_lock_document_version(%L)', d),
                      'collab_lock_document_version: a trashed document', 'P0002');
@@ -3666,9 +3751,10 @@ select test.as_user('x');
 do $$
 declare t uuid; pr uuid; l uuid;
 begin
-  insert into tasks (space_id, title) values (test.id('space_team'), 'by Xavier')
-    returning id into t;
-  update tasks set title = 'by Xavier 2' where id = t;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'task', 'by Xavier') returning id)
+  insert into tasks (id, space_id) select _e.id, test.id('space_team') from _e returning id into t;
+  update entities set title = 'by Xavier 2' where id = t;
+  set constraints t9_entity_revision immediate;
   insert into projects (space_id, title) values (test.id('space_team'), 'by Xavier') returning id into pr;
   insert into item_links (space_id, project_id, item_id) values (test.id('space_team'), pr, t) returning id into l;
   perform set_config('t.link_x', l::text, false);
@@ -3701,7 +3787,8 @@ begin
   perform test.check(sp_b is not null, 'Bob has a personal space before deletion');
   perform set_config('app.user_id', test.id('b')::text, false);
   insert into projects (space_id, title) values (sp_b, 'Bob P') returning id into pr;
-  insert into tasks (space_id, title) values (sp_b, 'Bob T') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp_b, 'task', 'Bob T') returning id)
+  insert into tasks (id, space_id) select _e.id, sp_b from _e returning id into t;
   insert into item_links (space_id, project_id, item_id) values (sp_b, pr, t) returning id into l;
   perform set_config('app.user_id', '', false);
   perform test.check(exists (select 1 from link_log where link_id = l), 'Bob''s link is logged');
@@ -3727,14 +3814,14 @@ begin
                        where table_schema = 'public' and table_name = 'events'
                          and column_name in ('all_day', 'start_local', 'end_local', 'start_date', 'end_date',
                                              'timezone', 'rrule', 'exceptions', 'start_at', 'end_at',
-                                             'recurrence_end_at', 'recurrence', 'description'))
-                     = '{all_day,description,end_at,end_date,end_local,exceptions,recurrence_end_at,rrule,start_at,start_date,start_local,timezone}',
+                                             'recurrence_end_at', 'recurrence'))
+                     = '{all_day,end_at,end_date,end_local,exceptions,recurrence_end_at,rrule,start_at,start_date,start_local,timezone}',
                      'events have the local, date, zone, rule, exceptions and derived columns; no recurrence');
   perform test.check((select data_type from information_schema.columns
                        where table_schema = 'public' and table_name = 'events' and column_name = 'start_local')
                      = 'timestamp without time zone'
                      and (select data_type from information_schema.columns
-                           where table_schema = 'public' and table_name = 'events' and column_name = 'description')
+                           where table_schema = 'public' and table_name = 'entities' and column_name = 'description')
                      = 'text',
                      'start_local is a timestamp without zone; description is plain text');
   -- 0006 (dormant guard, capture-classify.md 2.3 layer 2): the predicate also excludes dormant rows
@@ -3768,7 +3855,7 @@ declare
   e2 uuid;
   bad text;
   v int;
-  ins constant text := 'insert into events (space_id, title, timezone, all_day, start_local, end_local, start_date, end_date, start_at, end_at) values (%L, ''x'', %L, %s, %L, %L, %L, %L, now(), now())';
+  ins constant text := 'with _e as (insert into entities (space_id, kind, title) values (%1$L, ''event'', ''x'') returning id) insert into events (id, space_id, timezone, all_day, start_local, end_local, start_date, end_date, start_at, end_at) select _e.id, %1$L, %2$L, %3$s, %4$L, %5$L, %6$L, %7$L, now(), now() from _e';
 begin
   perform test.fails_c(format(ins, sp, 'UTC', 'false', '2027-01-01 09:00', null, null, null),
                        'a timed event needs end_local', '23514', 'events_shape_check');
@@ -3782,13 +3869,13 @@ begin
                        'an all-day event ends on or after its first date', '23514', 'events_shape_check');
   perform test.fails_c(format(ins, sp, 'Mars/Base', 'false', '2027-01-01 09:00', '2027-01-01 10:00', null, null),
                        'an unknown time zone is rejected', '22023', 'unknown_timezone');
-  perform test.fails_c(format('insert into events (space_id, title, timezone, start_local, end_local) values (%L, ''x'', ''UTC'', localtimestamp, localtimestamp)', sp),
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''event'', ''x'') returning id) insert into events (id, space_id, timezone, start_local, end_local) select _e.id, %1$L, ''UTC'', localtimestamp, localtimestamp from _e', sp),
                        'the derived instants must be supplied (computed by the API)', '22023', 'event_fields');
 
-  insert into events (space_id, title, timezone, all_day, start_date, end_date, start_at, end_at, recurrence_end_at)
-    values (sp, 'Holiday', 'Europe/Amsterdam', true, '2027-07-01', '2027-07-03',
-            '2027-07-01 00:00Z', '2027-07-04 00:00Z', '2027-07-04 00:00Z') returning id into e;
-  perform test.check((select exceptions = '{}' and description = '' and rrule is null from events where id = e),
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Holiday') returning id)
+  insert into events (id, space_id, timezone, all_day, start_date, end_date, start_at, end_at, recurrence_end_at) select _e.id, sp, 'Europe/Amsterdam', true, '2027-07-01', '2027-07-03', '2027-07-01 00:00Z', '2027-07-04 00:00Z', '2027-07-04 00:00Z' from _e returning id into e;
+  perform test.check((select exceptions = '{}' and rrule is null from events where id = e)
+                     and (select description = '' from entities where id = e),
                      'an all-day event is accepted; exceptions default to {}, description to ''''');
   perform test.fails_c(format('update events set rrule = ''FREQ=HOURLY'' where id = %L', e),
                        'events.rrule must follow the grammar', '23514', 'events_rrule_check');
@@ -3798,14 +3885,15 @@ begin
   perform test.fails_c(format('update events set all_day = false, start_date = null, end_date = null, start_local = ''2027-07-01 09:00'', end_local = ''2027-07-01 10:00'' where id = %L', e),
                        'a timed event''s UNTIL is a local date-time', '23514', 'events_rrule_until_check');
   update events set rrule = null where id = e;
-  perform test.fails_c(format('insert into tasks (space_id, title, repeat_rule, repeat_start) values (%L, ''x'', ''FREQ=DAILY;UNTIL=20271231T000000'', current_date)', sp),
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, repeat_rule, repeat_start) select _e.id, %1$L, ''FREQ=DAILY;UNTIL=20271231T000000'', current_date from _e', sp),
                        'a task''s UNTIL is a date', '23514', 'tasks_rrule_until_check');
   perform test.fails_c(format('update events set timezone = ''Nowhere/Land'' where id = %L', e),
                        'changing to an unknown time zone is rejected', '22023', 'unknown_timezone');
-  perform test.fails_c(format('update events set description = repeat(''x'', 10001) where id = %L', e),
-                       'an event description of 10001 characters is rejected', '23514', 'events_description_check');
-  update events set description = repeat('é', 10000) where id = e;
-  perform test.check((select char_length(description) = 10000 from events where id = e),
+  perform test.fails_c(format('update entities set description = repeat(''x'', 10001) where id = %L', e),
+                       'an event description of 10001 characters is rejected', '23514', 'entities_description_check');
+  update entities set description = repeat('é', 10000) where id = e;
+  set constraints t9_entity_revision immediate;
+  perform test.check((select char_length(description) = 10000 from entities where id = e),
                      'an event description of 10000 characters is accepted');
   perform test.fails_c(format('update events set location = repeat(''x'', 201) where id = %L', e),
                        'an event location of 201 characters is rejected', '23514', 'events_location_check');
@@ -3850,10 +3938,8 @@ begin
   end loop;
   perform test.fails_c(format('update events set exceptions = jsonb_build_object(''2027-07-08'', jsonb_build_object(''fields'', jsonb_build_object(''description'', repeat(''x'', 10001)))) where id = %L', e),
                        'an override description of 10001 characters is rejected', '23514', 'events_exceptions_check');
-  insert into events (space_id, title, timezone, start_local, end_local, start_at, end_at, rrule)
-    values (sp, 'Weekly', 'UTC', '2027-07-05 09:00', '2027-07-05 10:00', '2027-07-05 09:00Z',
-            '2027-07-05 10:00Z', 'FREQ=WEEKLY')
-    returning id into e2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Weekly') returning id)
+  insert into events (id, space_id, timezone, start_local, end_local, start_at, end_at, rrule) select _e.id, sp, 'UTC', '2027-07-05 09:00', '2027-07-05 10:00', '2027-07-05 09:00Z', '2027-07-05 10:00Z', 'FREQ=WEEKLY' from _e returning id into e2;
   perform test.check(is_valid_exception_time('2028-02-29', true) and is_valid_exception_time('2027-12-31T23:59', false)
                      and not is_valid_exception_time('2027-04-31', true),
                      'is_valid_exception_time: leap day and month ends');
@@ -3934,7 +4020,7 @@ begin
                                   join pg_namespace n on n.oid = c.relnamespace
                                   where n.nspname = 'public' and a.atttypid = 'tsvector'::regtype and not a.attisdropped),
                      'no tsvector column is left');
-  foreach t in array array['projects', 'areas', 'folders', 'documents', 'tasks', 'events'] loop
+  foreach t in array array['projects', 'areas', 'folders', 'entities'] loop
     perform test.check(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = t
                                  and indexname = t || '_title_trgm_idx'
                                  and indexdef like '%USING gin (title gin_trgm_ops)%'),
@@ -3958,9 +4044,11 @@ select test.check((select prosecdef from pg_proc where oid = 'public.resolve_ite
 do $$
 declare v_space uuid := (select id from spaces where is_personal and created_by = test.id('a')); v uuid;
 begin
-  insert into documents (space_id, title) values (v_space, 'Resolve me') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (v_space, 'document', 'Resolve me') returning id)
+  insert into documents (id, space_id) select _e.id, v_space from _e returning id into v;
   perform set_config('t.resolve_doc', v::text, false);
-  insert into tasks (space_id, title) values (v_space, 'Resolve task') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (v_space, 'task', 'Resolve task') returning id)
+  insert into tasks (id, space_id) select _e.id, v_space from _e returning id into v;
   perform set_config('t.resolve_task', v::text, false);
 end $$;
 select test.as_user('a');
@@ -4046,26 +4134,32 @@ begin
   insert into folders (space_id, title, position) values (team, 'Hidden', 'a1') returning id into ft;
   insert into folders (space_id, parent_id, title, position) values (team, ft, 'needle sub', 'a0') returning id into ft2;
   perform set_config('t.sc_ft2', ft2::text, false);
-  insert into documents (space_id, title, position) values (team, 'Needle doc', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'document', 'Needle doc') returning id)
+  insert into documents (id, space_id, position) select _e.id, team, 'a0' from _e returning id into v;
   perform set_config('t.sc_d1', v::text, false);
-  insert into documents (space_id, title, position) values (team, 'Text only', 'a1') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'document', 'Text only') returning id)
+  insert into documents (id, space_id, position) select _e.id, team, 'a1' from _e returning id into v;
   perform set_config('t.sc_d2', v::text, false);
-  insert into documents (space_id, title, position) values (team, 'needle trashed', 'a2') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'document', 'needle trashed') returning id)
+  insert into documents (id, space_id, position) select _e.id, team, 'a2' from _e returning id into v;
   perform set_config('t.sc_d3', v::text, false);
   update documents set deleted_at = now() where id = v;
-  insert into documents (space_id, home, folder_id, title, position) values (team, 'resources', ft2, 'needle in a trashed folder', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'document', 'needle in a trashed folder') returning id)
+  insert into documents (id, space_id, home, folder_id, position) select _e.id, team, 'resources', ft2, 'a0' from _e returning id into v;
   perform set_config('t.sc_d4', v::text, false);
-  insert into documents (space_id, home, folder_id, title, position) values (team, 'resources', fo, 'needle archived', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'document', 'needle archived') returning id)
+  insert into documents (id, space_id, home, folder_id, position) select _e.id, team, 'resources', fo, 'a0' from _e returning id into v;
   perform set_config('t.sc_d5', v::text, false);
   update documents set archived_at = now() where id = v;
   update folders set deleted_at = now() where id = ft;
-  insert into tasks (space_id, title, position) values (team, 'a needle task', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'task', 'a needle task') returning id)
+  insert into tasks (id, space_id, position) select _e.id, team, 'a0' from _e returning id into v;
   perform set_config('t.sc_t1', v::text, false);
-  insert into events (space_id, title, timezone, start_local, end_local, start_at, end_at, recurrence_end_at, position)
-    values (team, 'needle event', 'UTC', '2027-01-01T10:00', '2027-01-01T11:00', '2027-01-01 10:00Z',
-            '2027-01-01 11:00Z', '2027-01-01 11:00Z', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (team, 'event', 'needle event') returning id)
+  insert into events (id, space_id, timezone, start_local, end_local, start_at, end_at, recurrence_end_at, position) select _e.id, team, 'UTC', '2027-01-01T10:00', '2027-01-01T11:00', '2027-01-01 10:00Z', '2027-01-01 11:00Z', '2027-01-01 11:00Z', 'a0' from _e returning id into v;
   perform set_config('t.sc_e1', v::text, false);
-  insert into documents (space_id, title, position) values (test.id('sc_mine'), 'needle mine', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('sc_mine'), 'document', 'needle mine') returning id)
+  insert into documents (id, space_id, position) select _e.id, test.id('sc_mine'), 'a0' from _e returning id into v;
   perform set_config('t.sc_mine_doc', v::text, false);
 end $$;
 select test.as_user('sc4');
@@ -4073,7 +4167,8 @@ do $$
 declare gone uuid := gen_random_uuid(); v uuid;
 begin
   insert into spaces (id, title) values (gone, 'Search gone');
-  insert into documents (space_id, title, position) values (gone, 'needle gone', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (gone, 'document', 'needle gone') returning id)
+  insert into documents (id, space_id, position) select _e.id, gone, 'a0' from _e returning id into v;
   perform set_config('t.sc_gone_doc', v::text, false);
   update spaces set deleted_at = now() where id = gone;
 end $$;
@@ -4094,8 +4189,8 @@ declare t text; i int := 0; v uuid;
 begin
   foreach t in array array['x abc y', 'n 123 n', 'über ünï', 'भाषा हिंदी', 'zaxbcdz'] loop
     i := i + 1;
-    insert into documents (space_id, title, position, plain_text, created_by)
-      values (test.id('sc_team'), 'run sample', 'b' || i || 'V', t || ' textmark', test.id('sc1')) returning id into v;
+    with _e as (insert into entities (space_id, kind, title) values (test.id('sc_team'), 'document', 'run sample') returning id)
+    insert into documents (id, space_id, position, plain_text, created_by) select _e.id, test.id('sc_team'), 'b' || i || 'V', t || ' textmark', test.id('sc1') from _e returning id into v;
     perform set_config('t.sc_run' || i, v::text, false);
   end loop;
 end $$;
@@ -4291,9 +4386,11 @@ do $$
 declare sp uuid := (select id from spaces where is_personal and created_by = test.id('sc2')); v uuid;
 begin
   perform set_config('t.sc2_space', sp::text, false);
-  insert into documents (space_id, title, position) values (sp, 'needle foreign', 'a0') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'needle foreign') returning id)
+  insert into documents (id, space_id, position) select _e.id, sp, 'a0' from _e returning id into v;
   perform set_config('t.sc2_title', v::text, false);
-  insert into documents (space_id, title, position) values (sp, 'foreign body', 'a1') returning id into v;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'foreign body') returning id)
+  insert into documents (id, space_id, position) select _e.id, sp, 'a1' from _e returning id into v;
   perform set_config('t.sc2_text', v::text, false);
 end $$;
 select test.as_admin();
@@ -4450,8 +4547,10 @@ select test.fails_c(format('update space_invites set email = null where token_ha
 do $$
 declare t uuid; d uuid;
 begin
-  insert into tasks (space_id, title, assignee_id) values (test.id('acc_other'), 'For acc1', test.id('acc1')) returning id into t;
-  insert into documents (space_id, title) values (test.id('acc_other'), 'Acc doc') returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('acc_other'), 'task', 'For acc1') returning id)
+  insert into tasks (id, space_id, assignee_id) select _e.id, test.id('acc_other'), test.id('acc1') from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('acc_other'), 'document', 'Acc doc') returning id)
+  insert into documents (id, space_id) select _e.id, test.id('acc_other') from _e returning id into d;
   update documents set unversioned_contributor_ids = array[test.id('acc1'), test.id('acc2')] where id = d;
   perform set_config('t.acc_task', t::text, false);
   perform set_config('t.acc_doc', d::text, false);
@@ -4662,20 +4761,25 @@ begin
   perform test.as_admin();
   insert into spaces (title, created_by) values ('Item 16', test.id('a')) returning id into sp;
   perform test.as_user('a');
-  insert into tasks (space_id, title) values (sp, 'Plain') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Plain') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t;
   -- a plain title edit, with the GUCs set by the caller (organizer_app, editor/owner)
   perform set_config('app.revision_op', 'restore', false);
   perform set_config('app.restored_from', '999', false);
-  update tasks set title = 'Edited' where id = t;
+  update entities set title = 'Edited' where id = t;
+  set constraints t9_entity_revision immediate;
   perform set_config('app.revision_op', 'delete', false);
   perform set_config('app.restored_from', '', false);
-  update tasks set title = 'Edited again' where id = t;
+  update entities set title = 'Edited again' where id = t;
+  set constraints t9_entity_revision immediate;
   perform set_config('app.revision_op', 'restore', false);
   perform set_config('app.restored_from', '7', false);
-  insert into tasks (space_id, title) values (sp, 'Forged create');
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Forged create') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e;
   -- the GUCs still set: a real restore records itself, a later edit in the same transaction does not
   n := restore_revision('task', t, 1);
-  update tasks set title = 'After restore' where id = t;
+  update entities set title = 'After restore' where id = t;
+  set constraints t9_entity_revision immediate;
   perform set_config('app.revision_op', '', false);
   perform set_config('app.restored_from', '', false);
   perform test.fails(format('select mark_restore(''task'', %L, 1)', t),
@@ -4692,8 +4796,8 @@ begin
                      'review item 16: app.revision_op/app.restored_from set by organizer_app do not make an edit a restore');
   perform test.check((select op from revisions where entity_type = 'task' and entity_id = t and version = 3) = 'update',
                      'review item 16: app.revision_op = delete set by organizer_app does not make an edit a delete');
-  perform test.check((select v.op = 'create' and v.restored_from is null from revisions v join tasks k on k.id = v.entity_id
-                       where k.space_id = sp and k.title = 'Forged create' and v.version = 1),
+  perform test.check((select v.op = 'create' and v.restored_from is null from revisions v join entities e on e.id = v.entity_id
+                       where e.space_id = sp and e.kind = 'task' and e.title = 'Forged create' and v.version = 1),
                      'review item 16: on insert op stays create and restored_from stays null');
   perform test.check(n = 4 and (select op = 'restore' and restored_from = 1 from revisions
                                  where entity_type = 'task' and entity_id = t and version = 4),
@@ -4712,8 +4816,8 @@ select test.as_admin();
 create role organizer_test_api_login login;
 grant organizer_app to organizer_test_api_login;
 grant usage on schema test to organizer_test_api_login;
-select set_config('t.task16', (select k.id::text from tasks k join spaces s on s.id = k.space_id
-                                where s.title = 'Item 16' and k.title = 'After restore'), false);
+select set_config('t.task16', (select e.id::text from entities e join spaces s on s.id = e.space_id
+                                where s.title = 'Item 16' and e.kind = 'task' and e.title = 'After restore'), false);
 set session authorization organizer_test_api_login;
 select set_config('app.user_id', current_setting('t.a'), false);
 set role organizer_app;
@@ -4733,7 +4837,7 @@ begin
   perform test.fails(format($f$do $b$ declare p_type entity_type := 'task'; p_entity uuid := %L; p_version int := 999;
     begin perform mark_restore(p_type, p_entity, p_version)"
 PL/pgSQL function restore_revision(entity_type,uuid,integer) line 1 at PERFORM
-"; update tasks set title = 'x' where id = p_entity; end $b$ $f$, t),
+"; update entities set title = 'x' where id = p_entity; end $b$ $f$, t),
                      'a newline identifier imitating the restore_revision frame is refused', '42501',
                      'only by restore_revision as a top-level statement');
   -- the same with a trailing extra frame imitated too
@@ -4787,18 +4891,20 @@ begin
   perform test.add_member(sp, test.id('b'), 'editor');
   -- completed_by
   perform test.as_user('a');
-  insert into tasks (space_id, title) values (sp, 'Done by') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Done by') returning id)
+  insert into tasks (id, space_id) select _e.id, sp from _e returning id into t;
   perform test.check((select completed_by is null from tasks where id = t), 'a new task that is not done has no completed_by');
   perform test.fails(format('update tasks set completed_by = %L where id = %L', test.id('a'), t),
                      'organizer_app cannot write tasks.completed_by', '42501', 'permission denied');
-  perform test.fails(format('insert into tasks (space_id, title, completed_by) values (%L, ''x'', %L)', sp, test.id('a')),
+  perform test.fails(format('insert into tasks (space_id, completed_by) values (%L, %L)', sp, test.id('a')),
                      'organizer_app cannot insert tasks.completed_by', '42501', 'permission denied');
   perform test.as_user('b');
   update tasks set status = 'done', completed_at = now() where id = t;
   perform test.check((select completed_by = test.id('b') from tasks where id = t),
                      'setting a task done records completed_by = app.user_id');
   perform test.as_user('a');
-  update tasks set title = 'Done by B' where id = t;
+  update entities set title = 'Done by B' where id = t;
+  set constraints t9_entity_revision immediate;
   perform test.check((select completed_by = test.id('b') from tasks where id = t),
                      'another edit of a done task keeps completed_by');
   update tasks set status = 'todo', completed_at = null where id = t;
@@ -4825,11 +4931,12 @@ begin
   n := restore_revision('task', t, 4);
   perform test.check((select status = 'todo' and completed_by is null from tasks where id = t),
                      'a restore_revision to a version that is not done clears completed_by');
-  insert into tasks (space_id, title, status, completed_at) values (sp, 'Born done', 'done', now()) returning id into t2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Born done') returning id)
+  insert into tasks (id, space_id, status, completed_at) select _e.id, sp, 'done', now() from _e returning id into t2;
   perform test.check((select completed_by = test.id('a') from tasks where id = t2), 'a task inserted done records completed_by');
   -- complete_task, final completion
-  insert into tasks (space_id, title, due_date, repeat_rule, repeat_start)
-    values (sp, 'Routine end', '2027-01-01', 'FREQ=DAILY', '2027-01-01') returning id, version into t2, v;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Routine end') returning id)
+  insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id, version into t2, v;
   perform complete_task(t2, v, null, true);
   perform test.check((select status = 'done' and completed_by = test.id('a') from tasks where id = t2),
                      'complete_task ending a routine sets completed_by');
@@ -4893,7 +5000,8 @@ begin
   perform test.as_admin();
   perform test.reset_activity('projects', array[pr]);
   perform test.as_user('a');
-  update tasks set title = 'Linked change' where id = t;
+  update entities set title = 'Linked change' where id = t;
+  set constraints t9_entity_revision immediate;
   perform test.check((select activity_at = '2000-01-01' from projects where id = pr),
                      'a change of a linked task does not move activity_at');
   delete from item_links where id = lk;
@@ -4949,10 +5057,10 @@ begin
   insert into projects (space_id, title) values (sp, 'Reg project') returning id into p;
   insert into areas (space_id, title) values (sp, 'Reg area') returning id into a;
   insert into folders (space_id, title) values (sp, 'Reg folder') returning id into f;
-  insert into documents (space_id, title) values (sp, 'Reg live doc') returning id into d1;
-  insert into tasks (space_id, title, repeat_rule, repeat_start, due_date)
-  values (sp, 'Reg live task', 'FREQ=DAILY', current_date, current_date) returning id into t2;
-
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'Reg live doc') returning id)
+  insert into documents (id, space_id) select _e.id, sp from _e returning id into d1;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Reg live task') returning id)
+  insert into tasks (id, space_id, repeat_rule, repeat_start, due_date) select _e.id, sp, 'FREQ=DAILY', current_date, current_date from _e returning id into t2;
   -- t0_entity: one registry row per insert, kind from the table, version 1, readable by members
   perform test.check((select array_agg(kind::text || ':' || version order by kind) from entities
                        where id in (p, a, f, d1, t2) and space_id = sp)
@@ -4974,34 +5082,35 @@ begin
   -- entity_bump_version under an app.user_id that may not edit the space (the table owner bypasses RLS)
   perform test.as_admin();
   perform set_config('app.user_id', test.id('b')::text, true);
-  perform test.fails(format('update tasks set title = ''Not mine'' where id = %L', t2),
+  perform test.fails(format('update tasks set priority = 2 where id = %L', t2),
                      'entity_bump_version refuses a bump for a user who is not an editor of the space', '42501');
   perform set_config('app.user_id', '', true);
   perform test.as_user('a');
-  perform test.fails_c(format('insert into tasks (id, space_id, title) values (%L, %L, ''Same id'')', p, sp),
+  perform test.fails_c(format('insert into tasks (id, space_id) values (%L, %L)', p, sp),
                        't0_entity refuses an insert with an id already in the registry (other kind)', '42501', 'entity_exists');
-  perform test.fails_c(format('insert into documents (id, space_id, title) values (%L, %L, ''Same id'')', d1, sp),
+  perform test.fails_c(format('insert into documents (id, space_id) values (%L, %L)', d1, sp),
                        't0_entity refuses an insert with an id already in the registry (same kind)', '42501', 'entity_exists');
-  perform test.fails_c(format('insert into events (id, space_id, title, start_local, end_local, timezone, start_at, end_at)
-                               values (%L, %L, ''Same id'', ''2026-01-01T10:00'', ''2026-01-01T11:00'', ''UTC'',
+  perform test.fails_c(format('insert into events (id, space_id, start_local, end_local, timezone, start_at, end_at)
+                               values (%L, %L, ''2026-01-01T10:00'', ''2026-01-01T11:00'', ''UTC'',
                                        ''2026-01-01T10:00Z'', ''2026-01-01T11:00Z'')', d1, sp),
                        't0_entity refuses an events insert with an id already in the registry', '42501', 'entity_exists');
   -- organizer_app never writes the registry, the dormant flag or the counter
   perform test.fails(format('update entities set version = 9 where id = %L', d1),
                      'organizer_app cannot update entities', '42501', 'permission denied');
-  perform test.fails(format('insert into entities (space_id, kind) values (%L, ''task'')', sp),
-                     'organizer_app cannot insert into entities', '42501', 'permission denied');
+  perform test.fails(format('insert into entities (space_id, kind, title, version) values (%L, ''task'', ''X'', 9)', sp),
+                     'organizer_app cannot insert entities.version', '42501', 'permission denied');
   perform test.fails(format('delete from entities where id = %L', d1),
                      'organizer_app cannot delete from entities', '42501', 'permission denied');
   perform test.fails(format('update tasks set dormant = true where id = %L', t2),
                      'organizer_app cannot update dormant', '42501', 'permission denied');
-  perform test.fails(format('insert into tasks (space_id, title, dormant) values (%L, ''x'', true)', sp),
+  perform test.fails(format('insert into tasks (space_id, dormant) values (%L, true)', sp),
                      'organizer_app cannot insert dormant', '42501', 'permission denied');
   perform test.fails(format('select entity_bump_version(%L)', d1),
                      'entity_bump_version refuses a direct call (only bump_version, a trigger)', '42501');
 
   -- ADR-035: the registry row is the counter, the kind row a copy
-  update tasks set title = 'Reg live task 2' where id = t2;
+  update entities set title = 'Reg live task 2' where id = t2;
+  set constraints t9_entity_revision immediate;
   perform test.check((select t.version = 2 and e.version = 2 from tasks t join entities e using (id) where t.id = t2),
                      'an update bumps entities.version and copies it to the row');
   update tasks set due_date = due_date where id = t2;
@@ -5014,11 +5123,10 @@ begin
   -- the dormant rows: a task row of the document's id, a document row of the task's id
   perform test.as_admin();
   perform set_config('session_replication_role', 'replica', true);
-  insert into tasks (id, space_id, title, dormant, repeat_rule, repeat_start, due_date)
-  values (d1, sp, 'Zqdormant task', true, 'FREQ=DAILY', current_date, current_date);
-  insert into documents (id, space_id, title, plain_text, dormant) values (t2, sp, 'Zqdormant doc', 'zqdormant text', true);
+  insert into tasks (id, space_id, dormant, repeat_rule, repeat_start, due_date) values (d1, sp, true, 'FREQ=DAILY', current_date, current_date);
+  insert into documents (id, space_id, plain_text, dormant) values (t2, sp, 'zqdormant text', true);
   perform set_config('session_replication_role', 'origin', true);
-  perform test.fails_c(format('insert into tasks (id, space_id, title, dormant, home, folder_id) values (gen_random_uuid(), %L, ''x'', true, ''resources'', %L)', sp, f),
+  perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, dormant, home, folder_id) select _e.id, %1$L, true, ''resources'', %2$L from _e', sp, f),
                        'a dormant row has no home of its own (CHECK tasks_dormant_check)', '23514', 'tasks_dormant_check');
 
   -- layer 1, RLS
@@ -5027,9 +5135,9 @@ begin
                      'a dormant row is invisible to organizer_app');
   perform test.check((select count(*) from documents where id = d1) = 1 and (select count(*) from tasks where id = t2) = 1,
                      'the live row of the id stays visible');
-  perform test.zero_rows(format('update tasks set title = ''Woken?'' where id = %L', d1),
+  perform test.zero_rows(format('update tasks set priority = 1 where id = %L', d1),
                          'an update of a dormant task changes nothing');
-  perform test.zero_rows(format('update documents set title = ''Woken?'' where id = %L', t2),
+  perform test.zero_rows(format('update documents set position = ''a1'' where id = %L', t2),
                          'an update of a dormant document changes nothing');
   perform test.check(item_state('task', d1) is null and item_state('document', d1) = 'live'
                      and entity_state('document', t2) is null,
@@ -5164,7 +5272,8 @@ select test.as_user('a');
 do $$
 declare t uuid;
 begin
-  insert into tasks (space_id, home, title) values (test.id('space_team'), 'tasks', 'System mark') returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'task', 'System mark') returning id)
+  insert into tasks (id, space_id, home) select _e.id, test.id('space_team'), 'tasks' from _e returning id into t;
   perform set_config('t.sys_task', t::text, false);
   perform test.fails(format('select mark_system_change(''task'', %L)', t),
                      'organizer_app cannot call mark_system_change', '42501', 'permission denied');
@@ -5192,7 +5301,8 @@ begin
                      'a marked system change writes a system revision with no authors and no creator');
   update tasks set deleted_at = null, archived_at = null where id = t;
   perform set_config('app.user_id', test.id('c')::text, true);
-  update tasks set title = 'System mark 2' where id = t;
+  update entities set title = 'System mark 2' where id = t;
+  set constraints t9_entity_revision immediate;
   perform set_config('app.user_id', '', true);
   perform test.check((select updated_by = test.id('c') from tasks where id = t)
                      and (select source = 'user' from revisions where entity_id = t order by version desc limit 1),
@@ -5204,9 +5314,10 @@ select test.as_user('a');
 do $$
 declare t uuid; e uuid;
 begin
-  insert into tasks (space_id, home, title) values (test.id('space_team'), 'tasks', 'Section task') returning id into t;
-  insert into events (space_id, home, title, start_at, end_at, start_local, end_local)
-    values (test.id('space_team'), 'calendar', 'Section event', now(), now(), localtimestamp, localtimestamp) returning id into e;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'task', 'Section task') returning id)
+  insert into tasks (id, space_id, home) select _e.id, test.id('space_team'), 'tasks' from _e returning id into t;
+  with _e as (insert into entities (space_id, kind, title) values (test.id('space_team'), 'event', 'Section event') returning id)
+  insert into events (id, space_id, home, start_at, end_at, start_local, end_local) select _e.id, test.id('space_team'), 'calendar', now(), now(), localtimestamp, localtimestamp from _e returning id into e;
   update tasks set deleted_at = now() where id = t;
   update events set deleted_at = now() where id = e;
   perform test.check((select array_agg(id) from list_trash(test.id('space_team'), 'tasks') where id in (t, e)) = array[t]
@@ -5241,14 +5352,16 @@ begin
   insert into projects (space_id, title) values (sp, 'IE project') returning id into p;
   insert into areas (space_id, title) values (sp, 'IE area') returning id into a;
   insert into folders (space_id, title) values (sp, 'IE folder') returning id into f;
-  insert into documents (space_id, home, title) values (sp, 'resources', 'IE doc') returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'IE doc') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into d;
   delete from test.inbox_notices;
 
   -- create: defaults, registry, version 1, a create revision, inbox.created
-  insert into inbox_entries (space_id, text) values (sp, 'Zqinbox line one' || chr(10) || 'line two') returning id into ie;
-  perform test.check((select title = '' and home = 'inbox' and folder_id is null and version = 1 and not dormant
-                             and created_by = test.id('a') and updated_by = test.id('a')
-                        from inbox_entries where id = ie),
+  with _e as (insert into entities (space_id, kind, description) values (sp, 'inbox', 'Zqinbox line one' || chr(10) || 'line two') returning id)
+  insert into inbox_entries (id, space_id) select _e.id, sp from _e returning id into ie;
+  perform test.check((select e.title = '' and i.home = 'inbox' and i.folder_id is null and i.version = 1 and not i.dormant
+                             and i.created_by = test.id('a') and i.updated_by = test.id('a')
+                        from inbox_entries i join entities e using (id) where i.id = ie),
                      'an inbox entry: empty title allowed, home inbox, no folder, version 1, created by the user');
   perform test.check((select kind = 'inbox' and version = 1 from entities where id = ie),
                      't0_entity registers an inbox entry with kind inbox');
@@ -5259,13 +5372,14 @@ begin
   delete from test.inbox_notices;
 
   -- CHECKs
-  perform test.fails(format('insert into inbox_entries (space_id, title) values (%L, '' padded '')', sp),
-                     'the title is trimmed (CHECK)', '23514', 'inbox_entries_title_check');
-  perform test.fails(format('insert into inbox_entries (space_id, title) values (%L, repeat(''x'', 201))', sp),
-                     'the title has at most 200 characters (CHECK)', '23514', 'inbox_entries_title_check');
-  perform test.fails(format('insert into inbox_entries (space_id, text) values (%L, repeat(''x'', 10001))', sp),
-                     'the text has at most 10 000 characters (CHECK)', '23514', 'inbox_entries_text_check');
-  insert into inbox_entries (space_id, title, text) values (sp, repeat('t', 200), repeat('x', 10000)) returning id into ie2;
+  perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''inbox'', '' padded '')', sp),
+                     'the title is trimmed (CHECK)', '23514', 'entities_title_check');
+  perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''inbox'', repeat(''x'', 201))', sp),
+                     'the title has at most 200 characters (CHECK)', '23514', 'entities_title_check');
+  perform test.fails(format('insert into entities (space_id, kind, description) values (%L, ''inbox'', repeat(''x'', 10001))', sp),
+                     'the text has at most 10 000 characters (CHECK)', '23514', 'entities_description_check');
+  with _e as (insert into entities (space_id, kind, title, description) values (sp, 'inbox', repeat('t', 200), repeat('x', 10000)) returning id)
+  insert into inbox_entries (id, space_id) select _e.id, sp from _e returning id into ie2;
   perform test.check(ie2 is not null, 'a title of 200 and a text of 10 000 characters are allowed');
   -- organizer_app cannot write home, folder_id or dormant at all (column grants)
   perform test.fails(format('insert into inbox_entries (space_id, home) values (%L, ''resources'')', sp),
@@ -5287,41 +5401,44 @@ begin
   -- RLS: members read, a viewer cannot write, a non-member sees nothing
   perform test.as_user('b');
   perform test.check((select count(*) from inbox_entries where id = ie) = 1, 'a viewer reads an inbox entry');
-  perform test.zero_rows(format('update inbox_entries set title = ''Viewer'' where id = %L', ie),
+  perform test.zero_rows(format('update entities set title = ''Viewer'' where id = %L', ie),
                          'a viewer cannot update an inbox entry');
-  perform test.fails(format('insert into inbox_entries (space_id, title) values (%L, ''Viewer'')', sp),
+  perform test.fails(format('insert into entities (space_id, kind, title) values (%L, ''inbox'', ''Viewer'')', sp),
                      'a viewer cannot create an inbox entry', '42501');
   perform test.as_user('c');
   perform test.check((select count(*) from inbox_entries where space_id = sp) = 0,
                      'a non-member sees no inbox entry of the space');
-  perform test.zero_rows(format('update inbox_entries set title = ''Stranger'' where id = %L', ie),
+  perform test.zero_rows(format('update entities set title = ''Stranger'' where id = %L', ie),
                          'a non-member cannot update an inbox entry');
 
   -- edits: a version, a revision with the changed fields, inbox.updated
   perform test.as_user('a');
   delete from test.inbox_notices;
-  update inbox_entries set title = 'Zqinbox title', text = 'Edited text' where id = ie;
+  update entities set title = 'Zqinbox title', description = 'Edited text' where id = ie;
+  set constraints t9_entity_revision immediate;
   perform test.check((select version = 2 from inbox_entries where id = ie)
                      and (select version = 2 from entities where id = ie),
                      'an edit bumps the registry counter and copies it to the inbox entry');
   select * into r from revisions where entity_id = ie and version = 2;
-  perform test.check(r.entity_type = 'inbox' and r.changed_fields = array['text', 'title'] and r.author_ids = array[test.id('a')],
-                     'an edit writes a revision with changed_fields text, title');
+  perform test.check(r.entity_type = 'inbox' and r.changed_fields = array['title', 'description'] and r.author_ids = array[test.id('a')],
+                     'an edit writes a revision with changed_fields title, description');
   perform test.check((select array_agg(payload ->> 'type') from test.inbox_notices) = array['inbox.updated'],
                      'an edit notifies inbox.updated');
   delete from test.inbox_notices;
 
   -- restore of a version: title and text come back, a new version with op restore
   v := restore_revision('inbox', ie, 1);
-  perform test.check(v = 3 and (select title = '' and text like 'Zqinbox line one%' and version = 3 from inbox_entries where id = ie)
+  perform test.check(v = 3 and (select title = '' and description like 'Zqinbox line one%' and version = 3 from entities where id = ie)
                      and (select op = 'restore' and restored_from = 1 from revisions where entity_id = ie and version = 3),
                      'restore_revision of an inbox entry restores title and text as a new version (op restore)');
-  update inbox_entries set title = 'Zqinbox title' where id = ie;
+  update entities set title = 'Zqinbox title' where id = ie;
+  set constraints t9_entity_revision immediate;
 
   -- search: title pass and text pass (after documents)
   perform test.check((select array_agg(type::text) from search_candidates('%Zqinbox title%', 'title', 101)) = array['inbox'],
                      'search_candidates: the title pass finds an inbox entry');
-  update inbox_entries set title = 'Plain', text = 'Zqinboxtext body' where id = ie;
+  update entities set title = 'Plain', description = 'Zqinboxtext body' where id = ie;
+  set constraints t9_entity_revision immediate;
   perform test.check((select array_agg(type::text || ':' || id) from search_candidates('%zqinboxtext%', 'text', 101))
                        = array['inbox:' || ie],
                      'search_candidates: the text pass finds an inbox entry by its text');
@@ -5351,7 +5468,7 @@ begin
   update inbox_entries set archived_at = now() where id = ie;
   perform test.check((select archived_by = test.id('a') from inbox_entries where id = ie) and entity_state('inbox', ie) = 'archived',
                      'archiving an inbox entry sets archived_by');
-  perform test.fails_c(format('update inbox_entries set text = ''No'' where id = %L', ie),
+  perform test.fails_c(format('update entities set description = ''No'' where id = %L', ie),
                        'an archived inbox entry is read only', '55000', 'archived');
   perform test.fails_c(format('insert into item_links (space_id, area_id, item_id) values (%L, %L, %L)', sp, a, ie),
                        'no new link to an archived inbox entry', '55000', 'archived');
@@ -5393,7 +5510,8 @@ begin
 
   -- purge_trash removes an old trashed inbox entry
   perform test.as_user('a');
-  insert into inbox_entries (space_id, title) values (sp, 'Old') returning id into ie2;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'inbox', 'Old') returning id)
+  insert into inbox_entries (id, space_id) select _e.id, sp from _e returning id into ie2;
   update inbox_entries set deleted_at = now() where id = ie2;
   perform test.as_admin();
   update inbox_entries set deleted_at = now() - interval '20000 days' where id = ie2;
@@ -5403,19 +5521,21 @@ begin
 
   -- cross space: a link from a project of another space is refused
   perform test.as_user('a');
-  insert into inbox_entries (space_id, title) values (other, 'Other') returning id into ie2;
+  with _e as (insert into entities (space_id, kind, title) values (other, 'inbox', 'Other') returning id)
+  insert into inbox_entries (id, space_id) select _e.id, other from _e returning id into ie2;
   perform test.fails_c(format('insert into item_links (space_id, project_id, item_id) values (%L, %L, %L)', sp, p, ie2),
                        'a link to an inbox entry of another space is refused', '23514', 'cross_space');
 
   -- the dormant guard: a dormant inbox row of a live task's id is invisible and inert
   perform test.as_admin();
-  insert into tasks (space_id, title, created_by) values (sp, 'IE live task', test.id('a')) returning id into ie;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'IE live task') returning id)
+  insert into tasks (id, space_id, created_by) select _e.id, sp, test.id('a') from _e returning id into ie;
   perform set_config('session_replication_role', 'replica', true);
-  insert into inbox_entries (id, space_id, title, text, dormant) values (ie, sp, 'Zqdormantinbox', 'zqdormantinbox text', true);
+  insert into inbox_entries (id, space_id, dormant) values (ie, sp, true);
   perform set_config('session_replication_role', 'origin', true);
   perform test.as_user('a');
   perform test.check((select count(*) from inbox_entries where id = ie) = 0, 'a dormant inbox entry is invisible to organizer_app');
-  perform test.zero_rows(format('update inbox_entries set title = ''Woken?'' where id = %L', ie),
+  perform test.zero_rows(format('update inbox_entries set position = ''a1'' where id = %L', ie),
                          'an update of a dormant inbox entry changes nothing');
   perform test.check(item_state('inbox', ie) is null and item_state('task', ie) = 'live',
                      'item_state sees only the live row, not the dormant inbox entry');
@@ -5477,8 +5597,8 @@ begin
   perform test.as_user('a');
   insert into projects (space_id, title) values (sp, 'KC project') returning id into p;
   insert into folders (space_id, title) values (sp, 'KC folder') returning id into f;
-  insert into tasks (space_id, home, title, description, due_date, assignee_id)
-  values (sp, 'tasks', 'KC task', E'line one\nline two', '2026-03-01', test.id('a')) returning id into t;
+  with _e as (insert into entities (space_id, kind, title, description) values (sp, 'task', 'KC task', E'line one\nline two') returning id)
+  insert into tasks (id, space_id, home, due_date, assignee_id) select _e.id, sp, 'tasks', '2026-03-01', test.id('a') from _e returning id into t;
   perform set_config('t.kc_task', t::text, false);
   insert into item_links (space_id, project_id, item_id) values (sp, p, t);
   delete from test.kc_notices;
@@ -5492,7 +5612,7 @@ begin
                        'change_item_kind: an unknown id is not found', 'P0002', 'not_found');
   perform test.fails_c(format('select change_item_kind(%L, ''document'', 2, ''{}'')', t),
                        'change_item_kind: baseVersion above the version', '22023', 'base_version_ahead');
-  update tasks set title = 'KC task' || '' where id = t;   -- no change, no version
+  update entities set title = 'KC task' || '' where id = t;   -- no change, no version
   v := (select version from entities where id = t);
   perform test.check(change_item_kind(t, 'task', v, '{}') = v
                      and (select count(*) from revisions where entity_id = t) = v,
@@ -5517,16 +5637,16 @@ begin
   perform test.check((select dormant and home = 'inbox' and folder_id is null and version = v and due_date = '2026-03-01'
                         from tasks where id = t),
                      'the old kind''s row sleeps in the Inbox with its fields and its last version');
-  perform test.check((select not dormant and home = 'inbox' and version = v + 1 and title = 'KC task'
-                             and plain_text = 'line one' and ydoc is null and created_by = test.id('a')
-                             and updated_by = test.id('c')
-                        from documents where id = t),
+  perform test.check((select not d.dormant and d.home = 'inbox' and d.version = v + 1 and e.title = 'KC task'
+                             and d.plain_text = 'line one' and d.ydoc is null and d.created_by = test.id('a')
+                             and d.updated_by = test.id('c')
+                        from documents d join entities e on e.id = d.id where d.id = t),
                      'the new kind''s row is live in the Inbox with the values (ydoc null), the creator kept');
   select * into r from revisions where entity_id = t and version = v + 1;
   perform test.check((select count(*) from revisions where entity_id = t and version > v) = 1
                      and r.entity_type = 'document' and r.op = 'update' and r.restored_from is null
                      and 'kind' = any (r.changed_fields) and 'home' = any (r.changed_fields)
-                     and 'title' = any (r.changed_fields) and not ('due_date' = any (r.changed_fields))
+                     and not ('due_date' = any (r.changed_fields))
                      and r.author_ids = array[test.id('c')],
                      'one revision of the new kind with kind and home in changed_fields (unknown columns ignored)');
   perform test.kc_notices_are(array[jsonb_build_object('type', 'entity.kind_changed', 'id', t, 'spaceId', sp,
@@ -5566,8 +5686,8 @@ begin
   v := (select version from entities where id = t);
   delete from test.kc_notices;
   perform change_item_kind(t, 'task', v, '{}');
-  perform test.check((select not dormant and home = 'inbox' and due_date = '2026-03-01' and description = E'line one\nline two'
-                             and assignee_id = test.id('a') and version = v + 1 from tasks where id = t),
+  perform test.check((select not k.dormant and k.home = 'inbox' and k.due_date = '2026-03-01' and e.description = E'line one\nline two'
+                             and k.assignee_id = test.id('a') and k.version = v + 1 from tasks k join entities e on e.id = k.id where k.id = t),
                      'switch back with no fields: the task wakes in the Inbox with its dormant values, version + 1');
   select * into r from revisions where entity_id = t and version = v + 1;
   perform test.check((select count(*) from revisions where entity_id = t and version > v) = 1
@@ -5579,7 +5699,7 @@ begin
 
   -- a woken row with given values: they override the dormant ones
   perform change_item_kind(t, 'document', v + 1, '{"title": "KC doc again"}');
-  perform test.check((select title = 'KC doc again' and plain_text = 'line one' from documents where id = t),
+  perform test.check((select e.title = 'KC doc again' and d.plain_text = 'line one' from documents d join entities e on e.id = d.id where d.id = t),
                      'a woken row takes the given values over its dormant ones');
 
   -- a cross-kind restore (capture-classify.md 7): the task snapshot of version v + 1, op restore
@@ -5623,7 +5743,8 @@ declare sp uuid := test.id('kc_space'); ie uuid; d uuid; p uuid; f uuid; v int; 
 begin
   select id into p from projects where space_id = sp and title = 'KC project';
   select id into f from folders where space_id = sp and title = 'KC folder';
-  insert into inbox_entries (space_id, title, text) values (sp, '', 'Lunch') returning id into ie;
+  with _e as (insert into entities (space_id, kind, title, description) values (sp, 'inbox', '', 'Lunch') returning id)
+  insert into inbox_entries (id, space_id) select _e.id, sp from _e returning id into ie;
   perform change_item_kind(ie, 'event', 1,
     '{"title": "Lunch", "description": "Lunch", "all_day": true, "start_date": "2026-05-01", "end_date": "2026-05-01",
       "timezone": "UTC", "start_at": "2026-05-01T00:00:00Z", "end_at": "2026-05-02T00:00:00Z", "recurrence_end_at": "2026-05-02T00:00:00Z"}');
@@ -5639,7 +5760,8 @@ begin
                      'a link is deleted by id whatever the target''s kind');
 
   -- collab: a document turned into a task; a store of edits made before the change is written, after refused
-  insert into documents (space_id, home, title) values (sp, 'resources', 'KC collab') returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'KC collab') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into d;
   perform set_config('t.kc_doc', d::text, false);
   perform change_item_kind(d, 'task', 1, '{"title": "KC collab"}');
 end $$;
@@ -5665,7 +5787,8 @@ begin
                      'collab_create_checkpoint: nothing for a dormant document, the contributors kept');
   -- seed: a document created by a type change has content and no ydoc
   perform set_config('app.user_id', test.id('a')::text, true);
-  insert into inbox_entries (space_id, title, text) values (test.id('kc_space'), 'Seed', 'x') returning id into ie;
+  with _e as (insert into entities (space_id, kind, title, description) values (test.id('kc_space'), 'inbox', 'Seed', 'x') returning id)
+  insert into inbox_entries (id, space_id) select _e.id, test.id('kc_space') from _e returning id into ie;
   perform change_item_kind(ie, 'document', 1, '{"title": "Seed", "content": [{"type": "paragraph", "content": "x"}], "plain_text": "x"}');
   perform set_config('app.user_id', '', true);
   perform test.check((select l.ydoc is null and l.content = '[{"type": "paragraph", "content": "x"}]'::jsonb
@@ -5697,7 +5820,8 @@ do $$
 declare d uuid; sp uuid := test.id('kc_space'); cut timestamptz;
 begin
   perform set_config('app.user_id', test.id('a')::text, true);
-  insert into documents (space_id, home, title) values (sp, 'resources', 'KC chain') returning id into d;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'document', 'KC chain') returning id)
+  insert into documents (id, space_id, home) select _e.id, sp, 'resources' from _e returning id into d;
   perform set_config('t.kc_chain', d::text, false);
   perform change_item_kind(d, 'task', 1, '{"title": "KC chain"}');
 end $$;
@@ -5758,3 +5882,84 @@ begin
 end $$;
 
 select 'ALL TESTS PASSED' as result;
+
+
+-- ---------------------------------------------------------------- 0012: shared title & description in entities
+
+select test.as_user('a');
+
+do $$
+declare
+  sp uuid := test.id('space_a');
+  id1 uuid;
+  v int;
+  r revisions;
+  v_plan text;
+begin
+  -- Create an inbox entry with title and description on entities
+  with _e as (insert into entities (space_id, kind, title, description)
+              values (sp, 'inbox', 'Shared Title', 'Shared Desc Zqshared0012') returning id)
+  insert into inbox_entries (id, space_id) select _e.id, sp from _e returning id into id1;
+
+  perform test.check((select title = 'Shared Title' and description = 'Shared Desc Zqshared0012' from entities where id = id1),
+                     '0012: inbox entry stores title and description in entities');
+
+  -- Switching kind (inbox -> task -> event -> document -> inbox) keeps title and description unchanged
+  v := change_item_kind(id1, 'task', 1, '{}'::jsonb);
+  perform test.check(v = 2 and (select kind = 'task' and title = 'Shared Title' and description = 'Shared Desc Zqshared0012' from entities where id = id1),
+                     '0012: inbox -> task keeps title and description');
+
+  v := change_item_kind(id1, 'event', 2, jsonb_build_object(
+    'all_day', true, 'start_date', '2026-12-30', 'end_date', '2026-12-30',
+    'timezone', 'UTC', 'start_at', '2026-12-30T00:00:00Z', 'end_at', '2026-12-31T00:00:00Z',
+    'recurrence_end_at', '2026-12-31T00:00:00Z'));
+  perform test.check(v = 3 and (select kind = 'event' and title = 'Shared Title' and description = 'Shared Desc Zqshared0012' from entities where id = id1),
+                     '0012: task -> event keeps title and description');
+
+  v := change_item_kind(id1, 'document', 3, '{}'::jsonb);
+  perform test.check(v = 4 and (select kind = 'document' and title = 'Shared Title' and description = 'Shared Desc Zqshared0012' from entities where id = id1),
+                     '0012: event -> document keeps title and description');
+
+  -- Updating entities.description on a document creates a revision with changed_fields = ['description']
+  update entities set description = 'Updated Doc Desc Zqshared0012' where id = id1;
+  set constraints t9_entity_revision immediate;
+  select * into r from revisions where entity_id = id1 and version = 5;
+  perform test.check(r.op = 'update' and r.changed_fields = array['description']
+                     and (r.snapshot ->> 'title') = 'Shared Title'
+                     and (r.snapshot ->> 'description') = 'Updated Doc Desc Zqshared0012',
+                     '0012: updating entities.description writes revision with snapshot title & description');
+
+  -- Archived item is read-only for entities.title and entities.description (t1_archived)
+  update documents set archived_at = now() where id = id1;
+  perform test.fails_c(format('update entities set title = ''Blocked'' where id = %L', id1),
+                       '0012: archived item blocks entities.title update', '55000', 'archived');
+  perform test.fails_c(format('update entities set description = ''Blocked'' where id = %L', id1),
+                       '0012: archived item blocks entities.description update', '55000', 'archived');
+  update documents set archived_at = null where id = id1;
+
+  -- Search candidates: finds item by entities.title (title pass) and entities.description (text pass)
+  perform test.check(exists (select 1 from search_candidates('%Shared Title%', 'title', 10) where id = id1),
+                     '0012: search_candidates title pass finds item via entities.title');
+  perform test.check(exists (select 1 from search_candidates('%Zqshared0012%', 'text', 10) where id = id1),
+                     '0012: search_candidates text pass finds item via entities.description');
+  perform test.check(not exists (select 1 from search_candidates('%Shared Title%', 'text', 10) where id = id1),
+                     '0012: search_candidates text pass excludes items matched by title');
+
+  -- Column-level grants on entities: organizer_app cannot update version or kind directly
+  perform test.fails(format('update entities set version = 99 where id = %L', id1),
+                     '0012: organizer_app cannot update entities.version', '42501', 'permission denied');
+  perform test.fails(format('update entities set kind = ''task'' where id = %L', id1),
+                     '0012: organizer_app cannot update entities.kind', '42501', 'permission denied');
+
+  -- Restore an old-shape pre-0012 inbox snapshot (has 'text' instead of 'description')
+  v := change_item_kind(id1, 'inbox', (select version from entities where id = id1), '{}'::jsonb);
+  perform test.as_admin();
+  insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, changed_fields, author_ids, contributor_ids, created_by, source)
+  values (sp, 'inbox', id1, 99, 'update',
+          jsonb_build_object('id', id1, 'space_id', sp, 'title', 'Old Title', 'text', 'Old Inbox Text', 'position', 'a0'),
+          array['text'], array[test.id('a')], array[test.id('a')], test.id('a'), 'user');
+  perform test.as_user('a');
+  v := restore_revision('inbox', id1, 99);
+  perform test.check((select title = 'Old Title' and description = 'Old Inbox Text' from entities where id = id1),
+                     '0012: restore_revision maps old-shape inbox snapshot text -> description');
+end $$;

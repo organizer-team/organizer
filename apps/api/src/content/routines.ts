@@ -209,7 +209,10 @@ export async function completeTask(
       update tasks set status = 'done', completed_at = now() where id = ${id} returning *`.execute(
       trx,
     );
-    return { row: rows[0]!, completion: null };
+    return {
+      row: { ...rows[0]!, title: row.title, description: row.description },
+      completion: null,
+    };
   }
   // a routine: the next date is computed from the row as it is, so any change since is a conflict
   if (body.baseVersion < row.version) {

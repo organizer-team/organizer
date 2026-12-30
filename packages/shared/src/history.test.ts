@@ -83,7 +83,14 @@ describe('history schemas', () => {
 
   it('ItemRevision: the snapshot in the shape of its entityKind', () => {
     expect(ItemRevision.parse({ ...summary, snapshot: task }).snapshot).toEqual(task);
-    const doc = { ...base, home: 'inbox', folderId: null, title: '', position: 'a0' };
+    const doc = {
+      ...base,
+      home: 'inbox',
+      folderId: null,
+      title: '',
+      description: '',
+      position: 'a0',
+    };
     expect(
       ItemRevision.parse({ ...summary, entityKind: 'document', snapshot: doc }).snapshot,
     ).toEqual(doc);
@@ -99,7 +106,14 @@ describe('history schemas', () => {
       snapshot: task,
     });
     expect(RevisionDetail.parse({ ...summary, snapshot: task }).snapshot).toEqual(task);
-    const doc = { ...base, home: 'inbox', folderId: null, title: '', position: 'a0' };
+    const doc = {
+      ...base,
+      home: 'inbox',
+      folderId: null,
+      title: '',
+      description: '',
+      position: 'a0',
+    };
     expect(DocumentRevision.parse({ ...summary, snapshot: doc }).snapshot).toEqual(doc);
     expect(RevisionDetail.parse({ ...summary, snapshot: doc }).snapshot).toEqual(doc);
     expect(

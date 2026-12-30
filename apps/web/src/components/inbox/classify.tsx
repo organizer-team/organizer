@@ -1,6 +1,6 @@
 import type { ItemType } from '@organizer/shared';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { ChevronDown, Folder as FolderIcon, Library } from 'lucide-react';
+import { Check, ChevronDown, Folder as FolderIcon, Library } from 'lucide-react';
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { kindNoun } from '../../api/inbox.ts';
 import { flattenTree, titleOf, useFolders, type ItemRef } from '../../api/storage.ts';
@@ -17,10 +17,22 @@ import { Checkbox, TextArea, TextInput } from '../ui/field.tsx';
 
 /** The kinds the Type menu offers, in the mockup's order, with its key and hint. */
 export const TYPE_OPTIONS: { kind: ItemType; key: string; hint: string }[] = [
-  { kind: 'task', key: 'T', hint: 'Title kept, text becomes the description' },
-  { kind: 'event', key: 'E', hint: 'All-day today unless you pick a date' },
-  { kind: 'document', key: 'D', hint: 'Text becomes paragraphs you can edit' },
-  { kind: 'inbox', key: 'I', hint: 'Back to a plain entry without a type' },
+  {
+    kind: 'task',
+    key: 'T',
+    hint: 'Adds status, due date and assignee; keeps title and description',
+  },
+  {
+    kind: 'event',
+    key: 'E',
+    hint: 'All-day today unless you pick a date; keeps title and description',
+  },
+  { kind: 'document', key: 'D', hint: 'Opens a full-page editor; keeps title and description' },
+  {
+    kind: 'inbox',
+    key: 'I',
+    hint: 'Back to a plain entry without a type; keeps title and description',
+  },
 ];
 
 /** The Ready button's tooltip per kind (CCInbox). */
@@ -31,8 +43,9 @@ export const readyHint = (type: ItemType) =>
       ? 'Choose a place in Resources'
       : `Moves it to ${type === 'task' ? 'Tasks' : 'the Calendar'}`;
 
-/** Both row buttons have a fixed width, always in the same place (Type 88 px, Ready 96 px). */
-const typeButton = 'h-9 w-[88px] shrink-0 gap-1 px-0 text-[13px] text-primary';
+/** Row buttons: Type grows to fit the chosen kind (at least 88 px), Ready fixed 96 px. */
+const typeButton = 'h-9 min-w-[88px] shrink-0 gap-1 px-2 text-[13px] text-ink';
+const typeButtonUnset = 'border-dashed text-muted';
 const readyButton = 'h-9 w-[96px] shrink-0 gap-1 px-0 text-[13px]';
 /**
  * Ready of an inbox entry (no type yet): clearly disabled in every theme, a muted surface with a
@@ -49,7 +62,7 @@ function TypeMenuItems({
   options,
   onPick,
 }: {
-  options: { kind: ItemType; key?: string; hint: string; disabled?: boolean }[];
+  options: { kind: ItemType; key?: string; hint: string; disabled?: boolean; current?: boolean }[];
   onPick: (kind: ItemType) => void;
 }) {
   return (
@@ -63,13 +76,16 @@ function TypeMenuItems({
           onSelect={() => onPick(o.kind)}
         >
           <KindIcon kind={o.kind} tile />
-          <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 flex-1 flex-col">
             <span className="font-medium">
               {kindLabels[o.kind]}
               {o.key && <span className="font-normal text-muted"> · {o.key}</span>}
             </span>
             <span className="text-xs text-muted">{o.hint}</span>
           </span>
+          {o.current && (
+            <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
+          )}
         </Menu.Item>
       ))}
     </>
@@ -109,23 +125,33 @@ export function TypeMenu({
   const options = TYPE_OPTIONS.filter((o) => o.kind !== 'inbox' || type !== 'inbox').map((o) => ({
     ...o,
     disabled: o.kind === type,
+    current: o.kind === type,
   }));
   const pick = (k: ItemType) => {
     setOpen(false);
     onPick(k);
   };
+  const typed = type !== 'inbox';
   return (
     <Menu.Root open={open} onOpenChange={setOpen}>
       <Menu.Trigger asChild>
         <Button
           variant="secondary"
           size={null}
-          aria-label={`Type of ${title}`}
+          aria-label={typed ? `Type: ${kindLabels[type]}, change` : `Type of ${title}`}
+          data-typed={typed || undefined}
           disabled={disabled}
-          className={cn(typeButton, className)}
+          className={cn(typeButton, !typed && typeButtonUnset, className)}
         >
-          Type
-          <ChevronDown aria-hidden="true" className="size-3.5" />
+          {typed ? (
+            <>
+              <KindIcon kind={type} />
+              <span className="truncate">{kindLabels[type]}</span>
+            </>
+          ) : (
+            'Type'
+          )}
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
         </Button>
       </Menu.Trigger>
       <Menu.Portal>

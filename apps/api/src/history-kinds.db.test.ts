@@ -56,7 +56,7 @@ describe.skipIf(!adminUrl)(
         {
           spaceId: t.space,
           title: 'Idea',
-          text: 'Some text',
+          description: 'Some text',
         },
         201,
       );
@@ -77,9 +77,7 @@ describe.skipIf(!adminUrl)(
         [1, 'inbox'],
       ]);
       expect(list.items[0]!.changedFields).toContain('kind');
-      expect(list.items[1]!.changedFields).toEqual(
-        expect.arrayContaining(['kind', 'title', 'description']),
-      );
+      expect(list.items[1]!.changedFields).toEqual(['kind']);
       expect(list.items[2]!.changedFields).toEqual([]);
       const alias = await ok(t.viewer, 'GET', `/api/items/${entry.id}/revisions`);
       expect(alias).toEqual(list);
@@ -140,7 +138,7 @@ describe.skipIf(!adminUrl)(
         {
           spaceId: t.space,
           title: 'Idea',
-          text: 'Body',
+          description: 'Body',
         },
         201,
       );
@@ -157,7 +155,7 @@ describe.skipIf(!adminUrl)(
       expect(v1).toMatchObject({
         version: 1,
         entityKind: 'inbox',
-        snapshot: { id: entry.id, title: 'Idea', text: 'Body', home: 'inbox' },
+        snapshot: { id: entry.id, title: 'Idea', description: 'Body', home: 'inbox' },
       });
       const v2 = await ok(t.viewer, 'GET', `/api/items/${entry.id}/revisions/2`);
       expect(v2).toMatchObject({

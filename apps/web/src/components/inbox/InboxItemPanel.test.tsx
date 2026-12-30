@@ -86,8 +86,8 @@ const selectedTab = async () =>
     .find((t) => t.getAttribute('aria-selected') === 'true')?.textContent;
 
 describe('Inbox panel (CCEntryPanel)', () => {
-  it('an inbox entry: type tabs, Title, Text with the counter, Linked to, Ready disabled', async () => {
-    setup(inboxEntryItem(1, { title: 'Gym', text: 'Ask about February' }));
+  it('an inbox entry: type tabs, Title, Description with the counter, Linked to, Ready disabled', async () => {
+    setup(inboxEntryItem(1, { title: 'Gym', description: 'Ask about February' }));
     const sheet = await screen.findByRole('dialog', { name: 'Inbox entry' });
     expect(
       within(await tabs())
@@ -96,7 +96,7 @@ describe('Inbox panel (CCEntryPanel)', () => {
     ).toEqual(['Inbox entry', 'Task', 'Event', 'Document']);
     expect(await selectedTab()).toBe('Inbox entry');
     expect(await within(sheet).findByLabelText('Title')).toHaveValue('Gym');
-    expect(within(sheet).getByLabelText('Text')).toHaveValue('Ask about February');
+    expect(within(sheet).getByLabelText('Description')).toHaveValue('Ask about February');
     expect(within(sheet).getByText('Plain text · 18 / 10 000')).toBeVisible();
     expect(within(sheet).getByRole('button', { name: '＋ Link' })).toBeVisible();
     expect(within(sheet).getByText('In the Inbox · saved')).toBeVisible();

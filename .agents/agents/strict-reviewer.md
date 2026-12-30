@@ -2,7 +2,7 @@
 name: strict-reviewer
 description: 'Demanding reviewer. Use only after the tests pass: give it the spec, the path of a diff file and the list of changed files. It reviews and never edits.'
 tools: [read_file, send_message]
-model: pro
+model: Gemini Neon (Low)
 subagent: true
 mainAgent: false
 ---

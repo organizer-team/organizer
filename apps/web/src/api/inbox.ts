@@ -124,11 +124,13 @@ export function useCaptureEntry(spaceId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { title: string; text?: string }) =>
-      api.request('POST', '/api/inbox-entries', {
-        body: { spaceId, title: v.title, ...(v.text ? { text: v.text } : {}) },
+    mutationFn: (v: { title: string; description?: string; text?: string }) => {
+      const desc = v.description ?? v.text;
+      return api.request('POST', '/api/inbox-entries', {
+        body: { spaceId, title: v.title, ...(desc ? { description: desc } : {}) },
         schema: InboxEntry,
-      }),
+      });
+    },
     onSuccess: (e) => qc.setQueryData(entityKey('inbox', e.id), e),
     onError: () => showUpdateFailed(),
     onSettled: () => refreshStorage(qc, spaceId),
@@ -150,7 +152,7 @@ export function useUpdateInboxEntry(spaceId: string, id: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { baseVersion: number; title?: string; text?: string }) =>
+    mutationFn: (v: { baseVersion: number; title?: string; description?: string }) =>
       api.request('PATCH', `/api/inbox-entries/${id}`, { body: v, schema: InboxEntry }),
     onSuccess: (e) => {
       qc.setQueryData(entityKey('inbox', id), e);

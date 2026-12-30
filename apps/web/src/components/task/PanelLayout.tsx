@@ -8,7 +8,9 @@ import {
   useParams,
   type To,
 } from 'react-router';
-import { NEW_TASK, type Owner } from '../../api/task.ts';
+import { NEW_TASK, useTask, type Owner } from '../../api/task.ts';
+import { useEvent } from '../../api/events.ts';
+import { InboxItemPanel } from '../inbox/InboxItemPanel.tsx';
 import { EventPanel, type EventPrefill } from '../event/EventPanel.tsx';
 import { TaskPanel } from './TaskPanel.tsx';
 
@@ -160,22 +162,31 @@ export function TaskPanelRoute() {
     if (state?.panel) void navigate(-1);
     else void navigate({ pathname: base, search: location.search }, { replace: true });
   };
+  const task = useTask(taskId === NEW_TASK ? '' : taskId);
   return (
     <KindSwitch spaceId={spaceId} id={taskId} own="task" onClose={close}>
-      <TaskPanel
-        spaceId={spaceId}
-        taskId={taskId}
-        owner={owner}
-        onClose={close}
-        onRemoved={close}
-        onCreated={(id) => {
-          if (current.current === openedAt.current)
-            void navigate(
-              { pathname: panelUrl(base, id), search: location.search },
-              { replace: true, state },
-            );
-        }}
-      />
+      {task.data?.home === 'inbox' ? (
+        <InboxItemPanel
+          spaceId={spaceId}
+          item={{ ...task.data, type: 'task', links: [] }}
+          onClose={close}
+        />
+      ) : (
+        <TaskPanel
+          spaceId={spaceId}
+          taskId={taskId}
+          owner={owner}
+          onClose={close}
+          onRemoved={close}
+          onCreated={(id) => {
+            if (current.current === openedAt.current)
+              void navigate(
+                { pathname: panelUrl(base, id), search: location.search },
+                { replace: true, state },
+              );
+          }}
+        />
+      )}
     </KindSwitch>
   );
 }
@@ -199,29 +210,38 @@ export function EventPanelRoute() {
     if (state?.panel) void navigate(-1);
     else void navigate({ pathname: base, search: location.search }, { replace: true });
   };
+  const ev = useEvent(eventId === 'new' ? '' : eventId);
   return (
     <KindSwitch spaceId={spaceId} id={eventId} own="event" onClose={close}>
-      <EventPanel
-        spaceId={spaceId}
-        eventId={eventId}
-        owner={owner}
-        home={home}
-        prefill={state?.prefill}
-        initialTitle={state?.title}
-        occurrenceKey={state?.occurrence}
-        onClose={close}
-        onRemoved={close}
-        onCreated={(id) => {
-          if (current.current === openedAt.current)
-            void navigate(
-              { pathname: eventPanelUrl(base, id), search: location.search },
-              {
-                replace: true,
-                state: { panel: state?.panel },
-              },
-            );
-        }}
-      />
+      {ev.data?.home === 'inbox' ? (
+        <InboxItemPanel
+          spaceId={spaceId}
+          item={{ ...ev.data, type: 'event', links: [] }}
+          onClose={close}
+        />
+      ) : (
+        <EventPanel
+          spaceId={spaceId}
+          eventId={eventId}
+          owner={owner}
+          home={home}
+          prefill={state?.prefill}
+          initialTitle={state?.title}
+          occurrenceKey={state?.occurrence}
+          onClose={close}
+          onRemoved={close}
+          onCreated={(id) => {
+            if (current.current === openedAt.current)
+              void navigate(
+                { pathname: eventPanelUrl(base, id), search: location.search },
+                {
+                  replace: true,
+                  state: { panel: state?.panel },
+                },
+              );
+          }}
+        />
+      )}
     </KindSwitch>
   );
 }

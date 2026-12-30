@@ -78,7 +78,12 @@ describe.skipIf(!adminUrl)('activity feed query uses the feed indexes (real data
       await c.query(`select set_config('app.user_id', $1, false)`, [userId]);
       // ~5 000 rows per source: tasks (5 000 revisions), completions and link_log rows
       await c.query(
-        `insert into tasks (space_id, title) select $1, 'T' || g from generate_series(1, 5000) g`,
+        `with e as (
+           insert into entities (space_id, kind, title)
+           select $1, 'task', 'T' || g from generate_series(1, 5000) g
+           returning id
+         )
+         insert into tasks (id, space_id) select id, $1 from e`,
         [spaceId],
       );
       await c.query(

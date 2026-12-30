@@ -71,6 +71,10 @@ export async function archiveRow<K extends ItemKind | 'folder'>(
     update ${sql.table(TABLE[kind])} set archived_at = now()
      where id = ${id} returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
+  if (isItemKind(kind)) {
+    const r = row as RowOf[ItemKind];
+    return { ...rows[0], title: r.title, description: r.description } as RowOf[K];
+  }
   return rows[0];
 }
 
@@ -134,7 +138,7 @@ export async function unarchiveRow<K extends Kind>(
     : sql<boolean>`coalesce(entity_state(${kind}::entity_type, t.id) in ('live', 'archived'), false)`;
   const load = async (lock: boolean) => {
     const { rows } = await sql<RowOf[K] & { _ok: boolean; _fstate: string | null }>`
-      select t.*, ${found} as "_ok",
+      select t.*, ${isItemKind(kind) ? sql`e.title, e.description,` : sql``} ${found} as "_ok",
              ${
                isItemKind(kind)
                  ? sql`folder_state(t.folder_id)`
@@ -142,7 +146,9 @@ export async function unarchiveRow<K extends Kind>(
                    ? sql`folder_state(t.parent_id)`
                    : sql`null::text`
              } as "_fstate"
-        from ${sql.table(TABLE[kind])} t where t.id = ${id}
+        from ${sql.table(TABLE[kind])} t
+        ${isItemKind(kind) ? sql`join entities e on e.id = t.id` : sql``}
+       where t.id = ${id}
         ${lock ? sql`for no key update of t` : sql``}`.execute(trx);
     return rows[0];
   };
@@ -177,5 +183,12 @@ export async function unarchiveRow<K extends Kind>(
     update ${sql.table(TABLE[kind])} set archived_at = null ${set}
      where id = ${id} returning *`.execute(trx);
   if (!rows[0]) throw forbidden();
-  return { row: rows[0], movedToInbox: move, movedToRoot: toRoot };
+  const out = isItemKind(kind)
+    ? ({
+        ...rows[0],
+        title: (row as RowOf[ItemKind]).title,
+        description: (row as RowOf[ItemKind]).description,
+      } as RowOf[K])
+    : rows[0];
+  return { row: out, movedToInbox: move, movedToRoot: toRoot };
 }

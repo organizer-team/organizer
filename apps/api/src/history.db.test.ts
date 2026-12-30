@@ -380,11 +380,12 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [d0.id, a]);
     const d1 = json(await call('GET', `/api/documents/${d0.id}`, t.viewer));
     expect(d1).toMatchObject({ version: 2, home: 'resources', folderId: a });
-    await q(`update documents set folder_id = $2, title = 'Doc 2' where id = $1`, [d0.id, b]);
+    await q(`update documents set folder_id = $2 where id = $1`, [d0.id, b]);
+    await call('PATCH', `/api/documents/${d0.id}`, t.editor, { baseVersion: 3, title: 'Doc 2' });
     const d2 = json(await call('GET', `/api/documents/${d0.id}`, t.viewer));
-    expect(d2).toMatchObject({ version: 3, folderId: b, title: 'Doc 2' });
+    expect(d2).toMatchObject({ version: 4, folderId: b, title: 'Doc 2' });
     await q(`update folders set deleted_at = now() where id = $1`, [a]);
-    const trashed = await restore(t.editor, 'documents', d0.id, 2, 3);
+    const trashed = await restore(t.editor, 'documents', d0.id, 2, 4);
     expect([trashed.statusCode, trashed.json()]).toEqual([409, { error: 'parent_trashed' }]);
     await q(`update folders set deleted_at = null where id = $1`, [a]);
 
@@ -396,7 +397,7 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     );
     const res = await restore(t.editor, 'documents', d0.id, 2, d2.version);
     expect(res.statusCode).toBe(200);
-    expect(json(res)).toMatchObject({ home: 'resources', folderId: a, title: 'Doc', version: 4 });
+    expect(json(res)).toMatchObject({ home: 'resources', folderId: a, title: 'Doc', version: 5 });
     expect(json(res)).not.toHaveProperty('content');
     const { rows } = await q(
       `select content, plain_text, ydoc, has_unversioned_changes from documents where id = $1`,
@@ -410,7 +411,7 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
     });
     // the metadata revision stores no content
     const revRows = await q(
-      `select content, created_by, contributor_ids from revisions where entity_id = $1 and version = 4`,
+      `select content, created_by, contributor_ids from revisions where entity_id = $1 and version = 5`,
       [d0.id],
     );
     expect(revRows.rows[0]).toEqual({
@@ -419,15 +420,15 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
       contributor_ids: [t.editorId],
     });
     const detail = (
-      await call('GET', `/api/documents/${d0.id}/revisions/4`, t.viewer)
+      await call('GET', `/api/documents/${d0.id}/revisions/5`, t.viewer)
     ).json() as Rev;
     expect(detail.kind).toBe('restore');
     expect(Object.keys(detail.snapshot!).sort()).toEqual(Object.keys(d0).sort());
     expect(detail.changedFields.sort()).toEqual(['folderId', 'title']);
 
     // back to the Inbox (version 1): no folder check, home and folder restored together
-    const inbox = await restore(t.editor, 'documents', d0.id, 1, 4);
-    expect(json(inbox)).toMatchObject({ home: 'inbox', folderId: null, version: 5 });
+    const inbox = await restore(t.editor, 'documents', d0.id, 1, 5);
+    expect(json(inbox)).toMatchObject({ home: 'inbox', folderId: null, version: 6 });
   });
 
   it('document content at a version (preview) and the manual mark', async () => {
@@ -444,7 +445,7 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
       ]);
     await store('one');
     await q(`select collab_create_checkpoint($1, $2, array[$2]::uuid[])`, [d.id, t.editorId]); // v2 manual
-    await q(`update documents set title = 'Renamed' where id = $1`, [d.id]); // v3 metadata
+    await q(`update entities set title = 'Renamed' where id = $1`, [d.id]); // v3 metadata
     await store('two');
     await q(`select collab_create_checkpoint($1, null, array[$2]::uuid[])`, [d.id, t.editorId]); // v4 automatic
     const one = [{ type: 'paragraph', content: 'one' }];

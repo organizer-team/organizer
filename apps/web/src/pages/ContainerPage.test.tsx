@@ -179,6 +179,7 @@ describe('Project page', () => {
             home: 'resources',
             folderId: null,
             title: '',
+            description: '',
             position: 'a0',
           },
           { status: 201 },

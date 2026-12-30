@@ -254,7 +254,14 @@ describe('item placement', () => {
 });
 
 describe('lists', () => {
-  const doc = { ...base, home: 'resources', folderId: null, title: 'D', position: 'a0' };
+  const doc = {
+    ...base,
+    home: 'resources',
+    folderId: null,
+    title: 'D',
+    description: '',
+    position: 'a0',
+  };
   it('resource entries: folder or typed item', () => {
     expect(
       ResourceEntry.parse({

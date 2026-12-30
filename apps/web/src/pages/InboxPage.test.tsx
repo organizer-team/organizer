@@ -72,7 +72,7 @@ function inboxServer(
           ? eventItem(0, over)
           : kind === 'document'
             ? docItem(0, over)
-            : inboxEntryItem(0, { ...over, text: '' })
+            : inboxEntryItem(0, { ...over, description: '' })
     ) as TypedItem;
     items = items.map((i) => (i.id === id ? next : i));
     byId.set(id, next);
@@ -328,8 +328,8 @@ describe('Inbox', () => {
   it('an inbox entry row: its title, else the first line of its text, else "Untitled"; opens the panel', async () => {
     inboxServer([
       inboxEntryItem(1, { title: 'Idea' }),
-      inboxEntryItem(2, { text: '\n  Buy milk  \nand bread' }),
-      inboxEntryItem(3, { text: '' }),
+      inboxEntryItem(2, { description: '\n  Buy milk  \nand bread' }),
+      inboxEntryItem(3, { description: '' }),
       docItem(4),
     ] as unknown as TypedItem[]);
     renderInbox();
@@ -795,7 +795,7 @@ describe('Inbox Type and Ready (docs/mockups/inbox)', () => {
     const ready = within(r[0]!).getByRole('button', { name: 'Ready: Gym' });
     expect(ready).toBeDisabled();
     expect(ready).toHaveAttribute('title', 'Choose a type first');
-    expect(within(r[0]!).getByRole('button', { name: 'Type of Gym' })).toHaveClass('w-[88px]');
+    expect(within(r[0]!).getByRole('button', { name: 'Type of Gym' })).toHaveClass('min-w-[88px]');
     expect(ready).toHaveClass('w-[96px]');
     expect(within(r[1]!).getByRole('button', { name: 'Ready: Task 2' })).toHaveAttribute(
       'title',
@@ -839,7 +839,7 @@ describe('Inbox Type and Ready (docs/mockups/inbox)', () => {
       expect(within(after[0]!).getByRole('button', { name: 'Ready: Gym' })).toBeEnabled(),
     );
     // a typed row offers "Inbox entry" too
-    await userEvent.click(within(after[0]!).getByRole('button', { name: 'Type of Gym' }));
+    await userEvent.click(within(after[0]!).getByRole('button', { name: 'Type: Task, change' }));
     expect(await screen.findByRole('menuitem', { name: /^Inbox entry/ })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     // Undo changes it back
@@ -1078,7 +1078,7 @@ describe('Inbox review fixes', () => {
     await waitFor(() =>
       expect(calls[0]).toMatchObject({
         path: '/api/inbox-entries',
-        body: { title: 'x'.repeat(200), text: long },
+        body: { title: 'x'.repeat(200), description: long },
       }),
     );
   });
@@ -1100,13 +1100,13 @@ describe('Inbox review fixes', () => {
     inboxServer([taskItem(1), docItem(2)], { holdSend });
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type of Task 1' }));
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type: Task, change' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: /^Event/ }));
     await waitFor(() =>
-      expect(within(r[0]!).getByRole('button', { name: 'Type of Task 1' })).toBeDisabled(),
+      expect(within(r[0]!).getByRole('button', { name: 'Type: Task, change' })).toBeDisabled(),
     );
     expect(within(r[0]!).getByRole('button', { name: 'Ready: Task 1' })).toBeDisabled();
-    expect(within(r[1]!).getByRole('button', { name: 'Type of Doc 2' })).toBeEnabled();
+    expect(within(r[1]!).getByRole('button', { name: 'Type: Document, change' })).toBeEnabled();
     release();
     await waitFor(() =>
       expect(within(r[0]!).getByRole('button', { name: 'Ready: Task 1' })).toBeEnabled(),
@@ -1121,15 +1121,15 @@ describe('Inbox overlapping row actions', () => {
     inboxServer([taskItem(1), docItem(2)], { holdSend, fail: { [uuid(3001)]: 'conflict' } });
     renderInbox();
     const r = await rows();
-    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type of Task 1' }));
+    await userEvent.click(within(r[0]!).getByRole('button', { name: 'Type: Task, change' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: /^Event/ }));
-    await userEvent.click(within(r[1]!).getByRole('button', { name: 'Type of Doc 2' }));
+    await userEvent.click(within(r[1]!).getByRole('button', { name: 'Type: Document, change' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: /^Task/ }));
     release();
     const a = () =>
       screen.getAllByRole('listitem').find((li) => li.textContent?.includes('Task 1'))!;
     await waitFor(() =>
-      expect(within(a()).getByRole('button', { name: 'Type of Task 1' })).toBeEnabled(),
+      expect(within(a()).getByRole('button', { name: 'Type: Task, change' })).toBeEnabled(),
     );
     expect(within(a()).getByText('Not changed: edited by someone meanwhile')).toBeVisible();
   });
@@ -1265,7 +1265,7 @@ describe('Inbox toasts Open and escalate (PR 13)', () => {
     inboxServer([
       inboxEntryItem(1, {
         title: '',
-        text: '\nPlan the garden\nseeds, soil',
+        description: '\nPlan the garden\nseeds, soil',
       }) as unknown as TypedItem,
     ]);
     escalateServer();
@@ -1325,11 +1325,13 @@ describe('Inbox on narrow and wide screens (2026-12-29)', () => {
     expect(title).toHaveClass('line-clamp-2', '@min-[40rem]/list:line-clamp-1');
     const line2 = r.querySelector<HTMLElement>('[data-line="2"]')!;
     expect(line2).toHaveClass('grid-cols-2', '@min-[40rem]/list:flex');
-    for (const name of ['Type of Task 1', 'Ready: Task 1']) {
+    for (const name of ['Type: Task, change', 'Ready: Task 1']) {
       const b = within(line2).getByRole('button', { name });
       expect(b).toHaveClass('@max-[40rem]/list:h-11', '@max-[40rem]/list:w-full');
     }
-    expect(within(r).getByRole('button', { name: 'Type of Task 1' })).toHaveClass('w-[88px]');
+    expect(within(r).getByRole('button', { name: 'Type: Task, change' })).toHaveClass(
+      'min-w-[88px]',
+    );
     expect(within(r).getByRole('button', { name: 'Ready: Task 1' })).toHaveClass('w-[96px]');
     expect(within(r).getByRole('button', { name: 'Actions for Task 1' })).toBeInTheDocument();
   });
@@ -1420,7 +1422,7 @@ describe('Inbox on narrow and wide screens (2026-12-29)', () => {
     const link = within(r).getByRole('link', { name: 'Task 1' });
     expect(r).toHaveClass('relative');
     expect(link).toHaveClass('after:absolute', 'after:inset-0');
-    for (const name of ['Type of Task 1', 'Ready: Task 1', 'Actions for Task 1'])
+    for (const name of ['Type: Task, change', 'Ready: Task 1', 'Actions for Task 1'])
       expect(within(r).getByRole('button', { name })).toHaveClass('relative', 'z-10');
     link.focus();
     await userEvent.keyboard('{Enter}');
