@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-31 · Fix time-of-day flake in `EventPanel.test.tsx`
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/components/event/EventPanel.test.tsx`: pinned the start date/time (`2030-01-18` `10:00` → `11:00`, then end `09:00`) in `"a title with invalid times: no 'not created' message (the time error shows)"` so the test no longer fails between 23:00 and 23:59 local/UTC time when the default new-event range crosses midnight.
+
+**Verified**
+
+- `cd apps/web && TZ=UTC ./node_modules/.bin/vitest run src/components/event/EventPanel.test.tsx` (exit 0; `1 passed (1)`, `73 passed (73)`; wall 25.6 s)
+- `./node_modules/.bin/prettier --check apps/web/src/components/event/EventPanel.test.tsx CHANGELOG.md && ./node_modules/.bin/eslint apps/web/src/components/event/EventPanel.test.tsx` (exit 0)
+
+**Open**
+
+- None.
+
 ## 2026-12-30 · Web sidebar drag-and-drop and "Send to…" (`SN-01`–`SN-06`)
 
 Not committed yet.
