@@ -676,15 +676,14 @@ async function contentRoute(
     const item: Record<string, unknown> = { ...row };
     delete item.type;
     delete item.links;
-    return {
-      ok: true,
-      item: {
-        ...item,
-        home: homeOf(row.type),
-        folderId: e.folderId ?? null,
-        version: Number(row.version) + 1,
-      },
+    const sent = {
+      ...item,
+      home: homeOf(row.type),
+      folderId: e.folderId ?? null,
+      version: Number(row.version) + 1,
     };
+    if (row.type === 'task') state.tasks.push(sent);
+    return { ok: true, item: sent };
   };
   const sendPath = /^\/api\/items\/([0-9a-f-]{36})\/send$/.exec(path);
   if (sendPath && method === 'POST') {
@@ -696,6 +695,22 @@ async function contentRoute(
     state.writes.push({ method, path, body });
     const b = body as { items: { id: string; folderId?: string | null }[] };
     return { status: 200, body: { results: b.items.map(sendOne) } };
+  }
+  const itemMove = /^\/api\/(tasks|documents|events)\/([^/]+)\/move$/.exec(path);
+  if (itemMove && method === 'POST') {
+    state.writes.push({ method, path, body });
+    const [, plural, id] = itemMove;
+    const b = (body ?? {}) as { home?: string; folderId?: string | null };
+    if (b.home === 'inbox') {
+      const task = plural === 'tasks' ? state.tasks.find((t) => t.id === id) : undefined;
+      if (task) {
+        state.tasks = state.tasks.filter((t) => t.id !== id);
+        const restored = { ...task, type: 'task', home: 'inbox', folderId: null, links: [] };
+        state.inbox = [restored, ...state.inbox];
+        return { status: 200, body: restored };
+      }
+    }
+    return { status: 200, body: { id, home: b.home ?? 'inbox', folderId: b.folderId ?? null } };
   }
   // Inbox row menu: Delete (to the Trash) and its Undo (restore) of an Inbox item
   const itemDelete = /^\/api\/(tasks|documents|events|inbox-entries)\/([^/]+)$/.exec(path);

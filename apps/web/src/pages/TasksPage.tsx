@@ -1,5 +1,8 @@
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import { OverdueButton } from '../components/task/OverdueReschedule.tsx';
+import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvider.tsx';
+import { useHighlightItem } from '../lib/highlight.ts';
+import type { SendableItem } from '../lib/send-to.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
 import { ArrowDownUp, MoreHorizontal } from 'lucide-react';
@@ -506,6 +509,24 @@ export function TaskGroups({
   const link = usePanelLink(`/s/${spaceId}/tasks`);
   const setStatus = useSetTaskStatus(spaceId);
   const itemMenu = useItemMenu(spaceId);
+  const sendTo = useOptionalSendTo();
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const sendableTask = (t: TaskListEntry): SendableItem => ({
+    type: 'task',
+    id: t.id,
+    title: t.title,
+    version: t.version,
+    home: t.home,
+    folderId: t.folderId,
+    date: t.dueDate,
+  });
+  useSendToShortcut({
+    canEdit,
+    getItems: () => {
+      const hit = items.find((t) => t.id === activeId);
+      return hit ? [sendableTask(hit)] : [];
+    },
+  });
   const groups: { status: TaskStatus; rows: TaskListEntry[] }[] = [];
   for (const t of items) {
     const last = groups.at(-1);
@@ -533,6 +554,9 @@ export function TaskGroups({
                   canEdit={canEdit}
                   descriptions={descriptions}
                   onCheck={onCheck}
+                  onActivate={() => setActiveId(t.id)}
+                  onDragStart={(e) => sendTo?.startDrag([sendableTask(t)], e)}
+                  onDragEnd={() => sendTo?.endDrag()}
                   link={link(t.id)}
                   menu={
                     canEdit ? (
@@ -573,6 +597,9 @@ function TaskRow({
   canEdit,
   descriptions,
   onCheck,
+  onActivate,
+  onDragStart,
+  onDragEnd,
   link,
   menu,
 }: {
@@ -581,6 +608,9 @@ function TaskRow({
   canEdit: boolean;
   descriptions: boolean;
   onCheck: (t: TaskListEntry) => void;
+  onActivate?: () => void;
+  onDragStart?: (e: React.DragEvent<HTMLLIElement>) => void;
+  onDragEnd?: () => void;
   link: ReturnType<ReturnType<typeof usePanelLink>>;
   menu: ReactNode;
 }) {
@@ -739,14 +769,24 @@ function TaskRow({
       moreClassName={taskChipClass}
     />
   );
+  const { active: highlighted, bindRef: highlightRef } = useHighlightItem(task.id);
   // two lines: checkbox, title (2 lines), ⋯; under the title the due date, the markers and links.
   // One line: the meta's parts are the row's own cells (display: contents)
   return (
     <li
+      ref={highlightRef}
+      draggable={canEdit}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onFocusCapture={onActivate}
+      onMouseEnter={onActivate}
+      data-highlighted={highlighted || undefined}
+      data-row={task.id}
       className={cn(
         'py-2',
         rowPadX,
         rowTap,
+        highlighted && 'bg-plum-soft transition-colors',
         "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 [grid-template-areas:'check_main_menu'_'._meta_meta']",
         "@min-[42rem]/list:min-h-[52px] @min-[42rem]/list:grid-cols-[auto_minmax(16rem,max-content)_auto_1fr_auto_auto_auto] @min-[42rem]/list:items-center @min-[42rem]/list:[grid-template-areas:'check_main_mark_chips_due_avatar_menu']",
       )}

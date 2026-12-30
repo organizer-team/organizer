@@ -2311,6 +2311,7 @@ Decisions 73–78. Story ids SN-01 onwards.
 
 **Platform:** web · **Priority:** Should
 **Notes:** Explicit exception to decision 59 (capture-classify decision 7) for this gesture and "Send to…" only; changing the type anywhere else still returns the item to the Inbox.
+**Web status:** done (2026-12-30).
 
 ### SN-02 Drag an item onto Projects or Areas
 **As an** editor or owner on the web, **I want** to drag a row onto Projects or Areas in the sidebar, **so that** I can link it without leaving the list.
@@ -2323,6 +2324,7 @@ Decisions 73–78. Story ids SN-01 onwards.
 
 **Platform:** web · **Priority:** Should
 **Notes:** Uses the shared multi-select chips picker (S-15) and `POST /api/links/batch`.
+**Web status:** done (2026-12-30).
 
 ### SN-03 Drag an item onto Inbox
 **As an** editor or owner on the web, **I want** to drag a filed item onto Inbox in the sidebar, **so that** I can put it back for re-triage without losing its type or fields.
@@ -2336,6 +2338,7 @@ Decisions 73–78. Story ids SN-01 onwards.
 
 **Platform:** web · **Priority:** Should
 **Notes:** "Don't ask again" is stored per device (localStorage on web, device storage on mobile).
+**Web status:** done (2026-12-30).
 
 ### SN-04 Drag several selected items
 **As an** editor or owner on the web, **I want** to drag a selection of rows onto a sidebar target at once, **so that** I can file or link a batch in one gesture.
@@ -2348,6 +2351,7 @@ Decisions 73–78. Story ids SN-01 onwards.
 
 **Platform:** web · **Priority:** Should
 **Notes:** Uses `POST /api/items/kind-batch` + `POST /api/items/send-batch` for cross-kind moves, `POST /api/links/batch` for Projects/Areas.
+**Web status:** done (2026-12-30).
 
 ### SN-05 "Send to…" action (keyboard and mobile)
 **As an** editor or owner using the keyboard on the web or using mobile, **I want** a "Send to…" action with the same targets as sidebar drag-and-drop, **so that** I have the full feature without dragging.
@@ -2359,6 +2363,7 @@ Decisions 73–78. Story ids SN-01 onwards.
 
 **Platform:** both · **Priority:** Should
 **Notes:** Decision 78. `S` is ignored while typing in a text field.
+**Web status:** done (2026-12-30): conditions 1 and 3; condition 2 is mobile.
 
 ### SN-06 Permissions, states, conflicts and errors
 **As a** member, **I want** Send to and sidebar drag to respect permissions, item state, concurrent edits and connection failures, **so that** nothing is lost or silently overwritten.
@@ -2372,6 +2377,7 @@ Decisions 73–78. Story ids SN-01 onwards.
 
 **Platform:** both · **Priority:** Should
 **Notes:** Decision 73.
+**Web status:** done (2026-12-30).
 
 **Backend note:** No new API is expected — the feature uses the existing `POST /api/items/kind-batch` (and `POST /api/items/:id/kind`), `POST /api/items/send-batch` (and `POST /api/items/:id/send`), `POST /api/links/batch`, and `POST /api/<kind>/:id/move`. Two caveats to keep in mind:
 1. **No `move-batch` route:** moving several filed items back to the Inbox (or several documents from folders to the Resources root) has no batch endpoint; the client can call `POST /api/<kind>/:id/move` per item, or a `POST /api/items/move-batch` route can be added later.

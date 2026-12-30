@@ -1,3 +1,5 @@
+import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvider.tsx';
+import { useHighlightItem } from '../lib/highlight.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { ResourceEntry, TypedItem } from '@organizer/shared';
 import { ApiError } from '@organizer/shared';
@@ -152,6 +154,8 @@ function ResourcesContent({
   }, [members.data, former.data]);
   const canEdit = useCanEdit(spaceId);
   const itemMenu = useItemMenu(spaceId);
+  const sendTo = useOptionalSendTo();
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
   const [prefs, setPrefs] = useListPrefs(RESOURCES_PREFS_KEY, parsePrefs);
   const folderActions = useFolderActions(spaceId);
   const drop = useDropItem(spaceId);
@@ -173,6 +177,13 @@ function ResourcesContent({
   const folderEntries = entries.filter((e): e is FolderEntry => e.entry === 'folder');
   const metaOf = (item: TypedItem) => resourceMeta(item, { meId: me.data?.id, names });
   const otherEntries = entries.filter((e) => e.entry !== 'folder');
+  useSendToShortcut({
+    canEdit,
+    getItems: () => {
+      const hit = otherEntries.find((e) => e.entry === 'item' && e.id === activeItemId);
+      return hit && hit.entry === 'item' ? [refOf(hit as TypedItem)] : [];
+    },
+  });
   const notFound = list.isError && list.error instanceof ApiError && list.error.status === 404;
 
   /** Drops onto a folder (`null`: the Resources root). */
@@ -398,10 +409,16 @@ function ResourcesContent({
                         base={base}
                         canEdit={canEdit}
                         meta={metaOf}
-                        onDragStart={() =>
-                          setDragged({ kind: 'item', item: refOf(e as TypedItem) })
-                        }
-                        onDragEnd={() => setDragged(null)}
+                        onActivate={() => setActiveItemId(e.id)}
+                        onDragStart={(ev) => {
+                          const ref = refOf(e as TypedItem);
+                          setDragged({ kind: 'item', item: ref });
+                          sendTo?.startDrag([ref], ev);
+                        }}
+                        onDragEnd={() => {
+                          setDragged(null);
+                          sendTo?.endDrag();
+                        }}
                         onMove={() => setMoving({ kind: 'item', item: refOf(e as TypedItem) })}
                         menuExtra={itemMenu.items(refOf(e as TypedItem), { canEdit })}
                         onArchive={() =>
@@ -646,6 +663,7 @@ function ItemRow({
   spaceId,
   base,
   canEdit,
+  onActivate,
   onDragStart,
   onDragEnd,
   onMove,
@@ -658,7 +676,8 @@ function ItemRow({
   spaceId: string;
   base: string;
   canEdit: boolean;
-  onDragStart: () => void;
+  onActivate?: () => void;
+  onDragStart: (e: React.DragEvent<HTMLLIElement>) => void;
   onDragEnd: () => void;
   onMove: () => void;
   onArchive: () => void;
@@ -669,17 +688,22 @@ function ItemRow({
   menuExtra?: ReactNode;
 }) {
   const typed = item as TypedItem;
+  const { active: highlighted, bindRef: highlightRef } = useHighlightItem(item.id);
   return (
     <li
+      ref={highlightRef}
       data-item={item.id}
+      data-highlighted={highlighted || undefined}
       draggable={canEdit}
+      onFocusCapture={onActivate}
+      onMouseEnter={onActivate}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', item.title);
-        onDragStart();
+        onDragStart(e);
       }}
       onDragEnd={onDragEnd}
-      className={rowClass}
+      className={cn(rowClass, highlighted && 'bg-plum-soft transition-colors')}
     >
       <KindIcon kind={item.type} tile />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">

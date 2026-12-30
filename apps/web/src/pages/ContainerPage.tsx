@@ -1,4 +1,6 @@
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
+import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvider.tsx';
+import type { SendableItem } from '../lib/send-to.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { LinkedItem } from '@organizer/shared';
 import { generateKeyBetween } from 'fractional-indexing';
@@ -105,6 +107,13 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const setStatus = useSetTaskStatus(spaceId);
   const unlink = useUnlinkTask(spaceId, { type: kind, id });
   const itemMenu = useItemMenu(spaceId);
+  const sendTo = useOptionalSendTo();
+  const [activeSendItem, setActiveSendItem] = useState<SendableItem | null>(null);
+  const canDragItems = canEdit && !objectQ.data?.archivedAt;
+  useSendToShortcut({
+    canEdit: canDragItems,
+    getItems: () => (activeSendItem ? [activeSendItem] : []),
+  });
   const panelLink = usePanelLink(base);
   const eventLink = usePanelLink(base, 'event');
   const createDocument = useCreateDocument(spaceId);
@@ -310,6 +319,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
       {/* neutral inbox entries linked here: the project's Inbox group, the area's strip */}
       {inboxEntries.length > 0 && (filter === 'all' || filter === 'inbox') && (
         <InboxEntryItems
+          canEdit={canDragItems}
           key={id}
           spaceId={spaceId}
           ownerId={id}
@@ -368,152 +378,168 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               enabled={canEdit}
               onMove={onMoveTask}
               className="@container/list flex flex-col divide-y divide-border"
-              renderItem={(t, handle) => (
-                // One line while the list is at least 32 rem wide (2026-12-29): handle 24 +
-                // checkbox 16 + title 16 rem + avatar 24 + ⋯ 36 + gaps ≈ 26 rem, the rest for
-                // the due date and markers (after the title, clipped first). Narrower two lines:
-                // checkbox, title (2 lines), ⋯; the due date and markers under the title.
-                <div
-                  className={cn(
-                    "grid min-h-10 grid-cols-[auto_auto_minmax(0,1fr)_auto] items-start gap-x-2 py-1 [grid-template-areas:'handle_check_main_menu'_'._._meta_meta']",
-                    "@min-[32rem]/list:grid-cols-[auto_auto_minmax(16rem,1fr)_auto_auto] @min-[32rem]/list:items-center @min-[32rem]/list:[grid-template-areas:'handle_check_main_meta_menu']",
-                    rowTap,
-                  )}
-                >
-                  <span className="flex [grid-area:handle]">{handle}</span>
-                  {canEdit ? (
-                    // two lines: a 44 px hit area around the checkbox (the label toggles it)
-                    <label
-                      data-check-area=""
-                      className={cn(
-                        'flex shrink-0 [grid-area:check]',
-                        rowControl,
-                        '@max-[32rem]/list:-m-[14px] @max-[32rem]/list:p-[14px]',
-                      )}
-                    >
-                      <Checkbox
-                        className="size-4"
-                        checked={t.status === 'done'}
-                        aria-label={`Done: ${t.title}`}
-                        onChange={() => onCheck(t)}
-                      />
-                    </label>
-                  ) : (
-                    <span className="sr-only [grid-area:check]">
-                      {t.status === 'done' ? 'Done' : 'Not done'}
-                    </span>
-                  )}
-                  <>
-                    <Link
-                      {...(() => {
-                        const l = panelLink(t.id);
-                        return { to: l.to, state: l.state, replace: l.replace };
-                      })()}
-                      data-task-link={t.id}
-                      className={cn(
-                        'min-w-0 text-sm hover:underline [grid-area:main]',
-                        'line-clamp-2 w-fit max-w-full @min-[32rem]/list:line-clamp-1 @min-[32rem]/list:break-all',
-                        rowTarget,
-                        t.status === 'done' && 'text-muted line-through',
-                      )}
-                    >
-                      {t.title}
-                    </Link>
-                    {(() => {
-                      const meta = linkedTaskMeta(t, { withRule: !isProject });
-                      // the markers may be clipped on one line; the due date and the assignee
-                      // never are
-                      const markers = [
-                        t.home === 'inbox' && (
-                          <span key="inbox" className={cn('shrink-0', rowControl)}>
-                            <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
-                          </span>
-                        ),
-                        t.status === 'in_progress' && (
-                          <span key="status" className="shrink-0 text-xs text-muted">
-                            In progress
-                          </span>
-                        ),
-                      ].filter(Boolean);
-                      const fixed = [
-                        meta.text && (
-                          <span
-                            key="meta"
-                            data-part="due"
-                            className={cn(
-                              'shrink-0 text-xs',
-                              meta.overdue ? 'font-semibold text-danger' : 'text-muted',
-                            )}
-                          >
-                            {meta.text}
-                          </span>
-                        ),
-                        isProject && t.assigneeId && (
-                          <span
-                            key="assignee"
-                            className="shrink-0"
-                            title={authorOf(t.assigneeId).name}
-                          >
-                            <Avatar
-                              name={authorOf(t.assigneeId).name}
-                              url={authorOf(t.assigneeId).avatarUrl}
-                              className="size-6 text-[10px]"
-                            />
-                          </span>
-                        ),
-                      ].filter(Boolean);
-                      // the second line only when it has something to show; one line: one cell
-                      // after the title
-                      return (
-                        markers.length + fixed.length > 0 && (
-                          <div
-                            data-part="meta"
-                            className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 [grid-area:meta] @min-[32rem]/list:mt-0 @min-[32rem]/list:flex-nowrap @min-[32rem]/list:justify-end"
-                          >
-                            {markers.length > 0 && (
-                              <span
-                                data-part="markers"
-                                className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[32rem]/list:flex-nowrap @min-[32rem]/list:overflow-hidden"
-                              >
-                                {markers}
-                              </span>
-                            )}
-                            {fixed}
-                          </div>
-                        )
-                      );
-                    })()}
-                  </>
-                  {canEdit && t.status !== undefined && t.version !== undefined && (
-                    <span className={cn(rowControl, '[grid-area:menu]')}>
-                      <TaskRowMenu
-                        title={t.title}
-                        status={t.status}
-                        onStatus={(status) =>
-                          setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
-                        }
-                        removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
-                        onRemove={() => unlink.mutate(t)}
-                        extra={itemMenu.items(
-                          {
-                            type: 'task',
-                            id: t.id,
-                            title: t.title,
-                            version: t.version,
-                            home: t.home ?? 'tasks',
-                            folderId: null,
-                          },
-                          {
-                            canEdit,
-                            dueDate: t.dueDate,
-                            changeType: (t.home ?? 'tasks') !== 'inbox',
-                          },
+              renderItem={(t, handle) => {
+                const taskSendable: SendableItem = {
+                  type: 'task',
+                  id: t.id,
+                  title: t.title,
+                  version: t.version ?? 1,
+                  home: t.home ?? 'tasks',
+                  folderId: null,
+                  date: t.dueDate ?? null,
+                };
+                return (
+                  // One line while the list is at least 32 rem wide (2026-12-29): handle 24 +
+                  // checkbox 16 + title 16 rem + avatar 24 + ⋯ 36 + gaps ≈ 26 rem, the rest for
+                  // the due date and markers (after the title, clipped first). Narrower two lines:
+                  // checkbox, title (2 lines), ⋯; the due date and markers under the title.
+                  <div
+                    draggable={canDragItems}
+                    onFocusCapture={() => setActiveSendItem(taskSendable)}
+                    onMouseEnter={() => setActiveSendItem(taskSendable)}
+                    onDragStart={(e) => sendTo?.startDrag([taskSendable], e)}
+                    onDragEnd={() => sendTo?.endDrag()}
+                    className={cn(
+                      "grid min-h-10 grid-cols-[auto_auto_minmax(0,1fr)_auto] items-start gap-x-2 py-1 [grid-template-areas:'handle_check_main_menu'_'._._meta_meta']",
+                      "@min-[32rem]/list:grid-cols-[auto_auto_minmax(16rem,1fr)_auto_auto] @min-[32rem]/list:items-center @min-[32rem]/list:[grid-template-areas:'handle_check_main_meta_menu']",
+                      rowTap,
+                    )}
+                  >
+                    <span className="flex [grid-area:handle]">{handle}</span>
+                    {canEdit ? (
+                      // two lines: a 44 px hit area around the checkbox (the label toggles it)
+                      <label
+                        data-check-area=""
+                        className={cn(
+                          'flex shrink-0 [grid-area:check]',
+                          rowControl,
+                          '@max-[32rem]/list:-m-[14px] @max-[32rem]/list:p-[14px]',
                         )}
-                      />
-                    </span>
-                  )}
-                </div>
-              )}
+                      >
+                        <Checkbox
+                          className="size-4"
+                          checked={t.status === 'done'}
+                          aria-label={`Done: ${t.title}`}
+                          onChange={() => onCheck(t)}
+                        />
+                      </label>
+                    ) : (
+                      <span className="sr-only [grid-area:check]">
+                        {t.status === 'done' ? 'Done' : 'Not done'}
+                      </span>
+                    )}
+                    <>
+                      <Link
+                        {...(() => {
+                          const l = panelLink(t.id);
+                          return { to: l.to, state: l.state, replace: l.replace };
+                        })()}
+                        data-task-link={t.id}
+                        className={cn(
+                          'min-w-0 text-sm hover:underline [grid-area:main]',
+                          'line-clamp-2 w-fit max-w-full @min-[32rem]/list:line-clamp-1 @min-[32rem]/list:break-all',
+                          rowTarget,
+                          t.status === 'done' && 'text-muted line-through',
+                        )}
+                      >
+                        {t.title}
+                      </Link>
+                      {(() => {
+                        const meta = linkedTaskMeta(t, { withRule: !isProject });
+                        // the markers may be clipped on one line; the due date and the assignee
+                        // never are
+                        const markers = [
+                          t.home === 'inbox' && (
+                            <span key="inbox" className={cn('shrink-0', rowControl)}>
+                              <InInboxMarker spaceId={spaceId} id={t.id} title={t.title} />
+                            </span>
+                          ),
+                          t.status === 'in_progress' && (
+                            <span key="status" className="shrink-0 text-xs text-muted">
+                              In progress
+                            </span>
+                          ),
+                        ].filter(Boolean);
+                        const fixed = [
+                          meta.text && (
+                            <span
+                              key="meta"
+                              data-part="due"
+                              className={cn(
+                                'shrink-0 text-xs',
+                                meta.overdue ? 'font-semibold text-danger' : 'text-muted',
+                              )}
+                            >
+                              {meta.text}
+                            </span>
+                          ),
+                          isProject && t.assigneeId && (
+                            <span
+                              key="assignee"
+                              className="shrink-0"
+                              title={authorOf(t.assigneeId).name}
+                            >
+                              <Avatar
+                                name={authorOf(t.assigneeId).name}
+                                url={authorOf(t.assigneeId).avatarUrl}
+                                className="size-6 text-[10px]"
+                              />
+                            </span>
+                          ),
+                        ].filter(Boolean);
+                        // the second line only when it has something to show; one line: one cell
+                        // after the title
+                        return (
+                          markers.length + fixed.length > 0 && (
+                            <div
+                              data-part="meta"
+                              className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5 [grid-area:meta] @min-[32rem]/list:mt-0 @min-[32rem]/list:flex-nowrap @min-[32rem]/list:justify-end"
+                            >
+                              {markers.length > 0 && (
+                                <span
+                                  data-part="markers"
+                                  className="flex min-w-0 flex-wrap items-center gap-1.5 @min-[32rem]/list:flex-nowrap @min-[32rem]/list:overflow-hidden"
+                                >
+                                  {markers}
+                                </span>
+                              )}
+                              {fixed}
+                            </div>
+                          )
+                        );
+                      })()}
+                    </>
+                    {canEdit && t.status !== undefined && t.version !== undefined && (
+                      <span className={cn(rowControl, '[grid-area:menu]')}>
+                        <TaskRowMenu
+                          title={t.title}
+                          status={t.status}
+                          onStatus={(status) =>
+                            setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
+                          }
+                          removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
+                          onRemove={() => unlink.mutate(t)}
+                          extra={itemMenu.items(
+                            {
+                              type: 'task',
+                              id: t.id,
+                              title: t.title,
+                              version: t.version,
+                              home: t.home ?? 'tasks',
+                              folderId: null,
+                            },
+                            {
+                              canEdit,
+                              dueDate: t.dueDate,
+                              changeType: (t.home ?? 'tasks') !== 'inbox',
+                            },
+                          )}
+                        />
+                      </span>
+                    )}
+                  </div>
+                );
+              }}
             />
           </ItemSection>
         )}
@@ -560,6 +586,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               }
             >
               <DocumentItems
+                canEdit={canDragItems}
                 spaceId={spaceId}
                 items={docs}
                 from={{ path: base, label: object.title }}
@@ -677,33 +704,52 @@ function DocumentItems({
   spaceId,
   items,
   from,
+  canEdit = false,
 }: {
   spaceId: string;
   items: LinkedItem[];
   from: { path: string; label: string };
+  canEdit?: boolean;
 }) {
+  const sendTo = useOptionalSendTo();
   return (
     <ul className="flex flex-col divide-y divide-border">
-      {items.map((i) => (
-        <li key={i.linkId} className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}>
-          <FileText aria-hidden="true" className="size-4 text-muted" />
-          <Link
-            to={documentPath(spaceId, i.id)}
-            state={{ from }}
-            className={cn('truncate hover:underline', rowTarget, !i.title && 'text-muted')}
+      {items.map((i) => {
+        const sendable: SendableItem = {
+          type: 'document',
+          id: i.id,
+          title: i.title || 'Untitled',
+          version: i.version ?? 1,
+          home: i.home ?? 'resources',
+          folderId: null,
+        };
+        return (
+          <li
+            key={i.linkId}
+            draggable={canEdit}
+            onDragStart={(e) => sendTo?.startDrag([sendable], e)}
+            onDragEnd={() => sendTo?.endDrag()}
+            className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}
           >
-            {i.title || 'Untitled'}
-          </Link>
-          {i.home === 'inbox' && (
-            <span className={rowControl}>
-              <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
-            </span>
-          )}
-          {linkedDocumentMeta(i) && (
-            <span className="ml-auto shrink-0 text-xs text-muted">{linkedDocumentMeta(i)}</span>
-          )}
-        </li>
-      ))}
+            <FileText aria-hidden="true" className="size-4 text-muted" />
+            <Link
+              to={documentPath(spaceId, i.id)}
+              state={{ from }}
+              className={cn('truncate hover:underline', rowTarget, !i.title && 'text-muted')}
+            >
+              {i.title || 'Untitled'}
+            </Link>
+            {i.home === 'inbox' && (
+              <span className={rowControl}>
+                <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
+              </span>
+            )}
+            {linkedDocumentMeta(i) && (
+              <span className="ml-auto shrink-0 text-xs text-muted">{linkedDocumentMeta(i)}</span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -796,6 +842,7 @@ export function InboxEntryItems({
   ownerTitle,
   items,
   strip = false,
+  canEdit = false,
 }: {
   spaceId: string;
   /** The project or area: the key of the remembered Hide/Show and the Inbox filter. */
@@ -804,6 +851,7 @@ export function InboxEntryItems({
   ownerTitle?: string;
   items: LinkedItem[];
   strip?: boolean;
+  canEdit?: boolean;
 }) {
   const key = inboxStripKey(spaceId, ownerId);
   const total = items.length;
@@ -814,6 +862,7 @@ export function InboxEntryItems({
       return !o;
     });
   const listId = useId();
+  const sendTo = useOptionalSendTo();
   const newest = [...items]
     .sort((x, y) => (x.position < y.position ? 1 : x.position > y.position ? -1 : 0))
     .slice(0, INBOX_STRIP_LIMIT);
@@ -849,24 +898,37 @@ export function InboxEntryItems({
       {open && (
         <div id={listId} className="px-4 py-2">
           <ul className="flex flex-col divide-y divide-border">
-            {newest.map((i) => (
-              <li
-                key={i.linkId}
-                data-inbox-entry={i.id}
-                className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  {/* the row's one target: the entry's Inbox panel (whole-row tap) */}
-                  <Link
-                    to={`/s/${spaceId}/inbox/items/${i.id}`}
-                    className={cn('truncate text-ink', rowTarget)}
-                  >
-                    {inboxEntryLabel(i)}
-                  </Link>
-                  <span className="text-xs text-muted">Inbox entry</span>
-                </span>
-              </li>
-            ))}
+            {newest.map((i) => {
+              const sendable: SendableItem = {
+                type: 'inbox',
+                id: i.id,
+                title: inboxEntryLabel(i),
+                version: i.version ?? 1,
+                home: 'inbox',
+                folderId: null,
+              };
+              return (
+                <li
+                  key={i.linkId}
+                  data-inbox-entry={i.id}
+                  draggable={canEdit}
+                  onDragStart={(e) => sendTo?.startDrag([sendable], e)}
+                  onDragEnd={() => sendTo?.endDrag()}
+                  className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    {/* the row's one target: the entry's Inbox panel (whole-row tap) */}
+                    <Link
+                      to={`/s/${spaceId}/inbox/items/${i.id}`}
+                      className={cn('truncate text-ink', rowTarget)}
+                    >
+                      {inboxEntryLabel(i)}
+                    </Link>
+                    <span className="text-xs text-muted">Inbox entry</span>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
           {total > INBOX_STRIP_LIMIT && (
             <Link

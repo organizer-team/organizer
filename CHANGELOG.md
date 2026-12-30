@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-30 · Web sidebar drag-and-drop and "Send to…" (`SN-01`–`SN-06`)
+
+Not committed yet.
+
+**Changes**
+
+- Shared drag-and-drop & "Send to…" (`apps/web/src/lib/send-to.ts`, `apps/web/src/lib/send-to-prefs.ts`, `apps/web/src/lib/highlight.ts`, `apps/web/src/components/SendToProvider.tsx`, `apps/web/src/routes.tsx`): implemented single- and multi-item drag (`"<N> items"` badge, mixed kinds) and the `"Send to…"` menu (`S` keyboard shortcut and `ItemMenu` / selection bar) across Tasks, Calendar, Resources, Inbox, Projects, and Areas. Cross-kind moves run `POST /api/items/kind-batch` (with device local `today` so undated events become all-day today) + `POST /api/items/send-batch` (Resources root `folderId: null`), surface `description_truncated` warnings, and support full Undo (restoring both kind and place) and Open (single item vs list scroll/highlight vs Calendar `?date=` vs first chosen project/area). Projects/Areas open the shared `MultiPicker` and link via `POST /api/links/batch`; Inbox shows a confirmation dialog with per-device `"Don't ask again"` (resettable in `SettingsPage`). Viewers, archived/trashed items, and already-in-target no-ops are enforced; partial `409 conflict` failures stay selected with reasons, and offline/network errors show a toast without changing state.
+- Sidebar drop targets & draggable lists (`apps/web/src/components/Sidebar.tsx`, `apps/web/src/components/item/ItemMenu.tsx`, `apps/web/src/pages/InboxPage.tsx`, `apps/web/src/pages/TasksPage.tsx`, `apps/web/src/pages/ResourcesPage.tsx`, `apps/web/src/pages/ContainerPage.tsx`, `apps/web/src/pages/AgendaPage.tsx`, `apps/web/src/pages/SettingsPage.tsx`): enabled drop targets with action labels on Tasks, Calendar, Resources, Inbox, Projects, and Areas in both expanded sidebar and 64 px icon rail (Agenda, Activity, Archive, Trash show no drop state); wired draggable rows, `S` shortcut, moved-item highlight, and Settings reset control.
+- Tests & docs (`apps/web/src/components/SendTo.test.tsx`, `apps/web/e2e/sidebar-drop.spec.ts`, `apps/web/e2e/mock.ts`, `docs/user-stories.md`): added 10 Vitest + MSW unit tests covering SN-01–SN-06, 2 Playwright e2e tests (drag Inbox row onto Tasks + Undo; `S` "Send to…" to Resources), updated `e2e/mock.ts` for `move`/`send-batch`, and updated `Web status` on `SN-01`–`SN-06` in `docs/user-stories.md`.
+
+**Verified**
+
+- `./node_modules/.bin/eslint .` (exit 0; 0 errors, 0 warnings; wall 29.3 s; re-run on `apps/web/src/lib/send-to.ts` after review fix: exit 0, wall 1.7 s)
+- `./node_modules/.bin/prettier --check .` (exit 0; `All matched files use Prettier code style!`; wall 17.5 s; re-run on `apps/web/src/lib/send-to.ts` and `CHANGELOG.md`: exit 0)
+- `cd apps/web && ./node_modules/.bin/tsc -p tsconfig.json && ./node_modules/.bin/tsc -p tsconfig.node.json` (exit 0; wall 38.1 s)
+- `cd apps/web && ./node_modules/.bin/tsc -p tsconfig.json && ./node_modules/.bin/vite build` (exit 0; built in 1.51 s; wall 15.3 s)
+- `cd apps/web && ./node_modules/.bin/vitest run` (exit 1; `64 passed | 1 failed (65)`, `963 passed | 1 failed (964)`; wall 51.2 s — the single failure is a pre-existing time-of-day bug in `src/components/event/EventPanel.test.tsx:1229` when run between 23:00–23:59 local time; `src/components/SendTo.test.tsx` re-run after review fix: exit 0, `10 passed`, wall 5.8 s)
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/sidebar-drop.spec.ts` (exit 0; `2 passed (5.3s)`; wall 6.0 s)
+
+**Open**
+
+- Mobile long-press `"Send to…"` (`SN-05` mobile).
+- Follow-ups noted in review: `AgendaEvent` does not yet include `version` (dragging an edited event from Agenda passes `version: 1` and relies on 409 conflict handling); wiring `S` shortcut on `AgendaPage` and on `DocumentItems`/`InboxEntryItems` inside `ContainerPage`.
+
 ## 2026-12-30 · User stories: sidebar drop and "Send to…"
 
 Not committed yet.

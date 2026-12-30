@@ -6,6 +6,7 @@ import { containerPath, useChangeItemType, useEscalate } from '../../api/items.t
 import type { ItemRef } from '../../api/storage.ts';
 import { formatWeekdayDate } from '../../lib/dates.ts';
 import { KindIcon, kindLabels } from '../storage/pickers.tsx';
+import { useOptionalSendTo } from '../SendToProvider.tsx';
 import { ActionMenuItem, ActionMenuLabel, ActionMenuSub } from '../ui/menus.tsx';
 import { EscalateDialog } from './EscalateDialog.tsx';
 
@@ -34,6 +35,7 @@ export function ItemTypeMenuItems({
   changeType = true,
   onChangeType,
   onEscalate,
+  onSendTo,
 }: {
   item: ItemRef;
   /** A task's due date: the event hint shows it ("all-day Thu 8 Jan"). */
@@ -42,9 +44,11 @@ export function ItemTypeMenuItems({
   changeType?: boolean;
   onChangeType: (kind: ItemType) => void;
   onEscalate: (to: 'project' | 'area') => void;
+  onSendTo?: () => void;
 }) {
   return (
     <>
+      {onSendTo && <ActionMenuItem onSelect={onSendTo}>Send to…</ActionMenuItem>}
       {changeType && (
         <ActionMenuSub label="Change type">
           <ActionMenuLabel>
@@ -80,6 +84,7 @@ export function useItemMenu(spaceId: string) {
   const navigate = useNavigate();
   const changeType = useChangeItemType(spaceId);
   const escalate = useEscalate(spaceId);
+  const sendTo = useOptionalSendTo();
   const [open, setOpen] = useState<{ item: MenuItemRef; to: 'project' | 'area' } | null>(null);
   const items = (
     item: MenuItemRef | null,
@@ -98,6 +103,7 @@ export function useItemMenu(spaceId: string) {
         changeType={opts.changeType}
         onChangeType={(kind) => changeType.mutate({ item, kind, prepare: opts.prepare })}
         onEscalate={(to) => setOpen({ item, to })}
+        onSendTo={sendTo ? () => sendTo.openSendToMenu([item]) : undefined}
       />
     ) : null;
   const dialog = open && (

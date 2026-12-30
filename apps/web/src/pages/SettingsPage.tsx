@@ -10,6 +10,7 @@ import { config } from '../config.ts';
 import { Button } from '../components/ui/button.tsx';
 import { SignOutButton } from '../components/SignOutButton.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
+import { useInboxConfirmSuppressed } from '../lib/send-to-prefs.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
@@ -223,6 +224,7 @@ const card =
 function AppearanceSection() {
   const { theme, style } = useAppearance();
   const update = useUpdateMe();
+  const [inboxConfirmSuppressed, setInboxConfirmSuppressed] = useInboxConfirmSuppressed();
   const setTheme = (value: ThemePreference) => update.mutate({ preferences: { theme: value } });
   const setStyle = (value: StylePreference) => update.mutate({ preferences: { style: value } });
   return (
@@ -251,6 +253,24 @@ function AppearanceSection() {
           { value: 'vivid', label: 'Vivid' },
         ]}
       />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-sm font-medium text-ink">Confirm moving items back to Inbox</span>
+          <span className="text-xs text-muted">
+            {inboxConfirmSuppressed
+              ? 'Skipped on this device (“Don’t ask again” is on).'
+              : 'You will be asked before moving filed items back to the Inbox.'}
+          </span>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!inboxConfirmSuppressed}
+          onClick={() => setInboxConfirmSuppressed(false)}
+        >
+          Ask again
+        </Button>
+      </div>
       {update.isError && (
         <p role="alert" className="text-sm text-danger">
           Couldn&apos;t save the change. Try again.

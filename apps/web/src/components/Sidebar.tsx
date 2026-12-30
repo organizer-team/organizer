@@ -19,6 +19,8 @@ import { SpaceSwitcher } from './SpaceSwitcher.tsx';
 import { Tooltip } from './ui/tooltip.tsx';
 import { Button } from './ui/button.tsx';
 import { saveLastSpaceId } from '../lib/last-space.ts';
+import { isSendTarget, SEND_TARGETS, type SendTarget } from '../lib/send-to.ts';
+import { useOptionalSendTo } from './SendToProvider.tsx';
 
 /** The signed-in user as the sidebar shows it (from `GET /api/me`). */
 export interface SidebarUser {
@@ -201,6 +203,9 @@ export function Sidebar({
   };
   const navigate = useNavigate();
   const location = useLocation();
+  const sendTo = useOptionalSendTo();
+  const [overTarget, setOverTarget] = useState<SendTarget | null>(null);
+  const activeOver = sendTo?.dragging ? overTarget : null;
   const current = spaces.find((s) => s.id === spaceId);
   const go = (to: string) => {
     onNavigate?.();
@@ -436,8 +441,45 @@ export function Sidebar({
                 {section.entries.map(({ path, title, icon: Icon }) => {
                   // a count of 0 is not shown (nor described): an empty list needs no number
                   const count = counts?.[path] === 0 ? undefined : counts?.[path];
+                  const target = isSendTarget(path) ? path : null;
+                  const isDragging = Boolean(sendTo?.dragging);
+                  const isOver = Boolean(target && isDragging && activeOver === target);
+                  const dropLabel = target ? SEND_TARGETS[target].dropLabel : undefined;
                   return (
-                    <li key={path}>
+                    <li
+                      key={path}
+                      className="relative"
+                      data-drop-target={target ?? undefined}
+                      data-drop-active={isOver ? 'true' : undefined}
+                      onDragOver={
+                        target
+                          ? (e) => {
+                              if (!sendTo?.dragging) return;
+                              e.preventDefault();
+                              if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                              if (overTarget !== target) setOverTarget(target);
+                            }
+                          : undefined
+                      }
+                      onDragLeave={
+                        target
+                          ? (e) => {
+                              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                              if (overTarget === target) setOverTarget(null);
+                            }
+                          : undefined
+                      }
+                      onDrop={
+                        target
+                          ? (e) => {
+                              if (!sendTo?.dragging) return;
+                              e.preventDefault();
+                              setOverTarget(null);
+                              sendTo.dropOnTarget(target);
+                            }
+                          : undefined
+                      }
+                    >
                       {item(
                         title,
                         <SidebarLink
@@ -447,7 +489,10 @@ export function Sidebar({
                           aria-describedby={
                             !rail && count !== undefined ? `count-desc-${path}` : undefined
                           }
-                          className={row}
+                          className={cn(
+                            row,
+                            isOver && 'bg-plum-soft text-on-plum-soft ring-2 ring-primary',
+                          )}
                           activeClassName={activeClass}
                         >
                           <Icon
@@ -456,11 +501,11 @@ export function Sidebar({
                             strokeWidth={1.8}
                           />
                           {!rail && (
-                            <span data-sidebar-label="" className="flex-1">
-                              {title}
+                            <span data-sidebar-label="" className="flex-1 truncate">
+                              {isOver && dropLabel ? dropLabel : title}
                             </span>
                           )}
-                          {!rail && count !== undefined && (
+                          {!rail && !isOver && count !== undefined && (
                             <span
                               data-testid={`count-${path}`}
                               data-sidebar-label=""
@@ -471,6 +516,15 @@ export function Sidebar({
                             </span>
                           )}
                         </SidebarLink>,
+                      )}
+                      {rail && isOver && dropLabel && (
+                        <span
+                          role="status"
+                          data-testid={`drop-label-${path}`}
+                          className="pointer-events-none absolute top-1/2 left-full z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border-strong bg-surface-raised px-2 py-1 text-xs font-medium text-ink shadow-md"
+                        >
+                          {dropLabel}
+                        </span>
                       )}
                       {!rail && count !== undefined && (
                         // the count for screen readers: the link's description, its name stays the title
