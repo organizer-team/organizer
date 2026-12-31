@@ -561,11 +561,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                 label="Group by"
                 className="min-w-44"
                 trigger={
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    aria-label={`Group by: ${groupByLabels[prefs.groupBy]}`}
-                  >
+                  <Button variant="secondary" size="sm">
                     Group: {groupByLabels[prefs.groupBy]}
                     <ChevronDown aria-hidden="true" className="size-3.5" />
                   </Button>
