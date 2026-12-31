@@ -102,6 +102,7 @@ const lists = (spaceId: string) => [
   listKey(spaceId, 'tasks'),
   listKey(spaceId, 'projects'),
   listKey(spaceId, 'areas'),
+  listKey(spaceId, 'counts'),
   listKey(spaceId, 'agenda'),
   listKey(spaceId, 'calendar'),
 ];

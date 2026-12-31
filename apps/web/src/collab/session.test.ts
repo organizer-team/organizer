@@ -257,4 +257,58 @@ describe('collab session', () => {
     session.destroy();
     expect(provider.destroyed).toBe(true);
   });
+
+  it('reconnects after token refresh even when connect() is a no-op until disconnected', async () => {
+    const start = 1_000_000;
+    const token = jwt((start + 5 * 60_000) / 1000);
+    const refresh = vi.fn(() => Promise.resolve('fresh'));
+    let provider!: FakeProvider;
+    let status: 'connecting' | 'connected' | 'disconnected' = 'connecting';
+    const { advance } = setup({
+      getToken: () => Promise.resolve(token),
+      refresh,
+      createProvider: (c) => {
+        provider = new FakeProvider({
+          ...c,
+          onStatus: (s) => {
+            status = s.status;
+            c.onStatus(s);
+          },
+        });
+        const origConnect = provider.connect.bind(provider);
+        provider.connect = () => {
+          // Mirrors HocuspocusProviderWebsocket.connect(): returns early while still connected.
+          if (status === 'connected') return;
+          origConnect();
+        };
+        provider.disconnect = () => {
+          provider.disconnects += 1;
+          // Mirrors real WebSocket.close(): fires disconnected asynchronously after disconnect().
+          queueMicrotask(() => {
+            if (!provider.destroyed) provider.config.onStatus({ status: 'disconnected' });
+          });
+        };
+        return provider;
+      },
+    });
+    await provider.open();
+    advance(5 * 60_000 - TOKEN_LEAD_MS);
+    await flush();
+    expect(refresh).toHaveBeenCalledWith(token);
+    expect(provider.disconnects).toBe(1);
+    expect(provider.connects).toBe(1);
+  });
+
+  it('recovers when the tab becomes visible again after going offline', async () => {
+    const { session, provider, advance } = setup();
+    await provider.open();
+    provider.drop();
+    advance(OFFLINE_AFTER_MS);
+    expect(session.getState().status).toBe('offline');
+    const prevConnects = provider.connects;
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(session.getState().status).toBe('reconnecting');
+    expect(provider.connects).toBe(prevConnects + 1);
+  });
 });

@@ -1742,4 +1742,39 @@ describe('Calendar: review fixes (2026-12-30)', () => {
     act(() => media.set({ width: 900 }));
     expect(view.container.querySelector('[data-calendar-grid]')).toBe(grid);
   });
+
+  it('completing a task inside the Calendar task dialog updates the calendar task chip', async () => {
+    mockMatchMedia({ width: 1280 });
+    let task = fullTask(taskEntry(1, { dueDate: '2030-01-16', status: 'todo', done: false }));
+    server.use(
+      http.get(`${API}/api/spaces/${S}/calendar`, () =>
+        HttpResponse.json({ events: [], tasks: [task], projects: [] }),
+      ),
+      http.get(`${API}/api/tasks/${task.id}`, () => HttpResponse.json(task)),
+      http.get(`${API}/api/tasks/${task.id}/links`, () => HttpResponse.json({ items: [] })),
+      http.get(`${API}/api/spaces/${S}/members`, () => HttpResponse.json({ members: [] })),
+      http.patch(`${API}/api/tasks/${task.id}`, async ({ request }) => {
+        const body = (await request.json()) as { status?: string; baseVersion: number };
+        const done = body.status === 'done';
+        task = {
+          ...task,
+          status: (body.status as typeof task.status) ?? task.status,
+          done,
+          version: body.baseVersion + 1,
+        };
+        return HttpResponse.json(task);
+      }),
+    );
+    renderAt(WEEK);
+    const chip = await screen.findByRole('link', { name: 'Task: Task 1' });
+    await userEvent.click(chip);
+    const dialog = await screen.findByRole('dialog', { name: 'Task details' });
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Status' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Done' }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole('link', { name: 'Task: Task 1, done', hidden: true }),
+      ).toBeInTheDocument(),
+    );
+  });
 });

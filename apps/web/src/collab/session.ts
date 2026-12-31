@@ -145,6 +145,8 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
   const listeners = new Set<() => void>();
   let connectedOnce = false;
   let destroyed = false;
+  let providerStatus: 'connecting' | 'connected' | 'disconnected' = 'connecting';
+  let pendingReconnect = false;
   let tokenFailures = 0;
   let refreshTimer: unknown = null;
   let offlineTimer: unknown = null;
@@ -199,8 +201,16 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
 
   const reconnect = () => {
     if (destroyed || state.denied || state.signedOut) return;
+    if (providerStatus === 'disconnected') {
+      pendingReconnect = false;
+      void provider.connect();
+      return;
+    }
+    // HocuspocusProviderWebsocket.disconnect() closes the socket asynchronously while its status
+    // is still `connected`, and connect() is a no-op until the socket is `disconnected`. Wait for
+    // the disconnect event before reconnecting so shouldConnect is not left false.
+    pendingReconnect = true;
     provider.disconnect();
-    void provider.connect();
   };
 
   let retryTimer: unknown = null;
@@ -280,11 +290,13 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
   };
 
   const signOut = () => {
+    pendingReconnect = false;
     set({ signedOut: true, status: 'offline' });
     stopOfflineTimer();
     provider.disconnect();
   };
   const deny = () => {
+    pendingReconnect = false;
     set({ denied: true, status: 'offline' });
     stopOfflineTimer();
     provider.disconnect();
@@ -315,8 +327,16 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
       disconnected();
     },
     onStatus: ({ status }) => {
-      if (status === 'disconnected') disconnected();
-      else if (status === 'connecting' && !connectedOnce) set({ status: 'connecting' });
+      providerStatus = status;
+      if (status === 'disconnected') {
+        if (pendingReconnect && !destroyed && !state.denied && !state.signedOut) {
+          pendingReconnect = false;
+          void provider.connect();
+        }
+        disconnected();
+      } else if (status === 'connecting' && !connectedOnce) {
+        set({ status: 'connecting' });
+      }
     },
     onClose: ({ event }) => {
       // 4401 token_expired: the reconnect's token function refreshes it; 4403 access_revoked: the
@@ -372,9 +392,29 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
     }
   };
   const onOffline = () => disconnected();
+  const onVisibilityChange = () => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+    if (destroyed || state.denied || state.signedOut || !isOnline()) return;
+    if (providerStatus === 'disconnected' || state.status === 'offline') {
+      if (state.status === 'offline') set({ status: 'reconnecting' });
+      pendingReconnect = false;
+      void provider.connect();
+      return;
+    }
+    const exp = tokenExpiry(lastToken);
+    if (lastToken !== null && exp !== null && exp - TOKEN_LEAD_MS <= now()) {
+      const stale = lastToken;
+      void refreshToken(stale).then((fresh) => {
+        if (fresh && fresh !== stale) reconnect();
+      });
+    }
+  };
   if (typeof window !== 'undefined') {
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
   }
 
   return {
@@ -415,6 +455,9 @@ export function createCollabSession(opts: CollabSessionOptions): CollabSession {
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', onOnline);
         window.removeEventListener('offline', onOffline);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       }
       provider.destroy();
       doc.destroy();
