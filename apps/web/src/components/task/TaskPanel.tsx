@@ -96,6 +96,9 @@ function useTaskSaver(spaceId: string, id: string) {
       qc.invalidateQueries({ queryKey: listKey(spaceId, 'tasks') }),
       qc.invalidateQueries({ queryKey: listKey(spaceId, 'projects') }),
       qc.invalidateQueries({ queryKey: listKey(spaceId, 'areas') }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'counts') }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'agenda') }),
+      qc.invalidateQueries({ queryKey: listKey(spaceId, 'calendar') }),
       qc.invalidateQueries({
         predicate: (q) =>
           (q.queryKey[0] === 'project' || q.queryKey[0] === 'area') &&

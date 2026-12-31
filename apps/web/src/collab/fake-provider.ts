@@ -36,6 +36,7 @@ export class FakeProvider implements ProviderLike {
   }
   disconnect(): void {
     this.disconnects += 1;
+    if (!this.destroyed) this.config.onStatus({ status: 'disconnected' });
   }
   destroy(): void {
     this.destroyed = true;

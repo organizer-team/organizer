@@ -637,4 +637,46 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
       ),
     );
   });
+
+  it('recalculates Overdue and Today filter counters when a task status changes', async () => {
+    mockMatchMedia({ width: 500 });
+    let t = taskEntry(1, { status: 'todo', done: false, version: 1 });
+    let overdueCount = 2;
+    let todayCount = 1;
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/counts`, () =>
+        HttpResponse.json({
+          inbox: 0,
+          inboxReady: 0,
+          projects: 0,
+          areas: 0,
+          tasks: 1,
+          tasksOverdue: overdueCount,
+          tasksToday: todayCount,
+        }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/members`, () =>
+        HttpResponse.json({ members: [] }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/tasks`, () =>
+        HttpResponse.json({ items: [t], nextCursor: null }),
+      ),
+      http.patch(`${API}/api/tasks/${t.id}`, async ({ request }) => {
+        const body = (await request.json()) as { status: TaskStatus; baseVersion: number };
+        const done = body.status === 'done';
+        t = { ...t, status: body.status, done, version: body.baseVersion + 1 };
+        overdueCount = done ? 1 : 2;
+        todayCount = done ? 0 : 1;
+        return HttpResponse.json(fullTask(t));
+      }),
+    );
+    renderTasks();
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Done: Task 1' }));
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' });
+    await waitFor(() => {
+      expect(within(sheet).getByRole('button', { name: 'Overdue · 1' })).toBeInTheDocument();
+      expect(within(sheet).getByRole('button', { name: 'Today · 0' })).toBeInTheDocument();
+    });
+  });
 });

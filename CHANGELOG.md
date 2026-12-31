@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-12-31 · Fix hardcoded date in `SendTo.test.tsx`
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/components/SendTo.test.tsx`: replaced the hardcoded `'2026-12-30'` date in `"handles multi-item drop to Calendar with partial 409 conflict and Open to first event day"` with `todayLocal()` so the test does not fail on date rollover.
+
+**Verified**
+
+- `cd apps/web && ./node_modules/.bin/vitest run src/components/SendTo.test.tsx` (exit 0; `1 passed (1)`, `10 passed (10)`)
+- `./node_modules/.bin/prettier --check apps/web/src/components/SendTo.test.tsx CHANGELOG.md && ./node_modules/.bin/eslint apps/web/src/components/SendTo.test.tsx` (exit 0)
+
+**Open**
+
+- None.
+
+## 2026-12-31 · Stage 1 stability fixes: collab reconnect (#24), calendar task completion (#25), filter counters (#19)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/collab/session.ts` (#24): fixed the `Offline. Reconnecting…` hang after token refresh by waiting for the provider's `disconnected` status before calling `provider.connect()` (in `@hocuspocus/provider`, `disconnect()` closes the WebSocket asynchronously while `status` is still `connected`, so an immediate `connect()` was a no-op that left `shouldConnect = false`); added a `visibilitychange` listener to recover disconnected/offline sessions and refresh near-expiry tokens when a backgrounded tab returns to the foreground.
+- `apps/web/src/collab/fake-provider.ts`, `apps/web/src/collab/session.test.ts` (#24): emit `disconnected` on `FakeProvider.disconnect()` and added regression tests for async disconnect-before-connect during token refresh and `visibilitychange` recovery.
+- `apps/web/src/components/task/TaskPanel.tsx`, `apps/web/src/pages/CalendarPage.test.tsx` (#25): invalidated `calendar`, `agenda`, and `counts` queries in `useTaskSaver` so completing or updating a task inside the Calendar task dialog updates the calendar task list immediately; added a regression test.
+- `apps/web/src/api/tasks.ts`, `apps/web/src/pages/TasksPage.test.tsx` (#19): added `listKey(spaceId, 'counts')` to `useToggleTask`'s invalidated lists so toggling a task's status recalculates `Overdue` and `Today` counters inside the Filters panel; added a regression test.
+
+**Verified**
+
+- `cd apps/web && ./node_modules/.bin/vitest run src/collab/session.test.ts src/pages/DocumentPage.test.tsx src/pages/CalendarPage.test.tsx src/pages/TasksPage.test.tsx src/components/task/TaskPanel.test.tsx` (exit 0; `5 passed (5)`, `232 passed (232)`)
+- `PATH="/home/sergey/.nvm/versions/node/v22.19.0/bin:$PATH" pnpm lint && PATH="/home/sergey/.nvm/versions/node/v22.19.0/bin:$PATH" pnpm typecheck && PATH="/home/sergey/.nvm/versions/node/v22.19.0/bin:$PATH" pnpm format:check` (exit 0)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Fix resize race in `e2e/row-layout.spec.ts`
 
 Not committed yet.

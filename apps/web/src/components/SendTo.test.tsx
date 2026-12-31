@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiContext } from '../api/context.tsx';
 import { sampleSpaces } from '../fixtures.ts';
+import { todayLocal } from '../lib/dates.ts';
 import { clearHighlightedItems, useHighlightedItems } from '../lib/highlight.ts';
 import type { SendableItem } from '../lib/send-to.ts';
 import { setInboxConfirmSuppressed } from '../lib/send-to-prefs.ts';
@@ -407,6 +408,7 @@ describe('Drop onto Tasks / Calendar / Resources & Undo / Open (SN-01, SN-04)', 
 
   it('handles multi-item drop to Calendar with partial 409 conflict and Open to first event day', async () => {
     const user = userEvent.setup();
+    const today = todayLocal();
     const onFailed = vi.fn();
     server.use(
       http.post('http://api.test/api/items/kind-batch', async () =>
@@ -414,7 +416,7 @@ describe('Drop onto Tasks / Calendar / Resources & Undo / Open (SN-01, SN-04)', 
           results: [
             {
               ok: true,
-              item: mockEvent(inboxEntry.id, 'Buy milk', 2, 'inbox', '2026-12-30'),
+              item: mockEvent(inboxEntry.id, 'Buy milk', 2, 'inbox', today),
               previousKind: 'inbox',
               carried: ['title'],
               warnings: [],
@@ -422,7 +424,7 @@ describe('Drop onto Tasks / Calendar / Resources & Undo / Open (SN-01, SN-04)', 
             { error: 'conflict' },
             {
               ok: true,
-              item: mockEvent(folderDoc.id, 'Design spec', 4, 'inbox', '2026-12-30'),
+              item: mockEvent(folderDoc.id, 'Design spec', 4, 'inbox', today),
               previousKind: 'document',
               carried: ['title'],
               warnings: [],
@@ -435,7 +437,7 @@ describe('Drop onto Tasks / Calendar / Resources & Undo / Open (SN-01, SN-04)', 
         return HttpResponse.json({
           results: body.items.map((i) => ({
             ok: true,
-            item: mockEvent(i.id, 'Moved', 5, 'calendar', '2026-12-30'),
+            item: mockEvent(i.id, 'Moved', 5, 'calendar', today),
           })),
         });
       }),
@@ -460,7 +462,7 @@ describe('Drop onto Tasks / Calendar / Resources & Undo / Open (SN-01, SN-04)', 
 
     // Open navigates to Calendar on the first moved event's day & highlights only moved items
     await user.click(screen.getByRole('button', { name: 'Open' }));
-    expect(navSpy).toHaveBeenCalledWith(`/s/${SPACE_ID}/calendar?date=2026-12-30`);
+    expect(navSpy).toHaveBeenCalledWith(`/s/${SPACE_ID}/calendar?date=${today}`);
     expect(screen.getByTestId('highlighted')).toHaveTextContent(`${inboxEntry.id},${folderDoc.id}`);
   });
 });
