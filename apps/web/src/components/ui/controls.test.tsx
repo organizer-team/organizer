@@ -355,7 +355,7 @@ describe('TitleArea (item titles, 2026-12-29)', () => {
   });
 });
 
-describe('item panel fields (styles.css, [data-panel-fields])', () => {
+describe('dialog and item panel fields (styles.css, [data-panel-fields] & [data-sheet-content])', () => {
   const styles = readFileSync('src/styles.css', 'utf8');
   const rule = (selector: string) => {
     const at = styles.indexOf(`${selector} {`);
@@ -363,29 +363,29 @@ describe('item panel fields (styles.css, [data-panel-fields])', () => {
     return styles.slice(at, styles.indexOf('}', at));
   };
 
-  it('no border, fill or inner left padding at rest', () => {
-    const rest = rule("[data-panel-fields] [data-control='field']:not([data-popover] *)");
+  it('no border, fill, box-shadow, or outline at rest', () => {
+    const rest = rule(
+      "[data-panel-fields] [data-control='field']:not([data-popover] *),\n[data-sheet-content] [data-control='field']:not([data-popover] *)",
+    );
     expect(rest).toContain('border-color: transparent');
     expect(rest).toContain('background-color: transparent');
-    expect(rest).toContain('padding-left: 0');
+    expect(rest).toContain('box-shadow: none');
+    expect(rest).toContain('outline: none');
+    const pad = rule("[data-panel-fields] [data-control='field']:not([data-popover] *)");
+    expect(pad).toContain('padding-left: 0');
   });
 
   it('every bare-field rule leaves a popover (the repeat editor) alone', () => {
-    const selectors = styles
-      .split('\n')
-      .filter((l) => l.startsWith('[data-panel-fields]'))
-      .flatMap((l) => l.replace(/[{,]\s*$/, '').split(/,\s*/));
-    expect(selectors.length).toBeGreaterThanOrEqual(8);
-    for (const sel of selectors) expect(sel, sel).toContain(':not([data-popover] *)');
+    const blocks = styles.match(/\[(data-panel-fields|data-sheet-content)\][\s\S]*?\{/g) ?? [];
+    const fieldBlocks = blocks.filter((b) => !b.includes('[data-state='));
+    expect(fieldBlocks.length).toBeGreaterThanOrEqual(4);
+    for (const block of fieldBlocks) expect(block, block).toContain(':not([data-popover] *)');
   });
 
-  it('a subtle fill on hover and focus; the focus ring on keyboard focus', () => {
-    expect(styles).toMatch(
-      /\[data-panel-fields\] \[data-control='field'\]:not\(:disabled\):not\(\[data-popover\] \*\):focus[\s\S]*?background-color: var\(--surface\)/,
+  it('stays seamless (no border, fill, box-shadow, or outline) on hover and focus', () => {
+    const normalized = styles.replace(/\s+/g, ' ');
+    expect(normalized).toContain(
+      "[data-panel-fields] [data-control='field']:not([data-popover] *):is( :hover, :focus, :focus-visible, [aria-expanded='true'] ), [data-sheet-content] [data-control='field']:not([data-popover] *):is( :hover, :focus, :focus-visible, [aria-expanded='true'] ) { border-color: transparent; background-color: transparent; box-shadow: none; outline: none; }",
     );
-    const ring = rule(
-      "[data-panel-fields] [data-control='field']:not([data-popover] *):focus-visible",
-    );
-    expect(ring).toContain('outline: 2px solid var(--focus-ring)');
   });
 });

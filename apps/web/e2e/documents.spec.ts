@@ -251,3 +251,90 @@ for (const [width, height] of [
     });
     await ctx.close();
   });
+
+test('long document title wraps onto multiple lines and inputs are seamless across themes', async ({
+  browser,
+}) => {
+  for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+  ] as const) {
+    const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await signedIn(page);
+    await mockOidc(page);
+    const api = await mockApi(page, { relay });
+    const longTitle =
+      'A very long document title that should wrap onto multiple lines instead of scrolling horizontally across the editor header';
+    api.documents.push(e2eDocument(50, longTitle));
+    await page.goto(`/s/${FAMILY}/documents/${String(api.documents[0]!.id)}`);
+    await connected(page);
+
+    const titleInput = page.getByRole('textbox', { name: 'Title' });
+    await expect(titleInput).toHaveValue(longTitle);
+    const box = (await titleInput.boundingBox())!;
+    // wraps onto multiple lines (line-height 40 px => > 60 px means at least 2 lines)
+    expect(box.height).toBeGreaterThan(60);
+    // no horizontal scrolling inside the title field
+    expect(await titleInput.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+
+    // breadcrumb preserves the source path ("Resources") and truncates only the title
+    const nav = page.getByRole('navigation', { name: 'Breadcrumb' });
+    const sourceLink = nav.getByRole('link', { name: 'Resources' });
+    await expect(sourceLink).toBeVisible();
+    const sourceBox = (await sourceLink.boundingBox())!;
+    expect(sourceBox.width).toBeGreaterThan(40);
+    const crumbTitle = nav.locator('[aria-current="page"]');
+    const crumbStyles = await crumbTitle.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { overflow: cs.overflow, textOverflow: cs.textOverflow, whiteSpace: cs.whiteSpace };
+    });
+    expect(crumbStyles).toEqual({
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap',
+    });
+
+    // seamless title and description across Calm/Vivid x Light/Dark themes
+    const descriptionInput = page.getByRole('textbox', { name: 'Description' });
+    const checkSeamless = async (loc: ReturnType<Page['getByRole']>) => {
+      const read = () =>
+        loc.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return {
+            borderTopWidth: cs.borderTopWidth,
+            borderTopColor: cs.borderTopColor,
+            background: cs.backgroundColor,
+            outlineStyle: cs.outlineStyle,
+            boxShadow: cs.boxShadow,
+          };
+        });
+      const assertClean = (s: Awaited<ReturnType<typeof read>>) => {
+        expect(s.borderTopWidth === '0px' || s.borderTopColor === 'rgba(0, 0, 0, 0)').toBe(true);
+        expect(s.background).toBe('rgba(0, 0, 0, 0)');
+        expect(s.outlineStyle).toBe('none');
+        expect(s.boxShadow === 'none' || !/[1-9]\d*px/.test(s.boxShadow)).toBe(true);
+      };
+      assertClean(await read());
+      await loc.hover();
+      assertClean(await read());
+      await loc.focus();
+      assertClean(await read());
+    };
+
+    for (const palette of ['calm', 'vivid'] as const) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate(
+          ([p, t]) => {
+            document.documentElement.dataset.palette = p;
+            document.documentElement.dataset.theme = t;
+          },
+          [palette, theme] as const,
+        );
+        await checkSeamless(titleInput);
+        await checkSeamless(descriptionInput);
+      }
+    }
+    await ctx.close();
+  }
+});

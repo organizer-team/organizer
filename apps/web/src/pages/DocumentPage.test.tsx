@@ -296,6 +296,48 @@ describe('DocumentPage', () => {
     expect(within(crumbs).getByText('Untitled')).toHaveAttribute('aria-current', 'page');
   });
 
+  it.each(['row', 'topBar'] as const)(
+    'breadcrumb (%s) preserves source path and truncates only the long document title',
+    async (variant) => {
+      const api = testApi({ getMe: fakeApi().getMe, getSpaces: fakeApi().getSpaces });
+      const longTitle =
+        'A very long document title that should truncate with an ellipsis without hiding the source path';
+      const router = createMemoryRouter([
+        {
+          path: '*',
+          element: (
+            <DocumentBreadcrumb
+              spaceId={S}
+              title={longTitle}
+              from={{ path: `/s/${S}/resources`, label: 'Resources' }}
+              home={{ type: 'resources', folderPath: [] }}
+              variant={variant}
+            />
+          ),
+        },
+      ]);
+      render(
+        <AppProviders api={api} queryClient={seededQueryClient()}>
+          <RouterProvider router={router} />
+        </AppProviders>,
+      );
+      const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+      const sourceLink = within(crumbs).getByRole('link', { name: 'Resources' });
+      expect(sourceLink.closest('li')).toHaveClass('shrink-0');
+      const current = within(crumbs).getByText(longTitle);
+      expect(current).toHaveAttribute('aria-current', 'page');
+      expect(current).toHaveClass('min-w-0', 'flex-1', 'truncate');
+    },
+  );
+
+  it('document title renders as a wrapping seamless textarea', async () => {
+    docServer(sampleDoc({ title: 'A long title that wraps across lines' }));
+    renderPage();
+    const t = await title();
+    expect(t.tagName).toBe('TEXTAREA');
+    expect(t).toHaveClass('border-0', 'bg-transparent', 'outline-none', 'shadow-none');
+  });
+
   it.each([
     ['purged', 'This item no longer exists'],
     ['no_access', 'You don’t have access to this item'],

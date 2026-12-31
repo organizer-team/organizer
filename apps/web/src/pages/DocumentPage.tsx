@@ -48,7 +48,7 @@ import { OpenInTrash } from '../components/storage/OpenInTrash.tsx';
 import { ConfirmDialog } from '../components/ui/confirm.tsx';
 import { cn } from '../lib/utils.ts';
 import { onLiveMessage } from '../live/live.ts';
-import { TextInput, TitleArea } from '../components/ui/field.tsx';
+import { TitleArea } from '../components/ui/field.tsx';
 import { TopBarPortal, useInTopBar } from '../components/TopBarSlot.tsx';
 
 // The document page (plan section 5, step 6; DC-01…DC-10, VH-04, VH-05, CE-01): full width, the
@@ -209,8 +209,8 @@ export function DocumentTitle({
       <label htmlFor="document-title" className="sr-only">
         Title
       </label>
-      <TextInput
-        variant="inline"
+      <TitleArea
+        variant="bare"
         id="document-title"
         value={shown}
         readOnly={readOnly}
@@ -223,12 +223,9 @@ export function DocumentTitle({
           setDraft(value);
           at.current = { value, version: doc.version, skip: false };
         }}
-        onChange={(e) => setDraft(e.target.value)}
+        onValue={setDraft}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            e.currentTarget.blur();
-          } else if (e.key === 'Escape') {
+          if (e.key === 'Escape') {
             e.preventDefault();
             at.current.skip = true;
             setDraft(at.current.value);
@@ -246,9 +243,7 @@ export function DocumentTitle({
           setPending(t);
           void onSave(t, at.current.version).finally(() => setPending(null));
         }}
-        // the text (not the hover frame) on the page's text edge: the frame's 12 px (border and
-        // padding) hang into the gutter (2026-12-30); 36 / 40 px (was 40 px / 1.15)
-        className="-ml-3 w-[calc(100%+12px)] font-heading text-4xl font-semibold text-heading"
+        className="w-full py-1 font-heading text-4xl leading-10 font-semibold break-words text-heading shadow-none outline-none focus:outline-none focus-visible:outline-none"
       />
     </>
   );
@@ -279,6 +274,7 @@ function DocumentDescription({
         Description
       </label>
       <TitleArea
+        variant="bare"
         id="document-description"
         value={shown}
         readOnly={readOnly}
@@ -312,7 +308,7 @@ function DocumentDescription({
           setPending(draft);
           void onSave(draft, at.current.version).finally(() => setPending(null));
         }}
-        className="border-0 bg-transparent px-0 py-0 text-base leading-relaxed text-muted placeholder:text-muted/70 focus-visible:ring-0"
+        className="w-full border-0 bg-transparent px-0 py-0 text-base leading-relaxed text-muted shadow-none outline-none placeholder:text-muted/70 focus:outline-none focus-visible:outline-none"
       />
     </>
   );
@@ -422,29 +418,22 @@ export function DocumentBreadcrumb({
     return (
       <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
         <ol className="flex min-w-0 items-center gap-1 text-[15px] text-sidebar-muted">
-          {/* rtl box: the ellipsis cuts the start of the trail; the inner span reads ltr */}
-          <li
-            dir="rtl"
-            data-testid="breadcrumb-trail"
-            className="min-w-0 shrink overflow-hidden text-left text-ellipsis whitespace-nowrap"
-          >
-            <span dir="ltr">
-              {crumbs.map((c) => (
-                <span key={c.to}>
-                  <Link
-                    to={c.to}
-                    className="rounded px-0.5 py-2 hover:text-sidebar-ink hover:underline focus-visible:outline-sidebar-focus-ring"
-                  >
-                    {c.label}
-                  </Link>
-                  <span aria-hidden="true"> / </span>
-                </span>
-              ))}
-            </span>
+          <li data-testid="breadcrumb-trail" className="shrink-0 whitespace-nowrap">
+            {crumbs.map((c) => (
+              <span key={c.to}>
+                <Link
+                  to={c.to}
+                  className="rounded px-0.5 py-2 hover:text-sidebar-ink hover:underline focus-visible:outline-sidebar-focus-ring"
+                >
+                  {c.label}
+                </Link>
+                <span aria-hidden="true"> / </span>
+              </span>
+            ))}
           </li>
           <li
             aria-current="page"
-            className="min-w-0 max-w-full shrink-0 truncate px-0.5 font-medium text-sidebar-ink"
+            className="min-w-0 flex-1 truncate px-0.5 font-medium text-sidebar-ink"
           >
             {title || 'Untitled'}
           </li>
@@ -452,17 +441,17 @@ export function DocumentBreadcrumb({
       </nav>
     );
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0 shrink">
-      <ol className="flex flex-wrap items-center gap-1 text-muted">
+    <nav aria-label="Breadcrumb" className="min-w-0 max-w-full shrink">
+      <ol className="flex min-w-0 flex-nowrap items-center gap-1 text-muted">
         {crumbs.map((c) => (
-          <li key={c.to} className="flex min-w-0 items-center gap-1">
-            <Link to={c.to} className="truncate rounded px-0.5 hover:text-ink hover:underline">
+          <li key={c.to} className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+            <Link to={c.to} className="rounded px-0.5 hover:text-ink hover:underline">
               {c.label}
             </Link>
             <span aria-hidden="true">/</span>
           </li>
         ))}
-        <li aria-current="page" className="min-w-0 truncate px-0.5 text-ink">
+        <li aria-current="page" className="min-w-0 flex-1 truncate px-0.5 text-ink">
           {title || 'Untitled'}
         </li>
       </ol>
