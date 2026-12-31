@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-31 · Fix flaky rotation-resize e2e check in row-layout.spec.ts
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/row-layout.spec.ts`: eliminated the TOCTOU race in `expectRowRules` by reading `data-fit`, chip/cell/row geometry, `[data-part="more-chips"]` text, and `collapsed` atomically inside a single `cell.evaluate(...)` and wrapping the invariant check in `expect.poll(...)` until `ResizeObserver` settles.
+
+**Verified**
+
+- `pnpm --filter @organizer/web exec playwright test e2e/row-layout.spec.ts --repeat-each=5` (exit 0; 18s; `50 passed (16.2s)`)
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm format:check` (exit 0; `All matched files use Prettier code style!`)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Stage 5 improvements: Area/Project pages and Links system (#3, #4, #5, #6, #9, #10)
 
 Not committed yet.
