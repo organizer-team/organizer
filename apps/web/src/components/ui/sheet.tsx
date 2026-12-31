@@ -20,6 +20,7 @@ export function Sheet({
   panelFields = false,
   minHeightClass,
   docked = false,
+  closing = false,
   children,
 }: {
   label: string;
@@ -48,6 +49,8 @@ export function Sheet({
    * in the page's flow, no scrim and no focus trap, so the screen next to it stays usable.
    */
   docked?: boolean;
+  /** Docked panel only: triggers the close animation before unmount. */
+  closing?: boolean;
   children: ReactNode;
 }) {
   // the Escape Radix held back for `onKeyDown`
@@ -69,6 +72,7 @@ export function Sheet({
         tabIndex={-1}
         data-sheet=""
         data-docked-panel=""
+        data-state={closing ? 'closed' : 'open'}
         onKeyDown={(e) => {
           if (onKeyDown) onKeyDown(e, e.key === 'Escape');
           else if (e.key === 'Escape') onRequestClose();

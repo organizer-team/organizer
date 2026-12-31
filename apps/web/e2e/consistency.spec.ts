@@ -257,7 +257,7 @@ for (const width of [1440, 1920])
 
 const headerPages: [string, string[]][] = [
   [`${S}/inbox`, ['File all ready · 4', 'Select']],
-  [`${S}/agenda`, ['Open Calendar']],
+  [`${S}/agenda`, ['Add']],
   [`${S}/tasks`, ['Select', 'New task']],
   [`${S}/projects`, ['New project']],
   [`${S}/areas`, ['New area']],
@@ -321,7 +321,7 @@ test('every header action is the same secondary Button, 40 px high, at the right
   expect(seen).toEqual(
     expect.arrayContaining([
       'Select',
-      'Open Calendar',
+      'Add',
       'New task',
       'New project',
       'New area',
