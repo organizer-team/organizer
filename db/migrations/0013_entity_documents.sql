@@ -86,7 +86,6 @@ declare
   v_doc documents;
   v_archived timestamptz;
   v_deleted timestamptz;
-  v_space_deleted timestamptz;
   v_created_by uuid;
   v_at timestamptz;
 begin
@@ -101,10 +100,6 @@ begin
   select * into v_e from entities e
    where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox');
   if v_e.id is null then
-    raise exception 'document not found' using errcode = 'P0002';
-  end if;
-  select s.deleted_at into v_space_deleted from spaces s where s.id = v_e.space_id;
-  if v_space_deleted is not null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
 
