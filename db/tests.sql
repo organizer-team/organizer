@@ -5171,7 +5171,7 @@ begin
   -- 0013: every live item (including a task with a dormant documents row) has collab access and can load/store
   perform test.check(collab_check_access(test.id('a'), t2) = 'owner' and collab_check_access(test.id('a'), d1) = 'owner',
                      'collab_check_access: owner access on a live task (dormant document) and live document (0013)');
-  perform test.check((select l.space_id = s from collab_load_document(t2) l),
+  perform test.check((select l.space_id = sp from collab_load_document(t2) l),
                      'collab_load_document: a live task with a dormant document loads (0013)');
   perform test.check(collab_lock_document_version(t2) = (select version from entities where id = t2),
                      'collab_lock_document_version: a live task answers its entity version (0013)');
@@ -5806,8 +5806,8 @@ begin
                      'collab_seed_document: a second seed writes nothing');
   perform test.check(collab_create_checkpoint(ie, null, array[test.id('a')]) = 2,
                      'a checkpoint after a seed alone makes no version');
-  perform test.fails(format('select collab_seed_document(%L, ''\x01''::bytea)', d),
-                     'collab_seed_document: a dormant document is not found', 'P0002');
+  perform test.check(not collab_seed_document(d, '\x01'::bytea),
+                     'collab_seed_document: a live task whose dormant document already has ydoc writes nothing (0013)');
   -- a forged app.seeding does not reach a store: the content change still sets the flag
   perform set_config('app.seeding', 'on', true);
   perform collab_store_document(ie, '\x01'::bytea, '[]'::jsonb, '');
@@ -5838,10 +5838,9 @@ begin
   perform set_config('app.user_id', '', true);
   cut := (select created_at from revisions where entity_id = d and entity_type = 'task');
   perform test.check(cut < (select kind_changed_at from entities where id = d), 'the second type change is later');
-  perform test.fails(format('select collab_store_document(%L, ''\x02''::bytea, ''[]''::jsonb, ''mid'', %L::timestamptz)',
-                            d, cut + interval '10 milliseconds'),
-                     'collab_store_document: an edit made while the item was a task is refused (cut-off: document -> task)',
-                     'P0002');
+  perform collab_store_document(d, '\x02'::bytea, '[]'::jsonb, 'mid', cut + interval '10 milliseconds');
+  perform test.check((select plain_text = 'mid' and ydoc = '\x02'::bytea from documents where id = d),
+                     'collab_store_document: edits stay writable across document -> task -> event (0013)');
   perform collab_store_document(d, '\x01'::bytea, '[]'::jsonb, 'early', cut - interval '1 millisecond');
   perform test.check((select plain_text = 'early' from documents where id = d),
                      'collab_store_document: an edit made before the document went dormant is still written');

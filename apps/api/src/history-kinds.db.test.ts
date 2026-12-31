@@ -334,7 +334,8 @@ describe.skipIf(!adminUrl)(
       });
       expect((await h.call('GET', `/api/tasks/${task.id}`, t.viewer)).statusCode).toBe(200);
       expect((await h.call('GET', `/api/events/${task.id}`, t.viewer)).statusCode).toBe(404);
-      expect((await h.call('GET', `/api/documents/${task.id}`, t.viewer)).statusCode).toBe(404);
+      // 0013 / #28: any live switchable entity can be opened as a document
+      expect((await h.call('GET', `/api/documents/${task.id}`, t.viewer)).statusCode).toBe(200);
       expect(await revisionCount(task.id)).toBe(4);
       expect(await revisionRow(task.id, 4)).toMatchObject({
         op: 'restore',

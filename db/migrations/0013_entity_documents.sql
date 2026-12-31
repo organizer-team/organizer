@@ -215,7 +215,9 @@ begin
       end if;
       return v_e.version;
     end if;
+    perform set_config('app.checkpoint', 'on', true);
     update documents set has_unversioned_changes = false, unversioned_contributor_ids = '{}' where id = p_doc;
+    perform set_config('app.checkpoint', '', true);
     return v_e.version;
   end if;
 

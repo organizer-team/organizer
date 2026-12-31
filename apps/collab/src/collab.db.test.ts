@@ -814,13 +814,8 @@ describe.skipIf(!adminUrl)(
       }
     }
 
-    it('a document that becomes a task: edits made before are stored, its connections close (capture-classify.md 9)', async () => {
-      const logs: string[] = [];
-      const { server, url } = await start(
-        { STORE_DEBOUNCE_MS: '20000', STORE_MAX_DEBOUNCE_MS: '30000' },
-        undefined,
-        logs,
-      );
+    it('a document that becomes a task keeps its block document and stays co-editable (0013)', async () => {
+      const { url } = await start({ STORE_DEBOUNCE_MS: '20000', STORE_MAX_DEBOUNCE_MS: '30000' });
       const t = await team();
       const e = await open(url, t.doc, t.editor.token);
       const o = await open(url, t.doc, t.owner.token);
@@ -835,29 +830,20 @@ describe.skipIf(!adminUrl)(
             .rows[0]!.p ?? ''
         ).includes('beforechange'),
       );
-      await waitFor(() => e.closed !== null && o.closed !== null);
-      expect(e.closed!.reason).toBe('access_revoked');
-      // a new connection is refused: no access to a dormant document
+      // under 0013, the live task keeps co-editing access: connections stay open and new ones succeed
+      expect(e.closed).toBeNull();
+      expect(o.closed).toBeNull();
       const late = await open(url, t.doc, t.owner.token);
-      expect(late.result.ok).toBe(false);
-      await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(t.doc)));
+      expect(late.result.ok).toBe(true);
+      expect(late.text()).toContain('beforechange');
       const row = await q<{ dormant: boolean; has_unversioned_changes: boolean }>(
         `select dormant, has_unversioned_changes from documents where id = $1`,
         [t.doc],
       );
       expect(row.rows[0]).toEqual({ dormant: true, has_unversioned_changes: true });
-
-      // the race: edits made after the type change (cut-off before them) are refused
-      const t2 = await team();
-      const e2 = await open(url, t2.doc, t2.editor.token);
-      const o2 = await open(url, t2.doc, t2.owner.token);
-      write(e2.doc, 'afterchange');
-      await waitFor(() => o2.text().includes('afterchange'));
-      await changeKind(t2.doc, 'task', t2.owner.id, { title: 'Too late' }, true);
-      await waitFor(() => logs.some((l) => l.includes('store refused') && l.includes(t2.doc)));
-      await waitFor(() => e2.closed !== null);
-      const row2 = await docRow(t2.doc);
-      expect(JSON.stringify(row2.content)).not.toContain('afterchange');
+      e.provider.destroy();
+      o.provider.destroy();
+      late.provider.destroy();
     });
 
     it('seeds the Yjs document from content when ydoc is null (a document created by a type change)', async () => {
