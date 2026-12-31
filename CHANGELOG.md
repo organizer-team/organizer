@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-31 · Update ask-sheet visual snapshots for seamless dialog inputs
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/__screenshots__/visual.spec.ts/ask-sheet-390.png`, `apps/web/e2e/__screenshots__/visual.spec.ts/ask-sheet-1440.png`: regenerated visual snapshots for `AskDateDialog` after removing visible borders and highlights from dialog input fields (#1).
+
+**Verified**
+
+- `pnpm --filter @organizer/web e2e e2e/visual.spec.ts -g "ask sheet"` (exit 0; `3 passed (6.1s)`)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Stage 2 improvements: seamless inputs (#1), wrapping document titles (#17), breadcrumbs (#18)
 
 Not committed yet.
