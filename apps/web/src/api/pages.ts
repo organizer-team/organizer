@@ -6,11 +6,13 @@ import {
   Project,
   Task,
   type AreaLinksResponse,
+  type LinkedItem,
   type ProjectLinksResponse,
+  type ResourceEntry,
 } from '@organizer/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { applyOptimistic } from '../lib/optimistic.ts';
-import { showUpdateFailed } from '../lib/toast.ts';
+import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { nextHourRange } from '../lib/time.ts';
 import { useApi } from './context.tsx';
 import { entityKey, entityMutationKey, linksKey, listKey } from './keys.ts';
@@ -138,6 +140,175 @@ export function useLinkItem(spaceId: string, page: { type: ContainerKind; id: st
 }
 
 type LinksData = ProjectLinksResponse | AreaLinksResponse;
+
+/**
+ * Unlinks any linked item (task, document, event, inbox) from a project or area page:
+ * `DELETE /api/links/:id`, hidden at once; Undo links it again at its old position.
+ */
+export function useUnlinkItem(spaceId: string, owner: { type: ContainerKind; id: string }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const key = linksKey(owner.type, owner.id, spaceId);
+  const refresh = useRefresh(spaceId, owner.type, owner.id);
+  const noun = owner.type === 'project' ? 'project' : 'area';
+  return useMutation({
+    mutationFn: (item: LinkedItem) => api.request('DELETE', `/api/links/${item.linkId}`),
+    onMutate: (item) =>
+      applyOptimistic(qc, [key], () =>
+        qc.setQueryData<LinksData>(key, (old) =>
+          old ? { ...old, items: old.items.filter((i) => i.linkId !== item.linkId) } : old,
+        ),
+      ),
+    onError: (_e, _v, rollback) => {
+      rollback?.();
+      showUpdateFailed();
+    },
+    onSuccess: (_r, item) => {
+      showToast(`Removed from ${noun}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            api
+              .request('POST', '/api/links', {
+                body: {
+                  from: owner,
+                  to: { type: item.type, id: item.id },
+                  position: item.position,
+                },
+                schema: Link,
+              })
+              .catch(() => showUpdateFailed())
+              .finally(() => {
+                void qc.invalidateQueries({ queryKey: key });
+                void qc.invalidateQueries({
+                  queryKey: [...entityKey(item.type, item.id), 'links'],
+                });
+                void refresh();
+              });
+          },
+        },
+      });
+    },
+    onSettled: (_r, _e, item) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: key }),
+        qc.invalidateQueries({ queryKey: [...entityKey(item.type, item.id), 'links'] }),
+        refresh(),
+      ]),
+  });
+}
+
+/**
+ * Unlinks a project–area link from either page: `DELETE /api/links/:id`, hidden at once;
+ * Undo restores the link.
+ */
+export function useUnlinkProjectArea(spaceId: string, page: { type: ContainerKind; id: string }) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const key = linksKey(page.type, page.id, spaceId);
+  const refresh = useRefresh(spaceId, page.type, page.id);
+  const noun = page.type === 'project' ? 'project' : 'area';
+  return useMutation({
+    mutationFn: (v: { linkId: string; projectId: string; areaId: string }) =>
+      api.request('DELETE', `/api/links/${v.linkId}`),
+    onMutate: (v) =>
+      applyOptimistic(qc, [key], () =>
+        qc.setQueryData<LinksData>(key, (old) => {
+          if (!old) return old;
+          if ('areas' in old) {
+            return { ...old, areas: old.areas.filter((a) => a.linkId !== v.linkId) };
+          }
+          return { ...old, projects: old.projects.filter((p) => p.linkId !== v.linkId) };
+        }),
+      ),
+    onError: (_e, _v, rollback) => {
+      rollback?.();
+      showUpdateFailed();
+    },
+    onSuccess: (_r, v) => {
+      showToast(`Removed from ${noun}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            api
+              .request('POST', '/api/links', {
+                body: {
+                  from: { type: 'project', id: v.projectId },
+                  to: { type: 'area', id: v.areaId },
+                },
+                schema: Link,
+              })
+              .catch(() => showUpdateFailed())
+              .finally(() => {
+                void qc.invalidateQueries({ queryKey: key });
+                void refresh();
+              });
+          },
+        },
+      });
+    },
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: key }), refresh()]),
+  });
+}
+
+/**
+ * Unlinks a linked document row on the Resources page: `DELETE /api/links/:id`, hidden at once;
+ * Undo restores the folder link.
+ */
+export function useUnlinkResource(spaceId: string, folderId: string | null) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const key = [...listKey(spaceId, 'resources'), folderId ?? 'root'] as const;
+  return useMutation({
+    mutationFn: (entry: Extract<ResourceEntry, { entry: 'link' }>) =>
+      api.request('DELETE', `/api/links/${entry.linkId}`),
+    onMutate: (entry) =>
+      applyOptimistic(qc, [key], () =>
+        qc.setQueryData<InfiniteData<{ items: ResourceEntry[]; nextCursor: string | null }>>(
+          key,
+          (old) =>
+            old
+              ? {
+                  ...old,
+                  pages: old.pages.map((p) => ({
+                    ...p,
+                    items: p.items.filter(
+                      (i) => !(i.entry === 'link' && i.linkId === entry.linkId),
+                    ),
+                  })),
+                }
+              : old,
+        ),
+      ),
+    onError: (_e, _v, rollback) => {
+      rollback?.();
+      showUpdateFailed();
+    },
+    onSuccess: (_r, entry) => {
+      showToast('Unlinked', {
+        action: folderId
+          ? {
+              label: 'Undo',
+              onClick: () => {
+                api
+                  .request('POST', '/api/links', {
+                    body: {
+                      from: { type: 'folder', id: folderId },
+                      to: { type: entry.item.type, id: entry.item.id },
+                      position: entry.position,
+                    },
+                    schema: Link,
+                  })
+                  .catch(() => showUpdateFailed())
+                  .finally(() => void qc.invalidateQueries({ queryKey: key }));
+              },
+            }
+          : undefined,
+      });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+  });
+}
 
 /**
  * Manual order of linked tasks: `PATCH /api/links/:id { position }` (last write wins), applied at

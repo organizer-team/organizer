@@ -40,6 +40,8 @@ import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
 import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { resourceMeta } from '../lib/resource-meta.ts';
+import { useUnlinkResource } from '../api/pages.ts';
+import { UnlinkButton } from './ContainerPage.tsx';
 import { Page } from '../components/Page.tsx';
 import { PageHeader } from './PageHeader.tsx';
 
@@ -159,6 +161,7 @@ function ResourcesContent({
   const [prefs, setPrefs] = useListPrefs(RESOURCES_PREFS_KEY, parsePrefs);
   const folderActions = useFolderActions(spaceId);
   const drop = useDropItem(spaceId);
+  const unlinkResource = useUnlinkResource(spaceId, folderId);
   const itemActions = useItemActions(spaceId, [
     ...listKey(spaceId, 'resources'),
     folderId ?? 'root',
@@ -440,7 +443,9 @@ function ResourcesContent({
                         entry={e}
                         spaceId={spaceId}
                         base={base}
+                        canEdit={canEdit}
                         meta={metaOf}
+                        onUnlink={() => unlinkResource.mutate(e)}
                       />
                     ) : null,
                   )}
@@ -731,13 +736,18 @@ function LinkRow({
   entry,
   spaceId,
   base,
+  canEdit,
   meta,
+  onUnlink,
 }: {
   entry: LinkEntry;
   spaceId: string;
   base: string;
+  canEdit: boolean;
   meta: (item: TypedItem) => string;
+  onUnlink: () => void;
 }) {
+  const label = titleOf(entry.item.title, entry.item.type);
   return (
     <li data-link={entry.linkId} className={rowClass}>
       <KindIcon kind={entry.item.type} tile />
@@ -749,6 +759,7 @@ function LinkRow({
         <Link2 aria-hidden="true" className="size-3" />
         Link
       </span>
+      {canEdit && <UnlinkButton label={`Unlink ${label}`} onClick={onUnlink} />}
     </li>
   );
 }

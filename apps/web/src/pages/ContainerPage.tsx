@@ -9,12 +9,13 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   useArea,
-  useLinkItem,
   useLinkProjectArea,
   useProject,
   useProjectStatus,
   useQuickAdd,
   useReorderLink,
+  useUnlinkItem,
+  useUnlinkProjectArea,
   type QuickAddKind,
 } from '../api/pages.ts';
 import {
@@ -35,14 +36,13 @@ import { markPending } from '../lib/optimistic.ts';
 import { useUserName } from '../components/ContainerDialogs.tsx';
 import { TitleField } from '../components/task/TaskPanel.tsx';
 import { documentPath, useCreateDocument } from '../api/documents.ts';
-import { isNotFound, useSetTaskStatus, useUnlinkTask } from '../api/task.ts';
+import { isNotFound, useSetTaskStatus } from '../api/task.ts';
 import { useQuickCheck } from '../api/tasks.ts';
 import { useAuthors } from '../api/authors.ts';
-import { searchable, useSearch } from '../api/people.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
-import { useDebounced } from '../components/search/SearchPalette.tsx';
+import { LinkExistingDialog, type LinkableKind } from '../components/LinkExistingDialog.tsx';
 import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
@@ -105,7 +105,8 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const [filter, setFilter] = useState<PageFilter>('all');
   const quick = useQuickCheck(spaceId);
   const setStatus = useSetTaskStatus(spaceId);
-  const unlink = useUnlinkTask(spaceId, { type: kind, id });
+  const unlinkItem = useUnlinkItem(spaceId, { type: kind, id });
+  const unlinkProjectArea = useUnlinkProjectArea(spaceId, { type: kind, id });
   const itemMenu = useItemMenu(spaceId);
   const sendTo = useOptionalSendTo();
   const [activeSendItem, setActiveSendItem] = useState<SendableItem | null>(null);
@@ -118,8 +119,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const eventLink = usePanelLink(base, 'event');
   const createDocument = useCreateDocument(spaceId);
   const authorOf = useAuthors(spaceId);
-  const [linkingDocs, setLinkingDocs] = useState(false);
-  const tasksRef = useRef<HTMLDivElement>(null);
+  const [linkingKind, setLinkingKind] = useState<LinkableKind | null>(null);
 
   if (objectQ.isPending) {
     return (
@@ -240,20 +240,32 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           {isProject && (
             <ul aria-label="Areas" className="contents">
               {linkedAreas.map((a) => (
-                <li key={a.linkId}>
-                  <Link
-                    to={`/s/${spaceId}/areas/${a.id}`}
-                    className="rounded-full bg-plum-soft px-2.5 py-1 text-[13px] text-on-plum-soft hover:underline"
-                  >
+                <li
+                  key={a.linkId}
+                  className="inline-flex items-center gap-1 rounded-full bg-plum-soft py-0.5 pr-1 pl-2.5 text-[13px] text-on-plum-soft"
+                >
+                  <Link to={`/s/${spaceId}/areas/${a.id}`} className="hover:underline">
                     Area · {a.title}
                   </Link>
+                  {canDragItems && (
+                    <UnlinkButton
+                      label={`Unlink ${a.title}`}
+                      className="size-6 rounded-full"
+                      onClick={() =>
+                        unlinkProjectArea.mutate({ linkId: a.linkId, projectId: id, areaId: a.id })
+                      }
+                    />
+                  )}
                 </li>
               ))}
-              {canEdit && (
+              {canDragItems && (
                 <li>
-                  <Button variant="chip" size="chip" type="button" onClick={() => setLinking(true)}>
-                    <span aria-hidden="true">+ </span>Link area
-                  </Button>
+                  <CompactHeaderButton
+                    aria-label="Link existing area"
+                    onClick={() => setLinking(true)}
+                  >
+                    link
+                  </CompactHeaderButton>
                 </li>
               )}
             </ul>
@@ -266,15 +278,13 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         <section aria-label="Projects">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-[15px] font-semibold text-ink">Projects</h2>
-            {canEdit && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-primary"
+            {canDragItems && (
+              <CompactHeaderButton
+                aria-label="Link existing project"
                 onClick={() => setLinking(true)}
               >
-                <span aria-hidden="true">+ </span>Link project
-              </Button>
+                link
+              </CompactHeaderButton>
             )}
           </div>
           <ul className="flex flex-col gap-1.5">
@@ -297,6 +307,14 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                   <span className="shrink-0 text-xs text-muted">Completed</span>
                 ) : (
                   p.deadline && <DeadlineBadge deadline={p.deadline} variant="card" />
+                )}
+                {canDragItems && (
+                  <UnlinkButton
+                    label={`Unlink ${p.title}`}
+                    onClick={() =>
+                      unlinkProjectArea.mutate({ linkId: p.linkId, projectId: p.id, areaId: id })
+                    }
+                  />
                 )}
               </li>
             ))}
@@ -326,6 +344,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
           ownerTitle={object.title}
           items={inboxEntries}
           strip={!isProject}
+          onUnlink={(item) => unlinkItem.mutate(item)}
         />
       )}
 
@@ -344,21 +363,15 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                 : `Tasks · ${tasks.filter((t) => t.status !== 'done').length} open`
             }
             action={
-              canEdit && (
-                <HeaderButton
-                  onClick={() =>
-                    tasksRef.current
-                      ?.querySelector<HTMLElement>(
-                        'textarea, input[type="text"], input:not([type])',
-                      )
-                      ?.focus()
-                  }
+              canDragItems && (
+                <CompactHeaderButton
+                  aria-label="Link existing task"
+                  onClick={() => setLinkingKind('task')}
                 >
-                  <span aria-hidden="true">+ </span>Add task
-                </HeaderButton>
+                  link
+                </CompactHeaderButton>
               )
             }
-            addRef={tasksRef}
             add={
               <QuickAddTask
                 spaceId={spaceId}
@@ -510,7 +523,15 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                       })()}
                     </>
                     {canEdit && t.status !== undefined && t.version !== undefined && (
-                      <span className={cn(rowControl, '[grid-area:menu]')}>
+                      <span
+                        className={cn('flex items-center gap-0.5', rowControl, '[grid-area:menu]')}
+                      >
+                        {canDragItems && (
+                          <UnlinkButton
+                            label={`Unlink ${t.title}`}
+                            onClick={() => unlinkItem.mutate(t)}
+                          />
+                        )}
                         <TaskRowMenu
                           title={t.title}
                           status={t.status}
@@ -518,7 +539,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                             setStatus.mutate({ id: t.id, version: t.version ?? 1, status })
                           }
                           removeLabel={isProject ? 'Remove from project' : 'Remove from area'}
-                          onRemove={() => unlink.mutate(t)}
+                          onRemove={() => unlinkItem.mutate(t)}
                           extra={itemMenu.items(
                             {
                               type: 'task',
@@ -554,9 +575,9 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               count={docs.length}
               inlineAdd={false}
               action={
-                canEdit && (
-                  <span className="flex items-center gap-1 text-[13px]">
-                    <HeaderButton
+                canDragItems && (
+                  <span className="flex items-center gap-1.5">
+                    <CompactHeaderButton
                       aria-label="New document"
                       disabled={createDocument.isPending}
                       onClick={() =>
@@ -575,12 +596,14 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                         )
                       }
                     >
-                      <span aria-hidden="true">+ </span>New
-                    </HeaderButton>
-                    <span aria-hidden="true" className="text-muted">
-                      ·
-                    </span>
-                    <HeaderButton onClick={() => setLinkingDocs(true)}>Link existing</HeaderButton>
+                      new
+                    </CompactHeaderButton>
+                    <CompactHeaderButton
+                      aria-label="Link existing document"
+                      onClick={() => setLinkingKind('document')}
+                    >
+                      link
+                    </CompactHeaderButton>
                   </span>
                 )
               }
@@ -590,6 +613,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                 spaceId={spaceId}
                 items={docs}
                 from={{ path: base, label: object.title }}
+                onUnlink={(item) => unlinkItem.mutate(item)}
               />
             </ItemSection>
           )}
@@ -603,15 +627,23 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
               count={events.length}
               inlineAdd={false}
               action={
-                canEdit && (
-                  <HeaderButton
-                    aria-label="Add event"
-                    onClick={() =>
-                      void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
-                    }
-                  >
-                    <span aria-hidden="true">+ </span>Add event
-                  </HeaderButton>
+                canDragItems && (
+                  <span className="flex items-center gap-1.5">
+                    <CompactHeaderButton
+                      aria-label="New event"
+                      onClick={() =>
+                        void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } })
+                      }
+                    >
+                      new
+                    </CompactHeaderButton>
+                    <CompactHeaderButton
+                      aria-label="Link existing event"
+                      onClick={() => setLinkingKind('event')}
+                    >
+                      link
+                    </CompactHeaderButton>
+                  </span>
                 )
               }
             >
@@ -636,7 +668,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                         state={l.state}
                         replace={l.replace}
                         data-event-link={i.id}
-                        className={cn('truncate hover:underline', rowTarget)}
+                        className={cn('min-w-0 flex-1 truncate hover:underline', rowTarget)}
                       >
                         {i.title || 'Untitled'}
                       </Link>
@@ -651,6 +683,12 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
                       )}
                       {when && (
                         <span className="ml-auto shrink-0 text-xs text-muted">{when.time}</span>
+                      )}
+                      {canDragItems && (
+                        <UnlinkButton
+                          label={`Unlink ${i.title || 'Untitled'}`}
+                          onClick={() => unlinkItem.mutate(i)}
+                        />
                       )}
                     </li>
                   );
@@ -681,12 +719,19 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         onArchived={() => void navigate(listPath)}
       />
       <AskDateDialog task={quick.asking} onClose={quick.cancel} onConfirm={quick.confirm} />
-      <LinkItemDialog
-        open={linkingDocs}
-        onClose={() => setLinkingDocs(false)}
+      <LinkExistingDialog
+        open={linkingKind !== null}
+        onClose={() => setLinkingKind(null)}
         spaceId={spaceId}
+        kind={linkingKind ?? 'document'}
         page={{ type: kind, id }}
-        exclude={docs.map((d) => d.id)}
+        exclude={
+          linkingKind === 'task'
+            ? tasks.map((t) => t.id)
+            : linkingKind === 'event'
+              ? events.map((e) => e.id)
+              : docs.map((d) => d.id)
+        }
       />
       <LinkDialog
         open={linking}
@@ -705,11 +750,13 @@ function DocumentItems({
   items,
   from,
   canEdit = false,
+  onUnlink,
 }: {
   spaceId: string;
   items: LinkedItem[];
   from: { path: string; label: string };
   canEdit?: boolean;
+  onUnlink?: (item: LinkedItem) => void;
 }) {
   const sendTo = useOptionalSendTo();
   return (
@@ -729,23 +776,30 @@ function DocumentItems({
             draggable={canEdit}
             onDragStart={(e) => sendTo?.startDrag([sendable], e)}
             onDragEnd={() => sendTo?.endDrag()}
-            className={cn('flex min-h-10 items-center gap-2 py-1 text-sm', rowTap)}
+            className={cn('flex min-h-10 items-center gap-2 py-1.5 text-sm', rowTap)}
           >
-            <FileText aria-hidden="true" className="size-4 text-muted" />
+            <FileText aria-hidden="true" className="size-4 shrink-0 text-muted" />
             <Link
               to={documentPath(spaceId, i.id)}
               state={{ from }}
-              className={cn('truncate hover:underline', rowTarget, !i.title && 'text-muted')}
+              className={cn(
+                'min-w-0 flex-1 line-clamp-2 break-words hover:underline',
+                rowTarget,
+                !i.title && 'text-muted',
+              )}
             >
               {i.title || 'Untitled'}
             </Link>
             {i.home === 'inbox' && (
-              <span className={rowControl}>
+              <span className={cn('shrink-0', rowControl)}>
                 <InInboxMarker spaceId={spaceId} id={i.id} title={i.title || 'Untitled'} />
               </span>
             )}
             {linkedDocumentMeta(i) && (
-              <span className="ml-auto shrink-0 text-xs text-muted">{linkedDocumentMeta(i)}</span>
+              <span className="shrink-0 text-xs text-muted">{linkedDocumentMeta(i)}</span>
+            )}
+            {canEdit && onUnlink && (
+              <UnlinkButton label={`Unlink ${i.title || 'Untitled'}`} onClick={() => onUnlink(i)} />
             )}
           </li>
         );
@@ -843,6 +897,7 @@ export function InboxEntryItems({
   items,
   strip = false,
   canEdit = false,
+  onUnlink,
 }: {
   spaceId: string;
   /** The project or area: the key of the remembered Hide/Show and the Inbox filter. */
@@ -852,6 +907,7 @@ export function InboxEntryItems({
   items: LinkedItem[];
   strip?: boolean;
   canEdit?: boolean;
+  onUnlink?: (item: LinkedItem) => void;
 }) {
   const key = inboxStripKey(spaceId, ownerId);
   const total = items.length;
@@ -926,6 +982,12 @@ export function InboxEntryItems({
                     </Link>
                     <span className="text-xs text-muted">Inbox entry</span>
                   </span>
+                  {canEdit && onUnlink && (
+                    <UnlinkButton
+                      label={`Unlink ${inboxEntryLabel(i)}`}
+                      onClick={() => onUnlink(i)}
+                    />
+                  )}
                 </li>
               );
             })}
@@ -1031,92 +1093,56 @@ function ItemSection({
   );
 }
 
-/** A text button in a section heading (primary colour). */
-function HeaderButton({
+/** A compact `new` or `link` button in a section heading. */
+function CompactHeaderButton({
   children,
+  className,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { children: React.ReactNode }) {
   return (
     <Button
-      variant="link"
-      size="inline"
+      variant="secondary"
+      size="chip"
       type="button"
       {...props}
-      className="rounded px-1 text-[13px] font-medium text-primary hover:underline disabled:opacity-50"
+      className={cn(
+        'rounded-md border-border-card bg-surface px-2.5 text-xs font-medium text-ink',
+        className,
+      )}
     >
       {children}
     </Button>
   );
 }
 
-/** "Link existing": find a document of this space by title and link it to the page. */
-function LinkItemDialog({
-  open,
-  onClose,
-  spaceId,
-  page,
-  exclude,
+/** A compact `-` button to unlink an item without triggering the row's link. */
+export function UnlinkButton({
+  label,
+  onClick,
+  className,
 }: {
-  open: boolean;
-  onClose: () => void;
-  spaceId: string;
-  page: { type: ContainerKind; id: string };
-  exclude: string[];
+  label: string;
+  onClick: () => void;
+  className?: string;
 }) {
-  const id = useId();
-  const [q, setQ] = useState('');
-  // like the search palette: one request after typing pauses
-  const debounced = useDebounced(q, 250);
-  const search = useSearch(debounced, spaceId, 20, open);
-  const link = useLinkItem(spaceId, page);
-  const hits = (search.data?.pages.flatMap((p) => p.items) ?? []).filter(
-    (h) => h.type === 'document' && h.spaceId === spaceId && !h.archived && !exclude.includes(h.id),
-  );
-  const close = () => {
-    setQ('');
-    onClose();
-  };
   return (
-    <Modal open={open} onOpenChange={(o) => !o && close()} title="Link a document">
-      <div className="flex flex-col gap-3">
-        <label htmlFor={id} className="text-sm font-medium">
-          Find a document
-        </label>
-        <TextInput
-          id={id}
-          value={q}
-          autoFocus
-          placeholder="Type a title…"
-          onChange={(e) => setQ(e.target.value)}
-        />
-        {searchable(q) && !search.isPending && hits.length === 0 && (
-          <p className="text-sm text-muted">No documents found.</p>
-        )}
-        <ul aria-label="Documents" className="flex max-h-64 flex-col overflow-y-auto">
-          {hits.map((h) => (
-            <li key={h.id}>
-              {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface"
-                onClick={() => {
-                  link.mutate({ type: 'document', id: h.id });
-                  close();
-                }}
-              >
-                <FileText aria-hidden="true" className="size-4 text-muted" />
-                <span className="truncate">{h.title || 'Untitled'}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        <div className="flex justify-end">
-          <Button type="button" variant="ghost" onClick={close}>
-            Cancel
-          </Button>
-        </div>
-      </div>
-    </Modal>
+    <Button
+      variant="ghost"
+      size={null}
+      type="button"
+      aria-label={label}
+      className={cn(
+        'size-7 shrink-0 rounded-md text-sm font-medium text-muted hover:bg-plum-soft hover:text-ink',
+        rowControl,
+        className,
+      )}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+    >
+      -
+    </Button>
   );
 }
 

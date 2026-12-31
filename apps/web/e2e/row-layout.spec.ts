@@ -172,35 +172,45 @@ async function expectRowRules(page: Page, chipsRow: Locator): Promise<RowCheck> 
     })
     .toBe(true);
   const cell = chipsRow.locator('[data-part="chips"]');
-  await expect(cell).not.toHaveAttribute('data-fit', 'measure');
-  const r = await cell.evaluate((el) => {
-    const box = el.firstElementChild!.getBoundingClientRect();
-    const cellBox = el.getBoundingClientRect();
-    const li = el.closest('li')!.getBoundingClientRect();
-    const shown = Array.from(el.querySelectorAll('[data-chip]:not([data-collapsed])')).map(
-      (c) => c.getBoundingClientRect().right,
-    );
-    const more = el.querySelector('[data-part="more-chips"]')?.getBoundingClientRect() ?? null;
-    return {
-      boxRight: box.right,
-      cell: { left: cellBox.left, right: cellBox.right },
-      rowRight: li.right,
-      shown,
-      more: more && { left: more.left, right: more.right },
-      collapsed: el.querySelectorAll('[data-collapsed]').length,
-    };
-  });
-  for (const right of r.shown) expect(right).toBeLessThanOrEqual(r.boxRight + 0.5);
-  if (r.collapsed > 0) {
-    expect(r.more).not.toBeNull();
-    expect(r.more!.left).toBeGreaterThanOrEqual(r.cell.left - 0.5);
-    expect(r.more!.right).toBeLessThanOrEqual(r.cell.right + 0.5);
-    expect(r.more!.right).toBeLessThanOrEqual(r.rowRight + 0.5);
-    await expect(cell.locator('[data-part="more-chips"]')).toHaveText(`+${r.collapsed}`);
-  } else {
-    await expect(cell.locator('[data-part="more-chips"]')).toHaveCount(0);
-  }
-  return { shown: r.shown.length, collapsed: r.collapsed };
+  let settled: { shown: number; collapsed: number } = { shown: 0, collapsed: 0 };
+  await expect
+    .poll(async () => {
+      const r = await cell.evaluate((el) => {
+        if (el.getAttribute('data-fit') === 'measure') return null;
+        const box = el.firstElementChild!.getBoundingClientRect();
+        const cellBox = el.getBoundingClientRect();
+        const li = el.closest('li')!.getBoundingClientRect();
+        const shown = Array.from(el.querySelectorAll('[data-chip]:not([data-collapsed])')).map(
+          (c) => c.getBoundingClientRect().right,
+        );
+        const moreEl = el.querySelector('[data-part="more-chips"]');
+        const more = moreEl?.getBoundingClientRect() ?? null;
+        return {
+          boxRight: box.right,
+          cell: { left: cellBox.left, right: cellBox.right },
+          rowRight: li.right,
+          shown,
+          more: more && { left: more.left, right: more.right },
+          moreText: moreEl?.textContent?.trim() ?? null,
+          collapsed: el.querySelectorAll('[data-collapsed]').length,
+        };
+      });
+      if (!r) return false;
+      const shownOk = r.shown.every((right) => right <= r.boxRight + 0.5);
+      const moreOk =
+        r.collapsed > 0
+          ? r.more !== null &&
+            r.more.left >= r.cell.left - 0.5 &&
+            r.more.right <= r.cell.right + 0.5 &&
+            r.more.right <= r.rowRight + 0.5 &&
+            r.moreText === `+${r.collapsed}`
+          : r.more === null && r.moreText === null;
+      if (!shownOk || !moreOk) return false;
+      settled = { shown: r.shown.length, collapsed: r.collapsed };
+      return true;
+    })
+    .toBe(true);
+  return settled;
 }
 
 /** Waits until the layout settled at the new size (the fit ran again). */

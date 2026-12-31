@@ -507,5 +507,32 @@ describe('Resources: Delete from the list (PA-19)', () => {
     renderAt(`/s/${sampleSpaces[2]!.id}/resources`);
     await contents();
     expect(screen.queryByRole('button', { name: /^Actions for / })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Unlink / })).toBeNull();
+  });
+
+  it('linked item row has a compact `-` unlink button that calls DELETE /api/links/:id', async () => {
+    const linkId = uuid(8100);
+    const deleted: string[] = [];
+    resourcesServer({
+      [F1]: [
+        {
+          entry: 'link',
+          linkId,
+          position: 'a0',
+          item: docItem(9, { title: 'Linked guide', home: 'resources' }),
+        },
+      ],
+    });
+    server.use(
+      http.delete(`${API}/api/links/:id`, ({ params }) => {
+        deleted.push(params.id as string);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderAt(`/s/${S}/resources/f/${F1}`);
+    const btn = await screen.findByRole('button', { name: 'Unlink Linked guide' });
+    expect(btn).toHaveTextContent('-');
+    await userEvent.click(btn);
+    await waitFor(() => expect(deleted).toEqual([linkId]));
   });
 });

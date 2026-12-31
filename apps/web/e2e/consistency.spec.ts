@@ -179,7 +179,7 @@ test('a Select near the bottom of the task sheet floats over it', async ({ page 
 
 test('a Select inside a Modal (Link area) opens right under its field', async ({ page }) => {
   await page.goto(`${S}/projects/${e2eProject(1, 'Move house').id}`);
-  await page.getByRole('button', { name: 'Link area' }).click();
+  await page.getByRole('button', { name: 'Link existing area' }).click();
   const dialog = page.getByRole('dialog', { name: 'Link area' });
   const box = dialog.getByRole('combobox', { name: 'Area' });
   await box.click();

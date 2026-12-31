@@ -1,5 +1,52 @@
 # Changelog
 
+## 2026-12-31 · Fix flaky rotation-resize e2e check in row-layout.spec.ts
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/row-layout.spec.ts`: eliminated the TOCTOU race in `expectRowRules` by reading `data-fit`, chip/cell/row geometry, `[data-part="more-chips"]` text, and `collapsed` atomically inside a single `cell.evaluate(...)` and wrapping the invariant check in `expect.poll(...)` until `ResizeObserver` settles.
+
+**Verified**
+
+- `pnpm --filter @organizer/web exec playwright test e2e/row-layout.spec.ts --repeat-each=5` (exit 0; 18s; `50 passed (16.2s)`)
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm format:check` (exit 0; `All matched files use Prettier code style!`)
+
+**Open**
+
+- None.
+
+## 2026-12-31 · Stage 5 improvements: Area/Project pages and Links system (#3, #4, #5, #6, #9, #10)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/pages/ContainerPage.tsx`: removed the duplicate `+ Add task` header button from the Tasks section (keeping `QuickAddTask`); replaced section header text links with compact `new` and `link` buttons (`@organizer/tokens` only, with explicit `aria-label`s, gated by edit/non-archived permissions); enabled linking existing tasks and events alongside documents; added compact `-` unlink buttons (`aria-label="Unlink <title>"`) on linked tasks, documents, events, inbox entries, projects, and areas; updated linked document titles to wrap up to 2 lines (`line-clamp-2 break-words`).
+- `apps/web/src/pages/ResourcesPage.tsx`: added compact `-` unlink buttons (`aria-label="Unlink <title>"`) on linked resource rows for editors/owners.
+- `apps/web/src/components/LinkExistingDialog.tsx`: added full-screen `Link (existing)` dialog for tasks, documents, and events with debounced search, ARIA combobox/listbox keyboard navigation (`ArrowDown`/`ArrowUp`/`Enter`/`Escape`), and ranked suggestions.
+- `apps/web/src/lib/interaction-history.ts`, `apps/web/src/lib/recent.ts`, `apps/web/src/lib/link-ranking.ts`: added localStorage interaction history (`organizer.interactions`, cleared on sign-out/account deletion) and pure 4-signal ranking (recently opened, recently added, recently used, frequently used).
+- `apps/web/src/api/pages.ts`: added `useUnlinkItem`, `useUnlinkProjectArea`, and `useUnlinkResource` with optimistic updates and 5 s Undo toasts.
+- `apps/web/src/lib/link-ranking.test.ts`, `apps/web/src/components/LinkExistingDialog.test.tsx`, `apps/web/src/pages/ContainerPage.test.tsx`, `apps/web/src/pages/ResourcesPage.test.tsx`, `apps/web/src/components/event/EventPanel.test.tsx`, `apps/web/e2e/consistency.spec.ts`, `apps/web/e2e/__screenshots__/visual.spec.ts/{area-strip-390,project,project-1920}.png`: added and updated unit tests, e2e selector, and visual snapshots.
+
+**Verified**
+
+- `pnpm lint` (exit 0; 1m14s; 0 errors, 0 warnings)
+- `pnpm typecheck` (exit 0; 37s; all workspace packages passed)
+- `pnpm format:check` (exit 0; 38s; all matched files use Prettier code style)
+- `pnpm --filter @organizer/web build` (exit 0; 51s; `✓ built in 6.46s`)
+- `pnpm --filter @organizer/web test src/lib/link-ranking.test.ts src/components/LinkExistingDialog.test.tsx src/pages/ContainerPage.test.tsx src/pages/ResourcesPage.test.tsx src/components/event/EventPanel.test.tsx` (exit 0; `Test Files 5 passed (5)`, `Tests 149 passed (149)`)
+- `pnpm --filter @organizer/web exec playwright test e2e/visual.spec.ts -g "area page with a collapsed Inbox strip|project" --update-snapshots` (exit 0; `9 passed (10.7s)`)
+- `pnpm test` (exit 1; 1m10s; 65/67 web test files passed, 990/992 tests; 2 unrelated pre-existing failures in `AgendaPage.test.tsx` and `ContainersPage.test.tsx` in the sandbox; DB tests skipped without `DB_TEST_ADMIN_URL`)
+- `pnpm --filter @organizer/web e2e` (exit 1; 2m5s; `241 passed, 3 skipped, 13 failed` — 3 visual snapshot diffs regenerated and verified above; 10 auth/session tests failed in the sandbox due to network isolation)
+
+**Open**
+
+- Minor reviewer suggestions: set `aria-expanded={items.length > 0}` on the combobox in `LinkExistingDialog.tsx` and memoize `exclude` in `ContainerPage.tsx`.
+- Re-run full `pnpm test` and `pnpm --filter @organizer/web e2e` outside the sandbox if needed to confirm the unrelated pre-existing sandbox failures pass cleanly.
+
 ## 2026-12-31 · Update Agenda header e2e check and Calendar/Agenda visual snapshots
 
 Not committed yet.

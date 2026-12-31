@@ -1,3 +1,5 @@
+import { clearInteractionHistory, recordOpened } from './interaction-history.ts';
+
 /** Recently opened items of this device (the search palette's empty state), newest first, ≤ 10. */
 export interface RecentItem {
   type: string;
@@ -30,6 +32,7 @@ export function readRecent(): RecentItem[] {
 }
 
 export function pushRecent(item: RecentItem): void {
+  recordOpened(item);
   const next = [item, ...readRecent().filter((r) => r.id !== item.id)].slice(0, RECENT_MAX);
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(next));
@@ -40,6 +43,7 @@ export function pushRecent(item: RecentItem): void {
 
 /** Forgets the recent items (sign-out, account deletion). */
 export function clearRecent(): void {
+  clearInteractionHistory();
   try {
     localStorage.removeItem(RECENT_KEY);
   } catch {

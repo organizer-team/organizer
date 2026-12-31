@@ -512,7 +512,9 @@ describe('Project page', () => {
     expect(screen.queryByRole('button', { name: /Actions for/ })).toBeNull();
     expect(screen.queryByLabelText('Add task')).toBeNull();
     expect(screen.queryByRole('button', { name: /Reorder/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Link area' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Link existing area' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Link existing task' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Unlink / })).toBeNull();
     // the title is a plain heading, no field
     expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
   });
@@ -740,7 +742,7 @@ describe('Area page', () => {
     expect(await screen.findByRole('link', { name: 'Run' })).toBeInTheDocument();
     expect(screen.getByText(/stored in Resources and linked to Area 1\./)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^Tasks · \d+ open$/ })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Link project' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Link existing project' }));
     const dialog = await screen.findByRole('dialog', { name: 'Link project' });
     const select = await within(dialog).findByLabelText('Project');
     expect(
@@ -919,14 +921,29 @@ describe('Row parts from the link list (Project.dc.html, WArea.dc.html)', () => 
     const events = screen.getByRole('region', { name: 'Events' });
     expect(within(events).getByText(/ 7 Feb$/)).toBeInTheDocument();
     expect(within(events).getByText('All day')).toBeInTheDocument();
-    // the headings' actions: "+ Add task", "+ New · Link existing", "+ Add event"
-    expect(within(tasks).getByRole('button', { name: 'Add task' })).toBeInTheDocument();
-    expect(within(docs).getByRole('button', { name: 'New document' })).toHaveTextContent('+ New');
-    expect(within(events).getByRole('button', { name: 'Add event' })).toBeInTheDocument();
-    await userEvent.click(within(docs).getByRole('button', { name: 'Link existing' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Link a document' });
-    await userEvent.type(within(dialog).getByLabelText('Find a document'), 'bud');
-    await userEvent.click(await within(dialog).findByRole('button', { name: 'Budget notes' }));
+    // the headings' compact actions: `link` (Tasks, no duplicate `+ Add task`), `new` + `link` (Docs, Events)
+    expect(within(tasks).queryByRole('button', { name: 'Add task' })).toBeNull();
+    expect(within(tasks).getByRole('button', { name: 'Link existing task' })).toHaveTextContent(
+      'link',
+    );
+    expect(within(docs).getByRole('button', { name: 'New document' })).toHaveTextContent('new');
+    expect(within(docs).getByRole('button', { name: 'Link existing document' })).toHaveTextContent(
+      'link',
+    );
+    expect(within(events).getByRole('button', { name: 'New event' })).toHaveTextContent('new');
+    expect(within(events).getByRole('button', { name: 'Link existing event' })).toHaveTextContent(
+      'link',
+    );
+    // document title supports up to 2 lines (line-clamp-2)
+    expect(within(docs).getByRole('link', { name: 'document 3' })).toHaveClass('line-clamp-2');
+    // compact `-` unlink buttons on linked items
+    expect(within(tasks).getByRole('button', { name: 'Unlink task 1' })).toHaveTextContent('-');
+    expect(within(docs).getByRole('button', { name: 'Unlink document 3' })).toHaveTextContent('-');
+    expect(within(events).getByRole('button', { name: 'Unlink event 4' })).toHaveTextContent('-');
+    await userEvent.click(within(docs).getByRole('button', { name: 'Link existing document' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link existing document' });
+    await userEvent.type(within(dialog).getByRole('combobox'), 'bud');
+    await userEvent.click(await within(dialog).findByRole('option', { name: /Budget notes/ }));
     // debounced: one search for the whole typed word
     expect(searched).toEqual(['bud']);
     await waitFor(() =>
