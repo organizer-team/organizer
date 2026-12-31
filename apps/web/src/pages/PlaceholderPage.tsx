@@ -1,12 +1,13 @@
 import { Page } from '../components/Page.tsx';
 import type { NavEntry } from '../nav.ts';
-import { PageTitle } from './PageHeader.tsx';
+import { PageTitle, TopBarTitle } from './PageHeader.tsx';
 
 /** A section's page until its real screen exists: the title and an empty state. */
 export function PlaceholderPage({ entry }: { entry: NavEntry }) {
   const Icon = entry.icon;
   return (
     <Page width="wide">
+      <TopBarTitle>{entry.title}</TopBarTitle>
       <PageTitle>{entry.title}</PageTitle>
       <div className="mt-8 flex flex-col items-center gap-3 rounded-xl border border-border-card bg-surface-raised px-6 py-16 text-center">
         <Icon aria-hidden="true" className="size-8 text-accent" />

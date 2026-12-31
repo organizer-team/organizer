@@ -607,6 +607,62 @@ describe('Projects screen', () => {
       (await screen.findAllByText('Viewers can’t make changes in this space')).length,
     ).toBeGreaterThan(0);
   });
+
+  it('links and unlinks areas from the menu, including creating a new area inline', async () => {
+    const p1 = project(1);
+    const a1 = area(1, { title: 'Health' });
+    const a2 = area(2, { title: 'Home' });
+    const a3 = area(3, { title: 'Finance' });
+    projectsApi([[p1]]);
+    let batchBody: unknown = null;
+    server.use(
+      http.get(`${API}/api/projects/${p1.id}/links`, () =>
+        HttpResponse.json({
+          areas: [
+            {
+              linkId: uuid(9001),
+              id: a1.id,
+              type: 'area',
+              title: a1.title,
+              position: 'a0',
+              otherPosition: 'a0',
+            },
+          ],
+          items: [],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/areas`, () =>
+        HttpResponse.json({ items: [a1, a2], nextCursor: null }),
+      ),
+      http.post(`${API}/api/areas`, () => HttpResponse.json(plainArea(a3), { status: 201 })),
+      http.post(`${API}/api/links/batch`, async ({ request }) => {
+        batchBody = await request.json();
+        return HttpResponse.json({ results: [] });
+      }),
+    );
+    renderScreen('projects');
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Project 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Link areas' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link areas to “Project 1”' });
+    await within(dialog).findByLabelText('Health');
+    // unlink Health, link Home, and create Finance inline
+    await userEvent.click(within(dialog).getByLabelText('Health'));
+    await userEvent.click(within(dialog).getByLabelText('Home'));
+    await userEvent.type(within(dialog).getByLabelText('New area name'), 'Finance');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add area' }));
+    await within(dialog).findByLabelText('Finance');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(batchBody).toEqual({
+        add: [
+          { from: { type: 'project', id: p1.id }, to: { type: 'area', id: a2.id } },
+          { from: { type: 'project', id: p1.id }, to: { type: 'area', id: a3.id } },
+        ],
+        remove: [uuid(9001)],
+      }),
+    );
+  });
 });
 
 describe('Areas screen', () => {
@@ -731,6 +787,62 @@ describe('Areas screen', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Create area' }));
     await waitFor(() =>
       expect(created).toEqual({ spaceId: personalSpace.id, title: 'Home', description: '' }),
+    );
+  });
+
+  it('links and unlinks projects from the menu, including creating a new project inline', async () => {
+    const a1 = area(1);
+    const p1 = project(1, { title: 'Kitchen' });
+    const p2 = project(2, { title: 'Garden' });
+    const p3 = project(3, { title: 'Garage' });
+    areasApi([a1]);
+    let batchBody: unknown = null;
+    server.use(
+      http.get(`${API}/api/areas/${a1.id}/links`, () =>
+        HttpResponse.json({
+          projects: [
+            {
+              linkId: uuid(9002),
+              id: p1.id,
+              type: 'project',
+              title: p1.title,
+              status: 'active',
+              position: 'a0',
+            },
+          ],
+          items: [],
+          hiddenArchivedCount: 0,
+        }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/projects`, () =>
+        HttpResponse.json({ items: [p1, p2], nextCursor: null }),
+      ),
+      http.post(`${API}/api/projects`, () => HttpResponse.json(plainProject(p3), { status: 201 })),
+      http.post(`${API}/api/links/batch`, async ({ request }) => {
+        batchBody = await request.json();
+        return HttpResponse.json({ results: [] });
+      }),
+    );
+    renderScreen('areas');
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for Area 1' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Link projects' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link projects to “Area 1”' });
+    await within(dialog).findByLabelText('Kitchen');
+    // unlink Kitchen, link Garden, and create Garage inline
+    await userEvent.click(within(dialog).getByLabelText('Kitchen'));
+    await userEvent.click(within(dialog).getByLabelText('Garden'));
+    await userEvent.type(within(dialog).getByLabelText('New project name'), 'Garage');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add project' }));
+    await within(dialog).findByLabelText('Garage');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(batchBody).toEqual({
+        add: [
+          { from: { type: 'project', id: p2.id }, to: { type: 'area', id: a1.id } },
+          { from: { type: 'project', id: p3.id }, to: { type: 'area', id: a1.id } },
+        ],
+        remove: [uuid(9002)],
+      }),
     );
   });
 });

@@ -98,7 +98,7 @@ import {
   type RowOf,
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { forbidden, invalidPosition, invalidRequest } from '../errors.js';
+import { forbidden, invalidPosition, invalidRequest, notFound } from '../errors.js';
 import { currentUser } from './me.js';
 
 const iso = (v: Date | string) => new Date(v).toISOString();
@@ -133,6 +133,26 @@ export const toDocument = (r: RowOf['document']): DocumentMeta =>
     description: r.description ?? '',
     position: r.position,
   });
+
+/** Any live switchable item (document, task, event, inbox) mapped to DocumentMeta for the document editor. */
+export const toDocumentMeta = (r: RowOf[ItemKind]): DocumentMeta =>
+  DocumentMeta.parse({
+    ...base(r),
+    ...homeOf(r),
+    title: r.title,
+    description: r.description ?? '',
+    position: 'position' in r ? r.position : 'a0',
+  });
+
+/** Resolves the live switchable kind of `id`, or throws 404 if not found / not a switchable item. */
+export async function switchableKindOf(trx: Transaction<DB>, id: string): Promise<ItemKind> {
+  const { rows } = await sql<{ kind: string }>`
+    select kind::text as kind from entities
+     where id = ${id} and kind in ('document', 'task', 'event', 'inbox')`.execute(trx);
+  const k = rows[0]?.kind;
+  if (k === 'document' || k === 'task' || k === 'event' || k === 'inbox') return k;
+  throw notFound();
+}
 
 export const toTask = (r: RowOf['task']): Task =>
   Task.parse({
@@ -442,12 +462,23 @@ export function registerContentRoutes(
     app.get(`/api/${path}/:id`, async (request) => {
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
+      if (kind === 'document') {
+        return toDocumentMeta(
+          await tx(me.id, async (trx) => {
+            const actualKind = await switchableKindOf(trx, id);
+            return getLive(trx, actualKind, id);
+          }),
+        );
+      }
       return map(await tx(me.id, (trx) => getLive(trx, kind, id)));
     });
     app.delete(`/api/${path}/:id`, async (request, reply) => {
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
-      await tx(me.id, (trx) => trashRow(trx, kind, id));
+      await tx(me.id, async (trx) => {
+        const actualKind = kind === 'document' ? await switchableKindOf(trx, id) : kind;
+        return trashRow(trx, actualKind, id);
+      });
       return reply.code(204).send();
     });
     // Out of the trash; items accept `{ toInbox: true }` (into the Inbox instead of their folder, d.2).
@@ -455,6 +486,14 @@ export function registerContentRoutes(
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
       const body = parse(RestoreBody, request.body ?? {});
+      if (kind === 'document') {
+        return toDocumentMeta(
+          await tx(me.id, async (trx) => {
+            const actualKind = await switchableKindOf(trx, id);
+            return restoreRow(trx, actualKind, id, body.toInbox === true);
+          }),
+        );
+      }
       return map(await tx(me.id, (trx) => restoreRow(trx, kind, id, body.toInbox === true)));
     });
     app.get(`/api/${path}/:id/revisions`, async (request) => {
@@ -473,7 +512,8 @@ export function registerContentRoutes(
       const after = q.cursor === undefined ? undefined : decodeCursor(q.cursor, VersionCursor);
       // an item: every revision of the id, of every kind it had (capture-classify.md 7)
       const rows = await tx(me.id, async (trx) => {
-        await getLive(trx, kind, id);
+        const actualKind = kind === 'document' ? await switchableKindOf(trx, id) : kind;
+        await getLive(trx, actualKind, id);
         return listRevisions(trx, null, id, after?.[0], q.limit + 1);
       });
       return itemRevisionsPage(rows, q.limit);
@@ -483,7 +523,8 @@ export function registerContentRoutes(
       const { id, version } = parse(RevisionParams, request.params);
       const item = kind !== 'project' && kind !== 'area' && kind !== 'folder';
       const rev = await tx(me.id, async (trx) => {
-        await getLive(trx, kind, id);
+        const actualKind = kind === 'document' ? await switchableKindOf(trx, id) : kind;
+        await getLive(trx, actualKind, id);
         return getRevision(trx, item ? null : kind, id, version);
       });
       // an item: the snapshot in its own kind's shape, also a kind the item no longer has
@@ -548,7 +589,8 @@ export function registerContentRoutes(
     const me = currentUser(request);
     const { id, version } = parse(RevisionParams, request.params);
     const content = await tx(me.id, async (trx) => {
-      await getLive(trx, 'document', id);
+      const actualKind = await switchableKindOf(trx, id);
+      await getLive(trx, actualKind, id);
       return documentContentAt(trx, id, version);
     });
     return DocumentRevisionContent.parse({ version, content });
@@ -626,15 +668,24 @@ export function registerContentRoutes(
     const me = currentUser(request);
     const { id } = parse(EntityParams, request.params);
     const body = parse(UpdateDocumentBody, request.body);
-    const row = await tx(me.id, (trx) =>
-      patchRow(trx, 'document', id, body, FIELD_COLUMNS.document, toDocument, async () => {
-        const set: Record<string, unknown> = {};
-        if (body.title !== undefined) set.title = body.title;
-        if (body.description !== undefined) set.description = body.description;
-        return set;
-      }),
-    );
-    return toDocument(row);
+    const row = await tx(me.id, async (trx) => {
+      const actualKind = await switchableKindOf(trx, id);
+      return patchRow(
+        trx,
+        actualKind,
+        id,
+        body,
+        FIELD_COLUMNS[actualKind],
+        toDocumentMeta as (r: RowOf[typeof actualKind]) => unknown,
+        async () => {
+          const set: Record<string, unknown> = {};
+          if (body.title !== undefined) set.title = body.title;
+          if (body.description !== undefined) set.description = body.description;
+          return set;
+        },
+      );
+    });
+    return toDocumentMeta(row);
   });
 
   // ------------------------------------------------------------ tasks

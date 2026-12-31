@@ -1366,6 +1366,13 @@ begin
        and not exists (select 1 from public.inbox_entries x where x.id = new.id) then
       return new;
     end if;
+    -- a dormant documents row created for another live item kind (0013)
+    if tg_argv[0] = 'document'
+       and new.dormant
+       and v_e.space_id = new.space_id
+       and v_e.kind in ('inbox', 'task', 'event') then
+      return new;
+    end if;
     raise exception 'this id is already an entity' using errcode = '42501', constraint = 'entity_exists';
   end if;
   insert into public.entities (id, space_id, kind) values (new.id, new.space_id, tg_argv[0]::public.entity_kind);
@@ -3055,10 +3062,10 @@ declare
   v_role space_role;
 begin
   if p_user is null or p_doc is null then return null; end if;
-  select m.role, item_state('document', d.id) into v_role, v_state
-    from documents d
-    join space_members m on m.space_id = d.space_id and m.user_id = p_user
-   where d.id = p_doc and not d.dormant;
+  select m.role, item_state(e.kind::text::entity_type, e.id) into v_role, v_state
+    from entities e
+    join space_members m on m.space_id = e.space_id and m.user_id = p_user
+   where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox');
   if v_state = 'live' then return v_role; end if;
   if v_state = 'archived' then return 'viewer'; end if;
   return null;
@@ -3069,13 +3076,25 @@ end $$;
 create function collab_load_document(p_doc uuid) returns table (ydoc bytea, space_id uuid, content jsonb)
 language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
+  v_e entities;
+  v_state text;
   v_doc documents;
 begin
-  select * into v_doc from documents d where d.id = p_doc and d.deleted_at is null and not d.dormant;
-  if v_doc.id is null then
+  select * into v_e from entities e
+   where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox');
+  if v_e.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
-  return query select v_doc.ydoc, v_doc.space_id, case when v_doc.ydoc is null then v_doc.content end;
+  v_state := item_state(v_e.kind::text::entity_type, v_e.id);
+  if v_state is null or v_state not in ('live', 'archived') then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  select * into v_doc from documents d where d.id = p_doc;
+  if v_doc.id is not null then
+    return query select v_doc.ydoc, v_e.space_id, case when v_doc.ydoc is null then v_doc.content end;
+  else
+    return query select null::bytea, v_e.space_id, '[]'::jsonb;
+  end if;
 end $$;
 
 -- The archive time of a document (para-model c.2): the earliest archived_at of the document
@@ -3121,9 +3140,11 @@ create function collab_store_document(p_doc uuid, p_ydoc bytea, p_content jsonb,
 returns timestamptz
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
+  v_e entities;
   v_doc documents;
   v_archived timestamptz;
-  v_cut timestamptz;
+  v_deleted timestamptz;
+  v_created_by uuid;
   v_at timestamptz;
 begin
   -- a store is never a checkpoint nor a system move, whatever the session set
@@ -3134,38 +3155,57 @@ begin
   if p_ydoc is null or p_content is null or jsonb_typeof(p_content) <> 'array' or p_plain_text is null then
     raise exception 'ydoc, a content array and plain_text are required' using errcode = '22023';
   end if;
-  select * into v_doc from documents where id = p_doc and deleted_at is null for no key update;
-  if v_doc.id is null then
+  select * into v_e from entities e
+   where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox');
+  if v_e.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
-  if v_doc.dormant then
-    -- another kind now (0010): only edits made before the type change that made it dormant: the
-    -- first revision of another kind after the document's last revision (not a later type change)
-    select min(r.created_at) into v_cut from revisions r
-     where r.entity_id = p_doc and r.entity_type <> 'document'
-       and r.version > (select coalesce(max(d.version), 0) from revisions d
-                         where d.entity_id = p_doc and d.entity_type = 'document');
-    if v_cut is null or coalesce(p_edited_at, clock_timestamp()) > v_cut then
+
+  if v_e.kind = 'document' then
+    select * into v_doc from documents where id = p_doc and deleted_at is null and not dormant for no key update;
+    if v_doc.id is null then
       raise exception 'document not found' using errcode = 'P0002';
     end if;
-  else
     v_archived := document_archive_time(v_doc.archived_at, v_doc.folder_id);
     if v_archived is not null and coalesce(p_edited_at, clock_timestamp()) > v_archived then
       raise exception 'document not found' using errcode = 'P0002';
     end if;
+    update documents
+       set ydoc = p_ydoc, content = p_content, plain_text = p_plain_text, has_unversioned_changes = true,
+           content_updated_at = clock_timestamp()
+     where id = p_doc
+    returning content_updated_at into v_at;
+  else
+    execute format('select deleted_at, archived_at, created_by from public.%I where id = $1 and not dormant for no key update',
+                   entity_table(v_e.kind::text::entity_type))
+      into v_deleted, v_archived, v_created_by using p_doc;
+    if not found or v_deleted is not null then
+      raise exception 'document not found' using errcode = 'P0002';
+    end if;
+    if v_archived is not null and coalesce(p_edited_at, clock_timestamp()) > v_archived then
+      raise exception 'document not found' using errcode = 'P0002';
+    end if;
+    select * into v_doc from documents where id = p_doc for no key update;
+    if v_doc.id is null then
+      insert into documents (id, space_id, dormant, created_by, ydoc, content, plain_text,
+                             has_unversioned_changes, content_updated_at)
+      values (p_doc, v_e.space_id, true, v_created_by, p_ydoc, p_content, p_plain_text,
+              true, clock_timestamp())
+      returning content_updated_at into v_at;
+    else
+      update documents
+         set ydoc = p_ydoc, content = p_content, plain_text = p_plain_text, has_unversioned_changes = true,
+             content_updated_at = clock_timestamp()
+       where id = p_doc
+      returning content_updated_at into v_at;
+    end if;
   end if;
-  update documents
-     set ydoc = p_ydoc, content = p_content, plain_text = p_plain_text, has_unversioned_changes = true,
-         content_updated_at = clock_timestamp()
-   where id = p_doc
-  returning content_updated_at into v_at;
-  if not v_doc.dormant then
-    perform public.organizer_send_notify('organizer_changes', json_build_object(
-      'type',             'document.content',
-      'id',               p_doc,
-      'spaceId',          v_doc.space_id,
-      'contentUpdatedAt', to_char(v_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text);
-  end if;
+
+  perform public.organizer_send_notify('organizer_changes', json_build_object(
+    'type',             'document.content',
+    'id',               p_doc,
+    'spaceId',          v_e.space_id,
+    'contentUpdatedAt', to_char(v_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))::text);
   return v_at;
 end $$;
 
@@ -3186,14 +3226,18 @@ create function collab_create_checkpoint(p_doc uuid, p_created_by uuid, p_contri
 returns int
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
+  v_e entities;
+  v_deleted timestamptz;
+  v_archived timestamptz;
   v_doc documents;
   v_contributors uuid[];
 begin
   perform set_config('app.system_move', '', true);
   perform set_config('app.completing', '', true);   -- only complete_task / undo_task_completion set it
   perform set_config('app.seeding', '', true);      -- only collab_seed_document sets it
-  select * into v_doc from documents where id = p_doc and deleted_at is null for update;
-  if v_doc.id is null then
+  select * into v_e from entities e
+   where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox') for update;
+  if v_e.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
   if p_restored_from_version is not null and not exists (
@@ -3202,7 +3246,7 @@ begin
     raise exception 'revision not found' using errcode = 'P0002';
   end if;
   if p_created_by is not null and not exists (
-       select 1 from space_members where space_id = v_doc.space_id and user_id = p_created_by) then
+       select 1 from space_members where space_id = v_e.space_id and user_id = p_created_by) then
     raise exception 'created_by is not a member of the document''s space' using errcode = '22023';
   end if;
   -- only current members (a deleted account is a member of nothing: delete_account leaves every shared
@@ -3211,16 +3255,48 @@ begin
                                    from unnest(p_contributor_ids) c
                                   where c is not null
                                     and exists (select 1 from space_members m join users u on u.id = m.user_id
-                                                 where m.space_id = v_doc.space_id and m.user_id = c
+                                                 where m.space_id = v_e.space_id and m.user_id = c
                                                    and u.deleted_at is null)), '{}');
-  -- An effectively archived document, or a dormant one (another kind now, 0010), is read only: nothing
-  -- to checkpoint (no revision, no new version); has_unversioned_changes stays set, so the checkpoint
-  -- happens after the unarchive or the wake, and the contributors are kept in
-  -- unversioned_contributor_ids for it (not metadata: no version, no notification). A content restore
-  -- of one is refused (P0002).
-  if v_doc.dormant or document_archive_time(v_doc.archived_at, v_doc.folder_id) is not null then
+
+  select * into v_doc from documents where id = p_doc for update;
+
+  if v_e.kind <> 'document' then
+    execute format('select deleted_at, archived_at from public.%I where id = $1 and not dormant for update',
+                   entity_table(v_e.kind::text::entity_type))
+      into v_deleted, v_archived using p_doc;
+    if not found or v_deleted is not null then
+      raise exception 'document not found' using errcode = 'P0002';
+    end if;
+    if v_archived is not null then
+      if p_restored_from_version is not null then
+        raise exception 'document is archived' using errcode = 'P0002';
+      end if;
+      if v_doc.id is not null and v_doc.has_unversioned_changes and cardinality(p_contributor_ids) > 0 then
+        update documents
+           set unversioned_contributor_ids = (select array_agg(distinct c order by c)
+                                                from unnest(v_doc.unversioned_contributor_ids || p_contributor_ids) c)
+         where id = p_doc;
+      end if;
+      return v_e.version;
+    end if;
+    if v_doc.id is null or not v_doc.has_unversioned_changes then
+      if p_restored_from_version is not null then
+        raise exception 'nothing to checkpoint for a restore' using errcode = '55000';
+      end if;
+      return v_e.version;
+    end if;
+    perform set_config('app.checkpoint', 'on', true);
+    update documents set has_unversioned_changes = false, unversioned_contributor_ids = '{}' where id = p_doc;
+    perform set_config('app.checkpoint', '', true);
+    return v_e.version;
+  end if;
+
+  if v_doc.id is null or v_doc.deleted_at is not null or v_doc.dormant then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  if document_archive_time(v_doc.archived_at, v_doc.folder_id) is not null then
     if p_restored_from_version is not null then
-      raise exception 'document is archived or another kind' using errcode = 'P0002';
+      raise exception 'document is archived' using errcode = 'P0002';
     end if;
     if v_doc.has_unversioned_changes and cardinality(p_contributor_ids) > 0 then
       update documents
@@ -3274,15 +3350,19 @@ end $$;
 create function collab_lock_document_version(p_doc uuid) returns int
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
-  v_version int;
+  v_e entities;
+  v_state text;
 begin
-  -- a dormant row is read too (0010): its checkpoint writes nothing
-  select d.version into v_version from documents d
-   where d.id = p_doc and d.deleted_at is null for no key update;
-  if v_version is null then
+  select * into v_e from entities e
+   where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox') for no key update;
+  if v_e.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
-  return v_version;
+  v_state := item_state(v_e.kind::text::entity_type, v_e.id);
+  if v_state is null or v_state not in ('live', 'archived') then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  return v_e.version;
 end $$;
 
 -- (0010) The first Yjs state of a document collab never stored (ydoc NULL: created by a type change),
@@ -3293,6 +3373,8 @@ end $$;
 create function collab_seed_document(p_doc uuid, p_ydoc bytea) returns boolean
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
+  v_e entities;
+  v_state text;
   v_doc documents;
 begin
   perform set_config('app.checkpoint', '', true);
@@ -3301,16 +3383,26 @@ begin
   if p_ydoc is null then
     raise exception 'ydoc is required' using errcode = '22023';
   end if;
-  select * into v_doc from documents d
-   where d.id = p_doc and d.deleted_at is null and not d.dormant for no key update;
-  if v_doc.id is null then
+  select * into v_e from entities e
+   where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox');
+  if v_e.id is null then
     raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  v_state := item_state(v_e.kind::text::entity_type, v_e.id);
+  if v_state is null or v_state not in ('live', 'archived') then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  select * into v_doc from documents d where d.id = p_doc for no key update;
+  if v_doc.id is null then
+    insert into documents (id, space_id, dormant, ydoc)
+    values (p_doc, v_e.space_id, true, p_ydoc);
+    return true;
   end if;
   if v_doc.ydoc is not null then
     return false;
   end if;
   perform set_config('app.seeding', 'on', true);
-  update documents set ydoc = p_ydoc where id = p_doc and ydoc is null and not dormant;
+  update documents set ydoc = p_ydoc where id = p_doc and ydoc is null;
   perform set_config('app.seeding', '', true);
   return true;
 end $$;
@@ -3322,13 +3414,19 @@ end $$;
 create function collab_load_content_at(p_doc uuid, p_version int) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
-  v_current int;
+  v_e entities;
+  v_state text;
 begin
-  select d.version into v_current from documents d where d.id = p_doc and d.deleted_at is null and not d.dormant;
-  if v_current is null then
+  select * into v_e from entities e
+   where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox');
+  if v_e.id is null then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
-  if p_version is null or p_version < 1 or p_version > v_current then
+  v_state := item_state(v_e.kind::text::entity_type, v_e.id);
+  if v_state is null or v_state not in ('live', 'archived') then
+    raise exception 'document not found' using errcode = 'P0002';
+  end if;
+  if p_version is null or p_version < 1 or p_version > v_e.version then
     raise exception 'version not found' using errcode = 'P0002';
   end if;
   if not exists (select 1 from revisions r

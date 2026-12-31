@@ -1,12 +1,11 @@
 import { ActionMenu, ActionMenuItem } from '../components/ui/menus.tsx';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import { Page } from '../components/Page.tsx';
-import { PrepareFailed, useKnownKind } from '../api/items.ts';
-import { StaleKindRedirect, SwitchedItemPanel } from '../components/item/KindSwitch.tsx';
+import { PrepareFailed } from '../api/items.ts';
 import { DocumentMeta, type CollabReply, type ItemLinksResponse } from '@organizer/shared';
 import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { FileText, MoreHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useApi } from '../api/context.tsx';
 import {
@@ -470,23 +469,7 @@ async function ask(session: CollabSession, message: Parameters<CollabSession['re
 
 export function DocumentPage() {
   const { spaceId = '', id = '' } = useParams();
-  const navigate = useNavigate();
   const docQ = useDocument(id);
-  // the type changed while the page is open (live or here): the item's panel in place (CC-05 c3);
-  // collab closes the editor's session after storing the pending edits
-  const known = useKnownKind(id);
-  const switching = known !== undefined && known !== 'document';
-  // the editor stays until collab saved the last edits (or SAVE_WAIT_MS passed), then the panel
-  const [leftFor, setLeftFor] = useState<string | null>(null);
-  const onLeft = useCallback(() => setLeftFor(known ?? null), [known]);
-  if (switching && (leftFor === known || !docQ.data))
-    return (
-      <SwitchedItemPanel
-        spaceId={docQ.data?.spaceId ?? spaceId}
-        id={id}
-        onClose={() => void navigate(`/s/${docQ.data?.spaceId ?? spaceId}/inbox`)}
-      />
-    );
   if (docQ.isPending)
     return (
       <div aria-busy="true" className="flex flex-col gap-4 py-6">
@@ -495,9 +478,7 @@ export function DocumentPage() {
         <div className="h-64 rounded-md bg-surface-raised" />
       </div>
     );
-  if (docQ.isError && isNotFound(docQ.error))
-    // an old document URL of an item that has another kind now redirects (CC-06)
-    return <StaleKindRedirect id={id} own="document" fallback={<Unavailable id={id} />} />;
+  if (docQ.isError && isNotFound(docQ.error)) return <Unavailable id={id} />;
   if (docQ.isError && !docQ.data)
     return (
       <div className="flex flex-col items-center gap-3 py-12 text-center">
@@ -507,15 +488,7 @@ export function DocumentPage() {
         </Button>
       </div>
     );
-  return (
-    <DocumentBody
-      key={id}
-      doc={docQ.data}
-      urlSpaceId={spaceId}
-      leaving={switching}
-      onLeft={onLeft}
-    />
-  );
+  return <DocumentBody key={id} doc={docQ.data} urlSpaceId={spaceId} />;
 }
 
 /** How long the page waits for collab to save the last edits before a type change (ms). */
@@ -603,15 +576,23 @@ function DocumentBody({
   useEffect(() => {
     pushRecent({ type: 'document', id: doc.id, title: doc.title, spaceId });
   }, [doc.id, doc.title, spaceId]);
-  // an archive or unarchive (this document or any folder of the space, which may be above it) makes
+  // an archive or unarchive (this item or any folder of the space, which may be above it) makes
   // collab switch the connection without closing it: reconnect so the new scope arrives
   useEffect(
     () =>
       onLiveMessage((m) => {
         if (!session || !('spaceId' in m) || m.spaceId !== spaceId) return;
-        const doc_ = m.type === 'document.archived' || m.type === 'document.unarchived';
+        const item =
+          m.type === 'document.archived' ||
+          m.type === 'document.unarchived' ||
+          m.type === 'task.archived' ||
+          m.type === 'task.unarchived' ||
+          m.type === 'event.archived' ||
+          m.type === 'event.unarchived' ||
+          m.type === 'inbox.archived' ||
+          m.type === 'inbox.unarchived';
         const folder = m.type === 'folder.archived' || m.type === 'folder.unarchived';
-        if ((doc_ && 'id' in m && m.id === doc.id) || folder) session.recheckAccess();
+        if ((item && 'id' in m && m.id === doc.id) || folder) session.recheckAccess();
       }),
     [session, spaceId, doc.id],
   );
@@ -623,20 +604,7 @@ function DocumentBody({
   // DC-07: a pending title save or editor changes collab has not confirmed yet
   const leaveGuard = useLeaveGuard(!collab.denied && (titleSaves > 0 || collab.unsynced > 0));
 
-  // collab closed the session (4403): after a type change (known here or found by resolving) the
-  // item's panel in place, same URL (CC-05 c3); else the notice
-  const toInbox = () => void navigate(`/s/${spaceId}/inbox`);
-  if (collab.denied && leaving)
-    return <SwitchedItemPanel spaceId={spaceId} id={doc.id} onClose={toInbox} />;
-  if (collab.denied)
-    return (
-      <StaleKindRedirect
-        id={doc.id}
-        own="document"
-        inPlace={{ spaceId, onClose: toInbox }}
-        fallback={<Unavailable id={doc.id} closed />}
-      />
-    );
+  if (collab.denied) return <Unavailable id={doc.id} closed />;
 
   const saveTitle = async (title: string, baseVersion: number) => {
     const unmark = markPending('document', doc.id);
@@ -731,14 +699,124 @@ function DocumentBody({
       {leaveGuard}
       <div
         data-testid="page-header"
-        className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface py-2 text-[13px]"
+        className="sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-surface py-2 text-[13px]"
       >
-        {/* below 600 px the breadcrumb is in the top bar (replacing the app name) */}
-        {inTopBar ? <TopBarPortal>{breadcrumb('topBar')}</TopBarPortal> : breadcrumb('row')}
-        {/* the links, wrapping to a second line only when needed, "+ Link" last */}
+        <div className="flex items-center gap-x-3">
+          {/* below 600 px the breadcrumb is in the top bar (replacing the app name) */}
+          {inTopBar ? <TopBarPortal>{breadcrumb('topBar')}</TopBarPortal> : breadcrumb('row')}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <DocumentStatus
+              status={collab.status}
+              save={
+                canEdit && !archived
+                  ? {
+                      saving: titleSaves > 0 || collab.unsynced > 0,
+                      ready: collab.synced || titleSaves > 0,
+                    }
+                  : undefined
+              }
+            />
+            <PresenceAvatars peers={peers} />
+            {/* below 600 px History is in ⋯ only (Version history), so the row fits */}
+            <Button
+              variant="secondary"
+              size="sm"
+              className="max-[600px]:hidden"
+              onClick={() => setHistoryOpen(true)}
+            >
+              History
+            </Button>
+            {itemMenu.dialog}
+            <DocumentMenu
+              title={doc.title}
+              canEdit={canEdit}
+              archived={archived}
+              extra={itemMenu.items(
+                {
+                  type: 'document',
+                  id: doc.id,
+                  title: doc.title,
+                  version: doc.version,
+                  home: doc.home,
+                  folderId: doc.folderId,
+                },
+                // hidden for viewers and archived documents (CC-05 c5); also in the Inbox (no tabs here)
+                { canEdit: canEdit && !archived, prepare: saved },
+              )}
+              onHistory={() => setHistoryOpen(true)}
+              onSaveVersion={() => void saveVersion()}
+              onCopy={() => {
+                const url = `${window.location.origin}${documentPath(spaceId, doc.id)}`;
+                void navigator.clipboard
+                  ?.writeText(url)
+                  .then(() => showToast('Link copied'))
+                  .catch(() => showUpdateFailed());
+              }}
+              onArchive={() => {
+                api
+                  .request('POST', `/api/documents/${doc.id}/archive`, {
+                    body: { baseVersion: doc.version },
+                    schema: DocumentMeta,
+                  })
+                  .then((d) => {
+                    qc.setQueryData(key, d);
+                    showToast('Document archived', {
+                      action: {
+                        label: 'Undo',
+                        onClick: () => {
+                          api
+                            .request('POST', `/api/documents/${doc.id}/unarchive`, {
+                              schema: DocumentMeta,
+                            })
+                            .catch(() => showUpdateFailed())
+                            .finally(refresh);
+                        },
+                      },
+                    });
+                  })
+                  .catch(() => showUpdateFailed())
+                  .finally(refresh);
+              }}
+              onUnarchive={() => {
+                api
+                  .request('POST', `/api/documents/${doc.id}/unarchive`, { schema: DocumentMeta })
+                  .then((d) => {
+                    qc.setQueryData(key, d);
+                    showToast('Document unarchived');
+                  })
+                  .catch(() => showUpdateFailed())
+                  .finally(refresh);
+              }}
+              onDelete={() => {
+                api
+                  .request('DELETE', `/api/documents/${doc.id}`)
+                  .then(() => {
+                    void navigate(back.path);
+                    showToast('Document moved to Trash', {
+                      action: {
+                        label: 'Undo',
+                        onClick: () => {
+                          api
+                            .request('POST', `/api/documents/${doc.id}/restore`, {
+                              body: {},
+                              schema: DocumentMeta,
+                            })
+                            .catch(() => showUpdateFailed())
+                            .finally(refresh);
+                        },
+                      },
+                    });
+                  })
+                  .catch(() => showToast('Couldn’t delete this document.', { tone: 'error' }))
+                  .finally(refresh);
+              }}
+            />
+          </div>
+        </div>
+        {/* Dedicated second header row for linked Project/Area chips and "+ Link" */}
         <div
           data-testid="document-links"
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5"
+          className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5"
         >
           {!canEdit && (
             <span className="rounded-full border border-border-strong px-2 py-0.5 text-xs">
@@ -750,114 +828,6 @@ function DocumentBody({
             links={links.data}
             prefix="word"
             onEdit={canEdit && !archived ? () => setLinking(true) : undefined}
-          />
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <DocumentStatus
-            status={collab.status}
-            save={
-              canEdit && !archived
-                ? {
-                    saving: titleSaves > 0 || collab.unsynced > 0,
-                    ready: collab.synced || titleSaves > 0,
-                  }
-                : undefined
-            }
-          />
-          <PresenceAvatars peers={peers} />
-          {/* below 600 px History is in ⋯ only (Version history), so the row fits */}
-          <Button
-            variant="secondary"
-            size="sm"
-            className="max-[600px]:hidden"
-            onClick={() => setHistoryOpen(true)}
-          >
-            History
-          </Button>
-          {itemMenu.dialog}
-          <DocumentMenu
-            title={doc.title}
-            canEdit={canEdit}
-            archived={archived}
-            extra={itemMenu.items(
-              {
-                type: 'document',
-                id: doc.id,
-                title: doc.title,
-                version: doc.version,
-                home: doc.home,
-                folderId: doc.folderId,
-              },
-              // hidden for viewers and archived documents (CC-05 c5); also in the Inbox (no tabs here)
-              { canEdit: canEdit && !archived, prepare: saved },
-            )}
-            onHistory={() => setHistoryOpen(true)}
-            onSaveVersion={() => void saveVersion()}
-            onCopy={() => {
-              const url = `${window.location.origin}${documentPath(spaceId, doc.id)}`;
-              void navigator.clipboard
-                ?.writeText(url)
-                .then(() => showToast('Link copied'))
-                .catch(() => showUpdateFailed());
-            }}
-            onArchive={() => {
-              api
-                .request('POST', `/api/documents/${doc.id}/archive`, {
-                  body: { baseVersion: doc.version },
-                  schema: DocumentMeta,
-                })
-                .then((d) => {
-                  qc.setQueryData(key, d);
-                  showToast('Document archived', {
-                    action: {
-                      label: 'Undo',
-                      onClick: () => {
-                        api
-                          .request('POST', `/api/documents/${doc.id}/unarchive`, {
-                            schema: DocumentMeta,
-                          })
-                          .catch(() => showUpdateFailed())
-                          .finally(refresh);
-                      },
-                    },
-                  });
-                })
-                .catch(() => showUpdateFailed())
-                .finally(refresh);
-            }}
-            onUnarchive={() => {
-              api
-                .request('POST', `/api/documents/${doc.id}/unarchive`, { schema: DocumentMeta })
-                .then((d) => {
-                  qc.setQueryData(key, d);
-                  showToast('Document unarchived');
-                })
-                .catch(() => showUpdateFailed())
-                .finally(refresh);
-            }}
-            onDelete={() => {
-              api
-                .request('DELETE', `/api/documents/${doc.id}`)
-                .then(() => {
-                  void navigate(back.path);
-                  showToast('Document moved to Trash', {
-                    action: {
-                      label: 'Undo',
-                      onClick: () => {
-                        api
-                          .request('POST', `/api/documents/${doc.id}/restore`, {
-                            body: {},
-                            schema: DocumentMeta,
-                          })
-                          .catch(() => showUpdateFailed())
-                          .finally(refresh);
-                      },
-                    },
-                  });
-                })
-                .catch(() => showToast('Couldn’t delete this document.', { tone: 'error' }))
-                .finally(refresh);
-            }}
           />
         </div>
       </div>

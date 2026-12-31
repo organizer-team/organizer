@@ -5168,17 +5168,19 @@ begin
   perform test.fails_c(format('select delete_forever(''task'', %L)', d1),
                        'delete_forever of a dormant row: not found', 'P0002', 'not_found');
   perform test.as_admin();
-  perform test.check(collab_check_access(test.id('a'), t2) is null and collab_check_access(test.id('a'), d1) = 'owner',
-                     'collab_check_access: no access to a dormant document, the live one as before');
-  perform test.fails(format('select * from collab_load_document(%L)', t2), 'collab_load_document: a dormant document is not found', 'P0002');
-  -- 0010: a dormant document answers its version and its checkpoint writes nothing (contributors kept)
-  perform test.check(collab_lock_document_version(t2) = (select version from documents where id = t2),
-                     'collab_lock_document_version: a dormant document answers its version (0010)');
-  perform test.fails(format('select collab_load_content_at(%L, 1)', t2), 'collab_load_content_at: not found', 'P0002');
-  perform test.fails(format('select collab_store_document(%L, ''\x00''::bytea, ''[]''::jsonb, '''')', t2),
-                     'collab_store_document: a dormant document without a type change time is not found', 'P0002');
-  perform test.check(collab_create_checkpoint(t2, null, '{}') = (select version from documents where id = t2),
-                     'collab_create_checkpoint: a dormant document writes nothing and answers its version (0010)');
+  -- 0013: every live item (including a task with a dormant documents row) has collab access and can load/store
+  perform test.check(collab_check_access(test.id('a'), t2) = 'owner' and collab_check_access(test.id('a'), d1) = 'owner',
+                     'collab_check_access: owner access on a live task (dormant document) and live document (0013)');
+  perform test.check((select l.space_id = sp from collab_load_document(t2) l),
+                     'collab_load_document: a live task with a dormant document loads (0013)');
+  perform test.check(collab_lock_document_version(t2) = (select version from entities where id = t2),
+                     'collab_lock_document_version: a live task answers its entity version (0013)');
+  perform test.fails(format('select collab_load_content_at(%L, 1)', t2), 'collab_load_content_at: no content revision', 'P0002');
+  perform collab_store_document(t2, '\x00'::bytea, '[]'::jsonb, '');
+  perform test.check((select ydoc = '\x00'::bytea and dormant from documents where id = t2),
+                     'collab_store_document: stores into the dormant document row of a live task (0013)');
+  perform test.check(collab_create_checkpoint(t2, null, '{}') = (select version from entities where id = t2),
+                     'collab_create_checkpoint: clears unversioned flag on a live task and answers its version (0013)');
 
   -- the invariant (t9_one_live, at commit) and the kinds (t1_entity_kind, t2_entity_kind)
   perform test.fails_c(format('update tasks set dormant = false where id = %L', d1),
@@ -5770,21 +5772,21 @@ select test.as_admin();
 do $$
 declare d uuid := test.id('kc_doc'); cut timestamptz; ie uuid;
 begin
-  -- the cut-off: the revision of the type change that made the document dormant
+  -- 0013: a document that became a task remains co-editable and preserves its document content
   cut := (select created_at from revisions where entity_id = d and entity_type = 'task');
-  perform test.check(collab_check_access(test.id('a'), d) is null, 'collab_check_access: no access to a document that became a task');
-  perform test.fails(format('select * from collab_load_document(%L)', d), 'collab_load_document: a dormant document is not found', 'P0002');
+  perform test.check(collab_check_access(test.id('a'), d) = 'owner', 'collab_check_access: owner access on a document that became a task (0013)');
+  perform test.check((select l.space_id = test.id('kc_space') from collab_load_document(d) l),
+                     'collab_load_document: loads a document that became a task (0013)');
   perform collab_store_document(d, '\x01'::bytea, '[{"type": "paragraph"}]'::jsonb, 'before', cut - interval '1 second');
   perform test.check((select plain_text = 'before' and dormant and has_unversioned_changes from documents where id = d),
-                     'collab_store_document: edits made before the type change are written to the dormant row');
-  perform test.fails(format('select collab_store_document(%L, ''\x02''::bytea, ''[]''::jsonb, ''after'', %L::timestamptz)',
-                            d, cut + interval '1 second'),
-                     'collab_store_document: edits made after the type change are refused', 'P0002');
-  perform test.check(collab_create_checkpoint(d, null, array[test.id('a')]) = (select version from documents where id = d),
-                     'collab_create_checkpoint: a dormant document answers its version');
-  perform test.check((select unversioned_contributor_ids = array[test.id('a')] and has_unversioned_changes
-                        from documents where id = d),
-                     'collab_create_checkpoint: nothing for a dormant document, the contributors kept');
+                     'collab_store_document: edits written to the dormant row of a live task');
+  perform collab_store_document(d, '\x02'::bytea, '[{"type": "paragraph"}]'::jsonb, 'after', cut + interval '1 second');
+  perform test.check((select plain_text = 'after' and ydoc = '\x02'::bytea and dormant from documents where id = d),
+                     'collab_store_document: edits after the type change are also written while the task is live (0013)');
+  perform test.check(collab_create_checkpoint(d, null, array[test.id('a')]) = (select version from entities where id = d),
+                     'collab_create_checkpoint: answers entity version for a live task (0013)');
+  perform test.check((select not has_unversioned_changes from documents where id = d),
+                     'collab_create_checkpoint: clears has_unversioned_changes on a live task (0013)');
   -- seed: a document created by a type change has content and no ydoc
   perform set_config('app.user_id', test.id('a')::text, true);
   with _e as (insert into entities (space_id, kind, title, description) values (test.id('kc_space'), 'inbox', 'Seed', 'x') returning id)
@@ -5804,8 +5806,8 @@ begin
                      'collab_seed_document: a second seed writes nothing');
   perform test.check(collab_create_checkpoint(ie, null, array[test.id('a')]) = 2,
                      'a checkpoint after a seed alone makes no version');
-  perform test.fails(format('select collab_seed_document(%L, ''\x01''::bytea)', d),
-                     'collab_seed_document: a dormant document is not found', 'P0002');
+  perform test.check(not collab_seed_document(d, '\x01'::bytea),
+                     'collab_seed_document: a live task whose dormant document already has ydoc writes nothing (0013)');
   -- a forged app.seeding does not reach a store: the content change still sets the flag
   perform set_config('app.seeding', 'on', true);
   perform collab_store_document(ie, '\x01'::bytea, '[]'::jsonb, '');
@@ -5836,10 +5838,9 @@ begin
   perform set_config('app.user_id', '', true);
   cut := (select created_at from revisions where entity_id = d and entity_type = 'task');
   perform test.check(cut < (select kind_changed_at from entities where id = d), 'the second type change is later');
-  perform test.fails(format('select collab_store_document(%L, ''\x02''::bytea, ''[]''::jsonb, ''mid'', %L::timestamptz)',
-                            d, cut + interval '10 milliseconds'),
-                     'collab_store_document: an edit made while the item was a task is refused (cut-off: document -> task)',
-                     'P0002');
+  perform collab_store_document(d, '\x02'::bytea, '[]'::jsonb, 'mid', cut + interval '10 milliseconds');
+  perform test.check((select plain_text = 'mid' and ydoc = '\x02'::bytea from documents where id = d),
+                     'collab_store_document: edits stay writable across document -> task -> event (0013)');
   perform collab_store_document(d, '\x01'::bytea, '[]'::jsonb, 'early', cut - interval '1 millisecond');
   perform test.check((select plain_text = 'early' from documents where id = d),
                      'collab_store_document: an edit made before the document went dormant is still written');

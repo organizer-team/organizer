@@ -270,8 +270,12 @@ describe('Agenda', () => {
     );
     expect(within(today).getByRole('link', { name: 'Task 1' })).toHaveClass('line-through');
     expect(within(today).getByRole('checkbox', { name: 'Done: Task 1' })).toBeChecked();
-    expect(rows[3]).toContain('Done 08:00 by you · Inbox');
-    expect(rows[4]).toContain('Done 08:30 by you');
+    expect(rows[3]).toContain('08:00');
+    expect(rows[3]).toContain('Done by you · Inbox');
+    expect(rows[3]).not.toContain('Done 08:00');
+    expect(rows[4]).toContain('08:30');
+    expect(rows[4]).toContain('Done by you');
+    expect(rows[4]).not.toContain('Done 08:30');
     expect(within(today).getByRole('link', { name: 'Routine 2' })).toHaveClass('line-through');
     // Now duplicates the current event: it is in both sections
     expect(within(today).getByRole('link', { name: 'Event 1' })).toBeInTheDocument();
@@ -512,8 +516,12 @@ describe('Agenda', () => {
     expect(tax).toHaveTextContent('Project deadline');
     const today = await section('Today');
     expect(within(today).getByRole('heading')).toHaveTextContent('Today · Fri 25 Dec');
-    expect(await within(today).findByText('Done 11:15 by Sam Lee · Inbox')).toBeInTheDocument();
+    expect(await within(today).findByText('Done by Sam Lee · Inbox')).toBeInTheDocument();
     const items = within(today).getAllByRole('listitem');
+    expect(items[0]?.querySelector('[data-part="time"]')).toHaveTextContent('11:15');
+    expect(items[0]?.querySelector('[data-part="meta"]')).toHaveTextContent(
+      'Done by Sam Lee · Inbox',
+    );
     expect(items.map((li) => li.textContent?.replace(/\s+/g, ' '))).toEqual([
       expect.stringContaining('Bike shop'),
       expect.stringContaining('15:00–16:00'),

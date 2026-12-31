@@ -1,8 +1,20 @@
 import type { ReactNode } from 'react';
+import { TopBarPortal, useInTopBar } from '../components/TopBarSlot.tsx';
 import { cn } from '../lib/utils.ts';
 
 export function PageTitle({ children }: { children: ReactNode }) {
   return <h1 className="font-heading text-3xl font-semibold text-heading">{children}</h1>;
+}
+
+/** A page's title or breadcrumb rendered inside the narrow (< 600 px) top bar. */
+export function TopBarTitle({ children }: { children: ReactNode }) {
+  return (
+    <TopBarPortal>
+      <span className="min-w-0 flex-1 truncate font-heading text-lg font-semibold text-sidebar-ink">
+        {children}
+      </span>
+    </TopBarPortal>
+  );
 }
 
 /**
@@ -38,9 +50,22 @@ export function PageHeader({
    */
   titleEditor?: ReactNode;
 }) {
+  const inTopBar = useInTopBar();
   return (
     <header className={cn('-mt-8 mb-5 border-b border-border pt-7 pb-5', className)}>
-      {before}
+      {inTopBar ? (
+        before ? (
+          <TopBarPortal>
+            <div className="flex min-w-0 flex-1 items-center overflow-hidden text-sm [&>a]:mb-0 [&>a]:min-h-0 [&>a]:truncate [&>nav]:mb-0 [&>nav]:flex [&>nav]:min-w-0 [&>nav]:flex-nowrap [&>nav]:items-center [&>nav]:gap-1 [&>nav]:overflow-hidden [&>nav]:truncate [&>nav>*]:shrink-0 [&>nav>*:last-child]:min-w-0 [&>nav>*:last-child]:shrink [&>nav>*:last-child]:truncate">
+              {before}
+            </div>
+          </TopBarPortal>
+        ) : (
+          <TopBarTitle>{title}</TopBarTitle>
+        )
+      ) : (
+        before
+      )}
       <div className="flex flex-wrap items-center gap-4">
         <div
           className={cn(

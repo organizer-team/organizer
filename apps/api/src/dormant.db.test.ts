@@ -288,7 +288,7 @@ const STATE_PROBES: Probe[] = [
 // expected kinds per probe: [as a task (before and after switching back), as a document]
 const EXPECTED: Record<string, [Kinds, Kinds]> = {
   'GET /api/tasks/:id': [['task'], []],
-  'GET /api/documents/:id': [[], ['document']],
+  'GET /api/documents/:id': [['document'], ['document']],
   'Tasks view': [['task'], []],
   'documents list': [[], ['document']],
   Inbox: [['task'], []],
@@ -309,7 +309,7 @@ const EXPECTED: Record<string, [Kinds, Kinds]> = {
   'GET /api/tasks/:id/links': [['task'], []],
   'GET /api/documents/:id/links': [[], ['document']],
   'GET /api/tasks/:id/revisions': [['task'], []],
-  'GET /api/documents/:id/revisions': [[], ['document']],
+  'GET /api/documents/:id/revisions': [['document'], ['document']],
   'Agenda overdue': [['task'], []],
   'Agenda tomorrow': [['task'], []],
 };

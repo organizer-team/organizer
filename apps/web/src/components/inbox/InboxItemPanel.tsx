@@ -292,6 +292,14 @@ function EntrySheet({
         header={
           <>
             <span className="flex-1">In the Inbox · saved</span>
+            <Button variant="secondary" size="sm" asChild>
+              <Link
+                to={documentPath(spaceId, item.id)}
+                state={{ from: { path: `/s/${spaceId}/inbox`, label: 'Inbox' } }}
+              >
+                Open
+              </Link>
+            </Button>
             <EntryMenu
               title={labelOf(item)}
               history={history}
