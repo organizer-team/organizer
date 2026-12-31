@@ -1080,7 +1080,7 @@ function TimeGrid({
           'absolute overflow-hidden rounded-md border px-1.5 py-0.5 text-left text-xs hover:z-10 focus:z-10',
           unsent && 'pr-14',
           past
-            ? 'border-border-card bg-plum-soft text-on-plum-soft opacity-80'
+            ? 'border-border-card bg-plum-soft text-on-plum-soft'
             : 'border-primary/20 bg-primary-soft text-on-primary-soft',
           isEditing &&
             'z-10 shadow-md ring-2 ring-primary ring-offset-1 ring-offset-surface-raised',
@@ -1657,11 +1657,9 @@ function MonthGrid({
                           )}
                         >
                           {seg.part === 0 ? (
-                            <span className="opacity-80">{formatTime(seg.start)} </span>
+                            <span className="font-normal">{formatTime(seg.start)} </span>
                           ) : (
-                            <span aria-hidden="true" className="opacity-80">
-                              ↦{' '}
-                            </span>
+                            <span aria-hidden="true">↦ </span>
                           )}
                           {o.title}
                           <span className="sr-only">

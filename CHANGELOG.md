@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-31 · Fix Storybook contrast violation on Calendar Month timed events
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/pages/CalendarPage.tsx`: removed `opacity-80` from Month timed event time labels and past timed event blocks so `text-on-primary-soft` on `bg-primary-soft` and `text-on-plum-soft` on `bg-plum-soft` preserve their full `@organizer/tokens` >= 4.5:1 contrast ratio in Light Vivid.
+
+**Verified**
+
+- `cd apps/web && ./node_modules/.bin/tsc --noEmit` (exit 0)
+- `./node_modules/.bin/eslint apps/web/src/pages/CalendarPage.tsx` (exit 0)
+- `./node_modules/.bin/prettier --check apps/web/src/pages/CalendarPage.tsx` (exit 0)
+- `cd apps/web && ./node_modules/.bin/vitest run src/pages/CalendarPage.test.tsx` (exit 0; `77 passed (77)`)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Stage 4 improvements: Calendar and Agenda (#11, #12, #13, #14, #20, #21, #22, #23)
 
 Not committed yet.
