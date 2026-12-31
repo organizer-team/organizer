@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-31 · Update Agenda header e2e check and Calendar/Agenda visual snapshots
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/consistency.spec.ts`: updated the Agenda header action assertion from `Open Calendar` to `Add` (#23).
+- `apps/web/e2e/__screenshots__/visual.spec.ts/`: regenerated `agenda-390.png`, `agenda.png`, `agenda-1920.png`, `calendar.png`, `calendar-1920.png`, `event-panel-empty.png`, and `event-panel.png` for Stage 4 Calendar and Agenda changes.
+
+**Verified**
+
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/consistency.spec.ts -g "every header action"` (exit 0; `1 passed (9.1s)`)
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/visual.spec.ts -g "agenda at 390 px|event panel|screens.*calendar|agenda with the filters panel|wide window.*(agenda|calendar)" --update-snapshots` (exit 0; `8 passed (12.0s)`)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Fix Storybook contrast violation on Calendar Month timed events
 
 Not committed yet.
