@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-31 · Fix hardcoded date in `SendTo.test.tsx`
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/components/SendTo.test.tsx`: replaced the hardcoded `'2026-12-30'` date in `"handles multi-item drop to Calendar with partial 409 conflict and Open to first event day"` with `todayLocal()` so the test does not fail on date rollover.
+
+**Verified**
+
+- `cd apps/web && ./node_modules/.bin/vitest run src/components/SendTo.test.tsx` (exit 0; `1 passed (1)`, `10 passed (10)`)
+- `./node_modules/.bin/prettier --check apps/web/src/components/SendTo.test.tsx CHANGELOG.md && ./node_modules/.bin/eslint apps/web/src/components/SendTo.test.tsx` (exit 0)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Stage 1 stability fixes: collab reconnect (#24), calendar task completion (#25), filter counters (#19)
 
 Not committed yet.
