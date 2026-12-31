@@ -16,7 +16,7 @@ import {
 import { useDayDrag } from '../components/calendar/useDayDrag.ts';
 import { revealInGrid, useNoTextSelection } from '../components/calendar/reveal.ts';
 import type { CalendarResponse, Occurrence, Task } from '@organizer/shared';
-import { ChevronLeft, ChevronRight, Plus, Repeat } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronUp, Plus, Repeat } from 'lucide-react';
 import {
   Fragment,
   useEffect,
@@ -92,6 +92,7 @@ import { PageHeader } from './PageHeader.tsx';
 // the event panel is docked on the right; no text is selected while dragging.
 
 export type CalendarView = 'week' | 'month' | 'day' | 'list';
+export type CalendarItemFilter = 'both' | 'events' | 'tasks';
 
 export const CALENDAR_PREFS_KEY = 'organizer.calendar';
 /** Height of one hour in the time grid (px). */
@@ -100,9 +101,14 @@ const PX_PER_MIN = HOUR_PX / 60;
 /** A lifted event (touch) is put down after this long without a touch on it (ms). */
 const LIFT_IDLE_MS = 4000;
 
-const parseView = (raw: unknown): { view: CalendarView } => {
-  const v = (raw as { view?: unknown } | null)?.view;
-  return { view: v === 'month' || v === 'day' || v === 'list' || v === 'week' ? v : 'week' };
+const parseCalendarPrefs = (raw: unknown): { view: CalendarView; itemType: CalendarItemFilter } => {
+  const obj = raw as { view?: unknown; itemType?: unknown } | null;
+  const v = obj?.view;
+  const it = obj?.itemType;
+  return {
+    view: v === 'month' || v === 'day' || v === 'list' || v === 'week' ? v : 'week',
+    itemType: it === 'events' || it === 'tasks' || it === 'both' ? it : 'both',
+  };
 };
 
 /** The days a view shows and the request range (`to` exclusive). */
@@ -150,7 +156,9 @@ function CalendarContent({ base }: { base: string }) {
   const today = todayLocal();
 
   const asked = params.get('view');
-  const stored = readListPrefs(CALENDAR_PREFS_KEY, parseView).view;
+  const storedPrefs = readListPrefs(CALENDAR_PREFS_KEY, parseCalendarPrefs);
+  const stored = storedPrefs.view;
+  const [itemType, setItemTypeState] = useState<CalendarItemFilter>(storedPrefs.itemType);
   let view: CalendarView =
     asked === 'week' || asked === 'month' || asked === 'day' || asked === 'list' ? asked : stored;
   if (!wide && view !== 'day') view = 'list';
@@ -166,11 +174,22 @@ function CalendarContent({ base }: { base: string }) {
   const [asking, setAsking] = useState<MoveInput | null>(null);
   const canDrag = canEdit && wide;
 
+  const setItemType = (nextType: CalendarItemFilter) => {
+    setItemTypeState(nextType);
+    saveListPrefs(CALENDAR_PREFS_KEY, {
+      view: view === 'list' ? stored : view,
+      ...(nextType !== 'both' ? { itemType: nextType } : {}),
+    });
+  };
   const go = (change: { view?: CalendarView; date?: string }) => {
     const next = new URLSearchParams(params);
     if (change.view) {
       next.set('view', change.view);
-      if (change.view !== 'list') saveListPrefs(CALENDAR_PREFS_KEY, { view: change.view });
+      if (change.view !== 'list')
+        saveListPrefs(CALENDAR_PREFS_KEY, {
+          view: change.view,
+          ...(itemType !== 'both' ? { itemType } : {}),
+        });
     } else if (!next.get('view')) next.set('view', view);
     if (change.date) next.set('date', change.date);
     setParams(next);
@@ -199,9 +218,33 @@ function CalendarContent({ base }: { base: string }) {
     void navigate(l.to, { state: l.state, replace: l.replace });
   };
 
+  const filterByType = (data: CalendarResponse): CalendarResponse => ({
+    ...data,
+    events: itemType === 'tasks' ? [] : data.events,
+    tasks: itemType === 'events' ? [] : data.tasks,
+  });
   const shown = calendar.data
-    ? { ...calendar.data, events: withPanelDraft(calendar.data.events, panelDraft) }
+    ? filterByType({ ...calendar.data, events: withPanelDraft(calendar.data.events, panelDraft) })
     : undefined;
+  const listData = calendar.data ? filterByType(calendar.data) : undefined;
+  const editingEventId = openEventId && openEventId !== 'new' ? openEventId : undefined;
+  const editingOccurrenceKey =
+    panelDraft && panelDraft.eventId === editingEventId
+      ? (panelDraft.occurrenceKey ?? undefined)
+      : undefined;
+  const itemTypeSection = {
+    kind: 'choice' as const,
+    id: 'show',
+    label: 'Show',
+    options: [
+      { value: 'both', label: 'Both' },
+      { value: 'events', label: 'Events only' },
+      { value: 'tasks', label: 'Tasks only' },
+    ],
+    value: itemType,
+    defaultValue: 'both',
+    onChange: (v: string) => setItemType(v as CalendarItemFilter),
+  };
 
   const title =
     view === 'month'
@@ -256,6 +299,7 @@ function CalendarContent({ base }: { base: string }) {
         {narrow ? (
           <FilterBar
             resultLabel="Show results"
+            onReset={() => setItemType('both')}
             sections={[
               {
                 kind: 'choice',
@@ -265,32 +309,40 @@ function CalendarContent({ base }: { base: string }) {
                 value: view,
                 onChange: (v) => go({ view: v as typeof view }),
               },
+              itemTypeSection,
             ]}
           />
         ) : (
-          <div
-            role="group"
-            aria-label="View"
-            className="flex overflow-hidden rounded-[10px] border border-border-card bg-surface-raised"
-          >
-            {views.map((v) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                key={v}
-                type="button"
-                aria-pressed={v === view}
-                onClick={() => go({ view: v })}
-                className={cn(
-                  'h-[38px] px-3.5 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
-                  v === view
-                    ? 'bg-primary-soft font-semibold text-on-primary-soft'
-                    : 'text-ink hover:bg-plum-soft',
-                )}
-              >
-                {viewLabel[v]}
-              </Button>
-            ))}
+          <div className="flex items-center gap-2">
+            <FilterBar
+              resultLabel="Show results"
+              onReset={() => setItemType('both')}
+              sections={[itemTypeSection]}
+            />
+            <div
+              role="group"
+              aria-label="View"
+              className="flex overflow-hidden rounded-[10px] border border-border-card bg-surface-raised"
+            >
+              {views.map((v) => (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  key={v}
+                  type="button"
+                  aria-pressed={v === view}
+                  onClick={() => go({ view: v })}
+                  className={cn(
+                    'h-[38px] px-3.5 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring',
+                    v === view
+                      ? 'bg-primary-soft font-semibold text-on-primary-soft'
+                      : 'text-ink hover:bg-plum-soft',
+                  )}
+                >
+                  {viewLabel[v]}
+                </Button>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -315,6 +367,8 @@ function CalendarContent({ base }: { base: string }) {
               month={date.slice(0, 7)}
               data={shown!}
               today={today}
+              editingEventId={editingEventId}
+              editingOccurrenceKey={editingOccurrenceKey}
               canDrag={canDrag}
               canCreate={canEdit}
               canTouchDrag={canEdit}
@@ -327,7 +381,9 @@ function CalendarContent({ base }: { base: string }) {
           ) : view === 'list' ? (
             <ListView
               days={days}
-              data={calendar.data}
+              data={listData!}
+              editingEventId={editingEventId}
+              editingOccurrenceKey={editingOccurrenceKey}
               onOpenEvent={openEvent}
               taskLink={taskLink}
               onCreateDay={
@@ -339,6 +395,8 @@ function CalendarContent({ base }: { base: string }) {
               days={days}
               data={shown!}
               today={today}
+              editingEventId={editingEventId}
+              editingOccurrenceKey={editingOccurrenceKey}
               canDrag={canDrag}
               canCreate={canEdit}
               canTouchDrag={canEdit}
@@ -414,6 +472,7 @@ function TaskChip({
   taskLink: TaskLinkFn;
 }) {
   const l = taskLink(task.id);
+  const inProgress = task.status === 'in_progress' && !task.done;
   const chip = (
     <Link
       to={l.to}
@@ -422,16 +481,26 @@ function TaskChip({
       draggable={canDrag}
       data-task-link={task.id}
       data-task-chip={task.id}
-      aria-label={`Task: ${task.title}${task.done ? ', done' : ''}`}
+      data-in-progress={inProgress ? 'true' : undefined}
+      aria-label={`Task: ${task.title}${task.done ? ', done' : inProgress ? ', in progress' : ''}`}
       onDragStart={(e: DragEvent) => {
         e.dataTransfer.setData('text/plain', `task:${task.id}`);
         e.dataTransfer.effectAllowed = 'move';
       }}
       className={cn(
-        'block truncate rounded-md bg-plum-soft px-1.5 py-0.5 text-xs font-medium text-on-plum-soft hover:underline',
+        'block truncate rounded-md px-1.5 py-0.5 text-xs font-medium hover:underline',
+        inProgress
+          ? 'bg-accent-soft text-on-accent-soft ring-1 ring-accent/40'
+          : 'bg-plum-soft text-on-plum-soft',
         task.done && 'text-muted line-through',
       )}
     >
+      {inProgress && (
+        <span
+          aria-hidden="true"
+          className="mr-1 inline-block size-1.5 rounded-full bg-accent-solid align-middle"
+        />
+      )}
       {task.title}
     </Link>
   );
@@ -549,11 +618,23 @@ function movedKey(m: MoveInput): string {
 /** A press on an empty spot (no entry, link or button under it). */
 const onEmpty = (e: { target: EventTarget }) => !(e.target as Element).closest('button, a');
 
+/** Whether an occurrence matches the event currently open in the editing panel. */
+function isEditingOccurrence(
+  o: Occurrence,
+  editingEventId?: string,
+  editingOccurrenceKey?: string,
+): boolean {
+  if (!editingEventId || o.eventId !== editingEventId) return false;
+  return !o.recurring || !editingOccurrenceKey || o.key === editingOccurrenceKey;
+}
+
 /** Week and Day: the All day row and the time grid. */
 function TimeGrid({
   days,
   data,
   today,
+  editingEventId,
+  editingOccurrenceKey,
   canDrag,
   canCreate,
   canTouchDrag,
@@ -567,6 +648,8 @@ function TimeGrid({
   days: string[];
   data: CalendarResponse;
   today: string;
+  editingEventId?: string;
+  editingOccurrenceKey?: string;
   canDrag: boolean;
   canCreate: boolean;
   /** Touch: a long-press lifts an event to move or resize it (any width). */
@@ -600,6 +683,7 @@ function TimeGrid({
   // swallowed until this time; a lifted event keeps its resize handle until a touch elsewhere
   const suppressClick = useRef(0);
   const [lifted, setLifted] = useState<string | null>(null);
+  const [allDayExpanded, setAllDayExpanded] = useState(false);
   // the segments of a multi-day event share the hover (2026-12-30)
   const [hover, setHover] = useState<string | null>(null);
   const { press, pending } = useTouchPress();
@@ -926,6 +1010,7 @@ function TimeGrid({
     const hidden = pvAny === 'hidden';
     const pv = pvAny === 'hidden' ? null : pvAny;
     const isLifted = lifted === p.id;
+    const isEditing = isEditingOccurrence(o, editingEventId, editingOccurrenceKey);
     const multi = p.parts > 1;
     const last = p.part === p.parts - 1;
     const pos = {
@@ -948,6 +1033,7 @@ function TimeGrid({
         type="button"
         data-event-link={o.eventId}
         data-occurrence={p.id}
+        data-editing={isEditing ? 'true' : undefined}
         data-segment={multi ? `${p.part + 1}/${p.parts}` : undefined}
         onBlur={onBlurEntry}
         aria-describedby={canDrag ? 'calendar-drag-help' : undefined}
@@ -994,8 +1080,10 @@ function TimeGrid({
           'absolute overflow-hidden rounded-md border px-1.5 py-0.5 text-left text-xs hover:z-10 focus:z-10',
           unsent && 'pr-14',
           past
-            ? 'border-border-card bg-surface-raised text-muted'
-            : 'border-transparent bg-primary-soft text-on-primary-soft',
+            ? 'border-border-card bg-plum-soft text-on-plum-soft opacity-80'
+            : 'border-primary/20 bg-primary-soft text-on-primary-soft',
+          isEditing &&
+            'z-10 shadow-md ring-2 ring-primary ring-offset-1 ring-offset-surface-raised',
           // the days of a multi-day event read as one: square inner edges, a shared hover
           multi && p.part > 0 && 'rounded-t-none',
           multi && !last && 'rounded-b-none',
@@ -1090,6 +1178,17 @@ function TimeGrid({
   );
 
   const template = { gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` };
+  // All-day strip row limit (#20): up to 4 rows, or 3 rows + "+N" expander; "^" collapses back
+  const dayDeadlines = (d: string) => data.projects.filter((p) => p.deadline === d);
+  const allDayOverflows = days.some(
+    (d) =>
+      band.filter((b) => b.from <= d && b.to >= d).length +
+        dayDeadlines(d).length +
+        tasksOn(d).length >
+      4,
+  );
+  const visibleBand =
+    !allDayExpanded && allDayOverflows && band.length > 3 ? band.slice(0, 3) : band;
 
   return (
     <div
@@ -1125,7 +1224,22 @@ function TimeGrid({
         </div>
       </div>
       <section ref={bandRef} aria-label="All day" className="flex border-b border-border">
-        <div className="w-14 shrink-0 px-1 py-1 text-right text-xs text-muted">All day</div>
+        <div className="flex w-14 shrink-0 flex-col items-end justify-between px-1 py-1 text-right text-xs text-muted">
+          <span>All day</span>
+          {allDayExpanded && allDayOverflows && (
+            <Button
+              variant="ghost"
+              size="icon"
+              type="button"
+              data-allday-collapse=""
+              aria-label="Collapse all-day strip"
+              className="size-6 text-muted hover:text-ink"
+              onClick={() => setAllDayExpanded(false)}
+            >
+              <ChevronUp aria-hidden="true" className="size-3.5" />
+            </Button>
+          )}
+        </div>
         <div
           data-allday-row=""
           className={cn('grid flex-1 gap-y-0.5 py-1', canCreate && 'cursor-cell')}
@@ -1133,7 +1247,7 @@ function TimeGrid({
           onPointerDown={bandDrag.pressEmpty}
           onClick={bandDrag.clickEmpty}
         >
-          {band.map((b) => {
+          {visibleBand.map((b) => {
             const span = {
               gridColumn: `${days.indexOf(b.from) + 1} / ${days.indexOf(b.to) + 2}`,
             };
@@ -1149,6 +1263,11 @@ function TimeGrid({
               );
             const dragged = bandDrag.drag?.id === b.id;
             const handles = canDrag || canTouchDrag;
+            const isEditing = isEditingOccurrence(
+              b.occurrence,
+              editingEventId,
+              editingOccurrenceKey,
+            );
             return (
               <div
                 key={b.occurrence.recurring ? b.id : b.occurrence.eventId}
@@ -1160,6 +1279,7 @@ function TimeGrid({
                   type="button"
                   data-event-link={b.occurrence.eventId}
                   data-occurrence={b.id}
+                  data-editing={isEditing ? 'true' : undefined}
                   aria-describedby={canDrag ? 'calendar-band-help' : undefined}
                   onBlur={onBlurEntry}
                   onKeyDown={onBandKey(b.occurrence, b.id)}
@@ -1174,11 +1294,13 @@ function TimeGrid({
                     onOpenEvent(b.occurrence);
                   }}
                   className={cn(
-                    'relative min-w-0 flex-1 truncate rounded bg-surface-raised px-1.5 py-0.5 text-left text-xs text-ink ring-1 ring-border-strong select-none',
+                    'relative min-w-0 flex-1 truncate rounded bg-primary-soft px-1.5 py-0.5 text-left text-xs text-on-primary-soft ring-1 ring-primary/20 select-none',
                     b.startsBefore && 'rounded-l-none',
                     b.endsAfter && 'rounded-r-none',
                     canDrag && 'cursor-grab',
                     b.occurrence.home === 'inbox' && 'pr-16',
+                    isEditing &&
+                      'z-10 shadow-md ring-2 ring-primary ring-offset-1 ring-offset-surface-raised',
                     dragged && bandDrag.drag?.moved && 'z-20 opacity-80 shadow-lg',
                     dragged &&
                       bandDrag.drag?.touch &&
@@ -1213,29 +1335,56 @@ function TimeGrid({
               </div>
             );
           })}
-          {days.map((d, i) => (
-            <ul
-              key={d}
-              aria-label={plain(`Tasks ${formatDay(d)}`)}
-              data-drop-date={d}
-              style={{ gridColumn: `${i + 1} / ${i + 2}` }}
-              className="flex min-h-6 flex-col gap-0.5 px-0.5"
-              {...dropProps(d, data, canDrag, onMoveTask)}
-            >
-              {data.projects
-                .filter((p) => p.deadline === d)
-                .map((p) => (
-                  <li key={`deadline:${p.id}`}>
-                    <DeadlineChip project={p} />
-                  </li>
+          {days.map((d, i) => {
+            const totalBand = band.filter((b) => b.from <= d && b.to >= d).length;
+            const shownBand = visibleBand.filter((b) => b.from <= d && b.to >= d).length;
+            const dayItems = [
+              ...dayDeadlines(d).map((p) => ({
+                key: `deadline:${p.id}`,
+                node: <DeadlineChip project={p} />,
+              })),
+              ...tasksOn(d).map((t) => ({
+                key: t.id,
+                node: <TaskChip task={t} canDrag={canDrag} taskLink={taskLink} />,
+              })),
+            ];
+            const totalInCol = totalBand + dayItems.length;
+            const collapseCol = !allDayExpanded && totalInCol > 4;
+            const limit = collapseCol ? Math.max(0, 3 - shownBand) : dayItems.length;
+            const shownItems = dayItems.slice(0, limit);
+            const hiddenCount = collapseCol ? totalInCol - (shownBand + shownItems.length) : 0;
+            return (
+              <ul
+                key={d}
+                aria-label={plain(`Tasks ${formatDay(d)}`)}
+                data-drop-date={d}
+                style={{ gridColumn: `${i + 1} / ${i + 2}` }}
+                className="flex min-h-6 flex-col gap-0.5 px-0.5"
+                {...dropProps(d, data, canDrag, onMoveTask)}
+              >
+                {shownItems.map((item) => (
+                  <li key={item.key}>{item.node}</li>
                 ))}
-              {tasksOn(d).map((t) => (
-                <li key={t.id}>
-                  <TaskChip task={t} canDrag={canDrag} taskLink={taskLink} />
-                </li>
-              ))}
-            </ul>
-          ))}
+                {hiddenCount > 0 && (
+                  <li>
+                    {/* eslint-disable-next-line no-restricted-syntax -- raw button: compact expander */}
+                    <button
+                      type="button"
+                      data-allday-expand=""
+                      aria-label={`Show ${hiddenCount} more all-day items`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setAllDayExpanded(true);
+                      }}
+                      className="w-full rounded-md px-1.5 py-0.5 text-left text-xs font-medium text-primary hover:bg-primary-soft"
+                    >
+                      +{hiddenCount}
+                    </button>
+                  </li>
+                )}
+              </ul>
+            );
+          })}
         </div>
       </section>
       <div ref={scrollRef} className="max-h-[70dvh] overflow-y-auto">
@@ -1334,6 +1483,8 @@ function MonthGrid({
   month,
   data,
   today,
+  editingEventId,
+  editingOccurrenceKey,
   canDrag,
   canCreate,
   canTouchDrag,
@@ -1347,6 +1498,8 @@ function MonthGrid({
   month: string;
   data: CalendarResponse;
   today: string;
+  editingEventId?: string;
+  editingOccurrenceKey?: string;
   canDrag: boolean;
   canCreate: boolean;
   canTouchDrag: boolean;
@@ -1483,6 +1636,7 @@ function MonthGrid({
                           {formatTime(seg.start)} {o.title}
                         </div>
                       );
+                    const isEditing = isEditingOccurrence(o, editingEventId, editingOccurrenceKey);
                     return (
                       <div key={k} className="relative flex min-w-0">
                         {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
@@ -1490,19 +1644,22 @@ function MonthGrid({
                           type="button"
                           data-event-link={o.eventId}
                           data-occurrence={seg.id}
+                          data-editing={isEditing ? 'true' : undefined}
                           onPointerDown={(e: ReactPointerEvent) => dd.pressEntry(e, o, seg.id)}
                           onClick={open(o)}
                           className={cn(
-                            'min-w-0 flex-1 truncate rounded px-1 text-left text-xs text-ink hover:bg-surface-raised',
+                            'min-w-0 flex-1 truncate rounded bg-primary-soft px-1 text-left text-xs text-on-primary-soft',
                             canDrag && 'cursor-grab',
                             o.home === 'inbox' && 'pr-14',
+                            isEditing &&
+                              'z-10 shadow-md ring-2 ring-primary ring-offset-1 ring-offset-surface-raised',
                             entryClass(seg.id),
                           )}
                         >
                           {seg.part === 0 ? (
-                            <span className="text-muted">{formatTime(seg.start)} </span>
+                            <span className="opacity-80">{formatTime(seg.start)} </span>
                           ) : (
-                            <span aria-hidden="true" className="text-muted">
+                            <span aria-hidden="true" className="opacity-80">
                               ↦{' '}
                             </span>
                           )}
@@ -1586,6 +1743,7 @@ function MonthGrid({
                       </div>
                     </div>
                   );
+                const isEditing = isEditingOccurrence(o, editingEventId, editingOccurrenceKey);
                 return (
                   <div
                     key={`${o.recurring ? b.id : o.eventId}`}
@@ -1597,6 +1755,7 @@ function MonthGrid({
                       type="button"
                       data-event-link={o.eventId}
                       data-occurrence={b.id}
+                      data-editing={isEditing ? 'true' : undefined}
                       data-month-bar=""
                       onPointerDown={(e: ReactPointerEvent) => dd.pressEntry(e, o, b.id)}
                       onClick={open(o)}
@@ -1606,6 +1765,8 @@ function MonthGrid({
                         b.endsAfter && 'rounded-r-none',
                         canDrag && 'cursor-grab',
                         o.home === 'inbox' && 'pr-14',
+                        isEditing &&
+                          'z-10 shadow-md ring-2 ring-primary ring-offset-1 ring-offset-surface-raised',
                         entryClass(b.id),
                       )}
                     >
@@ -1649,12 +1810,16 @@ function MonthGrid({
 function ListView({
   days,
   data,
+  editingEventId,
+  editingOccurrenceKey,
   onOpenEvent,
   taskLink,
   onCreateDay,
 }: {
   days: string[];
   data: CalendarResponse;
+  editingEventId?: string;
+  editingOccurrenceKey?: string;
   onOpenEvent: (o: Occurrence) => void;
   taskLink: TaskLinkFn;
   onCreateDay?: (date: string) => void;
@@ -1687,50 +1852,75 @@ function ListView({
               <p className="text-sm text-muted">Nothing planned.</p>
             ) : (
               <ul className="flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
-                {allDay.map((b) => (
-                  <li key={b.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
-                    <span className="w-24 shrink-0 text-xs text-muted">All day</span>
-                    {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
-                    <button
-                      type="button"
-                      data-event-link={b.occurrence.eventId}
-                      className="min-w-0 flex-1 truncate text-left hover:underline"
-                      onClick={() => onOpenEvent(b.occurrence)}
+                {allDay.map((b) => {
+                  const isEditing = isEditingOccurrence(
+                    b.occurrence,
+                    editingEventId,
+                    editingOccurrenceKey,
+                  );
+                  return (
+                    <li
+                      key={b.id}
+                      className={cn(
+                        'flex min-h-11 items-center gap-3 px-3 py-2 text-sm',
+                        isEditing && 'bg-primary-soft text-on-primary-soft',
+                      )}
                     >
-                      {b.occurrence.title}
-                    </button>
-                    {b.occurrence.home === 'inbox' && (
-                      <InInboxMarker id={b.occurrence.eventId} title={b.occurrence.title} />
-                    )}
-                  </li>
-                ))}
-                {segs.map((s) => (
-                  <li
-                    key={`${s.id}@${s.part}`}
-                    className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm"
-                  >
-                    <span className="w-24 shrink-0 text-xs tabular-nums text-muted">
-                      {/* a multi-day event: its part of the day and where it continues */}
-                      {s.parts === 1
-                        ? formatRange(formatTime(s.start), formatTime(s.end))
-                        : s.part === 0
-                          ? `${formatTime(s.start)} ${continuation(s)}`
-                          : continuation(s)}
-                    </span>
-                    {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
-                    <button
-                      type="button"
-                      data-event-link={s.occurrence.eventId}
-                      className="min-w-0 flex-1 truncate text-left hover:underline"
-                      onClick={() => onOpenEvent(s.occurrence)}
+                      <span className="w-24 shrink-0 text-xs text-muted">All day</span>
+                      {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
+                      <button
+                        type="button"
+                        data-event-link={b.occurrence.eventId}
+                        data-editing={isEditing ? 'true' : undefined}
+                        className="min-w-0 flex-1 truncate text-left hover:underline"
+                        onClick={() => onOpenEvent(b.occurrence)}
+                      >
+                        {b.occurrence.title}
+                      </button>
+                      {b.occurrence.home === 'inbox' && (
+                        <InInboxMarker id={b.occurrence.eventId} title={b.occurrence.title} />
+                      )}
+                    </li>
+                  );
+                })}
+                {segs.map((s) => {
+                  const isEditing = isEditingOccurrence(
+                    s.occurrence,
+                    editingEventId,
+                    editingOccurrenceKey,
+                  );
+                  return (
+                    <li
+                      key={`${s.id}@${s.part}`}
+                      className={cn(
+                        'flex min-h-11 items-center gap-3 px-3 py-2 text-sm',
+                        isEditing && 'bg-primary-soft text-on-primary-soft',
+                      )}
                     >
-                      {s.occurrence.title}
-                    </button>
-                    {s.occurrence.home === 'inbox' && (
-                      <InInboxMarker id={s.occurrence.eventId} title={s.occurrence.title} />
-                    )}
-                  </li>
-                ))}
+                      <span className="w-24 shrink-0 text-xs tabular-nums text-muted">
+                        {/* a multi-day event: its part of the day and where it continues */}
+                        {s.parts === 1
+                          ? formatRange(formatTime(s.start), formatTime(s.end))
+                          : s.part === 0
+                            ? `${formatTime(s.start)} ${continuation(s)}`
+                            : continuation(s)}
+                      </span>
+                      {/* eslint-disable-next-line no-restricted-syntax -- raw button: row target */}
+                      <button
+                        type="button"
+                        data-event-link={s.occurrence.eventId}
+                        data-editing={isEditing ? 'true' : undefined}
+                        className="min-w-0 flex-1 truncate text-left hover:underline"
+                        onClick={() => onOpenEvent(s.occurrence)}
+                      >
+                        {s.occurrence.title}
+                      </button>
+                      {s.occurrence.home === 'inbox' && (
+                        <InInboxMarker id={s.occurrence.eventId} title={s.occurrence.title} />
+                      )}
+                    </li>
+                  );
+                })}
                 {tasks.map((t) => (
                   <li key={t.id} className="flex min-h-11 items-center gap-3 px-3 py-2 text-sm">
                     <span className="w-24 shrink-0 text-xs text-muted">Task</span>

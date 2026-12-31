@@ -1,16 +1,17 @@
 import { nb } from '../lib/format.ts';
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import { OverdueButton } from '../components/task/OverdueReschedule.tsx';
-import type {
-  AgendaDeadline,
-  AgendaEvent,
-  AgendaItem,
-  AgendaRoutineCompletion,
-  AgendaTask,
+import {
+  inboxEntryLabel,
+  type AgendaDeadline,
+  type AgendaEvent,
+  type AgendaItem,
+  type AgendaRoutineCompletion,
+  type AgendaTask,
 } from '@organizer/shared';
-import { CalendarDays, Check, Flag, Repeat, SlidersHorizontal, X } from 'lucide-react';
+import { Check, Flag, Plus, Repeat, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   agendaPrefsKey,
@@ -20,8 +21,10 @@ import {
   type AgendaFilters,
   type AgendaKinds,
 } from '../api/agenda.ts';
-import { homeChipLabel } from '../api/storage.ts';
-import { useMe } from '../api/hooks.ts';
+import { documentPath, useCreateDocument } from '../api/documents.ts';
+import { useCaptureEntry } from '../api/inbox.ts';
+import { homeChipLabel, useFolderActions } from '../api/storage.ts';
+import { useMe, useSpaces } from '../api/hooks.ts';
 import { itemsOf, useAreasList, useMembers, useProjectsList } from '../api/para.ts';
 import { useFormerMembers } from '../api/people.ts';
 import { useQuickCheck } from '../api/tasks.ts';
@@ -36,7 +39,16 @@ import { useApi } from '../api/context.tsx';
 import { Tooltip } from '../components/ui/tooltip.tsx';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { AskDateDialog } from '../components/task/AskDateDialog.tsx';
-import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
+import {
+  eventPanelUrl,
+  PanelLayout,
+  panelUrl,
+  usePanelLink,
+} from '../components/task/PanelLayout.tsx';
+import { ContainerDialog } from '../components/ContainerDialogs.tsx';
+import { CaptureDialog } from '../components/inbox/classify.tsx';
+import { NameDialog } from '../components/storage/pickers.tsx';
+import { ActionMenu, ActionMenuItem } from '../components/ui/menus.tsx';
 import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { Sheet } from '../components/ui/sheet.tsx';
 import { todayLocal } from '../lib/dates.ts';
@@ -113,9 +125,38 @@ export const clock = (at: string | number) => toLocal(new Date(at).toISOString()
 
 function AgendaContent({ base }: { base: string }) {
   const { spaceId = '' } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const canEdit = useCanEdit(spaceId);
+  const spaces = useSpaces();
+  const spaceName = spaces.data?.find((s) => s.id === spaceId)?.name ?? '';
   const today = useToday();
   const nowMs = useNowMs();
+  const [capturing, setCapturing] = useState(false);
+  const [newContainer, setNewContainer] = useState<'project' | 'area' | null>(null);
+  const [newFolder, setNewFolder] = useState(false);
+  const captureEntry = useCaptureEntry(spaceId);
+  const createDocument = useCreateDocument(spaceId);
+  const folderActions = useFolderActions(spaceId);
+  const newTask = () => {
+    if (!canEdit) return;
+    void navigate(panelUrl(base, 'new'), { state: { panel: true, dueDate: today } });
+  };
+  const newEvent = () => {
+    if (!canEdit) return;
+    void navigate(eventPanelUrl(base, 'new'), { state: { panel: true } });
+  };
+  const newDocument = () => {
+    if (!canEdit || createDocument.isPending) return;
+    const from = { path: `${location.pathname}${location.search}`, label: 'Back' };
+    createDocument.mutate(
+      {},
+      {
+        onSuccess: (d) =>
+          void navigate(documentPath(spaceId, d.id), { state: { from, focusTitle: true } }),
+      },
+    );
+  };
   const [filters, setFilters] = useListPrefs<AgendaFilters>(
     agendaPrefsKey(spaceId),
     parseAgendaFilters,
@@ -175,12 +216,25 @@ function AgendaContent({ base }: { base: string }) {
         subtitle={longDate(today)}
         subtitleInline
         actions={
-          <HeaderAction asChild>
-            <Link to={`/s/${spaceId}/calendar`}>
-              <CalendarDays aria-hidden="true" />
-              Open Calendar
-            </Link>
-          </HeaderAction>
+          canEdit && (
+            <ActionMenu
+              label="New"
+              align="end"
+              trigger={
+                <HeaderAction aria-label="Add">
+                  <Plus aria-hidden="true" />
+                </HeaderAction>
+              }
+            >
+              <ActionMenuItem onSelect={() => setCapturing(true)}>Capture</ActionMenuItem>
+              <ActionMenuItem onSelect={newTask}>Task</ActionMenuItem>
+              <ActionMenuItem onSelect={newDocument}>Document</ActionMenuItem>
+              <ActionMenuItem onSelect={newEvent}>Event</ActionMenuItem>
+              <ActionMenuItem onSelect={() => setNewContainer('project')}>Project</ActionMenuItem>
+              <ActionMenuItem onSelect={() => setNewContainer('area')}>Area</ActionMenuItem>
+              <ActionMenuItem onSelect={() => setNewFolder(true)}>Folder</ActionMenuItem>
+            </ActionMenu>
+          )
         }
       />
 
@@ -341,6 +395,38 @@ function AgendaContent({ base }: { base: string }) {
       )}
 
       <AskDateDialog task={quick.asking} onClose={quick.cancel} onConfirm={quick.confirm} />
+      <CaptureDialog
+        open={capturing}
+        spaceName={spaceName}
+        saving={captureEntry.isPending}
+        onClose={() => setCapturing(false)}
+        onSave={(v) =>
+          captureEntry.mutateAsync({ title: v.title, text: v.text }).then((e) => {
+            setCapturing(false);
+            showToast(`Saved “${inboxEntryLabel(e)}” to the Inbox`);
+          })
+        }
+      />
+      {spaceId && (
+        <ContainerDialog
+          kind={newContainer ?? 'project'}
+          spaceId={spaceId}
+          open={newContainer !== null}
+          defaultDeadline={newContainer === 'project' ? today : undefined}
+          onOpenChange={(o) => !o && setNewContainer(null)}
+        />
+      )}
+      <NameDialog
+        open={newFolder}
+        title="New folder"
+        label="Folder name"
+        submitLabel="Create"
+        onClose={() => setNewFolder(false)}
+        onSubmit={(name) => {
+          setNewFolder(false);
+          folderActions.create.mutate({ parentId: null, title: name });
+        }}
+      />
     </Page>
   );
 }
@@ -558,6 +644,7 @@ function RowShell({
   time,
   late,
   muted,
+  inProgress,
   marker,
   title,
   metaText,
@@ -572,6 +659,7 @@ function RowShell({
   timeNode?: ReactNode;
   late?: boolean;
   muted?: boolean;
+  inProgress?: boolean;
   marker: ReactNode;
   title: ReactNode;
   metaText: string;
@@ -602,6 +690,7 @@ function RowShell({
   const timeOnLine2 = !timeFirst && !!time;
   return (
     <li
+      data-in-progress={inProgress ? 'true' : undefined}
       className={cn(
         'grid items-start gap-x-3 py-2',
         timeFirst
@@ -610,6 +699,7 @@ function RowShell({
         "@min-[36rem]/list:min-h-[50px] @min-[36rem]/list:grid-cols-[92px_18px_minmax(16rem,1fr)_auto_minmax(0,max-content)] @min-[36rem]/list:items-center @min-[36rem]/list:gap-x-3.5 @min-[36rem]/list:[grid-template-areas:'time_lead_main_extra_meta']",
         rowPadX,
         rowTap,
+        inProgress && 'border-l-3 border-l-accent-solid bg-accent-soft/40',
         muted && 'text-muted',
       )}
       {...rest}
@@ -722,8 +812,15 @@ function TaskRow({
       {task.title}
     </Link>
   );
+  const inProgress = task.status === 'in_progress' && !task.done;
   const extra = (
     <>
+      {inProgress && (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-on-accent-soft">
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-accent-solid" />
+          In progress
+        </span>
+      )}
       {task.isRoutine && repeatIcon}
       {task.home === 'inbox' && (
         <InInboxMarker id={task.id} title={task.title} className={rowControl} />
@@ -733,6 +830,7 @@ function TaskRow({
   return (
     <RowShell
       time={time}
+      inProgress={inProgress}
       timeNode={
         // one tap reschedules an overdue task (2026-12-30)
         section === 'overdue' && canEdit && !task.done && task.dueDate ? (
@@ -769,7 +867,7 @@ function TaskRow({
       }
       title={link}
       extra={extra}
-      hasExtra={task.isRoutine || task.home === 'inbox'}
+      hasExtra={inProgress || task.isRoutine || task.home === 'inbox'}
       metaText={meta(status, locationOf(task))}
       draggable={canEdit}
       onDragStart={(e) => sendTo?.startDrag([sendable], e)}

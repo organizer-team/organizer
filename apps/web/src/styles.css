@@ -41,6 +41,18 @@
     opacity: 0;
   }
 }
+@keyframes docked-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes docked-panel-out {
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
 [data-overlay-scrim][data-state='open'] {
   animation: overlay-fade-in 240ms ease-out;
 }
@@ -59,13 +71,21 @@
 [data-drawer-content][data-state='closed'] {
   animation: drawer-out 200ms ease-in forwards;
 }
+[data-docked-panel][data-state='open'] {
+  animation: docked-panel-in 220ms ease-out;
+}
+[data-docked-panel][data-state='closed'] {
+  animation: docked-panel-out 180ms ease-in forwards;
+}
 @media (prefers-reduced-motion: reduce) {
   [data-sheet-content][data-state='open'],
-  [data-drawer-content][data-state='open'] {
+  [data-drawer-content][data-state='open'],
+  [data-docked-panel][data-state='open'] {
     animation: overlay-fade-in 150ms ease-out;
   }
   [data-sheet-content][data-state='closed'],
-  [data-drawer-content][data-state='closed'] {
+  [data-drawer-content][data-state='closed'],
+  [data-docked-panel][data-state='closed'] {
     animation: overlay-fade-out 150ms ease-in forwards;
   }
 }

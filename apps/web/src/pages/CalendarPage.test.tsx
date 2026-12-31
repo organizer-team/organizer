@@ -351,7 +351,7 @@ describe('Calendar content', () => {
     renderAt(WEEK);
     await screen.findByRole('region', { name: 'Wed, Jan 16' });
     expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('button', { name: 'Filters' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Day' })).toBeInTheDocument();
   });
 });
 
@@ -1776,5 +1776,100 @@ describe('Calendar: review fixes (2026-12-30)', () => {
         screen.getByRole('link', { name: 'Task: Task 1, done', hidden: true }),
       ).toBeInTheDocument(),
     );
+  });
+});
+
+describe('Calendar: Stage 4 improvements', () => {
+  it('#11 & #12: docked event panel has open animation state and highlights the edited event', async () => {
+    calendarServer({ events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')] });
+    renderAt(WEEK);
+    const ev = await block(/^Event 1/);
+    expect(ev).not.toHaveAttribute('data-editing');
+    await userEvent.click(ev);
+    const panel = await screen.findByRole('dialog', { name: 'Event details' });
+    expect(panel).toHaveAttribute('data-docked-panel', '');
+    expect(panel).toHaveAttribute('data-state', 'open');
+    await waitFor(() => expect(ev).toHaveAttribute('data-editing', 'true'));
+  });
+
+  it('#13: timed and all-day events use background fills distinct from the canvas', async () => {
+    calendarServer({
+      events: [
+        occ(1, '2030-01-16T09:00', '2030-01-16T10:00'),
+        allDay(2, '2030-01-16', '2030-01-16'),
+      ],
+    });
+    renderAt(WEEK);
+    const timed = await block(/^Event 1/);
+    const band = await block(/^Event 2\s*,\s*all day/);
+    expect(timed.className).toContain('bg-primary-soft');
+    expect(band.className).toContain('bg-primary-soft');
+  });
+
+  it('#14: in-progress tasks are visually highlighted on the Calendar', async () => {
+    calendarServer({
+      tasks: [
+        fullTask(taskEntry(1, { dueDate: '2030-01-16', status: 'in_progress' })),
+        fullTask(taskEntry(2, { dueDate: '2030-01-16', status: 'todo' })),
+      ],
+    });
+    renderAt(WEEK);
+    const active = await screen.findByRole('link', { name: 'Task: Task 1, in progress' });
+    const todo = screen.getByRole('link', { name: 'Task: Task 2' });
+    expect(active).toHaveAttribute('data-in-progress', 'true');
+    expect(active.className).toContain('bg-accent-soft');
+    expect(todo).not.toHaveAttribute('data-in-progress');
+  });
+
+  it('#20: All day strip limits rows to 3 + expander (+N) and collapses back with ^', async () => {
+    calendarServer({
+      tasks: [
+        fullTask(taskEntry(1, { dueDate: '2030-01-16' })),
+        fullTask(taskEntry(2, { dueDate: '2030-01-16' })),
+        fullTask(taskEntry(3, { dueDate: '2030-01-16' })),
+        fullTask(taskEntry(4, { dueDate: '2030-01-16' })),
+        fullTask(taskEntry(5, { dueDate: '2030-01-16' })),
+      ],
+    });
+    renderAt(WEEK);
+    await screen.findByRole('link', { name: 'Task: Task 1' });
+    expect(screen.getByRole('link', { name: 'Task: Task 3' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Task: Task 4' })).toBeNull();
+    const expand = screen.getByRole('button', { name: 'Show 2 more all-day items' });
+    expect(expand).toHaveTextContent('+2');
+    await userEvent.click(expand);
+    expect(screen.getByRole('link', { name: 'Task: Task 4' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Task: Task 5' })).toBeInTheDocument();
+    const collapse = screen.getByRole('button', { name: 'Collapse all-day strip' });
+    await userEvent.click(collapse);
+    expect(screen.queryByRole('link', { name: 'Task: Task 4' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show 2 more all-day items' })).toBeInTheDocument();
+  });
+
+  it('#21 & #22: Calendar Filters dialog filters events-only / tasks-only and has bottom padding', async () => {
+    calendarServer({
+      events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')],
+      tasks: [fullTask(taskEntry(1, { dueDate: '2030-01-16' }))],
+    });
+    renderAt(WEEK);
+    await block(/^Event 1/);
+    expect(screen.getByRole('link', { name: 'Task: Task 1' })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Filters' });
+    const showResults = within(dialog).getByRole('button', { name: 'Show results' });
+    expect(showResults.parentElement?.className).toContain('pb-4');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Events only' }));
+    await userEvent.click(showResults);
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Task: Task 1' })).toBeNull());
+    expect(await block(/^Event 1/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    const dialog2 = await screen.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(within(dialog2).getByRole('button', { name: 'Tasks only' }));
+    await userEvent.click(within(dialog2).getByRole('button', { name: 'Show results' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Event 1/ })).toBeNull());
+    expect(screen.getByRole('link', { name: 'Task: Task 1' })).toBeInTheDocument();
   });
 });

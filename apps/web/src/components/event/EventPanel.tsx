@@ -249,9 +249,44 @@ export interface EventPanelProps {
 
 /** The event card: the same overlay sheet as the task card (full width below 768 px); Esc closes. */
 export function EventPanel(props: EventPanelProps) {
-  const { eventId, onClose } = props;
+  const { eventId, onClose, onRemoved } = props;
   const ref = useRef<HTMLElement>(null);
-  const { requestClose: guardedClose, dialog } = useDiscardGuard(ref, onClose);
+  // Calendar from 1024 px: docked on the right, the calendar stays usable (2026-12-30)
+  const docked = usePanelDocked();
+  const [closing, setClosing] = useState(false);
+  const pendingFinish = useRef<(() => void) | null>(null);
+  const finishClose = (fn: () => void) => {
+    if (!docked) {
+      fn();
+      return;
+    }
+    if (pendingFinish.current) return;
+    pendingFinish.current = fn;
+    setClosing(true);
+  };
+  useEffect(() => {
+    if (!closing) return;
+    const finish = pendingFinish.current;
+    if (!finish) return;
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      pendingFinish.current = null;
+      finish();
+    };
+    const anims = ref.current?.getAnimations?.() ?? [];
+    if (anims.length === 0) {
+      run();
+      return;
+    }
+    void Promise.allSettled(anims.map((a) => a.finished)).then(run);
+    const fallback = window.setTimeout(run, 250);
+    return () => window.clearTimeout(fallback);
+  }, [closing]);
+  const animatedClose = () => finishClose(onClose);
+  const animatedRemoved = onRemoved ? () => finishClose(onRemoved) : undefined;
+  const { requestClose: guardedClose, dialog } = useDiscardGuard(ref, animatedClose);
   /** A new event's close: saves its typed title first (set by `NewEventBody`). */
   const newClose = useRef<(() => void) | null>(null);
   /** An existing event's close: a recurring event's unsaved time change asks its scope first. */
@@ -267,8 +302,6 @@ export function EventPanel(props: EventPanelProps) {
   });
   const sub = view.id === eventId ? view.sub : 'main';
   const setSub = (s: EventSub) => setView({ id: eventId, sub: s });
-  // Calendar from 1024 px: docked on the right, the calendar stays usable (2026-12-30)
-  const docked = usePanelDocked();
 
   useEffect(() => {
     if (eventId !== NEW_EVENT) ref.current?.focus();
@@ -286,6 +319,7 @@ export function EventPanel(props: EventPanelProps) {
     <Sheet
       panelFields
       docked={docked}
+      closing={closing}
       // about the filled panel's height (707 px at 1440 px), so loading does not make it jump
       minHeightClass="min-h-[min(640px,calc(100dvh-3rem))]"
       label="Event details"
@@ -315,11 +349,18 @@ export function EventPanel(props: EventPanelProps) {
     >
       {eventId === NEW_EVENT ? (
         // another Calendar drag or tap while the empty panel is open starts a fresh form
-        <NewEventBody key={JSON.stringify(props.prefill ?? null)} {...props} closeRef={newClose} />
+        <NewEventBody
+          key={JSON.stringify(props.prefill ?? null)}
+          {...props}
+          onClose={animatedClose}
+          closeRef={newClose}
+        />
       ) : (
         <EventBody
           key={eventId}
           {...props}
+          onClose={animatedClose}
+          onRemoved={animatedRemoved}
           sub={sub}
           setSub={setSub}
           closeGuardRef={closeGuardRef}

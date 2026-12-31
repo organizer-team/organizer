@@ -921,3 +921,42 @@ describe('Agenda: overdue reschedule (2026-12-30)', () => {
     await waitFor(() => expect(writes.at(-1)?.body).toEqual({ baseVersion: 5, dueDate: due }));
   });
 });
+
+describe('Agenda: Stage 4 improvements', () => {
+  it('#14: highlights in-progress tasks on Agenda', async () => {
+    const today = todayLocal();
+    agendaServer(() => ({
+      ...empty,
+      today: [
+        agendaTask(1, { dueDate: today, title: 'Active task', status: 'in_progress' }),
+        agendaTask(2, { dueDate: today, title: 'Plain task', status: 'todo' }),
+      ],
+    }));
+    renderAgenda();
+    const todaySec = await section('Today');
+    const activeLink = await within(todaySec).findByRole('link', { name: 'Active task' });
+    const activeRow = activeLink.closest('li')!;
+    expect(activeRow).toHaveAttribute('data-in-progress', 'true');
+    expect(within(activeRow).getByText('In progress')).toBeInTheDocument();
+    const plainRow = within(todaySec).getByRole('link', { name: 'Plain task' }).closest('li')!;
+    expect(plainRow).not.toHaveAttribute('data-in-progress');
+  });
+
+  it('#23: replaces top Open Calendar button with + Add button defaulting dates to today', async () => {
+    const today = todayLocal();
+    agendaServer(() => empty);
+    renderAgenda();
+    const addBtn = await screen.findByRole('button', { name: 'Add' });
+    // Top header has Add instead of Open Calendar (only the bottom link remains)
+    await screen.findByRole('link', { name: 'Open Calendar' });
+    expect(screen.getAllByRole('link', { name: 'Open Calendar' })).toHaveLength(1);
+    await userEvent.click(addBtn);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Task' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Task details' });
+    const dueInput = within(dialog).getByLabelText('Due date') as HTMLInputElement;
+    const [y, m, d] = today.split('-');
+    expect(dueInput.value).toContain(y!);
+    expect(dueInput.value).toContain(String(Number(m!)));
+    expect(dueInput.value).toContain(String(Number(d!)));
+  });
+});

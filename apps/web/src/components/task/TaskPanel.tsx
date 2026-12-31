@@ -763,6 +763,8 @@ export interface TaskPanelProps {
   taskId: string;
   /** Project or area page: a task created from an empty panel is linked to it. */
   owner?: Owner;
+  /** Pre-filled due date when creating a new task (e.g. Agenda's + button). */
+  defaultDueDate?: string;
   /** The close button, Esc and a click on the scrim. */
   onClose: () => void;
   /** The empty panel created its task. */
@@ -876,8 +878,10 @@ export function TaskBreadcrumb({ taskId }: { taskId: string }) {
 }
 
 /** Global Add → Task: an empty panel; the task is created when a title is entered. */
-function NewTaskBody({ spaceId, owner, onCreated }: TaskPanelProps) {
+function NewTaskBody({ spaceId, owner, defaultDueDate, onCreated }: TaskPanelProps) {
   const create = useCreateTask(spaceId);
+  const [dueDate, setDueDate] = useState(defaultDueDate ?? '');
+  const dueId = useId();
   // closed while the create was in flight: the task exists, but the panel does not reopen
   const alive = useRef(true);
   useEffect(() => {
@@ -895,7 +899,11 @@ function NewTaskBody({ spaceId, owner, onCreated }: TaskPanelProps) {
         changedBy={() => ''}
         onSave={(title) =>
           create.mutate(
-            { title, ...(owner ? { linkTo: [owner] } : {}) },
+            {
+              title,
+              ...(dueDate ? { dueDate } : {}),
+              ...(owner ? { linkTo: [owner] } : {}),
+            },
             {
               onSuccess: (t) => {
                 if (alive.current) onCreated?.(t.id);
@@ -904,6 +912,16 @@ function NewTaskBody({ spaceId, owner, onCreated }: TaskPanelProps) {
           )
         }
       />
+      {defaultDueDate !== undefined && (
+        <Row label="Due date" htmlFor={dueId}>
+          <DatePicker
+            id={dueId}
+            value={dueDate}
+            disabled={create.isPending}
+            onValueChange={setDueDate}
+          />
+        </Row>
+      )}
       <p className="text-sm text-muted">
         {create.isPending ? 'Creating…' : 'Enter a title to create the task.'}
       </p>

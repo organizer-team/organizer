@@ -22,6 +22,8 @@ interface PanelState {
   panel?: boolean;
   /** A new event's times (Calendar drag or tap). */
   prefill?: EventPrefill;
+  /** A new task's default due date (Agenda's + button). */
+  dueDate?: string;
   /** A new event's title (the Inbox capture with type Event). */
   title?: string;
   /** The occurrence an event panel was opened from (Calendar, Agenda): its key. */
@@ -176,6 +178,7 @@ export function TaskPanelRoute() {
           spaceId={spaceId}
           taskId={taskId}
           owner={owner}
+          defaultDueDate={state?.dueDate}
           onClose={close}
           onRemoved={close}
           onCreated={(id) => {

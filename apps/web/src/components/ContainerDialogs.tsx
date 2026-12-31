@@ -66,6 +66,7 @@ export function ContainerDialog({
   onOpenChange,
   editing,
   withTitle = true,
+  defaultDeadline,
 }: {
   kind: ContainerKind;
   spaceId: string;
@@ -74,6 +75,8 @@ export function ContainerDialog({
   editing?: Editable | null;
   /** False: the title is edited in place (the project or area page); the dialog edits the rest. */
   withTitle?: boolean;
+  /** Pre-filled deadline when creating a new project (e.g. Agenda's + button). */
+  defaultDeadline?: string;
 }) {
   const isProject = kind === 'project';
   const editId = editing?.id ?? null;
@@ -97,6 +100,7 @@ export function ContainerDialog({
           spaceId={spaceId}
           editing={editing ?? null}
           withTitle={withTitle || !editing}
+          defaultDeadline={defaultDeadline}
           linkedAreas={links.data?.areas}
           onRefetchLinks={() => void links.refetch()}
           onClose={() => onOpenChange(false)}
@@ -115,11 +119,13 @@ function ContainerForm({
   onRefetchLinks,
   onClose,
   withTitle,
+  defaultDeadline,
 }: {
   kind: ContainerKind;
   spaceId: string;
   editing: Editable | null;
   withTitle: boolean;
+  defaultDeadline?: string;
   linkedAreas: { id: string; linkId: string }[] | undefined;
   onRefetchLinks: () => void;
   onClose: () => void;
@@ -135,7 +141,7 @@ function ContainerForm({
   const [base, setBase] = useState<Base | null>(initial);
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
-  const [deadline, setDeadline] = useState(initial?.deadline ?? '');
+  const [deadline, setDeadline] = useState(initial?.deadline ?? defaultDeadline ?? '');
   const [areaIds, setAreaIds] = useState<string[]>(() =>
     linkedAreas
       ? linkedAreas.map((a) => a.id)

@@ -115,6 +115,7 @@ test('create one-day and three-day all-day events from the All day row', async (
       endDate: '2030-01-16',
     });
   await panel.getByRole('button', { name: 'Close event' }).click();
+  await expect(panel).toBeHidden();
   await mouseDrag(page, mid(await box(list('2030-01-17'))), mid(await box(list('2030-01-19'))));
   const next = page.getByRole('dialog', { name: 'Event details' });
   await expect(next.getByLabel('End date')).toHaveAttribute('data-value', '2030-01-19');
@@ -153,6 +154,7 @@ test('create one-day and three-day all-day events from Month; no text gets selec
       endDate: '2030-01-22',
     });
   await panel.getByRole('button', { name: 'Close event' }).click();
+  await expect(panel).toBeHidden();
   await mouseDrag(page, mid(await box(day('2030-01-08'))), mid(await box(day('2030-01-10'))));
   const next = page.getByRole('dialog', { name: 'Event details' });
   await expect(next.getByLabel('End date')).toHaveAttribute('data-value', '2030-01-10');

@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-31 · Stage 4 improvements: Calendar and Agenda (#11, #12, #13, #14, #20, #21, #22, #23)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/styles.css`, `apps/web/src/components/ui/sheet.tsx`, `apps/web/src/components/event/EventPanel.tsx` (#11): added smooth open/close slide-and-fade animations (`docked-panel-in` / `docked-panel-out`) to the docked right-side event editing panel on Calendar, respecting `prefers-reduced-motion` (plain fade) and awaiting running close animations before unmounting.
+- `apps/web/src/pages/CalendarPage.tsx` (#12): highlighted the currently edited event occurrence (`data-editing="true"`, `ring-2 ring-primary ring-offset-1 ring-offset-surface-raised shadow-md`) across Week/Day time grid, All day band, Month grid, and List view while its editing panel is open.
+- `apps/web/src/pages/CalendarPage.tsx` (#13): applied `@organizer/tokens` background fills (`bg-primary-soft` / `text-on-primary-soft` and `bg-plum-soft` / `text-on-plum-soft` for past timed events) across timed blocks, All day band events, and Month timed entries to clearly separate events from the `bg-surface-raised` calendar canvas.
+- `apps/web/src/pages/CalendarPage.tsx`, `apps/web/src/pages/AgendaPage.tsx` (#14): visually highlighted `in_progress` tasks with `data-in-progress="true"`, `bg-accent-soft` / `text-on-accent-soft`, and `bg-accent-solid` indicators (plus an `In progress` badge on Agenda rows and accessible `in progress` labeling on Calendar task chips).
+- `apps/web/src/pages/CalendarPage.tsx` (#20): limited the Calendar `All day` strip to 4 rows, or 3 rows plus a `+N` expander button when a column overflows; added a `^` (`ChevronUp`) collapse button opposite the expanded list to collapse it back.
+- `apps/web/src/pages/CalendarPage.tsx` (#21): added a `Show` item-type filter (`Both`, `Events only`, `Tasks only`) to the Calendar Filters dialog on both mobile and desktop viewports, persisted alongside the Calendar view preference.
+- `apps/web/src/components/ui/filter-sheet.tsx` (#22): added bottom padding (`pb-4 max-[600px]:pb-edge`) to the `FilterBar` dialog footer so the action button's distance from the bottom edge matches its distance from the right edge (with `BottomSheet` safe-area insets preserved).
+- `apps/web/src/pages/AgendaPage.tsx`, `apps/web/src/components/task/TaskPanel.tsx`, `apps/web/src/components/task/PanelLayout.tsx`, `apps/web/src/components/ContainerDialogs.tsx` (#23): replaced the top `Open Calendar` header button on Agenda with a `+` (`Add`) menu matching standard add actions (Capture, Task, Document, Event, Project, Area, Folder), defaulting date fields (Task due date, Event date, Project deadline) to the current date.
+- `apps/web/src/pages/CalendarPage.test.tsx`, `apps/web/src/pages/AgendaPage.test.tsx`, `apps/web/e2e/calendar-grid.spec.ts`: added unit tests for all Stage 4 improvements and updated `calendar-grid.spec.ts` to await the docked panel's close animation before dragging.
+
+**Verified**
+
+- `cd packages/tokens && ./node_modules/.bin/vitest run` (exit 0; `1 passed (1)`, `140 passed (140)`)
+- `./node_modules/.bin/eslint apps/web/src/pages/CalendarPage.tsx apps/web/src/pages/CalendarPage.test.tsx apps/web/src/pages/AgendaPage.tsx apps/web/src/pages/AgendaPage.test.tsx apps/web/src/components/event/EventPanel.tsx apps/web/src/components/task/TaskPanel.tsx apps/web/src/components/task/PanelLayout.tsx apps/web/src/components/ContainerDialogs.tsx apps/web/src/components/ui/sheet.tsx apps/web/src/components/ui/filter-sheet.tsx` (exit 0)
+- `cd apps/web && ./node_modules/.bin/tsc --noEmit` (exit 0)
+- `./node_modules/.bin/prettier --check ...` on all modified files (exit 0)
+- `cd apps/web && ./node_modules/.bin/vitest run src/pages/CalendarPage.test.tsx src/pages/AgendaPage.test.tsx src/components/event/EventPanel.test.tsx` (exit 0; `77 passed` in `CalendarPage.test.tsx`, `31 passed` in `AgendaPage.test.tsx`, `73 passed` in `EventPanel.test.tsx`)
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/agenda-calendar.spec.ts e2e/calendar-grid.spec.ts e2e/event-panel.spec.ts` (exit 0; `16 passed (11.7s)`)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Stage 3 improvements: Tasks filters, grouping, persistence, and multi-select (#2, #7, #8, #15, #16)
 
 Not committed yet.

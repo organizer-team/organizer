@@ -210,7 +210,7 @@ export function FilterBar({
           </Button>
         }
         footer={
-          <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 pt-3 max-[600px]:px-edge">
+          <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 pt-3 pb-4 max-[600px]:px-edge max-[600px]:pb-edge">
             {onReset && (
               <Button variant="ghost" disabled={chips.length === 0} onClick={onReset}>
                 Reset
