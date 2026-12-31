@@ -891,7 +891,7 @@ describe('EventPanel', () => {
     );
     const { calls } = eventServer(sampleEvent());
     const router = renderAt(`/s/${S}/projects/${p.id}`);
-    await userEvent.click(await screen.findByRole('button', { name: 'Add event' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'New event' }));
     expect(router.state.location.pathname).toBe(`/s/${S}/projects/${p.id}/events/new`);
     await userEvent.type(within(await panel()).getByLabelText('Title'), 'Kickoff{Enter}');
     await waitFor(() =>
