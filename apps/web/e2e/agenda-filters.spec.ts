@@ -76,9 +76,8 @@ test('Agenda header and row parts', async ({ page }) => {
     // no home chip for an event in the Calendar or a task in Tasks (2026-12-29)
     'Now',
   );
-  await expect(row('Water the plants').locator('[data-part="meta"]')).toHaveText(
-    'Done 08:40 by you',
-  );
+  await expect(row('Water the plants').locator('[data-part="time"]')).toHaveText('08:40');
+  await expect(row('Water the plants').locator('[data-part="meta"]')).toHaveText('Done by you');
   await expect(row('Water the plants').getByRole('link')).toHaveClass(/line-through/);
   await expect(row('Draft holiday packing list').locator('[data-part="time"]')).toHaveText('Today');
   await expect(row('Draft holiday packing list').locator('[data-part="meta"]')).toHaveText(

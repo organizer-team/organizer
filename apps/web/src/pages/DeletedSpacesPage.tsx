@@ -2,7 +2,7 @@ import { Page } from '../components/Page.tsx';
 import { useRestoreSpace, useTrashedSpaces } from '../api/people.ts';
 import { formatStamp } from '../components/task/TaskPanel.tsx';
 import { Button } from '../components/ui/button.tsx';
-import { PageTitle } from './PageHeader.tsx';
+import { PageTitle, TopBarTitle } from './PageHeader.tsx';
 
 /** `/spaces/deleted` (SP-*): the trashed spaces I own, with Restore; deleted forever after 30 days. */
 export function DeletedSpacesPage() {
@@ -10,6 +10,7 @@ export function DeletedSpacesPage() {
   const restore = useRestoreSpace();
   return (
     <Page width="wide">
+      <TopBarTitle>Deleted spaces</TopBarTitle>
       <PageTitle>Deleted spaces</PageTitle>
       <div className="max-w-[672px]">
         <p className="mt-2 text-sm text-muted">Deleted spaces are removed forever after 30 days.</p>

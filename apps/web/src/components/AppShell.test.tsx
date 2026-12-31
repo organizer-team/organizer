@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
+import { AppShell } from './AppShell.tsx';
+import { PageHeader } from '../pages/PageHeader.tsx';
 import { SIDEBAR_COLLAPSED_KEY } from '../lib/sidebar.ts';
 import { fakeApi, fakeSession, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { routes } from '../routes.tsx';
@@ -318,5 +320,45 @@ describe('AppShell', () => {
     renderApp('/nope');
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Go to my spaces' })).toHaveAttribute('href', '/');
+  });
+
+  it('narrow (< 600 px): PageHeader puts the page title in the top bar slot and hides "organizer"', () => {
+    mockMatchMedia({ width: 390 });
+    render(
+      <MemoryRouter>
+        <AppShell spaceId="s1">
+          <PageHeader title="Agenda" />
+        </AppShell>
+      </MemoryRouter>,
+    );
+    const slot = screen.getByTestId('top-bar-slot');
+    expect(within(slot).getByText('Agenda')).toBeInTheDocument();
+    expect(screen.queryByText('organizer')).toBeNull();
+  });
+
+  it('narrow (< 600 px): PageHeader puts breadcrumbs in the top bar slot without duplicating them in main', () => {
+    mockMatchMedia({ width: 390 });
+    render(
+      <MemoryRouter>
+        <AppShell spaceId="s1">
+          <PageHeader
+            title="Kitchen"
+            before={
+              <nav aria-label="Breadcrumb">
+                <a href="/s/s1/projects">Projects</a>
+                <span aria-hidden="true"> / </span>
+                <span aria-current="page">Kitchen</span>
+              </nav>
+            }
+          />
+        </AppShell>
+      </MemoryRouter>,
+    );
+    const slot = screen.getByTestId('top-bar-slot');
+    expect(within(slot).getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('main')).queryByRole('navigation', { name: 'Breadcrumb' }),
+    ).toBeNull();
+    expect(screen.queryByText('organizer')).toBeNull();
   });
 });

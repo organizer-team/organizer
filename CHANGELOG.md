@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-31 · Stage 6 improvements: Document layout, mobile breadcrumbs, entity documents, quick linking, Agenda time column (#26, #27, #28, #29, #30)
+
+Not committed yet.
+
+**Changes**
+
+- **(#26)** `apps/web/src/pages/DocumentPage.tsx`, `apps/web/src/pages/DocumentPage.test.tsx`, `apps/web/e2e/documents.spec.ts`: restructured the document page header into two rows so linked Project/Area chips and the `+ Link` button sit on a dedicated second row underneath the main header row and wrap horizontally.
+- **(#27)** `apps/web/src/components/AppShell.tsx`, `apps/web/src/components/AppShell.test.tsx`, `apps/web/src/pages/PageHeader.tsx`, `apps/web/src/pages/DeletedSpacesPage.tsx`, `apps/web/src/pages/PlaceholderPage.tsx`: extended `TopBarSlot` / `TopBarPortal` to all pages via `PageHeader` and `TopBarTitle` so narrow viewports (`< 600px`) show the current page's breadcrumbs or title in the top bar instead of `organizer` without duplicating breadcrumbs in the page body.
+- **(#28)** `db/migrations/0013_entity_documents.sql`, `db/schema.sql`, `db/tests.sql`, `apps/api/src/routes/content.ts`, `apps/api/src/routes/archive.ts`, `apps/collab/src/collab.ts`, `apps/web/src/pages/DocumentPage.tsx`, `apps/web/src/components/task/TaskPanel.tsx`, `apps/web/src/components/event/EventPanel.tsx`, `apps/web/src/components/inbox/InboxItemPanel.tsx`: allowed every live switchable entity (`document`, `task`, `event`, `inbox`) to have and co-edit a block document while preserving full Yjs/BlockNote state across entity type conversions; added an `Open` button next to `History` / header actions in `TaskPanel`, `EventPanel`, and `InboxItemPanel`.
+- **(#29)** `apps/web/src/api/para.ts`, `apps/web/src/components/ContainerDialogs.tsx`, `apps/web/src/pages/ContainersPage.tsx`, `apps/web/src/pages/ContainersPage.test.tsx`: added `Link areas` / `Link projects` actions to each project and area's `...` menu on `ProjectsPage` and `AreasPage` with `LinkContainersDialog` supporting inline creation.
+- **(#30)** `apps/web/src/pages/AgendaPage.tsx`, `apps/web/src/pages/AgendaPage.test.tsx`, `apps/web/e2e/agenda-filters.spec.ts`: moved completed task timestamps (`clock(completedAt)`) into `RowShell`'s left `time` column and simplified `metaText` to `Done by <name>`.
+
+**Verified**
+
+- `./node_modules/.bin/eslint .` (exit 0; 0 errors, 0 warnings)
+- `./node_modules/.bin/prettier --check .` (exit 0; `All matched files use Prettier code style!`)
+- `./node_modules/.bin/tsc -p apps/api/tsconfig.json --noEmit && ./node_modules/.bin/tsc -p apps/collab/tsconfig.json --noEmit && ./node_modules/.bin/tsc -p apps/web/tsconfig.json --noEmit` (exit 0)
+- `cd apps/web && ./node_modules/.bin/vitest run` (exit 0; 76.00s; `Test Files 67 passed (67)`, `Tests 997 passed (997)`)
+- `cd apps/web && ./node_modules/.bin/vite build` (exit 0; `built in 3.55s`)
+- `cd apps/api && ./node_modules/.bin/vitest run && cd ../collab && ./node_modules/.bin/vitest run && cd ../../packages/tokens && ./node_modules/.bin/vitest run` (exit 0; 34s; tokens `140 passed (140)`; DB-backed api/collab tests skipped without `DB_TEST_ADMIN_URL`)
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/agenda-filters.spec.ts e2e/documents.spec.ts` (exit 1; 12.7s; `11 passed`, `1 failed` — `document.png` visual snapshot diff from the new 2-row document header)
+
+**Open**
+
+- Run `pnpm db:test`, `pnpm db:check-snapshot`, and `pnpm db:codegen` against PostgreSQL 16 (unavailable in the offline sandbox; `0013_entity_documents.sql` only updates SQL function bodies, no table/column changes).
+- Update Playwright visual baseline snapshots (`e2e/visual.spec.ts` and `e2e/documents.spec.ts`) in an environment with snapshot updates enabled, and run `e2e/auth.spec.ts`, `e2e/offline-session.spec.ts`, and `e2e/session-again.spec.ts` outside the sandbox.
+
 ## 2026-12-31 · Fix flaky rotation-resize e2e check in row-layout.spec.ts
 
 Not committed yet.

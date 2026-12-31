@@ -14,11 +14,14 @@ import {
   itemsOf,
   useArchiveContainer,
   useArchivePreview,
+  useAreaLinks,
   useAreasList,
   useCreateContainer,
   useMembers,
   useProjectLinks,
+  useProjectsList,
   useUpdateContainer,
+  useUpdateContainerLinks,
   type ContainerKind,
   type UpdateInput,
 } from '../api/para.ts';
@@ -382,5 +385,189 @@ export function ArchiveDialog({
         </Button>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * Quick Project ↔ Area linking dialog (with inline creation of new projects or areas).
+ */
+export function LinkContainersDialog({
+  kind,
+  spaceId,
+  target,
+  onClose,
+}: {
+  kind: ContainerKind;
+  spaceId: string;
+  target: { id: string; title: string } | null;
+  onClose: () => void;
+}) {
+  const isProject = kind === 'project';
+  const targetId = target?.id ?? null;
+  const projectLinks = useProjectLinks(spaceId, isProject ? targetId : null);
+  const areaLinks = useAreaLinks(spaceId, !isProject ? targetId : null);
+  const linked = isProject ? projectLinks.data?.areas : areaLinks.data?.projects;
+  const loadingLinks = targetId !== null && linked === undefined;
+  return (
+    <Modal
+      open={target !== null}
+      onOpenChange={(o) => !o && onClose()}
+      title={
+        target
+          ? isProject
+            ? `Link areas to “${target.title}”`
+            : `Link projects to “${target.title}”`
+          : ''
+      }
+    >
+      {loadingLinks || !target ? (
+        <p aria-busy="true" className="text-sm text-muted">
+          Loading…
+        </p>
+      ) : (
+        <LinkContainersForm
+          key={target.id}
+          kind={kind}
+          spaceId={spaceId}
+          target={target}
+          linked={linked ?? []}
+          onClose={onClose}
+        />
+      )}
+    </Modal>
+  );
+}
+
+function LinkContainersForm({
+  kind,
+  spaceId,
+  target,
+  linked,
+  onClose,
+}: {
+  kind: ContainerKind;
+  spaceId: string;
+  target: { id: string; title: string };
+  linked: { id: string; title: string; linkId: string }[];
+  onClose: () => void;
+}) {
+  const isProject = kind === 'project';
+  const targetKind: ContainerKind = isProject ? 'area' : 'project';
+  const targetLabel = isProject ? 'Areas' : 'Projects';
+  const targetNoun = isProject ? 'area' : 'project';
+  const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' }, isProject);
+  const projects = useProjectsList(
+    spaceId,
+    { status: 'active', sort: 'title', order: 'asc' },
+    !isProject,
+  );
+  const list = isProject ? areas : projects;
+  const createTarget = useCreateContainer(spaceId, targetKind);
+  const updateLinks = useUpdateContainerLinks(spaceId, kind, target.id);
+
+  const [selected, setSelected] = useState<string[]>(() => linked.map((l) => l.id));
+  const [created, setCreated] = useState<{ id: string; title: string }[]>([]);
+  const [newTitle, setNewTitle] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const existing = itemsOf<{ id: string; title: string }>(list.data);
+  const byId = new Map<string, { id: string; title: string }>();
+  for (const item of existing) byId.set(item.id, item);
+  for (const item of linked) if (!byId.has(item.id)) byId.set(item.id, item);
+  for (const item of created) if (!byId.has(item.id)) byId.set(item.id, item);
+  const options = [...byId.values()].map((o) => ({ id: o.id, title: o.title }));
+
+  const createInline = () => {
+    const t = newTitle.trim();
+    if (t.length < 1 || t.length > 200) {
+      setError('Enter a title of 1 to 200 characters.');
+      return;
+    }
+    setError(null);
+    createTarget.mutate(
+      { title: t, description: '' },
+      {
+        onSuccess: (res) => {
+          setCreated((prev) => [...prev, { id: res.id, title: res.title }]);
+          setSelected((prev) => (prev.includes(res.id) ? prev : [...prev, res.id]));
+          setNewTitle('');
+        },
+        onError: () => setError(`Couldn’t create the ${targetNoun}. Try again.`),
+      },
+    );
+  };
+
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const addIds = selected.filter((id) => !linked.some((l) => l.id === id));
+    const removeLinkIds = linked.filter((l) => !selected.includes(l.id)).map((l) => l.linkId);
+    if (addIds.length === 0 && removeLinkIds.length === 0) {
+      onClose();
+      return;
+    }
+    updateLinks.mutate(
+      { addIds, removeLinkIds },
+      {
+        onSuccess: onClose,
+        onError: () =>
+          setError(`Couldn’t update the linked ${targetLabel.toLowerCase()}. Try again.`),
+      },
+    );
+  };
+
+  const busy = createTarget.isPending || updateLinks.isPending;
+
+  return (
+    <form onSubmit={save} className="flex flex-col gap-4" noValidate>
+      <MultiPicker
+        label={targetLabel}
+        options={options}
+        selected={selected}
+        alwaysOpen
+        loading={list.isPending}
+        empty={`No ${targetLabel.toLowerCase()} yet.`}
+        onToggle={(id, on) =>
+          setSelected((prev) => (on ? [...prev, id] : prev.filter((x) => x !== id)))
+        }
+      />
+      <div className="flex items-center gap-2">
+        <TextInput
+          aria-label={`New ${targetNoun} name`}
+          placeholder={`New ${targetNoun}…`}
+          value={newTitle}
+          maxLength={200}
+          disabled={busy}
+          onChange={(e) => setNewTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              createInline();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={busy || newTitle.trim().length === 0}
+          onClick={createInline}
+        >
+          Add {targetNoun}
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy}>
+          Save
+        </Button>
+      </div>
+    </form>
   );
 }

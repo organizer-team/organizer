@@ -19,7 +19,11 @@ import {
   useProjectsList,
   type ContainerKind,
 } from '../api/para.ts';
-import { ArchiveDialog, ContainerDialog } from '../components/ContainerDialogs.tsx';
+import {
+  ArchiveDialog,
+  ContainerDialog,
+  LinkContainersDialog,
+} from '../components/ContainerDialogs.tsx';
 import {
   LoadMore,
   SortableColumns,
@@ -131,6 +135,7 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
   const remove = useDeleteContainer(spaceId, kind);
   const [dialog, setDialog] = useState<{ editing: Entry | null } | null>(null);
   const [archiving, setArchiving] = useState<Entry | null>(null);
+  const [linking, setLinking] = useState<Entry | null>(null);
   const [showCompleted, setShowCompleted] = useState(false);
 
   const items = itemsOf<Entry>(active.data);
@@ -173,6 +178,8 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
       <EntryMenu
         title={entry.title}
         onEdit={() => setDialog({ editing: entry })}
+        linkLabel={isProject ? 'Link areas' : 'Link projects'}
+        onLink={() => setLinking(entry)}
         onArchive={() => setArchiving(entry)}
         onDelete={() => remove.mutate(entry.id)}
       />
@@ -326,6 +333,12 @@ function ContainersPage({ kind }: { kind: ContainerKind }) {
         target={archiving}
         onClose={() => setArchiving(null)}
       />
+      <LinkContainersDialog
+        kind={kind}
+        spaceId={spaceId}
+        target={linking}
+        onClose={() => setLinking(null)}
+      />
     </Page>
   );
 }
@@ -441,6 +454,8 @@ function Toolbar({
 export function EntryMenu({
   title,
   onEdit,
+  onLink,
+  linkLabel,
   onArchive,
   onDelete,
   inHeader = false,
@@ -448,6 +463,8 @@ export function EntryMenu({
 }: {
   title: string;
   onEdit: () => void;
+  onLink?: () => void;
+  linkLabel?: string;
   onArchive: () => void;
   onDelete: () => void;
   /** The trigger is a page-header action (the project or area page). */
@@ -472,6 +489,7 @@ export function EntryMenu({
       }
     >
       <ActionMenuItem onSelect={onEdit}>{editLabel}</ActionMenuItem>
+      {onLink && linkLabel && <ActionMenuItem onSelect={onLink}>{linkLabel}</ActionMenuItem>}
       <ActionMenuItem onSelect={onArchive}>Archive</ActionMenuItem>
       <ActionMenuItem danger onSelect={onDelete}>
         Delete

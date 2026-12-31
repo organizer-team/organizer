@@ -5,7 +5,8 @@ import { StaleKindRedirect } from '../item/KindSwitch.tsx';
 import { useQueryClient } from '@tanstack/react-query';
 import { Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { useBlocker } from 'react-router';
+import { Link, useBlocker, useLocation } from 'react-router';
+import { documentPath } from '../../api/documents.ts';
 import { useApi } from '../../api/context.tsx';
 import {
   NEW_EVENT,
@@ -315,6 +316,8 @@ export function EventPanel(props: EventPanelProps) {
     else requestClose();
   };
 
+  const location = useLocation();
+
   return (
     <Sheet
       panelFields
@@ -332,14 +335,24 @@ export function EventPanel(props: EventPanelProps) {
         <>
           <span className="flex-1">Event</span>
           {eventId !== NEW_EVENT && (
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-pressed={sub === 'history'}
-              onClick={() => setSub(sub === 'history' ? 'main' : 'history')}
-            >
-              History
-            </Button>
+            <>
+              <Button variant="secondary" size="sm" asChild>
+                <Link
+                  to={documentPath(props.spaceId, eventId)}
+                  state={{ from: { path: location.pathname, label: 'Calendar' } }}
+                >
+                  Open
+                </Link>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-pressed={sub === 'history'}
+                onClick={() => setSub(sub === 'history' ? 'main' : 'history')}
+              >
+                History
+              </Button>
+            </>
           )}
           <Button variant="ghost" size="icon" aria-label="Close event" onClick={requestClose}>
             <X aria-hidden="true" />

@@ -153,8 +153,8 @@ test('a viewer cannot type', async ({ browser }) => {
 // main area's top at 1440, which has no top bar).
 const TITLE_PX = 36;
 for (const [width, height, bodyPx, n] of [
-  [390, 844, 15, 110],
-  [1440, 900, 16, 125],
+  [390, 844, 15, 140],
+  [1440, 900, 16, 160],
 ] as const)
   test(`document page text edge at ${width} px`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });

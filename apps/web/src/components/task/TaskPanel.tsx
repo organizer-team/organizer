@@ -10,7 +10,8 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal, Repeat, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
+import { documentPath } from '../../api/documents.ts';
 import { useApi } from '../../api/context.tsx';
 import { useAuthors } from '../../api/authors.ts';
 import { isUndoable, useLastCompletion, useUndoCompletion } from '../../api/completions.ts';
@@ -808,6 +809,7 @@ export function TaskPanel(props: TaskPanelProps) {
     else requestClose();
   };
 
+  const location = useLocation();
   return (
     <Sheet
       panelFields
@@ -827,14 +829,24 @@ export function TaskPanel(props: TaskPanelProps) {
             <TaskBreadcrumb taskId={taskId} />
           )}
           {taskId !== NEW_TASK && (
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-pressed={sub === 'history'}
-              onClick={() => setSub(sub === 'history' ? 'main' : 'history')}
-            >
-              History
-            </Button>
+            <>
+              <Button variant="secondary" size="sm" asChild>
+                <Link
+                  to={documentPath(props.spaceId, taskId)}
+                  state={{ from: { path: location.pathname, label: 'Tasks' } }}
+                >
+                  Open
+                </Link>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                aria-pressed={sub === 'history'}
+                onClick={() => setSub(sub === 'history' ? 'main' : 'history')}
+              >
+                History
+              </Button>
+            </>
           )}
           <Button variant="ghost" size="icon" aria-label="Close task" onClick={requestClose}>
             <X aria-hidden="true" />

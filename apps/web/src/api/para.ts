@@ -279,6 +279,34 @@ export function useUpdateContainer(spaceId: string, kind: ContainerKind, id: str
   });
 }
 
+/** Update project ↔ area links for a project or area via `POST /api/links/batch`. */
+export function useUpdateContainerLinks(spaceId: string, kind: ContainerKind, id: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { addIds: string[]; removeLinkIds: string[] }) => {
+      const add = input.addIds.map((targetId) =>
+        kind === 'project'
+          ? { from: { type: 'project' as const, id }, to: { type: 'area' as const, id: targetId } }
+          : { from: { type: 'project' as const, id: targetId }, to: { type: 'area' as const, id } },
+      );
+      const remove = input.removeLinkIds;
+      if (add.length === 0 && remove.length === 0) return;
+      const r = await api.request('POST', '/api/links/batch', {
+        body: { add, remove },
+        schema: LinkBatchResponse,
+      });
+      if (r.results.some((x) => 'error' in x)) throw new LinkUpdateError(null);
+    },
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: listKey(spaceId, 'projects') }),
+        qc.invalidateQueries({ queryKey: listKey(spaceId, 'areas') }),
+        qc.invalidateQueries({ queryKey: linksKey(kind, id, spaceId) }),
+      ]),
+  });
+}
+
 /**
  * Manual order: `POST /api/projects|areas/:id/move { position }`, applied at once (`reorder` gives the
  * new order of the cached Active lists); an error rolls back and shows the toast.

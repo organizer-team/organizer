@@ -163,7 +163,7 @@ export function AppShell({
             <div
               ref={setTopBarEl}
               data-testid="top-bar-slot"
-              className="flex min-w-0 flex-1 items-center empty:hidden"
+              className="flex min-w-0 flex-1 items-center overflow-hidden empty:hidden"
             />
           </header>
           {main}

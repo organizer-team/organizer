@@ -33,7 +33,14 @@ import {
   type RowOf,
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { toDocument, toEvent, toInboxEntry, toTask } from './content.js';
+import {
+  switchableKindOf,
+  toDocument,
+  toDocumentMeta,
+  toEvent,
+  toInboxEntry,
+  toTask,
+} from './content.js';
 import { currentUser } from './me.js';
 
 /**
@@ -72,6 +79,20 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
       const { baseVersion } = parse(ArchiveBody, request.body);
+      if (kind === 'document') {
+        return toDocumentMeta(
+          await tx(me.id, async (trx) => {
+            const actualKind = await switchableKindOf(trx, id);
+            return archiveRow(
+              trx,
+              actualKind,
+              id,
+              baseVersion,
+              toDocumentMeta as (r: RowOf[typeof actualKind]) => unknown,
+            );
+          }),
+        );
+      }
       return map(await tx(me.id, (trx) => archiveRow(trx, kind, id, baseVersion, map)));
     });
   }
@@ -123,6 +144,17 @@ export function registerArchiveRoutes(app: FastifyInstance, db: Kysely<DB>): voi
     app.post(`/api/${path}/:id/unarchive`, async (request) => {
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
+      if (kind === 'document') {
+        const { row, movedToInbox, movedToRoot } = await tx(me.id, async (trx) => {
+          const actualKind = await switchableKindOf(trx, id);
+          return unarchiveRow(trx, actualKind, id);
+        });
+        return UnarchivedDocument.parse({
+          ...toDocumentMeta(row),
+          ...(movedToInbox ? { movedToInbox: true } : {}),
+          ...(movedToRoot ? { movedToRoot: true } : {}),
+        });
+      }
       const { row, movedToInbox, movedToRoot } = await tx(me.id, (trx) =>
         unarchiveRow(trx, kind, id),
       );

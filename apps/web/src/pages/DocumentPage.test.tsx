@@ -876,7 +876,7 @@ describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
       kind: 'task',
       version: sampleDoc().version + 1,
     });
-    expect(await screen.findByRole('tab', { name: 'Task', selected: true })).toBeVisible();
+    expect(screen.getByTestId('document-editor')).toBeVisible();
     expect(router.state.location.pathname).toBe(`/s/${S}/documents/${sampleDoc().id}`);
   });
 
@@ -908,12 +908,11 @@ describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
     return posts;
   }
 
-  it('a live change keeps the editor until collab saved the last edits', async () => {
+  it('a live type change keeps the document editor open and editable', async () => {
     docServer(sampleDoc());
     taskAfterChange();
     const { push, provider } = renderPage();
     await title();
-    act(() => provider().unsynced(1));
     push({
       type: 'entity.kind_changed',
       id: sampleDoc().id,
@@ -921,15 +920,10 @@ describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
       kind: 'task',
       version: sampleDoc().version + 1,
     });
-    // still the editor: one edit is not stored yet
-    await new Promise((r) => setTimeout(r, 50));
+    // stays in the document editor so the user can keep editing the entity's block document
     expect(screen.queryByRole('tab', { name: 'Task' })).toBeNull();
     expect(provider().destroyed).toBe(false);
-    // read only while it waits
-    expect(screen.getByTestId('document-editor')).toHaveAttribute('data-readonly', 'true');
-    expect(await title()).toHaveAttribute('readonly');
-    act(() => provider().unsynced(0));
-    expect(await screen.findByRole('tab', { name: 'Task', selected: true })).toBeVisible();
+    expect(screen.getByTestId('document-editor')).not.toHaveAttribute('data-readonly');
   });
 
   it('Change type from the page waits until collab saved every edit, then posts', async () => {
@@ -978,9 +972,8 @@ describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
     }
   });
 
-  it('collab closes the session (4403) after a type change: the panel in place, same URL', async () => {
+  it('collab closes the session (4403): shows no-access screen', async () => {
     docServer(sampleDoc());
-    taskAfterChange();
     server.use(
       http.post(`${API}/api/items/resolve`, () =>
         HttpResponse.json({
@@ -988,12 +981,22 @@ describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
         }),
       ),
     );
-    const { router, provider } = renderPage();
+    const { provider } = renderPage();
     await title();
     act(() => provider().close(4403, 'access_revoked'));
     act(() => provider().reject('forbidden'));
-    expect(await screen.findByRole('tab', { name: 'Task', selected: true })).toBeVisible();
-    expect(router.state.location.pathname).toBe(`/s/${S}/documents/${DOC}`);
+    expect(await screen.findByText('You don’t have access to this item')).toBeVisible();
+  });
+
+  it('places linked Project/Area chips and + Link on a dedicated second header row', async () => {
+    docServer(sampleDoc());
+    renderPage();
+    await title();
+    const header = screen.getByTestId('page-header');
+    const linksRow = screen.getByTestId('document-links');
+    expect(header.className).toContain('flex-col');
+    expect(linksRow.parentElement).toBe(header);
+    expect(header.children[1]).toBe(linksRow);
   });
 
   it('Change type and Create project / area are hidden for a viewer', async () => {

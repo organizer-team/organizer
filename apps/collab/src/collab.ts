@@ -441,7 +441,12 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
         const conns = connectionsWhere((c) => (c.context as CollabContext).userId === id);
         for (const c of conns) await recheck(c);
       });
-    } else if (type === 'document.deleted') {
+    } else if (
+      type === 'document.deleted' ||
+      type === 'task.deleted' ||
+      type === 'event.deleted' ||
+      type === 'inbox.deleted'
+    ) {
       enqueue(async () => {
         for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
           closeTrashed(c);
@@ -454,11 +459,20 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
           await recheck(c);
         }
       });
-    } else if (type === 'document.archived' || type === 'document.unarchived') {
+    } else if (
+      type === 'document.archived' ||
+      type === 'document.unarchived' ||
+      type === 'task.archived' ||
+      type === 'task.unarchived' ||
+      type === 'event.archived' ||
+      type === 'event.unarchived' ||
+      type === 'inbox.archived' ||
+      type === 'inbox.unarchived'
+    ) {
       // archived: read only for everyone; unarchived: writable again for editors and owners. On
       // archive the pending edits are stored first: made before the archive, they are accepted.
       enqueue(async () => {
-        if (type === 'document.archived') {
+        if (type.endsWith('.archived')) {
           await flushWhere((d) => parseDocumentName(d.name) === id);
         }
         for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {

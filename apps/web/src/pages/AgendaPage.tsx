@@ -784,18 +784,18 @@ function TaskRow({
   const [local, setLocal] = useState<{ row: AgendaTask; done: boolean } | null>(null);
   if (local !== null && local.row !== task) setLocal(null);
   const checked = local !== null && local.row === task ? local.done : task.done;
-  const time =
-    task.done || !task.dueDate
+  const time = task.done
+    ? task.completedAt
+      ? clock(task.completedAt)
+      : ''
+    : !task.dueDate
       ? ''
       : section === 'overdue'
         ? shortDate(task.dueDate)
         : section === 'today'
           ? 'Today'
           : '';
-  const status =
-    task.done && task.completedAt
-      ? `Done ${clock(task.completedAt)} by ${doneBy(task.completedBy)}`
-      : null;
+  const status = task.done && task.completedAt ? `Done by ${doneBy(task.completedBy)}` : null;
   const link = (
     <Link
       to={l.to}
@@ -1077,7 +1077,7 @@ function CompletionRow({
   const l = taskLink(completion.taskId);
   return (
     <RowShell
-      time=""
+      time={clock(completion.completedAt)}
       marker={
         canEdit ? (
           <CompletionMark completion={completion} spaceId={spaceId} />
@@ -1103,10 +1103,7 @@ function CompletionRow({
           {repeatIcon}
         </>
       }
-      metaText={meta(
-        `Done ${clock(completion.completedAt)} by ${doneBy(completion.completedBy)}`,
-        locationOf(completion),
-      )}
+      metaText={meta(`Done by ${doneBy(completion.completedBy)}`, locationOf(completion))}
     />
   );
 }
