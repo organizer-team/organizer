@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-12-31 · Update ask-sheet visual snapshots for seamless dialog inputs
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/__screenshots__/visual.spec.ts/ask-sheet-390.png`, `apps/web/e2e/__screenshots__/visual.spec.ts/ask-sheet-1440.png`: regenerated visual snapshots for `AskDateDialog` after removing visible borders and highlights from dialog input fields (#1).
+
+**Verified**
+
+- `pnpm --filter @organizer/web e2e e2e/visual.spec.ts -g "ask sheet"` (exit 0; `3 passed (6.1s)`)
+
+**Open**
+
+- None.
+
+## 2026-12-31 · Stage 2 improvements: seamless inputs (#1), wrapping document titles (#17), breadcrumbs (#18)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/components/ui/field.tsx`, `apps/web/src/styles.css`, `apps/web/src/pages/DocumentPage.tsx` (#1): removed visible borders, outlines, box-shadows / focus rings, and background/border color highlights in default, hover, and focused states for document editor inputs (`DocumentTitle`, `DocumentDescription`), `inlineFrame`, and dialog/panel fields (`[data-panel-fields]` and `[data-sheet-content]`, leaving `[data-popover]` controls intact), seamless across Calm/Vivid × Light/Dark themes and mobile/desktop viewports.
+- `apps/web/src/pages/DocumentPage.tsx` (#17): switched `DocumentTitle` from single-line `TextInput` to auto-growing `TitleArea` (`variant="bare"`) so long document titles wrap onto multiple lines instead of scrolling horizontally.
+- `apps/web/src/pages/DocumentPage.tsx` (#18): updated `DocumentBreadcrumb` (`row` and `topBar` variants) to keep the source/path (`shrink-0`) visible and truncate only the document title (`min-w-0 flex-1 truncate`) with an ellipsis.
+- `apps/web/src/components/ui/controls.test.tsx`, `apps/web/src/pages/DocumentPage.test.tsx`, `apps/web/e2e/panel-fields.spec.ts`, `apps/web/e2e/documents.spec.ts`: updated existing tests and visual snapshots (`document.png`, `document-1920.png`) and added unit and Playwright e2e coverage for seamless inputs across Calm/Vivid × Light/Dark themes, multi-line title wrapping, and breadcrumb truncation on 390 px and 1440 px viewports.
+
+**Verified**
+
+- `pnpm lint` (exit 0)
+- `pnpm typecheck` (exit 0)
+- `pnpm format:check` (exit 0)
+- `pnpm --filter @organizer/web test` (exit 0; `65 passed (65)`, `971 passed (971)`)
+- `pnpm --filter @organizer/web e2e e2e/documents.spec.ts e2e/panel-fields.spec.ts` (exit 0; `15 passed`)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Fix hardcoded date in `SendTo.test.tsx`
 
 Not committed yet.

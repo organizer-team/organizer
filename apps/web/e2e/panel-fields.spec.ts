@@ -64,7 +64,9 @@ for (const [width, height] of [[390, 844]] as const)
 test.describe('1440 px', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('no border or fill at rest; the focus ring on keyboard focus', async ({ page }) => {
+  test('no border, fill, outline, or box-shadow in default, hover, and focused states', async ({
+    page,
+  }) => {
     const sheet = await openTask(page);
     const status = sheet.getByRole('combobox', { name: 'Status' });
     const look = () =>
@@ -74,18 +76,23 @@ test.describe('1440 px', () => {
           border: cs.borderLeftColor,
           background: cs.backgroundColor,
           outline: cs.outlineStyle,
+          shadow: cs.boxShadow,
         };
       });
-    const rest = await look();
-    expect(rest.border).toBe('rgba(0, 0, 0, 0)');
-    expect(rest.background).toBe('rgba(0, 0, 0, 0)');
+    const expectSeamless = (state: Awaited<ReturnType<typeof look>>) => {
+      expect(state.border).toBe('rgba(0, 0, 0, 0)');
+      expect(state.background).toBe('rgba(0, 0, 0, 0)');
+      expect(state.outline).toBe('none');
+      expect(state.shadow).toBe('none');
+    };
+    expectSeamless(await look());
+    await status.hover();
+    expectSeamless(await look());
     await status.focus();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     await expect(status).toBeFocused();
-    // the fill fades in (transition-colors)
-    await expect.poll(async () => (await look()).background).not.toBe('rgba(0, 0, 0, 0)');
-    expect((await look()).outline).toBe('solid');
+    expectSeamless(await look());
   });
 
   test('a long title wraps and grows (no clipping, no inner scroll)', async ({ page }) => {

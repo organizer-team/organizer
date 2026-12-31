@@ -112,43 +112,40 @@
   }
 }
 
-/* Item panel fields (task, event and Inbox panels, 2026-12-29): no border or fill at rest, only the
-   value or the placeholder; no inner horizontal padding, so every field's text starts on the
-   panel's content edge, under the title. Hover and focus show a subtle fill that reaches 6 px
-   outside the box (a spread shadow of the same colour), so the text never moves; keyboard focus
-   keeps the focus ring around that fill. Unlayered, so it wins over the controls' utilities.
-   Selects keep their chevron and date/time fields their native icon; a leading icon is dropped. */
-[data-panel-fields] [data-control='field']:not([data-popover] *) {
+/* Dialog and item panel fields (task, event, Inbox panels and modal dialogs): seamless in default,
+   hover, and focused states — no visible border, outline, box-shadow / focus ring, or background
+   highlight. Unlayered, so it wins over the controls' utilities. Item panels ([data-panel-fields])
+   also drop inner left padding and leading icons so every field's text starts on the panel's
+   content edge, under the title. Popovers ([data-popover], e.g. the repeat editor) keep their
+   framed controls. */
+[data-panel-fields] [data-control='field']:not([data-popover] *),
+[data-sheet-content] [data-control='field']:not([data-popover] *) {
   border-color: transparent;
   background-color: transparent;
-  padding-left: 0;
   box-shadow: none;
-}
-[data-panel-fields] [data-control='field']:not(:disabled):not([data-popover] *):hover,
-[data-panel-fields] [data-control='field']:not(:disabled):not([data-popover] *):focus,
-[data-panel-fields] [data-control='field'][aria-expanded='true']:not([data-popover] *) {
-  background-color: var(--surface);
-  box-shadow: 0 0 0 6px var(--surface);
-}
-[data-panel-fields] input[data-control='field']:read-only:not([data-popover] *):hover,
-[data-panel-fields] textarea[data-control='field']:read-only:not([data-popover] *):hover {
-  background-color: transparent;
-  box-shadow: none;
-}
-[data-panel-fields] [data-control='field']:not([data-popover] *):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 6px;
-}
-/* a title's ring only for keyboard focus (the last input was a key press, `TitleArea`): a title
-   focused by a click, or autofocused after a click, shows no frame */
-/* prettier-ignore */
-[data-panel-fields] [data-title-field]:not([data-keyboard-focus]):not([data-popover] *):focus-visible {
   outline: none;
 }
-[data-panel-fields] [data-control='field'][aria-invalid='true']:not([data-popover] *) {
-  box-shadow:
-    0 0 0 6px var(--surface),
-    0 0 0 7px var(--danger);
+[data-panel-fields] [data-control='field']:not([data-popover] *) {
+  padding-left: 0;
+}
+[data-panel-fields]
+  [data-control='field']:not([data-popover] *):is(
+    :hover,
+    :focus,
+    :focus-visible,
+    [aria-expanded='true']
+  ),
+[data-sheet-content]
+  [data-control='field']:not([data-popover] *):is(
+    :hover,
+    :focus,
+    :focus-visible,
+    [aria-expanded='true']
+  ) {
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  outline: none;
 }
 [data-panel-fields] [data-control='field'] [data-field-icon]:not([data-popover] *),
 [data-panel-fields] [data-field-icon]:has(+ [data-control='field']):not([data-popover] *) {

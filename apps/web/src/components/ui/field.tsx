@@ -28,12 +28,12 @@ const withIcon = 'pl-[35px]';
 const iconClass = 'pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted';
 
 /**
- * The borderless "inline edit" look (a title in a sheet, a document or a project page): the same
- * padding and a transparent border, so the text sits where it sits in any other field; the border
- * and the fill show on hover and focus only, so nothing moves.
+ * The borderless "inline edit" look (a title in a sheet, a document or a project page): seamless
+ * in default, hover, and focused states with no visible border, outline, box-shadow, or background
+ * highlight.
  */
 export const inlineFrame =
-  'w-full rounded-lg border border-transparent bg-transparent px-[11px] py-1 text-ink transition-colors placeholder:text-muted hover:border-border hover:bg-surface-raised focus:border-border-strong focus:bg-surface-raised focus:outline-none read-only:hover:border-transparent read-only:hover:bg-transparent';
+  'w-full rounded-lg border border-transparent bg-transparent px-[11px] py-1 text-ink shadow-none outline-none transition-colors placeholder:text-muted hover:border-transparent hover:bg-transparent focus:border-transparent focus:bg-transparent focus:outline-none focus-visible:outline-none';
 
 /** Inside a compound frame that already has the border and the padding (the Inbox quick add). */
 export const bareFrame =
