@@ -3232,7 +3232,8 @@ returns int
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_e entities;
-  v_state text;
+  v_deleted timestamptz;
+  v_archived timestamptz;
   v_doc documents;
   v_contributors uuid[];
 begin
@@ -3242,10 +3243,6 @@ begin
   select * into v_e from entities e
    where e.id = p_doc and e.kind in ('document', 'task', 'event', 'inbox') for update;
   if v_e.id is null then
-    raise exception 'document not found' using errcode = 'P0002';
-  end if;
-  v_state := item_state(v_e.kind::text::entity_type, v_e.id);
-  if v_state is null or v_state not in ('live', 'archived') then
     raise exception 'document not found' using errcode = 'P0002';
   end if;
   if p_restored_from_version is not null and not exists (
@@ -3269,7 +3266,13 @@ begin
   select * into v_doc from documents where id = p_doc for update;
 
   if v_e.kind <> 'document' then
-    if v_state = 'archived' then
+    execute format('select deleted_at, archived_at from public.%I where id = $1 and not dormant for update',
+                   entity_table(v_e.kind::text::entity_type))
+      into v_deleted, v_archived using p_doc;
+    if not found or v_deleted is not null then
+      raise exception 'document not found' using errcode = 'P0002';
+    end if;
+    if v_archived is not null then
       if p_restored_from_version is not null then
         raise exception 'document is archived' using errcode = 'P0002';
       end if;
