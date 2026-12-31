@@ -258,7 +258,7 @@ for (const width of [1440, 1920])
 const headerPages: [string, string[]][] = [
   [`${S}/inbox`, ['File all ready · 4', 'Select']],
   [`${S}/agenda`, ['Open Calendar']],
-  [`${S}/tasks`, ['New task']],
+  [`${S}/tasks`, ['Select', 'New task']],
   [`${S}/projects`, ['New project']],
   [`${S}/areas`, ['New area']],
   [`${S}/projects/${e2eProject(1, 'Move house').id}`, ['Complete', 'Actions for Move house']],

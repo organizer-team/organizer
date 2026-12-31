@@ -5,20 +5,43 @@ import { useHighlightItem } from '../lib/highlight.ts';
 import type { SendableItem } from '../lib/send-to.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
-import { ArrowDownUp, MoreHorizontal } from 'lucide-react';
+import {
+  ArrowDownUp,
+  Calendar,
+  ChevronDown,
+  ListChecks,
+  MoreHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { homeChipLabel } from '../api/storage.ts';
 import { useMe } from '../api/hooks.ts';
-import { itemsOf, useCounts, useMembers, useProjectsList } from '../api/para.ts';
+import { itemsOf, useAreasList, useCounts, useMembers, useProjectsList } from '../api/para.ts';
 import { useSetTaskStatus } from '../api/task.ts';
-import { useTasksList, useToggleTask, type TaskFilters, type TaskSort } from '../api/tasks.ts';
+import {
+  dayAfter,
+  useBatchTasks,
+  useTasksList,
+  useToggleTask,
+  useTomorrowTasksCount,
+  type TaskBatchAction,
+  type TaskFilters,
+  type TaskSort,
+} from '../api/tasks.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { LoadMore } from '../components/SortableList.tsx';
 import { AskDateDialog, statusLabels } from '../components/task/AskDateDialog.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
-import { Button, pillClass, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
+import {
+  Button,
+  HeaderAction,
+  pillClass,
+  segmentedGroup,
+  segmentedItem,
+} from '../components/ui/button.tsx';
 import {
   ActionMenu,
   ActionMenuItem,
@@ -32,6 +55,7 @@ import { useCanEdit } from '../lib/role.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
 import { FitChips } from '../components/ui/fit-chips.tsx';
 import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
+import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { cn } from '../lib/utils.ts';
 import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { NewButton } from '../components/ui/new-button.tsx';
@@ -70,16 +94,32 @@ const defaultOrder: Record<TaskSort, SortOrder> = {
   updated: 'desc',
   created: 'desc',
 };
+export type TaskGroupBy = 'status' | 'assignee' | 'project' | 'due' | 'none';
+const groupByValues: TaskGroupBy[] = ['status', 'assignee', 'project', 'due', 'none'];
+const groupByLabels: Record<TaskGroupBy, string> = {
+  status: 'Status',
+  assignee: 'Assignee',
+  project: 'Project',
+  due: 'Due date',
+  none: 'None',
+};
+
 interface TasksPrefs {
   sort: TaskSort;
   order: SortOrder;
   view: 'compact' | 'descriptions';
+  groupBy: TaskGroupBy;
+  overdue: boolean;
+  today: boolean;
+  tomorrow: boolean;
   /** Status ▾ (empty: all). "Hide done" is To do + In progress. */
   statuses: TaskStatus[];
   /** Assignee ▾: user ids, `me`, `none`, `former` (empty: anyone). */
   assignees: string[];
   /** Project ▾ (null: any). */
   projectId: string | null;
+  /** Area ▾ (null: any). */
+  areaId: string | null;
 }
 
 const statusValues: TaskStatus[] = ['todo', 'in_progress', 'done'];
@@ -92,15 +132,24 @@ function parsePrefs(raw: unknown): TasksPrefs {
       r.hideDone === true
       ? (['todo', 'in_progress'] as TaskStatus[])
       : [];
+  const projectId = typeof r.projectId === 'string' ? r.projectId : null;
+  const areaId = projectId === null && typeof r.areaId === 'string' ? r.areaId : null;
   return {
     sort: sorts.includes(r.sort as TaskSort) ? (r.sort as TaskSort) : 'due',
     order: r.order === 'asc' || r.order === 'desc' ? r.order : 'asc',
     view: r.view === 'descriptions' ? 'descriptions' : 'compact',
+    groupBy: groupByValues.includes(r.groupBy as TaskGroupBy)
+      ? (r.groupBy as TaskGroupBy)
+      : 'status',
+    overdue: r.overdue === true,
+    today: r.today === true,
+    tomorrow: r.tomorrow === true,
     statuses: statuses.length === 3 ? [] : statuses,
     assignees: Array.isArray(r.assignees)
       ? (r.assignees as unknown[]).filter((v): v is string => typeof v === 'string').slice(0, 50)
       : [],
-    projectId: typeof r.projectId === 'string' ? r.projectId : null,
+    projectId,
+    areaId,
   };
 }
 
@@ -126,13 +175,14 @@ function TasksContent({ spaceId }: { spaceId: string }) {
   const [prefs, setPrefs] = useListPrefs(tasksPrefsKey(spaceId), (raw) =>
     raw === null && legacy ? legacy : parsePrefs(raw),
   );
-  const [quick, setQuick] = useState({ overdue: false, today: false });
   const narrow = useNarrow();
   const me = useMe();
   const members = useMembers(spaceId);
   const counts = useCounts(spaceId);
   const projects = useProjectsList(spaceId, { status: 'active', sort: 'title', order: 'asc' });
   const projectList = itemsOf(projects.data);
+  const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' });
+  const areaList = itemsOf(areas.data);
   // a stored project that is no longer active in this space: the filter is dropped
   const projectGone =
     prefs.projectId !== null &&
@@ -142,6 +192,15 @@ function TasksContent({ spaceId }: { spaceId: string }) {
   useEffect(() => {
     if (projectGone) setPrefs({ projectId: null });
   }, [projectGone, setPrefs]);
+  // a stored area that is no longer in this space: the filter is dropped
+  const areaGone =
+    prefs.areaId !== null &&
+    areas.isSuccess &&
+    !areas.hasNextPage &&
+    !areaList.some((a) => a.id === prefs.areaId);
+  useEffect(() => {
+    if (areaGone) setPrefs({ areaId: null });
+  }, [areaGone, setPrefs]);
   // stored assignee ids that are not current members of this space are dropped
   const memberIds = members.isSuccess ? new Set(members.data.map((m) => m.userId)) : null;
   const assignees = memberIds
@@ -152,31 +211,124 @@ function TasksContent({ spaceId }: { spaceId: string }) {
     if (assigneesGone) setPrefs({ assignees });
   });
   const filters: TaskFilters = {
-    ...quick,
+    overdue: prefs.overdue,
+    today: prefs.today,
+    tomorrow: prefs.tomorrow,
     sort: prefs.sort,
     order: prefs.order,
     statuses: prefs.statuses,
     assignees,
     projectId: projectGone ? null : prefs.projectId,
+    areaId: areaGone ? null : prefs.areaId,
   };
   const list = useTasksList(spaceId, filters);
+  const tomorrowCount = useTomorrowTasksCount(spaceId);
   const canEdit = useCanEdit(spaceId);
   const toggle = useToggleTask(spaceId);
+  const batch = useBatchTasks(spaceId);
+  const sendTo = useOptionalSendTo();
   const [asking, setAsking] = useState<TaskListEntry | null>(null);
-  const items = itemsOf<TaskListEntry>(list.data);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
+
+  const today = todayLocal();
+  const tomorrow = dayAfter(today);
+  const rawItems = itemsOf<TaskListEntry>(list.data);
+  // Overdue + Tomorrow (without Today): the API returns dueBefore=tomorrow; exclude today's tasks.
+  const items =
+    prefs.overdue && prefs.tomorrow && !prefs.today
+      ? rawItems.filter((t) => t.dueDate !== today)
+      : rawItems;
+
+  const ids = items.map((t) => t.id);
+  const shownIds = new Set(ids);
+  const selection = items.filter((t) => selected.has(t.id));
+  const selecting = canEdit && selectMode;
+  const allSelected = items.length > 0 && selection.length === items.length;
+
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      setSelected(new Set());
+      setSelectMode(false);
+      setLastSelectedId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectMode]);
+
+  const leaveSelection = () => {
+    setSelected(new Set());
+    setSelectMode(false);
+    setLastSelectedId(null);
+  };
+
+  const toggleSelect = (id: string, shift: boolean) => {
+    setSelected((old) => {
+      const next = new Set(old);
+      if (shift && lastSelectedId && shownIds.has(lastSelectedId)) {
+        const a = ids.indexOf(lastSelectedId);
+        const b = ids.indexOf(id);
+        if (a !== -1 && b !== -1) {
+          const [start, end] = a < b ? [a, b] : [b, a];
+          for (let i = start; i <= end; i += 1) {
+            const target = ids[i];
+            if (target) next.add(target);
+          }
+          return next;
+        }
+      }
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setLastSelectedId(id);
+  };
+
+  const runBatch = async (action: TaskBatchAction) => {
+    if (selection.length === 0) return;
+    const targets = selection.map((t) => ({ id: t.id, version: t.version }));
+    const res = await batch.mutateAsync({ tasks: targets, action });
+    if (res.failed.length > 0) {
+      setSelected(new Set(res.failed));
+      showUpdateFailed();
+    } else {
+      leaveSelection();
+      const noun = res.succeeded === 1 ? 'task' : 'tasks';
+      if (action.kind === 'delete') showToast(`Deleted ${res.succeeded} ${noun}`);
+      else if (action.kind === 'status')
+        showToast(`Updated ${res.succeeded} ${noun} to ${statusLabels[action.status]}`);
+      else showToast(`Updated due date for ${res.succeeded} ${noun}`);
+    }
+  };
+
   const dir = directionLabels[prefs.sort];
   const navigate = useNavigate();
   const base = `/s/${spaceId}/tasks`;
   const link = usePanelLink(base);
   const filtered =
-    quick.overdue ||
-    quick.today ||
+    prefs.overdue ||
+    prefs.today ||
+    prefs.tomorrow ||
+    prefs.groupBy !== 'status' ||
     prefs.statuses.length > 0 ||
     assignees.length > 0 ||
-    filters.projectId !== null;
+    filters.projectId !== null ||
+    filters.areaId !== null;
   const clearFilters = () => {
-    setQuick({ overdue: false, today: false });
-    setPrefs({ statuses: [], assignees: [], projectId: null });
+    setPrefs({
+      overdue: false,
+      today: false,
+      tomorrow: false,
+      groupBy: 'status',
+      statuses: [],
+      assignees: [],
+      projectId: null,
+      areaId: null,
+    });
   };
   const openCount = items.filter((t) => t.status !== 'done').length;
 
@@ -196,19 +348,33 @@ function TasksContent({ spaceId }: { spaceId: string }) {
     else toggle.mutate({ task });
   };
 
-  const chip = (label: string, key: keyof typeof quick, count: number | undefined) => (
+  const chip = (
+    label: string,
+    key: 'overdue' | 'today' | 'tomorrow',
+    count: number | undefined,
+  ) => (
     <Button
       variant={null}
       size={null}
       type="button"
-      className={pillClass(quick[key])}
-      aria-pressed={quick[key]}
-      onClick={() => setQuick((q) => ({ ...q, [key]: !q[key] }))}
+      className={pillClass(prefs[key])}
+      aria-pressed={prefs[key]}
+      onClick={() => setPrefs({ [key]: !prefs[key] })}
     >
       {label}
       {count !== undefined && ` · ${count}`}
     </Button>
   );
+
+  const sendableTask = (t: TaskListEntry): SendableItem => ({
+    type: 'task',
+    id: t.id,
+    title: t.title,
+    version: t.version,
+    home: t.home,
+    folderId: t.folderId,
+    date: t.dueDate,
+  });
 
   return (
     <PanelLayout base={base}>
@@ -216,11 +382,25 @@ function TasksContent({ spaceId }: { spaceId: string }) {
         <PageHeader
           title="Tasks"
           actions={
-            <NewButton
-              label="New task"
-              canEdit={canEdit}
-              onClick={() => void navigate(`${base}/new`, { state: { panel: true } })}
-            />
+            <>
+              {canEdit &&
+                (selecting ? (
+                  <HeaderAction onClick={leaveSelection}>
+                    <X aria-hidden="true" />
+                    Cancel selection
+                  </HeaderAction>
+                ) : (
+                  <HeaderAction onClick={() => setSelectMode(true)}>
+                    <ListChecks aria-hidden="true" />
+                    Select
+                  </HeaderAction>
+                ))}
+              <NewButton
+                label="New task"
+                canEdit={canEdit}
+                onClick={() => void navigate(`${base}/new`, { state: { panel: true } })}
+              />
+            </>
           }
         />
         {narrow ? (
@@ -247,6 +427,15 @@ function TasksContent({ spaceId }: { spaceId: string }) {
               },
               {
                 kind: 'choice',
+                id: 'groupBy',
+                label: 'Group by',
+                options: groupByValues.map((v) => ({ value: v, label: groupByLabels[v] })),
+                value: prefs.groupBy,
+                defaultValue: 'status',
+                onChange: (v) => setPrefs({ groupBy: v as TaskGroupBy }),
+              },
+              {
+                kind: 'choice',
                 id: 'view',
                 label: 'View',
                 options: [
@@ -264,16 +453,23 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                   {
                     id: 'overdue',
                     label: 'Overdue',
-                    on: quick.overdue,
+                    on: prefs.overdue,
                     count: counts.data?.tasksOverdue,
-                    onChange: (on) => setQuick((q) => ({ ...q, overdue: on })),
+                    onChange: (on) => setPrefs({ overdue: on }),
                   },
                   {
                     id: 'today',
                     label: 'Today',
-                    on: quick.today,
+                    on: prefs.today,
                     count: counts.data?.tasksToday,
-                    onChange: (on) => setQuick((q) => ({ ...q, today: on })),
+                    onChange: (on) => setPrefs({ today: on }),
+                  },
+                  {
+                    id: 'tomorrow',
+                    label: 'Tomorrow',
+                    on: prefs.tomorrow,
+                    count: tomorrowCount.data,
+                    onChange: (on) => setPrefs({ tomorrow: on }),
                   },
                   {
                     id: 'mine',
@@ -311,8 +507,24 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                 options: projectList.map((p) => ({ value: p.id, label: p.title })),
                 selected: filters.projectId ? [filters.projectId] : [],
                 // one project at a time: the newest pick wins
-                onChange: (v) => setPrefs({ projectId: v.at(-1) ?? null }),
+                onChange: (v) => {
+                  const next = v.at(-1) ?? null;
+                  setPrefs({ projectId: next, ...(next ? { areaId: null } : {}) });
+                },
                 empty: projects.isPending ? 'Loading…' : 'No active projects.',
+              },
+              {
+                kind: 'multi',
+                id: 'area',
+                label: 'Area',
+                options: areaList.map((a) => ({ value: a.id, label: a.title })),
+                selected: filters.areaId ? [filters.areaId] : [],
+                // one area at a time: the newest pick wins
+                onChange: (v) => {
+                  const next = v.at(-1) ?? null;
+                  setPrefs({ areaId: next, ...(next ? { projectId: null } : {}) });
+                },
+                empty: areas.isPending ? 'Loading…' : 'No areas.',
               },
             ]}
             onReset={clearFilters}
@@ -345,6 +557,22 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                 <ArrowDownUp aria-hidden="true" />
                 {dir[prefs.order]}
               </Button>
+              <ActionMenu
+                label="Group by"
+                className="min-w-44"
+                trigger={
+                  <Button variant="secondary" size="sm">
+                    Group: {groupByLabels[prefs.groupBy]}
+                    <ChevronDown aria-hidden="true" className="size-3.5" />
+                  </Button>
+                }
+              >
+                {groupByValues.map((v) => (
+                  <ActionMenuItem key={v} onSelect={() => setPrefs({ groupBy: v })}>
+                    {groupByLabels[v]}
+                  </ActionMenuItem>
+                ))}
+              </ActionMenu>
               <div role="group" aria-label="View" className={cn('ml-auto', segmentedGroup)}>
                 <Button
                   variant="ghost"
@@ -375,6 +603,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
             >
               {chip('Overdue', 'overdue', counts.data?.tasksOverdue)}
               {chip('Today', 'today', counts.data?.tasksToday)}
+              {chip('Tomorrow', 'tomorrow', tomorrowCount.data)}
               <Button
                 variant={null}
                 size={null}
@@ -408,8 +637,21 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                 name="Project"
                 options={projectList.map((p) => ({ value: p.id, label: p.title }))}
                 selected={filters.projectId ? [filters.projectId] : []}
-                onChange={(v) => setPrefs({ projectId: v[0] ?? null })}
+                onChange={(v) => {
+                  const next = v[0] ?? null;
+                  setPrefs({ projectId: next, ...(next ? { areaId: null } : {}) });
+                }}
                 empty={projects.isPending ? 'Loading…' : 'No active projects.'}
+              />
+              <FilterMenu
+                name="Area"
+                options={areaList.map((a) => ({ value: a.id, label: a.title }))}
+                selected={filters.areaId ? [filters.areaId] : []}
+                onChange={(v) => {
+                  const next = v[0] ?? null;
+                  setPrefs({ areaId: next, ...(next ? { projectId: null } : {}) });
+                }}
+                empty={areas.isPending ? 'Loading…' : 'No areas.'}
               />
               {filtered && (
                 <Button variant="ghost" size="sm" onClick={clearFilters}>
@@ -424,7 +666,13 @@ function TasksContent({ spaceId }: { spaceId: string }) {
           <div className="mt-4">
             <QuickAddTask
               spaceId={spaceId}
-              defaults={quick.today ? { dueDate: todayLocal() } : {}}
+              defaults={
+                prefs.today && !prefs.tomorrow
+                  ? { dueDate: today }
+                  : prefs.tomorrow && !prefs.today
+                    ? { dueDate: tomorrow }
+                    : {}
+              }
               onOpen={(t) => {
                 const l = link(t.id);
                 void navigate(l.to, { state: l.state, replace: l.replace });
@@ -464,8 +712,12 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                 <TaskGroups
                   spaceId={spaceId}
                   items={items}
+                  groupBy={prefs.groupBy}
                   canEdit={canEdit}
                   descriptions={prefs.view === 'descriptions'}
+                  selecting={selecting}
+                  selected={selected}
+                  onToggleSelect={toggleSelect}
                   onCheck={onCheck}
                 />
               )}
@@ -476,6 +728,103 @@ function TasksContent({ spaceId }: { spaceId: string }) {
             loading={list.isFetchingNextPage}
             onLoad={() => void list.fetchNextPage()}
           />
+          {selecting && (
+            <div
+              role="toolbar"
+              aria-label="Selection"
+              className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-2 rounded-[14px] border border-border-strong bg-surface-raised px-3 py-2 text-sm shadow-[0_12px_32px_color-mix(in_srgb,var(--ink)_16%,transparent)]"
+            >
+              <label className="flex min-h-9 items-center gap-2 px-1">
+                <Checkbox
+                  checked={allSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = selection.length > 0 && !allSelected;
+                  }}
+                  onChange={() => setSelected(allSelected ? new Set() : new Set(ids))}
+                />
+                Select all
+              </label>
+              <span aria-live="polite" className="mr-auto text-muted">
+                {selection.length} selected
+              </span>
+              <ActionMenu
+                label="Set status"
+                className="min-w-40"
+                trigger={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={selection.length === 0 || batch.isPending}
+                  >
+                    Status
+                    <ChevronDown aria-hidden="true" className="size-3.5" />
+                  </Button>
+                }
+              >
+                {statusValues.map((status) => (
+                  <ActionMenuItem
+                    key={status}
+                    onSelect={() => void runBatch({ kind: 'status', status })}
+                  >
+                    {statusLabels[status]}
+                  </ActionMenuItem>
+                ))}
+              </ActionMenu>
+              <ActionMenu
+                label="Set due date"
+                className="min-w-40"
+                trigger={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={selection.length === 0 || batch.isPending}
+                  >
+                    <Calendar aria-hidden="true" />
+                    Due date
+                  </Button>
+                }
+              >
+                <ActionMenuItem onSelect={() => void runBatch({ kind: 'dueDate', dueDate: today })}>
+                  Today
+                </ActionMenuItem>
+                <ActionMenuItem
+                  onSelect={() => void runBatch({ kind: 'dueDate', dueDate: tomorrow })}
+                >
+                  Tomorrow
+                </ActionMenuItem>
+                <ActionMenuItem onSelect={() => void runBatch({ kind: 'dueDate', dueDate: null })}>
+                  No due date
+                </ActionMenuItem>
+              </ActionMenu>
+              {sendTo && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={selection.length === 0 || batch.isPending}
+                  onClick={() => sendTo.openSendToMenu(selection.map(sendableTask))}
+                >
+                  Send to…
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={selection.length === 0 || batch.isPending}
+                onClick={() => void runBatch({ kind: 'delete' })}
+              >
+                <Trash2 aria-hidden="true" />
+                Delete
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Clear selection (Esc)"
+                onClick={leaveSelection}
+              >
+                <X aria-hidden="true" />
+              </Button>
+            </div>
+          )}
         </section>
         <AskDateDialog
           task={asking}
@@ -490,22 +839,103 @@ function TasksContent({ spaceId }: { spaceId: string }) {
   );
 }
 
-/** Rows with a group header wherever the status changes (the server sorts by status first). */
+interface TaskGroup {
+  key: string;
+  label: string;
+  rows: TaskListEntry[];
+}
+
+function buildGroups(items: TaskListEntry[], groupBy: TaskGroupBy): TaskGroup[] {
+  if (groupBy === 'none') {
+    return [{ key: 'all', label: '', rows: items }];
+  }
+  if (groupBy === 'status') {
+    const groups: TaskGroup[] = [];
+    for (const t of items) {
+      const last = groups.at(-1);
+      if (last && last.key === t.status) last.rows.push(t);
+      else groups.push({ key: t.status, label: statusLabels[t.status], rows: [t] });
+    }
+    return groups;
+  }
+  if (groupBy === 'assignee') {
+    const map = new Map<string, TaskGroup>();
+    for (const t of items) {
+      const key = t.assignee ? t.assignee.id : 'unassigned';
+      const label = t.assignee ? t.assignee.name : 'Unassigned';
+      const existing = map.get(key);
+      if (existing) existing.rows.push(t);
+      else map.set(key, { key, label, rows: [t] });
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === 'unassigned') return 1;
+      if (b.key === 'unassigned') return -1;
+      return a.label.localeCompare(b.label);
+    });
+  }
+  if (groupBy === 'project') {
+    const map = new Map<string, TaskGroup>();
+    for (const t of items) {
+      const proj = t.links.find((l) => l.kind === 'project');
+      const key = proj ? proj.id : 'no-project';
+      const label = proj ? proj.title : 'No project';
+      const existing = map.get(key);
+      if (existing) existing.rows.push(t);
+      else map.set(key, { key, label, rows: [t] });
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === 'no-project') return 1;
+      if (b.key === 'no-project') return -1;
+      return a.label.localeCompare(b.label);
+    });
+  }
+  // groupBy === 'due'
+  const today = todayLocal();
+  const tomorrow = dayAfter(today);
+  const buckets: { key: string; label: string; rows: TaskListEntry[] }[] = [
+    { key: 'overdue', label: 'Overdue', rows: [] },
+    { key: 'today', label: 'Today', rows: [] },
+    { key: 'tomorrow', label: 'Tomorrow', rows: [] },
+    { key: 'upcoming', label: 'Upcoming', rows: [] },
+    { key: 'past', label: 'Earlier', rows: [] },
+    { key: 'no-date', label: 'No due date', rows: [] },
+  ];
+  const byKey = new Map(buckets.map((b) => [b.key, b]));
+  for (const t of items) {
+    if (t.dueDate === null) byKey.get('no-date')!.rows.push(t);
+    else if (t.dueDate === today) byKey.get('today')!.rows.push(t);
+    else if (t.dueDate === tomorrow) byKey.get('tomorrow')!.rows.push(t);
+    else if (t.dueDate > tomorrow) byKey.get('upcoming')!.rows.push(t);
+    else if (!t.done) byKey.get('overdue')!.rows.push(t);
+    else byKey.get('past')!.rows.push(t);
+  }
+  return buckets.filter((b) => b.rows.length > 0);
+}
+
+/** Rows grouped by status (default), assignee, project, due date, or ungrouped. */
 export function TaskGroups({
   spaceId,
   items,
+  groupBy = 'status',
   canEdit,
   descriptions,
+  selecting = false,
+  selected,
+  onToggleSelect,
   onCheck,
 }: {
   spaceId: string;
   items: TaskListEntry[];
+  groupBy?: TaskGroupBy;
   canEdit: boolean;
   descriptions: boolean;
+  selecting?: boolean;
+  selected?: Set<string>;
+  onToggleSelect?: (id: string, shift: boolean) => void;
   onCheck: (t: TaskListEntry) => void;
 }) {
-  // Group by the status the server sorted by: an optimistic check changes only `done`, so the row
-  // stays in place until the refetch.
+  // Group by the chosen field; in default status mode, an optimistic check changes only `done`, so
+  // the row stays in place until the refetch.
   const link = usePanelLink(`/s/${spaceId}/tasks`);
   const setStatus = useSetTaskStatus(spaceId);
   const itemMenu = useItemMenu(spaceId);
@@ -527,23 +957,20 @@ export function TaskGroups({
       return hit ? [sendableTask(hit)] : [];
     },
   });
-  const groups: { status: TaskStatus; rows: TaskListEntry[] }[] = [];
-  for (const t of items) {
-    const last = groups.at(-1);
-    if (last && last.status === t.status) last.rows.push(t);
-    else groups.push({ status: t.status, rows: [t] });
-  }
+  const groups = buildGroups(items, groupBy);
   return (
     <div className="flex flex-col gap-6">
       {itemMenu.dialog}
       {groups.map((g, i) => (
-        <Fragment key={`${g.status}-${i}`}>
+        <Fragment key={`${g.key}-${i}`}>
           <div>
-            <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
-              {statusLabels[g.status]} <span className="font-normal">{g.rows.length}</span>
-            </h2>
+            {g.label !== '' && (
+              <h2 className="mb-2 text-xs font-semibold tracking-wider text-muted uppercase">
+                {g.label} <span className="font-normal">{g.rows.length}</span>
+              </h2>
+            )}
             <ul
-              aria-label={statusLabels[g.status]}
+              aria-label={g.label || 'Tasks'}
               className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
             >
               {g.rows.map((t) => (
@@ -553,6 +980,9 @@ export function TaskGroups({
                   task={t}
                   canEdit={canEdit}
                   descriptions={descriptions}
+                  selecting={selecting}
+                  isSelected={selected?.has(t.id) ?? false}
+                  onToggleSelect={onToggleSelect}
                   onCheck={onCheck}
                   onActivate={() => setActiveId(t.id)}
                   onDragStart={(e) => sendTo?.startDrag([sendableTask(t)], e)}
@@ -596,6 +1026,9 @@ function TaskRow({
   task,
   canEdit,
   descriptions,
+  selecting,
+  isSelected,
+  onToggleSelect,
   onCheck,
   onActivate,
   onDragStart,
@@ -607,6 +1040,9 @@ function TaskRow({
   task: TaskListEntry;
   canEdit: boolean;
   descriptions: boolean;
+  selecting: boolean;
+  isSelected: boolean;
+  onToggleSelect?: (id: string, shift: boolean) => void;
   onCheck: (t: TaskListEntry) => void;
   onActivate?: () => void;
   onDragStart?: (e: React.DragEvent<HTMLLIElement>) => void;
@@ -629,7 +1065,27 @@ function TaskRow({
     task.homePath.length > 0
       ? task.homePath.map((f) => f.title).join(' / ')
       : homeChipLabel(task.home, 'tasks');
-  const check = canEdit ? (
+  const check = selecting ? (
+    <label
+      data-check-area=""
+      className={cn(
+        'flex shrink-0',
+        rowControl,
+        '@max-[42rem]/list:-m-[14px] @max-[42rem]/list:p-[14px]',
+      )}
+    >
+      <Checkbox
+        className="size-4 shrink-0"
+        checked={isSelected}
+        aria-label={`Select ${task.title}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleSelect?.(task.id, e.shiftKey);
+        }}
+        onChange={() => {}}
+      />
+    </label>
+  ) : canEdit ? (
     // two lines: a 44 px hit area around the checkbox (the label toggles it)
     <label
       data-check-area=""
@@ -780,13 +1236,13 @@ function TaskRow({
       onDragEnd={onDragEnd}
       onFocusCapture={onActivate}
       onMouseEnter={onActivate}
-      data-highlighted={highlighted || undefined}
+      data-highlighted={highlighted || isSelected || undefined}
       data-row={task.id}
       className={cn(
         'py-2',
         rowPadX,
         rowTap,
-        highlighted && 'bg-plum-soft transition-colors',
+        (highlighted || isSelected) && 'bg-plum-soft transition-colors',
         "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 [grid-template-areas:'check_main_menu'_'._meta_meta']",
         "@min-[42rem]/list:min-h-[52px] @min-[42rem]/list:grid-cols-[auto_minmax(16rem,max-content)_auto_1fr_auto_auto_auto] @min-[42rem]/list:items-center @min-[42rem]/list:[grid-template-areas:'check_main_mark_chips_due_avatar_menu']",
       )}
