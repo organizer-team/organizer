@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-31 · Stage 3 improvements: Tasks filters, grouping, persistence, and multi-select (#2, #7, #8, #15, #16)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/api/tasks.ts`, `apps/web/src/pages/TasksPage.tsx` (#2): added an `Area` filter to the Tasks page on both desktop (`FilterMenu`) and mobile (`FilterBar`), sending `areaId` to `GET /api/spaces/:spaceId/tasks` and keeping `projectId` and `areaId` mutually exclusive per the API constraint.
+- `apps/web/src/api/tasks.ts`, `apps/web/src/pages/TasksPage.tsx` (#7): added `dayAfter`, `useTomorrowTasksCount`, and the `Tomorrow` quick filter pill/toggle next to `Overdue` and `Today` with accurate open-task counts and date-range filtering (including `Overdue + Tomorrow` without `Today`).
+- `apps/web/src/pages/TasksPage.tsx` (#15): added `Group by` (`Status`, `Assignee`, `Project`, `Due date`, and `None` ungrouped) to both desktop controls and the mobile `FilterBar`, with `Reset`/`Clear` restoring the default `Status` grouping.
+- `apps/web/src/pages/TasksPage.tsx` (#16): moved quick filters (`overdue`, `today`, `tomorrow`), `areaId`, and `groupBy` into `TasksPrefs` (`useListPrefs` per space) so all filter, sort, view, and grouping selections persist across refreshes and navigation.
+- `apps/web/src/api/tasks.ts`, `apps/web/src/pages/TasksPage.tsx` (#8): added `Select` / `Cancel selection` multi-select mode on the Tasks page with row selection checkboxes, Shift-click range selection, Escape to exit, and a sticky bottom toolbar (`Select all`, selected count, batch `Status`, `Due date`, `Send to…`, and `Delete`) backed by `useBatchTasks`.
+- `apps/web/src/pages/TasksPage.test.tsx`: updated `tasksQuery` and `TasksPage` tests and added unit coverage for Area filtering, Tomorrow quick filter and count, grouping modes and Reset on narrow viewports, filter persistence, and multi-select batch operations.
+
+**Verified**
+
+- `./node_modules/.bin/eslint apps/web/src/api/tasks.ts apps/web/src/pages/TasksPage.tsx apps/web/src/pages/TasksPage.test.tsx` (exit 0)
+- `./apps/web/node_modules/.bin/tsc --noEmit -p apps/web/tsconfig.json` (exit 0)
+- `./node_modules/.bin/prettier --check apps/web/src/api/tasks.ts apps/web/src/pages/TasksPage.tsx apps/web/src/pages/TasksPage.test.tsx` (exit 0)
+- `cd apps/web && ./node_modules/.bin/vitest run` (exit 0; `65 passed (65)`, `975 passed (975)`)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Update ask-sheet visual snapshots for seamless dialog inputs
 
 Not committed yet.

@@ -6,7 +6,7 @@ import {
   type TaskListEntry,
   type TaskStatus,
 } from '@organizer/shared';
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { todayLocal } from '../lib/dates.ts';
 import { markPending, updateListItems } from '../lib/optimistic.ts';
@@ -26,12 +26,15 @@ export interface TaskFilters {
   order: 'asc' | 'desc';
   overdue: boolean;
   today: boolean;
+  tomorrow: boolean;
   /** Status ▾: the statuses shown; empty = all (done included). */
   statuses: TaskStatus[];
   /** Assignee ▾: user ids, `me`, `none`, `former`; empty = anyone. */
   assignees: string[];
   /** Project ▾: tasks linked to that project; null = any. */
   projectId: string | null;
+  /** Area ▾: tasks linked to that area; null = any. */
+  areaId: string | null;
 }
 
 const OPEN: TaskStatus[] = ['todo', 'in_progress'];
@@ -44,27 +47,43 @@ export function dayBefore(date: string): string {
   return v.toISOString().slice(0, 10);
 }
 
-/** The query string of a Tasks view request (filters → status, due bounds, assignee, project). */
+/** The day after a local date `YYYY-MM-DD`. */
+export function dayAfter(date: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const v = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + 1));
+  return v.toISOString().slice(0, 10);
+}
+
+/** The query string of a Tasks view request (filters → status, due bounds, assignee, project/area). */
 export function tasksQuery(f: TaskFilters, cursor: string | null, today = todayLocal()): string {
   const q = new URLSearchParams();
   q.set('sort', f.sort);
   q.set('order', f.order);
   const all = f.statuses.length === 0 || STATUS_ORDER.every((s) => f.statuses.includes(s));
   let statuses = all ? STATUS_ORDER : STATUS_ORDER.filter((s) => f.statuses.includes(s));
-  // Overdue means open tasks only (a done task is not overdue); with Today too, the open tasks due
-  // up to today. Status "Done" alone with Overdue keeps the status filter as chosen.
+  // Overdue means open tasks only (a done task is not overdue); with Today/Tomorrow too, open tasks
+  // in the chosen range. Status "Done" alone with Overdue keeps the status filter as chosen.
   if (f.overdue && statuses.some((s) => OPEN.includes(s)))
     statuses = statuses.filter((s) => OPEN.includes(s));
   if (statuses.length === 3) q.set('includeDone', 'true');
   else q.set('status', statuses.join(','));
-  if (f.overdue && f.today) q.set('dueBefore', today);
+  const tomorrow = dayAfter(today);
+  if (f.overdue && f.tomorrow) q.set('dueBefore', tomorrow);
+  else if (f.overdue && f.today) q.set('dueBefore', today);
   else if (f.overdue) q.set('dueBefore', dayBefore(today));
-  else if (f.today) {
+  else if (f.today && f.tomorrow) {
+    q.set('dueAfter', today);
+    q.set('dueBefore', tomorrow);
+  } else if (f.today) {
     q.set('dueAfter', today);
     q.set('dueBefore', today);
+  } else if (f.tomorrow) {
+    q.set('dueAfter', tomorrow);
+    q.set('dueBefore', tomorrow);
   }
   if (f.assignees.length > 0) q.set('assignee', f.assignees.join(','));
   if (f.projectId) q.set('projectId', f.projectId);
+  else if (f.areaId) q.set('areaId', f.areaId);
   q.set('limit', String(PAGE_LIMIT));
   if (cursor) q.set('cursor', cursor);
   return q.toString();
@@ -80,6 +99,76 @@ export function useTasksList(spaceId: string, f: TaskFilters) {
         schema: TasksListResponse,
       }),
     getNextPageParam: (last) => last.nextCursor,
+  });
+}
+
+/** Count of open tasks due tomorrow, invalidated alongside `counts`. */
+export function useTomorrowTasksCount(spaceId: string, enabled = true) {
+  const api = useApi();
+  const tomorrow = dayAfter(todayLocal());
+  return useQuery({
+    enabled: enabled && spaceId !== '',
+    queryKey: [...listKey(spaceId, 'counts'), 'tomorrow', tomorrow],
+    queryFn: async () => {
+      const q = new URLSearchParams({
+        status: 'todo,in_progress',
+        dueAfter: tomorrow,
+        dueBefore: tomorrow,
+        limit: String(PAGE_LIMIT),
+      });
+      const res = await api.request('GET', `/api/spaces/${spaceId}/tasks?${q.toString()}`, {
+        schema: TasksListResponse,
+      });
+      return res.items.length;
+    },
+  });
+}
+
+export type TaskBatchAction =
+  | { kind: 'status'; status: TaskStatus }
+  | { kind: 'dueDate'; dueDate: string | null }
+  | { kind: 'delete' };
+
+/** Batch operations on selected tasks (status, due date, delete). */
+export function useBatchTasks(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      tasks,
+      action,
+    }: {
+      tasks: Pick<TaskListEntry, 'id' | 'version'>[];
+      action: TaskBatchAction;
+    }) => {
+      const failed: string[] = [];
+      for (const task of tasks) {
+        try {
+          if (action.kind === 'status') {
+            await api.request('PATCH', `/api/tasks/${task.id}`, {
+              body: { baseVersion: task.version, status: action.status },
+              schema: Task,
+            });
+          } else if (action.kind === 'dueDate') {
+            await api.request('PATCH', `/api/tasks/${task.id}`, {
+              body: { baseVersion: task.version, dueDate: action.dueDate },
+              schema: Task,
+            });
+          } else {
+            await api.request('DELETE', `/api/tasks/${task.id}`);
+          }
+        } catch {
+          failed.push(task.id);
+        }
+      }
+      return { failed, succeeded: tasks.length - failed.length };
+    },
+    onSettled: async () => {
+      await Promise.all([
+        ...lists(spaceId).map((queryKey) => qc.invalidateQueries({ queryKey })),
+        qc.invalidateQueries(pageLinksFilter(spaceId)),
+      ]);
+    },
   });
 }
 

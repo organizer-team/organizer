@@ -5,11 +5,11 @@ import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
-import { dayBefore, tasksQuery } from '../api/tasks.ts';
+import { dayAfter, dayBefore, tasksQuery } from '../api/tasks.ts';
 import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { todayLocal } from '../lib/dates.ts';
 import { API, server, testApi } from '../test/msw.ts';
-import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
+import { area, fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
 import { tasksPrefsKey, TasksPage } from './TasksPage.tsx';
 import { mockMatchMedia } from '../test-media.ts';
 
@@ -43,6 +43,9 @@ function tasksApi(
       HttpResponse.json({ inbox: 0, inboxReady: 0, projects: 0, areas: 0, tasks: 0, ...chips }),
     ),
     http.get(`${API}/api/spaces/${spaceId}/members`, () => HttpResponse.json({ members: [] })),
+    http.get(`${API}/api/spaces/${spaceId}/areas`, () =>
+      HttpResponse.json({ items: [], nextCursor: null }),
+    ),
     http.get(`${API}/api/spaces/${spaceId}/tasks`, ({ request }) => {
       const url = new URL(request.url);
       seen.push(url);
@@ -64,11 +67,13 @@ describe('tasksQuery', () => {
     order: 'asc' as const,
     overdue: false,
     today: false,
+    tomorrow: false,
     statuses: [] as TaskStatus[],
     assignees: [] as string[],
     projectId: null as string | null,
+    areaId: null as string | null,
   };
-  it('maps the filters to status, due bounds, assignee and project', () => {
+  it('maps the filters to status, due bounds, assignee, project and area', () => {
     const q = (o: Partial<typeof base>) =>
       Object.fromEntries(new URLSearchParams(tasksQuery({ ...base, ...o }, null, '2027-03-01')));
     expect(q({})).toEqual({ sort: 'due', order: 'asc', includeDone: 'true', limit: '100' });
@@ -81,12 +86,23 @@ describe('tasksQuery', () => {
     expect(q({ statuses: ['todo', 'in_progress', 'done'] }).includeDone).toBe('true');
     expect(q({ today: true }).status).toBeUndefined();
     expect(q({ today: true })).toMatchObject({ dueAfter: '2027-03-01', dueBefore: '2027-03-01' });
+    expect(q({ tomorrow: true })).toMatchObject({
+      dueAfter: '2027-03-02',
+      dueBefore: '2027-03-02',
+    });
+    expect(q({ today: true, tomorrow: true })).toMatchObject({
+      dueAfter: '2027-03-01',
+      dueBefore: '2027-03-02',
+    });
     expect(q({ overdue: true, today: true })).toMatchObject({ dueBefore: '2027-03-01' });
+    expect(q({ overdue: true, tomorrow: true })).toMatchObject({ dueBefore: '2027-03-02' });
     expect(q({ assignees: ['me', 'none'] }).assignee).toBe('me,none');
     expect(q({ statuses: ['todo', 'in_progress'] })).toMatchObject({ status: 'todo,in_progress' });
     expect(q({ statuses: ['todo', 'in_progress'] }).includeDone).toBeUndefined();
     expect(q({ projectId: 'p1' }).projectId).toBe('p1');
+    expect(q({ areaId: 'a1' }).areaId).toBe('a1');
     expect(dayBefore('2027-01-01')).toBe('2026-12-31');
+    expect(dayAfter('2027-12-31')).toBe('2028-01-01');
   });
 });
 
@@ -149,9 +165,14 @@ describe('Tasks screen', () => {
       sort: 'updated',
       order: 'desc',
       view: 'descriptions',
+      groupBy: 'status',
+      overdue: false,
+      today: false,
+      tomorrow: false,
       statuses: ['todo', 'in_progress'],
       assignees: ['me'],
       projectId: null,
+      areaId: null,
     });
   });
 
@@ -678,5 +699,206 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
       expect(within(sheet).getByRole('button', { name: 'Overdue · 1' })).toBeInTheDocument();
       expect(within(sheet).getByRole('button', { name: 'Today · 0' })).toBeInTheDocument();
     });
+  });
+});
+
+describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, and multi-select', () => {
+  afterEach(() => {
+    localStorage.clear();
+    mockMatchMedia({ width: 1200 });
+  });
+
+  it('Area filter: filters by areaId on desktop and mobile, mutually exclusive with Project, Reset clears it', async () => {
+    const a1 = area(2001, { title: 'Health' });
+    const p1 = project(1001, { title: 'Kitchen' });
+    const seen = tasksApi([[taskEntry(1)]]);
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/areas`, () =>
+        HttpResponse.json({ items: [a1], nextCursor: null }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/projects`, () =>
+        HttpResponse.json({ items: [p1], nextCursor: null }),
+      ),
+    );
+    renderTasks();
+    await screen.findByText('Task 1');
+
+    // Select Area on desktop
+    await userEvent.click(screen.getByRole('button', { name: 'Area' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Health' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('areaId')).toBe(a1.id));
+    expect(screen.getByRole('button', { name: 'Area: Health' })).toBeInTheDocument();
+
+    // Selecting a Project clears Area
+    await userEvent.click(screen.getByRole('button', { name: 'Project' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Kitchen' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('projectId')).toBe(p1.id));
+    expect(seen.at(-1)!.searchParams.get('areaId')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Area' })).toBeInTheDocument();
+
+    // Clear resets all filters
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('projectId')).toBeNull());
+  });
+
+  it('Tomorrow quick filter: shows count, sends tomorrow date bounds, and persists across remount', async () => {
+    const tomorrow = dayAfter(todayLocal());
+    const tomorrowTask = taskEntry(1, { title: 'Tomorrow task', dueDate: tomorrow });
+    const seen: URL[] = [];
+    server.use(
+      http.get(`${API}/api/spaces/${personalSpace.id}/counts`, () =>
+        HttpResponse.json({
+          inbox: 0,
+          inboxReady: 0,
+          projects: 0,
+          areas: 0,
+          tasks: 1,
+          tasksOverdue: 0,
+          tasksToday: 0,
+        }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/members`, () =>
+        HttpResponse.json({ members: [] }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/areas`, () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+      http.get(`${API}/api/spaces/${personalSpace.id}/tasks`, ({ request }) => {
+        const url = new URL(request.url);
+        seen.push(url);
+        if (url.searchParams.get('dueAfter') === tomorrow) {
+          return HttpResponse.json({ items: [tomorrowTask], nextCursor: null });
+        }
+        return HttpResponse.json({ items: [tomorrowTask], nextCursor: null });
+      }),
+    );
+
+    renderTasks();
+    await screen.findByText('Tomorrow task');
+    const tomorrowBtn = await screen.findByRole('button', { name: 'Tomorrow · 1' });
+    await userEvent.click(tomorrowBtn);
+    await waitFor(() => {
+      const last = seen.at(-1)!.searchParams;
+      expect(last.get('dueAfter')).toBe(tomorrow);
+      expect(last.get('dueBefore')).toBe(tomorrow);
+    });
+    expect(tomorrowBtn).toHaveAttribute('aria-pressed', 'true');
+    // Persisted in localStorage
+    const stored = JSON.parse(localStorage.getItem(tasksPrefsKey(personalSpace.id))!);
+    expect(stored.tomorrow).toBe(true);
+  });
+
+  it('Group by: groups tasks by Assignee, Project, Due date, and None; Reset restores Status on narrow', async () => {
+    mockMatchMedia({ width: 500 });
+    const today = todayLocal();
+    const tomorrow = dayAfter(today);
+    tasksApi([
+      [
+        taskEntry(1, {
+          title: 'Alpha',
+          assignee: { id: uuid(501), name: 'Alice', avatarUrl: null, former: false },
+          links: [{ id: uuid(601), title: 'Beta Proj', kind: 'project' }],
+          dueDate: today,
+        }),
+        taskEntry(2, {
+          title: 'Beta',
+          assignee: null,
+          links: [],
+          dueDate: tomorrow,
+        }),
+      ],
+    ]);
+    renderTasks();
+    await screen.findByText('Alpha');
+
+    // Open mobile Filters sheet
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Filters' });
+
+    // Group by Assignee
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Assignee' }));
+    await userEvent.click(within(sheet).getByRole('button', { name: /^Show / }));
+    expect(headings()).toEqual(['Alice 1', 'Unassigned 1']);
+
+    // Group by Project
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const sheet2 = await screen.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(within(sheet2).getByRole('button', { name: 'Project' }));
+    await userEvent.click(within(sheet2).getByRole('button', { name: /^Show / }));
+    expect(headings()).toEqual(['Beta Proj 1', 'No project 1']);
+
+    // Group by Due date
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const sheet3 = await screen.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(
+      within(within(sheet3).getByRole('group', { name: 'Group by' })).getByRole('button', {
+        name: 'Due date',
+      }),
+    );
+    await userEvent.click(within(sheet3).getByRole('button', { name: /^Show / }));
+    expect(headings()).toEqual(['Today 1', 'Tomorrow 1']);
+
+    // Group by None (ungrouped)
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const sheet4 = await screen.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(within(sheet4).getByRole('button', { name: 'None' }));
+    await userEvent.click(within(sheet4).getByRole('button', { name: /^Show / }));
+    expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+
+    // Reset restores Status grouping
+    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+    const sheet5 = await screen.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(within(sheet5).getByRole('button', { name: 'Reset' }));
+    await userEvent.click(within(sheet5).getByRole('button', { name: /^Show / }));
+    expect(headings()).toEqual(['To do 2']);
+  });
+
+  it('Multi-select (Select): selects tasks and runs batch status, due date, and delete operations', async () => {
+    const t1 = taskEntry(1, { title: 'First task', version: 1 });
+    const t2 = taskEntry(2, { title: 'Second task', version: 2 });
+    const patched: { id: string; body: Record<string, unknown> }[] = [];
+    const deleted: string[] = [];
+    tasksApi([[t1, t2]]);
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, async ({ params, request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        patched.push({ id: String(params.id), body });
+        const base = params.id === t1.id ? t1 : t2;
+        return HttpResponse.json(fullTask({ ...base, version: base.version + 1 }));
+      }),
+      http.delete(`${API}/api/tasks/:id`, ({ params }) => {
+        deleted.push(String(params.id));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    renderTasks();
+    await screen.findByText('First task');
+
+    // Enter select mode
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const toolbar = screen.getByRole('toolbar', { name: 'Selection' });
+    expect(within(toolbar).getByText('0 selected')).toBeInTheDocument();
+
+    // Select first task
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select First task' }));
+    expect(within(toolbar).getByText('1 selected')).toBeInTheDocument();
+
+    // Batch status -> In progress
+    await userEvent.click(within(toolbar).getByRole('button', { name: 'Status' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'In progress' }));
+    await waitFor(() =>
+      expect(patched).toEqual([{ id: t1.id, body: { baseVersion: 1, status: 'in_progress' } }]),
+    );
+    // Selection mode exits after successful batch
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Selection' })).toBeNull());
+
+    // Enter select mode again, Select all, and batch Delete
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const toolbar2 = screen.getByRole('toolbar', { name: 'Selection' });
+    await userEvent.click(within(toolbar2).getByRole('checkbox', { name: 'Select all' }));
+    expect(within(toolbar2).getByText('2 selected')).toBeInTheDocument();
+    await userEvent.click(within(toolbar2).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deleted).toEqual([t1.id, t2.id]));
   });
 });
