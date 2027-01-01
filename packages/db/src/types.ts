@@ -389,6 +389,7 @@ export interface Tasks {
 }
 
 export interface TaskTimeLogs {
+  completion_id: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   duration_seconds: number;

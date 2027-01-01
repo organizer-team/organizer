@@ -15,7 +15,12 @@ import { documentPath } from '../../api/documents.ts';
 import { useDocumentTitle } from '../../lib/document-title.ts';
 import { useApi } from '../../api/context.tsx';
 import { useAuthors } from '../../api/authors.ts';
-import { isUndoable, useLastCompletion, useUndoCompletion } from '../../api/completions.ts';
+import {
+  isUndoable,
+  useLastCompletion,
+  useTaskCompletions,
+  useUndoCompletion,
+} from '../../api/completions.ts';
 import { useMe, useSpaces } from '../../api/hooks.ts';
 import { addedAgo, shortDateTime } from '../../lib/inbox-meta.ts';
 import { entityKey, listKey } from '../../api/keys.ts';
@@ -51,7 +56,12 @@ import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { homeLabel } from '../../api/storage.ts';
 import { Button, segmentedGroup, segmentedItem } from '../ui/button.tsx';
 import { Modal } from '../ui/dialog.tsx';
-import { useCreateTaskTimeLog } from '../../api/time-logs.ts';
+import {
+  useCreateTaskTimeLog,
+  useTaskTimeLogs,
+  useUpdateTaskTimeLog,
+} from '../../api/time-logs.ts';
+import { formatDuration } from '../../lib/time-log-calc.ts';
 import { formatTimerClock, useTaskTimer } from '../../lib/timer.ts';
 import {
   TimeLogDialog,
@@ -1089,6 +1099,9 @@ function TaskBody({
   const { save, complete } = useTaskSaver(spaceId, taskId);
   const timer = useTaskTimer(taskId);
   const createTimeLog = useCreateTaskTimeLog(spaceId, taskId);
+  const updateTimeLog = useUpdateTaskTimeLog(spaceId, taskId);
+  const timeLogsQ = useTaskTimeLogs(taskId);
+  const completionsQ = useTaskCompletions(taskId);
   const [inProgressPrompt, setInProgressPrompt] = useState(false);
   const [timeLogModal, setTimeLogModal] = useState<{
     mode: 'create' | 'complete';
@@ -1176,6 +1189,7 @@ function TaskBody({
       endedAt: values.endedAt,
       durationSeconds: values.durationSeconds,
       note: values.note,
+      ...(values.completionId !== undefined ? { completionId: values.completionId } : {}),
     });
     if (timeLogModal?.mode === 'complete') {
       timer.clear();
@@ -1347,7 +1361,7 @@ function TaskBody({
               />
             </AnchoredPopover>
           )}
-          {(task.repeatRule !== null || task.repeatCount > 0) && (
+          {(task.repeatRule !== null || task.completionsCount > 0) && (
             <LastDone
               task={task}
               spaceId={spaceId}
@@ -1362,6 +1376,22 @@ function TaskBody({
                 Logs
               </Link>
             </Button>
+            {(task.completionsCount > 0 || (timeLogsQ.data?.totalDurationSeconds ?? 0) > 0) && (
+              <span className="text-xs text-muted" data-testid="task-tracking-summary">
+                {task.completionsCount > 0 && (
+                  <>
+                    {task.completionsCount}{' '}
+                    {task.completionsCount === 1 ? 'completion' : 'completions'}
+                  </>
+                )}
+                {task.completionsCount > 0 &&
+                  (timeLogsQ.data?.totalDurationSeconds ?? 0) > 0 &&
+                  ' · '}
+                {(timeLogsQ.data?.totalDurationSeconds ?? 0) > 0 && (
+                  <>{formatDuration(timeLogsQ.data!.totalDurationSeconds)} tracked</>
+                )}
+              </span>
+            )}
             {!readOnly && task.status !== 'done' && !timer.running && (
               <Button variant="secondary" size="sm" onClick={() => timer.start()}>
                 <Play aria-hidden="true" />
@@ -1419,6 +1449,119 @@ function TaskBody({
         onSave={(description, base) => save({ description }, base)}
       />
 
+      {((completionsQ.data?.items.length ?? 0) > 0 || (timeLogsQ.data?.logs.length ?? 0) > 0) && (
+        <section
+          aria-label="Completions and time logs"
+          className="flex flex-col gap-3 border-t border-border-card pt-3"
+        >
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Completions &amp; time logs
+          </h3>
+          {(() => {
+            const completions = completionsQ.data?.items ?? [];
+            const logs = timeLogsQ.data?.logs ?? [];
+            const unlinkedLogs = logs.filter((l) => l.completionId === null);
+            return (
+              <div className="flex flex-col gap-3">
+                {unlinkedLogs.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <p className="text-xs font-medium text-muted">Work in progress (unlinked)</p>
+                    <ul className="flex flex-col gap-1">
+                      {unlinkedLogs.map((log) => (
+                        <li
+                          key={log.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-card bg-surface px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="text-ink">
+                            <strong>{formatDuration(log.durationSeconds)}</strong>
+                            {log.note ? ` · ${log.note}` : ''}
+                          </span>
+                          {!readOnly && completions.length > 0 && (
+                            <Select
+                              aria-label="Link time log to completion"
+                              value=""
+                              onValueChange={(value) => {
+                                if (!value) return;
+                                void updateTimeLog.mutateAsync({
+                                  logId: log.id,
+                                  body: { completionId: value },
+                                });
+                              }}
+                              options={[
+                                { value: '', label: 'Link to completion…' },
+                                ...completions.map((c) => ({
+                                  value: c.id,
+                                  label: shortDateTime(c.completedAt),
+                                })),
+                              ]}
+                            />
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {completions.length > 0 && (
+                  <ul className="flex flex-col gap-2">
+                    {completions.map((c) => {
+                      const linked = logs.filter((l) => l.completionId === c.id);
+                      return (
+                        <li
+                          key={c.id}
+                          className="flex flex-col gap-1.5 rounded-md border border-border-card bg-surface px-2.5 py-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-ink">
+                              Completed {shortDateTime(c.completedAt)}
+                            </span>
+                            {c.durationSeconds > 0 && (
+                              <span className="text-muted">
+                                {formatDuration(c.durationSeconds)}
+                              </span>
+                            )}
+                          </div>
+                          {linked.length > 0 && (
+                            <ul className="flex flex-col gap-1 pl-2">
+                              {linked.map((log) => (
+                                <li
+                                  key={log.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 text-muted"
+                                >
+                                  <span>
+                                    {formatDuration(log.durationSeconds)}
+                                    {log.note ? ` · ${log.note}` : ''}
+                                  </span>
+                                  {!readOnly && (
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() =>
+                                        void updateTimeLog.mutateAsync({
+                                          logId: log.id,
+                                          body: { completionId: null },
+                                        })
+                                      }
+                                    >
+                                      Unlink
+                                    </Button>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            );
+          })()}
+        </section>
+      )}
+
       <p className="text-xs text-muted">
         {createdLine(task, (id) => (id === me.data?.id ? 'you' : author(id).name))}
       </p>
@@ -1461,6 +1604,7 @@ function TaskBody({
         open={timeLogModal !== null}
         mode={timeLogModal?.mode ?? 'create'}
         initial={timeLogModal?.initial}
+        completions={completionsQ.data?.items}
         busy={createTimeLog.isPending}
         onSave={handleTimeLogSave}
         onSkip={timeLogModal?.mode === 'complete' ? handleTimeLogSkip : undefined}

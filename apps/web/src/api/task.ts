@@ -181,6 +181,7 @@ export function useCreateTask(spaceId: string) {
         done: false,
         completedAt: null,
         lastCompletedAt: null,
+        completionsCount: 0,
         dueDate: v.dueDate ?? null,
         home: v.home ?? 'tasks',
         folderId: null,

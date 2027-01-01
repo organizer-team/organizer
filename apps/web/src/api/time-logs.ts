@@ -10,6 +10,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
+import { taskCompletionsKey } from './completions.ts';
 import { entityKey, listKey } from './keys.ts';
 
 export const taskTimeLogsKey = (taskId: string) =>
@@ -38,6 +39,7 @@ export function useCreateTaskTimeLog(_spaceId: string, taskId: string) {
       api.request('POST', `/api/tasks/${taskId}/time-logs`, { body, schema: TaskTimeLog }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: taskTimeLogsKey(taskId) });
+      void qc.invalidateQueries({ queryKey: taskCompletionsKey(taskId) });
     },
     onError: () => showUpdateFailed(),
   });
@@ -52,6 +54,7 @@ export function useUpdateTaskTimeLog(_spaceId: string, taskId: string) {
       api.request('PATCH', `/api/time-logs/${logId}`, { body, schema: TaskTimeLog }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: taskTimeLogsKey(taskId) });
+      void qc.invalidateQueries({ queryKey: taskCompletionsKey(taskId) });
     },
     onError: () => showUpdateFailed(),
   });
@@ -65,6 +68,7 @@ export function useDeleteTaskTimeLog(_spaceId: string, taskId: string) {
     mutationFn: (logId: string) => api.request('DELETE', `/api/time-logs/${logId}`),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: taskTimeLogsKey(taskId) });
+      void qc.invalidateQueries({ queryKey: taskCompletionsKey(taskId) });
     },
     onError: () => showUpdateFailed(),
   });

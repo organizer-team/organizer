@@ -1,5 +1,84 @@
 # Changelog
 
+## 2027-01-01 · Update Playwright e2e mocks for task completion and time-log schema fields
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/mock.ts`: added `durationSeconds: 0` and `timeLogCount: 0` to `POST /api/tasks/:id/complete` and `GET /api/tasks/:id/completions` mock responses, and added `completionsCount` and `lastCompletedAt` to `fullTask()` and the inbox `task()` fixture so `e2e/routine-undo.spec.ts` passes Zod response validation.
+- `apps/web/e2e/storage-mock.ts`: added `completionsCount: 0` and `lastCompletedAt: null` to `storageTask()`.
+
+**Verified**
+
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/routine-undo.spec.ts)` (exit 0; 5.0s; `1 passed`)
+- `pnpm lint && pnpm typecheck && pnpm format:check` (exit 0; 1m49s; 0 lint errors, all workspace typechecks passed, `All matched files use Prettier code style!`)
+
+**Open**
+
+- None.
+
+## 2027-01-01 · Fix Postgres 16 FK, snapshot order, and API DB test regressions for task completions
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/migrations/0015_task_completions_and_time_logs.sql`, `db/schema.sql`, `db/tests.sql`):
+  - Changed the composite FK `task_time_logs_completion_fkey` to `on delete set null (completion_id)` so deleting a `task_completions` row only clears `completion_id` and does not violate `NOT NULL` on `space_id`/`task_id`.
+  - Moved `completion_id` to the end of `task_time_logs` in `db/schema.sql` to match the column order produced by `ALTER TABLE ... ADD COLUMN` in migration `0015` (exact `pg_dump` snapshot parity).
+  - Fixed the `0015` cross-space test in `db/tests.sql` to look up user `c`'s personal space instead of the unset `t.space_c` parameter.
+- API (`apps/api/src/content/activity.ts`, `store.ts`, `history.ts`, and `*.db.test.ts`):
+  - Derived `details.isRoutine` for `completion_undone` from `x.repeating` and for undone `completion` revisions from `prev_repeating` (`pv.prev -> 'repeat_rule' <> 'null'::jsonb`).
+  - Returned live `completions_count` and `last_completed_at` from `PATCH /api/tasks/:id` (`store.ts`) and `restoreVersion` (`history.ts`).
+  - Updated `activity.db.test.ts`, `tasks.db.test.ts`, `routines.db.test.ts`, and `history.db.test.ts` to match unified one-off + routine `task_completions` behavior.
+
+**Verified**
+
+- `pnpm --filter @organizer/db test` against Postgres 16 (exit 0; `Test Files  3 passed (3)`, `Tests  15 passed (15)`)
+- `db/migrations` + `db/tests.sql` against Postgres 16 (exit 0; all `0001`–`0015` checks passed)
+- `pg_dump` snapshot comparison (`db/migrations` vs `db/schema.sql`) against Postgres 16 (exit 0; `SNAPSHOT_EXACT_MATCH=OK`)
+- `pnpm --filter @organizer/api test` (`tasks.db.test.ts`, `time-logs.db.test.ts`, `activity.db.test.ts`, `agenda.db.test.ts`: exit 0, `4 passed (4)`, `49 passed (49)`; `routines.db.test.ts`: exit 0, `24 passed (24)`; `history.db.test.ts`: exit 0, `5 passed (5)`)
+- `pnpm lint && pnpm typecheck && pnpm format:check` (exit 0; 1m6s; 0 lint errors, all workspace typechecks passed, Prettier check passed)
+
+**Open**
+
+- None.
+
+## 2027-01-01 · Correlate task completions and time logs across one-off tasks and routines
+
+Not committed yet.
+
+**Changes**
+
+- Database (`db/migrations/0015_task_completions_and_time_logs.sql`, `db/schema.sql`, `db/tests.sql`, `packages/db/src/types.ts`, `docs/database/README.md`):
+  - Added `unique (space_id, task_id, id)` on `task_completions` and `completion_id uuid` on `task_time_logs` with composite FK `(space_id, task_id, completion_id) references task_completions (space_id, task_id, id) on delete set null`, partial index `task_time_logs_completion_idx`, and `organizer_app` insert/update grants on `completion_id`.
+  - Extended `complete_task` and `undo_task_completion` to support both one-off tasks and routines, automatically linking unlinked `task_time_logs` (`completion_id is null`) on completion and unlinking them on undo (`on delete set null`).
+  - Added after-update trigger `t9_task_log_one_off_completion` (`task_log_one_off_completion()`) so completing a one-off task via `PATCH` (`status` → `'done'`) also records a `task_completions` row and links unlinked time logs.
+  - Added SQL checks in `db/tests.sql`, updated `packages/db/src/types.ts`, and documented the model in `docs/database/README.md`.
+- Shared schemas (`packages/shared/src/time-logs.ts`, `routines.ts`, `content.ts`, `activity.ts`, and tests):
+  - Added `completionId` to `TaskTimeLog`, `CreateTaskTimeLogBody`, and `UpdateTaskTimeLogBody`.
+  - Added `durationSeconds` and `timeLogCount` to `TaskCompletion` / `TaskCompletionEntry`, and `completionsCount` / `lastCompletedAt` to `Task` and `TaskListEntry`.
+  - Added optional `durationSeconds` to `ActivityCompletionEntry.details` and widened `ActivityCompletionUndoneEntry.details.isRoutine` to `z.boolean()`.
+- API (`apps/api/src/content/routines.ts`, `store.ts`, `tasks-list.ts`, `activity.ts`, `agenda.ts`, `routes/time-logs.ts`, `routes/content.ts`, `time-logs.db.test.ts`):
+  - Updated `completeTask` to call SQL `complete_task` for one-off tasks too and `listCompletions` to aggregate linked `task_time_logs` (`durationSeconds`, `timeLogCount`).
+  - Updated time-log endpoints to return and validate `completionId` (422 on invalid/cross-task completion).
+  - Computed `completions_count` and `last_completed_at` from `task_completions` for all tasks, aggregated `duration_seconds` in `activity.ts`, and prevented duplicate one-off completion entries in `activity.ts` and `agenda.ts`.
+- Web UI (`apps/web/src/components/task/TaskPanel.tsx`, `TimeLogDialog.tsx`, `pages/ActivityPage.tsx`, `api/completions.ts`, `api/time-logs.ts`, `api/task.ts`, fixtures and unit tests):
+  - Displayed total completion count and tracked duration for all tasks, completion history with linked time logs, an unlinked (work-in-progress) time logs section, and `Select` controls to re-link or unlink time logs.
+  - Displayed tracked duration on task completion entries in the Activity feed when `durationSeconds > 0`.
+
+**Verified**
+
+- `pnpm lint && pnpm typecheck && pnpm format:check` (exit 0; 1m17s; 0 lint errors, all workspace typechecks passed, Prettier check passed)
+- `pnpm --filter @organizer/web build` (exit 0; 19s; `tsc -p tsconfig.json && vite build` succeeded)
+- `pnpm test` (exit 0; 1m37s; `apps/web`: 70 passed (70 files), 1024 passed (1024 tests); `apps/api`: 17 passed | 27 skipped (44 files), 233 passed | 321 skipped (554 tests); `apps/collab`: 3 passed | 1 skipped (4 files), 11 passed | 36 skipped (47 tests); `packages/shared`, `packages/rules`, `packages/editor`, `packages/tokens`, `packages/auth` all passed; DB tests skipped because `DB_TEST_ADMIN_URL` is not set)
+
+**Open**
+
+- PostgreSQL-backed checks (`pnpm db:test`, `pnpm db:check-snapshot`, `pnpm db:codegen`, and `apps/api` / `packages/db` `*.db.test.ts`) could not be run in this environment because neither `psql` nor the Docker daemon is available; run them in CI or a local Postgres 16 environment.
+- Minor reviewer note: in `apps/api/src/content/activity.ts` (`L485-L508`), `details.isRoutine` for `completion_undone` / undone `completion` is still hardcoded to `true` rather than derived from `x.repeating`.
+
 ## 2027-01-01 · Fix flaky boundingBox race in narrow.spec.ts
 
 Not committed yet.

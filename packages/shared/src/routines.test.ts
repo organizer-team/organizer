@@ -39,6 +39,8 @@ const task = {
   repeatStart: '2027-01-01',
   repeatMode: 'by_schedule',
   repeatCount: 1,
+  completionsCount: 0,
+  lastCompletedAt: null,
 };
 
 const completion = {
@@ -47,6 +49,8 @@ const completion = {
   completedBy: id,
   dueDate: '2027-01-01',
   nextDueDate: '2027-01-02',
+  durationSeconds: 0,
+  timeLogCount: 0,
 };
 const entry = { ...completion, taskVersion: 4 };
 

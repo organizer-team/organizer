@@ -612,6 +612,7 @@ create table task_completions (
   -- status, due_date, completed_at, repeat_rule, repeat_start, repeat_count before (for undo)
   before_state   jsonb not null,
   task_version   int not null,        -- the task version this completion produced
+  constraint task_completions_space_task_id_key unique (space_id, task_id, id),
   foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade
 );
 create index task_completions_task_idx on task_completions (task_id, completed_at desc, id desc);
@@ -721,10 +722,14 @@ create table task_time_logs (
   created_at       timestamptz not null default now(),
   updated_by       uuid references users (id) on delete set null,
   updated_at       timestamptz not null default now(),
+  completion_id    uuid,
   constraint task_time_logs_task_fkey
     foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade,
   constraint task_time_logs_event_fkey
     foreign key (space_id, event_id) references events (space_id, id) on delete set null,
+  constraint task_time_logs_completion_fkey
+    foreign key (space_id, task_id, completion_id)
+    references task_completions (space_id, task_id, id) on delete set null (completion_id),
   constraint task_time_logs_interval_check check (ended_at > started_at),
   constraint task_time_logs_duration_check check (duration_seconds > 0),
   constraint task_time_logs_note_check check (char_length(note) <= 2000)
@@ -734,6 +739,8 @@ create index task_time_logs_task_idx
   on task_time_logs (space_id, task_id, started_at desc, id desc);
 create unique index task_time_logs_event_unique_idx
   on task_time_logs (event_id) where event_id is not null;
+create index task_time_logs_completion_idx
+  on task_time_logs (completion_id) where completion_id is not null;
 
 create function task_time_logs_before_write() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
@@ -2151,11 +2158,11 @@ begin
   if p_base_version < v_task.version then
     raise exception 'changed since baseVersion' using errcode = '22023', constraint = 'base_version_stale';
   end if;
-  if v_task.repeat_rule is null then
-    raise exception 'not a repeating task' using errcode = '22023', constraint = 'not_a_routine';
-  end if;
   perform set_config('app.completing', 'on', true);
-  if coalesce(p_ended, false) then
+  if v_task.repeat_rule is null then
+    update tasks set status = 'done', completed_at = now()
+     where id = p_task and not dormant returning version into v_version;
+  elsif coalesce(p_ended, false) then
     update tasks set status = 'done', completed_at = now(), repeat_rule = null,
                      repeat_count = repeat_count + 1
      where id = p_task and not dormant returning version into v_version;
@@ -2168,14 +2175,45 @@ begin
   insert into task_completions (space_id, task_id, completed_by, due_date, next_due_date,
                                 before_state, task_version)
   values (v_space, p_task, app_user_id(), v_task.due_date,
-          case when coalesce(p_ended, false) then null else p_next_due end,
+          case when v_task.repeat_rule is null or coalesce(p_ended, false) then null else p_next_due end,
           jsonb_build_object('status', v_task.status, 'due_date', v_task.due_date,
                              'completed_at', v_task.completed_at, 'repeat_rule', v_task.repeat_rule,
                              'repeat_start', v_task.repeat_start, 'repeat_count', v_task.repeat_count),
           v_version)
   returning id into v_id;
+  update task_time_logs
+     set completion_id = v_id
+   where space_id = v_space and task_id = p_task and completion_id is null;
   return v_id;
 end $$;
+
+create function task_log_one_off_completion() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_id uuid;
+begin
+  if coalesce(current_setting('app.completing', true), '') = 'on' then
+    return null;
+  end if;
+  insert into task_completions (space_id, task_id, completed_by, due_date, next_due_date,
+                                before_state, task_version)
+  values (new.space_id, new.id, app_user_id(), old.due_date, null,
+          jsonb_build_object('status', old.status, 'due_date', old.due_date,
+                             'completed_at', old.completed_at, 'repeat_rule', old.repeat_rule,
+                             'repeat_start', old.repeat_start, 'repeat_count', old.repeat_count),
+          new.version)
+  returning id into v_id;
+  update task_time_logs
+     set completion_id = v_id
+   where space_id = new.space_id and task_id = new.id and completion_id is null;
+  return null;
+end $$;
+
+create trigger t9_task_one_off_completion
+  after update on tasks
+  for each row
+  when (new.repeat_rule is null and old.status <> 'done' and new.status = 'done' and not new.dormant)
+  execute function task_log_one_off_completion();
 
 -- Undo a completion (para-model e.4, TK-10 c6): only the latest completion of the task and only while
 -- the task version is still the one it produced (and p_base_version is that version): else 22023
@@ -4848,9 +4886,9 @@ grant select on link_log to organizer_app;
 -- task_completions: read only; written by complete_task and undo_task_completion (security definer)
 grant select on task_completions to organizer_app;
 grant select, delete on task_time_logs to organizer_app;
-grant insert (id, space_id, task_id, started_at, ended_at, duration_seconds, event_id, note)
+grant insert (id, space_id, task_id, started_at, ended_at, duration_seconds, event_id, completion_id, note)
   on task_time_logs to organizer_app;
-grant update (started_at, ended_at, duration_seconds, event_id, note)
+grant update (started_at, ended_at, duration_seconds, event_id, completion_id, note)
   on task_time_logs to organizer_app;
 grant select on space_former_members to organizer_app;
 -- entities: read + item title/description write (0006, 0012); no DELETE (triggers write it)

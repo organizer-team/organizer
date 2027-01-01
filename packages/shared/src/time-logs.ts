@@ -13,6 +13,7 @@ export const TaskTimeLog = z.object({
   durationSeconds: PositiveInt,
   eventId: z.uuid().nullable(),
   eventTitle: z.string().nullable(),
+  completionId: z.uuid().nullable(),
   taskTitle: z.string().nullable().optional(),
   note: TimeLogNote,
   createdBy: z.uuid().nullable(),
@@ -28,6 +29,7 @@ export const CreateTaskTimeLogBody = z
     endedAt: Timestamp,
     durationSeconds: PositiveInt.optional(),
     eventId: z.uuid().nullable().optional(),
+    completionId: z.uuid().nullable().optional(),
     note: TimeLogNote.optional(),
   })
   .refine((data) => Date.parse(data.endedAt) > Date.parse(data.startedAt), {
@@ -42,6 +44,7 @@ export const UpdateTaskTimeLogBody = z
     endedAt: Timestamp.optional(),
     durationSeconds: PositiveInt.optional(),
     eventId: z.uuid().nullable().optional(),
+    completionId: z.uuid().nullable().optional(),
     note: TimeLogNote.optional(),
   })
   .refine(

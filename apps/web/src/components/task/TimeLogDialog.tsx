@@ -1,3 +1,4 @@
+import type { TaskCompletionEntry } from '@organizer/shared';
 import { useId, useState } from 'react';
 import {
   calcDurationSeconds,
@@ -9,12 +10,14 @@ import {
 import { Button } from '../ui/button.tsx';
 import { Modal } from '../ui/dialog.tsx';
 import { TextArea, TextInput } from '../ui/field.tsx';
+import { Select } from '../ui/select.tsx';
 
 export interface TimeLogSubmitValues {
   startedAt: string;
   endedAt: string;
   durationSeconds: number;
   note: string;
+  completionId?: string | null;
 }
 
 export interface TimeLogInitialValues {
@@ -22,6 +25,7 @@ export interface TimeLogInitialValues {
   endedAt?: string;
   durationSeconds?: number;
   note?: string;
+  completionId?: string | null;
 }
 
 function computeDefaults(initial?: TimeLogInitialValues) {
@@ -48,6 +52,7 @@ function computeDefaults(initial?: TimeLogInitialValues) {
 function TimeLogForm({
   mode,
   initial,
+  completions,
   busy,
   onSave,
   onSkip,
@@ -55,6 +60,7 @@ function TimeLogForm({
 }: {
   mode: 'create' | 'edit' | 'complete';
   initial?: TimeLogInitialValues;
+  completions?: TaskCompletionEntry[];
   busy: boolean;
   onSave: (values: TimeLogSubmitValues) => void | Promise<void>;
   onSkip?: () => void | Promise<void>;
@@ -63,12 +69,14 @@ function TimeLogForm({
   const startId = useId();
   const endId = useId();
   const durationId = useId();
+  const completionSelectId = useId();
   const noteId = useId();
 
   const [defaults] = useState(() => computeDefaults(initial));
   const [startInput, setStartInput] = useState(defaults.startInput);
   const [endInput, setEndInput] = useState(defaults.endInput);
   const [durationMinutes, setDurationMinutes] = useState(defaults.durationMinutes);
+  const [completionId, setCompletionId] = useState<string>(initial?.completionId ?? '');
   const [note, setNote] = useState(defaults.note);
   const [error, setError] = useState<string | null>(null);
 
@@ -145,6 +153,9 @@ function TimeLogForm({
       endedAt: endIso,
       durationSeconds,
       note: note.trim(),
+      ...(completions && completions.length > 0
+        ? { completionId: completionId === '' ? null : completionId }
+        : {}),
     });
   };
 
@@ -192,6 +203,26 @@ function TimeLogForm({
         />
       </div>
 
+      {completions && completions.length > 0 && mode !== 'complete' && (
+        <div className="flex flex-col gap-1">
+          <label htmlFor={completionSelectId} className="text-xs font-medium text-muted">
+            Completion
+          </label>
+          <Select
+            id={completionSelectId}
+            value={completionId}
+            onValueChange={setCompletionId}
+            options={[
+              { value: '', label: 'Unlinked (work in progress)' },
+              ...completions.map((c) => ({
+                value: c.id,
+                label: new Date(c.completedAt).toLocaleString(),
+              })),
+            ]}
+          />
+        </div>
+      )}
+
       <div className="flex flex-col gap-1">
         <label htmlFor={noteId} className="text-xs font-medium text-muted">
           Note (optional)
@@ -233,6 +264,7 @@ export function TimeLogDialog({
   open,
   mode,
   initial,
+  completions,
   busy = false,
   onSave,
   onSkip,
@@ -241,6 +273,7 @@ export function TimeLogDialog({
   open: boolean;
   mode: 'create' | 'edit' | 'complete';
   initial?: TimeLogInitialValues;
+  completions?: TaskCompletionEntry[];
   busy?: boolean;
   onSave: (values: TimeLogSubmitValues) => void | Promise<void>;
   /** Only used in `complete` mode ("Skip & mark done"). */
@@ -262,6 +295,7 @@ export function TimeLogDialog({
         <TimeLogForm
           mode={mode}
           initial={initial}
+          completions={completions}
           busy={busy}
           onSave={onSave}
           onSkip={onSkip}

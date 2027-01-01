@@ -345,22 +345,22 @@ passwords and has no guest mode.
   nothing else. A COUNT or UNTIL that makes no sense for the start (no date at all) is the API's 400.
 - CHECK `routine_needs_start` (a rule needs `repeat_start`).
 - `task_completions` (`id`, `space_id`, `task_id`, `completed_at`, `completed_by` (on delete set null),
-  `due_date` completed, `next_due_date` (null: no date or the routine ended), `before_state` jsonb
+  `due_date` completed, `next_due_date` (null: no date, one-off task, or the routine ended), `before_state` jsonb
   (status, due_date, completed_at, repeat_rule, repeat_start, repeat_count), `task_version` = the version
-  the completion produced; FK `(space_id, task_id)` → tasks on delete cascade, so deleting a task forever,
-  purging, deleting the space or the account removes it). RLS: select for any member (viewer); no
+  the completion produced; `unique (space_id, task_id, id)`; FK `(space_id, task_id)` → tasks on delete cascade, so deleting a task forever,
+  purging, deleting the space or the account removes it). Used for all tasks (one-off and routines). RLS: select for any member (viewer); no
   insert, update or delete grant for `organizer_app`.
-- `complete_task(task, base_version, next_due, ended)` (security definer; editor or owner): the API locks
+- `task_time_logs`: finished work intervals (`ended_at > started_at`, `duration_seconds > 0`) on a task, optionally linked 1-to-1 with a calendar event (`event_id`) and many-to-one with a completion (`completion_id`, composite FK `(space_id, task_id, completion_id)` → `task_completions (space_id, task_id, id)` on delete set null; partial index `task_time_logs_completion_idx`).
+- `complete_task(task, base_version, next_due, ended)` (security definer; editor or owner): works for both one-off tasks and routines. For a one-off task (`repeat_rule is null`), sets `status = 'done'`, `completed_at = now()`, inserts a `task_completions` row without changing `repeat_count`. For a routine, the API locks
   the task, checks `baseVersion`, computes the next date in TypeScript (`@organizer/rules`) and calls it in
   the same transaction. It re-checks access (`task_require_editable`: P0002 `not_found`, 42501 viewer,
-  55000 `archived`), the version (22023 `base_version_ahead` / `base_version_stale`) and that the task
-  repeats (22023 `not_a_routine`). Not ended: `due_date` = next (null allowed), `status` todo,
+  55000 `archived`) and the version (22023 `base_version_ahead` / `base_version_stale`). Not ended: `due_date` = next (null allowed), `status` todo,
   `completed_at` null, `repeat_count + 1`; ended: `status` done, `completed_at` now(), `repeat_rule` null,
-  `repeat_count + 1`. One revision and one `task_completions` row either way.
-- `undo_task_completion(task, completion, base_version)` (security definer): only the latest completion
+  `repeat_count + 1`. In both cases it inserts one `task_completions` row and automatically links all unlinked `task_time_logs` of that task (`completion_id is null`) to the new completion. Completing a one-off task via `UPDATE tasks SET status = 'done'` outside `complete_task` triggers `t9_task_one_off_completion` (`task_log_one_off_completion`, security definer) which logs the `task_completions` row and links unlinked `task_time_logs`.
+- `undo_task_completion(task, completion, base_version)` (security definer): works for both one-off tasks and routines. Only the latest completion
   (highest `task_version`) and only while the task is at that version and `base_version` equals it (else
   22023 `base_version_stale`; above it `base_version_ahead`); unknown completion P0002 `not_found`.
-  Restores `before_state` as a new version and deletes the row. Its new revision carries
+  Restores `before_state` as a new version and deletes the row (unlinking any `task_time_logs` via `on delete set null`). Its new revision carries
   `revisions.undid_version` = the completion's `task_version` (migration 0004, ADR-028, the Activity
   feed's `completion_undone`): it writes a row to `undo_marks` (`txid`, `task_id`, `undid_version`; owner
   only, no grants, like `restore_marks`) before its update, `write_revision` reads it for that task in the

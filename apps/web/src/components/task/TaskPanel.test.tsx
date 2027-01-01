@@ -1433,6 +1433,8 @@ describe('last done (routines)', () => {
     completedBy: sampleMe.id,
     dueDate: '2030-01-01',
     nextDueDate: '2030-01-02',
+    durationSeconds: 0,
+    timeLogCount: 0,
     taskVersion: 5,
     ...over,
   });

@@ -175,6 +175,8 @@ export const toTask = (r: RowOf['task']): Task =>
     repeatStart: r.repeat_start,
     repeatMode: r.repeat_mode,
     repeatCount: r.repeat_count,
+    completionsCount: Number(r.completions_count ?? 0),
+    lastCompletedAt: isoOrNull(r.last_completed_at ?? null),
   });
 
 /**

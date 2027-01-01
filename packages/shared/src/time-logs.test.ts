@@ -83,6 +83,7 @@ describe('time-logs schemas', () => {
       durationSeconds: 3600,
       eventId: UUID_4,
       eventTitle: 'Design review',
+      completionId: null,
       taskTitle: 'Ship Stage 8',
       note: '',
       createdBy: UUID_1,

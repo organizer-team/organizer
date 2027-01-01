@@ -258,6 +258,8 @@ describe.skipIf(!adminUrl)(
         completedBy: t.editorId,
         dueDate: T,
         nextDueDate: day(7),
+        durationSeconds: 0,
+        timeLogCount: 0,
       });
       // hand-edited to T+9: the rule (anchored on T) continues with T+14
       let res = await call('PATCH', `/api/tasks/${r.id}`, t.editor, {
@@ -382,7 +384,7 @@ describe.skipIf(!adminUrl)(
       expect([res.statusCode, res.json()]).toEqual([400, { error: 'invalid_request' }]);
     });
 
-    it('a task that does not repeat is completed like PATCH status done (no log row)', async () => {
+    it('a task that does not repeat is completed like PATCH status done and logs a completion', async () => {
       const p = await create(t.editor, { dueDate: T });
       // an unrelated edit since baseVersion merges
       expect(
@@ -391,10 +393,18 @@ describe.skipIf(!adminUrl)(
       ).toBe(200);
       let res = await complete(t.editor, p.id, {}, 1);
       expect(res.statusCode).toBe(200);
-      const out = res.json() as { task: Obj; completion: null };
-      expect(out.completion).toBeNull();
+      const out = res.json() as { task: Obj; completion: Obj | null };
+      expect(out.completion).toEqual({
+        id: expect.any(String),
+        completedAt: expect.any(String),
+        completedBy: t.editorId,
+        dueDate: T,
+        nextDueDate: null,
+        durationSeconds: 0,
+        timeLogCount: 0,
+      });
       expect(out.task).toMatchObject({ status: 'done', done: true, title: 'P2', dueDate: T });
-      expect((await completions(t.viewer, p.id)).items).toEqual([]);
+      expect((await completions(t.viewer, p.id)).items).toHaveLength(1);
       // a status change since baseVersion conflicts
       const q = await create(t.editor, {});
       await call('PATCH', `/api/tasks/${q.id}`, t.editor, {
@@ -670,7 +680,10 @@ describe.skipIf(!adminUrl)(
       // from the current version it is completed like PATCH status done
       res = await complete(t.editor, r.id, {}, 2);
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ task: { status: 'done' }, completion: null });
+      expect(res.json()).toMatchObject({
+        task: { status: 'done' },
+        completion: { dueDate: T, nextDueDate: null, durationSeconds: 0, timeLogCount: 0 },
+      });
     });
 
     it('restoring a revision that is done with a rule over a task that is not done is 422 use_complete', async () => {

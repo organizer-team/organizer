@@ -43,6 +43,7 @@ import {
   type ActivityPeriod,
 } from '../lib/activity.ts';
 import { formatDate, formatTime24, todayLocal, useDateTimeFormat } from '../lib/dates.ts';
+import { formatDuration } from '../lib/time-log-calc.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
 import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
@@ -532,12 +533,15 @@ export function describe(e: ActivityEntry): {
   switch (e.kind) {
     case 'completion': {
       const d = e.details;
-      const meta =
-        d.isRoutine && d.dueDate
-          ? [
-              `Due ${formatDate(d.dueDate)}${d.nextDueDate ? ` → next ${formatDate(d.nextDueDate)}` : ''}`,
-            ]
-          : [];
+      const meta: string[] = [];
+      if (d.isRoutine && d.dueDate) {
+        meta.push(
+          `Due ${formatDate(d.dueDate)}${d.nextDueDate ? ` → next ${formatDate(d.nextDueDate)}` : ''}`,
+        );
+      }
+      if (d.durationSeconds && d.durationSeconds > 0) {
+        meta.push(formatDuration(d.durationSeconds));
+      }
       return { verb: 'Completed', target: e.target, meta, tile: 'completion' };
     }
     case 'completion_undone': {

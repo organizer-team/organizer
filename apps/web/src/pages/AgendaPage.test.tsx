@@ -767,6 +767,8 @@ describe('Agenda', () => {
           completedBy: sampleMe.id,
           dueDate: '2026-12-25',
           nextDueDate: '2026-12-26',
+          durationSeconds: 0,
+          timeLogCount: 0,
           taskVersion,
         },
       ],

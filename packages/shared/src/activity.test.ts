@@ -75,7 +75,7 @@ describe('ActivityEntry', () => {
     ).toBe(false);
     expect(
       ActivityEntry.safeParse({ ...e, details: { ...e.details, isRoutine: false } }).success,
-    ).toBe(false);
+    ).toBe(true);
     expect(
       ActivityEntry.parse({
         ...e,

@@ -17,13 +17,15 @@ export const CompleteTaskBody = z.strictObject({
 });
 export type CompleteTaskBody = z.infer<typeof CompleteTaskBody>;
 
-/** One logged completion of a routine; `nextDueDate` null: no date, or the routine ended. */
+/** One logged completion of a task (one-off or routine); `nextDueDate` null: no date, one-off, or the routine ended. */
 export const TaskCompletion = z.object({
   id: z.uuid(),
   completedAt: Timestamp,
   completedBy: z.uuid().nullable(),
   dueDate: DateOnly.nullable(),
   nextDueDate: DateOnly.nullable(),
+  durationSeconds: z.number().int().nonnegative(),
+  timeLogCount: z.number().int().nonnegative(),
 });
 export type TaskCompletion = z.infer<typeof TaskCompletion>;
 
