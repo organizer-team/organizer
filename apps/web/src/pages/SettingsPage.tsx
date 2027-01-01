@@ -1,4 +1,4 @@
-import { ApiError } from '@organizer/shared';
+import { ApiError, type DateFormat, type TimeFormat } from '@organizer/shared';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useParams } from 'react-router';
 import { useMe, useUpdateMe } from '../api/hooks.ts';
@@ -283,6 +283,8 @@ function AppearanceSection() {
 function CalendarSection() {
   const me = useMe();
   const weekStart = me.data?.preferences.weekStart ?? 'monday';
+  const dateFormat: DateFormat = me.data?.preferences.dateFormat ?? 'dmy';
+  const timeFormat: TimeFormat = me.data?.preferences.timeFormat ?? '24h';
   const update = useUpdateMe();
   return (
     <section aria-labelledby="calendar" className={card}>
@@ -298,6 +300,27 @@ function CalendarSection() {
           { value: 'monday', label: 'Monday' },
           { value: 'sunday', label: 'Sunday' },
           { value: 'saturday', label: 'Saturday' },
+        ]}
+      />
+      <Choice<DateFormat>
+        legend="Date format"
+        name="dateFormat"
+        value={dateFormat}
+        onChange={(value) => update.mutate({ preferences: { dateFormat: value } })}
+        options={[
+          { value: 'dmy', label: 'DMY (18 Dec)' },
+          { value: 'mdy', label: 'MDY (Dec 18)' },
+          { value: 'iso', label: 'ISO (2026-12-18)' },
+        ]}
+      />
+      <Choice<TimeFormat>
+        legend="Time format"
+        name="timeFormat"
+        value={timeFormat}
+        onChange={(value) => update.mutate({ preferences: { timeFormat: value } })}
+        options={[
+          { value: '24h', label: '24-hour (14:05)' },
+          { value: '12h', label: '12-hour (2:05 PM)' },
         ]}
       />
       {update.isError && (

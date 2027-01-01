@@ -51,7 +51,7 @@ import { NameDialog } from '../components/storage/pickers.tsx';
 import { ActionMenu, ActionMenuItem } from '../components/ui/menus.tsx';
 import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { Sheet } from '../components/ui/sheet.tsx';
-import { todayLocal } from '../lib/dates.ts';
+import { todayLocal, useDateTimeFormat } from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
@@ -72,6 +72,7 @@ import { Checkbox, FieldButton } from '../components/ui/field.tsx';
 // space); task checkboxes with Undo, event rows opening the event panel.
 
 export function AgendaPage() {
+  useDateTimeFormat();
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/agenda`;
   return (

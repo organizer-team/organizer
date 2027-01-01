@@ -347,7 +347,13 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
       email: 'me@example.com',
       emailVerified: false,
       avatarUrl: null,
-      preferences: { theme: 'system', weekStart: 'monday', style: 'calm' },
+      preferences: {
+        theme: 'system',
+        weekStart: 'monday',
+        style: 'calm',
+        dateFormat: 'dmy',
+        timeFormat: '24h',
+      },
       personalSpaceId: rows[0]!.space,
     });
   });
@@ -383,7 +389,13 @@ describe.skipIf(!adminUrl)('users, first sign-in and RLS transactions (real data
     expect(res.json().preferences.style).toBe('calm');
     res = await send(app, 'PATCH', '/api/me', token, { preferences: { style: 'vivid' } });
     expect(res.statusCode).toBe(200);
-    expect(res.json().preferences).toEqual({ theme: 'dark', weekStart: 'sunday', style: 'vivid' });
+    expect(res.json().preferences).toEqual({
+      theme: 'dark',
+      weekStart: 'sunday',
+      style: 'vivid',
+      dateFormat: 'dmy',
+      timeFormat: '24h',
+    });
     res = await get(app, '/api/me', token);
     expect(res.json().preferences.style).toBe('vivid');
     res = await send(app, 'PATCH', '/api/me', token, { preferences: { style: 'calm' } });

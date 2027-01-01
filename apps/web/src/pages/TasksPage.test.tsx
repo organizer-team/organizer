@@ -166,7 +166,7 @@ describe('Tasks screen', () => {
       sort: 'updated',
       order: 'desc',
       view: 'descriptions',
-      groupBy: 'status',
+      groupOrder: ['status'],
       overdue: false,
       today: false,
       tomorrow: false,
@@ -287,7 +287,7 @@ describe('Tasks screen', () => {
     renderTasks();
     const row = (await screen.findByText('Task 1')).closest('li')!;
     expect(within(row).getByRole('link', { name: 'Routine · Home' })).toBeInTheDocument();
-    expect(within(row).getByText('Today')).toBeInTheDocument();
+    expect(within(row).getByText('Next: Today')).toBeInTheDocument();
   });
 
   it('Overdue and Today chips show the counts from /counts (tz); done rows show the completion date', async () => {
@@ -320,16 +320,15 @@ describe('Tasks screen', () => {
     ).toHaveTextContent('Overdue · 5 Jan 2020');
   });
 
-  it('"Assigned to me" filters by me; New task opens the empty card', async () => {
+  it('Assignee: Me filters by me (Assigned to me quick filter removed); New task opens the empty card', async () => {
     const seen = tasksApi([[taskEntry(1)]]);
     const { router } = renderTasks();
     await screen.findByText('Task 1');
-    await userEvent.click(screen.getByRole('button', { name: 'Assigned to me' }));
+    expect(screen.queryByRole('button', { name: 'Assigned to me' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Assignee' }));
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Me' }));
     await waitFor(() => expect(seen.at(-1)!.searchParams.get('assignee')).toBe('me'));
-    expect(screen.getByRole('button', { name: 'Assigned to me' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await userEvent.keyboard('{Escape}');
     await userEvent.click(screen.getByRole('button', { name: 'New task' }));
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/s/${personalSpace.id}/tasks/new`),
@@ -553,8 +552,9 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Filters' });
     for (const h of ['Sort by', 'Order', 'View', 'Quick filters', 'Status', 'Assignee', 'Project'])
       expect(within(sheet).getByRole('heading', { name: h })).toBeInTheDocument();
-    for (const b of ['Compact', 'With descriptions', 'Overdue · 1', 'Today', 'Assigned to me'])
+    for (const b of ['Compact', 'With descriptions', 'Overdue · 1', 'Today'])
       expect(within(sheet).getByRole('button', { name: b })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Assigned to me' })).toBeNull();
     expect(within(sheet).getByRole('button', { name: 'Show 2 tasks' })).toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole('button', { name: 'Overdue · 1' }));
     await waitFor(() => expect(seen.at(-1)!.searchParams.get('dueBefore')).not.toBeNull());
@@ -816,33 +816,42 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     const sheet = await screen.findByRole('dialog', { name: 'Filters' });
 
-    // Group by Assignee
+    // Remove Status from active grouping, then activate Assignee
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Status' }));
     await userEvent.click(within(sheet).getByRole('button', { name: 'Assignee' }));
     await userEvent.click(within(sheet).getByRole('button', { name: /^Show / }));
     expect(headings()).toEqual(['Alice 1', 'Unassigned 1']);
 
-    // Group by Project
+    // Group by Project (deactivate Assignee, activate Project)
     await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     const sheet2 = await screen.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(within(sheet2).getByRole('button', { name: 'Assignee' }));
     await userEvent.click(within(sheet2).getByRole('button', { name: 'Project' }));
     await userEvent.click(within(sheet2).getByRole('button', { name: /^Show / }));
     expect(headings()).toEqual(['Beta Proj 1', 'No project 1']);
 
-    // Group by Due date
+    // Group by Due date (deactivate Project, activate Due date)
     await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     const sheet3 = await screen.findByRole('dialog', { name: 'Filters' });
+    await userEvent.click(within(sheet3).getByRole('button', { name: 'Project' }));
     await userEvent.click(
-      within(within(sheet3).getByRole('group', { name: 'Group by' })).getByRole('button', {
-        name: 'Due date',
-      }),
+      within(within(sheet3).getByRole('group', { name: 'Inactive grouping levels' })).getByRole(
+        'button',
+        { name: 'Due date' },
+      ),
     );
     await userEvent.click(within(sheet3).getByRole('button', { name: /^Show / }));
     expect(headings()).toEqual(['Today 1', 'Tomorrow 1']);
 
-    // Group by None (ungrouped)
+    // Group by None (move all below divider -> flat list)
     await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     const sheet4 = await screen.findByRole('dialog', { name: 'Filters' });
-    await userEvent.click(within(sheet4).getByRole('button', { name: 'None' }));
+    await userEvent.click(
+      within(within(sheet4).getByRole('group', { name: 'Active grouping levels' })).getByRole(
+        'button',
+        { name: 'Due date' },
+      ),
+    );
     await userEvent.click(within(sheet4).getByRole('button', { name: /^Show / }));
     expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
 
@@ -951,7 +960,101 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     await screen.findByText('Health task');
 
     await userEvent.click(screen.getByRole('button', { name: /Group: Status/ }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Area' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Group by' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Status' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Area' }));
     expect(headings()).toEqual(['Health 1', 'No area 1']);
+  });
+
+  it('Stage 9 (#48, #49): completed recurring task appears in Done and shows next occurrence & last completion', async () => {
+    const today = todayLocal();
+    const tomorrow = dayAfter(today);
+    tasksApi([
+      [
+        taskEntry(1, {
+          title: 'Daily standup',
+          status: 'todo',
+          done: false,
+          dueDate: tomorrow,
+          repeatRule: 'FREQ=DAILY',
+          repeatMode: 'by_schedule',
+          lastCompletedAt: new Date().toISOString(),
+        }),
+      ],
+    ]);
+    renderTasks();
+    const matches = await screen.findAllByText('Daily standup');
+    expect(matches).toHaveLength(2);
+    expect(headings()).toEqual(['To do 1', 'Done 1']);
+    const activeRow = matches[0]!.closest('li')!;
+    expect(within(activeRow).getByText(/Next: Tomorrow/)).toBeInTheDocument();
+    expect(within(activeRow).getByText(/Done today/)).toBeInTheDocument();
+  });
+
+  it('Stage 9 (#50): compact view hides metadata on narrow containers and uses tighter padding', async () => {
+    tasksApi([[taskEntry(1, { title: 'Compact item', dueDate: todayLocal() })]]);
+    renderTasks();
+    const row = (await screen.findByText('Compact item')).closest('li')!;
+    expect(row.className).toContain('py-1.5');
+    expect(row.className).toContain('min-h-[42px]');
+    const meta = row.querySelector('[data-part="meta"]')!;
+    expect(meta.className).toContain('@max-[42rem]/list:hidden');
+  });
+
+  it('Stage 9 (#51): bulk reschedule from Overdue counter updates all overdue tasks', async () => {
+    const overdue1 = taskEntry(1, { title: 'Late 1', dueDate: '2020-01-01', version: 2 });
+    const overdue2 = taskEntry(2, { title: 'Late 2', dueDate: '2020-01-02', version: 3 });
+    const patched: { id: string; body: unknown }[] = [];
+    tasksApi([[overdue1, overdue2]], personalSpace.id, { tasksOverdue: 2, tasksToday: 0 });
+    server.use(
+      http.patch(`${API}/api/tasks/:id`, async ({ params, request }) => {
+        patched.push({ id: String(params.id), body: await request.json() });
+        return HttpResponse.json(fullTask(overdue1));
+      }),
+    );
+    renderTasks();
+    await screen.findByText('Late 1');
+    await userEvent.click(screen.getByRole('button', { name: 'Reschedule 2 overdue tasks' }));
+    const pop = await screen.findByRole('dialog', { name: 'Reschedule overdue tasks' });
+    await userEvent.click(
+      within(within(pop).getByRole('group', { name: 'Quick choices' })).getByRole('button', {
+        name: /^Today/,
+      }),
+    );
+    await waitFor(() => expect(patched).toHaveLength(2));
+    expect(patched[0]).toEqual({
+      id: overdue1.id,
+      body: { baseVersion: 2, dueDate: todayLocal() },
+    });
+    expect(patched[1]).toEqual({
+      id: overdue2.id,
+      body: { baseVersion: 3, dueDate: todayLocal() },
+    });
+  });
+
+  it('Stage 9 (#53, #54): multi-level grouping and multi-project items appear in every matching group', async () => {
+    tasksApi([
+      [
+        taskEntry(1, {
+          title: 'Shared task',
+          status: 'todo',
+          links: [
+            { id: uuid(801), title: 'Proj Alpha', kind: 'project' },
+            { id: uuid(802), title: 'Proj Beta', kind: 'project' },
+          ],
+        }),
+      ],
+    ]);
+    renderTasks();
+    await screen.findByText('Shared task');
+
+    // Open Group panel, move Status to inactive, activate Project -> flat list when all inactive
+    await userEvent.click(screen.getByRole('button', { name: /Group: Status/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Group by' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Status' }));
+    expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Project' }));
+    expect(headings()).toEqual(['Proj Alpha 1', 'Proj Beta 1']);
+    expect(screen.getAllByText('Shared task')).toHaveLength(2);
   });
 });

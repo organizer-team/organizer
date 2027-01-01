@@ -39,6 +39,28 @@ describe('Settings', () => {
     expect(screen.getByRole('radio', { name: 'Sunday' })).toBeChecked();
   });
 
+  it('Date format and Time format: saved on the profile (PATCH /api/me)', async () => {
+    mockMatchMedia();
+    const fake = fakeApi();
+    const updateMe = vi.fn(fake.updateMe);
+    renderAt('/settings/calendar', { ...fake, updateMe });
+    expect(await screen.findByRole('group', { name: 'Date format' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'DMY (18 Dec)' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: '24-hour (14:05)' })).toBeChecked();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'ISO (2026-12-18)' }));
+    await waitFor(() =>
+      expect(updateMe).toHaveBeenCalledWith({ preferences: { dateFormat: 'iso' } }),
+    );
+    expect(screen.getByRole('radio', { name: 'ISO (2026-12-18)' })).toBeChecked();
+
+    await userEvent.click(screen.getByRole('radio', { name: '12-hour (2:05 PM)' }));
+    await waitFor(() =>
+      expect(updateMe).toHaveBeenCalledWith({ preferences: { timeFormat: '12h' } }),
+    );
+    expect(screen.getByRole('radio', { name: '12-hour (2:05 PM)' })).toBeChecked();
+  });
+
   it('shows the app version in About', async () => {
     mockMatchMedia();
     renderAt('/settings/about');

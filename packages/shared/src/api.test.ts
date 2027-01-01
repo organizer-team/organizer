@@ -47,7 +47,13 @@ describe('API schemas', () => {
       email: 'ann@example.com',
       emailVerified: true,
       avatarUrl: null,
-      preferences: { theme: 'system', weekStart: 'monday', style: 'calm' },
+      preferences: {
+        theme: 'system',
+        weekStart: 'monday',
+        style: 'calm',
+        dateFormat: 'dmy',
+        timeFormat: '24h',
+      },
       personalSpaceId: ID,
     };
     expect(MeResponse.parse({ ...body, keycloak_sub: 'x' })).toEqual(body);
@@ -212,6 +218,8 @@ describe('me and account schemas', () => {
       { preferences: { theme: 'blue' } },
       { preferences: { weekStart: 'friday' } },
       { preferences: { style: 'loud' } },
+      { preferences: { dateFormat: 'ymd' } },
+      { preferences: { timeFormat: '10h' } },
       { preferences: { theme: 'dark', other: 1 } },
     ])
       expect(PatchMeBody.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
@@ -221,6 +229,9 @@ describe('me and account schemas', () => {
     expect(PatchMeBody.parse({ preferences: { style: 'vivid' } })).toEqual({
       preferences: { style: 'vivid' },
     });
+    expect(PatchMeBody.parse({ preferences: { dateFormat: 'iso', timeFormat: '12h' } })).toEqual({
+      preferences: { dateFormat: 'iso', timeFormat: '12h' },
+    });
   });
 
   it('StoredPreferences fills defaults and ignores unknown or invalid stored values', () => {
@@ -228,15 +239,30 @@ describe('me and account schemas', () => {
       theme: 'system',
       weekStart: 'monday',
       style: 'calm',
+      dateFormat: 'dmy',
+      timeFormat: '24h',
     });
     expect(
-      StoredPreferences.parse({ theme: 'dark', weekStart: 'x', style: 'loud', extra: 1 }),
+      StoredPreferences.parse({
+        theme: 'dark',
+        weekStart: 'x',
+        style: 'loud',
+        dateFormat: 'bad',
+        timeFormat: 'bad',
+        extra: 1,
+      }),
     ).toEqual({
       theme: 'dark',
       weekStart: 'monday',
       style: 'calm',
+      dateFormat: 'dmy',
+      timeFormat: '24h',
     });
     expect(StoredPreferences.parse({ style: 'vivid' }).style).toBe('vivid');
+    expect(StoredPreferences.parse({ dateFormat: 'mdy', timeFormat: '12h' })).toMatchObject({
+      dateFormat: 'mdy',
+      timeFormat: '12h',
+    });
   });
 
   it('account bodies and errors', () => {

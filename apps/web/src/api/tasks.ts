@@ -420,21 +420,23 @@ export function useReorderTask(spaceId: string) {
       }),
     onMutate: (v) =>
       applyOptimistic(qc, [prefix], () =>
-        qc.getQueriesData({ queryKey: prefix }).forEach(([key]) =>
+        qc.getQueriesData({ queryKey: prefix }).forEach(([key]) => {
+          const filter = Array.isArray(key)
+            ? (key[key.length - 1] as TaskFilters | undefined)
+            : undefined;
+          const desc = filter?.order === 'desc';
           updateListItems<TaskListEntry>(qc, key, (items) => {
             if (!items.some((i) => i.id === v.id)) return items;
-            const statusRank: Record<TaskStatus, number> = { todo: 0, in_progress: 1, done: 2 };
             return items
               .map((i) => (i.id === v.id ? { ...i, position: v.position } : i))
               .sort((a, b) => {
-                if (a.status !== b.status) return statusRank[a.status] - statusRank[b.status];
                 const pa = a.position ?? '';
                 const pb = b.position ?? '';
-                if (pa !== pb) return pa < pb ? -1 : 1;
-                return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+                if (pa !== pb) return (pa < pb ? -1 : 1) * (desc ? -1 : 1);
+                return (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) * (desc ? -1 : 1);
               });
-          }),
-        ),
+          });
+        }),
       ),
     onError: (_e, _v, rollback) => {
       rollback?.();

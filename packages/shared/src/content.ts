@@ -312,6 +312,8 @@ export const TaskListEntry = z.object({
   repeatMode: RepeatMode,
   /** When the task was set done (null when not done). */
   completedAt: Timestamp.nullable(),
+  /** Most recent completion timestamp from `task_completions` (routines), or null if none. */
+  lastCompletedAt: Timestamp.nullable().default(null),
   /** Direct links to active projects and areas, by link position in the owner's list, then owner id. */
   links: z.array(TaskListLink),
   position: z.string().optional(),

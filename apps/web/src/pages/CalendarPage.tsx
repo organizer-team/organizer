@@ -52,7 +52,7 @@ import {
   type Placed,
   type Segment,
 } from '../lib/calendar-layout.ts';
-import { deviceTimeZone, todayLocal } from '../lib/dates.ts';
+import { deviceTimeZone, todayLocal, useDateTimeFormat } from '../lib/dates.ts';
 import { readListPrefs, saveListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
@@ -129,6 +129,7 @@ export function viewRange(
 }
 
 export function CalendarPage() {
+  useDateTimeFormat();
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/calendar`;
   const docked = useMediaQuery('(min-width: 1024px)');

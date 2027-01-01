@@ -46,6 +46,7 @@ interface ListRow {
   repeat_rule: string | null;
   repeat_mode: 'by_schedule' | 'from_completion' | 'ask';
   completed_at: Date | null;
+  last_completed_at: Date | null;
   home_path: { id: string; title: string }[];
 }
 
@@ -58,18 +59,24 @@ const CURSORS = {
   created: z.tuple([z.literal('created'), Order, Status, Instant, Uuid]),
   updated: z.tuple([z.literal('updated'), Order, Status, Instant, Uuid]),
   title: z.tuple([z.literal('title'), Order, Status, z.string(), Uuid]),
-  manual: z.tuple([z.literal('manual'), Order, Status, z.string(), Uuid]),
+  manual: z.tuple([z.literal('manual'), Order, z.string(), Uuid]),
 } as const;
 
 const and = (parts: RawBuilder<unknown>[]) =>
   parts.length === 0 ? sql`true` : sql.join(parts, sql` and `);
 
 /**
- * SQL: the keyset condition "after the cursor": a later status group (always todo, in progress, done,
+ * SQL: the keyset condition "after the cursor": for `manual` sort, purely by `(position, id)` in
+ * the sort direction; for all other sorts, a later status group (always todo, in progress, done,
  * the enum order), or the same status and after the key in the sort direction.
  */
 function afterCursor(q: TasksListQuery, cursor: string): RawBuilder<unknown> {
   const cmp = q.order === 'desc' ? sql`<` : sql`>`;
+  if (q.sort === 'manual') {
+    const [, order, key, id] = decodeCursor(cursor, CURSORS.manual);
+    if (order !== q.order) throw invalidRequest();
+    return sql`(t.position collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
+  }
   const [, order, status, key, id] = decodeCursor(cursor, CURSORS[q.sort]);
   if (order !== q.order) throw invalidRequest();
   let inner: RawBuilder<unknown>;
@@ -82,8 +89,6 @@ function afterCursor(q: TasksListQuery, cursor: string): RawBuilder<unknown> {
   } else if (q.sort === 'created' || q.sort === 'updated') {
     const col = sql.raw(q.sort === 'created' ? 't.created_at' : 't.updated_at');
     inner = sql`(${col}, t.id) ${cmp} (${key}::timestamptz, ${id}::uuid)`;
-  } else if (q.sort === 'manual') {
-    inner = sql`(t.position collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
   } else {
     inner = sql`(e.title collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
   }
@@ -100,16 +105,17 @@ function orderBy(q: TasksListQuery, alias: string, titleAlias = alias): RawBuild
   const dir = q.order === 'desc' ? sql`desc` : sql`asc`;
   const a = sql.raw(alias);
   const ta = sql.raw(titleAlias);
+  if (q.sort === 'manual') return sql`${a}.position collate "C" ${dir}, ${a}.id ${dir}`;
   // the status groups come first, always in the enum order (todo, in_progress, done)
   const st = sql`${a}.status asc`;
   if (q.sort === 'due') return sql`${st}, ${a}.due_date ${dir} nulls last, ${a}.id ${dir}`;
   if (q.sort === 'created') return sql`${st}, ${a}.created_at ${dir}, ${a}.id ${dir}`;
   if (q.sort === 'updated') return sql`${st}, ${a}.updated_at ${dir}, ${a}.id ${dir}`;
-  if (q.sort === 'manual') return sql`${st}, ${a}.position collate "C" ${dir}, ${a}.id ${dir}`;
   return sql`${st}, ${ta}.title collate "C" ${dir}, ${a}.id ${dir}`;
 }
 
 function sortKey(q: TasksListQuery, r: ListRow): unknown[] {
+  if (q.sort === 'manual') return [q.sort, q.order, r.position, r.id];
   const key =
     q.sort === 'due'
       ? r.due_date
@@ -117,9 +123,7 @@ function sortKey(q: TasksListQuery, r: ListRow): unknown[] {
         ? r.created_key
         : q.sort === 'updated'
           ? r.updated_key
-          : q.sort === 'manual'
-            ? r.position
-            : r.title;
+          : r.title;
   return [q.sort, q.order, r.status, key, r.id];
 }
 
@@ -169,14 +173,28 @@ export async function listTasks(
     activeInList('task'),
     sql`not (t.home = 'inbox' and t.due_date is null)`,
   ];
-  if (q.status !== undefined) where.push(sql`t.status = any(${q.status}::task_status[])`);
+  if (q.status !== undefined) {
+    if (q.status.includes('done')) {
+      where.push(
+        sql`(t.status = any(${q.status}::task_status[]) or (t.repeat_rule is not null and exists (select 1 from task_completions c where c.task_id = t.id)))`,
+      );
+    } else {
+      where.push(sql`t.status = any(${q.status}::task_status[])`);
+    }
+  }
   // D4 "Hide done": an explicit status list wins over includeDone
   if (q.includeDone !== true && !(q.status ?? []).includes('done')) {
     where.push(sql`t.status <> 'done'`);
   }
   if (q.assignee !== undefined) where.push(assigneeFilter(q.assignee, userId));
-  if (q.dueAfter !== undefined) where.push(sql`t.due_date >= ${q.dueAfter}::date`);
-  if (q.dueBefore !== undefined) where.push(sql`t.due_date <= ${q.dueBefore}::date`);
+  if (q.dueAfter !== undefined && q.dueBefore !== undefined && q.dueAfter === q.dueBefore) {
+    where.push(
+      sql`((t.due_date >= ${q.dueAfter}::date and t.due_date <= ${q.dueBefore}::date) or (t.repeat_rule is not null and exists (select 1 from task_completions c where c.task_id = t.id and (c.due_date = ${q.dueAfter}::date or c.completed_at::date = ${q.dueAfter}::date))))`,
+    );
+  } else {
+    if (q.dueAfter !== undefined) where.push(sql`t.due_date >= ${q.dueAfter}::date`);
+    if (q.dueBefore !== undefined) where.push(sql`t.due_date <= ${q.dueBefore}::date`);
+  }
   if (q.noDue === true) where.push(sql`t.due_date is null`);
   // Resources › Routines (e.1): repeating tasks only; false: only tasks that do not repeat
   if (q.repeating === true) where.push(sql`t.repeat_rule is not null`);
@@ -219,7 +237,8 @@ export async function listTasks(
              t.updated_at, to_json(t.created_at) #>> '{}' as created_key,
              to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
-             t.repeat_mode, t.completed_at
+             t.repeat_mode, t.completed_at,
+             (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at
         from tasks t
         join entities e on e.id = t.id
         left join users u on u.id = t.assignee_id
@@ -322,6 +341,7 @@ function toEntry(r: ListRow, links: TaskListLink[]): TaskListEntry {
     repeatRule: r.repeat_rule,
     repeatMode: r.repeat_mode,
     completedAt: r.completed_at === null ? null : iso(r.completed_at),
+    lastCompletedAt: r.last_completed_at === null ? null : iso(r.last_completed_at),
     links,
     position: r.position,
     version: r.version,

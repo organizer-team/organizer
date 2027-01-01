@@ -567,7 +567,13 @@ describe('Drop onto Inbox & "Don\'t ask again" + Settings reset (SN-03)', () => 
           email: 'ada@example.com',
           displayName: 'Ada',
           avatarUrl: null,
-          preferences: { theme: 'light', style: 'calm', weekStart: 'monday' },
+          preferences: {
+            theme: 'light',
+            style: 'calm',
+            weekStart: 'monday',
+            dateFormat: 'dmy',
+            timeFormat: '24h',
+          },
         }),
       ),
     );

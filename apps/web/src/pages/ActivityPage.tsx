@@ -41,7 +41,7 @@ import {
   type ActivityFilters,
   type ActivityPeriod,
 } from '../lib/activity.ts';
-import { formatDate, formatTime24, todayLocal } from '../lib/dates.ts';
+import { formatDate, formatTime24, todayLocal, useDateTimeFormat } from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
 import { rowControl, rowTap, rowTarget } from '../components/ui/row.tsx';
@@ -54,6 +54,7 @@ import { PageHeader } from './PageHeader.tsx';
 // local day, with filters remembered on this device; Undo on completions the server allows.
 
 export function ActivityPage() {
+  useDateTimeFormat();
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/activity`;
   return (

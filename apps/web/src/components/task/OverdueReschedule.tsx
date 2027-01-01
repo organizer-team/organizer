@@ -1,11 +1,13 @@
-import { Task } from '@organizer/shared';
+import { Task, TasksListResponse } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
+import { CalendarClock } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApi } from '../../api/context.tsx';
 import { entityKey } from '../../api/keys.ts';
 import { conflictOf } from '../../api/para.ts';
 import { refreshTask } from '../../api/task.ts';
-import { formatDue, formatWeekdayDate } from '../../lib/dates.ts';
+import { dayBefore, useBatchTasks } from '../../api/tasks.ts';
+import { formatDue, formatWeekdayDate, todayLocal } from '../../lib/dates.ts';
 import { plain } from '../../lib/format.ts';
 import { markPending } from '../../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../../lib/toast.ts';
@@ -154,6 +156,121 @@ export function OverdueButton({
               onPick={(iso) => {
                 close(true);
                 void reschedule(task, iso === '' ? null : iso);
+              }}
+            />
+          </div>
+        </Popover>
+      )}
+    </>
+  );
+}
+
+/**
+ * Bulk-reschedule trigger attached to the Overdue counter: opens `DateChoices` in a popover,
+ * fetches all open overdue tasks in the space, and updates their due date via `useBatchTasks`.
+ */
+export function BulkOverdueReschedule({
+  spaceId,
+  count,
+  className,
+}: {
+  spaceId: string;
+  count: number;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const weekStart = useWeekStart();
+  const api = useApi();
+  const batch = useBatchTasks(spaceId);
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    if (refocus) anchor.current?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      if (anchor.current?.contains(t) || t.closest('[data-date-popover]')) return;
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [open]);
+
+  if (count <= 0) return null;
+
+  const rescheduleAll = async (dueDate: string | null) => {
+    setBusy(true);
+    try {
+      const before = dayBefore(todayLocal());
+      const targets: { id: string; version: number }[] = [];
+      let cursor: string | null = null;
+      do {
+        const q = new URLSearchParams({
+          status: 'todo,in_progress',
+          dueBefore: before,
+          limit: '100',
+        });
+        if (cursor) q.set('cursor', cursor);
+        const page = await api.request('GET', `/api/spaces/${spaceId}/tasks?${q.toString()}`, {
+          schema: TasksListResponse,
+        });
+        for (const t of page.items) targets.push({ id: t.id, version: t.version });
+        cursor = page.nextCursor;
+      } while (cursor);
+      if (targets.length === 0) return;
+      const res = await batch.mutateAsync({ tasks: targets, action: { kind: 'dueDate', dueDate } });
+      if (res.failed.length > 0) {
+        showUpdateFailed();
+      } else {
+        const noun = res.succeeded === 1 ? 'task' : 'tasks';
+        showToast(`Rescheduled ${res.succeeded} overdue ${noun}`);
+      }
+    } catch {
+      showUpdateFailed();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Button
+        variant="secondary"
+        size="sm"
+        ref={anchor}
+        type="button"
+        disabled={busy}
+        aria-label={`Reschedule ${count} overdue ${count === 1 ? 'task' : 'tasks'}`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((o) => !o)}
+        className={cn('gap-1 text-danger', className)}
+      >
+        <CalendarClock aria-hidden="true" className="size-3.5" />
+        Reschedule
+      </Button>
+      {open && (
+        <Popover anchor={anchor} label="Reschedule overdue tasks" onLeave={close}>
+          <div
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return;
+              e.stopPropagation();
+              close(true);
+            }}
+          >
+            <DateChoices
+              value=""
+              weekStart={weekStart}
+              clearable
+              label="Choose a new due date for overdue tasks"
+              onClose={() => close(true)}
+              onPick={(iso) => {
+                close(true);
+                void rescheduleAll(iso === '' ? null : iso);
               }}
             />
           </div>

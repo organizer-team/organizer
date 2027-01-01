@@ -1,5 +1,42 @@
 # Changelog
 
+## 2027-01-01 · Stage 9 improvements: Tasks recurring visibility, ultra-compact layout, bulk overdue reschedule, manual Done sort, interactive Group panel, multi-group items, date/time format settings (#48–#56)
+
+Not committed yet.
+
+**Changes**
+
+- **(#48, #49)** `packages/shared/src/content.ts`, `apps/api/src/content/tasks-list.ts`, `apps/web/src/pages/TasksPage.tsx`, `apps/web/src/api/task.ts`: added `lastCompletedAt` to `TaskListEntry` (from `task_completions`), included completed recurring (routine) tasks in `Done` filters/groups, displayed `Next:` occurrence and `Done today` / `Last done` metadata on recurring tasks, and kept today's completions visible.
+- **(#50)** `apps/web/src/pages/TasksPage.tsx`: made `Compact` view more compact (`py-1.5`, `@min-[42rem]/list:min-h-[42px]`) and hid secondary metadata (`[data-part="meta"]`) on narrow mobile viewports in `Compact` mode so only the checkbox/status control, title, and menu are shown.
+- **(#51)** `apps/web/src/components/task/OverdueReschedule.tsx`, `apps/web/src/pages/TasksPage.tsx`: added `BulkOverdueReschedule` popover with `DateChoices` next to the `Overdue` counter (desktop and mobile) to reschedule all open overdue tasks in bulk via `useBatchTasks`.
+- **(#52)** `apps/api/src/content/tasks-list.ts`, `apps/web/src/api/tasks.ts`: removed `status asc` / `statusRank` ahead of `position` in `sort=manual` (server `orderBy`/`afterCursor`/`sortKey` and client `useReorderTask` optimistic sort) so dragged `Done` tasks keep their exact manual position.
+- **(#53)** `apps/web/src/components/task/GroupPanel.tsx`, `apps/web/src/pages/TasksPage.tsx`: replaced the single `Group` dropdown with an interactive drag-and-drop `Group` panel (`GroupPopover` / `GroupPanelContent`) with a visual active/inactive divider line, keyboard/click reorder controls, `groupOrder` persistence (with backward-compatible `groupBy` migration), and recursive multi-level grouping (empty active side = ungrouped flat list).
+- **(#54)** `apps/web/src/pages/TasksPage.tsx`: displayed tasks linked to multiple Projects or Areas in every matching group with unique per-group keys.
+- **(#55)** `apps/web/src/pages/TasksPage.tsx`: removed the redundant `Assigned to me` button from `Quick filters` on both desktop and mobile (kept `Me` under `Assignee`).
+- **(#56)** `packages/shared/src/api.ts`, `apps/web/src/lib/dates.ts`, `apps/web/src/api/hooks.ts`, `apps/web/src/pages/SettingsPage.tsx`, `apps/web/src/pages/TasksPage.tsx`, `apps/web/src/pages/AgendaPage.tsx`, `apps/web/src/pages/CalendarPage.tsx`, `apps/web/src/pages/ActivityPage.tsx`: added `DateFormat` (`dmy | mdy | iso`) and `TimeFormat` (`24h | 12h`) to user preferences (`PATCH /api/me`), added Date format and Time format controls in `SettingsPage` (`CalendarSection`), and applied them via `useDateTimeFormat()` across Agenda, Calendar, Tasks, and Activity/Logs.
+- Tests: added/updated unit tests in `packages/shared/src/{api,client,content}.test.ts`, `apps/web/src/lib/dates.test.ts`, `apps/web/src/pages/{TasksPage,SettingsPage}.test.tsx`, `apps/api/src/users.db.test.ts`, and Playwright e2e tests in `apps/web/e2e/stage-9.spec.ts`.
+
+**Verified**
+
+- `./node_modules/.bin/eslint .` (exit 0; 0 errors, 0 warnings)
+- `./node_modules/.bin/prettier --check .` (exit 0; all matched files use Prettier code style)
+- `tsc --noEmit` across all 9 workspaces (`packages/{shared,rules,tokens,editor,auth,db}`, `apps/{api,collab,web}`) (exit 0; 1m9s)
+- `(cd packages/tokens && ./node_modules/.bin/vitest run)` (exit 0; `Test Files 1 passed (1)`, `Tests 140 passed (140)`)
+- `(cd packages/shared && ./node_modules/.bin/vitest run)` (exit 0)
+- `(cd packages/rules && ./node_modules/.bin/vitest run)` (exit 0; 1.67s; `Test Files 4 passed (4)`, `Tests 213 passed (213)`)
+- `(cd packages/editor && ./node_modules/.bin/vitest run)` (exit 0; 0.73s; `Test Files 2 passed (2)`, `Tests 11 passed (11)`)
+- `(cd packages/auth && ./node_modules/.bin/vitest run)` (exit 0; 0.93s; `Test Files 2 passed (2)`, `Tests 27 passed (27)`)
+- `(cd apps/api && ./node_modules/.bin/vitest run)` (exit 0; 10.80s; `Test Files 17 passed | 27 skipped (44)`, `Tests 233 passed | 320 skipped (553)` — DB tests skipped locally without `DB_TEST_ADMIN_URL`)
+- `(cd apps/collab && ./node_modules/.bin/vitest run)` (exit 0; 2.07s; `Test Files 3 passed | 1 skipped (4)`, `Tests 11 passed | 36 skipped (47)`)
+- `(cd apps/web && ./node_modules/.bin/vitest run)` (exit 0; 65.37s; `Test Files 69 passed (69)`, `Tests 1019 passed (1019)`)
+- `(cd apps/web && ./node_modules/.bin/vite build)` (exit 0; 1.73s)
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" playwright test e2e/stage-9.spec.ts)` (exit 0; 5.0s; `2 passed`)
+
+**Open**
+
+- `apps/api` and `apps/collab` `*.db.test.ts` suites require `DB_TEST_ADMIN_URL` (PostgreSQL 16) and were skipped locally.
+- No DB schema/migration files were changed (`users.settings` is JSONB).
+
 ## 2027-01-01 · Stage 8 improvements: Task time logging, Status buttons, live timer, 1-to-1 event time logging, panel header/footer layout, Logs page (#39–#47)
 
 Not committed yet.

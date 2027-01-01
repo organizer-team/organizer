@@ -8,6 +8,7 @@ import type {
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { readPreferences, savePreferences } from '../lib/appearance.ts';
+import { setDateTimeFormat } from '../lib/dates.ts';
 import { useApi } from './context.tsx';
 
 export const meKey = ['me'] as const;
@@ -48,12 +49,13 @@ function showPreferences(qc: QueryClient, sync: PreferenceSync, me?: MeResponse)
     const base = me ?? old;
     return base && withShown(sync, base);
   });
-  const { theme, style }: Partial<MePreferences> = Object.assign(
+  const { theme, style, dateFormat, timeFormat }: Partial<MePreferences> = Object.assign(
     {},
     sync.confirmed,
     ...sync.pending,
   );
   savePreferences({ theme, style });
+  setDateTimeFormat({ dateFormat, timeFormat });
 }
 
 /** `GET /api/me` that never hides a pending change nor brings back values from before a PATCH. */
