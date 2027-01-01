@@ -807,7 +807,6 @@ async function contentRoute(
     repeatRule: t.repeatRule ?? null,
     repeatStart: t.repeatStart ?? null,
     repeatMode: t.repeatMode ?? 'by_schedule',
-    repeatCount: 0,
     completionsCount: ((t.completionLog ?? []) as unknown[]).length,
     lastCompletedAt:
       ((t.completionLog ?? []) as { completedAt?: string }[])[0]?.completedAt ?? null,
@@ -1307,7 +1306,6 @@ export function e2eInbox(spaceId = FAMILY): Record<string, unknown>[] {
     repeatRule: null,
     repeatStart: null,
     repeatMode: 'by_schedule',
-    repeatCount: 0,
     completionsCount: 0,
     lastCompletedAt: null,
   });

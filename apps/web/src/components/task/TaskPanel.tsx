@@ -2,7 +2,7 @@ import { ActionMenu, ActionMenuItem } from '../ui/menus.tsx';
 import { useItemMenu } from '../item/ItemMenu.tsx';
 import { StaleKindRedirect } from '../item/KindSwitch.tsx';
 import {
-  CompleteTaskResult,
+  TaskActionLogResponse,
   Task,
   type ItemLinksResponse,
   type TaskStatus,
@@ -173,31 +173,24 @@ function useTaskSaver(spaceId: string, id: string) {
       }
     });
 
-  /** Done on a routine (`POST …/complete`; mode Ask me with the chosen date). */
-  const complete = (nextDueDate?: string | null): Promise<Task | null> =>
+  /** Done on a routine (`POST …/complete`). */
+  const complete = (): Promise<Task | null> =>
     enqueue(async () => {
       const current = qc.getQueryData<Task>(key);
       if (!current) return null;
       const unmark = markPending('task', id);
       try {
         const r = await api.request('POST', `/api/tasks/${id}/complete`, {
-          body: {
-            baseVersion: current.version,
-            completedOn: todayLocal(),
-            ...(current.repeatMode === 'ask' && nextDueDate !== undefined ? { nextDueDate } : {}),
-          },
-          schema: CompleteTaskResult,
+          body: { baseVersion: current.version },
+          schema: TaskActionLogResponse,
         });
         qc.setQueryData(key, r.task);
         void lists();
-        const completion = r.completion;
         showToast('Task completed', {
-          action: completion
-            ? {
-                label: 'Undo',
-                onClick: () => void undoCompletion(id, completion.id, r.task.version),
-              }
-            : undefined,
+          action: {
+            label: 'Undo',
+            onClick: () => void undoCompletion(id, r.entry.id, r.task.version),
+          },
         });
         return r.task;
       } catch (e) {
@@ -207,7 +200,37 @@ function useTaskSaver(spaceId: string, id: string) {
       }
     });
 
-  return { save, complete };
+  /** Close period on a routine (`POST …/close-period`; mode Ask me with the chosen date). */
+  const closePeriod = (nextDue?: string | null): Promise<Task | null> =>
+    enqueue(async () => {
+      const current = qc.getQueryData<Task>(key);
+      if (!current) return null;
+      const unmark = markPending('task', id);
+      try {
+        const r = await api.request('POST', `/api/tasks/${id}/close-period`, {
+          body: {
+            baseVersion: current.version,
+            ...(nextDue !== undefined ? { nextDue } : {}),
+          },
+          schema: TaskActionLogResponse,
+        });
+        qc.setQueryData(key, r.task);
+        void lists();
+        showToast('Period closed', {
+          action: {
+            label: 'Undo',
+            onClick: () => void undoCompletion(id, r.entry.id, r.task.version),
+          },
+        });
+        return r.task;
+      } catch (e) {
+        return failed(e);
+      } finally {
+        unmark();
+      }
+    });
+
+  return { save, complete, closePeriod };
 }
 
 interface Versioned {
@@ -278,8 +301,8 @@ function LastDone({
   if (!c) return null;
   return (
     <LastDoneLine
-      completedAt={c.completedAt}
-      by={c.completedBy === null ? 'Deleted user' : nameOf(c.completedBy)}
+      completedAt={c.occurredAt}
+      by={c.userId === null ? 'Deleted user' : nameOf(c.userId)}
       undoable={isUndoable(task, c)}
       pending={pending}
       onUndo={
@@ -1088,7 +1111,7 @@ function TaskBody({
   const nameOf = useUserName(spaceId);
   const author = useAuthors(spaceId);
   const me = useMe();
-  const { save, complete } = useTaskSaver(spaceId, taskId);
+  const { save, complete, closePeriod } = useTaskSaver(spaceId, taskId);
   const timer = useTaskTimer(taskId);
   const createTimeLog = useCreateTaskTimeLog(spaceId, taskId);
   const updateTimeLog = useUpdateTaskTimeLog(spaceId, taskId);
@@ -1179,7 +1202,6 @@ function TaskBody({
     await createTimeLog.mutateAsync({
       startedAt: values.startedAt,
       endedAt: values.endedAt,
-      durationSeconds: values.durationSeconds,
       note: values.note,
       ...(values.completionId !== undefined ? { completionId: values.completionId } : {}),
     });
@@ -1368,7 +1390,7 @@ function TaskBody({
                 Logs
               </Link>
             </Button>
-            {(task.completionsCount > 0 || (timeLogsQ.data?.totalDurationSeconds ?? 0) > 0) && (
+            {(task.completionsCount > 0 || (timeLogsQ.data?.stats.totalSeconds ?? 0) > 0) && (
               <span className="text-xs text-muted" data-testid="task-tracking-summary">
                 {task.completionsCount > 0 && (
                   <>
@@ -1377,10 +1399,10 @@ function TaskBody({
                   </>
                 )}
                 {task.completionsCount > 0 &&
-                  (timeLogsQ.data?.totalDurationSeconds ?? 0) > 0 &&
+                  (timeLogsQ.data?.stats.totalSeconds ?? 0) > 0 &&
                   ' · '}
-                {(timeLogsQ.data?.totalDurationSeconds ?? 0) > 0 && (
-                  <>{formatDuration(timeLogsQ.data!.totalDurationSeconds)} tracked</>
+                {(timeLogsQ.data?.stats.totalSeconds ?? 0) > 0 && (
+                  <>{formatDuration(timeLogsQ.data!.stats.totalSeconds)} tracked</>
                 )}
               </span>
             )}
@@ -1441,7 +1463,8 @@ function TaskBody({
         onSave={(description, base) => save({ description }, base)}
       />
 
-      {((completionsQ.data?.items.length ?? 0) > 0 || (timeLogsQ.data?.logs.length ?? 0) > 0) && (
+      {((completionsQ.data?.entries.length ?? 0) > 0 ||
+        (timeLogsQ.data?.entries.some((e) => e.kind === 'time') ?? false)) && (
         <section
           aria-label="Completions and time logs"
           className="flex flex-col gap-3 border-t border-border-card pt-3"
@@ -1450,8 +1473,10 @@ function TaskBody({
             Completions &amp; time logs
           </h3>
           {(() => {
-            const completions = completionsQ.data?.items ?? [];
-            const logs = timeLogsQ.data?.logs ?? [];
+            const completions = (completionsQ.data?.entries ?? []).filter(
+              (c) => c.voidedAt === null,
+            );
+            const logs = (timeLogsQ.data?.entries ?? []).filter((e) => e.kind === 'time');
             const unlinkedLogs = logs.filter((l) => l.completionId === null);
             return (
               <div className="flex flex-col gap-3">
@@ -1465,7 +1490,7 @@ function TaskBody({
                           className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-card bg-surface px-2.5 py-1.5 text-xs"
                         >
                           <span className="text-ink">
-                            <strong>{formatDuration(log.durationSeconds)}</strong>
+                            <strong>{formatDuration(log.durationSeconds ?? 0)}</strong>
                             {log.note ? ` · ${log.note}` : ''}
                           </span>
                           {!readOnly && completions.length > 0 && (
@@ -1483,7 +1508,7 @@ function TaskBody({
                                 { value: '', label: 'Link to completion…' },
                                 ...completions.map((c) => ({
                                   value: c.id,
-                                  label: shortDateTime(c.completedAt),
+                                  label: shortDateTime(c.occurredAt),
                                 })),
                               ]}
                             />
@@ -1498,6 +1523,10 @@ function TaskBody({
                   <ul className="flex flex-col gap-2">
                     {completions.map((c) => {
                       const linked = logs.filter((l) => l.completionId === c.id);
+                      const completionDuration = linked.reduce(
+                        (sum, l) => sum + (l.durationSeconds ?? 0),
+                        0,
+                      );
                       return (
                         <li
                           key={c.id}
@@ -1505,11 +1534,11 @@ function TaskBody({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-medium text-ink">
-                              Completed {shortDateTime(c.completedAt)}
+                              Completed {shortDateTime(c.occurredAt)}
                             </span>
-                            {c.durationSeconds > 0 && (
+                            {completionDuration > 0 && (
                               <span className="text-muted">
-                                {formatDuration(c.durationSeconds)}
+                                {formatDuration(completionDuration)}
                               </span>
                             )}
                           </div>
@@ -1521,7 +1550,7 @@ function TaskBody({
                                   className="flex flex-wrap items-center justify-between gap-2 text-muted"
                                 >
                                   <span>
-                                    {formatDuration(log.durationSeconds)}
+                                    {formatDuration(log.durationSeconds ?? 0)}
                                     {log.note ? ` · ${log.note}` : ''}
                                   </span>
                                   {!readOnly && (
@@ -1563,7 +1592,7 @@ function TaskBody({
         onClose={() => setAsking(false)}
         onConfirm={(nextDueDate) => {
           setAsking(false);
-          void complete(nextDueDate);
+          void closePeriod(nextDueDate);
         }}
       />
 
@@ -1596,7 +1625,7 @@ function TaskBody({
         open={timeLogModal !== null}
         mode={timeLogModal?.mode ?? 'create'}
         initial={timeLogModal?.initial}
-        completions={completionsQ.data?.items}
+        completions={(completionsQ.data?.entries ?? []).filter((c) => c.voidedAt === null)}
         busy={createTimeLog.isPending}
         onSave={handleTimeLogSave}
         onSkip={timeLogModal?.mode === 'complete' ? handleTimeLogSkip : undefined}

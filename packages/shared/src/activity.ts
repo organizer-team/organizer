@@ -3,8 +3,7 @@ import { ListQuery, TimeZone } from './content.js';
 import { IsoDate } from './para.js';
 
 // Activity feed (ADR-028, AC-01 to AC-05): `GET /api/activity`, a feed of what happened in my spaces,
-// newest first, from three sources: routine completions (`task_completions`), entity revisions and
-// `link_log`.
+// newest first, from three sources: task journal (`task_log`), entity revisions and `link_log`.
 
 const Timestamp = z.iso.datetime({ offset: true });
 
@@ -95,7 +94,7 @@ export const ActivityTarget = z.object({
 });
 export type ActivityTarget = z.infer<typeof ActivityTarget>;
 
-/** Undo of a routine completion: `POST /api/tasks/:taskId/completions/:completionId/undo`. */
+/** Undo of a routine completion: `POST /api/task-log/:completionId/undo`. */
 export const ActivityUndoRoutine = z.object({
   kind: z.literal('routine'),
   taskId: z.uuid(),

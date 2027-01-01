@@ -80,7 +80,7 @@ const ask: Story = {
           title: 'Water the plants',
           repeatRule: 'FREQ=WEEKLY;BYDAY=FR',
           repeatStart: '2026-01-02',
-          repeatCount: 0,
+          completionsCount: 0,
           dueDate: null,
         }}
         onClose={() => {}}

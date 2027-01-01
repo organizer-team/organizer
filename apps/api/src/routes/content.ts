@@ -174,7 +174,6 @@ export const toTask = (r: RowOf['task']): Task =>
     repeatRule: r.repeat_rule,
     repeatStart: r.repeat_start,
     repeatMode: r.repeat_mode,
-    repeatCount: r.repeat_count,
     completionsCount: Number(r.completions_count ?? 0),
     lastCompletedAt: isoOrNull(r.last_completed_at ?? null),
   });
@@ -257,7 +256,7 @@ export const FIELD_COLUMNS = {
   task: {
     title: ['title'],
     description: ['description'],
-    // a routine's completion changes repeat_count (and due_date): a PATCH of status then conflicts (e.5)
+    // a status change conflicts with another status change
     status: STATUS_COLUMNS,
     dueDate: ['due_date'],
     assigneeId: ['assignee_id'],

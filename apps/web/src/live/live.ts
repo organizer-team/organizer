@@ -191,6 +191,11 @@ export function applyLiveMessage(
     applyKindChange(qc, m.id, m.kind, m.spaceId);
     return;
   }
+  if ('taskId' in m) {
+    void qc.invalidateQueries({ queryKey: [...entityKey('task', m.taskId), 'log'] });
+    void qc.invalidateQueries({ queryKey: entityKey('task', m.taskId) });
+    return;
+  }
   const [kind, op] = m.type.split('.') as [string, string];
   if (kind === 'member' && op === 'created' && m.id === ctx.meId) {
     clearRevoked();

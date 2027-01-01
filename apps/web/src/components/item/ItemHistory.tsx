@@ -45,7 +45,6 @@ const fieldLabels: Record<string, string> = {
   repeatRule: 'Repeat',
   repeatStart: 'Repeat',
   repeatMode: 'Repeat',
-  repeatCount: 'Repeat',
   timezone: 'Time',
   allDay: 'Time',
   startLocal: 'Time',

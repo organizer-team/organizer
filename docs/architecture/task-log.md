@@ -1,6 +1,6 @@
 # Task log: one journal for time, status and completions
 
-Status: proposal, 2027-01-01. Not implemented. Replaces `task_completions` (0015) and `task_time_logs`
+Status: accepted, 2027-01-01 ([ADR-041](decisions.md#adr-041-task-journal-replaces-completions-and-time-logs)). Replaces `task_completions` (0015) and `task_time_logs`
 (0014, 0015) with one table `task_log`. Existing rows in both tables are discarded (no production data
 worth keeping, decided by Sergey on 2027-01-01).
 

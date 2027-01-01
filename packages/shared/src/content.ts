@@ -179,15 +179,13 @@ export const Task = z.object({
   assigneeId: z.uuid().nullable(),
   priority: z.number().int().min(0).max(3),
   position: z.string(),
-  /** Routines (para-model e.1): the rule (null: not repeating), its start (DTSTART), the mode, and the
-   * completions counted since the rule or its start last changed (for COUNT). */
+  /** Routines (para-model e.1): the rule (null: not repeating), its start (DTSTART), and the mode. */
   repeatRule: z.string().nullable(),
   repeatStart: DateOnly.nullable(),
   repeatMode: RepeatMode,
-  repeatCount: z.number().int().min(0),
-  /** Total number of logged completions in `task_completions` (one-off and routines). */
+  /** Total number of non-voided completions in `task_log` (one-off and routines). */
   completionsCount: z.number().int().nonnegative().default(0),
-  /** Most recent completion timestamp from `task_completions`, or null if none. */
+  /** Most recent non-voided completion timestamp from `task_log`, or null if none. */
   lastCompletedAt: Timestamp.nullable().default(null),
 });
 export type Task = z.infer<typeof Task>;
@@ -316,9 +314,9 @@ export const TaskListEntry = z.object({
   repeatMode: RepeatMode,
   /** When the task was set done (null when not done). */
   completedAt: Timestamp.nullable(),
-  /** Most recent completion timestamp from `task_completions`, or null if none. */
+  /** Most recent non-voided completion timestamp from `task_log`, or null if none. */
   lastCompletedAt: Timestamp.nullable().default(null),
-  /** Total number of logged completions in `task_completions`. */
+  /** Total number of non-voided completions in `task_log`. */
   completionsCount: z.number().int().nonnegative().default(0),
   /** Direct links to active projects and areas, by link position in the owner's list, then owner id. */
   links: z.array(TaskListLink),

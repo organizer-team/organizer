@@ -1,5 +1,33 @@
 # Changelog
 
+## 2027-01-01 · Task journal redesign (`task_log` replaces `task_completions` and `task_time_logs`)
+
+Not committed yet.
+
+**Changes**
+
+- Architecture & ADR: added `docs/architecture/task-log.md` (first commit `6aa7441`) and ADR-041 in `docs/architecture/decisions.md`, linked from `docs/architecture/task-log.md` and `docs/architecture/README.md`.
+- Database (`db/migrations/0016_task_log_enums.sql`, `db/migrations/0017_task_log.sql`, `db/schema.sql`, `packages/db/src/types.ts`, `db/tests.sql`): created `task_log_kind` and `task_time_source` enums; dropped `task_time_logs`, `task_completions`, `undo_marks`, `revisions.undid_version`, and `tasks.repeat_count`; created `task_log` with CHECKs, composite FKs, 7 indexes (including `task_log_feed_idx`), `t0_task_log_before_write`, `t5_task_log_link`, `t9_task_log_status`, `t9_notify` (`task_log.created|updated|deleted`), RLS with dormant-task hiding, column-level grants, security definer functions (`complete_task`, `close_task_period`, `undo_task_period_close`, `undo_task_completion`, `start_task_timer`, `stop_task_timer`, `log_event_time`), and `security_invoker = true` views (`task_log_stats`, `task_completion_stats`). Added full `0017 task_log` coverage in `db/tests.sql` and regenerated Kysely types.
+- Shared, Rules & API (`packages/shared`, `packages/rules`, `apps/api`): added `task-log.ts` Zod schemas and `task_log.*` `StreamMessage` types; removed old `routines.ts` / `time-logs.ts` routes and `repeatCount`; implemented all `task_log` routes (`GET /api/tasks/:id/log`, `POST /api/tasks/:id/log/time`, `POST /api/tasks/:id/timer/start`, `POST /api/task-log/:id/stop`, `POST /api/events/:id/log-time`, `PATCH|DELETE /api/task-log/:id`, `POST /api/tasks/:id/complete`, `POST /api/tasks/:id/close-period`, `POST /api/task-log/:id/undo`), updated activity/agenda/history/tasks-list queries, and added `apps/api/src/task-log.db.test.ts`.
+- Web client (`apps/web`): migrated API hooks, SSE live updates, `TaskLogsPage`, `TaskPanel`, `TimeLogDialog`, `AskDateDialog`, `EventPanel`, `AgendaPage`, `ItemHistory`, fixtures, stories, e2e mocks, and unit tests to `task_log` and removed `repeatCount`.
+- Docs: updated `docs/database/README.md` to document `task_log`, its functions, triggers, views, and RLS.
+
+**Verified**
+
+- `DB_TEST_ADMIN_URL=… sh db/run.sh` (exit 0; all database migration, RLS, dormant-lint, and `0017 task_log` tests passed)
+- `DB_TEST_ADMIN_URL=… sh db/check-snapshot.sh` (exit 0; `snapshot ok: db/schema.sql equals db/migrations`)
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm typecheck` (exit 0; all workspace typechecks passed)
+- `pnpm format:check` (exit 0; all matched files formatted)
+- `DB_TEST_ADMIN_URL=… pnpm --filter @organizer/rules test` (exit 0; `Test Files 4 passed (4)`, `Tests 213 passed (213)`, 1.41s)
+- `DB_TEST_ADMIN_URL=… pnpm --filter @organizer/shared test` (exit 0; `Test Files 20 passed (20)`, `Tests 240 passed (240)`)
+- `DB_TEST_ADMIN_URL=… pnpm --filter @organizer/api test` (exit 0; `Test Files 44 passed (44)`, `Tests 530 passed (530)`)
+- `pnpm --filter @organizer/web test` (exit 0; `Test Files 71 passed (71)`, `Tests 1040 passed (1040)`, 63.45s)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Update EventPanel time input width assertion in unit test
 
 Not committed yet.

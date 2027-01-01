@@ -12,7 +12,7 @@ const routine = {
   repeatRule: 'FREQ=DAILY;INTERVAL=7',
   repeatStart: '2026-12-25',
   dueDate: '2026-12-25',
-  repeatCount: 0,
+  completionsCount: 0,
 };
 
 function renderDialog(
@@ -45,7 +45,7 @@ describe('askHints', () => {
   it('ends when COUNT is reached or UNTIL has passed', () => {
     expect(
       askHints(
-        { ...routine, repeatRule: 'FREQ=DAILY;INTERVAL=7;COUNT=3', repeatCount: 2 },
+        { ...routine, repeatRule: 'FREQ=DAILY;INTERVAL=7;COUNT=3', completionsCount: 2 },
         '2026-12-30',
       )?.ends,
     ).toBe(true);
@@ -121,13 +121,13 @@ describe('AskDateDialog', () => {
     const { dialog } = renderDialog({
       ...routine,
       repeatRule: 'FREQ=DAILY;INTERVAL=7;COUNT=3',
-      repeatCount: 2,
+      completionsCount: 2,
     });
     expect(within(dialog).getByTestId('hint-schedule')).toHaveTextContent('ends the routine');
     expect(within(dialog).getByTestId('hint-completion')).toHaveTextContent('ends the routine');
   });
 
-  it('a list row (no repeatStart, no repeatCount) whose task read never answers: From completion still sends its date', () => {
+  it('a list row (no repeatStart, no completionsCount) whose task read never answers: From completion still sends its date', () => {
     const request = vi.fn(() => new Promise<never>(() => {}));
     const { dialog, onConfirm } = renderDialog(
       {
@@ -162,9 +162,9 @@ describe('AskDateDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith(undefined);
   });
 
-  it('COUNT with repeatCount not loaded yet: the hints wait ("…"); From completion still sends its date', () => {
+  it('COUNT with completionsCount not loaded yet: the hints wait ("…"); From completion still sends its date', () => {
     const { dialog, onConfirm } = renderDialog(
-      { ...routine, repeatRule: 'FREQ=DAILY;INTERVAL=7;COUNT=3', repeatCount: undefined },
+      { ...routine, repeatRule: 'FREQ=DAILY;INTERVAL=7;COUNT=3', completionsCount: undefined },
       fakeApi({ request: () => new Promise<never>(() => {}) }),
     );
     expect(within(dialog).getByTestId('hint-schedule')).toHaveTextContent('…');
@@ -174,16 +174,20 @@ describe('AskDateDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith('2027-01-06');
   });
 
-  it('no COUNT: the dates show at once without repeatCount; a passed UNTIL ends it', () => {
+  it('no COUNT: the dates show at once without completionsCount; a passed UNTIL ends it', () => {
     const { dialog } = renderDialog(
-      { ...routine, repeatCount: undefined },
+      { ...routine, completionsCount: undefined },
       fakeApi({ request: () => new Promise<never>(() => {}) }),
     );
     expect(within(dialog).getByTestId('hint-schedule')).toHaveTextContent('Fri 1 Jan 2027');
     expect(within(dialog).getByTestId('hint-completion')).toHaveTextContent('Wed 6 Jan 2027');
     expect(
       askHints(
-        { ...routine, repeatRule: 'FREQ=DAILY;INTERVAL=7;UNTIL=20261231', repeatCount: undefined },
+        {
+          ...routine,
+          repeatRule: 'FREQ=DAILY;INTERVAL=7;UNTIL=20261231',
+          completionsCount: undefined,
+        },
         '2026-12-30',
       )?.ends,
     ).toBe(true);

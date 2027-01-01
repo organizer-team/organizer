@@ -1,4 +1,4 @@
-import type { ApiClient, Task, TaskTimeLog } from '@organizer/shared';
+import type { ApiClient, Task, TaskLogEntry } from '@organizer/shared';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -29,7 +29,6 @@ const sampleTask: Task = {
   repeatRule: null,
   repeatMode: 'by_schedule',
   repeatStart: null,
-  repeatCount: 0,
   completionsCount: 0,
   lastCompletedAt: null,
   home: 'tasks',
@@ -43,26 +42,33 @@ const sampleTask: Task = {
   updatedAt: '2027-01-01T08:00:00.000Z',
 };
 
-const sampleLog: TaskTimeLog = {
+const sampleLog: TaskLogEntry = {
   id: LOG_ID,
   spaceId: SPACE_ID,
   taskId: TASK_ID,
+  kind: 'time',
+  userId: USER_ID,
+  occurredAt: '2027-01-01T09:00:00.000Z',
+  source: 'event',
   startedAt: '2027-01-01T09:00:00.000Z',
   endedAt: '2027-01-01T10:30:00.000Z',
   durationSeconds: 5400,
   eventId: EVENT_ID,
-  eventTitle: 'Focus block',
   completionId: null,
-  taskTitle: sampleTask.title,
+  fromStatus: null,
+  toStatus: null,
+  dueDate: null,
+  nextDueDate: null,
+  taskVersion: null,
+  voidedAt: null,
+  voidedBy: null,
   note: 'Implemented timer',
-  createdBy: USER_ID,
   createdAt: '2027-01-01T10:30:00.000Z',
-  updatedBy: USER_ID,
   updatedAt: '2027-01-01T10:30:00.000Z',
 };
 
-function makeApi(logs: TaskTimeLog[]) {
-  const state = [...logs];
+function makeApi(entries: TaskLogEntry[]) {
+  const state = [...entries];
   const request = vi.fn(async (method: string, path: string, opts?: { body?: unknown }) => {
     if (method === 'GET' && path === '/api/spaces') {
       return { spaces: [{ id: SPACE_ID, name: 'Personal', role: 'owner', kind: 'personal' }] };
@@ -70,31 +76,52 @@ function makeApi(logs: TaskTimeLog[]) {
     if (method === 'GET' && path === `/api/tasks/${TASK_ID}`) {
       return sampleTask;
     }
-    if (method === 'GET' && path === `/api/tasks/${TASK_ID}/time-logs`) {
-      const totalDurationSeconds = state.reduce((sum, l) => sum + l.durationSeconds, 0);
-      return { logs: [...state], totalDurationSeconds };
+    if (method === 'GET' && path === `/api/tasks/${TASK_ID}/log`) {
+      const totalSeconds = state
+        .filter((e) => e.kind === 'time')
+        .reduce((sum, l) => sum + (l.durationSeconds ?? 0), 0);
+      const unlinkedSeconds = state
+        .filter((e) => e.kind === 'time' && e.completionId === null)
+        .reduce((sum, l) => sum + (l.durationSeconds ?? 0), 0);
+      const completions = state.filter(
+        (e) => e.kind === 'completion' && e.voidedAt === null,
+      ).length;
+      return {
+        entries: [...state],
+        nextCursor: null,
+        stats: {
+          completions,
+          lastCompletedAt: null,
+          totalSeconds,
+          unlinkedSeconds,
+        },
+      };
     }
-    if (method === 'POST' && path === `/api/tasks/${TASK_ID}/time-logs`) {
+    if (method === 'POST' && path === `/api/tasks/${TASK_ID}/log/time`) {
       const body = opts?.body as {
         startedAt: string;
         endedAt: string;
-        durationSeconds?: number;
         note?: string;
       };
-      const created: TaskTimeLog = {
+      const dur = Math.max(
+        1,
+        Math.round((Date.parse(body.endedAt) - Date.parse(body.startedAt)) / 1000),
+      );
+      const created: TaskLogEntry = {
         ...sampleLog,
         id: '66666666-6666-4666-8666-666666666666',
+        source: 'manual',
+        occurredAt: body.startedAt,
         startedAt: body.startedAt,
         endedAt: body.endedAt,
-        durationSeconds: body.durationSeconds ?? 1800,
+        durationSeconds: dur,
         eventId: null,
-        eventTitle: null,
         note: body.note ?? '',
       };
       state.unshift(created);
-      return created;
+      return { entry: created };
     }
-    if (method === 'DELETE' && path.startsWith('/api/time-logs/')) {
+    if (method === 'DELETE' && path.startsWith('/api/task-log/')) {
       const id = path.split('/').pop();
       const idx = state.findIndex((l) => l.id === id);
       if (idx >= 0) state.splice(idx, 1);
@@ -123,32 +150,32 @@ function renderPage(api: ApiClient) {
 }
 
 describe('TaskLogsPage', () => {
-  it('renders task title, total logged time, logs list, and allows deleting a log', async () => {
+  it('renders task title, total logged time, journal entries, and allows deleting a time entry', async () => {
     const user = userEvent.setup();
     const api = makeApi([sampleLog]);
     renderPage(api);
 
-    expect(await screen.findByText(/Time logs · Write Stage 8 UI/)).toBeInTheDocument();
+    expect(await screen.findByText(/Task journal · Write Stage 8 UI/)).toBeInTheDocument();
     expect(screen.getAllByText('1h 30m').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Implemented timer')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Focus block/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Calendar event/ })).toHaveAttribute(
       'href',
       `/s/${SPACE_ID}/calendar/events/${EVENT_ID}`,
     );
 
-    await user.click(await screen.findByRole('button', { name: 'Delete time log' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete time entry' }));
     await waitFor(() => {
-      expect(screen.getByText(/No time logs recorded/)).toBeInTheDocument();
+      expect(screen.getByText(/No journal entries recorded/)).toBeInTheDocument();
     });
   });
 
-  it('opens Add log dialog and creates a new time log', async () => {
+  it('opens Add time dialog and creates a new time entry', async () => {
     const user = userEvent.setup();
     const api = makeApi([]);
     renderPage(api);
 
-    expect(await screen.findByText(/No time logs recorded/)).toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: /Add log/ }));
+    expect(await screen.findByText(/No journal entries recorded/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /Add time/ }));
 
     expect(await screen.findByRole('dialog', { name: 'Log time' })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/Note/), 'Deep work session');
@@ -162,8 +189,9 @@ describe('TaskLogsPage', () => {
   });
 
   it('respects ISO + 24h, MDY + 12h, and DMY + 24h preferences', async () => {
-    const localLog: TaskTimeLog = {
+    const localLog: TaskLogEntry = {
       ...sampleLog,
+      occurredAt: new Date(2027, 0, 1, 18, 32).toISOString(),
       startedAt: new Date(2027, 0, 1, 18, 32).toISOString(),
       endedAt: new Date(2027, 0, 1, 18, 33).toISOString(),
       durationSeconds: 60,

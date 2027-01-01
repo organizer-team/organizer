@@ -4,9 +4,11 @@ Stack and application architecture, settled step by step on 2026-11-27. The reas
 [`decisions.md`](decisions.md) (ADR-006 onwards). The database is described in
 [`../database/README.md`](../database/README.md).
 
-Designs: [`para-model.md`](para-model.md) (PARA model, ADR-019 to ADR-025) and
+Designs: [`para-model.md`](para-model.md) (PARA model, ADR-019 to ADR-025),
 [`capture-classify.md`](capture-classify.md) ("capture first, classify later": entity registry, dormant
-rows, the `inbox` kind, homes, Send, type change, escalation; ADR-029 to ADR-039, 2026-12-28).
+rows, the `inbox` kind, homes, Send, type change, escalation; ADR-029 to ADR-039, 2026-12-28), and
+[`task-log.md`](task-log.md) (task journal replacing `task_completions` and `task_time_logs`; ADR-041,
+2027-01-01).
 
 ## Summary
 

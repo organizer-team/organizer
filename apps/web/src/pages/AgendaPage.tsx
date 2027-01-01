@@ -1051,7 +1051,7 @@ function CompletionMark({
   const lastQ = useQuery({ ...lastCompletionQuery(api, completion.taskId), enabled: armed });
   const known = armed && taskQ.data !== undefined && lastQ.data !== undefined;
   const undoable = known
-    ? isUndoable(taskQ.data, lastQ.data.items[0] ?? null, completion.id)
+    ? isUndoable(taskQ.data, lastQ.data.entries[0] ?? null, completion.id)
     : null;
   const undo = async () => {
     setPending(true);
@@ -1062,7 +1062,7 @@ function CompletionMark({
         qc.fetchQuery({ ...taskQuery(api, completion.taskId), staleTime: 0 }),
         qc.fetchQuery({ ...lastCompletionQuery(api, completion.taskId), staleTime: 0 }),
       ]);
-      if (!isUndoable(task, page.items[0] ?? null, completion.id)) {
+      if (!isUndoable(task, page.entries[0] ?? null, completion.id)) {
         showToast(CANT_UNDO, { tone: 'error' });
         return;
       }

@@ -121,7 +121,6 @@ export function fullTask(t: TaskListEntry, over: Partial<Task> = {}): Task {
     repeatRule: t.repeatRule,
     repeatStart: null,
     repeatMode: t.repeatMode,
-    repeatCount: 0,
     completionsCount: t.completionsCount,
     lastCompletedAt: t.lastCompletedAt,
     ...over,

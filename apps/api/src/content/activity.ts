@@ -21,7 +21,7 @@ import { firstLineExpr, type Kind } from './store.js';
  * The Activity feed (ADR-028): `GET /api/activity`. One UNION ALL query per page over three sources,
  * each read by space and newest first through its feed index (`space_id = any(…)` is leakproof, so
  * the index is used under RLS), with the cursor applied to every branch:
- * - rank 0, `c:<uuid>`: routine completions (`task_completions`, actor `completed_by`);
+ * - rank 0, `c:<uuid>`: task completions (`task_log` where `kind = 'completion'`, actor `user_id`);
  * - rank 1, `r:<id>`: revisions, classified per row (see `revisionKind` below);
  * - rank 2, `l:<id>`: `link_log` rows (actor `created_by`).
  * Order `at desc, rank, id desc`; the cursor is `[at, rank, id]`. Then a constant number of queries
@@ -42,7 +42,7 @@ const DELETED_TITLE = 'Deleted';
 interface FeedRow {
   rank: number;
   nid: string | null; // revisions.id / link_log.id (bigint as text)
-  uid: string | null; // task_completions.id
+  uid: string | null; // task_log.id
   at_key: string;
   space_id: string;
   kind: ActivityKind;
@@ -86,21 +86,19 @@ function afterCond(
 }
 
 /**
- * Revision classification, per row, in this order (ADR-028): an undone routine completion
- * (`revisions.undid_version`, set on the revision `undo_task_completion` produces): that revision →
- * completion_undone, the task revision whose version a later one undid → completion; a task revision a `task_completions` row produced
- * (`task_version`) → not shown (the completion is); version 1 → created; `deleted_at`
+ * Revision classification, per row, in this order (ADR-028): a task revision a `task_log` completion
+ * row produced (`task_version`) → not shown (the completion is); version 1 → created; `deleted_at`
  * changed → trash; `archived_at` changed → archive; a task revision whose snapshot is done while the
  * previous one was not (and was not a routine; not a version restore) → a one-off completion; any
  * other change → edited; no changed fields (a checkpoint without changes) → not shown.
  */
 const revisionKindExpr = sql<string | null>`case
-    when m.undo_mark = 'undone' then 'completion_undone'
-    when m.undo_mark = 'completed' then 'completion'
-    when r.entity_type = 'task' and exists (
-      select 1 from task_completions c where c.task_id = r.entity_id and c.task_version = r.version)
-      then null
     when r.version = 1 then 'created'
+    when r.entity_type = 'task' and exists (
+      select 1 from task_log c
+       where c.task_id = r.entity_id and c.kind = 'completion'
+         and c.voided_at is null and c.task_version = r.version)
+      then null
     when 'deleted_at' = any(r.changed_fields) then 'trash'
     when 'archived_at' = any(r.changed_fields) then 'archive'
     when r.entity_type = 'task' and r.snapshot ->> 'status' = 'done' and r.restored_from is null
@@ -133,21 +131,22 @@ export function activityFeedQuery(opts: {
   const branches: RawBuilder<unknown>[] = [];
 
   if (types.includes('completion')) {
-    // types=completion also means completion_undone (a revision kind, below)
-    branches.push(sql`(select 0 as rank, null::text as nid, c.id as uid, c.completed_at as at,
-        to_json(c.completed_at) #>> '{}' as at_key, c.space_id, 'completion'::text as kind,
+    branches.push(sql`(select 0 as rank, null::text as nid, c.id as uid, c.occurred_at as at,
+        to_json(c.occurred_at) #>> '{}' as at_key, c.space_id, 'completion'::text as kind,
         'task'::text as ttype, c.task_id as tid,
-        array_remove(array[c.completed_by], null) as actors,
+        array_remove(array[c.user_id], null) as actors,
         jsonb_build_object('due_date', c.due_date, 'next_due_date', c.next_due_date,
                            'task_version', c.task_version,
-                           'is_routine', (c.before_state ->> 'repeat_rule') is not null,
-                           'duration_seconds', coalesce((select sum(l.duration_seconds) from task_time_logs l where l.completion_id = c.id), 0)::int) as extra
-      from task_completions c
+                           'is_routine', c.from_status is null,
+                           'duration_seconds', coalesce((select sum(l.duration_seconds) from task_log l where l.kind = 'time' and l.completion_id = c.id), 0)::int) as extra
+      from task_log c
      where ${inSpaces(sql`c.space_id`)}
-       ${who === null ? sql`` : sql`and c.completed_by = any(${who}::uuid[])`}
-       ${period(sql`c.completed_at`)}
-       ${afterCond(after, 0, sql`c.completed_at`, sql`c.id`, 'uuid')}
-     order by c.completed_at desc, c.id desc
+       and c.kind = 'completion'
+       and c.voided_at is null
+       ${who === null ? sql`` : sql`and c.user_id = any(${who}::uuid[])`}
+       ${period(sql`c.occurred_at`)}
+       ${afterCond(after, 0, sql`c.occurred_at`, sql`c.id`, 'uuid')}
+     order by c.occurred_at desc, c.id desc
      limit ${n})`);
   }
 
@@ -162,34 +161,14 @@ export function activityFeedQuery(opts: {
         ${period(sql`${r}.created_at`)}
         ${afterCond(after, 1, sql`${r}.created_at`, sql`${r}.id`, 'bigint')}`;
     const r = sql.ref('r');
-    // completions only: just done task revisions and undo revisions (revisions_done_task_idx),
-    // plus the revisions undone completions produced that are not done (found from their undo
-    // revisions: revisions_done_task_idx, then the (entity_id, version) key)
     const revisionSource = revisionTypes.every(
       (t) => t === 'completion' || t === 'completion_undone',
     )
       ? sql`(select r.* from revisions r
               where ${inSpaces(sql`r.space_id`)} and r.entity_type = 'task'
-                and (r.snapshot ->> 'status' = 'done' or r.undid_version is not null)
+                and (r.snapshot ->> 'status') = 'done'
                 ${revCond(r)}
-              order by r.created_at desc, r.id desc)
-            ${
-              revisionTypes.includes('completion')
-                ? sql`union all
-            -- the revisions undone routine completions produced that are not done. The inner limit
-            -- is safe: every row this part emits is classified 'completion' (undo_mark completed),
-            -- so it survives the kind filter, and who, period and cursor are applied inside
-            (select p.* from revisions u
-               join revisions p on p.entity_id = u.entity_id and p.version = u.undid_version
-              where ${inSpaces(sql`u.space_id`)} and u.entity_type = 'task'
-                and (u.snapshot ->> 'status' = 'done' or u.undid_version is not null)
-                and u.undid_version is not null
-                and (p.snapshot ->> 'status') is distinct from 'done'
-                ${revCond(sql.ref('p'))}
-              order by p.created_at desc, p.id desc
-              limit ${n})`
-                : sql``
-            }`
+              order by r.created_at desc, r.id desc)`
       : sql`select r.* from revisions r where ${inSpaces(sql`r.space_id`)} ${revCond(r)}`;
     branches.push(sql`(select 1 as rank, q.id::text as nid, null::uuid as uid, q.created_at as at,
         to_json(q.created_at) #>> '{}' as at_key, q.space_id, q.kind,
@@ -203,28 +182,18 @@ export function activityFeedQuery(opts: {
                            'prev_due_date', q.prev_due_date,
                            'prev_repeating', q.prev_repeating,
                            'repeating', q.snapshot -> 'repeat_rule' <> 'null'::jsonb,
-                           'undo_mark', q.undo_mark) as extra
+                           'undo_mark', null) as extra
       -- each row is classified once, in order (lateral subqueries kept apart by offset 0, so the
       -- index order streams through and the scan stops when the page is full)
       from (select r.id, r.created_at, r.space_id, r.entity_type, r.entity_id, r.author_ids,
                    r.version, r.changed_fields, r.restored_from, r.snapshot,
                    pv.prev ->> 'status' as prev_status, pv.prev -> 'due_date' as prev_due_date,
                    pv.prev -> 'repeat_rule' <> 'null'::jsonb as prev_repeating,
-                   m.undo_mark, k.kind
+                   k.kind
               from (${revisionSource}) r
              cross join lateral (
-                   select case when r.undid_version is not null then 'undone'
-                               when r.entity_type = 'task' and exists (
-                                 select 1 from revisions u
-                                  where u.entity_id = r.entity_id and u.undid_version = r.version)
-                                 then 'completed'
-                          end as undo_mark
-                   offset 0) m
-             cross join lateral (
-                   -- the previous snapshot, only for a done task (one-off completion check) or
-                   -- an undone routine completion's revision (its due date)
-                   select case when r.entity_type = 'task' and (r.snapshot ->> 'status' = 'done'
-                                     or m.undo_mark = 'completed') then
+                   -- the previous snapshot, only for a done task (one-off completion check)
+                   select case when r.entity_type = 'task' and r.snapshot ->> 'status' = 'done' then
                             (select x.snapshot from revisions x
                               where x.entity_id = r.entity_id and x.version = r.version - 1)
                           end as prev
@@ -427,7 +396,7 @@ export async function loadActivity(
   if (taskIds.size > 0) {
     const { rows: ts } = await sql<TaskState & { id: string }>`
       select t.id, t.version, t.status::text as status, entity_state('task', t.id) as state,
-             (select max(c.task_version) from task_completions c where c.task_id = t.id) as latest
+             (select max(c.task_version) from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as latest
         from tasks t where t.id = any(${[...taskIds]}::uuid[])`.execute(trx);
     for (const t of ts) tasks.set(t.id, t);
   }

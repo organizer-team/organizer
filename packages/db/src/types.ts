@@ -42,7 +42,11 @@ export type RevisionSource = 'checkpoint' | 'manual' | 'system' | 'user';
 
 export type SpaceRole = 'editor' | 'owner' | 'viewer';
 
+export type TaskLogKind = 'completion' | 'period_closed' | 'status' | 'time';
+
 export type TaskStatus = 'done' | 'in_progress' | 'todo';
+
+export type TaskTimeSource = 'event' | 'manual' | 'timer';
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
@@ -291,7 +295,6 @@ export interface Revisions {
   snapshot: Json;
   source: Generated<RevisionSource>;
   space_id: string;
-  undid_version: number | null;
   version: number;
 }
 
@@ -343,16 +346,44 @@ export interface SystemMarks {
   txid: Int8;
 }
 
-export interface TaskCompletions {
-  before_state: Json;
-  completed_at: Generated<Timestamp>;
-  completed_by: string | null;
+export interface TaskCompletionStats {
+  completion_id: string | null;
+  entries: number | null;
+  seconds: Int8 | null;
+}
+
+export interface TaskLog {
+  before_state: Json | null;
+  completion_id: string | null;
+  created_at: Generated<Timestamp>;
   due_date: string | null;
+  duration_seconds: Generated<number | null>;
+  ended_at: Timestamp | null;
+  event_id: string | null;
+  from_status: TaskStatus | null;
   id: Generated<string>;
+  kind: TaskLogKind;
   next_due_date: string | null;
+  note: Generated<string>;
+  occurred_at: Generated<Timestamp>;
+  source: TaskTimeSource | null;
   space_id: string;
+  started_at: Timestamp | null;
   task_id: string;
-  task_version: number;
+  task_version: number | null;
+  to_status: TaskStatus | null;
+  updated_at: Generated<Timestamp>;
+  user_id: string | null;
+  voided_at: Timestamp | null;
+  voided_by: string | null;
+}
+
+export interface TaskLogStats {
+  completions: number | null;
+  last_completed_at: Timestamp | null;
+  task_id: string | null;
+  total_seconds: Int8 | null;
+  unlinked_seconds: Int8 | null;
 }
 
 export interface Tasks {
@@ -377,7 +408,6 @@ export interface Tasks {
   labels: Generated<string[]>;
   position: Generated<string>;
   priority: Generated<number>;
-  repeat_count: Generated<number>;
   repeat_mode: Generated<RepeatMode>;
   repeat_rule: string | null;
   repeat_start: string | null;
@@ -386,28 +416,6 @@ export interface Tasks {
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
   version: Generated<number>;
-}
-
-export interface TaskTimeLogs {
-  completion_id: string | null;
-  created_at: Generated<Timestamp>;
-  created_by: string | null;
-  duration_seconds: number;
-  ended_at: Timestamp;
-  event_id: string | null;
-  id: Generated<string>;
-  note: Generated<string>;
-  space_id: string;
-  started_at: Timestamp;
-  task_id: string;
-  updated_at: Generated<Timestamp>;
-  updated_by: string | null;
-}
-
-export interface UndoMarks {
-  task_id: string;
-  txid: Int8;
-  undid_version: number;
 }
 
 export interface Users {
@@ -445,9 +453,9 @@ export interface DB {
   space_members: SpaceMembers;
   spaces: Spaces;
   system_marks: SystemMarks;
-  task_completions: TaskCompletions;
-  task_time_logs: TaskTimeLogs;
+  task_completion_stats: TaskCompletionStats;
+  task_log: TaskLog;
+  task_log_stats: TaskLogStats;
   tasks: Tasks;
-  undo_marks: UndoMarks;
   users: Users;
 }

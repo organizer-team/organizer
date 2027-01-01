@@ -228,10 +228,11 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
   const Q = encodeURIComponent(ZONE);
   const TODAY = '2026-06-10';
   /** Sets `completed_at` (the database's clock wrote it) as superuser, without triggers. */
-  async function stamp(table: 'tasks' | 'task_completions', id: string, at: string) {
+  async function stamp(table: 'tasks' | 'task_log', id: string, at: string) {
     await admin(urlFor(adminUrl!, DB_NAME), async (c) => {
       await c.query(`set session_replication_role = replica`);
-      await c.query(`update ${table} set completed_at = $2 where id = $1`, [id, at]);
+      const col = table === 'task_log' ? 'occurred_at' : 'completed_at';
+      await c.query(`update ${table} set ${col} = $2 where id = $1`, [id, at]);
     });
   }
   /** The instant of a Berlin wall-clock time `YYYY-MM-DDTHH:mm`, as ISO. */
@@ -329,14 +330,17 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
       o.r2 = await task('routine weekly', { dueDate: TODAY, repeatRule: 'FREQ=WEEKLY' });
       const done = await call('POST', `/api/tasks/${o.r2.id}/complete`, t.editor, {
         baseVersion: 1,
-        completedOn: TODAY,
       });
       expect(done.statusCode).toBe(200);
-      o.completion = (done.json() as { completion: Obj }).completion;
+      o.completion = (done.json() as { entry: Obj }).entry;
+      const closed = await call('POST', `/api/tasks/${o.r2.id}/close-period`, t.editor, {
+        baseVersion: 1,
+      });
+      expect(closed.statusCode).toBe(200);
       // completion times inside the fixed today (the database stamped its own now())
       await stamp('tasks', o.done.id, berlin(`${TODAY}T12:10`));
       await stamp('tasks', o.early.id, berlin(`${TODAY}T12:15`));
-      await stamp('task_completions', o.completion.id, berlin(`${TODAY}T12:20`));
+      await stamp('task_log', o.completion.id, berlin(`${TODAY}T12:20`));
 
       // excluded: archived, trashed, another space (tasks are never in folders, 0008)
       const arch = await task('x archived', { dueDate: TODAY });
@@ -626,21 +630,28 @@ describe.skipIf(!adminUrl)('agenda (real database)', () => {
     });
     const res = await call('POST', `/api/tasks/${r.id}/complete`, t.editor, {
       baseVersion: 1,
-      completedOn: TODAY,
     });
     expect(res.statusCode).toBe(200);
+    const closed = await call('POST', `/api/tasks/${r.id}/close-period`, t.editor, {
+      baseVersion: 1,
+      ended: true,
+    });
+    expect(closed.statusCode).toBe(200);
     // the final completion and the task's completed_at (equal) at 12:00 of the fixed today
     const at = berlin(`${TODAY}T12:00`);
-    const cid = (res.json() as { completion: { id: string } }).completion.id;
-    await stamp('task_completions', cid, at);
+    const cid = (res.json() as { entry: { id: string } }).entry.id;
+    await stamp('task_log', cid, at);
     await stamp('tasks', r.id, at);
     let a = await agenda(t.viewer, t.space);
-    expect(a.today.map((x) => [x.kind, x.title])).toEqual([['routine_completion', 'last one']]);
+    expect(a.today.map((x) => [x.kind, x.title])).toContainEqual([
+      'routine_completion',
+      'last one',
+    ]);
     // move the final completion (and the task's completed_at with it) to yesterday
     await admin(urlFor(adminUrl!, DB_NAME), async (c) => {
       await c.query(`set session_replication_role = replica`);
       await c.query(
-        `update task_completions set completed_at = completed_at - interval '1 day' where task_id = $1`,
+        `update task_log set occurred_at = occurred_at - interval '1 day' where task_id = $1`,
         [r.id],
       );
       await c.query(
