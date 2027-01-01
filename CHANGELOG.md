@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027-01-01 · Update Playwright e2e mocks for task completion and time-log schema fields
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/mock.ts`: added `durationSeconds: 0` and `timeLogCount: 0` to `POST /api/tasks/:id/complete` and `GET /api/tasks/:id/completions` mock responses, and added `completionsCount` and `lastCompletedAt` to `fullTask()` and the inbox `task()` fixture so `e2e/routine-undo.spec.ts` passes Zod response validation.
+- `apps/web/e2e/storage-mock.ts`: added `completionsCount: 0` and `lastCompletedAt: null` to `storageTask()`.
+
+**Verified**
+
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/routine-undo.spec.ts)` (exit 0; 5.0s; `1 passed`)
+- `pnpm lint && pnpm typecheck && pnpm format:check` (exit 0; 1m49s; 0 lint errors, all workspace typechecks passed, `All matched files use Prettier code style!`)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Fix Postgres 16 FK, snapshot order, and API DB test regressions for task completions
 
 Not committed yet.

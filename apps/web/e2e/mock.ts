@@ -808,6 +808,9 @@ async function contentRoute(
     repeatStart: t.repeatStart ?? null,
     repeatMode: t.repeatMode ?? 'by_schedule',
     repeatCount: 0,
+    completionsCount: ((t.completionLog ?? []) as unknown[]).length,
+    lastCompletedAt:
+      ((t.completionLog ?? []) as { completedAt?: string }[])[0]?.completedAt ?? null,
   });
   const linkEntry = (l: ApiState['links'][number], other: 'project' | 'task') => {
     if (other === 'project') {
@@ -959,6 +962,8 @@ async function contentRoute(
       completedBy: '00000000-0000-4000-8000-0000000000aa',
       dueDate: t.dueDate ?? null,
       nextDueDate: addDaysIso(due, 1),
+      durationSeconds: 0,
+      timeLogCount: 0,
       taskVersion: t.version,
     };
     t.completionLog = [completion, ...log];
@@ -973,7 +978,13 @@ async function contentRoute(
     if (!t) return { status: 404, body: { error: 'not_found' } };
     const limit = Number(url.searchParams.get('limit') ?? 100);
     const log = (t.completionLog ?? []) as Record<string, unknown>[];
-    return { status: 200, body: { items: log.slice(0, limit), nextCursor: null } };
+    return {
+      status: 200,
+      body: {
+        items: log.slice(0, limit).map((c) => ({ durationSeconds: 0, timeLogCount: 0, ...c })),
+        nextCursor: null,
+      },
+    };
   }
   const undoDone = /^\/api\/tasks\/([^/]+)\/completions\/([^/]+)\/undo$/.exec(path);
   if (undoDone && method === 'POST') {
@@ -1297,6 +1308,8 @@ export function e2eInbox(spaceId = FAMILY): Record<string, unknown>[] {
     repeatStart: null,
     repeatMode: 'by_schedule',
     repeatCount: 0,
+    completionsCount: 0,
+    lastCompletedAt: null,
   });
   return [
     task(1, 'Renew bike insurance', null),
