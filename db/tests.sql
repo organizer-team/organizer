@@ -5964,3 +5964,89 @@ begin
   perform test.check((select title = 'Old Title' and description = 'Old Inbox Text' from entities where id = id1),
                      '0012: restore_revision maps old-shape inbox snapshot text -> description');
 end $$;
+
+-- ================================================================ 0014 task_time_logs
+do $$
+declare
+  sp uuid;
+  t1 uuid;
+  t2 uuid;
+  e1 uuid;
+  l1 uuid;
+  l_row task_time_logs%rowtype;
+begin
+  perform test.as_user('a');
+  insert into spaces (title, created_by) values ('0014 Time Logs', test.id('a')) returning id into sp;
+
+  -- Add user b as viewer
+  perform test.as_admin();
+  insert into space_members (space_id, user_id, role) values (sp, test.id('b'), 'viewer');
+  perform test.as_user('a');
+
+  insert into entities (space_id, kind, title) values (sp, 'task', 'Task 1') returning id into t1;
+  insert into tasks (id, space_id, home) values (t1, sp, 'tasks');
+
+  insert into entities (space_id, kind, title) values (sp, 'task', 'Task 2') returning id into t2;
+  insert into tasks (id, space_id, home) values (t2, sp, 'tasks');
+
+  insert into entities (space_id, kind, title) values (sp, 'event', 'Event 1') returning id into e1;
+  insert into events (id, space_id, home, all_day, start_local, end_local, timezone, start_at, end_at, recurrence_end_at)
+  values (e1, sp, 'calendar', false, '2026-12-30 09:00:00', '2026-12-30 10:00:00', 'UTC',
+          '2026-12-30T09:00:00Z', '2026-12-30T10:00:00Z', '2026-12-30T10:00:00Z');
+
+  -- Insert a time log linked to e1; trigger sets created_by and updated_by
+  insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, event_id, note)
+  values (sp, t1, '2026-12-30T09:00:00Z', '2026-12-30T10:00:00Z', 3600, e1, 'Deep work')
+  returning id into l1;
+
+  select * into l_row from task_time_logs where id = l1;
+  perform test.check(l_row.created_by = test.id('a') and l_row.updated_by = test.id('a') and l_row.duration_seconds = 3600,
+                     '0014: insert sets created_by and updated_by via trigger');
+
+  -- 1-to-1 unique event_id constraint
+  perform test.fails(
+    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, event_id) values (%L, %L, %L, %L, 1800, %L)',
+           sp, t2, '2026-12-30T09:00:00Z', '2026-12-30T09:30:00Z', e1),
+    '0014: duplicate event_id rejected by unique index', '23505', 'task_time_logs_event_unique_idx');
+
+  -- Interval check (ended_at > started_at)
+  perform test.fails(
+    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds) values (%L, %L, %L, %L, 60)',
+           sp, t1, '2026-12-30T10:00:00Z', '2026-12-30T10:00:00Z'),
+    '0014: ended_at <= started_at rejected', '23514', 'task_time_logs_interval_check');
+
+  -- Duration check (duration_seconds > 0)
+  perform test.fails(
+    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds) values (%L, %L, %L, %L, 0)',
+           sp, t1, '2026-12-30T10:00:00Z', '2026-12-30T10:30:00Z'),
+    '0014: duration_seconds <= 0 rejected', '23514', 'task_time_logs_duration_check');
+
+  -- Viewer can read but cannot insert, update, or delete
+  perform test.as_user('b');
+  perform test.check(exists (select 1 from task_time_logs where id = l1),
+                     '0014: viewer can read task_time_logs');
+  perform test.fails(
+    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds) values (%L, %L, %L, %L, 600)',
+           sp, t1, '2026-12-30T11:00:00Z', '2026-12-30T11:10:00Z'),
+    '0014: viewer cannot insert task_time_logs', '42501', 'row-level security');
+  update task_time_logs set note = 'Hacked' where id = l1;
+  perform test.check((select note = 'Deep work' from task_time_logs where id = l1),
+                     '0014: viewer cannot update task_time_logs');
+  delete from task_time_logs where id = l1;
+  perform test.check(exists (select 1 from task_time_logs where id = l1),
+                     '0014: viewer cannot delete task_time_logs');
+
+  -- Outsider cannot read
+  perform test.as_user('c');
+  perform test.check(not exists (select 1 from task_time_logs where id = l1),
+                     '0014: outsider cannot read task_time_logs');
+
+  -- Owner/editor can update and delete
+  perform test.as_user('a');
+  update task_time_logs set note = 'Updated note' where id = l1;
+  perform test.check((select note = 'Updated note' from task_time_logs where id = l1),
+                     '0014: owner can update task_time_logs');
+  delete from task_time_logs where id = l1;
+  perform test.check(not exists (select 1 from task_time_logs where id = l1),
+                     '0014: owner can delete task_time_logs');
+end $$;

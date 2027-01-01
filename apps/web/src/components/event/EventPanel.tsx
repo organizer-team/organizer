@@ -3,10 +3,18 @@ import { useItemMenu } from '../item/ItemMenu.tsx';
 import { CalendarEvent } from '@organizer/shared';
 import { StaleKindRedirect } from '../item/KindSwitch.tsx';
 import { useQueryClient } from '@tanstack/react-query';
-import { Repeat, X } from 'lucide-react';
+import { Clock, Repeat } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useBlocker, useLocation } from 'react-router';
 import { documentPath } from '../../api/documents.ts';
+import {
+  useEventTimeLog,
+  useLinkEventTimeLog,
+  useSpaceTasks,
+  useUnlinkEventTimeLog,
+} from '../../api/time-logs.ts';
+import { formatDuration as formatTimeLogDuration } from '../../lib/time-log-calc.ts';
 import { useApi } from '../../api/context.tsx';
 import {
   NEW_EVENT,
@@ -324,12 +332,14 @@ export function EventPanel(props: EventPanelProps) {
   };
 
   const location = useLocation();
+  const [menuSlot, setMenuSlot] = useState<HTMLDivElement | null>(null);
 
   return (
     <Sheet
       panelFields
       docked={docked}
       closing={closing}
+      closeLabel="Close event"
       // about the filled panel's height (707 px at 1440 px), so loading does not make it jump
       minHeightClass="min-h-[min(640px,calc(100dvh-3rem))]"
       label="Event details"
@@ -359,11 +369,9 @@ export function EventPanel(props: EventPanelProps) {
               >
                 History
               </Button>
+              <div ref={setMenuSlot} className="contents" />
             </>
           )}
-          <Button variant="ghost" size="icon" aria-label="Close event" onClick={requestClose}>
-            <X aria-hidden="true" />
-          </Button>
         </>
       }
     >
@@ -384,6 +392,7 @@ export function EventPanel(props: EventPanelProps) {
           sub={sub}
           setSub={setSub}
           closeGuardRef={closeGuardRef}
+          menuSlot={menuSlot}
         />
       )}
       {dialog}
@@ -1105,11 +1114,13 @@ function EventBody({
   sub,
   setSub,
   closeGuardRef,
+  menuSlot,
 }: EventPanelProps & {
   sub: EventSub;
   setSub: (s: EventSub) => void;
   /** Set while mounted: handles a close itself (returns true) while a recurring change waits. */
   closeGuardRef: { current: ((close: () => void) => boolean) | null };
+  menuSlot?: HTMLDivElement | null;
 }) {
   const api = useApi();
   const qc = useQueryClient();
@@ -1521,103 +1532,108 @@ function EventBody({
           />
         </div>
         {itemMenu.dialog}
-        <TaskActions
-          title={event.title}
-          canEdit={canEdit}
-          archived={archived}
-          extra={itemMenu.items(
-            {
-              type: 'event',
-              id: event.id,
-              title: event.title,
-              version: event.version,
-              home: event.home,
-              folderId: event.folderId,
-            },
-            // hidden for viewers and archived events (CC-05 c5); in the Inbox its tabs change the type
-            { canEdit: !readOnly, changeType: event.home !== 'inbox' },
-          )}
-          onCopy={() => {
-            const url = `${window.location.origin}/s/${spaceId}/calendar/events/${event.id}`;
-            void navigator.clipboard
-              ?.writeText(url)
-              .then(() => showToast('Link copied'))
-              .catch(() => showUpdateFailed());
-          }}
-          onUnarchive={() => {
-            api
-              .request('POST', `/api/events/${event.id}/unarchive`, { schema: CalendarEvent })
-              .then((e) => {
-                qc.setQueryData(entityKey('event', e.id), e);
-                showToast('Event unarchived');
-              })
-              .catch(() => showUpdateFailed())
-              .finally(refresh);
-          }}
-          onArchive={() => {
-            api
-              .request('POST', `/api/events/${event.id}/archive`, {
-                body: { baseVersion: event.version },
-                schema: CalendarEvent,
-              })
-              .then(() => {
-                onRemoved?.();
-                showToast('Event archived', {
-                  action: {
-                    label: 'Undo',
-                    onClick: () => {
-                      api
-                        .request('POST', `/api/events/${event.id}/unarchive`, {
-                          schema: CalendarEvent,
-                        })
-                        .catch(() => showUpdateFailed())
-                        .finally(refresh);
-                    },
-                  },
-                });
-              })
-              .catch((err: unknown) => {
-                const c = conflictOf(err, CalendarEvent);
-                if (!c) {
-                  showUpdateFailed();
+        {(() => {
+          const actions = (
+            <TaskActions
+              title={event.title}
+              canEdit={canEdit}
+              archived={archived}
+              extra={itemMenu.items(
+                {
+                  type: 'event',
+                  id: event.id,
+                  title: event.title,
+                  version: event.version,
+                  home: event.home,
+                  folderId: event.folderId,
+                },
+                // hidden for viewers and archived events (CC-05 c5); in the Inbox its tabs change the type
+                { canEdit: !readOnly, changeType: event.home !== 'inbox' },
+              )}
+              onCopy={() => {
+                const url = `${window.location.origin}/s/${spaceId}/calendar/events/${event.id}`;
+                void navigator.clipboard
+                  ?.writeText(url)
+                  .then(() => showToast('Link copied'))
+                  .catch(() => showUpdateFailed());
+              }}
+              onUnarchive={() => {
+                api
+                  .request('POST', `/api/events/${event.id}/unarchive`, { schema: CalendarEvent })
+                  .then((e) => {
+                    qc.setQueryData(entityKey('event', e.id), e);
+                    showToast('Event unarchived');
+                  })
+                  .catch(() => showUpdateFailed())
+                  .finally(refresh);
+              }}
+              onArchive={() => {
+                api
+                  .request('POST', `/api/events/${event.id}/archive`, {
+                    body: { baseVersion: event.version },
+                    schema: CalendarEvent,
+                  })
+                  .then(() => {
+                    onRemoved?.();
+                    showToast('Event archived', {
+                      action: {
+                        label: 'Undo',
+                        onClick: () => {
+                          api
+                            .request('POST', `/api/events/${event.id}/unarchive`, {
+                              schema: CalendarEvent,
+                            })
+                            .catch(() => showUpdateFailed())
+                            .finally(refresh);
+                        },
+                      },
+                    });
+                  })
+                  .catch((err: unknown) => {
+                    const c = conflictOf(err, CalendarEvent);
+                    if (!c) {
+                      showUpdateFailed();
+                      return;
+                    }
+                    qc.setQueryData(entityKey('event', c.current.id), c.current);
+                    showToast(
+                      `Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`,
+                      { tone: 'error' },
+                    );
+                  })
+                  .finally(refresh);
+              }}
+              onDelete={() => {
+                if (occKey) {
+                  void deleteScoped(occKey);
                   return;
                 }
-                qc.setQueryData(entityKey('event', c.current.id), c.current);
-                showToast(
-                  `Updated by ${nameOf(c.current.updatedBy)} — your change was not applied`,
-                  { tone: 'error' },
-                );
-              })
-              .finally(refresh);
-          }}
-          onDelete={() => {
-            if (occKey) {
-              void deleteScoped(occKey);
-              return;
-            }
-            api
-              .request('DELETE', `/api/events/${event.id}`)
-              .then(() => {
-                onRemoved?.();
-                showToast('Event moved to Trash', {
-                  action: {
-                    label: 'Undo',
-                    onClick: () => {
-                      api
-                        .request('POST', `/api/events/${event.id}/restore`, {
-                          body: {},
-                          schema: CalendarEvent,
-                        })
-                        .catch(() => showUpdateFailed())
-                        .finally(refresh);
-                    },
-                  },
-                });
-              })
-              .catch(() => showUpdateFailed())
-              .finally(refresh);
-          }}
-        />
+                api
+                  .request('DELETE', `/api/events/${event.id}`)
+                  .then(() => {
+                    onRemoved?.();
+                    showToast('Event moved to Trash', {
+                      action: {
+                        label: 'Undo',
+                        onClick: () => {
+                          api
+                            .request('POST', `/api/events/${event.id}/restore`, {
+                              body: {},
+                              schema: CalendarEvent,
+                            })
+                            .catch(() => showUpdateFailed())
+                            .finally(refresh);
+                        },
+                      },
+                    });
+                  })
+                  .catch(() => showUpdateFailed())
+                  .finally(refresh);
+              }}
+            />
+          );
+          return menuSlot ? createPortal(actions, menuSlot) : actions;
+        })()}
       </div>
 
       {/* only times being changed are drawn: a calendar drag or a refetch is never overridden */}
@@ -1717,6 +1733,7 @@ function EventBody({
             </AnchoredPopover>
           )}
         </div>
+        <EventTimeLogSection spaceId={spaceId} eventId={eventId} readOnly={readOnly} />
       </div>
 
       <DescriptionField
@@ -1744,5 +1761,80 @@ function EventBody({
         {event.updatedBy ? ` by ${nameOf(event.updatedBy)}` : ''}
       </p>
     </>
+  );
+}
+
+/** 1-to-1 Calendar event <-> Task time logging section (#44). */
+function EventTimeLogSection({
+  spaceId,
+  eventId,
+  readOnly,
+}: {
+  spaceId: string;
+  eventId: string;
+  readOnly: boolean;
+}) {
+  const timeLogQ = useEventTimeLog(eventId);
+  const log = timeLogQ.data?.log ?? null;
+  const tasksQ = useSpaceTasks(spaceId, !readOnly && log === null);
+  const link = useLinkEventTimeLog(spaceId, eventId);
+  const unlink = useUnlinkEventTimeLog(spaceId, eventId);
+  const [selectedTaskId, setSelectedTaskId] = useState('');
+  const selectId = useId();
+
+  const tasks = tasksQ.data?.items ?? [];
+
+  return (
+    <Row label="Time log" htmlFor={log === null && !readOnly ? selectId : undefined}>
+      {log ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Clock aria-hidden="true" className="size-4 text-muted" />
+          <Link
+            to={`/s/${spaceId}/tasks/${log.taskId}`}
+            className="font-medium text-primary underline underline-offset-4"
+          >
+            {log.taskTitle ?? 'Linked task'}
+          </Link>
+          <span className="text-xs text-muted">({formatTimeLogDuration(log.durationSeconds)})</span>
+          {!readOnly && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={unlink.isPending}
+              onClick={() => unlink.mutate(log.taskId)}
+            >
+              Unlink
+            </Button>
+          )}
+        </div>
+      ) : readOnly ? (
+        <span className="flex min-h-10 items-center text-sm text-muted">Not linked to a task</span>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            id={selectId}
+            aria-label="Task to log time to"
+            value={selectedTaskId}
+            disabled={link.isPending}
+            onValueChange={setSelectedTaskId}
+            options={[
+              { value: '', label: 'Select a task…' },
+              ...tasks.map((t) => ({ value: t.id, label: t.title })),
+            ]}
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={!selectedTaskId || link.isPending}
+            onClick={() => {
+              if (!selectedTaskId) return;
+              link.mutate({ taskId: selectedTaskId }, { onSuccess: () => setSelectedTaskId('') });
+            }}
+          >
+            Log to task
+          </Button>
+        </div>
+      )}
+    </Row>
   );
 }

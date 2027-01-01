@@ -706,6 +706,58 @@ create index events_labels_idx on events using gin (labels);
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index events_search_idx on events (space_id, updated_at desc, id) where not dormant;
 
+-- Task time logs (Stage 8, #39 & #44): time entries logged against a task, optionally linked
+-- 1-to-1 with a calendar event.
+create table task_time_logs (
+  id               uuid primary key default gen_random_uuid(),
+  space_id         uuid not null references spaces (id) on delete cascade,
+  task_id          uuid not null,
+  started_at       timestamptz not null,
+  ended_at         timestamptz not null,
+  duration_seconds integer not null,
+  event_id         uuid,
+  note             text not null default '',
+  created_by       uuid references users (id) on delete set null,
+  created_at       timestamptz not null default now(),
+  updated_by       uuid references users (id) on delete set null,
+  updated_at       timestamptz not null default now(),
+  constraint task_time_logs_task_fkey
+    foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade,
+  constraint task_time_logs_event_fkey
+    foreign key (space_id, event_id) references events (space_id, id) on delete set null,
+  constraint task_time_logs_interval_check check (ended_at > started_at),
+  constraint task_time_logs_duration_check check (duration_seconds > 0),
+  constraint task_time_logs_note_check check (char_length(note) <= 2000)
+);
+
+create index task_time_logs_task_idx
+  on task_time_logs (space_id, task_id, started_at desc, id desc);
+create unique index task_time_logs_event_unique_idx
+  on task_time_logs (event_id) where event_id is not null;
+
+create function task_time_logs_before_write() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_user text := current_setting('app.user_id', true);
+begin
+  if tg_op = 'INSERT' then
+    if v_user is not null and v_user <> '' then
+      new.created_by := v_user::uuid;
+      new.updated_by := new.created_by;
+    end if;
+  elsif tg_op = 'UPDATE' then
+    new.updated_at := now();
+    if v_user is not null and v_user <> '' then
+      new.updated_by := v_user::uuid;
+    end if;
+  end if;
+  return new;
+end $$;
+
+create trigger t0_task_time_logs_before_write
+  before insert or update on task_time_logs
+  for each row execute function task_time_logs_before_write();
+
 -- Inbox entries (0009, capture-classify.md 4; the kind `inbox`): a captured note before it is
 -- classified. Home always the Inbox, never a folder; the title may be empty (shown as the first line
 -- of the text, else "Untitled"); text is plain text (ADR-038: at most 10 000 code points), edited with
@@ -4593,6 +4645,7 @@ alter table revisions     enable row level security;
 alter table link_log      enable row level security;
 alter table space_former_members enable row level security;
 alter table task_completions enable row level security;
+alter table task_time_logs enable row level security;
 -- deleted_accounts: RLS on, no policies, no grants (only the security definer functions reach it)
 alter table deleted_accounts enable row level security;
 alter table entities      enable row level security;
@@ -4697,6 +4750,17 @@ create policy revisions_select on revisions for select to organizer_app
 create policy task_completions_select on task_completions for select to organizer_app
   using (has_role(space_id, 'viewer'));
 
+-- task_time_logs: members read; editors and owners write and delete
+create policy task_time_logs_select on task_time_logs for select to organizer_app
+  using (has_role(space_id, 'viewer'));
+create policy task_time_logs_insert on task_time_logs for insert to organizer_app
+  with check (has_role(space_id, 'editor'));
+create policy task_time_logs_update on task_time_logs for update to organizer_app
+  using (has_role(space_id, 'editor'))
+  with check (has_role(space_id, 'editor'));
+create policy task_time_logs_delete on task_time_logs for delete to organizer_app
+  using (has_role(space_id, 'editor'));
+
 -- link_log: members can read; only the trigger t9_log (security definer) writes it
 create policy link_log_select on link_log for select to organizer_app
   using (has_role(space_id, 'viewer'));
@@ -4783,6 +4847,11 @@ grant select on revisions to organizer_app;
 grant select on link_log to organizer_app;
 -- task_completions: read only; written by complete_task and undo_task_completion (security definer)
 grant select on task_completions to organizer_app;
+grant select, delete on task_time_logs to organizer_app;
+grant insert (id, space_id, task_id, started_at, ended_at, duration_seconds, event_id, note)
+  on task_time_logs to organizer_app;
+grant update (started_at, ended_at, duration_seconds, event_id, note)
+  on task_time_logs to organizer_app;
 grant select on space_former_members to organizer_app;
 -- entities: read + item title/description write (0006, 0012); no DELETE (triggers write it)
 grant select on entities to organizer_app;

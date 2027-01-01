@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { BottomSheet } from './bottom-sheet.tsx';
+import { Button } from './button.tsx';
 
 /**
  * The item panels (task, event, Inbox) and the Agenda's Filters below 1280 px, as the shared
@@ -21,6 +22,7 @@ export function Sheet({
   minHeightClass,
   docked = false,
   closing = false,
+  closeLabel,
   children,
 }: {
   label: string;
@@ -31,12 +33,14 @@ export function Sheet({
    * capture listener first, so `defaultPrevented` is already true for it).
    */
   onKeyDown?: (e: KeyboardEvent<HTMLElement>, escapeIsOurs: boolean) => void;
-  /** The top bar (close button, …). */
+  /** The top bar (actions, status, …). */
   header: ReactNode;
   /** Above the scrolling body, below the header (the Inbox panel's type tabs). */
   top?: ReactNode;
   /** Below the scrolling body (the Inbox panel's Ready). */
   footer?: ReactNode;
+  /** Render a bottom-right Close button in the sheet footer with this accessible label. */
+  closeLabel?: string;
   /** An item panel (task, event, Inbox): its fields are bare (`[data-panel-fields]` in styles.css). */
   panelFields?: boolean;
   /**
@@ -62,6 +66,19 @@ export function Sheet({
   ) : (
     children
   );
+  const sheetFooter =
+    footer || closeLabel ? (
+      <div className="shrink-0">
+        {footer}
+        {closeLabel && (
+          <div className="flex items-center justify-end border-t border-border px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] max-[600px]:px-edge">
+            <Button variant="secondary" size="sm" aria-label={closeLabel} onClick={onRequestClose}>
+              Close
+            </Button>
+          </div>
+        )}
+      </div>
+    ) : undefined;
   if (docked)
     return (
       <section
@@ -89,7 +106,7 @@ export function Sheet({
         >
           {body}
         </div>
-        {footer}
+        {sheetFooter}
       </section>
     );
   return (
@@ -128,7 +145,7 @@ export function Sheet({
         </div>
       }
       top={top}
-      footer={footer}
+      footer={sheetFooter}
       bodyClassName="relative gap-[18px] p-5 max-[600px]:px-edge"
     >
       {body}

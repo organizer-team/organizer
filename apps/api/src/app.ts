@@ -34,6 +34,7 @@ import { registerRoutineRoutes } from './routes/routines.js';
 import { registerSearchRoutes } from './routes/search.js';
 import { registerSpaceRoutes } from './routes/spaces.js';
 import { registerStreamRoutes } from './routes/stream.js';
+import { registerTimeLogRoutes } from './routes/time-logs.js';
 import { registerTrashRoutes } from './routes/trash.js';
 import { createListener, type Listener } from './live/listener.js';
 import { LiveRegistry } from './live/registry.js';
@@ -257,6 +258,7 @@ export async function buildApp({
   registerItemRoutes(app, db, now);
   registerParaRoutes(app, db, now);
   registerRoutineRoutes(app, db, now);
+  registerTimeLogRoutes(app, db);
   registerLinkRoutes(app, db);
   registerArchiveRoutes(app, db);
   registerTrashRoutes(app, db);

@@ -289,6 +289,7 @@ function EntrySheet({
         }}
         top={top}
         footer={footer}
+        closeLabel="Close panel"
         header={
           <>
             <span className="flex-1">In the Inbox · saved</span>
@@ -307,9 +308,6 @@ function EntrySheet({
             >
               {itemMenu.items(refOf(item), { canEdit, changeType: false })}
             </EntryMenu>
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
-              <X aria-hidden="true" />
-            </Button>
           </>
         }
       >
