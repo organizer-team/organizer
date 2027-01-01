@@ -1,3 +1,4 @@
+import { generateKeyBetween } from 'fractional-indexing';
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import { OverdueButton } from '../components/task/OverdueReschedule.tsx';
 import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvider.tsx';
@@ -23,6 +24,7 @@ import { useSetTaskStatus } from '../api/task.ts';
 import {
   dayAfter,
   useBatchTasks,
+  useReorderTask,
   useTasksList,
   useToggleTask,
   useTomorrowTasksCount,
@@ -31,7 +33,7 @@ import {
   type TaskSort,
 } from '../api/tasks.ts';
 import { Avatar } from '../components/Avatar.tsx';
-import { LoadMore } from '../components/SortableList.tsx';
+import { LoadMore, SortableList } from '../components/SortableList.tsx';
 import { AskDateDialog, statusLabels } from '../components/task/AskDateDialog.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { QuickAddTask } from '../components/task/QuickAddTask.tsx';
@@ -75,14 +77,15 @@ export const tasksPrefsKey = (spaceId: string) => `organizer.tasksList.${spaceId
 export const LEGACY_TASKS_PREFS_KEY = 'organizer.tasksList';
 const specialAssignees = ['me', 'none', 'former'];
 
-const sorts: TaskSort[] = ['due', 'title', 'updated', 'created'];
+const sorts: TaskSort[] = ['due', 'manual', 'title', 'updated', 'created'];
 const sortLabels: Record<TaskSort, string> = {
   due: 'Due date',
+  manual: 'Manual',
   title: 'Title',
   updated: 'Recently updated',
   created: 'Date created',
 };
-const directionLabels: Record<TaskSort, Record<SortOrder, string>> = {
+const directionLabels: Record<Exclude<TaskSort, 'manual'>, Record<SortOrder, string>> = {
   due: { asc: 'Soonest', desc: 'Latest' },
   title: { asc: 'A–Z', desc: 'Z–A' },
   updated: { desc: 'Newest', asc: 'Oldest' },
@@ -90,16 +93,18 @@ const directionLabels: Record<TaskSort, Record<SortOrder, string>> = {
 };
 const defaultOrder: Record<TaskSort, SortOrder> = {
   due: 'asc',
+  manual: 'asc',
   title: 'asc',
   updated: 'desc',
   created: 'desc',
 };
-export type TaskGroupBy = 'status' | 'assignee' | 'project' | 'due' | 'none';
-const groupByValues: TaskGroupBy[] = ['status', 'assignee', 'project', 'due', 'none'];
+export type TaskGroupBy = 'status' | 'assignee' | 'project' | 'area' | 'due' | 'none';
+const groupByValues: TaskGroupBy[] = ['status', 'assignee', 'project', 'area', 'due', 'none'];
 const groupByLabels: Record<TaskGroupBy, string> = {
   status: 'Status',
   assignee: 'Assignee',
   project: 'Project',
+  area: 'Area',
   due: 'Due date',
   none: 'None',
 };
@@ -305,7 +310,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
     }
   };
 
-  const dir = directionLabels[prefs.sort];
+  const dir = prefs.sort === 'manual' ? null : directionLabels[prefs.sort];
   const navigate = useNavigate();
   const base = `/s/${spaceId}/tasks`;
   const link = usePanelLink(base);
@@ -417,14 +422,18 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                   setPrefs({ sort, order: defaultOrder[sort] });
                 },
               },
-              {
-                kind: 'choice',
-                id: 'order',
-                label: 'Order',
-                options: (['asc', 'desc'] as const).map((o) => ({ value: o, label: dir[o] })),
-                value: prefs.order,
-                onChange: (v) => setPrefs({ order: v as SortOrder }),
-              },
+              ...(dir
+                ? [
+                    {
+                      kind: 'choice' as const,
+                      id: 'order',
+                      label: 'Order',
+                      options: (['asc', 'desc'] as const).map((o) => ({ value: o, label: dir[o] })),
+                      value: prefs.order,
+                      onChange: (v: string) => setPrefs({ order: v as SortOrder }),
+                    },
+                  ]
+                : []),
               {
                 kind: 'choice',
                 id: 'groupBy',
@@ -542,21 +551,27 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                 labels={sortLabels}
                 value={prefs.sort}
                 onSort={(sort) => setPrefs({ sort, order: defaultOrder[sort] })}
-                direction={{
-                  value: prefs.order,
-                  labels: dir,
-                  onChange: (order) => setPrefs({ order }),
-                }}
+                direction={
+                  dir
+                    ? {
+                        value: prefs.order,
+                        labels: dir,
+                        onChange: (order) => setPrefs({ order }),
+                      }
+                    : undefined
+                }
               />
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label={`Direction: ${dir[prefs.order]}`}
-                onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
-              >
-                <ArrowDownUp aria-hidden="true" />
-                {dir[prefs.order]}
-              </Button>
+              {dir && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={`Direction: ${dir[prefs.order]}`}
+                  onClick={() => setPrefs({ order: prefs.order === 'asc' ? 'desc' : 'asc' })}
+                >
+                  <ArrowDownUp aria-hidden="true" />
+                  {dir[prefs.order]}
+                </Button>
+              )}
               <ActionMenu
                 label="Group by"
                 className="min-w-44"
@@ -713,6 +728,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                   spaceId={spaceId}
                   items={items}
                   groupBy={prefs.groupBy}
+                  manualSort={prefs.sort === 'manual'}
                   canEdit={canEdit}
                   descriptions={prefs.view === 'descriptions'}
                   selecting={selecting}
@@ -889,6 +905,22 @@ function buildGroups(items: TaskListEntry[], groupBy: TaskGroupBy): TaskGroup[] 
       return a.label.localeCompare(b.label);
     });
   }
+  if (groupBy === 'area') {
+    const map = new Map<string, TaskGroup>();
+    for (const t of items) {
+      const area = t.links.find((l) => l.kind === 'area');
+      const key = area ? area.id : 'no-area';
+      const label = area ? area.title : 'No area';
+      const existing = map.get(key);
+      if (existing) existing.rows.push(t);
+      else map.set(key, { key, label, rows: [t] });
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === 'no-area') return 1;
+      if (b.key === 'no-area') return -1;
+      return a.label.localeCompare(b.label);
+    });
+  }
   // groupBy === 'due'
   const today = todayLocal();
   const tomorrow = dayAfter(today);
@@ -917,6 +949,7 @@ export function TaskGroups({
   spaceId,
   items,
   groupBy = 'status',
+  manualSort = false,
   canEdit,
   descriptions,
   selecting = false,
@@ -927,6 +960,7 @@ export function TaskGroups({
   spaceId: string;
   items: TaskListEntry[];
   groupBy?: TaskGroupBy;
+  manualSort?: boolean;
   canEdit: boolean;
   descriptions: boolean;
   selecting?: boolean;
@@ -938,6 +972,7 @@ export function TaskGroups({
   // the row stays in place until the refetch.
   const link = usePanelLink(`/s/${spaceId}/tasks`);
   const setStatus = useSetTaskStatus(spaceId);
+  const reorderTask = useReorderTask(spaceId);
   const itemMenu = useItemMenu(spaceId);
   const sendTo = useOptionalSendTo();
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -958,6 +993,20 @@ export function TaskGroups({
     },
   });
   const groups = buildGroups(items, groupBy);
+  const sortable = manualSort && canEdit && !selecting;
+  const moveInGroup = (rows: TaskListEntry[], id: string, toIndex: number): boolean => {
+    const rest = rows.filter((r) => r.id !== id);
+    const before = rest[toIndex - 1]?.position ?? null;
+    const after = rest[toIndex]?.position ?? null;
+    let position: string;
+    try {
+      position = generateKeyBetween(before, after);
+    } catch {
+      return false;
+    }
+    reorderTask.mutate({ id, position });
+    return true;
+  };
   return (
     <div className="flex flex-col gap-6">
       {itemMenu.dialog}
@@ -969,51 +1018,106 @@ export function TaskGroups({
                 {g.label} <span className="font-normal">{g.rows.length}</span>
               </h2>
             )}
-            <ul
-              aria-label={g.label || 'Tasks'}
-              className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
-            >
-              {g.rows.map((t) => (
-                <TaskRow
-                  key={t.id}
-                  spaceId={spaceId}
-                  task={t}
-                  canEdit={canEdit}
-                  descriptions={descriptions}
-                  selecting={selecting}
-                  isSelected={selected?.has(t.id) ?? false}
-                  onToggleSelect={onToggleSelect}
-                  onCheck={onCheck}
-                  onActivate={() => setActiveId(t.id)}
-                  onDragStart={(e) => sendTo?.startDrag([sendableTask(t)], e)}
-                  onDragEnd={() => sendTo?.endDrag()}
-                  link={link(t.id)}
-                  menu={
-                    canEdit ? (
-                      <TaskRowMenu
-                        title={t.title}
-                        status={t.status}
-                        onStatus={(status) =>
-                          setStatus.mutate({ id: t.id, version: t.version, status })
-                        }
-                        extra={itemMenu.items(
-                          {
-                            type: 'task',
-                            id: t.id,
-                            title: t.title,
-                            version: t.version,
-                            home: t.home,
-                            folderId: t.folderId,
-                          },
-                          // Change type is for filed items; an unsent one changes in the Inbox
-                          { canEdit, dueDate: t.dueDate, changeType: t.home !== 'inbox' },
-                        )}
-                      />
-                    ) : null
-                  }
-                />
-              ))}
-            </ul>
+            {sortable ? (
+              <SortableList
+                aria-label={g.label || 'Tasks'}
+                items={g.rows}
+                getId={(t) => t.id}
+                getLabel={(t) => t.title}
+                enabled={sortable}
+                onMove={(id, toIndex) => moveInGroup(g.rows, id, toIndex)}
+                className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
+                renderItem={(t, handle) => (
+                  <TaskRow
+                    key={t.id}
+                    as="div"
+                    spaceId={spaceId}
+                    task={t}
+                    handle={handle}
+                    canEdit={canEdit}
+                    descriptions={descriptions}
+                    selecting={selecting}
+                    isSelected={selected?.has(t.id) ?? false}
+                    onToggleSelect={onToggleSelect}
+                    onCheck={onCheck}
+                    onActivate={() => setActiveId(t.id)}
+                    onDragStart={(e) => sendTo?.startDrag([sendableTask(t)], e)}
+                    onDragEnd={() => sendTo?.endDrag()}
+                    link={link(t.id)}
+                    menu={
+                      canEdit ? (
+                        <TaskRowMenu
+                          title={t.title}
+                          status={t.status}
+                          onStatus={(status) =>
+                            setStatus.mutate({ id: t.id, version: t.version, status })
+                          }
+                          extra={itemMenu.items(
+                            {
+                              type: 'task',
+                              id: t.id,
+                              title: t.title,
+                              version: t.version,
+                              home: t.home,
+                              folderId: t.folderId,
+                            },
+                            // Change type is for filed items; an unsent one changes in the Inbox
+                            { canEdit, dueDate: t.dueDate, changeType: t.home !== 'inbox' },
+                          )}
+                        />
+                      ) : null
+                    }
+                  />
+                )}
+              />
+            ) : (
+              <ul
+                aria-label={g.label || 'Tasks'}
+                className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
+              >
+                {g.rows.map((t) => (
+                  <TaskRow
+                    key={t.id}
+                    as="li"
+                    spaceId={spaceId}
+                    task={t}
+                    canEdit={canEdit}
+                    descriptions={descriptions}
+                    selecting={selecting}
+                    isSelected={selected?.has(t.id) ?? false}
+                    onToggleSelect={onToggleSelect}
+                    onCheck={onCheck}
+                    onActivate={() => setActiveId(t.id)}
+                    onDragStart={(e) => sendTo?.startDrag([sendableTask(t)], e)}
+                    onDragEnd={() => sendTo?.endDrag()}
+                    link={link(t.id)}
+                    menu={
+                      canEdit ? (
+                        <TaskRowMenu
+                          title={t.title}
+                          status={t.status}
+                          onStatus={(status) =>
+                            setStatus.mutate({ id: t.id, version: t.version, status })
+                          }
+                          extra={itemMenu.items(
+                            {
+                              type: 'task',
+                              id: t.id,
+                              title: t.title,
+                              version: t.version,
+                              home: t.home,
+                              folderId: t.folderId,
+                            },
+                            // Change type is for filed items; an unsent one changes in the Inbox
+                            { canEdit, dueDate: t.dueDate, changeType: t.home !== 'inbox' },
+                          )}
+                        />
+                      ) : null
+                    }
+                  />
+                ))}
+              </ul>
+            )}
           </div>
         </Fragment>
       ))}
@@ -1022,8 +1126,10 @@ export function TaskGroups({
 }
 
 function TaskRow({
+  as = 'li',
   spaceId,
   task,
+  handle,
   canEdit,
   descriptions,
   selecting,
@@ -1036,8 +1142,10 @@ function TaskRow({
   link,
   menu,
 }: {
+  as?: 'li' | 'div';
   spaceId: string;
   task: TaskListEntry;
+  handle?: ReactNode;
   canEdit: boolean;
   descriptions: boolean;
   selecting: boolean;
@@ -1045,7 +1153,7 @@ function TaskRow({
   onToggleSelect?: (id: string, shift: boolean) => void;
   onCheck: (t: TaskListEntry) => void;
   onActivate?: () => void;
-  onDragStart?: (e: React.DragEvent<HTMLLIElement>) => void;
+  onDragStart?: (e: React.DragEvent<HTMLElement>) => void;
   onDragEnd?: () => void;
   link: ReturnType<ReturnType<typeof usePanelLink>>;
   menu: ReactNode;
@@ -1228,8 +1336,9 @@ function TaskRow({
   const { active: highlighted, bindRef: highlightRef } = useHighlightItem(task.id);
   // two lines: checkbox, title (2 lines), ⋯; under the title the due date, the markers and links.
   // One line: the meta's parts are the row's own cells (display: contents)
+  const RowTag = as;
   return (
-    <li
+    <RowTag
       ref={highlightRef}
       draggable={canEdit}
       onDragStart={onDragStart}
@@ -1247,7 +1356,10 @@ function TaskRow({
         "@min-[42rem]/list:min-h-[52px] @min-[42rem]/list:grid-cols-[auto_minmax(16rem,max-content)_auto_1fr_auto_auto_auto] @min-[42rem]/list:items-center @min-[42rem]/list:[grid-template-areas:'check_main_mark_chips_due_avatar_menu']",
       )}
     >
-      <span className="flex min-h-6 items-center [grid-area:check]">{check}</span>
+      <span className="flex min-h-6 items-center gap-1 [grid-area:check]">
+        {handle && <span className={rowControl}>{handle}</span>}
+        {check}
+      </span>
       <div
         data-part="main"
         className="flex min-w-0 flex-col gap-1 [grid-area:main] @min-[42rem]/list:gap-0"
@@ -1267,7 +1379,7 @@ function TaskRow({
         </div>
       )}
       {menuBox}
-    </li>
+    </RowTag>
   );
 }
 

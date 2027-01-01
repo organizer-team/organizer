@@ -837,6 +837,7 @@ describe.skipIf(!adminUrl)(
             'id',
             'description',
             'links',
+            'position',
             'repeatMode',
             'repeatRule',
             'status',

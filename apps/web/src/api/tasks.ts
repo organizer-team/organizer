@@ -9,7 +9,7 @@ import {
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { todayLocal } from '../lib/dates.ts';
-import { markPending, updateListItems } from '../lib/optimistic.ts';
+import { applyOptimistic, markPending, updateListItems } from '../lib/optimistic.ts';
 import { showToast, showUpdateFailed } from '../lib/toast.ts';
 import { useApi } from './context.tsx';
 import { useUndoCompletion } from './completions.ts';
@@ -19,7 +19,7 @@ import { PAGE_LIMIT } from './para.ts';
 
 // Tasks view (decision 5, TK-07) and the quick checkbox (decision 6, TK-01, TK-09, TK-10).
 
-export type TaskSort = 'due' | 'title' | 'updated' | 'created';
+export type TaskSort = 'due' | 'title' | 'updated' | 'created' | 'manual';
 
 export interface TaskFilters {
   sort: TaskSort;
@@ -402,4 +402,44 @@ export function useQuickCheck(spaceId: string) {
       setAsking(null);
     },
   };
+}
+
+/**
+ * Manual order on Tasks: `POST /api/tasks/:id/move { position }`, applied optimistically in cached
+ * `manual`-sorted task lists; an error rolls back and shows the toast.
+ */
+export function useReorderTask(spaceId: string) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const prefix = listKey(spaceId, 'tasks');
+  return useMutation({
+    mutationFn: (v: { id: string; position: string }) =>
+      api.request('POST', `/api/tasks/${v.id}/move`, {
+        body: { position: v.position },
+        schema: Task,
+      }),
+    onMutate: (v) =>
+      applyOptimistic(qc, [prefix], () =>
+        qc.getQueriesData({ queryKey: prefix }).forEach(([key]) =>
+          updateListItems<TaskListEntry>(qc, key, (items) => {
+            if (!items.some((i) => i.id === v.id)) return items;
+            const statusRank: Record<TaskStatus, number> = { todo: 0, in_progress: 1, done: 2 };
+            return items
+              .map((i) => (i.id === v.id ? { ...i, position: v.position } : i))
+              .sort((a, b) => {
+                if (a.status !== b.status) return statusRank[a.status] - statusRank[b.status];
+                const pa = a.position ?? '';
+                const pb = b.position ?? '';
+                if (pa !== pb) return pa < pb ? -1 : 1;
+                return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+              });
+          }),
+        ),
+      ),
+    onError: (_e, _v, rollback) => {
+      rollback?.();
+      showUpdateFailed();
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: prefix }),
+  });
 }

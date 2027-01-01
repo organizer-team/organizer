@@ -32,15 +32,32 @@ export function useDocument(id: string) {
   });
 }
 
-export const documentLinksKey = (id: string) => [...entityKey('document', id), 'links'] as const;
+export type DocumentEntityKind = 'document' | 'task' | 'event' | 'inbox';
 
-/** `GET /api/documents/:id/links`: the home and the project and area chips. */
-export function useDocumentLinks(id: string, enabled = true) {
+const ITEM_LINKS_PATH: Record<DocumentEntityKind, string> = {
+  document: 'documents',
+  task: 'tasks',
+  event: 'events',
+  inbox: 'inbox-entries',
+};
+
+export const documentLinksKey = (id: string, kind: DocumentEntityKind = 'document') =>
+  [...entityKey(kind, id), 'links'] as const;
+
+/** `GET /api/<kind>/:id/links`: the home and the project and area chips. */
+export function useDocumentLinks(
+  id: string,
+  enabled = true,
+  kind: DocumentEntityKind = 'document',
+) {
   const api = useApi();
   return useQuery({
-    queryKey: documentLinksKey(id),
+    queryKey: documentLinksKey(id, kind),
     enabled: enabled && id !== '',
-    queryFn: () => api.request('GET', `/api/documents/${id}/links`, { schema: ItemLinksResponse }),
+    queryFn: () =>
+      api.request('GET', `/api/${ITEM_LINKS_PATH[kind]}/${id}/links`, {
+        schema: ItemLinksResponse,
+      }),
   });
 }
 

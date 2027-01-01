@@ -1,15 +1,26 @@
+import { generateKeyBetween } from 'fractional-indexing';
 import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvider.tsx';
 import { useHighlightItem } from '../lib/highlight.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { ResourceEntry, TypedItem } from '@organizer/shared';
 import { ApiError } from '@organizer/shared';
-import { ArrowDownUp, FolderPlus, Link2, Library } from 'lucide-react';
-import { useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import {
+  Archive,
+  ArrowDownUp,
+  FolderPlus,
+  Link2,
+  Library,
+  ListChecks,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { documentPath } from '../api/documents.ts';
 import { listKey } from '../api/keys.ts';
 import { useMe } from '../api/hooks.ts';
-import { itemsOf, useMembers } from '../api/para.ts';
+import { itemsOf, useAreasList, useMembers, useProjectsList } from '../api/para.ts';
 import { useFormerMembers } from '../api/people.ts';
 import {
   folderPath,
@@ -19,10 +30,11 @@ import {
   useFolderActions,
   useFolders,
   useItemActions,
+  useReorderResource,
   useResources,
   type ItemRef,
 } from '../api/storage.ts';
-import { LoadMore } from '../components/SortableList.tsx';
+import { LoadMore, SortableList } from '../components/SortableList.tsx';
 import {
   FolderPickerDialog,
   KindIcon,
@@ -31,8 +43,9 @@ import {
 } from '../components/storage/pickers.tsx';
 import { ContainerUnavailable } from '../components/storage/Unavailable.tsx';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
-import { Button, HeaderAction } from '../components/ui/button.tsx';
-import { SortMenu } from '../components/ui/menus.tsx';
+import { Button, HeaderAction, segmentedGroup, segmentedItem } from '../components/ui/button.tsx';
+import { Checkbox } from '../components/ui/field.tsx';
+import { FilterMenu, SortMenu } from '../components/ui/menus.tsx';
 import { useListPrefs, type SortOrder } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
@@ -74,13 +87,21 @@ const defaultOrder: Record<ResourceSort, SortOrder> = {
 interface ResourcesPrefs {
   sort: ResourceSort;
   order: SortOrder;
+  view: 'compact' | 'descriptions';
+  projectId: string | null;
+  areaId: string | null;
 }
 
 function parsePrefs(raw: unknown): ResourcesPrefs {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const projectId = typeof r.projectId === 'string' ? r.projectId : null;
+  const areaId = projectId === null && typeof r.areaId === 'string' ? r.areaId : null;
   return {
     sort: sorts.includes(r.sort as ResourceSort) ? (r.sort as ResourceSort) : 'manual',
     order: r.order === 'asc' || r.order === 'desc' ? r.order : 'asc',
+    view: r.view === 'descriptions' ? 'descriptions' : 'compact',
+    projectId,
+    areaId,
   };
 }
 
@@ -95,7 +116,10 @@ const sortFields = (e: ResourceEntry) =>
     : e;
 
 /** Subfolders first, then items and links; inside each group the chosen sort (manual: the API order). */
-export function sortEntries(entries: ResourceEntry[], prefs: ResourcesPrefs): ResourceEntry[] {
+export function sortEntries(
+  entries: ResourceEntry[],
+  prefs: Pick<ResourcesPrefs, 'sort' | 'order'>,
+): ResourceEntry[] {
   const folders = entries.filter((e) => e.entry === 'folder');
   const rest = entries.filter((e) => e.entry !== 'folder');
   if (prefs.sort === 'manual') return [...folders, ...rest];
@@ -145,6 +169,10 @@ function ResourcesContent({
 }) {
   const list = useResources(spaceId, folderId);
   const folders = useFolders(spaceId);
+  const projects = useProjectsList(spaceId, { status: 'active', sort: 'title', order: 'asc' });
+  const projectList = itemsOf(projects.data);
+  const areas = useAreasList(spaceId, { sort: 'title', order: 'asc' });
+  const areaList = itemsOf(areas.data);
   const me = useMe();
   const members = useMembers(spaceId);
   const former = useFormerMembers(spaceId);
@@ -161,6 +189,7 @@ function ResourcesContent({
   const [prefs, setPrefs] = useListPrefs(RESOURCES_PREFS_KEY, parsePrefs);
   const folderActions = useFolderActions(spaceId);
   const drop = useDropItem(spaceId);
+  const reorder = useReorderResource(spaceId, folderId);
   const unlinkResource = useUnlinkResource(spaceId, folderId);
   const itemActions = useItemActions(spaceId, [
     ...listKey(spaceId, 'resources'),
@@ -170,16 +199,149 @@ function ResourcesContent({
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<FolderEntry | null>(null);
   const [moving, setMoving] = useState<
-    { kind: 'folder'; folder: FolderEntry } | { kind: 'item'; item: ItemRef } | null
+    | { kind: 'folder'; folder: FolderEntry }
+    | { kind: 'item'; item: ItemRef }
+    | { kind: 'batch'; items: ItemRef[] }
+    | null
   >(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFiltersOpen(false);
+    };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target;
+      if (t instanceof Node && !filterPopoverRef.current?.contains(t)) {
+        // menus rendered in portals (FilterMenu) should not close the popover
+        if (t instanceof Element && t.closest('[role="menu"]')) return;
+        setFiltersOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown);
+    };
+  }, [filtersOpen]);
 
   const path = folderPath(folders.data ?? [], folderId);
   const current = path.at(-1);
   const title = folderId ? (current?.title ?? 'Folder') : 'Resources';
-  const entries = sortEntries(itemsOf<ResourceEntry>(list.data), prefs);
+  const allEntries = sortEntries(itemsOf<ResourceEntry>(list.data), prefs);
+  const activeProjectId = prefs.projectId;
+  const activeAreaId = prefs.areaId;
+  const filtered = activeProjectId !== null || activeAreaId !== null;
+  const matchesFilter = (e: ResourceEntry): boolean => {
+    if (!filtered) return true;
+    if (e.entry === 'folder') return false;
+    const links = e.entry === 'item' ? e.links : [];
+    if (activeProjectId) return links.some((l) => l.kind === 'project' && l.id === activeProjectId);
+    if (activeAreaId) return links.some((l) => l.kind === 'area' && l.id === activeAreaId);
+    return true;
+  };
+  const entries = filtered ? allEntries.filter(matchesFilter) : allEntries;
   const folderEntries = entries.filter((e): e is FolderEntry => e.entry === 'folder');
   const metaOf = (item: TypedItem) => resourceMeta(item, { meId: me.data?.id, names });
   const otherEntries = entries.filter((e) => e.entry !== 'folder');
+  const selectableItems = otherEntries.filter((e): e is ItemEntry => e.entry === 'item');
+  const selectableIds = selectableItems.map((e) => e.id);
+  const shownIds = new Set(selectableIds);
+  const selection = selectableItems.filter((e) => selected.has(e.id));
+  const selecting = canEdit && selectMode;
+  const allSelected = selectableItems.length > 0 && selection.length === selectableItems.length;
+
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return;
+      setSelected(new Set());
+      setSelectMode(false);
+      setLastSelectedId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectMode]);
+
+  const leaveSelection = () => {
+    setSelected(new Set());
+    setSelectMode(false);
+    setLastSelectedId(null);
+  };
+
+  const toggleSelect = (id: string, shift: boolean) => {
+    setSelected((old) => {
+      const next = new Set(old);
+      if (shift && lastSelectedId && shownIds.has(lastSelectedId)) {
+        const a = selectableIds.indexOf(lastSelectedId);
+        const b = selectableIds.indexOf(id);
+        if (a !== -1 && b !== -1) {
+          const [start, end] = a < b ? [a, b] : [b, a];
+          for (let i = start; i <= end; i += 1) {
+            const target = selectableIds[i];
+            if (target) next.add(target);
+          }
+          return next;
+        }
+      }
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setLastSelectedId(id);
+  };
+
+  const clearFilters = () => setPrefs({ projectId: null, areaId: null });
+  const manualSortable = prefs.sort === 'manual' && canEdit && !selecting && !filtered;
+
+  const moveFolderRow = (id: string, toIndex: number): boolean => {
+    const rest = folderEntries.filter((f) => f.id !== id);
+    const before = rest[toIndex - 1]?.position ?? null;
+    const after = rest[toIndex]?.position ?? null;
+    let position: string;
+    try {
+      position = generateKeyBetween(before, after);
+    } catch {
+      return false;
+    }
+    reorder.mutate({ kind: 'folder', id, position });
+    return true;
+  };
+
+  const entryKey = (e: ResourceEntry) => (e.entry === 'link' ? e.linkId : e.id);
+  const entryLabel = (e: ResourceEntry) =>
+    e.entry === 'folder'
+      ? e.title
+      : e.entry === 'link'
+        ? titleOf(e.item.title, e.item.type)
+        : titleOf(e.title, e.type);
+
+  const moveOtherRow = (id: string, toIndex: number): boolean => {
+    const target = otherEntries.find((e) => entryKey(e) === id);
+    if (!target) return false;
+    const rest = otherEntries.filter((e) => entryKey(e) !== id);
+    const before = rest[toIndex - 1]?.position ?? null;
+    const after = rest[toIndex]?.position ?? null;
+    let position: string;
+    try {
+      position = generateKeyBetween(before, after);
+    } catch {
+      return false;
+    }
+    if (target.entry === 'link') {
+      reorder.mutate({ kind: 'link', linkId: target.linkId, position });
+    } else {
+      reorder.mutate({ kind: 'item', type: target.type, id: target.id, position });
+    }
+    return true;
+  };
   useSendToShortcut({
     canEdit,
     getItems: () => {
@@ -270,10 +432,23 @@ function ResourcesContent({
         actions={
           canEdit &&
           !notFound && (
-            <HeaderAction onClick={() => setCreating(true)}>
-              <FolderPlus aria-hidden="true" />
-              New folder
-            </HeaderAction>
+            <>
+              {selecting ? (
+                <HeaderAction onClick={leaveSelection}>
+                  <X aria-hidden="true" />
+                  Cancel selection
+                </HeaderAction>
+              ) : (
+                <HeaderAction onClick={() => setSelectMode(true)}>
+                  <ListChecks aria-hidden="true" />
+                  Select
+                </HeaderAction>
+              )}
+              <HeaderAction onClick={() => setCreating(true)}>
+                <FolderPlus aria-hidden="true" />
+                New folder
+              </HeaderAction>
+            </>
           )
         }
       />
@@ -308,7 +483,43 @@ function ResourcesContent({
                   },
                 ]
               : []),
+            {
+              kind: 'choice',
+              id: 'view',
+              label: 'View',
+              options: [
+                { value: 'compact', label: 'Compact' },
+                { value: 'descriptions', label: 'With descriptions' },
+              ],
+              value: prefs.view,
+              onChange: (v) => setPrefs({ view: v as ResourcesPrefs['view'] }),
+            },
+            {
+              kind: 'multi',
+              id: 'project',
+              label: 'Project',
+              options: projectList.map((p) => ({ value: p.id, label: p.title })),
+              selected: activeProjectId ? [activeProjectId] : [],
+              onChange: (v) => {
+                const next = v.at(-1) ?? null;
+                setPrefs({ projectId: next, ...(next ? { areaId: null } : {}) });
+              },
+              empty: projects.isPending ? 'Loading…' : 'No active projects.',
+            },
+            {
+              kind: 'multi',
+              id: 'area',
+              label: 'Area',
+              options: areaList.map((a) => ({ value: a.id, label: a.title })),
+              selected: activeAreaId ? [activeAreaId] : [],
+              onChange: (v) => {
+                const next = v.at(-1) ?? null;
+                setPrefs({ areaId: next, ...(next ? { projectId: null } : {}) });
+              },
+              empty: areas.isPending ? 'Loading…' : 'No areas.',
+            },
           ]}
+          onReset={clearFilters}
         />
       ) : (
         <div className="flex flex-wrap items-center gap-3">
@@ -334,6 +545,77 @@ function ResourcesContent({
               {dir[prefs.order]}
             </Button>
           )}
+          <div ref={filterPopoverRef} className="relative">
+            <Button
+              variant="secondary"
+              size="sm"
+              type="button"
+              aria-expanded={filtersOpen}
+              aria-haspopup="dialog"
+              onClick={() => setFiltersOpen((o) => !o)}
+            >
+              <SlidersHorizontal aria-hidden="true" />
+              Filter
+              {filtered && ' · 1'}
+            </Button>
+            {filtersOpen && (
+              <div
+                role="dialog"
+                aria-label="Filters"
+                className="absolute left-0 top-full z-30 mt-2 flex min-w-72 flex-col gap-3 rounded-xl border border-border-strong bg-surface-raised p-3 shadow-[0_12px_32px_color-mix(in_srgb,var(--ink)_16%,transparent)]"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <FilterMenu
+                    name="Project"
+                    options={projectList.map((p) => ({ value: p.id, label: p.title }))}
+                    selected={activeProjectId ? [activeProjectId] : []}
+                    onChange={(v) => {
+                      const next = v[0] ?? null;
+                      setPrefs({ projectId: next, ...(next ? { areaId: null } : {}) });
+                    }}
+                    empty={projects.isPending ? 'Loading…' : 'No active projects.'}
+                  />
+                  <FilterMenu
+                    name="Area"
+                    options={areaList.map((a) => ({ value: a.id, label: a.title }))}
+                    selected={activeAreaId ? [activeAreaId] : []}
+                    onChange={(v) => {
+                      const next = v[0] ?? null;
+                      setPrefs({ areaId: next, ...(next ? { projectId: null } : {}) });
+                    }}
+                    empty={areas.isPending ? 'Loading…' : 'No areas.'}
+                  />
+                  {filtered && (
+                    <Button variant="ghost" size="sm" onClick={clearFilters}>
+                      Clear
+                    </Button>
+                  )}
+                </div>
+                <div role="group" aria-label="View" className={segmentedGroup}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    className={segmentedItem(prefs.view === 'compact')}
+                    aria-pressed={prefs.view === 'compact'}
+                    onClick={() => setPrefs({ view: 'compact' })}
+                  >
+                    Compact
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    className={segmentedItem(prefs.view === 'descriptions')}
+                    aria-pressed={prefs.view === 'descriptions'}
+                    onClick={() => setPrefs({ view: 'descriptions' })}
+                  >
+                    With descriptions
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -368,33 +650,46 @@ function ResourcesContent({
                 <h2 id="resources-folders" className={groupHeading}>
                   Folders
                 </h2>
-                <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {folderEntries.map((e) => (
+                <SortableList
+                  aria-label="Folders"
+                  items={folderEntries}
+                  getId={(e) => e.id}
+                  getLabel={(e) => e.title}
+                  enabled={manualSortable}
+                  onMove={moveFolderRow}
+                  getItemProps={(e) => ({
+                    draggable: canEdit,
+                    onDragStart: (ev) => {
+                      ev.dataTransfer.effectAllowed = 'move';
+                      ev.dataTransfer.setData('text/plain', e.title);
+                      setDragged({
+                        kind: 'folder',
+                        id: e.id,
+                        title: e.title,
+                        parentId: e.parentId,
+                        position: e.position,
+                      });
+                    },
+                    onDragEnd: () => setDragged(null),
+                    ...dropProps(e.id, e.title),
+                  })}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                  renderItem={(e, handle) => (
                     <FolderCard
                       key={e.id}
                       folder={e}
+                      handle={handle}
                       spaceId={spaceId}
                       canEdit={canEdit}
                       dropTarget={
                         dragged !== null && !(dragged.kind === 'folder' && dragged.id === e.id)
                       }
-                      dropProps={dropProps(e.id, e.title)}
-                      onDragStart={() =>
-                        setDragged({
-                          kind: 'folder',
-                          id: e.id,
-                          title: e.title,
-                          parentId: e.parentId,
-                          position: e.position,
-                        })
-                      }
-                      onDragEnd={() => setDragged(null)}
                       onRename={() => setRenaming(e)}
                       onMove={() => setMoving({ kind: 'folder', folder: e })}
                       onDelete={() => folderActions.remove.mutate({ id: e.id, title: e.title })}
                     />
-                  ))}
-                </ul>
+                  )}
+                />
               </section>
             )}
             {otherEntries.length > 0 && (
@@ -402,26 +697,47 @@ function ResourcesContent({
                 <h2 id="resources-items" className={groupHeading}>
                   {folderId ? 'In this folder' : 'Items'} · {otherEntries.length}
                 </h2>
-                <ul className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised">
-                  {otherEntries.map((e) =>
+                <SortableList
+                  aria-label={folderId ? 'In this folder' : 'Items'}
+                  items={otherEntries}
+                  getId={entryKey}
+                  getLabel={entryLabel}
+                  enabled={manualSortable}
+                  onMove={moveOtherRow}
+                  getItemProps={(e) =>
+                    e.entry === 'item'
+                      ? {
+                          draggable: canEdit,
+                          onDragStart: (ev) => {
+                            ev.dataTransfer.effectAllowed = 'move';
+                            ev.dataTransfer.setData('text/plain', e.title);
+                            const ref = refOf(e as TypedItem);
+                            setDragged({ kind: 'item', item: ref });
+                            sendTo?.startDrag([ref], ev);
+                          },
+                          onDragEnd: () => {
+                            setDragged(null);
+                            sendTo?.endDrag();
+                          },
+                        }
+                      : {}
+                  }
+                  className="@container/list flex flex-col divide-y divide-border rounded-xl border border-border-card bg-surface-raised"
+                  renderItem={(e, handle) =>
                     e.entry === 'item' ? (
                       <ItemRow
                         key={e.id}
                         item={e}
+                        handle={handle}
                         spaceId={spaceId}
                         base={base}
                         canEdit={canEdit}
+                        descriptions={prefs.view === 'descriptions'}
+                        selecting={selecting}
+                        isSelected={selected.has(e.id)}
+                        onToggleSelect={toggleSelect}
                         meta={metaOf}
                         onActivate={() => setActiveItemId(e.id)}
-                        onDragStart={(ev) => {
-                          const ref = refOf(e as TypedItem);
-                          setDragged({ kind: 'item', item: ref });
-                          sendTo?.startDrag([ref], ev);
-                        }}
-                        onDragEnd={() => {
-                          setDragged(null);
-                          sendTo?.endDrag();
-                        }}
                         onMove={() => setMoving({ kind: 'item', item: refOf(e as TypedItem) })}
                         menuExtra={itemMenu.items(refOf(e as TypedItem), { canEdit })}
                         onArchive={() =>
@@ -441,15 +757,17 @@ function ResourcesContent({
                       <LinkRow
                         key={e.linkId}
                         entry={e}
+                        handle={handle}
                         spaceId={spaceId}
                         base={base}
                         canEdit={canEdit}
+                        descriptions={prefs.view === 'descriptions'}
                         meta={metaOf}
                         onUnlink={() => unlinkResource.mutate(e)}
                       />
-                    ) : null,
-                  )}
-                </ul>
+                    ) : null
+                  }
+                />
               </section>
             )}
           </div>
@@ -459,6 +777,84 @@ function ResourcesContent({
           loading={list.isFetchingNextPage}
           onLoad={() => void list.fetchNextPage()}
         />
+        {selecting && (
+          <div
+            role="toolbar"
+            aria-label="Selection"
+            className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-2 rounded-[14px] border border-border-strong bg-surface-raised px-3 py-2 text-sm shadow-[0_12px_32px_color-mix(in_srgb,var(--ink)_16%,transparent)]"
+          >
+            <label className="flex min-h-9 items-center gap-2 px-1">
+              <Checkbox
+                checked={allSelected}
+                ref={(el) => {
+                  if (el) el.indeterminate = selection.length > 0 && !allSelected;
+                }}
+                onChange={() => setSelected(allSelected ? new Set() : new Set(selectableIds))}
+              />
+              Select all
+            </label>
+            <span aria-live="polite" className="mr-auto text-muted">
+              {selection.length} selected
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={selection.length === 0 || itemActions.isPending}
+              onClick={() =>
+                setMoving({
+                  kind: 'batch',
+                  items: selection.map((e) => refOf(e as TypedItem)),
+                })
+              }
+            >
+              Move to…
+            </Button>
+            {sendTo && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={selection.length === 0 || itemActions.isPending}
+                onClick={() => sendTo.openSendToMenu(selection.map((e) => refOf(e as TypedItem)))}
+              >
+                Send to…
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={selection.length === 0 || itemActions.isPending}
+              onClick={() => {
+                const items = selection.map((e) => refOf(e as TypedItem));
+                leaveSelection();
+                itemActions.mutate({ items, action: { kind: 'archive' } });
+              }}
+            >
+              <Archive aria-hidden="true" />
+              Archive
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={selection.length === 0 || itemActions.isPending}
+              onClick={() => {
+                const items = selection.map((e) => refOf(e as TypedItem));
+                leaveSelection();
+                itemActions.mutate({ items, action: { kind: 'trash' } });
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+              Delete
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Clear selection (Esc)"
+              onClick={leaveSelection}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        )}
         <p className="mt-5 text-[13px] text-muted">
           Resources is where items are stored. Projects and areas only link to them, so one document
           can appear in several places.
@@ -496,9 +892,11 @@ function ResourcesContent({
         what={
           moving?.kind === 'folder'
             ? `“${moving.folder.title}”`
-            : moving
+            : moving?.kind === 'item'
               ? `“${titleOf(moving.item.title, moving.item.type)}”`
-              : ''
+              : moving?.kind === 'batch'
+                ? `${moving.items.length} ${moving.items.length === 1 ? 'item' : 'items'}`
+                : ''
         }
         exclude={moving?.kind === 'folder' ? [moving.folder.id] : []}
         current={folderId}
@@ -516,6 +914,12 @@ function ResourcesContent({
               parentTitle: targetTitle,
               fromParentId: m.folder.parentId,
               fromPosition: m.folder.position,
+            });
+          } else if (m.kind === 'batch') {
+            leaveSelection();
+            itemActions.mutate({
+              items: m.items,
+              action: { kind: 'move', folderId: target, folderTitle: targetTitle },
             });
           } else
             itemActions.mutate({
@@ -560,44 +964,33 @@ export function folderCountLabel({
 /** A folder card of the grid (WResources.dc.html): icon, name, folder and item counts; a drop target. */
 function FolderCard({
   folder,
+  handle,
   spaceId,
   canEdit,
   dropTarget,
-  dropProps,
-  onDragStart,
-  onDragEnd,
   onRename,
   onMove,
   onDelete,
 }: {
   folder: FolderEntry;
+  handle?: ReactNode;
   spaceId: string;
   canEdit: boolean;
   dropTarget: boolean;
-  dropProps: object;
-  onDragStart: () => void;
-  onDragEnd: () => void;
   onRename: () => void;
   onMove: () => void;
   onDelete: () => void;
 }) {
   return (
-    <li
+    <div
       data-folder={folder.id}
-      draggable={canEdit}
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', folder.title);
-        onDragStart();
-      }}
-      onDragEnd={onDragEnd}
       className={cn(
         'group flex min-w-0 items-center gap-3 rounded-xl border border-border-card bg-surface-raised p-3.5',
         rowTap,
         dropTarget && 'hover:bg-surface',
       )}
-      {...dropProps}
     >
+      {handle && <span className={rowControl}>{handle}</span>}
       <KindIcon kind="folder" tile />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Link
@@ -619,7 +1012,7 @@ function FolderCard({
           ]}
         />
       )}
-    </li>
+    </div>
   );
 }
 
@@ -665,12 +1058,15 @@ function ItemTitle({
 
 function ItemRow({
   item,
+  handle,
   spaceId,
   base,
   canEdit,
+  descriptions,
+  selecting,
+  isSelected,
+  onToggleSelect,
   onActivate,
-  onDragStart,
-  onDragEnd,
   onMove,
   onArchive,
   onDelete,
@@ -678,12 +1074,15 @@ function ItemRow({
   menuExtra,
 }: {
   item: ItemEntry;
+  handle?: ReactNode;
   spaceId: string;
   base: string;
   canEdit: boolean;
+  descriptions: boolean;
+  selecting: boolean;
+  isSelected: boolean;
+  onToggleSelect: (id: string, shift: boolean) => void;
   onActivate?: () => void;
-  onDragStart: (e: React.DragEvent<HTMLLIElement>) => void;
-  onDragEnd: () => void;
   onMove: () => void;
   onArchive: () => void;
   /** To the Trash with Undo (PA-19). */
@@ -694,30 +1093,48 @@ function ItemRow({
 }) {
   const typed = item as TypedItem;
   const { active: highlighted, bindRef: highlightRef } = useHighlightItem(item.id);
+  const label = titleOf(item.title, item.type);
   return (
-    <li
+    <div
       ref={highlightRef}
       data-item={item.id}
-      data-highlighted={highlighted || undefined}
-      draggable={canEdit}
+      data-highlighted={highlighted || isSelected || undefined}
       onFocusCapture={onActivate}
       onMouseEnter={onActivate}
-      onDragStart={(e) => {
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', item.title);
-        onDragStart(e);
-      }}
-      onDragEnd={onDragEnd}
-      className={cn(rowClass, highlighted && 'bg-plum-soft transition-colors')}
+      className={cn(rowClass, (highlighted || isSelected) && 'bg-plum-soft transition-colors')}
     >
+      {selecting ? (
+        <label data-check-area="" className={cn('flex shrink-0', rowControl)}>
+          <Checkbox
+            className="size-4 shrink-0"
+            checked={isSelected}
+            aria-label={`Select ${label}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect(item.id, e.shiftKey);
+            }}
+            onChange={() => {}}
+          />
+        </label>
+      ) : (
+        handle && <span className={rowControl}>{handle}</span>
+      )}
       <KindIcon kind={item.type} tile />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <ItemTitle item={typed} spaceId={spaceId} base={base} />
+        {descriptions && item.description !== '' && (
+          <p
+            data-part="description"
+            className="line-clamp-2 min-w-0 text-[13px] whitespace-pre-line text-muted @min-[25rem]/list:line-clamp-1"
+          >
+            {item.description}
+          </p>
+        )}
         <span className="truncate text-xs text-muted">{meta(typed)}</span>
       </span>
       {canEdit && (
         <RowMenu
-          title={titleOf(item.title, item.type)}
+          title={label}
           className={rowControl}
           extra={menuExtra}
           actions={[
@@ -727,32 +1144,45 @@ function ItemRow({
           ]}
         />
       )}
-    </li>
+    </div>
   );
 }
 
 /** An item stored elsewhere in Resources and linked to this folder: marked as a link. */
 function LinkRow({
   entry,
+  handle,
   spaceId,
   base,
   canEdit,
+  descriptions,
   meta,
   onUnlink,
 }: {
   entry: LinkEntry;
+  handle?: ReactNode;
   spaceId: string;
   base: string;
   canEdit: boolean;
+  descriptions: boolean;
   meta: (item: TypedItem) => string;
   onUnlink: () => void;
 }) {
   const label = titleOf(entry.item.title, entry.item.type);
   return (
-    <li data-link={entry.linkId} className={rowClass}>
+    <div data-link={entry.linkId} className={rowClass}>
+      {handle && <span className={rowControl}>{handle}</span>}
       <KindIcon kind={entry.item.type} tile />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <ItemTitle item={entry.item} spaceId={spaceId} base={base} />
+        {descriptions && entry.item.description !== '' && (
+          <p
+            data-part="description"
+            className="line-clamp-2 min-w-0 text-[13px] whitespace-pre-line text-muted @min-[25rem]/list:line-clamp-1"
+          >
+            {entry.item.description}
+          </p>
+        )}
         <span className="truncate text-xs text-muted">{meta(entry.item)}</span>
       </span>
       <span className="flex items-center gap-1 rounded-full border border-border-strong px-2 py-0.5 text-xs text-muted">
@@ -760,6 +1190,6 @@ function LinkRow({
         Link
       </span>
       {canEdit && <UnlinkButton label={`Unlink ${label}`} onClick={onUnlink} />}
-    </li>
+    </div>
   );
 }

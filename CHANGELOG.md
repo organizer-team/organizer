@@ -1,5 +1,56 @@
 # Changelog
 
+## 2027-01-01 · Fix Stage 7 API DB test regressions (document entityKind, dormant links, task position key)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api/src/routes/content.ts`: updated `toDocumentMeta` to include `entityKind` only when `kind && kind !== 'document'`, keeping regular document responses consistent across `POST`, `PATCH`, `GET`, and `restore` (`content.db.test.ts`, `history.db.test.ts`).
+- `apps/api/src/routes/links.ts`: reverted `switchableKindOf` in `GET /api/:kind/:id/links` so dormant document rows remain invisible (404) on `GET /api/documents/:id/links` (`dormant.db.test.ts`); `DocumentPage` already queries `/api/<entityKind>/:id/links` directly.
+- `apps/api/src/tasks.db.test.ts`: added `'position'` to the expected `TaskListEntry` key list.
+
+**Verified**
+
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm typecheck` (exit 0 across all workspaces; 30.3s)
+- `pnpm format:check` (exit 0; all matched files use Prettier code style)
+- `pnpm --filter @organizer/api test` (exit 0; 7.69s; `Test Files 17 passed | 26 skipped (43)`, `Tests 233 passed | 318 skipped (551)` — DB-backed tests skipped locally without `DB_TEST_ADMIN_URL`)
+
+**Open**
+
+- Re-run `pnpm --filter @organizer/api test` in CI against PostgreSQL 16 (`DB_TEST_ADMIN_URL`).
+
+## 2027-01-01 · Stage 7 improvements: Resources & Tasks manual reorder, Area grouping, Resources multi-select & filters, Calendar time precision, Agenda NOW pinning, unified entity links (#31–#38)
+
+Not committed yet.
+
+**Changes**
+
+- **(#31)** `apps/web/src/pages/ResourcesPage.tsx`, `apps/web/src/components/SortableList.tsx`, `apps/web/src/api/storage.ts`, `apps/web/src/pages/ResourcesPage.test.tsx`: added `SortableList` drag handles and manual fractional-index reordering for folders, items, and links on `Resources` when `Sort: Manual` is active (persisted via existing move/link endpoints with optimistic update and rollback toast).
+- **(#32)** `apps/web/src/pages/TasksPage.tsx`, `apps/web/src/api/tasks.ts`, `apps/api/src/content/tasks-list.ts`, `packages/shared/src/content.ts`, `packages/shared/src/content.test.ts`, `apps/web/src/pages/TasksPage.test.tsx`: added `Manual` sort option (`sort=manual`, `t.position collate "C", t.id`) with `SortableList` drag handles and persisted manual ordering on `Tasks`.
+- **(#33)** `apps/web/src/pages/CalendarPage.tsx`, `apps/web/src/components/event/EventPanel.tsx`, `apps/web/src/components/event/EventPanel.test.tsx`: upgraded `EventPanel` Start/End time pickers to 1-minute precision (`step={60}`) with a 15-minute quick-pick `<datalist>` (`00:00`–`23:45`), and added 5-minute `Alt`-modifier fine-grain drag/resize/keyboard precision on the `Calendar` grid.
+- **(#34)** `apps/web/src/pages/TasksPage.tsx`, `apps/web/src/pages/TasksPage.test.tsx`: added `Area` to `Group by` on `Tasks` with a `No area` bucket for unlinked tasks.
+- **(#35)** `apps/web/src/pages/ResourcesPage.tsx`, `apps/web/src/pages/ResourcesPage.test.tsx`, `apps/web/e2e/consistency.spec.ts`, `apps/web/e2e/__screenshots__/visual.spec.ts/resources.png`, `apps/web/e2e/__screenshots__/visual.spec.ts/resources-1920.png`: added `Select` multi-select mode with checkboxes and sticky batch operations toolbar on `Resources`.
+- **(#36)** `apps/web/src/pages/ResourcesPage.tsx`, `apps/web/src/pages/ResourcesPage.test.tsx`: added `Filter` popover on `Resources` to filter by **Projects** and **Areas** and switch between **Compact** and **With descriptions** views (persisted in `ResourcesPrefs`).
+- **(#37)** `apps/web/src/pages/AgendaPage.tsx`, `apps/web/src/pages/AgendaPage.test.tsx`: updated `withNowLine` on `Agenda` so open `in_progress` tasks dynamically pin directly against the `NOW` line.
+- **(#38)** `packages/shared/src/content.ts`, `apps/api/src/routes/content.ts`, `apps/api/src/routes/links.ts`, `apps/web/src/api/documents.ts`, `apps/web/src/components/task/LinkEditor.tsx`, `apps/web/src/pages/DocumentPage.tsx`, `apps/web/src/pages/DocumentPage.test.tsx`: exposed `entityKind` on `DocumentMeta` and resolved `switchableKindOf` on `GET /api/documents/:id/links` so `DocumentPage` always displays and edits the same unified links as `TaskPanel`/`EventPanel`/`InboxItemPanel`.
+
+**Verified**
+
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm typecheck` (exit 0 across all workspaces; 29.9s)
+- `pnpm format:check` (exit 0; all matched files use Prettier code style)
+- `pnpm test` (exit 0 across all 10 workspace projects; 1m14s; `@organizer/web`: 67 files, 1005 passed, 0 failed; `@organizer/shared`: 20 files, 241 passed; DB-backed tests skipped locally without `DB_TEST_ADMIN_URL`)
+- `pnpm --filter @organizer/web test` (re-run after reviewer fix: exit 0; 67 files, 1005 passed, 0 failed)
+- `pnpm --filter @organizer/tokens test` (exit 0)
+- `pnpm --filter @organizer/web build` (exit 0; built in 1.51s)
+- `pnpm --filter @organizer/web e2e` (exit 0; 1m16s; 254 passed, 3 skipped, 0 failed)
+
+**Open**
+
+- None.
+
 ## 2026-12-31 · Stage 6 improvements: Document layout, mobile breadcrumbs, entity documents, quick linking, Agenda time column (#26, #27, #28, #29, #30)
 
 Not committed yet.

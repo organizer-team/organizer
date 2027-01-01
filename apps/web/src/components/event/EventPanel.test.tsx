@@ -1709,4 +1709,24 @@ describe('EventPanel: time bursts, review fixes (2026-12-30)', () => {
       endLocal: '2030-01-18T12:00',
     });
   });
+
+  it('#33: time inputs support 1-minute precision typing and 15-minute quick-pick datalist', async () => {
+    eventServer(weekly());
+    renderAt(`/s/${S}/calendar/events/${uuid(5001)}`);
+    const p = await panel();
+    const start = (await within(p).findByLabelText('Start time')) as HTMLInputElement;
+    const end = within(p).getByLabelText('End time') as HTMLInputElement;
+    expect(start).toHaveAttribute('step', '60');
+    expect(end).toHaveAttribute('step', '60');
+    const listId = start.getAttribute('list');
+    expect(listId).toBeTruthy();
+    expect(end).toHaveAttribute('list', listId!);
+    const datalist = document.getElementById(listId!);
+    expect(datalist?.tagName).toBe('DATALIST');
+    expect(datalist?.querySelectorAll('option').length).toBe(96);
+    fireEvent.change(start, { target: { value: '09:07' } });
+    expect(start).toHaveValue('09:07');
+    fireEvent.change(end, { target: { value: '09:42' } });
+    expect(end).toHaveValue('09:42');
+  });
 });

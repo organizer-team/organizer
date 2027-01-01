@@ -51,7 +51,7 @@ export function useHighlightItem(id: string) {
   const set = useHighlightedItems();
   const active = set.has(id);
   const scrolled = useRef(false);
-  const elRef = useRef<HTMLLIElement | null>(null);
+  const elRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!active) {
       scrolled.current = false;
@@ -64,7 +64,7 @@ export function useHighlightItem(id: string) {
       scrolled.current = true;
     }
   }, [active, id, set]);
-  const setRef = useCallback((el: HTMLLIElement | null) => {
+  const setRef = useCallback((el: HTMLElement | null) => {
     elRef.current = el;
   }, []);
   return { active, bindRef: setRef };

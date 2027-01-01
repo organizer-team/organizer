@@ -135,13 +135,14 @@ export const toDocument = (r: RowOf['document']): DocumentMeta =>
   });
 
 /** Any live switchable item (document, task, event, inbox) mapped to DocumentMeta for the document editor. */
-export const toDocumentMeta = (r: RowOf[ItemKind]): DocumentMeta =>
+export const toDocumentMeta = (r: RowOf[ItemKind], kind?: ItemKind): DocumentMeta =>
   DocumentMeta.parse({
     ...base(r),
     ...homeOf(r),
     title: r.title,
     description: r.description ?? '',
     position: 'position' in r ? r.position : 'a0',
+    ...(kind && kind !== 'document' ? { entityKind: kind } : {}),
   });
 
 /** Resolves the live switchable kind of `id`, or throws 404 if not found / not a switchable item. */
@@ -463,12 +464,11 @@ export function registerContentRoutes(
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
       if (kind === 'document') {
-        return toDocumentMeta(
-          await tx(me.id, async (trx) => {
-            const actualKind = await switchableKindOf(trx, id);
-            return getLive(trx, actualKind, id);
-          }),
-        );
+        const { row, actualKind } = await tx(me.id, async (trx) => {
+          const actualKind = await switchableKindOf(trx, id);
+          return { row: await getLive(trx, actualKind, id), actualKind };
+        });
+        return toDocumentMeta(row, actualKind);
       }
       return map(await tx(me.id, (trx) => getLive(trx, kind, id)));
     });
@@ -487,12 +487,11 @@ export function registerContentRoutes(
       const { id } = parse(EntityParams, request.params);
       const body = parse(RestoreBody, request.body ?? {});
       if (kind === 'document') {
-        return toDocumentMeta(
-          await tx(me.id, async (trx) => {
-            const actualKind = await switchableKindOf(trx, id);
-            return restoreRow(trx, actualKind, id, body.toInbox === true);
-          }),
-        );
+        const { row, actualKind } = await tx(me.id, async (trx) => {
+          const actualKind = await switchableKindOf(trx, id);
+          return { row: await restoreRow(trx, actualKind, id, body.toInbox === true), actualKind };
+        });
+        return toDocumentMeta(row, actualKind);
       }
       return map(await tx(me.id, (trx) => restoreRow(trx, kind, id, body.toInbox === true)));
     });

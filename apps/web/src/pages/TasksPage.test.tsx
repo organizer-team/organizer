@@ -1,3 +1,4 @@
+import { generateKeyBetween } from 'fractional-indexing';
 import type { TaskListEntry, TaskStatus } from '@organizer/shared';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -900,5 +901,57 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     expect(within(toolbar2).getByText('2 selected')).toBeInTheDocument();
     await userEvent.click(within(toolbar2).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(deleted).toEqual([t1.id, t2.id]));
+  });
+
+  it('Stage 7 (#32): Manual sort shows drag handles and persists keyboard reorder', async () => {
+    const t1 = taskEntry(1, { title: 'First task', position: 'a0' });
+    const t2 = taskEntry(2, { title: 'Second task', position: 'a1' });
+    const moves: { id: string; body: unknown }[] = [];
+    const seen = tasksApi([[t1, t2]]);
+    server.use(
+      http.post(`${API}/api/tasks/:id/move`, async ({ params, request }) => {
+        moves.push({ id: String(params.id), body: await request.json() });
+        return HttpResponse.json(fullTask(t1));
+      }),
+    );
+
+    renderTasks();
+    await screen.findByText('First task');
+
+    // No drag handles in default Due date sort
+    expect(screen.queryByRole('button', { name: 'Reorder First task' })).toBeNull();
+
+    // Switch Sort to Manual
+    await userEvent.click(screen.getByRole('button', { name: /Sort: Due date/ }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Manual' }));
+    await waitFor(() => expect(seen.at(-1)?.searchParams.get('sort')).toBe('manual'));
+
+    const handle = await screen.findByRole('button', { name: 'Reorder First task' });
+    handle.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    await waitFor(() =>
+      expect(moves).toEqual([{ id: t1.id, body: { position: generateKeyBetween('a1', null) } }]),
+    );
+  });
+
+  it('Stage 7 (#34): Group by Area groups tasks by linked Area with a No area bucket', async () => {
+    tasksApi([
+      [
+        taskEntry(1, {
+          title: 'Health task',
+          links: [{ id: uuid(701), title: 'Health', kind: 'area' }],
+        }),
+        taskEntry(2, {
+          title: 'Unlinked task',
+          links: [],
+        }),
+      ],
+    ]);
+    renderTasks();
+    await screen.findByText('Health task');
+
+    await userEvent.click(screen.getByRole('button', { name: /Group: Status/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Area' }));
+    expect(headings()).toEqual(['Health 1', 'No area 1']);
   });
 });

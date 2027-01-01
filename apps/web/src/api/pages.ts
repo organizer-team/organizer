@@ -79,7 +79,12 @@ export function useQuickAdd(spaceId: string, owner: { type: ContainerKind; id: s
   const api = useApi();
   const refresh = useRefresh(spaceId, owner.type, owner.id);
   return useMutation({
-    mutationFn: (v: { kind: QuickAddKind; title: string; today: string; timezone: string }) => {
+    mutationFn: async (v: {
+      kind: QuickAddKind;
+      title: string;
+      today: string;
+      timezone: string;
+    }) => {
       const base = { spaceId, title: v.title, linkTo: [owner] };
       if (v.kind === 'task') return api.request('POST', '/api/tasks', { body: base, schema: Task });
       if (v.kind === 'document')
