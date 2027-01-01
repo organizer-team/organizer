@@ -19,7 +19,13 @@ const me = {
   email: 'ann@example.com',
   emailVerified: true,
   avatarUrl: null,
-  preferences: { theme: 'system', weekStart: 'monday', style: 'calm' },
+  preferences: {
+    theme: 'system',
+    weekStart: 'monday',
+    style: 'calm',
+    dateFormat: 'dmy',
+    timeFormat: '24h',
+  },
   personalSpaceId: ID,
 };
 

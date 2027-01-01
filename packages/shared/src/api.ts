@@ -17,18 +17,34 @@ export type WeekStart = z.infer<typeof WeekStart>;
 export const Style = z.enum(['calm', 'vivid']);
 export type Style = z.infer<typeof Style>;
 
+/** The date format preference: `dmy` (default, e.g. 18 Dec), `mdy` (Dec 18), or `iso` (2026-12-18). */
+export const DateFormat = z.enum(['dmy', 'mdy', 'iso']);
+export type DateFormat = z.infer<typeof DateFormat>;
+
+/** The time format preference: `24h` (default, 14:05) or `12h` (2:05 PM). */
+export const TimeFormat = z.enum(['24h', '12h']);
+export type TimeFormat = z.infer<typeof TimeFormat>;
+
 /** The preferences of `GET /api/me` (stored per account in `users.settings`), defaults filled in. */
-export const Preferences = z.object({ theme: Theme, weekStart: WeekStart, style: Style });
+export const Preferences = z.object({
+  theme: Theme,
+  weekStart: WeekStart,
+  style: Style,
+  dateFormat: DateFormat.default('dmy'),
+  timeFormat: TimeFormat.default('24h'),
+});
 export type Preferences = z.infer<typeof Preferences>;
 
 /**
  * The stored `users.settings`, read leniently: a missing or unknown value gives the default
- * (`system`, `monday`, `calm`), so an old or partial object never breaks `GET /api/me`.
+ * (`system`, `monday`, `calm`, `dmy`, `24h`), so an old or partial object never breaks `GET /api/me`.
  */
 export const StoredPreferences = z.object({
   theme: Theme.catch('system').default('system'),
   weekStart: WeekStart.catch('monday').default('monday'),
   style: Style.catch('calm').default('calm'),
+  dateFormat: DateFormat.catch('dmy').default('dmy'),
+  timeFormat: TimeFormat.catch('24h').default('24h'),
 });
 
 /** A display name set in Organizer (ST-02): trimmed, 1–100 code points. */
@@ -69,6 +85,8 @@ export const PatchMeBody = z.strictObject({
       theme: Theme.optional(),
       weekStart: WeekStart.optional(),
       style: Style.optional(),
+      dateFormat: DateFormat.optional(),
+      timeFormat: TimeFormat.optional(),
     })
     .optional(),
 });
