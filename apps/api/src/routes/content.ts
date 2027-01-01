@@ -142,7 +142,7 @@ export const toDocumentMeta = (r: RowOf[ItemKind], kind?: ItemKind): DocumentMet
     title: r.title,
     description: r.description ?? '',
     position: 'position' in r ? r.position : 'a0',
-    ...(kind ? { entityKind: kind } : {}),
+    ...(kind && kind !== 'document' ? { entityKind: kind } : {}),
   });
 
 /** Resolves the live switchable kind of `id`, or throws 404 if not found / not a switchable item. */

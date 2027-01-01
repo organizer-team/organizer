@@ -1,5 +1,26 @@
 # Changelog
 
+## 2027-01-01 · Fix Stage 7 API DB test regressions (document entityKind, dormant links, task position key)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api/src/routes/content.ts`: updated `toDocumentMeta` to include `entityKind` only when `kind && kind !== 'document'`, keeping regular document responses consistent across `POST`, `PATCH`, `GET`, and `restore` (`content.db.test.ts`, `history.db.test.ts`).
+- `apps/api/src/routes/links.ts`: reverted `switchableKindOf` in `GET /api/:kind/:id/links` so dormant document rows remain invisible (404) on `GET /api/documents/:id/links` (`dormant.db.test.ts`); `DocumentPage` already queries `/api/<entityKind>/:id/links` directly.
+- `apps/api/src/tasks.db.test.ts`: added `'position'` to the expected `TaskListEntry` key list.
+
+**Verified**
+
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm typecheck` (exit 0 across all workspaces; 30.3s)
+- `pnpm format:check` (exit 0; all matched files use Prettier code style)
+- `pnpm --filter @organizer/api test` (exit 0; 7.69s; `Test Files 17 passed | 26 skipped (43)`, `Tests 233 passed | 318 skipped (551)` — DB-backed tests skipped locally without `DB_TEST_ADMIN_URL`)
+
+**Open**
+
+- Re-run `pnpm --filter @organizer/api test` in CI against PostgreSQL 16 (`DB_TEST_ADMIN_URL`).
+
 ## 2027-01-01 · Stage 7 improvements: Resources & Tasks manual reorder, Area grouping, Resources multi-select & filters, Calendar time precision, Agenda NOW pinning, unified entity links (#31–#38)
 
 Not committed yet.
