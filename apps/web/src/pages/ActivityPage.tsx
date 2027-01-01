@@ -27,6 +27,7 @@ import { useMembers } from '../api/para.ts';
 import { useFormerMembers, usePeopleOfSpaces } from '../api/people.ts';
 import { Avatar } from '../components/Avatar.tsx';
 import { Page } from '../components/Page.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button, pillClass } from '../components/ui/button.tsx';
 import { DatePicker } from '../components/ui/date-picker.tsx';
@@ -54,6 +55,7 @@ import { PageHeader } from './PageHeader.tsx';
 // local day, with filters remembered on this device; Undo on completions the server allows.
 
 export function ActivityPage() {
+  useDocumentTitle('Activity');
   useDateTimeFormat();
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/activity`;

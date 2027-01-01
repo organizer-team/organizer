@@ -17,6 +17,7 @@ import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } fro
 import { mockMatchMedia } from '../test-media.ts';
 import { API, server, testApi } from '../test/msw.ts';
 import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
+import { SendToProvider } from '../components/SendToProvider.tsx';
 import { DocumentBreadcrumb, DocumentPage, DocumentStatus, SAVE_WAIT_MS } from './DocumentPage.tsx';
 import { AppShell } from '../components/AppShell.tsx';
 
@@ -199,7 +200,9 @@ function renderPage(
             <DocumentPage />
           </AppShell>
         ) : (
-          <DocumentPage />
+          <SendToProvider spaceId={spaceId} canEdit>
+            <DocumentPage />
+          </SendToProvider>
         ),
       },
       { path: '*', element: <p>elsewhere</p> },
@@ -1066,6 +1069,81 @@ describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
     expect(posted[0]).toEqual({
       from: { type: 'project', id: p2.id },
       to: { type: 'task', id: DOC },
+    });
+  });
+
+  it('Stage 10 (#58, #60): Send to Resources uses doc.entityKind (task) and sets document.title', async () => {
+    docServer(sampleDoc({ title: 'My Task', entityKind: 'task', home: 'tasks' }));
+    const kindBodies: unknown[] = [];
+    const sendBodies: unknown[] = [];
+    server.use(
+      http.get(`${API}/api/tasks/${DOC}/links`, () =>
+        HttpResponse.json({
+          home: { type: 'tasks', folderPath: [] },
+          projects: [],
+          areas: [],
+        }),
+      ),
+      http.post(`${API}/api/items/kind-batch`, async ({ request }) => {
+        kindBodies.push(await request.json());
+        return HttpResponse.json({
+          results: [
+            {
+              ok: true,
+              previousKind: 'task',
+              carried: [],
+              warnings: [],
+              item: {
+                ...sampleDoc({
+                  title: 'My Task',
+                  entityKind: 'document',
+                  home: 'inbox',
+                  version: 4,
+                }),
+                type: 'document',
+              },
+            },
+          ],
+        });
+      }),
+      http.post(`${API}/api/items/send-batch`, async ({ request }) => {
+        sendBodies.push(await request.json());
+        return HttpResponse.json({
+          results: [
+            {
+              ok: true,
+              item: {
+                ...sampleDoc({
+                  title: 'My Task',
+                  entityKind: 'document',
+                  home: 'resources',
+                  version: 5,
+                }),
+                type: 'document',
+              },
+            },
+          ],
+        });
+      }),
+    );
+
+    renderPage();
+
+    await title();
+    expect(document.title).toBe('My Task — Organizer');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for My Task' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Send to…' }));
+    const dialog = await screen.findByRole('dialog', { name: /Send to/i });
+    await userEvent.click(within(dialog).getByRole('menuitem', { name: /Resources/i }));
+
+    await waitFor(() => expect(kindBodies).toHaveLength(1));
+    expect(kindBodies[0]).toMatchObject({
+      items: [{ id: DOC, kind: 'document', baseVersion: 3 }],
+    });
+    await waitFor(() => expect(sendBodies).toHaveLength(1));
+    expect(sendBodies[0]).toMatchObject({
+      items: [{ id: DOC, baseVersion: 4 }],
     });
   });
 });

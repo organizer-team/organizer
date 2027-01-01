@@ -12,6 +12,7 @@ import { Clock, MoreHorizontal, Play, Repeat, Square } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { documentPath } from '../../api/documents.ts';
+import { useDocumentTitle } from '../../lib/document-title.ts';
 import { useApi } from '../../api/context.tsx';
 import { useAuthors } from '../../api/authors.ts';
 import { isUndoable, useLastCompletion, useUndoCompletion } from '../../api/completions.ts';
@@ -793,6 +794,15 @@ export interface TaskPanelProps {
  */
 export function TaskPanel(props: TaskPanelProps) {
   const { taskId, onClose } = props;
+  const titleTaskQ = useTask(taskId === NEW_TASK ? '' : taskId);
+  useDocumentTitle(
+    taskId === NEW_TASK
+      ? 'New task'
+      : titleTaskQ.data
+        ? titleTaskQ.data.title.trim() || 'Untitled'
+        : undefined,
+    { level: 'panel' },
+  );
   const ref = useRef<HTMLElement>(null);
   const { requestClose, dialog } = useDiscardGuard(ref, onClose);
   // the editor view belongs to one task: a swap starts on the fields again

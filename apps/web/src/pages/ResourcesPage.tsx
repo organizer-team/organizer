@@ -56,6 +56,7 @@ import { resourceMeta } from '../lib/resource-meta.ts';
 import { useUnlinkResource } from '../api/pages.ts';
 import { UnlinkButton } from './ContainerPage.tsx';
 import { Page } from '../components/Page.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PageHeader } from './PageHeader.tsx';
 
 // Resources (RS-*, plan section 5, step 7): the folder tree with a breadcrumb, subfolders first, then
@@ -144,6 +145,7 @@ type Dragged =
   | { kind: 'item'; item: ItemRef };
 
 export function ResourcesPage() {
+  useDocumentTitle('Resources');
   const { spaceId = '', folderId } = useParams();
   const base = folderId ? `/s/${spaceId}/resources/f/${folderId}` : `/s/${spaceId}/resources`;
   return (

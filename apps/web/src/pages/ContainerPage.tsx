@@ -1,5 +1,6 @@
 import { InInboxMarker } from '../components/item/InInboxMarker.tsx';
 import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvider.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import type { SendableItem } from '../lib/send-to.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
 import type { LinkedItem } from '@organizer/shared';
@@ -91,6 +92,9 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
   const projectQ = useProject(isProject ? id : '');
   const areaQ = useArea(isProject ? '' : id);
   const objectQ = isProject ? projectQ : areaQ;
+  useDocumentTitle(
+    objectQ.data ? objectQ.data.title.trim() || 'Untitled' : isProject ? 'Project' : 'Area',
+  );
   const projectLinks = useProjectLinks(spaceId, isProject ? id : null);
   const areaLinks = useAreaLinks(spaceId, isProject ? null : id);
   const links = isProject ? projectLinks : areaLinks;

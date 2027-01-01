@@ -58,6 +58,7 @@ import { FitChips } from '../components/ui/fit-chips.tsx';
 import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PageHeader } from './PageHeader.tsx';
 import { Checkbox, TextInput } from '../components/ui/field.tsx';
 
@@ -94,6 +95,7 @@ const whatOf = (items: ItemRef[]) =>
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function InboxPage() {
+  useDocumentTitle('Inbox');
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/inbox`;
   return (

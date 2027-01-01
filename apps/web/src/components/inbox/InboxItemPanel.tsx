@@ -26,6 +26,7 @@ import {
 } from '../../api/storage.ts';
 import { useToggleItemLink } from '../../api/task.ts';
 import { useCanEdit } from '../../lib/role.ts';
+import { useDocumentTitle } from '../../lib/document-title.ts';
 import { showToast } from '../../lib/toast.ts';
 import { cn } from '../../lib/utils.ts';
 import { EventPanel } from '../event/EventPanel.tsx';
@@ -180,6 +181,7 @@ export function InboxItemPanel({
   item: InboxItem;
   onClose: () => void;
 }) {
+  useDocumentTitle(labelOf(item).trim() || 'Untitled', { level: 'panel' });
   const canEdit = useCanEdit(spaceId);
   const changeKind = useChangeKind(spaceId);
   const batch = useInboxBatch(spaceId);

@@ -1342,8 +1342,10 @@ describe('sheet header (TaskDetail.dc.html)', () => {
         baseVersion: t1().version,
       }),
     );
-    const toast = await screen.findByRole('status');
-    expect(await within(toast).findByText('Restored as event in the Inbox')).toBeVisible();
+    const toast = (await screen.findByText('Restored as event in the Inbox')).closest(
+      '[role="status"]',
+    ) as HTMLElement;
+    expect(toast).toBeVisible();
     expect(within(toast).getByRole('button', { name: 'Open' })).toBeVisible();
   });
 
@@ -1606,10 +1608,10 @@ describe('change type of a filed task (P13ChangeType, P13Moved)', () => {
     // same URL, the item's Inbox panel in its new kind (CC-05 c3)
     expect(await screen.findByRole('tab', { name: 'Event', selected: true })).toBeVisible();
     expect(router.state.location.pathname).toBe(`/s/${S}/tasks/${t1().id}`);
-    const toast = await screen.findByRole('status');
-    expect(
-      within(toast).getByText('“Task 1” is an event now and moved to the Inbox'),
-    ).toBeVisible();
+    const toast = (
+      await screen.findByText('“Task 1” is an event now and moved to the Inbox')
+    ).closest('[role="status"]') as HTMLElement;
+    expect(toast).toBeVisible();
     expect(within(toast).getByRole('button', { name: 'Open' })).toBeVisible();
     await userEvent.click(within(toast).getByRole('button', { name: 'Undo' }));
     await waitFor(() =>
@@ -1634,7 +1636,9 @@ describe('change type of a filed task (P13ChangeType, P13Moved)', () => {
     setToastNavigator((to) => void router.navigate(to));
     await titleBox();
     await userEvent.click(within(await openChangeType()).getByRole('menuitem', { name: /^Event/ }));
-    const toast = await screen.findByRole('status');
+    const toast = (
+      await screen.findByText('“Task 1” is an event now and moved to the Inbox')
+    ).closest('[role="status"]') as HTMLElement;
     await userEvent.click(await within(toast).findByRole('button', { name: 'Open' }));
     await waitFor(() =>
       expect(router.state.location.pathname).toBe(`/s/${S}/inbox/items/${t1().id}`),

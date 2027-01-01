@@ -1,4 +1,5 @@
 import { rowTap, rowTarget } from '../components/ui/row.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { cn } from '../lib/utils.ts';
 import { inboxEntryLabel } from '@organizer/shared';
 import type { SearchItem } from '@organizer/shared';
@@ -67,6 +68,7 @@ function toggle<T>(set: Set<T>, v: T): Set<T> {
 }
 
 export function SearchPage() {
+  useDocumentTitle('Search');
   const { spaceId = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';

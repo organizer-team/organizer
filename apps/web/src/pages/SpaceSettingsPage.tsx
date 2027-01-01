@@ -1,4 +1,5 @@
 import type { Invite, InviteRole, Member, SpaceRole } from '@organizer/shared';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { ApiError } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Copy } from 'lucide-react';
@@ -41,6 +42,7 @@ export const inviteStatusLabel: Record<Invite['status'], string> = {
 };
 
 export function SpaceSettingsPage() {
+  useDocumentTitle('Space settings');
   const { spaceId = '' } = useParams();
   const spaces = useSpaces();
   const space = spaces.data?.find((s) => s.id === spaceId);

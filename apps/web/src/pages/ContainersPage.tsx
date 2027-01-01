@@ -47,6 +47,7 @@ import { cn } from '../lib/utils.ts';
 import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { Page } from '../components/Page.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PageHeader } from './PageHeader.tsx';
 
 // Projects (decision 1, PA-17) and Areas (decision 2, PA-18) screens.
@@ -90,10 +91,12 @@ const parseProjectPrefs = containerPrefsParser<Sort>(projectSorts, defaults);
 const parseAreaPrefs = containerPrefsParser<Sort>(areaSorts, defaults);
 
 export function ProjectsPage() {
+  useDocumentTitle('Projects');
   return <ContainersPage kind="project" />;
 }
 
 export function AreasPage() {
+  useDocumentTitle('Areas');
   return <ContainersPage kind="area" />;
 }
 

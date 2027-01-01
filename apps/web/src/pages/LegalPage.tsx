@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PageTitle } from './PageHeader.tsx';
 
 /**
@@ -6,6 +7,7 @@ import { PageTitle } from './PageHeader.tsx';
  * are invited (deploy runbook).
  */
 export function LegalPage({ title }: { title: string }) {
+  useDocumentTitle(title);
   return (
     <main className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-4 bg-surface px-6 py-12 text-ink">
       <div className="flex flex-wrap items-center gap-3">

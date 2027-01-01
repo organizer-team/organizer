@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { takeReturnTo } from '../auth/return-to.ts';
 import { useSession, type IdentityProvider } from '../auth/session.tsx';
@@ -81,6 +82,7 @@ export function SignInScreen({
 
 /** `/signin`: starts PKCE with `kc_idp_hint`; a signed-in user goes on to the return target. */
 export function SignInPage() {
+  useDocumentTitle('Sign in');
   const session = useSession();
   const [params] = useSearchParams();
   const [pending, setPending] = useState<IdentityProvider | null>(null);

@@ -1,4 +1,5 @@
 import { ApiError, type DateFormat, type TimeFormat } from '@organizer/shared';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useParams } from 'react-router';
 import { useMe, useUpdateMe } from '../api/hooks.ts';
@@ -441,6 +442,7 @@ export function SettingsIndex() {
  * section with "‹ Back" to the list. Changes are saved with `PATCH /api/me` (optimistic).
  */
 export function SettingsPage() {
+  useDocumentTitle('Settings');
   const { section } = useParams();
   const wide = useMediaQuery('(min-width: 768px)');
   const entry = settingsSections.find((s) => s.id === section);
