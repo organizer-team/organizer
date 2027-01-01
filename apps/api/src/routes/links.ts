@@ -32,7 +32,7 @@ import {
 } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
 import { ApiError, mapDbError } from '../errors.js';
-import { checkPosition } from './content.js';
+import { checkPosition, switchableKindOf } from './content.js';
 import { currentUser } from './me.js';
 
 /**
@@ -301,7 +301,8 @@ export function registerLinkRoutes(app: FastifyInstance, db: Kysely<DB>): void {
       const me = currentUser(request);
       const { id } = parse(EntityParams, request.params);
       const result = await tx(me.id, async (trx) => {
-        const item = await getLive(trx, kind, id);
+        const actualKind = kind === 'document' ? await switchableKindOf(trx, id) : kind;
+        const item = await getLive(trx, actualKind, id);
         const { rows: path } = await sql<{ id: string; title: string }>`
           with recursive up as (
             select f.id, f.parent_id, f.title, 1 as depth from folders f

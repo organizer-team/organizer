@@ -16,7 +16,7 @@ import { OTHERS_EDITING } from '../components/document/HistoryPanel.tsx';
 import { fakeApi, personalSpace, sampleMe, sampleSpaces, seededQueryClient } from '../fixtures.ts';
 import { mockMatchMedia } from '../test-media.ts';
 import { API, server, testApi } from '../test/msw.ts';
-import { fullTask, taskEntry, uuid } from '../test/para-fixtures.ts';
+import { fullTask, project, taskEntry, uuid } from '../test/para-fixtures.ts';
 import { DocumentBreadcrumb, DocumentPage, DocumentStatus, SAVE_WAIT_MS } from './DocumentPage.tsx';
 import { AppShell } from '../components/AppShell.tsx';
 
@@ -1010,5 +1010,62 @@ describe('DocumentPage type change in place (CC-05 c3, decision 4)', () => {
     }
     expect(screen.queryByRole('menuitem', { name: /Change type/ })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: /Create project/ })).toBeNull();
+  });
+
+  it('#38: uses underlying entityKind for links when opening a non-document entity via Open', async () => {
+    const p1 = project(6101, { title: 'Alpha Project' });
+    const p2 = project(6102, { title: 'Beta Project' });
+    const posted: unknown[] = [];
+    docServer(sampleDoc({ entityKind: 'task', home: 'tasks', title: 'Task doc' }));
+    server.use(
+      http.get(`${API}/api/tasks/${DOC}/links`, () =>
+        HttpResponse.json({
+          home: { type: 'tasks', folderPath: [] },
+          projects: [
+            {
+              linkId: uuid(6201),
+              position: 'a0',
+              type: 'project',
+              id: p1.id,
+              title: p1.title,
+              status: 'active',
+              archived: false,
+            },
+          ],
+          areas: [],
+        }),
+      ),
+      http.get(`${API}/api/spaces/${S}/projects`, () =>
+        HttpResponse.json({ items: [p1, p2], nextCursor: null }),
+      ),
+      http.get(`${API}/api/spaces/${S}/areas`, () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+      http.post(`${API}/api/links`, async ({ request }) => {
+        const body = await request.json();
+        posted.push(body);
+        return HttpResponse.json(
+          {
+            id: uuid(6202),
+            spaceId: S,
+            from: { type: 'project', id: p2.id },
+            to: { type: 'task', id: DOC },
+            position: 'a0',
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    renderPage();
+    await title();
+    expect(await screen.findByRole('link', { name: /Alpha Project/ })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: /link/i }));
+    const beta = await screen.findByText('Beta Project');
+    await userEvent.click(beta);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({
+      from: { type: 'project', id: p2.id },
+      to: { type: 'task', id: DOC },
+    });
   });
 });

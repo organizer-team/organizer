@@ -967,4 +967,39 @@ describe('Agenda: Stage 4 improvements', () => {
     expect(dueInput.value).toContain(String(Number(m!)));
     expect(dueInput.value).toContain(String(Number(d!)));
   });
+
+  it('#37: pins in_progress tasks right against the NOW line and unpins when status changes', () => {
+    const today = '2030-06-15';
+    const pastEvent = agendaEvent(1, `${today}T09:00`, `${today}T09:30`, {
+      title: 'Morning standup',
+    });
+    const laterEvent = agendaEvent(2, `${today}T15:00`, `${today}T16:00`, {
+      title: 'Afternoon sync',
+    });
+    const nowMs = Math.floor(
+      (Date.parse(pastEvent.startsAt) + Date.parse(laterEvent.startsAt)) / 2,
+    );
+    const todoTask = agendaTask(3, { dueDate: today, title: 'Todo task', status: 'todo' });
+    const activeTask = agendaTask(4, {
+      dueDate: today,
+      title: 'Working on it',
+      status: 'in_progress',
+    });
+
+    const pinned = withNowLine([pastEvent, laterEvent, todoTask, activeTask], nowMs);
+    const nowIdx = pinned.findIndex((i) => typeof i === 'symbol');
+    expect(nowIdx).toBe(1);
+    expect(pinned[nowIdx + 1]).toBe(activeTask);
+    expect(pinned[nowIdx + 2]).toBe(laterEvent);
+    expect(pinned[nowIdx + 3]).toBe(todoTask);
+
+    // When status changes away from in_progress, it moves back to its normal position
+    const unpinnedTask = { ...activeTask, status: 'todo' as const };
+    const after = withNowLine([pastEvent, laterEvent, todoTask, unpinnedTask], nowMs);
+    const afterNowIdx = after.findIndex((i) => typeof i === 'symbol');
+    expect(afterNowIdx).toBe(1);
+    expect(after[afterNowIdx + 1]).toBe(laterEvent);
+    expect(after[afterNowIdx + 2]).toBe(todoTask);
+    expect(after[afterNowIdx + 3]).toBe(unpinnedTask);
+  });
 });

@@ -754,11 +754,11 @@ function TimeGrid({
     onMove(m);
   };
 
-  const dragAt = (x: number, y: number) => {
+  const dragAt = (x: number, y: number, fine = false) => {
     const d = dragRef.current;
     if (!d) return;
     const scrolled = scrollTopNow() - d.sy;
-    const deltaMin = snap((y - d.y + scrolled) / PX_PER_MIN);
+    const deltaMin = snap((y - d.y + scrolled) / PX_PER_MIN, fine ? 5 : 15);
     const col = d.mode !== 'resize' ? colAt(x) : null;
     const deltaDays = col === null ? 0 : col - d.col;
     setDrag({
@@ -768,11 +768,11 @@ function TimeGrid({
       moved: d.moved || Math.abs(y - d.y) > 3 || Math.abs(x - d.x) > 3,
     });
   };
-  const createAt = (y: number) => {
+  const createAt = (y: number, fine = false) => {
     const c = createRef.current;
     if (!c || (tapOnly && !c.touch)) return;
     const dy = y - c.y + scrollTopNow() - c.sy;
-    const endMin = Math.min(1440, Math.max(0, snap(c.startMin + dy / PX_PER_MIN)));
+    const endMin = Math.min(1440, Math.max(0, snap(c.startMin + dy / PX_PER_MIN, fine ? 5 : 15)));
     setCreate({ ...c, endMin, moved: c.moved || Math.abs(y - c.y) > 3 });
   };
   // only a drag or draft that really started scrolls the grid (a mouse click near an edge never
@@ -787,7 +787,7 @@ function TimeGrid({
 
   useEffect(() => {
     if (!drag) return;
-    const onMoveEvt = (e: PointerEvent) => dragAt(e.clientX, e.clientY);
+    const onMoveEvt = (e: PointerEvent) => dragAt(e.clientX, e.clientY, e.altKey);
     const onCancel = () => {
       // the browser took the pointer (or the touch was lost): nothing is saved
       setDrag(null);
@@ -822,7 +822,7 @@ function TimeGrid({
   // pointer drag on empty time (create)
   useEffect(() => {
     if (!create) return;
-    const onMoveEvt = (e: PointerEvent) => createAt(e.clientY);
+    const onMoveEvt = (e: PointerEvent) => createAt(e.clientY, e.altKey);
     const onCancel = () => setCreate(null);
     const onUp = () => {
       const c = createRef.current;
@@ -960,9 +960,10 @@ function TimeGrid({
 
   const onKey = (seg: Segment) => (e: KeyboardEvent) => {
     if (!canDrag) return;
+    const step = e.altKey ? 5 : 15;
     const keys: Record<string, [number, number]> = {
-      ArrowUp: [-15, 0],
-      ArrowDown: [15, 0],
+      ArrowUp: [-step, 0],
+      ArrowDown: [step, 0],
       ArrowLeft: [0, -1],
       ArrowRight: [0, 1],
     };

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type LiHTMLAttributes,
   type ReactNode,
   type RefObject,
   type PointerEvent as ReactPointerEvent,
@@ -41,6 +42,7 @@ export interface SortableListProps<T> {
   /** Returns false when no move was started: the dropped order is dropped at once. */
   onMove: (id: string, toIndex: number) => boolean | void;
   renderItem: (item: T, handle: ReactNode) => ReactNode;
+  getItemProps?: (item: T) => LiHTMLAttributes<HTMLLIElement>;
   className?: string;
   'aria-label'?: string;
 }
@@ -581,6 +583,7 @@ export function SortableList<T>({
   enabled,
   onMove,
   renderItem,
+  getItemProps,
   className,
   'aria-label': ariaLabel,
 }: SortableListProps<T>) {
@@ -607,8 +610,15 @@ export function SortableList<T>({
           const item = s.byId.get(id);
           if (item === undefined) return null;
           const p = s.itemProps(id);
+          const extra = getItemProps?.(item);
           return (
-            <li key={id} data-id={id} {...p} className={cn('list-none', p.className)}>
+            <li
+              key={id}
+              data-id={id}
+              {...extra}
+              {...p}
+              className={cn('list-none', extra?.className, p.className)}
+            >
               {renderItem(item, s.handleFor(item))}
             </li>
           );

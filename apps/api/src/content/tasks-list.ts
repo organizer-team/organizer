@@ -31,6 +31,7 @@ interface ListRow {
   due_date: string | null;
   home: ItemHome;
   folder_id: string | null;
+  position: string;
   version: number;
   created_at: Date;
   updated_at: Date;
@@ -57,6 +58,7 @@ const CURSORS = {
   created: z.tuple([z.literal('created'), Order, Status, Instant, Uuid]),
   updated: z.tuple([z.literal('updated'), Order, Status, Instant, Uuid]),
   title: z.tuple([z.literal('title'), Order, Status, z.string(), Uuid]),
+  manual: z.tuple([z.literal('manual'), Order, Status, z.string(), Uuid]),
 } as const;
 
 const and = (parts: RawBuilder<unknown>[]) =>
@@ -80,6 +82,8 @@ function afterCursor(q: TasksListQuery, cursor: string): RawBuilder<unknown> {
   } else if (q.sort === 'created' || q.sort === 'updated') {
     const col = sql.raw(q.sort === 'created' ? 't.created_at' : 't.updated_at');
     inner = sql`(${col}, t.id) ${cmp} (${key}::timestamptz, ${id}::uuid)`;
+  } else if (q.sort === 'manual') {
+    inner = sql`(t.position collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
   } else {
     inner = sql`(e.title collate "C", t.id) ${cmp} (${key}::text collate "C", ${id}::uuid)`;
   }
@@ -101,6 +105,7 @@ function orderBy(q: TasksListQuery, alias: string, titleAlias = alias): RawBuild
   if (q.sort === 'due') return sql`${st}, ${a}.due_date ${dir} nulls last, ${a}.id ${dir}`;
   if (q.sort === 'created') return sql`${st}, ${a}.created_at ${dir}, ${a}.id ${dir}`;
   if (q.sort === 'updated') return sql`${st}, ${a}.updated_at ${dir}, ${a}.id ${dir}`;
+  if (q.sort === 'manual') return sql`${st}, ${a}.position collate "C" ${dir}, ${a}.id ${dir}`;
   return sql`${st}, ${ta}.title collate "C" ${dir}, ${a}.id ${dir}`;
 }
 
@@ -112,7 +117,9 @@ function sortKey(q: TasksListQuery, r: ListRow): unknown[] {
         ? r.created_key
         : q.sort === 'updated'
           ? r.updated_key
-          : r.title;
+          : q.sort === 'manual'
+            ? r.position
+            : r.title;
   return [q.sort, q.order, r.status, key, r.id];
 }
 
@@ -208,7 +215,7 @@ export async function listTasks(
   const { rows } = await sql<ListRow>`
     ${liveFoldersCte(spaceId)}${subtree},
     page as (
-      select t.id, e.title, e.description, t.status, t.due_date, t.home, t.folder_id, t.version, t.created_at,
+      select t.id, e.title, e.description, t.status, t.due_date, t.home, t.folder_id, t.position, t.version, t.created_at,
              t.updated_at, to_json(t.created_at) #>> '{}' as created_key,
              to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
@@ -316,6 +323,7 @@ function toEntry(r: ListRow, links: TaskListLink[]): TaskListEntry {
     repeatMode: r.repeat_mode,
     completedAt: r.completed_at === null ? null : iso(r.completed_at),
     links,
+    position: r.position,
     version: r.version,
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),

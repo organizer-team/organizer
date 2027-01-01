@@ -70,6 +70,13 @@ import { Sheet } from '../ui/sheet.tsx';
 import { RecurringScopeDialog } from './RecurringScopeDialog.tsx';
 import { usePanelDocked, usePublishDraft, type PanelDraft } from '../calendar/draft.tsx';
 
+/** 15-minute quick-pick options (`00:00` … `23:45`) for the time inputs' datalist. */
+const TIME_QUICK_PICKS = Array.from({ length: 96 }, (_, i) => {
+  const h = String(Math.floor(i / 4)).padStart(2, '0');
+  const m = String((i % 4) * 15).padStart(2, '0');
+  return `${h}:${m}`;
+});
+
 /** Publishes the panel's times to the Calendar's draft frame (nothing elsewhere). */
 function PublishDraft({ draft }: { draft: PanelDraft }) {
   usePublishDraft(draft);
@@ -650,7 +657,8 @@ function TimeFields({
             <TimeInput
               className={timeBox}
               aria-label="Start time"
-              step={900}
+              step={60}
+              list={`${id}-times`}
               value={times.start.slice(11)}
               disabled={readOnly}
               onChange={(e) => time(e.target.value) && setStart(startDate, e.target.value)}
@@ -681,7 +689,8 @@ function TimeFields({
                 aria-label="End time"
                 className={timeBox}
                 data-field-track={sameDay ? '2' : undefined}
-                step={900}
+                step={60}
+                list={`${id}-times`}
                 value={times.end.slice(11)}
                 disabled={readOnly}
                 onChange={(e) => time(e.target.value) && setEnd(endDate, e.target.value)}
@@ -689,6 +698,13 @@ function TimeFields({
             )}
           </div>
         </Row>
+      )}
+      {!times.allDay && (
+        <datalist id={`${id}-times`}>
+          {TIME_QUICK_PICKS.map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
       )}
       <DurationField
         times={times}

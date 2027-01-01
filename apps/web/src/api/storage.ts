@@ -635,7 +635,7 @@ export function useDropItem(spaceId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { item: ItemRef; folderId: string | null; folderTitle: string }) =>
+    mutationFn: async (v: { item: ItemRef; folderId: string | null; folderTitle: string }) =>
       moveItem(api, v.item, { folderId: v.folderId }),
     onSuccess: (_r, v) =>
       showToast(`Moved “${titleOf(v.item.title, v.item.type)}” to ${v.folderTitle}`, {
@@ -813,6 +813,78 @@ export function useEmptyTrash(spaceId: string) {
 /** Whole days until `purgeAt` (never below 0). */
 export function daysLeft(purgeAt: string, now = Date.now()): number {
   return Math.max(0, Math.ceil((Date.parse(purgeAt) - now) / 86_400_000));
+}
+
+/**
+ * Manual order on Resources (#31): reorders a folder (`POST /api/folders/:id/move`), an item
+ * (`POST /api/<items>/:id/move`), or a link (`PATCH /api/links/:id`) by setting its fractional-index
+ * `position`. Applied optimistically in the current folder's cached list; rolls back with a toast on error.
+ */
+export function useReorderResource(spaceId: string, folderId: string | null) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const key = [...listKey(spaceId, 'resources'), folderId ?? 'root'] as const;
+  return useMutation({
+    mutationFn: async (
+      v:
+        | { kind: 'folder'; id: string; position: string }
+        | { kind: 'item'; type: ItemRef['type']; id: string; position: string }
+        | { kind: 'link'; linkId: string; position: string },
+    ) => {
+      if (v.kind === 'folder') {
+        return api.request('POST', `/api/folders/${v.id}/move`, {
+          body: { position: v.position },
+          schema: Folder,
+        });
+      }
+      if (v.kind === 'link') {
+        return api.request('PATCH', `/api/links/${v.linkId}`, {
+          body: { position: v.position },
+        });
+      }
+      return api.request('POST', `/api/${itemPlural[v.type]}/${v.id}/move`, {
+        body: { position: v.position },
+      });
+    },
+    onMutate: (v) =>
+      applyOptimistic(qc, [key], () =>
+        updateListItems<ResourceEntry>(qc, key, (entries) => {
+          const entryId = (e: ResourceEntry) => (e.entry === 'link' ? e.linkId : e.id);
+          const targetId = v.kind === 'link' ? v.linkId : v.id;
+          if (!entries.some((e) => entryId(e) === targetId)) return entries;
+          const updated = entries.map((e) =>
+            entryId(e) === targetId ? { ...e, position: v.position } : e,
+          );
+          const folders = updated
+            .filter((e) => e.entry === 'folder')
+            .sort((a, b) =>
+              a.position !== b.position
+                ? a.position < b.position
+                  ? -1
+                  : 1
+                : a.id < b.id
+                  ? -1
+                  : a.id > b.id
+                    ? 1
+                    : 0,
+            );
+          const rest = updated
+            .filter((e) => e.entry !== 'folder')
+            .sort((a, b) => {
+              if (a.position !== b.position) return a.position < b.position ? -1 : 1;
+              const ai = entryId(a);
+              const bi = entryId(b);
+              return ai < bi ? -1 : ai > bi ? 1 : 0;
+            });
+          return [...folders, ...rest];
+        }),
+      ),
+    onError: (_e, _v, rollback) => {
+      rollback?.();
+      showUpdateFailed();
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: key }),
+  });
 }
 
 export type { ResourceEntry, TypedItem };

@@ -263,7 +263,7 @@ const headerPages: [string, string[]][] = [
   [`${S}/areas`, ['New area']],
   [`${S}/projects/${e2eProject(1, 'Move house').id}`, ['Complete', 'Actions for Move house']],
   [`${S}/areas/${e2eArea(1, 'Home').id}`, ['Actions for Home']],
-  [`${S}/resources`, ['New folder']],
+  [`${S}/resources`, ['Select', 'New folder']],
   [`${S}/archive`, []],
   [`${S}/trash`, ['Empty trash']],
   [`${S}/calendar`, ['New event']],

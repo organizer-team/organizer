@@ -1,3 +1,5 @@
+import { area, project } from '../test/para-fixtures.ts';
+import { generateKeyBetween } from 'fractional-indexing';
 import type { ResourceEntry } from '@organizer/shared';
 import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -534,5 +536,114 @@ describe('Resources: Delete from the list (PA-19)', () => {
     expect(btn).toHaveTextContent('-');
     await userEvent.click(btn);
     await waitFor(() => expect(deleted).toEqual([linkId]));
+  });
+});
+
+describe('Stage 7 (#31, #35, #36): manual reorder, multi-select, and Filter popover', () => {
+  it('#31: shows drag handles in Manual sort and persists keyboard reorder for items and folders', async () => {
+    const { calls } = resourcesServer({ root: root() });
+    renderAt(`/s/${S}/resources`);
+    await contents();
+
+    // Drag handles appear in Manual sort
+    const docHandle = screen.getByRole('button', { name: 'Reorder Packing' });
+    docHandle.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: `/api/documents/${uuid(8001)}/move`,
+        body: { position: generateKeyBetween('a2', null) },
+      }),
+    );
+
+    const folderHandle = screen.getByRole('button', { name: 'Reorder Travel' });
+    folderHandle.focus();
+    await userEvent.keyboard('{ArrowDown}');
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'POST',
+        path: `/api/folders/${F1}/move`,
+        body: { position: generateKeyBetween('a3', null) },
+      }),
+    );
+
+    // Switching to Title sort hides drag handles
+    await userEvent.click(screen.getByRole('button', { name: /Sort: Manual/ }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Title' }));
+    expect(screen.queryByRole('button', { name: 'Reorder Packing' })).toBeNull();
+  });
+
+  it('#35: Select mode enables checkboxes, Select all, and batch Archive/Delete', async () => {
+    const deleted: string[] = [];
+    resourcesServer({
+      root: [
+        itemEntry(docItem(1, { title: 'Packing', home: 'resources' })),
+        itemEntry(docItem(2, { title: 'Flight notes', home: 'resources' })),
+      ],
+    });
+    server.use(
+      http.delete(`${API}/api/documents/:id`, ({ params }) => {
+        deleted.push(String(params.id));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderAt(`/s/${S}/resources`);
+    await contents();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Select' }));
+    const toolbar = screen.getByRole('toolbar', { name: 'Selection' });
+    expect(within(toolbar).getByText('0 selected')).toBeInTheDocument();
+
+    await userEvent.click(within(toolbar).getByRole('checkbox', { name: 'Select all' }));
+    expect(within(toolbar).getByText('2 selected')).toBeInTheDocument();
+
+    await userEvent.click(within(toolbar).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deleted).toEqual([uuid(8001), uuid(8002)]));
+  });
+
+  it('#36: Filter button filters by Area/Project and switches Compact vs With descriptions', async () => {
+    const a1 = area(2001, { title: 'Health' });
+    const p1 = project(1001, { title: 'Launch' });
+    resourcesServer({
+      root: [
+        {
+          ...itemEntry(docItem(1, { title: 'Packing', description: 'Bring warm coat' })),
+          links: [{ id: a1.id, title: 'Health', kind: 'area' }],
+        } as ResourceEntry,
+        {
+          ...itemEntry(docItem(2, { title: 'Roadmap', description: 'Q1 milestones' })),
+          links: [{ id: p1.id, title: 'Launch', kind: 'project' }],
+        } as ResourceEntry,
+      ],
+    });
+    server.use(
+      http.get(`${API}/api/spaces/${S}/areas`, () =>
+        HttpResponse.json({ items: [a1], nextCursor: null }),
+      ),
+      http.get(`${API}/api/spaces/${S}/projects`, () =>
+        HttpResponse.json({ items: [p1], nextCursor: null }),
+      ),
+    );
+    renderAt(`/s/${S}/resources`);
+    await contents();
+
+    // Compact view hides descriptions initially
+    expect(screen.queryByText('Bring warm coat')).toBeNull();
+
+    // Open Filter popover
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Filters' });
+
+    // Switch to With descriptions
+    await userEvent.click(within(dialog).getByRole('button', { name: 'With descriptions' }));
+    expect(await screen.findByText('Bring warm coat')).toBeVisible();
+    expect(screen.getByText('Q1 milestones')).toBeVisible();
+
+    // Filter by Area -> Health
+    await userEvent.click(within(dialog).getByRole('button', { name: /^Area/ }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Health' }));
+    await waitFor(() => expect(screen.queryByText('Roadmap')).toBeNull());
+    expect(screen.getByText('Packing')).toBeVisible();
   });
 });

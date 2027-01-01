@@ -95,6 +95,8 @@ export const DocumentMeta = z.object({
   title: z.string(),
   description: z.string(),
   position: z.string(),
+  /** Actual underlying entity kind when a non-document item (task, event, inbox) is opened in the document editor. */
+  entityKind: z.enum(['document', 'task', 'event', 'inbox']).optional(),
 });
 export type DocumentMeta = z.infer<typeof DocumentMeta>;
 
@@ -312,6 +314,7 @@ export const TaskListEntry = z.object({
   completedAt: Timestamp.nullable(),
   /** Direct links to active projects and areas, by link position in the owner's list, then owner id. */
   links: z.array(TaskListLink),
+  position: z.string().optional(),
   version: z.number().int().min(1),
   createdAt: Timestamp,
   updatedAt: Timestamp,
@@ -359,7 +362,7 @@ const commaSplit = z
 export const AssigneeFilter = z.union([z.uuid(), z.enum(['me', 'none', 'former'])]);
 export type AssigneeFilter = z.infer<typeof AssigneeFilter>;
 
-export const TaskSort = z.enum(['due', 'created', 'title', 'updated']);
+export const TaskSort = z.enum(['due', 'created', 'title', 'updated', 'manual']);
 export type TaskSort = z.infer<typeof TaskSort>;
 
 /**

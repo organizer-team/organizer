@@ -517,7 +517,8 @@ function DocumentBody({
   const { resolvedTheme } = useAppearance();
   const canEdit = useCanEdit(spaceId);
   const nameOf = useUserName(spaceId);
-  const links = useDocumentLinks(doc.id);
+  const entityKind = doc.entityKind ?? 'document';
+  const links = useDocumentLinks(doc.id, true, entityKind);
   const session = useCollabSession(doc.id);
   const collab = useCollabState(session);
   const peers = useCollabPeers(session);
@@ -911,7 +912,7 @@ function DocumentBody({
         <LinkEditor
           spaceId={spaceId}
           taskId={doc.id}
-          kind="document"
+          kind={entityKind}
           links={links.data}
           onBack={() => setLinking(false)}
         />

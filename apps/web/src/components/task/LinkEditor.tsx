@@ -31,9 +31,9 @@ export function LinkEditor({
   /** Inside an anchored popover (the sheet): no "‹ Back" bar; a "Done" button closes it. */
   popover?: boolean;
   spaceId: string;
-  /** The item's id (a task, or an event or document with `kind`). */
+  /** The item's id (a task, or an event, document, or inbox entry with `kind`). */
   taskId: string;
-  kind?: 'task' | 'event' | 'document';
+  kind?: 'task' | 'event' | 'document' | 'inbox';
   links: ItemLinksResponse | undefined;
   onBack: () => void;
 }) {

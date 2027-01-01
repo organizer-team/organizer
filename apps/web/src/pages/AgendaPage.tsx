@@ -581,6 +581,7 @@ const NOW_LINE = Symbol('now-line');
 /**
  * Today's rows with the NOW line where the current time falls: after the all-day rows and the timed
  * events and completions that started or happened by now, before the later ones and the open tasks.
+ * Open `in_progress` tasks are pinned directly against the NOW line.
  */
 export function withNowLine(items: AgendaItem[], nowMs: number): (AgendaItem | typeof NOW_LINE)[] {
   const timeOf = (i: AgendaItem): number => {
@@ -590,9 +591,13 @@ export function withNowLine(items: AgendaItem[], nowMs: number): (AgendaItem | t
     return i.done && i.completedAt ? Date.parse(i.completedAt) : Infinity;
   };
   if (items.length === 0) return [];
-  const at = items.findIndex((i) => timeOf(i) > nowMs);
-  const index = at === -1 ? items.length : at;
-  return [...items.slice(0, index), NOW_LINE, ...items.slice(index)];
+  const isInProgress = (i: AgendaItem) =>
+    i.kind === 'task' && i.status === 'in_progress' && !i.done;
+  const inProgress = items.filter(isInProgress);
+  const rest = items.filter((i) => !isInProgress(i));
+  const at = rest.findIndex((i) => timeOf(i) > nowMs);
+  const index = at === -1 ? rest.length : at;
+  return [...rest.slice(0, index), NOW_LINE, ...inProgress, ...rest.slice(index)];
 }
 
 function NowLine({ nowMs }: { nowMs: number }) {
