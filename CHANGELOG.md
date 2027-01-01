@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027-01-01 · Fix flaky boundingBox race in narrow.spec.ts
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/narrow.spec.ts`: wait for `expect(titleLink).toBeVisible()` before calling `boundingBox()` in the whole-row tap test so `boundingBox()` cannot return `null` before the Tasks list finishes rendering.
+
+**Verified**
+
+- `./node_modules/.bin/eslint apps/web/e2e/narrow.spec.ts` (exit 0; 0 errors, 0 warnings)
+- `./node_modules/.bin/prettier --check apps/web/e2e/narrow.spec.ts` (exit 0; All matched files use Prettier code style!)
+- `(cd apps/web && npm run e2e -- e2e/narrow.spec.ts)` (exit 0; 9.1s; `5 passed`)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Update Tasks visual snapshots for Stage 10 defaults (#57)
 
 Not committed yet.

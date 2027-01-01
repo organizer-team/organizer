@@ -121,7 +121,9 @@ for (const width of [390, 1440])
     const row = (title: string) =>
       page.locator('li').filter({ has: page.getByRole('link', { name: title, exact: true }) });
     // the empty area right of the title
-    const title = (await page.getByRole('link', { name: 'Buy tape' }).boundingBox())!;
+    const titleLink = page.getByRole('link', { name: 'Buy tape' });
+    await expect(titleLink).toBeVisible();
+    const title = (await titleLink.boundingBox())!;
     const box = (await row('Buy tape').boundingBox())!;
     await row('Buy tape').click({
       position: { x: title.x + title.width - box.x + 12, y: box.height / 2 },
