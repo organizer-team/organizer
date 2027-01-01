@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../../App.tsx';
 import {
   fakeApi,
@@ -1088,6 +1088,14 @@ describe('EventPanel history (P13History)', () => {
 });
 
 describe('EventPanel times: Same day, kept values, duration (2026-12-30)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-12-30T10:00:00Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const field = (p: HTMLElement, name: string) => within(p).getByLabelText(name);
   const setDate = (el: HTMLElement, value: string) => {
     fireEvent.change(el, { target: { value } });
