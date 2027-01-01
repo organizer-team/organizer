@@ -1,5 +1,44 @@
 # Changelog
 
+## 2027-01-01 · Stage 8 improvements: Task time logging, Status buttons, live timer, 1-to-1 event time logging, panel header/footer layout, Logs page (#39–#47)
+
+Not committed yet.
+
+**Changes**
+
+- **(#39)** `db/migrations/0014_task_time_logs.sql`, `db/schema.sql`, `db/tests.sql`, `packages/db/src/types.ts`, `packages/shared/src/time-logs.ts`, `packages/shared/src/index.ts`, `apps/api/src/routes/time-logs.ts`, `apps/api/src/app.ts`, `apps/api/src/time-logs.db.test.ts`: added `task_time_logs` table with composite FKs to `tasks` and `events`, interval/duration/note checks, `task_time_logs_before_write()` trigger, RLS policies (viewer read, editor write/delete), column-level `organizer_app` grants, Zod schemas in `@organizer/shared`, and CRUD routes under `withUserTx`.
+- **(#40)** `apps/web/src/components/task/TaskPanel.tsx`: replaced Status `<Select>` with direct segmented toggle buttons (`To do`, `In progress`, `Done`) using `@organizer/tokens`.
+- **(#41)** `apps/web/src/components/task/TaskPanel.tsx`: clicking `In progress` prompts whether to start tracking time now; added `Start` button next to `Logs` under `Repeat`.
+- **(#42)** `apps/web/src/lib/timer.ts`, `apps/web/src/components/task/TaskPanel.tsx`: added `localStorage`-persisted live timer (`HH:MM:SS`) with `Start`/`Stop` controls; stopping opens `TimeLogDialog` pre-filled with the tracked interval.
+- **(#43)** `apps/web/src/components/task/TimeLogDialog.tsx`, `apps/web/src/lib/time-log-calc.ts`, `apps/web/src/lib/time-log-calc.test.ts`: clicking `Done` offers the time-logging scenario (`Save & mark done` / `Skip & mark done`) with interdependent 3-way Start/End/Duration calculation (Start+End→Duration, Start+Duration→End, End+Duration→Start).
+- **(#44)** `db/migrations/0014_task_time_logs.sql`, `apps/api/src/routes/time-logs.ts`, `apps/web/src/components/event/EventPanel.tsx`, `apps/web/src/api/time-logs.ts`: enforced strict 1-to-1 Calendar event ↔ Task time log via partial unique index `task_time_logs_event_unique_idx` (`409 event_already_logged`) and added `EventTimeLogSection` in `EventPanel` to link/unlink an event's interval to a task.
+- **(#45, #46)** `apps/web/src/components/ui/sheet.tsx`, `apps/web/src/components/task/TaskPanel.tsx`, `apps/web/src/components/event/EventPanel.tsx`, `apps/web/src/components/inbox/InboxItemPanel.tsx`: moved the `...` overflow menu into the top-right header spot, removed the top-right `[x]` button, and added a bottom-right `Close` button in the sheet footer with mobile safe-area bottom inset padding.
+- **(#47)** `apps/web/src/pages/TaskLogsPage.tsx`, `apps/web/src/pages/TaskLogsPage.test.tsx`, `apps/web/src/routes.tsx`, `apps/web/src/components/task/TaskPanel.tsx`: added `Logs` button in `TaskPanel` and dedicated `TaskLogsPage` (`/s/:spaceId/tasks/:taskId/logs`) to view, add, edit, and delete task time logs.
+
+**Verified**
+
+- `./node_modules/.bin/eslint .` (exit 0; 0 errors, 0 warnings)
+- `./node_modules/.bin/prettier --check .` (exit 0; all matched files use Prettier code style)
+- TypeScript `tsc --noEmit` across `packages/shared`, `packages/db`, `apps/api`, `apps/web` (exit 0)
+- `(cd packages/tokens && ./node_modules/.bin/vitest run)` (exit 0; 468ms; `Test Files 1 passed (1)`, `Tests 140 passed (140)`)
+- `(cd packages/shared && ./node_modules/.bin/vitest run)` (exit 0; 2.30s; `Test Files 21 passed (21)`, `Tests 246 passed (246)`)
+- `(cd packages/rules && ./node_modules/.bin/vitest run)` (exit 0; 2.31s; `Test Files 4 passed (4)`, `Tests 213 passed (213)`)
+- `(cd packages/editor && ./node_modules/.bin/vitest run)` (exit 0; 929ms; `Test Files 2 passed (2)`, `Tests 11 passed (11)`)
+- `(cd apps/api && ./node_modules/.bin/vitest run)` (exit 0; 20.98s; `Test Files 17 passed | 27 skipped (44)`, `Tests 233 passed | 320 skipped (553)` — DB tests skipped locally without `DB_TEST_ADMIN_URL`)
+- `(cd apps/collab && ./node_modules/.bin/vitest run)` (exit 0; 2.38s; `Test Files 3 passed | 1 skipped (4)`, `Tests 11 passed | 36 skipped (47)`)
+- `(cd apps/web && ./node_modules/.bin/vitest run)` (exit 0; 74.89s; `Test Files 69 passed (69)`, `Tests 1012 passed (1012)`)
+- `(cd apps/api && ./node_modules/.bin/vitest run src/time-logs.db.test.ts)` against PostgreSQL 16 (`DB_TEST_ADMIN_URL`) (exit 0; 1.65s; `Test Files 1 passed (1)`, `Tests 2 passed (2)`)
+- `sh db/run.sh` (`pnpm db:test`) against PostgreSQL 16 (exit 0; all checks passed including `organizer_collab` privilege check and `0014` checks)
+- `sh db/check-snapshot.sh` (`pnpm db:check-snapshot`) against PostgreSQL 16 (exit 0; `snapshot ok: db/schema.sql equals db/migrations`)
+- `(cd apps/web && ./node_modules/.bin/vite build)` (exit 0; 3.41s)
+- `(cd apps/web && ./node_modules/.bin/tsc -p tsconfig.json && ./node_modules/.bin/tsc -p tsconfig.node.json)` (exit 0)
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/consistency.spec.ts e2e/panel-fields.spec.ts e2e/sheet-stack.spec.ts)` (exit 0; 20.6s; `19 passed`)
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/visual.spec.ts --update-snapshots)` (exit 0; 40.5s; `60 passed`, regenerated 6 panel/date-picker snapshots)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Fix Stage 7 API DB test regressions (document entityKind, dormant links, task position key)
 
 Not committed yet.

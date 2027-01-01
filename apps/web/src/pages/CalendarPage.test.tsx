@@ -1769,8 +1769,8 @@ describe('Calendar: review fixes (2026-12-30)', () => {
     const chip = await screen.findByRole('link', { name: 'Task: Task 1' });
     await userEvent.click(chip);
     const dialog = await screen.findByRole('dialog', { name: 'Task details' });
-    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Status' }));
-    await userEvent.click(await screen.findByRole('option', { name: 'Done' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip & mark done' }));
     await waitFor(() =>
       expect(
         screen.getByRole('link', { name: 'Task: Task 1, done', hidden: true }),

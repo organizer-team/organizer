@@ -8,7 +8,7 @@ import {
   type TaskStatus,
 } from '@organizer/shared';
 import { useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, Repeat, X } from 'lucide-react';
+import { Clock, MoreHorizontal, Play, Repeat, Square } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { documentPath } from '../../api/documents.ts';
@@ -48,7 +48,15 @@ import { useUserName } from '../ContainerDialogs.tsx';
 import { overdueLabel, showMovedToast } from './OverdueReschedule.tsx';
 import { OpenInTrash } from '../storage/OpenInTrash.tsx';
 import { homeLabel } from '../../api/storage.ts';
-import { Button } from '../ui/button.tsx';
+import { Button, segmentedGroup, segmentedItem } from '../ui/button.tsx';
+import { Modal } from '../ui/dialog.tsx';
+import { useCreateTaskTimeLog } from '../../api/time-logs.ts';
+import { formatTimerClock, useTaskTimer } from '../../lib/timer.ts';
+import {
+  TimeLogDialog,
+  type TimeLogInitialValues,
+  type TimeLogSubmitValues,
+} from './TimeLogDialog.tsx';
 import { FieldButton, TextArea, TitleArea } from '../ui/field.tsx';
 import { DatePicker, type DateSource } from '../ui/date-picker.tsx';
 import { FieldRow } from '../ui/field-row.tsx';
@@ -821,6 +829,7 @@ export function TaskPanel(props: TaskPanelProps) {
       onKeyDown={onKeyDown}
       top={props.inboxTop}
       footer={props.inboxFooter}
+      closeLabel="Close task"
       header={
         <>
           {taskId === NEW_TASK ? (
@@ -846,11 +855,9 @@ export function TaskPanel(props: TaskPanelProps) {
               >
                 History
               </Button>
+              <TaskHeaderMenu spaceId={props.spaceId} taskId={taskId} onRemoved={props.onRemoved} />
             </>
           )}
-          <Button variant="ghost" size="icon" aria-label="Close task" onClick={requestClose}>
-            <X aria-hidden="true" />
-          </Button>
         </>
       }
     >
@@ -886,6 +893,115 @@ export function TaskBreadcrumb({ taskId }: { taskId: string }) {
     >
       {parts.length > 0 ? parts.join(' / ') : 'Task'}
     </nav>
+  );
+}
+
+/** The `...` overflow menu placed in the top-right of the task panel header (#45). */
+function TaskHeaderMenu({
+  spaceId: urlSpaceId,
+  taskId,
+  onRemoved,
+}: {
+  spaceId: string;
+  taskId: string;
+  onRemoved?: () => void;
+}) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const taskQ = useTask(taskId);
+  const task = taskQ.data;
+  const spaceId = task?.spaceId ?? urlSpaceId;
+  const canEdit = useCanEdit(spaceId);
+  const itemMenu = useItemMenu(spaceId);
+
+  if (!task) return null;
+  const archived = task.archivedAt !== null;
+  const readOnly = !canEdit || archived;
+
+  return (
+    <>
+      {itemMenu.dialog}
+      <TaskActions
+        title={task.title}
+        canEdit={canEdit}
+        archived={archived}
+        extra={itemMenu.items(
+          {
+            type: 'task',
+            id: task.id,
+            title: task.title,
+            version: task.version,
+            home: task.home,
+            folderId: task.folderId,
+          },
+          // hidden for viewers and archived tasks (CC-05 c5); in the Inbox its tabs change the type
+          { canEdit: !readOnly, dueDate: task.dueDate, changeType: task.home !== 'inbox' },
+        )}
+        onUnarchive={() => {
+          api
+            .request('POST', `/api/tasks/${task.id}/unarchive`, { schema: Task })
+            .then((t) => {
+              qc.setQueryData(entityKey('task', task.id), t);
+              showToast('Task unarchived');
+            })
+            .catch(() => showUpdateFailed())
+            .finally(() => void refreshTask(qc, spaceId, task.id));
+        }}
+        onCopy={() => {
+          const url = `${window.location.origin}/s/${spaceId}/tasks/${task.id}`;
+          void navigator.clipboard
+            ?.writeText(url)
+            .then(() => showToast('Link copied'))
+            .catch(() => showUpdateFailed());
+        }}
+        onArchive={() => {
+          api
+            .request('POST', `/api/tasks/${task.id}/archive`, {
+              body: { baseVersion: task.version },
+              schema: Task,
+            })
+            .then(() => {
+              onRemoved?.();
+              showToast('Task archived', {
+                action: {
+                  label: 'Undo',
+                  onClick: () => {
+                    api
+                      .request('POST', `/api/tasks/${task.id}/unarchive`, { schema: Task })
+                      .catch(() => showUpdateFailed())
+                      .finally(() => void refreshTask(qc, spaceId, task.id));
+                  },
+                },
+              });
+            })
+            .catch(() => showUpdateFailed())
+            .finally(() => void refreshTask(qc, spaceId, task.id));
+        }}
+        onDelete={() => {
+          api
+            .request('DELETE', `/api/tasks/${task.id}`)
+            .then(() => {
+              onRemoved?.();
+              showToast('Task moved to Trash', {
+                action: {
+                  label: 'Undo',
+                  onClick: () => {
+                    api
+                      .request('POST', `/api/tasks/${task.id}/restore`, {
+                        body: {},
+                        schema: Task,
+                      })
+                      .catch(() => showUpdateFailed())
+                      .finally(() => void refreshTask(qc, spaceId, task.id));
+                  },
+                },
+              });
+            })
+            .catch(() => showUpdateFailed())
+            .finally(() => void refreshTask(qc, spaceId, task.id));
+        }}
+      />
+    </>
   );
 }
 
@@ -944,14 +1060,12 @@ function NewTaskBody({ spaceId, owner, defaultDueDate, onCreated }: TaskPanelPro
 function TaskBody({
   spaceId: urlSpaceId,
   taskId,
-  onRemoved,
   sub,
   setSub,
 }: TaskPanelProps & {
   sub: Sub;
   setSub: (s: Sub) => void;
 }) {
-  const api = useApi();
   const qc = useQueryClient();
   const taskQ = useTask(taskId);
   // the task's own space decides the role and what to refresh (a link may name another space)
@@ -963,7 +1077,13 @@ function TaskBody({
   const author = useAuthors(spaceId);
   const me = useMe();
   const { save, complete } = useTaskSaver(spaceId, taskId);
-  const itemMenu = useItemMenu(spaceId);
+  const timer = useTaskTimer(taskId);
+  const createTimeLog = useCreateTaskTimeLog(spaceId, taskId);
+  const [inProgressPrompt, setInProgressPrompt] = useState(false);
+  const [timeLogModal, setTimeLogModal] = useState<{
+    mode: 'create' | 'complete';
+    initial?: TimeLogInitialValues;
+  } | null>(null);
   const [asking, setAsking] = useState(false);
   // the "overdue" button opens the Due field's date choices (a new request each tap)
   const [dueOpen, setDueOpen] = useState(0);
@@ -1004,12 +1124,60 @@ function TaskBody({
 
   const onStatus = (status: TaskStatus) => {
     if (status === task.status) return;
-    if (status === 'done' && task.repeatRule) {
-      if (task.repeatMode === 'ask') setAsking(true);
-      else void complete();
+    if (status === 'done') {
+      if (task.repeatRule) {
+        if (task.repeatMode === 'ask') setAsking(true);
+        else void complete();
+        return;
+      }
+      const snap = timer.running ? timer.snapshot() : null;
+      const initial: TimeLogInitialValues | undefined = snap
+        ? {
+            startedAt: snap.startedAt,
+            endedAt: snap.endedAt,
+            durationSeconds: snap.durationSeconds,
+          }
+        : undefined;
+      setTimeLogModal({ mode: 'complete', initial });
       return;
     }
     void save({ status });
+    if (status === 'in_progress' && !timer.running) {
+      setInProgressPrompt(true);
+    }
+  };
+
+  const handleStopTimer = () => {
+    const res = timer.stop();
+    if (!res) return;
+    setTimeLogModal({
+      mode: 'create',
+      initial: {
+        startedAt: res.startedAt,
+        endedAt: res.endedAt,
+        durationSeconds: res.durationSeconds,
+      },
+    });
+  };
+
+  const handleTimeLogSave = async (values: TimeLogSubmitValues) => {
+    await createTimeLog.mutateAsync({
+      startedAt: values.startedAt,
+      endedAt: values.endedAt,
+      durationSeconds: values.durationSeconds,
+      note: values.note,
+    });
+    if (timeLogModal?.mode === 'complete') {
+      timer.clear();
+      await save({ status: 'done' });
+    }
+    setTimeLogModal(null);
+  };
+
+  const handleTimeLogSkip = async () => {
+    timer.clear();
+    await save({ status: 'done' });
+    setTimeLogModal(null);
   };
 
   // a date chosen in the picker (a quick choice or a day) saves with "Moved to … · Undo"; a typed
@@ -1049,101 +1217,26 @@ function TaskBody({
             onSave={(title, base) => save({ title }, base)}
           />
         </div>
-        {itemMenu.dialog}
-        <TaskActions
-          title={task.title}
-          canEdit={canEdit}
-          archived={archived}
-          extra={itemMenu.items(
-            {
-              type: 'task',
-              id: task.id,
-              title: task.title,
-              version: task.version,
-              home: task.home,
-              folderId: task.folderId,
-            },
-            // hidden for viewers and archived tasks (CC-05 c5); in the Inbox its tabs change the type
-            { canEdit: !readOnly, dueDate: task.dueDate, changeType: task.home !== 'inbox' },
-          )}
-          onUnarchive={() => {
-            api
-              .request('POST', `/api/tasks/${task.id}/unarchive`, { schema: Task })
-              .then((t) => {
-                qc.setQueryData(entityKey('task', task.id), t);
-                showToast('Task unarchived');
-              })
-              .catch(() => showUpdateFailed())
-              .finally(() => void refreshTask(qc, spaceId, task.id));
-          }}
-          onCopy={() => {
-            const url = `${window.location.origin}/s/${spaceId}/tasks/${task.id}`;
-            void navigator.clipboard
-              ?.writeText(url)
-              .then(() => showToast('Link copied'))
-              .catch(() => showUpdateFailed());
-          }}
-          onArchive={() => {
-            api
-              .request('POST', `/api/tasks/${task.id}/archive`, {
-                body: { baseVersion: task.version },
-                schema: Task,
-              })
-              .then(() => {
-                onRemoved?.();
-                showToast('Task archived', {
-                  action: {
-                    label: 'Undo',
-                    onClick: () => {
-                      api
-                        .request('POST', `/api/tasks/${task.id}/unarchive`, { schema: Task })
-                        .catch(() => showUpdateFailed())
-                        .finally(() => void refreshTask(qc, spaceId, task.id));
-                    },
-                  },
-                });
-              })
-              .catch(() => showUpdateFailed())
-              .finally(() => void refreshTask(qc, spaceId, task.id));
-          }}
-          onDelete={() => {
-            api
-              .request('DELETE', `/api/tasks/${task.id}`)
-              .then(() => {
-                onRemoved?.();
-                showToast('Task moved to Trash', {
-                  action: {
-                    label: 'Undo',
-                    onClick: () => {
-                      api
-                        .request('POST', `/api/tasks/${task.id}/restore`, {
-                          body: {},
-                          schema: Task,
-                        })
-                        .catch(() => showUpdateFailed())
-                        .finally(() => void refreshTask(qc, spaceId, task.id));
-                    },
-                  },
-                });
-              })
-              .catch(() => showUpdateFailed())
-              .finally(() => void refreshTask(qc, spaceId, task.id));
-          }}
-        />
       </div>
 
       <div className="flex flex-col gap-3">
-        <Row label="Status" htmlFor={ids.status}>
-          <Select
-            id={ids.status}
-            value={task.status}
-            disabled={readOnly}
-            onValueChange={(v) => onStatus(v)}
-            options={(['todo', 'in_progress', 'done'] as TaskStatus[]).map((s) => ({
-              value: s,
-              label: statusLabels[s],
-            }))}
-          />
+        <Row label="Status">
+          <div role="group" aria-label="Status" className={segmentedGroup}>
+            {(['todo', 'in_progress', 'done'] as TaskStatus[]).map((s) => (
+              <Button
+                key={s}
+                type="button"
+                variant={null}
+                size={null}
+                disabled={readOnly}
+                aria-pressed={task.status === s}
+                className={segmentedItem(task.status === s)}
+                onClick={() => onStatus(s)}
+              >
+                {statusLabels[s]}
+              </Button>
+            ))}
+          </div>
         </Row>
         <Row label="Due" htmlFor={ids.due}>
           {/* TaskDetail.dc.html shows "Thu 18 Dec": the date field stays (labelled, typed into, its
@@ -1252,6 +1345,35 @@ function TaskBody({
               nameOf={(id) => (id === me.data?.id ? 'you' : author(id).name)}
             />
           )}
+          <div className="mt-2 flex flex-wrap items-center gap-2 sm:pl-[calc(6rem+12px)]">
+            <Button variant="secondary" size="sm" asChild>
+              <Link to={`/s/${spaceId}/tasks/${taskId}/logs`}>
+                <Clock aria-hidden="true" />
+                Logs
+              </Link>
+            </Button>
+            {!readOnly && task.status !== 'done' && !timer.running && (
+              <Button variant="secondary" size="sm" onClick={() => timer.start()}>
+                <Play aria-hidden="true" />
+                Start
+              </Button>
+            )}
+            {timer.running && (
+              <div className="flex items-center gap-2">
+                <span
+                  aria-live="off"
+                  data-testid="task-timer-clock"
+                  className="font-mono text-sm font-medium text-ink"
+                >
+                  {formatTimerClock(timer.elapsedSeconds)}
+                </span>
+                <Button variant="danger" size="sm" onClick={handleStopTimer}>
+                  <Square aria-hidden="true" />
+                  Stop
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="relative" ref={linksAnchor}>
           <Row label="Linked to">
@@ -1298,6 +1420,41 @@ function TaskBody({
           setAsking(false);
           void complete(nextDueDate);
         }}
+      />
+
+      <Modal
+        open={inProgressPrompt}
+        onOpenChange={(o) => {
+          if (!o) setInProgressPrompt(false);
+        }}
+        title="Start tracking time now?"
+      >
+        <p className="text-sm text-muted">
+          You moved this task to In progress. Start a live timer to track your session?
+        </p>
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="ghost" onClick={() => setInProgressPrompt(false)}>
+            Not now
+          </Button>
+          <Button
+            onClick={() => {
+              timer.start();
+              setInProgressPrompt(false);
+            }}
+          >
+            Start timer
+          </Button>
+        </div>
+      </Modal>
+
+      <TimeLogDialog
+        open={timeLogModal !== null}
+        mode={timeLogModal?.mode ?? 'create'}
+        initial={timeLogModal?.initial}
+        busy={createTimeLog.isPending}
+        onSave={handleTimeLogSave}
+        onSkip={timeLogModal?.mode === 'complete' ? handleTimeLogSkip : undefined}
+        onClose={() => setTimeLogModal(null)}
       />
     </>
   );

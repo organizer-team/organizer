@@ -73,7 +73,7 @@ test.describe('390 px', () => {
   }) => {
     await page.goto(`${S}/tasks/${task.id}`);
     const panel = page.getByRole('dialog', { name: 'Task details' });
-    await expect(panel.getByRole('combobox', { name: 'Status' })).toBeVisible();
+    await expect(panel.getByRole('group', { name: 'Status' })).toBeVisible();
     await coverAndReveal(page, panel, task.title);
   });
 
@@ -91,7 +91,7 @@ test.describe('1440 px', () => {
   test('a centred sheet opened from the task panel covers it', async ({ page }) => {
     await page.goto(`${S}/tasks/${task.id}`);
     const panel = page.getByRole('dialog', { name: 'Task details' });
-    await expect(panel.getByRole('combobox', { name: 'Status' })).toBeVisible();
+    await expect(panel.getByRole('group', { name: 'Status' })).toBeVisible();
     const scroll = await scrollPanel(panel);
     const panelTop = await top(panel);
     const more = panel.getByRole('button', { name: `Actions for ${task.title}` });

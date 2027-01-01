@@ -47,6 +47,7 @@ import { AreaPage, ProjectPage } from './pages/ContainerPage.tsx';
 import { DocumentPage } from './pages/DocumentPage.tsx';
 import { AreasPage, ProjectsPage } from './pages/ContainersPage.tsx';
 import { TasksPage } from './pages/TasksPage.tsx';
+import { TaskLogsPage } from './pages/TaskLogsPage.tsx';
 import { ArchivePage } from './pages/ArchivePage.tsx';
 import { InboxPage } from './pages/InboxPage.tsx';
 import { setToastNavigator, showToast } from './lib/toast.ts';
@@ -440,6 +441,7 @@ export const routes: RouteObject[] = withErrorBoundaries([
             path: '/s/:spaceId',
             children: [
               { index: true, element: <Navigate to="inbox" replace /> },
+              { path: 'tasks/:taskId/logs', element: <TaskLogsPage /> },
               ...navEntries.map((entry) => {
                 const Screen = screens[entry.path];
                 if (entry.path === 'tasks')

@@ -388,6 +388,21 @@ export interface Tasks {
   version: Generated<number>;
 }
 
+export interface TaskTimeLogs {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  duration_seconds: number;
+  ended_at: Timestamp;
+  event_id: string | null;
+  id: Generated<string>;
+  note: Generated<string>;
+  space_id: string;
+  started_at: Timestamp;
+  task_id: string;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+}
+
 export interface UndoMarks {
   task_id: string;
   txid: Int8;
@@ -430,6 +445,7 @@ export interface DB {
   spaces: Spaces;
   system_marks: SystemMarks;
   task_completions: TaskCompletions;
+  task_time_logs: TaskTimeLogs;
   tasks: Tasks;
   undo_marks: UndoMarks;
   users: Users;

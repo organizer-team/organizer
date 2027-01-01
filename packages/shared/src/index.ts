@@ -20,6 +20,7 @@ export * from './live.js';
 export * from './para.js';
 export * from './routines.js';
 export * from './search.js';
+export * from './time-logs.js';
 export * from './trash.js';
 export * from './client.js';
 export * from './live-client.js';

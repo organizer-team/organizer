@@ -167,7 +167,7 @@ describe('panel fields (2026-12-29)', () => {
     const title = await titleBox();
     const body = title.closest('[data-panel-fields]');
     expect(body).not.toBeNull();
-    for (const name of ['Status', 'Assignee'])
+    for (const name of ['Assignee'])
       expect(within(body as HTMLElement).getByRole('combobox', { name })).toHaveAttribute(
         'data-control',
         'field',
@@ -357,7 +357,8 @@ describe('autosave per field', () => {
     const { calls } = taskServer([t1()]);
     renderAt(`/s/${S}/tasks/${t1().id}`);
     const p = await panel();
-    await chooseOption(await within(p).findByLabelText('Status'), 'In progress');
+    await userEvent.click(await within(p).findByRole('button', { name: 'In progress' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Not now' }));
     await waitFor(() =>
       expect(calls.at(-1)?.body).toEqual({ baseVersion: 1, status: 'in_progress' }),
     );
@@ -588,7 +589,7 @@ describe('autosave per field', () => {
     const title = await titleBox();
     expect(title).toHaveAttribute('readonly');
     const p = await panel();
-    expect(within(p).getByLabelText('Status')).toBeDisabled();
+    expect(within(p).getByRole('button', { name: 'To do' })).toBeDisabled();
     expect(within(p).getByLabelText('Due')).toBeDisabled();
     await userEvent.click(within(p).getByRole('button', { name: /Actions for/ }));
     expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual([
@@ -606,7 +607,7 @@ describe('autosave per field', () => {
     });
     const { calls } = taskServer([routine]);
     renderAt(`/s/${S}/tasks/${routine.id}`);
-    await chooseOption(await within(await panel()).findByLabelText('Status'), 'Done');
+    await userEvent.click(await within(await panel()).findByRole('button', { name: 'Done' }));
     const dialog = await screen.findByRole('dialog', { name: 'Next due date' });
     expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('radio', { name: /Pick a date/ }));
@@ -1688,7 +1689,7 @@ describe('overdue reschedule (2026-12-30)', () => {
     await userEvent.click(await within(p).findByRole('button', { name: /^Tomorrow/ }));
     await waitFor(() => expect(patches(calls)).toHaveLength(1));
     // another change after the move (version 3)
-    await chooseOption(within(p).getByLabelText('Status'), 'In progress');
+    await userEvent.click(within(p).getByRole('button', { name: 'In progress' }));
     await waitFor(() => expect(patches(calls)).toHaveLength(2));
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() =>

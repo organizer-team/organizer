@@ -50,6 +50,10 @@ function eventServer(
     http.get(`${API}/api/events/:id/links`, () =>
       HttpResponse.json({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
     ),
+    http.get(`${API}/api/events/:id/time-log`, () => HttpResponse.json({ log: null })),
+    http.get(`${API}/api/spaces/:id/tasks`, () =>
+      HttpResponse.json({ items: [], nextCursor: null }),
+    ),
     http.get(`${API}/api/spaces/:id/members`, () =>
       HttpResponse.json({
         members: [
