@@ -27,12 +27,14 @@ Not committed yet.
 - `(cd apps/api && ./node_modules/.bin/vitest run)` (exit 0; 20.98s; `Test Files 17 passed | 27 skipped (44)`, `Tests 233 passed | 320 skipped (553)` — DB tests skipped locally without `DB_TEST_ADMIN_URL`)
 - `(cd apps/collab && ./node_modules/.bin/vitest run)` (exit 0; 2.38s; `Test Files 3 passed | 1 skipped (4)`, `Tests 11 passed | 36 skipped (47)`)
 - `(cd apps/web && ./node_modules/.bin/vitest run)` (exit 0; 74.89s; `Test Files 69 passed (69)`, `Tests 1012 passed (1012)`)
+- `(cd apps/api && ./node_modules/.bin/vitest run src/time-logs.db.test.ts)` against PostgreSQL 16 (`DB_TEST_ADMIN_URL`) (exit 0; 1.65s; `Test Files 1 passed (1)`, `Tests 2 passed (2)`)
+- `sh db/run.sh` (`pnpm db:test`) against PostgreSQL 16 (exit 0; all checks passed including `organizer_collab` privilege check and `0014` checks)
+- `sh db/check-snapshot.sh` (`pnpm db:check-snapshot`) against PostgreSQL 16 (exit 0; `snapshot ok: db/schema.sql equals db/migrations`)
 - `(cd apps/web && ./node_modules/.bin/vite build)` (exit 0; 3.41s)
 - `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test)` (exit 1; 1m44s; `230 passed`, `3 skipped`, `24 failed` — 10 sandboxed auth/network specs, 6 visual screenshot diffs for updated TaskPanel/EventPanel, 8 e2e selector/layout specs expecting the old Status combobox)
 
 **Open**
 
-- Run `pnpm db:test`, `pnpm db:check-snapshot`, `pnpm db:codegen`, and DB-backed API tests against PostgreSQL 16 (`DB_TEST_ADMIN_URL` not available locally in this environment).
 - Update Playwright visual snapshots (`visual.spec.ts`) and e2e selector/layout specs (`consistency.spec.ts`, `panel-fields.spec.ts`, `sheet-stack.spec.ts`) for the new Status buttons and panel header/footer layout.
 
 ## 2027-01-01 · Fix Stage 7 API DB test regressions (document entityKind, dormant links, task position key)

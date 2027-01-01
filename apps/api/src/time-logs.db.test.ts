@@ -51,10 +51,16 @@ describe.skipIf(!adminUrl)('time-logs routes (with PostgreSQL)', () => {
   let spaceId: string;
 
   async function sign(claims: JWTPayload): Promise<string> {
-    return new SignJWT(claims)
+    return new SignJWT({
+      azp: 'organizer',
+      typ: 'Bearer',
+      resource_access: { organizer: { roles: ['user'] } },
+      ...claims,
+    })
       .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
       .setIssuer(ISS)
-      .setAudience('organizer-api')
+      .setAudience('organizer')
+      .setIssuedAt()
       .setExpirationTime('5m')
       .sign(privateKey);
   }
@@ -97,8 +103,9 @@ describe.skipIf(!adminUrl)('time-logs routes (with PostgreSQL)', () => {
     const config = loadConfig({
       DATABASE_URL: urlFor(adminUrl!, DB_NAME, { name: LOGIN, password: PASSWORD }),
       OIDC_ISSUER: ISS,
-      OIDC_AUDIENCE: 'organizer-api',
+      OIDC_AUDIENCE: 'organizer',
       WEB_ORIGIN: WEB,
+      WEB_BASE_URL: WEB,
       PORT: '0',
     });
     app = await buildApp({
@@ -140,9 +147,9 @@ describe.skipIf(!adminUrl)('time-logs routes (with PostgreSQL)', () => {
   it('creates, lists, updates, and deletes task time logs', async () => {
     const taskRes = await app.inject({
       method: 'POST',
-      url: `/api/spaces/${spaceId}/tasks`,
+      url: '/api/tasks',
       headers: auth(aliceToken),
-      payload: { title: 'Write Stage 8', home: 'tasks' },
+      payload: { spaceId, title: 'Write Stage 8', home: 'tasks' },
     });
     expect(taskRes.statusCode).toBe(201);
     const taskId = (taskRes.json() as { id: string }).id;
@@ -207,30 +214,31 @@ describe.skipIf(!adminUrl)('time-logs routes (with PostgreSQL)', () => {
   it('enforces strict 1-to-1 event <-> task time logging', async () => {
     const task1Res = await app.inject({
       method: 'POST',
-      url: `/api/spaces/${spaceId}/tasks`,
+      url: '/api/tasks',
       headers: auth(aliceToken),
-      payload: { title: 'Task A', home: 'tasks' },
+      payload: { spaceId, title: 'Task A', home: 'tasks' },
     });
     const task1Id = (task1Res.json() as { id: string }).id;
 
     const task2Res = await app.inject({
       method: 'POST',
-      url: `/api/spaces/${spaceId}/tasks`,
+      url: '/api/tasks',
       headers: auth(aliceToken),
-      payload: { title: 'Task B', home: 'tasks' },
+      payload: { spaceId, title: 'Task B', home: 'tasks' },
     });
     const task2Id = (task2Res.json() as { id: string }).id;
 
     const eventRes = await app.inject({
       method: 'POST',
-      url: `/api/spaces/${spaceId}/events`,
+      url: '/api/events',
       headers: auth(aliceToken),
       payload: {
+        spaceId,
         title: 'Focus Block',
         home: 'calendar',
         allDay: false,
-        startLocal: '2026-12-30T14:00:00',
-        endLocal: '2026-12-30T15:00:00',
+        startLocal: '2026-12-30T14:00',
+        endLocal: '2026-12-30T15:00',
         timezone: 'UTC',
       },
     });

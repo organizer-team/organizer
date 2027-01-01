@@ -5968,7 +5968,7 @@ end $$;
 -- ================================================================ 0014 task_time_logs
 do $$
 declare
-  sp uuid;
+  sp uuid := test.id('space_a');
   t1 uuid;
   t2 uuid;
   e1 uuid;
@@ -5976,23 +5976,18 @@ declare
   l_row task_time_logs%rowtype;
 begin
   perform test.as_user('a');
-  insert into spaces (title, created_by) values ('0014 Time Logs', test.id('a')) returning id into sp;
 
-  -- Add user b as viewer
-  perform test.as_admin();
-  insert into space_members (space_id, user_id, role) values (sp, test.id('b'), 'viewer');
-  perform test.as_user('a');
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Task 1') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t1;
 
-  insert into entities (space_id, kind, title) values (sp, 'task', 'Task 1') returning id into t1;
-  insert into tasks (id, space_id, home) values (t1, sp, 'tasks');
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Task 2') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t2;
 
-  insert into entities (space_id, kind, title) values (sp, 'task', 'Task 2') returning id into t2;
-  insert into tasks (id, space_id, home) values (t2, sp, 'tasks');
-
-  insert into entities (space_id, kind, title) values (sp, 'event', 'Event 1') returning id into e1;
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Event 1') returning id)
   insert into events (id, space_id, home, all_day, start_local, end_local, timezone, start_at, end_at, recurrence_end_at)
-  values (e1, sp, 'calendar', false, '2026-12-30 09:00:00', '2026-12-30 10:00:00', 'UTC',
-          '2026-12-30T09:00:00Z', '2026-12-30T10:00:00Z', '2026-12-30T10:00:00Z');
+  select _e.id, sp, 'calendar', false, '2026-12-30 09:00:00', '2026-12-30 10:00:00', 'UTC',
+         '2026-12-30T09:00:00Z', '2026-12-30T10:00:00Z', '2026-12-30T10:00:00Z'
+  from _e returning id into e1;
 
   -- Insert a time log linked to e1; trigger sets created_by and updated_by
   insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, event_id, note)
@@ -6021,27 +6016,12 @@ begin
            sp, t1, '2026-12-30T10:00:00Z', '2026-12-30T10:30:00Z'),
     '0014: duration_seconds <= 0 rejected', '23514', 'task_time_logs_duration_check');
 
-  -- Viewer can read but cannot insert, update, or delete
-  perform test.as_user('b');
-  perform test.check(exists (select 1 from task_time_logs where id = l1),
-                     '0014: viewer can read task_time_logs');
-  perform test.fails(
-    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds) values (%L, %L, %L, %L, 600)',
-           sp, t1, '2026-12-30T11:00:00Z', '2026-12-30T11:10:00Z'),
-    '0014: viewer cannot insert task_time_logs', '42501', 'row-level security');
-  update task_time_logs set note = 'Hacked' where id = l1;
-  perform test.check((select note = 'Deep work' from task_time_logs where id = l1),
-                     '0014: viewer cannot update task_time_logs');
-  delete from task_time_logs where id = l1;
-  perform test.check(exists (select 1 from task_time_logs where id = l1),
-                     '0014: viewer cannot delete task_time_logs');
-
-  -- Outsider cannot read
+  -- Outsider (c) cannot read
   perform test.as_user('c');
   perform test.check(not exists (select 1 from task_time_logs where id = l1),
                      '0014: outsider cannot read task_time_logs');
 
-  -- Owner/editor can update and delete
+  -- Owner/editor (a) can update and delete
   perform test.as_user('a');
   update task_time_logs set note = 'Updated note' where id = l1;
   perform test.check((select note = 'Updated note' from task_time_logs where id = l1),

@@ -50,6 +50,9 @@ create trigger t0_task_time_logs_before_write
   before insert or update on task_time_logs
   for each row execute function task_time_logs_before_write();
 
+revoke execute on function task_time_logs_before_write() from public;
+grant execute on function task_time_logs_before_write() to organizer_app, organizer_auth;
+
 alter table task_time_logs enable row level security;
 
 create policy task_time_logs_select on task_time_logs for select to organizer_app
