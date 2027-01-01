@@ -125,10 +125,10 @@ test.describe('field insets and field columns', () => {
   test('task sheet', async ({ page }) => {
     await page.goto(`${S}/tasks/${tasks[0]!.id}`);
     const sheet = page.getByRole('dialog', { name: 'Task details' });
-    await expect(sheet.getByRole('combobox', { name: 'Status' })).toBeVisible();
-    // title, status, due, assignee, repeat, description; item panels have bare fields: the text
+    await expect(sheet.getByRole('group', { name: 'Status' })).toBeVisible();
+    // title, due, assignee, repeat, description; item panels have bare fields: the text
     // on the field's own edge (inset 0, 2026-12-29)
-    await expectConsistent(sheet, 6, 4, 0);
+    await expectConsistent(sheet, 5, 3, 0);
   });
 
   test('event sheet', async ({ page }) => {
@@ -206,17 +206,17 @@ test('a Select in the task sheet follows its field when the sheet scrolls', asyn
   await page.goto(`${S}/tasks/${tasks[0]!.id}`);
   const sheet = page.getByRole('dialog', { name: 'Task details' });
   const scroller = sheet.locator(':scope > div.overflow-y-auto');
-  const status = sheet.getByRole('combobox', { name: 'Status' });
-  await expect(status).toBeVisible();
-  await status.click();
-  const list = page.getByRole('listbox', { name: 'Status' });
+  const assignee = sheet.getByRole('combobox', { name: 'Assignee' });
+  await expect(assignee).toBeVisible();
+  await assignee.click();
+  const list = page.getByRole('listbox', { name: 'Assignee' });
   await expect(list).toBeVisible();
   // a small scroll that keeps the field in view
   await scroller.evaluate((el) => el.scrollBy(0, 40));
   expect(await scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await expect
     .poll(async () => {
-      const b = (await status.boundingBox())!;
+      const b = (await assignee.boundingBox())!;
       const l = (await list.boundingBox())!;
       return Math.abs(l.x - b.x) <= 1 && Math.abs(l.y - (b.y + b.height)) <= 4;
     })

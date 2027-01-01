@@ -275,7 +275,7 @@ test.describe('phone (390 px), panels and lists', () => {
   test('task panel', async ({ page }) => {
     await open(page, `${S}/tasks/${tasks[1]!.id}`, 'Tasks');
     await expect(
-      page.getByRole('dialog', { name: 'Task details' }).getByRole('combobox', { name: 'Status' }),
+      page.getByRole('dialog', { name: 'Task details' }).getByRole('group', { name: 'Status' }),
     ).toBeVisible();
     await snap(page, 'task-panel-390');
   });

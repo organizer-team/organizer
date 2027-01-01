@@ -38,7 +38,7 @@ const textX = (field: Locator) =>
 async function openTask(page: Page) {
   await page.goto(`${S}/tasks/${task.id}`);
   const sheet = page.getByRole('dialog', { name: 'Task details' });
-  await expect(sheet.getByRole('combobox', { name: 'Status' })).toBeVisible();
+  await expect(sheet.getByRole('group', { name: 'Status' })).toBeVisible();
   return sheet;
 }
 
@@ -53,10 +53,10 @@ for (const [width, height] of [[390, 844]] as const)
     }) => {
       const sheet = await openTask(page);
       const title = sheet.getByLabel('Title');
-      const status = sheet.getByRole('combobox', { name: 'Status' });
+      const assignee = sheet.getByRole('combobox', { name: 'Assignee' });
       const description = sheet.getByPlaceholder('Add a description');
       const x = await textX(title);
-      expect(await textX(status)).toBe(x);
+      expect(await textX(assignee)).toBe(x);
       expect(await textX(description)).toBe(x);
     });
   });
@@ -68,9 +68,9 @@ test.describe('1440 px', () => {
     page,
   }) => {
     const sheet = await openTask(page);
-    const status = sheet.getByRole('combobox', { name: 'Status' });
+    const assignee = sheet.getByRole('combobox', { name: 'Assignee' });
     const look = () =>
-      status.evaluate((el) => {
+      assignee.evaluate((el) => {
         const cs = getComputedStyle(el);
         return {
           border: cs.borderLeftColor,
@@ -86,12 +86,12 @@ test.describe('1440 px', () => {
       expect(state.shadow).toBe('none');
     };
     expectSeamless(await look());
-    await status.hover();
+    await assignee.hover();
     expectSeamless(await look());
-    await status.focus();
+    await assignee.focus();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
-    await expect(status).toBeFocused();
+    await expect(assignee).toBeFocused();
     expectSeamless(await look());
   });
 

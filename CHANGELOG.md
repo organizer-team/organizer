@@ -31,11 +31,13 @@ Not committed yet.
 - `sh db/run.sh` (`pnpm db:test`) against PostgreSQL 16 (exit 0; all checks passed including `organizer_collab` privilege check and `0014` checks)
 - `sh db/check-snapshot.sh` (`pnpm db:check-snapshot`) against PostgreSQL 16 (exit 0; `snapshot ok: db/schema.sql equals db/migrations`)
 - `(cd apps/web && ./node_modules/.bin/vite build)` (exit 0; 3.41s)
-- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test)` (exit 1; 1m44s; `230 passed`, `3 skipped`, `24 failed` — 10 sandboxed auth/network specs, 6 visual screenshot diffs for updated TaskPanel/EventPanel, 8 e2e selector/layout specs expecting the old Status combobox)
+- `(cd apps/web && ./node_modules/.bin/tsc -p tsconfig.json && ./node_modules/.bin/tsc -p tsconfig.node.json)` (exit 0)
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/consistency.spec.ts e2e/panel-fields.spec.ts e2e/sheet-stack.spec.ts)` (exit 0; 20.6s; `19 passed`)
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" ./node_modules/.bin/playwright test e2e/visual.spec.ts --update-snapshots)` (exit 0; 40.5s; `60 passed`, regenerated 6 panel/date-picker snapshots)
 
 **Open**
 
-- Update Playwright visual snapshots (`visual.spec.ts`) and e2e selector/layout specs (`consistency.spec.ts`, `panel-fields.spec.ts`, `sheet-stack.spec.ts`) for the new Status buttons and panel header/footer layout.
+- None.
 
 ## 2027-01-01 · Fix Stage 7 API DB test regressions (document entityKind, dormant links, task position key)
 
