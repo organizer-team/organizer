@@ -631,7 +631,7 @@ function TimeFields({
     }
   };
   const dateBox = 'min-w-0 flex-[1_1_9rem]';
-  const timeBox = 'w-auto flex-none';
+  const timeBox = 'w-[6.75rem] flex-none';
   const complete = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && Number(v.slice(0, 4)) >= 1000;
   const time = (v: string) => /^\d{2}:\d{2}$/.test(v);
   const showEnd = !times.allDay || !sameDay;

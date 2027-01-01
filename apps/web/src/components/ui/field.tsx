@@ -4,9 +4,13 @@ import {
   useCallback,
   useLayoutEffect,
   useRef,
+  useState,
+  type ChangeEvent,
   type ComponentProps,
   type ReactNode,
 } from 'react';
+import { useDateTimeFormat } from '../../lib/dates.ts';
+import { formatTime } from '../../lib/time.ts';
 import { cn } from '../../lib/utils.ts';
 
 /**
@@ -222,12 +226,88 @@ export const TitleArea = forwardRef<HTMLTextAreaElement, TitleAreaProps>(functio
 
 type DateProps = Omit<TextInputProps, 'type' | 'icon' | 'variant'> & { showIcon?: boolean };
 
-/** A time field (`HH:mm`). */
+function parseTimeText(raw: string): string | null {
+  const s = raw.trim().replace(/\u00a0/g, ' ');
+  const m12 = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(s);
+  if (m12) {
+    let h = Number(m12[1]);
+    const min = m12[2] !== undefined ? Number(m12[2]) : 0;
+    if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+    const ampm = m12[3]!.toLowerCase();
+    if (ampm === 'am') h = h === 12 ? 0 : h;
+    else h = h === 12 ? 12 : h + 12;
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  }
+  const m24 = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (m24) {
+    const h = Number(m24[1]);
+    const min = Number(m24[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function formatTimeValue(val: string, timeFormat: '24h' | '12h'): string {
+  if (!/^\d{2}:\d{2}$/.test(val)) return val;
+  return formatTime(`2000-01-01T${val}`, timeFormat).replace(/\u00a0/g, ' ');
+}
+
+/** A time field (`HH:mm`), formatted according to the user's `timeFormat` (`24h` or `12h`). */
 export const TimeInput = forwardRef<HTMLInputElement, DateProps>(function TimeInput(
-  { showIcon = false, ...props },
+  { showIcon = false, value, onChange, onBlur, onFocus, ...props },
   ref,
 ) {
-  return <TextInput ref={ref} type="time" icon={showIcon ? <Clock /> : undefined} {...props} />;
+  const { timeFormat } = useDateTimeFormat();
+  const strVal = typeof value === 'string' ? value : '';
+  const formatted = formatTimeValue(strVal, timeFormat);
+  const [text, setText] = useState(formatted);
+  const [focused, setFocused] = useState(false);
+  const [shown, setShown] = useState(formatted);
+
+  if (shown !== formatted) {
+    setShown(formatted);
+    if (!focused) setText(formatted);
+  }
+
+  return (
+    <TextInput
+      ref={ref}
+      type="text"
+      inputMode="numeric"
+      autoComplete="off"
+      icon={showIcon ? <Clock /> : undefined}
+      placeholder={timeFormat === '12h' ? '2:00 PM' : '14:00'}
+      value={text}
+      onFocus={(e) => {
+        setFocused(true);
+        onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        setFocused(false);
+        const parsed = parseTimeText(text);
+        if (parsed) {
+          setText(formatTimeValue(parsed, timeFormat));
+        } else {
+          setText(formatted);
+        }
+        onBlur?.(e);
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        setText(next);
+        const parsed = parseTimeText(next);
+        if (parsed && onChange) {
+          const synthetic = Object.create(e, {
+            target: { value: Object.assign({}, e.target, { value: parsed }) },
+            currentTarget: { value: Object.assign({}, e.currentTarget, { value: parsed }) },
+          }) as ChangeEvent<HTMLInputElement>;
+          onChange(synthetic);
+        }
+      }}
+      {...props}
+    />
+  );
 });
 
 /** A search field: the magnifier 12 px inside the left edge. */

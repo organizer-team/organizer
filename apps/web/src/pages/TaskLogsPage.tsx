@@ -11,39 +11,36 @@ import {
   useUpdateTaskTimeLog,
 } from '../api/time-logs.ts';
 import { TimeLogDialog, type TimeLogSubmitValues } from '../components/task/TimeLogDialog.tsx';
+import { useInTopBar } from '../components/TopBarSlot.tsx';
 import { Button } from '../components/ui/button.tsx';
+import { formatDateFull, formatTime24, todayLocal, useDateTimeFormat } from '../lib/dates.ts';
+import { formatRange, nb } from '../lib/format.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { formatDuration } from '../lib/time-log-calc.ts';
+import { TopBarTitle } from './PageHeader.tsx';
 
 function formatLogRange(startedAt: string, endedAt: string): string {
   const s = new Date(startedAt);
   const e = new Date(endedAt);
   if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return `${startedAt} – ${endedAt}`;
-  const dateFmt = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-  const timeFmt = new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  const sameDay =
-    s.getFullYear() === e.getFullYear() &&
-    s.getMonth() === e.getMonth() &&
-    s.getDate() === e.getDate();
-  if (sameDay) {
-    return `${dateFmt.format(s)} · ${timeFmt.format(s)} – ${timeFmt.format(e)}`;
+  const sDate = formatDateFull(todayLocal(s));
+  const eDate = formatDateFull(todayLocal(e));
+  const sTime = formatTime24(s);
+  const eTime = formatTime24(e);
+  if (sDate === eDate) {
+    return `${sDate} · ${formatRange(sTime, eTime)}`;
   }
-  return `${dateFmt.format(s)} ${timeFmt.format(s)} – ${dateFmt.format(e)} ${timeFmt.format(e)}`;
+  return formatRange(nb(`${sDate} ${sTime}`), nb(`${eDate} ${eTime}`));
 }
 
 export function TaskLogsPage() {
   useDocumentTitle('Task logs');
+  useDateTimeFormat();
   const { spaceId = '', taskId = '' } = useParams();
   const taskQ = useTask(taskId);
   const logsQ = useTaskTimeLogs(taskId);
   const canEdit = useCanEdit(spaceId);
+  const inTopBar = useInTopBar();
   const createLog = useCreateTaskTimeLog(spaceId, taskId);
   const updateLog = useUpdateTaskTimeLog(spaceId, taskId);
   const deleteLog = useDeleteTaskTimeLog(spaceId, taskId);
@@ -83,6 +80,7 @@ export function TaskLogsPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6 sm:px-6">
+      <TopBarTitle>Time logs · {taskTitle}</TopBarTitle>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <Link
@@ -92,9 +90,13 @@ export function TaskLogsPage() {
             <ArrowLeft aria-hidden="true" className="size-4" />
             Back to task
           </Link>
-          <h1 className="truncate font-heading text-2xl font-semibold text-heading">
-            Time logs · {taskTitle}
-          </h1>
+          {inTopBar ? (
+            <h1 className="sr-only">Time logs · {taskTitle}</h1>
+          ) : (
+            <h1 className="truncate font-heading text-2xl font-semibold text-heading">
+              Time logs · {taskTitle}
+            </h1>
+          )}
           <p className="flex items-center gap-1.5 text-sm text-muted">
             <Clock aria-hidden="true" className="size-4" />
             <span>Total logged:</span>

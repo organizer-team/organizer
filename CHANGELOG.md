@@ -1,5 +1,39 @@
 # Changelog
 
+## 2027-01-01 · Stage 11 web fixes: due-date Done grouping, mobile headers, date/time formatting, floating DatePicker, Calendar jump-to-date, and Tasks/Container polish
+
+Not committed yet.
+
+**Changes**
+
+- **(61) Tasks Done due-date grouping (`apps/web/src/pages/TasksPage.tsx`, `TasksPage.test.tsx`):** expanded completed routine occurrences once at the top of `buildGroupTree` using the completion date (`lastCompletedAt`, falling back to `dueDate`) so completed occurrences are grouped under their own date without duplicating into `Today > Done` or `Tomorrow > Done`.
+- **(62) Compact task row alignment on narrow screens (`apps/web/src/pages/TasksPage.tsx`, `TasksPage.test.tsx`):** switched compact `TaskRow` on narrow viewports to single-row `items-center` grid (`[grid-template-areas:'check_main_menu']`) so the title stays vertically centered with the drag handle, checkbox, and `...` button.
+- **(63) Remove duplicated page titles on narrow screens (`apps/web/src/pages/PageHeader.tsx`, `PageHeader.test.tsx`, `DeletedSpacesPage.tsx`, `PlaceholderPage.tsx`, `TaskLogsPage.tsx`):** when `useInTopBar()` is true and the page title is not editable (`!titleEditor`), render `<h1 className="sr-only">` instead of a visible duplicate heading while keeping actions, subtitles, and editable titles visible.
+- **(64) Document status dot & `...` button in mobile top bar (`apps/web/src/pages/DocumentPage.tsx`, `DocumentPage.test.tsx`):** on narrow viewports, moved `DocumentStatus`, `PresenceAvatars`, and `DocumentMenu` into the right side of the top bar via `TopBarPortal`, removing the extra row below; active textual statuses (`Saving…`, `Reconnecting…`, etc.) temporarily replace the breadcrumbs.
+- **(65) Consistent user Date/Time formatting (`apps/web/src/lib/dates.ts`, `time.ts`, `inbox-meta.ts`, `format.test.ts`, `components/ui/field.tsx`, `date-picker.tsx`, `EventPanel.tsx`, `TaskPanel.tsx`, `TimeLogDialog.tsx`, `AgendaPage.tsx`, `CalendarPage.tsx`, `TaskLogsPage.tsx`):** audited and updated date/time display and `TimeInput`/`DatePicker` formatting to follow `preferences.dateFormat` (`dmy` / `mdy` / `iso`) and `preferences.timeFormat` (`24h` / `12h`).
+- **(66) Direct date picker on Calendar (`apps/web/src/pages/CalendarPage.tsx`, `CalendarPage.test.tsx`):** added a compact `DatePicker` (`Jump to date`) in the Calendar toolbar on mobile and desktop.
+- **(67) Floating overlay DatePicker everywhere (`apps/web/src/components/ui/date-picker.tsx`, `date-picker.test.tsx`, `AskDateDialog.test.tsx`):** removed inline expansion so `DatePicker` always opens in a floating portalled `Popover` (`z-[60]`) with Escape and outside-click dismiss.
+- **(68) Archive & Delete in Tasks row menu (`apps/web/src/pages/TasksPage.tsx`, `TasksPage.test.tsx`):** added `Archive` and `Delete` actions (with 5 s Undo toasts, hidden for viewers) to `TaskRowMenu`.
+- **(69) Compact horizontal `GROUP BY` chips (`apps/web/src/components/task/GroupPanel.tsx`, `TasksPage.test.tsx`):** redesigned `GroupPanelContent` as a compact horizontal pill-chip layout with a vertical separator between active and inactive chips, preserving drag-and-drop and keyboard/click reordering.
+- **(70) Single-column Area/Project detail on medium screens (`apps/web/src/pages/ContainerPage.tsx`, `ContainerPage.test.tsx`):** raised the 2-column grid breakpoint from `lg:` to `xl:`.
+- Updated Playwright e2e locators and visual snapshots (`apps/web/e2e/*.spec.ts`, `apps/web/e2e/__screenshots__/visual.spec.ts/*.png`) for the new `dmy`/`24h` defaults, floating `DatePicker`, and narrow-screen headers.
+
+**Verified**
+
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm typecheck` (exit 0; all workspace typechecks passed)
+- `pnpm format:check` (exit 0; all files formatted)
+- `pnpm --filter @organizer/tokens test` (exit 0; 295ms; `Test Files 1 passed (1)`, `Tests 140 passed (140)`)
+- `pnpm --filter @organizer/web build` (exit 0)
+- `SKIP_DB_TESTS=1 pnpm test` (exit 0; all workspaces passed; `@organizer/web`: 62.88s, `Test Files 71 passed (71)`, `Tests 1040 passed (1040)`)
+- `pnpm --filter @organizer/web exec playwright test e2e/panel-fields.spec.ts e2e/date-picker.spec.ts e2e/agenda-calendar.spec.ts e2e/calendar-grid.spec.ts e2e/calendar-grid-touch.spec.ts e2e/calendar-touch.spec.ts e2e/event-panel.spec.ts` (exit 0; 19.9s; `37 passed`)
+- `pnpm --filter @organizer/web exec playwright test e2e/visual.spec.ts --update-snapshots` (exit 0; 44.1s; `60 passed`)
+- `pnpm --filter @organizer/web e2e` (sandboxed: `248 passed, 3 skipped, 10 failed` where the 10 OIDC failures were caused by sandbox offline state) + `pnpm --filter @organizer/web exec playwright test e2e/auth.spec.ts e2e/offline-session.spec.ts e2e/session-again.spec.ts` outside sandbox (exit 0; 14.3s; `17 passed`). All 258/258 runnable e2e tests passed.
+
+**Open**
+
+- Minor reviewer note: `mode` prop on `DatePickerProps` in `apps/web/src/components/ui/date-picker.tsx` is kept for backwards compatibility and can be removed in a follow-up.
+
 ## 2027-01-01 · Update Playwright e2e mocks for task completion and time-log schema fields
 
 Not committed yet.

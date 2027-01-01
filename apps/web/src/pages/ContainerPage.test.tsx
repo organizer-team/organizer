@@ -138,7 +138,8 @@ describe('Project page', () => {
     expect(docs.parentElement).toBe(events.parentElement);
     expect(docs.parentElement).not.toBe(tasks.parentElement);
     expect(docs.parentElement?.parentElement).toBe(tasks.parentElement);
-    expect(tasks.parentElement?.className).toContain('lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]');
+    expect(tasks.parentElement?.className).toContain('xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]');
+    expect(tasks.parentElement?.className).not.toContain('lg:grid-cols');
   });
 
   it('quick add: POST /api/tasks with linkTo the project', async () => {

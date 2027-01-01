@@ -352,7 +352,7 @@ function ContainerContent({ kind, base }: { kind: ContainerKind; base: string })
         />
       )}
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
         {(filter === 'all' || filter === 'task') && (
           <ItemSection
             title="Tasks"

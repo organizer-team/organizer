@@ -40,6 +40,7 @@ import { RecurringScopeDialog } from '../components/event/RecurringScopeDialog.t
 import type { EventPrefill } from '../components/event/EventPanel.tsx';
 import { eventPanelUrl, PanelLayout, usePanelLink } from '../components/task/PanelLayout.tsx';
 import { Button, HeaderAction } from '../components/ui/button.tsx';
+import { DatePicker } from '../components/ui/date-picker.tsx';
 import {
   bandItems,
   daysFrom,
@@ -294,6 +295,14 @@ function CalendarContent({ base }: { base: string }) {
         <Button variant="ghost" size="icon" aria-label="Next" onClick={() => step(1)}>
           <ChevronRight aria-hidden="true" />
         </Button>
+        <DatePicker
+          aria-label="Jump to date"
+          compact
+          clearable={false}
+          value={date}
+          onValueChange={(v) => v && go({ date: v })}
+          className="w-36"
+        />
         {/* the range is announced on every step; the visible title is the month (Calendar.dc.html) */}
         <h2 aria-live="polite" className="sr-only">
           {title}

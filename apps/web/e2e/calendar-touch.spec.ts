@@ -37,7 +37,7 @@ async function openDay(page: Page) {
     events: [e2eEvent(1, 'Dentist', `${d}T09:00`, `${d}T10:00`)],
   });
   await page.goto(`/s/${FAMILY}/calendar?view=day&date=${d}`);
-  const block = page.getByRole('button', { name: /^Dentist\s*,\s*9:00\sAM/ });
+  const block = page.getByRole('button', { name: /^Dentist\s*,\s*09:00/ });
   await expect(block).toBeVisible();
   const cdp = await page.context().newCDPSession(page);
   return { api, block, cdp, d };
@@ -49,12 +49,10 @@ async function center(page: Page, locator: ReturnType<Page['locator']>): Promise
 }
 /** A point of empty time in the day column (at `hour`), right of the event. */
 async function slot(page: Page, d: string, hour: number): Promise<Point> {
-  const label = new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+  const dt = new Date(`${d}T00:00:00Z`);
+  const w = dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const m = dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  const label = `${w}, ${dt.getUTCDate()} ${m}`;
   const box = await page.getByRole('group', { name: label }).boundingBox();
   if (!box) throw new Error('no column');
   return { x: box.x + box.width / 2, y: box.y + hour * HOUR + 4 };

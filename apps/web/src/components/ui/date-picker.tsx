@@ -1,4 +1,4 @@
-import type { MeResponse } from '@organizer/shared';
+import type { DateFormat, MeResponse } from '@organizer/shared';
 import { QueryClientContext } from '@tanstack/react-query';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import {
@@ -17,7 +17,13 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { meKey } from '../../api/hooks.ts';
-import { todayLocal } from '../../lib/dates.ts';
+import {
+  formatWeekdayDate,
+  getDateTimeFormat,
+  todayLocal,
+  useDateTimeFormat,
+} from '../../lib/dates.ts';
+import { useTopLayer } from '../../lib/layers.ts';
 import {
   addDays,
   addMonths,
@@ -28,7 +34,6 @@ import {
 } from '../../lib/time.ts';
 import { cn } from '../../lib/utils.ts';
 import { fieldFrame, fieldPad, fieldSize } from './field.tsx';
-import { useLayer } from './layer.tsx';
 
 /*
  * The app's one date field (2026-12-30, decision 71): no native `type=date` anywhere. A text field
@@ -45,48 +50,29 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const VIEWPORT_MARGIN = 8;
 const GAP = 4;
 
-function localeOrder(): ('day' | 'month' | 'year')[] {
-  const parts = new Intl.DateTimeFormat(undefined, {
-    numberingSystem: 'latn',
-    calendar: 'gregory',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(2030, 0, 16));
-  const order = parts
-    .map((p) => p.type)
-    .filter((t): t is 'day' | 'month' | 'year' => t === 'day' || t === 'month' || t === 'year');
-  return order.length === 3 ? order : ['month', 'day', 'year'];
+function formatOrder(fmt: DateFormat): ('day' | 'month' | 'year')[] {
+  if (fmt === 'iso') return ['year', 'month', 'day'];
+  if (fmt === 'mdy') return ['month', 'day', 'year'];
+  return ['day', 'month', 'year'];
 }
 
-/** `YYYY-MM-DD` in the device locale's numeric date format. */
-export function formatDateField(iso: string): string {
+/** `YYYY-MM-DD` in the user's configured numeric date format (`dmy`, `mdy`, or `iso`). */
+export function formatDateField(
+  iso: string,
+  fmt: DateFormat = getDateTimeFormat().dateFormat,
+): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Intl.DateTimeFormat(undefined, {
-    numberingSystem: 'latn',
-    calendar: 'gregory',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date(y!, m! - 1, d!));
+  if (fmt === 'iso') return iso;
+  const [y, m, d] = iso.split('-');
+  if (fmt === 'mdy') return `${m}/${d}/${y}`;
+  return `${d}.${m}.${y}`;
 }
 
-/** The locale's numeric pattern as a hint: "mm/dd/yyyy", "dd.mm.yyyy". */
-export function datePattern(): string {
-  const names = { day: 'dd', month: 'mm', year: 'yyyy' } as const;
-  return new Intl.DateTimeFormat(undefined, {
-    numberingSystem: 'latn',
-    calendar: 'gregory',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  })
-    .formatToParts(new Date(2030, 0, 16))
-    .map((p) =>
-      p.type === 'literal' ? p.value : ((names as Record<string, string>)[p.type] ?? ''),
-    )
-    .join('');
+/** The configured numeric pattern as a hint: "dd.mm.yyyy", "mm/dd/yyyy", "yyyy-mm-dd". */
+export function datePattern(fmt: DateFormat = getDateTimeFormat().dateFormat): string {
+  if (fmt === 'iso') return 'yyyy-mm-dd';
+  if (fmt === 'mdy') return 'mm/dd/yyyy';
+  return 'dd.mm.yyyy';
 }
 
 const validIso = (y: number, m: number, d: number): string | null => {
@@ -97,17 +83,20 @@ const validIso = (y: number, m: number, d: number): string | null => {
 };
 
 /**
- * Parses a typed date: `YYYY-MM-DD` (any separator), or three numbers in the locale's order (a
- * two-digit year is 20xx). Null when it is not a real date.
+ * Parses a typed date: `YYYY-MM-DD` (any separator), or three numbers in the configured date
+ * format's order (a two-digit year is 20xx). Null when it is not a real date.
  */
-export function parseDateField(text: string): string | null {
+export function parseDateField(
+  text: string,
+  fmt: DateFormat = getDateTimeFormat().dateFormat,
+): string | null {
   const nums = text
     .trim()
     .split(/[^0-9]+/)
     .filter(Boolean);
   if (nums.length !== 3) return null;
   if (nums[0]!.length === 4) return validIso(Number(nums[0]), Number(nums[1]), Number(nums[2]));
-  const order = localeOrder();
+  const order = formatOrder(fmt);
   const v: Record<string, string> = {};
   order.forEach((k, i) => (v[k] = nums[i]!));
   let y = Number(v.year);
@@ -248,13 +237,9 @@ export function DateChoices({
   );
 }
 
-/** "Mon 4 Jan" (a quick choice's hint; device locale, no year). */
+/** "Mon 4 Jan" / "Mon Jan 4" / "Mon 2027-01-04" (respecting `dateFormat`). */
 function weekdayDayMonth(iso: string): string {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
-    .format(new Date(y!, m! - 1, d!))
-    .replace(/[.,]/g, '')
-    .replace(/[ \u202f]/g, '\u00a0');
+  return formatWeekdayDate(iso);
 }
 
 /** The month grid (role grid, roving focus). */
@@ -466,6 +451,7 @@ export function Popover({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const topLayer = useTopLayer();
   const [style, setStyle] = useState<CSSProperties>({ position: 'fixed', top: 0, left: 0 });
   const [side, setSide] = useState<'bottom' | 'top'>('bottom');
   useLayoutEffect(() => {
@@ -529,7 +515,7 @@ export function Popover({
     >
       {children}
     </div>,
-    document.body,
+    topLayer ?? document.body,
   );
 }
 
@@ -591,9 +577,9 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
   ref,
 ) {
   const weekStart = useWeekStart(explicitWeekStart);
-  const layer = useLayer();
-  const inline = (mode ?? (layer ? 'inline' : 'popover')) === 'inline';
-  const [text, setText] = useState(() => formatDateField(value));
+  const { dateFormat } = useDateTimeFormat();
+  void mode;
+  const [text, setText] = useState(() => formatDateField(value, dateFormat));
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const errorId = useId();
@@ -607,15 +593,18 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
     else if (ref) ref.current = el;
   };
 
-  // a new value from outside shows at once (and clears an old error), except over text being
-  // typed: a focused field with edited text keeps it (its blur or Enter commits it)
+  // a new value or dateFormat from outside shows at once (and clears an old error), except over
+  // text being typed: a focused field with edited text keeps it (its blur or Enter commits it)
   const [focused, setFocused] = useState(false);
   const [shown, setShown] = useState(value);
-  if (shown !== value) {
+  const [shownFmt, setShownFmt] = useState(dateFormat);
+  if (shown !== value || shownFmt !== dateFormat) {
+    const prevFormatted = formatDateField(shown, shownFmt);
     setShown(value);
-    const dirty = text.trim() !== formatDateField(shown);
+    setShownFmt(dateFormat);
+    const dirty = text.trim() !== prevFormatted;
     if (!(focused && dirty)) {
-      setText(formatDateField(value));
+      setText(formatDateField(value, dateFormat));
       setError(null);
     }
   }
@@ -771,24 +760,15 @@ export const DatePicker = forwardRef<HTMLInputElement, DatePickerProps>(function
           {error}
         </span>
       )}
-      {calendar &&
-        (inline ? (
-          <div
-            id={calendarId}
-            data-date-inline=""
-            className="mt-2 self-start rounded-[14px] border border-border bg-surface-raised p-3"
-          >
-            {calendar}
-          </div>
-        ) : (
-          <Popover
-            anchor={box}
-            label={`Choose ${aria['aria-label'] ?? 'a date'}`}
-            onLeave={(refocus) => (refocus ? closeCalendar() : setOpen(false))}
-          >
-            <div id={calendarId}>{calendar}</div>
-          </Popover>
-        ))}
+      {calendar && (
+        <Popover
+          anchor={box}
+          label={`Choose ${aria['aria-label'] ?? 'a date'}`}
+          onLeave={(refocus) => (refocus ? closeCalendar() : setOpen(false))}
+        >
+          <div id={calendarId}>{calendar}</div>
+        </Popover>
+      )}
     </div>
   );
 });

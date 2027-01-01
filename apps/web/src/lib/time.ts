@@ -1,5 +1,6 @@
+import type { DateFormat, TimeFormat } from '@organizer/shared';
 import { instantToLocal, localToInstant } from '@organizer/rules';
-import { deviceTimeZone } from './dates.ts';
+import { deviceTimeZone, getDateTimeFormat } from './dates.ts';
 import { nb } from './format.ts';
 
 // Date and wall-clock helpers of the Agenda, the Calendar and the event panel (plan section 5, step 5).
@@ -112,24 +113,34 @@ export function snap(minutes: number, step = 15): number {
   return Math.round(minutes / step) * step;
 }
 
-/** "9:30 AM" of a local date-time. */
-export function formatTime(local: string): string {
-  const h = Number(local.slice(11, 13));
-  const m = local.slice(14, 16);
-  const hour = h % 12 === 0 ? 12 : h % 12;
-  return nb(`${hour}:${m} ${h < 12 ? 'AM' : 'PM'}`);
+/** "09:30" (24h) or "9:30 AM" (12h) of a local date-time (`YYYY-MM-DDTHH:mm` or `HH:mm`). */
+export function formatTime(
+  local: string,
+  fmt: TimeFormat = getDateTimeFormat().timeFormat,
+): string {
+  const timePart = local.length > 5 ? local.slice(11, 16) : local;
+  const h = Number(timePart.slice(0, 2));
+  const m = timePart.slice(3, 5);
+  if (fmt === '12h') {
+    const hour = h % 12 === 0 ? 12 : h % 12;
+    return nb(`${hour}:${m} ${h < 12 ? 'AM' : 'PM'}`);
+  }
+  return `${pad(h)}:${m}`;
 }
 
-/** "Mon, Dec 28" of a date. */
-export function formatDay(date: string): string {
-  return nb(
-    utcDate(date).toLocaleDateString('en-US', {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      timeZone: 'UTC',
-    }),
-  );
+/** "Mon, 28 Dec" (dmy), "Mon, Dec 28" (mdy), or "Mon, 2026-12-28" (iso) of a date. */
+export function formatDay(date: string, fmt: DateFormat = getDateTimeFormat().dateFormat): string {
+  const d = utcDate(date);
+  const weekday = d
+    .toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
+    .replace(/\.$/, '');
+  if (fmt === 'iso') return nb(`${weekday}, ${date}`);
+  const month = d
+    .toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })
+    .replace(/\.$/, '');
+  const day = d.getUTCDate();
+  if (fmt === 'mdy') return nb(`${weekday}, ${month} ${day}`);
+  return nb(`${weekday}, ${day} ${month}`);
 }
 
 /** "December 2026" of a date. */

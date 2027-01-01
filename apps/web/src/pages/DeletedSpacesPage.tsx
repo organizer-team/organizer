@@ -2,18 +2,24 @@ import { Page } from '../components/Page.tsx';
 import { useDocumentTitle } from '../lib/document-title.ts';
 import { useRestoreSpace, useTrashedSpaces } from '../api/people.ts';
 import { formatStamp } from '../components/task/TaskPanel.tsx';
+import { useInTopBar } from '../components/TopBarSlot.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { PageTitle, TopBarTitle } from './PageHeader.tsx';
 
 /** `/spaces/deleted` (SP-*): the trashed spaces I own, with Restore; deleted forever after 30 days. */
 export function DeletedSpacesPage() {
   useDocumentTitle('Deleted spaces');
+  const inTopBar = useInTopBar();
   const trashed = useTrashedSpaces();
   const restore = useRestoreSpace();
   return (
     <Page width="wide">
       <TopBarTitle>Deleted spaces</TopBarTitle>
-      <PageTitle>Deleted spaces</PageTitle>
+      {inTopBar ? (
+        <h1 className="sr-only">Deleted spaces</h1>
+      ) : (
+        <PageTitle>Deleted spaces</PageTitle>
+      )}
       <div className="max-w-[672px]">
         <p className="mt-2 text-sm text-muted">Deleted spaces are removed forever after 30 days.</p>
         {trashed.isPending ? (

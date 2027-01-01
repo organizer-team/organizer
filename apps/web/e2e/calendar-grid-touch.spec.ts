@@ -26,13 +26,12 @@ async function slide(cdp: CDPSession, from: Point, to: Point, steps = 8) {
       y: from.y + ((to.y - from.y) * i) / steps,
     });
 }
-const label = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+const label = (date: string) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  const w = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const m = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  return `${w}, ${d.getUTCDate()} ${m}`;
+};
 async function box(page: Page, l: ReturnType<Page['locator']>) {
   const b = await l.boundingBox();
   if (!b) throw new Error('not visible');

@@ -464,7 +464,7 @@ describe('DocumentPage', () => {
     expect(icon.parentElement).toContainElement(screen.getByLabelText('Title'));
   });
 
-  it('below 600 px the breadcrumb is in the top bar instead of the app name', async () => {
+  it('below 600 px the breadcrumb, status dot, and overflow menu are in the top bar without an extra row below', async () => {
     mockMatchMedia({ width: 390 });
     docServer(sampleDoc());
     renderPage(S, { shell: true });
@@ -478,10 +478,48 @@ describe('DocumentPage', () => {
     expect(within(crumbs).getByText('Trip notes')).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByText('organizer')).toBeNull();
     expect(screen.getAllByRole('navigation', { name: 'Breadcrumb' })).toHaveLength(1);
-    // the chips stay in the page's header row
+    // status dot and overflow menu are in the top bar, not in page-header below
+    expect(within(slot).getByTestId('document-status')).toBeInTheDocument();
     expect(
-      within(screen.getByTestId('page-header')).getByRole('button', { name: 'Add link' }),
-    ).toBeVisible();
+      within(slot).getByRole('button', { name: 'Actions for Trip notes' }),
+    ).toBeInTheDocument();
+    const pageHeader = screen.getByTestId('page-header');
+    expect(within(pageHeader).queryByTestId('document-status')).toBeNull();
+    expect(within(pageHeader).queryByRole('button', { name: 'Actions for Trip notes' })).toBeNull();
+    // the chips stay in the page's header row
+    expect(within(pageHeader).getByRole('button', { name: 'Add link' })).toBeVisible();
+  });
+
+  it('below 600 px a textual connection or save status temporarily replaces the breadcrumb in the top bar', async () => {
+    mockMatchMedia({ width: 390 });
+    docServer(sampleDoc());
+    const { provider } = renderPage(S, { shell: true });
+    expect(await title()).toHaveValue('Trip notes');
+    const slot = screen.getByTestId('top-bar-slot');
+    await within(slot).findByRole('navigation', { name: 'Breadcrumb' });
+
+    // Saving… replaces breadcrumb
+    act(() => provider().unsynced(1));
+    expect(within(slot).getByText('Saving…')).toBeVisible();
+    expect(within(slot).queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+    expect(
+      within(slot).getByRole('button', { name: 'Actions for Trip notes' }),
+    ).toBeInTheDocument();
+
+    // Reconnecting… replaces breadcrumb
+    act(() => {
+      provider().unsynced(0);
+      provider().drop();
+    });
+    expect(within(slot).getByText('Reconnecting…')).toBeVisible();
+    expect(within(slot).queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+
+    // Connected & saved restores breadcrumb
+    await act(async () => {
+      await provider().open();
+    });
+    expect(await within(slot).findByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
+    expect(within(slot).getByTestId('document-status')).toBeInTheDocument();
   });
 
   it('600 px and wider (narrow shell): the breadcrumb stays in the page, the app name in the bar', async () => {

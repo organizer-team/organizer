@@ -51,14 +51,21 @@ import { NameDialog } from '../components/storage/pickers.tsx';
 import { ActionMenu, ActionMenuItem } from '../components/ui/menus.tsx';
 import { Button, HeaderAction } from '../components/ui/button.tsx';
 import { Sheet } from '../components/ui/sheet.tsx';
-import { todayLocal, useDateTimeFormat } from '../lib/dates.ts';
+import {
+  formatDateShort,
+  formatTime24,
+  formatWeekdayDateShort,
+  getDateTimeFormat,
+  todayLocal,
+  useDateTimeFormat,
+} from '../lib/dates.ts';
 import { useListPrefs } from '../lib/list-prefs.ts';
 import { useCanEdit } from '../lib/role.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { useNarrow } from '../lib/breakpoint.ts';
 import { rowControl, rowPadX, rowTap, rowTarget } from '../components/ui/row.tsx';
 import { FilterBar, type ActiveFilter } from '../components/ui/filter-sheet.tsx';
-import { addDays, msUntilMidnight, toLocal } from '../lib/time.ts';
+import { addDays, msUntilMidnight } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { useOptionalSendTo } from '../components/SendToProvider.tsx';
 import type { SendableItem } from '../lib/send-to.ts';
@@ -105,28 +112,30 @@ function dateParts(date: string, opts: Intl.DateTimeFormatOptions) {
   return { weekday: get('weekday'), day: get('day'), month: get('month') };
 }
 
-/** "Tuesday 22 December" (the header; names in the device locale, the mockup's order). */
+/** "Tuesday 22 December" (dmy), "Tuesday December 22" (mdy), or "Tuesday 2026-12-22" (iso). */
 export function longDate(date: string): string {
+  const { dateFormat } = getDateTimeFormat();
   const p = dateParts(date, { weekday: 'long', day: 'numeric', month: 'long' });
+  if (dateFormat === 'iso') return nb(`${p.weekday} ${date}`);
+  if (dateFormat === 'mdy') return nb(`${p.weekday} ${p.month} ${p.day}`);
   return nb(`${p.weekday} ${p.day} ${p.month}`);
 }
 
-/** "Tue 22 Dec" (section headings, shown upper case). */
+/** "Tue 22 Dec" / "Tue Dec 22" / "Tue 2026-12-22" (section headings, shown upper case). */
 export function headingDate(date: string): string {
-  const p = dateParts(date, { weekday: 'short', day: 'numeric', month: 'short' });
-  return nb(`${p.weekday.replace(/\.$/, '')} ${p.day} ${p.month.replace(/\.$/, '')}`);
+  return formatWeekdayDateShort(date);
 }
 
-/** "18 Dec" (an overdue row's date). */
+/** "18 Dec" / "Dec 18" / "2026-12-18" (an overdue row's date). */
 export function shortDate(date: string): string {
-  const p = dateParts(date, { day: 'numeric', month: 'short' });
-  return nb(`${p.day} ${p.month.replace(/\.$/, '')}`);
+  return formatDateShort(date);
 }
 
-/** "15:30" of an instant in the device zone (24-hour, as in the mockup). */
-export const clock = (at: string | number) => toLocal(new Date(at).toISOString()).slice(11, 16);
+/** Local time of an instant in the device zone, respecting `timeFormat` (`24h` or `12h`). */
+export const clock = (at: string | number) => formatTime24(at);
 
 function AgendaContent({ base }: { base: string }) {
+  useDateTimeFormat();
   const { spaceId = '' } = useParams();
   const navigate = useNavigate();
   const location = useLocation();

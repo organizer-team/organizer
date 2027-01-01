@@ -1275,7 +1275,7 @@ describe('EventPanel: time changes save at once with Undo (2026-12-30, decision 
       endLocal: '2030-01-18T12:30',
     });
     const toast = await screen.findByText(/^Moved to /);
-    expect(toast).toHaveTextContent('Moved to Fri 18 Jan 2030, 11:30 AM');
+    expect(toast).toHaveTextContent('Moved to Fri 18 Jan 2030, 11:30');
     expect(screen.getAllByText(/^Moved to /)).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(calls.length).toBe(2));

@@ -11,13 +11,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 const today = () => new Date().toISOString().slice(0, 10);
-const dayLabel = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+const dayLabel = (date: string) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  const w = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const m = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  return `${w}, ${d.getUTCDate()} ${m}`;
+};
 /** One hour of the time grid in px (`HOUR_PX`). */
 const HOUR = 48;
 
@@ -78,7 +77,7 @@ test('move a recurring event: "Only this event"', async ({ page }) => {
     events: [e2eEvent(1, 'Standup', `${d}T09:00`, `${d}T10:00`, 'FREQ=WEEKLY')],
   });
   await page.goto(`/s/${FAMILY}/calendar?view=week&date=${d}`);
-  const block = page.getByRole('button', { name: /^Standup\s*,\s*9:00\sAM/ });
+  const block = page.getByRole('button', { name: /^Standup\s*,\s*09:00/ });
   await expect(block).toBeVisible();
   const box = await block.boundingBox();
   if (!box) throw new Error('no event');
@@ -96,7 +95,7 @@ test('move a recurring event: "Only this event"', async ({ page }) => {
     endLocal: `${d}T11:00`,
   });
   await expect(
-    page.getByRole('button', { name: /^Standup\s*,\s*10:00\sAM\s*–\s*11:00\sAM/ }),
+    page.getByRole('button', { name: /^Standup\s*,\s*10:00\s*–\s*11:00/ }),
   ).toBeVisible();
 });
 
@@ -133,7 +132,7 @@ test('a live event change appears in the Calendar', async ({ page }) => {
   const api = await mockApi(page, { events: [e2eEvent(1, 'Gym', `${d}T18:00`, `${d}T19:00`)] });
   await page.goto(`/s/${FAMILY}/calendar?view=week&date=${d}`);
   await expect(page.getByRole('status', { name: 'Live updates: connected' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Gym\s*,\s*6:00\sPM/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Gym\s*,\s*18:00/ })).toBeVisible();
   Object.assign(api.events[0]!, { title: 'Gym class', version: 2 });
   await pushStream(page, {
     type: 'event.updated',
@@ -141,7 +140,7 @@ test('a live event change appears in the Calendar', async ({ page }) => {
     spaceId: FAMILY,
     version: 2,
   });
-  await expect(page.getByRole('button', { name: /^Gym class\s*,\s*6:00\sPM/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Gym class\s*,\s*18:00/ })).toBeVisible();
 });
 
 test('edit one occurrence from the card: "Only this event"', async ({ page }) => {
@@ -150,7 +149,7 @@ test('edit one occurrence from the card: "Only this event"', async ({ page }) =>
     events: [e2eEvent(1, 'Standup', `${d}T09:00`, `${d}T10:00`, 'FREQ=WEEKLY')],
   });
   await page.goto(`/s/${FAMILY}/calendar?view=week&date=${d}`);
-  await page.getByRole('button', { name: /^Standup\s*,\s*9:00\sAM/ }).click();
+  await page.getByRole('button', { name: /^Standup\s*,\s*09:00/ }).click();
   const title = page.getByRole('dialog', { name: 'Event details' }).getByLabel('Title');
   await title.fill('Standup (demo)');
   await title.press('Enter');

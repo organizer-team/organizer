@@ -1,5 +1,6 @@
 import type { TaskCompletionEntry } from '@organizer/shared';
 import { useId, useState } from 'react';
+import { formatDateTime, useDateTimeFormat } from '../../lib/dates.ts';
 import {
   calcDurationSeconds,
   calcEndedAt,
@@ -66,6 +67,7 @@ function TimeLogForm({
   onSkip?: () => void | Promise<void>;
   onClose: () => void;
 }) {
+  useDateTimeFormat();
   const startId = useId();
   const endId = useId();
   const durationId = useId();
@@ -216,7 +218,7 @@ function TimeLogForm({
               { value: '', label: 'Unlinked (work in progress)' },
               ...completions.map((c) => ({
                 value: c.id,
-                label: new Date(c.completedAt).toLocaleString(),
+                label: formatDateTime(c.completedAt),
               })),
             ]}
           />

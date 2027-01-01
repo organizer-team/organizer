@@ -145,7 +145,7 @@ test.describe('390 × 844, the repeat editor', () => {
     await editor.getByRole('radio', { name: 'Daily' }).check();
     await editor.getByRole('radio', { name: 'On date' }).check();
     await editor.getByRole('button', { name: 'Open calendar' }).click();
-    const cal = editor.locator('[data-calendar]');
+    const cal = page.locator('[data-date-popover] [data-calendar]');
     await expect(cal).toBeVisible();
     await cal.scrollIntoViewIfNeeded();
     await expectInside(page, cal);

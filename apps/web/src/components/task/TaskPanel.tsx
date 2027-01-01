@@ -39,6 +39,7 @@ import {
 import {
   daysFromToday,
   formatDate,
+  formatDateTime,
   formatTime24,
   formatWeekdayDate,
   todayLocal,
@@ -48,7 +49,6 @@ import { describeRule } from '../../lib/repeat.ts';
 import { useCanEdit } from '../../lib/role.ts';
 import { showToast, showUpdateFailed } from '../../lib/toast.ts';
 import { cn } from '../../lib/utils.ts';
-import { nb } from '../../lib/format.ts';
 import { AskDateDialog, statusLabels } from './AskDateDialog.tsx';
 import { useUserName } from '../ContainerDialogs.tsx';
 import { overdueLabel, showMovedToast } from './OverdueReschedule.tsx';
@@ -767,15 +767,7 @@ export function createdLine(
 }
 
 export function formatStamp(at: string): string {
-  return nb(
-    new Date(at).toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    }),
-  );
+  return formatDateTime(at);
 }
 
 export interface TaskPanelProps {
