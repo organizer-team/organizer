@@ -836,6 +836,7 @@ describe.skipIf(!adminUrl)(
             'homePath',
             'id',
             'description',
+            'lastCompletedAt',
             'links',
             'position',
             'repeatMode',

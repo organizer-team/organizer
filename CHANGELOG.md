@@ -1,5 +1,24 @@
 # Changelog
 
+## 2027-01-01 · Update tasks.db.test.ts expected TaskListEntry keys for lastCompletedAt
+
+Not committed yet.
+
+**Changes**
+
+- `apps/api/src/tasks.db.test.ts`: added `'lastCompletedAt'` to the expected sorted key list in `entries: homePath, home, assignee with former flag` to match `TaskListEntry`.
+
+**Verified**
+
+- `./node_modules/.bin/eslint apps/api/src/tasks.db.test.ts` (exit 0; 0 errors, 0 warnings)
+- `./node_modules/.bin/prettier --check apps/api/src/tasks.db.test.ts` (exit 0; Prettier code style)
+- `(cd apps/api && ./node_modules/.bin/tsc --noEmit)` (exit 0)
+- `(cd apps/api && ./node_modules/.bin/vitest run src/tasks.db.test.ts)` (exit 0; 1.82s; `Test Files 1 skipped (1)`, `Tests 14 skipped (14)` — DB tests skipped locally without `DB_TEST_ADMIN_URL`)
+
+**Open**
+
+- Full `tasks.db.test.ts` execution requires `DB_TEST_ADMIN_URL` (runs in CI).
+
 ## 2027-01-01 · Stage 9 improvements: Tasks recurring visibility, ultra-compact layout, bulk overdue reschedule, manual Done sort, interactive Group panel, multi-group items, date/time format settings (#48–#56)
 
 Not committed yet.
