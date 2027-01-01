@@ -1,5 +1,21 @@
 # Changelog
 
+## 2027-01-01 · Update Tasks visual snapshots for Stage 10 defaults (#57)
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/__screenshots__/visual.spec.ts/`: regenerated the 7 Tasks-related visual snapshots (`tasks-390.png`, `task-panel-empty.png`, `ask-sheet-1440.png`, `date-picker-1440.png`, `tasks.png`, `task-sheet.png`, `tasks-1920.png`) for the Stage 10 `Sort: Manual` and `Group: None` defaults.
+
+**Verified**
+
+- `(cd apps/web && npm run e2e -- e2e/visual.spec.ts -g "tasks at 390 px|task panel \(new, empty\)|date picker at 1440 px ask sheet|date picker at 1440 px date picker open in the task panel|screens tasks$|screens task sheet$|wide window \(1920 px\) tasks$")` (exit 0; 8.9s; `7 passed`)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Stage 10 improvements: Tasks defaults, Send to… from opened entity documents, favicon, and dynamic tab titles (#57–#60)
 
 Not committed yet.
