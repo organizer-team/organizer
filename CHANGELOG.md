@@ -1,5 +1,25 @@
 # Changelog
 
+## 2027-01-01 · Fix web Playwright e2e regressions after `task_log` redesign
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/api/tasks.ts`: restored forwarding `nextDueDate` (when not `undefined`) in `useToggleTask`'s `POST /api/tasks/:id/complete` request body so "Ask me" routine completions send the chosen date or `null`.
+- `apps/web/src/api/tasks.test.tsx`, `apps/web/src/pages/TasksPage.test.tsx`: added unit tests for `useToggleTask` (`nextDueDate` omitted, date string, and `null`) and updated the stale `TasksPage.test.tsx` assertion to expect `nextDueDate: '2030-05-06'`.
+- `apps/web/e2e/mock.ts`: updated `POST /api/tasks/:id/complete` to return `TaskActionLogResponse` (`{ task, entry }`) and respect `nextDueDate`, added `GET /api/tasks/:id/log` returning `TaskLogListResponse`, and replaced `POST /api/tasks/:id/completions/:cid/undo` with `POST /api/task-log/:entryId/undo` returning `TaskActionLogResponse`.
+- `apps/web/e2e/__screenshots__/visual.spec.ts/event-panel.png`, `apps/web/e2e/__screenshots__/visual.spec.ts/event-panel-390.png`: regenerated visual snapshots for `EventPanel`'s `"Count this event's time"` button label.
+
+**Verified**
+
+- `cd apps/web && ./node_modules/.bin/vitest run` (exit 0; `Test Files 72 passed (72)`, `Tests 1043 passed (1043)`, 89.95s)
+- `cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" playwright test` (exit 0; `3 skipped`, `258 passed (1.3m)`, 1m18s)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Task journal redesign (`task_log` replaces `task_completions` and `task_time_logs`)
 
 Not committed yet.
