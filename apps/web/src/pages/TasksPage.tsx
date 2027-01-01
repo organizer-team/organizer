@@ -12,7 +12,8 @@ import { useOptionalSendTo, useSendToShortcut } from '../components/SendToProvid
 import { useHighlightItem } from '../lib/highlight.ts';
 import type { SendableItem } from '../lib/send-to.ts';
 import { useItemMenu } from '../components/item/ItemMenu.tsx';
-import type { TaskListEntry, TaskStatus } from '@organizer/shared';
+import { Task, type TaskListEntry, type TaskStatus } from '@organizer/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownUp,
   Calendar,
@@ -25,9 +26,10 @@ import {
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { homeChipLabel } from '../api/storage.ts';
+import { useApi } from '../api/context.tsx';
 import { useMe } from '../api/hooks.ts';
 import { itemsOf, useAreasList, useCounts, useMembers, useProjectsList } from '../api/para.ts';
-import { useSetTaskStatus } from '../api/task.ts';
+import { refreshTask, useSetTaskStatus } from '../api/task.ts';
 import {
   dayAfter,
   useBatchTasks,
@@ -887,24 +889,40 @@ function asCompletedRoutineRow(t: TaskListEntry): TaskListEntry {
     status: 'done',
     done: true,
     completedAt: t.lastCompletedAt,
+    dueDate: t.lastCompletedAt ? todayLocal(new Date(t.lastCompletedAt)) : t.dueDate,
   };
+}
+
+function expandRoutineCompletions(
+  items: TaskListEntry[],
+  order: TaskGroupDimension[],
+  opts: { doneOnly: boolean; showDone: boolean },
+): TaskListEntry[] {
+  if (opts.doneOnly) {
+    return items.map((t) => (t.repeatRule && t.lastCompletedAt ? asCompletedRoutineRow(t) : t));
+  }
+  if (!order.includes('status') || !opts.showDone) {
+    return items;
+  }
+  const out: TaskListEntry[] = [];
+  for (const t of items) {
+    out.push(t);
+    if (t.repeatRule && t.lastCompletedAt) {
+      out.push(asCompletedRoutineRow(t));
+    }
+  }
+  return out;
 }
 
 function groupByDimension(
   items: TaskListEntry[],
   dim: TaskGroupDimension,
-  opts: { doneOnly: boolean; showDone: boolean },
 ): { key: string; label: string; rows: TaskListEntry[] }[] {
   if (dim === 'status') {
     const order: TaskStatus[] = ['todo', 'in_progress', 'done'];
     const map = new Map<TaskStatus, TaskListEntry[]>(order.map((s) => [s, []]));
     for (const t of items) {
-      if (t.repeatRule && t.lastCompletedAt) {
-        if (!opts.doneOnly) map.get(t.status)!.push(t);
-        if (opts.showDone) map.get('done')!.push(asCompletedRoutineRow(t));
-      } else {
-        map.get(t.status)!.push(t);
-      }
+      map.get(t.status)!.push(t);
     }
     return order
       .map((s) => ({ key: s, label: statusLabels[s], rows: map.get(s)! }))
@@ -998,14 +1016,12 @@ function buildGroupTree(
   opts: { doneOnly: boolean; showDone: boolean },
   prefix = '',
 ): TaskGroupNode[] {
+  const expanded = prefix === '' ? expandRoutineCompletions(items, order, opts) : items;
   if (order.length === 0) {
-    const rows = opts.doneOnly
-      ? items.map((t) => (t.repeatRule && t.lastCompletedAt ? asCompletedRoutineRow(t) : t))
-      : items;
-    return [{ key: `${prefix}all`, label: '', rows, children: [] }];
+    return [{ key: `${prefix}all`, label: '', rows: expanded, children: [] }];
   }
   const [head, ...rest] = order;
-  const buckets = groupByDimension(items, head!, opts);
+  const buckets = groupByDimension(expanded, head!);
   return buckets.map((b) => {
     const nodeKey = `${prefix}${head}:${b.key}`;
     if (rest.length === 0) {
@@ -1052,12 +1068,58 @@ export function TaskGroups({
 }) {
   // Group by the chosen dimensions; in default status mode, an optimistic check changes only `done`,
   // so the row stays in place until the refetch.
+  const api = useApi();
+  const qc = useQueryClient();
   const link = usePanelLink(`/s/${spaceId}/tasks`);
   const setStatus = useSetTaskStatus(spaceId);
   const reorderTask = useReorderTask(spaceId);
   const itemMenu = useItemMenu(spaceId);
   const sendTo = useOptionalSendTo();
   const [activeId, setActiveId] = useState<string | null>(null);
+  const archiveTask = (t: TaskListEntry) => {
+    api
+      .request('POST', `/api/tasks/${t.id}/archive`, {
+        body: { baseVersion: t.version },
+        schema: Task,
+      })
+      .then(() => {
+        showToast('Task archived', {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              api
+                .request('POST', `/api/tasks/${t.id}/unarchive`, { schema: Task })
+                .catch(() => showUpdateFailed())
+                .finally(() => void refreshTask(qc, spaceId, t.id));
+            },
+          },
+        });
+      })
+      .catch(() => showUpdateFailed())
+      .finally(() => void refreshTask(qc, spaceId, t.id));
+  };
+  const deleteTask = (t: TaskListEntry) => {
+    api
+      .request('DELETE', `/api/tasks/${t.id}`)
+      .then(() => {
+        showToast('Task moved to Trash', {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              api
+                .request('POST', `/api/tasks/${t.id}/restore`, {
+                  body: {},
+                  schema: Task,
+                })
+                .catch(() => showUpdateFailed())
+                .finally(() => void refreshTask(qc, spaceId, t.id));
+            },
+          },
+        });
+      })
+      .catch(() => showUpdateFailed())
+      .finally(() => void refreshTask(qc, spaceId, t.id));
+  };
   const sendableTask = (t: TaskListEntry): SendableItem => ({
     type: 'task',
     id: t.id,
@@ -1113,6 +1175,8 @@ export function TaskGroups({
             title={t.title}
             status={t.status}
             onStatus={(status) => setStatus.mutate({ id: t.id, version: t.version, status })}
+            onArchive={() => archiveTask(t)}
+            onDelete={() => deleteTask(t)}
             extra={itemMenu.items(
               {
                 type: 'task',
@@ -1416,7 +1480,9 @@ function TaskRow({
         rowPadX,
         rowTap,
         (highlighted || isSelected) && 'bg-plum-soft transition-colors',
-        "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 [grid-template-areas:'check_main_menu'_'._meta_meta']",
+        descriptions
+          ? "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 [grid-template-areas:'check_main_menu'_'._meta_meta']"
+          : "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 [grid-template-areas:'check_main_menu']",
         descriptions ? '@min-[42rem]/list:min-h-[52px]' : '@min-[42rem]/list:min-h-[42px]',
         "@min-[42rem]/list:grid-cols-[auto_minmax(16rem,max-content)_auto_1fr_auto_auto_auto] @min-[42rem]/list:items-center @min-[42rem]/list:[grid-template-areas:'check_main_mark_chips_due_avatar_menu']",
       )}
@@ -1464,6 +1530,8 @@ export function TaskRowMenu({
   onStatus,
   onRemove,
   removeLabel,
+  onArchive,
+  onDelete,
   extra,
 }: {
   title: string;
@@ -1471,6 +1539,8 @@ export function TaskRowMenu({
   onStatus: (s: TaskStatus) => void;
   onRemove?: () => void;
   removeLabel?: string;
+  onArchive?: () => void;
+  onDelete?: () => void;
   extra?: ReactNode;
 }) {
   return (
@@ -1493,6 +1563,12 @@ export function TaskRowMenu({
         </ActionMenuItem>
       )}
       {onRemove && <ActionMenuItem onSelect={onRemove}>{removeLabel}</ActionMenuItem>}
+      {onArchive && <ActionMenuItem onSelect={onArchive}>Archive</ActionMenuItem>}
+      {onDelete && (
+        <ActionMenuItem danger onSelect={onDelete}>
+          Delete
+        </ActionMenuItem>
+      )}
     </ActionMenu>
   );
 }

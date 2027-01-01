@@ -51,46 +51,88 @@ export function PageHeader({
   titleEditor?: ReactNode;
 }) {
   const inTopBar = useInTopBar();
-  return (
-    <header className={cn('-mt-8 mb-5 border-b border-border pt-7 pb-5', className)}>
-      {inTopBar ? (
-        before ? (
-          <TopBarPortal>
-            <div className="flex min-w-0 flex-1 items-center overflow-hidden text-sm [&>a]:mb-0 [&>a]:min-h-0 [&>a]:truncate [&>nav]:mb-0 [&>nav]:flex [&>nav]:min-w-0 [&>nav]:flex-nowrap [&>nav]:items-center [&>nav]:gap-1 [&>nav]:overflow-hidden [&>nav]:truncate [&>nav>*]:shrink-0 [&>nav>*:last-child]:min-w-0 [&>nav>*:last-child]:shrink [&>nav>*:last-child]:truncate">
-              {before}
-            </div>
-          </TopBarPortal>
-        ) : (
-          <TopBarTitle>{title}</TopBarTitle>
-        )
-      ) : (
-        before
-      )}
-      <div className="flex flex-wrap items-center gap-4">
-        <div
-          className={cn(
-            'min-w-60 flex-1',
-            subtitleInline && 'flex flex-wrap items-baseline gap-x-3',
-          )}
-        >
-          {titleEditor ? (
-            <>
-              <h1 className="sr-only">{title}</h1>
-              {titleEditor}
-            </>
-          ) : (
-            <PageTitle>{title}</PageTitle>
-          )}
-          {subtitle && subtitleInline && <p className="text-sm text-muted">{subtitle}</p>}
+  const hideVisibleTitle = inTopBar && !titleEditor;
+  const topBarContent = inTopBar ? (
+    before ? (
+      <TopBarPortal>
+        <div className="flex min-w-0 flex-1 items-center overflow-hidden text-sm [&>a]:mb-0 [&>a]:min-h-0 [&>a]:truncate [&>nav]:mb-0 [&>nav]:flex [&>nav]:min-w-0 [&>nav]:flex-nowrap [&>nav]:items-center [&>nav]:gap-1 [&>nav]:overflow-hidden [&>nav]:truncate [&>nav>*]:shrink-0 [&>nav>*:last-child]:min-w-0 [&>nav>*:last-child]:shrink [&>nav>*:last-child]:truncate">
+          {before}
         </div>
-        {actions && (
-          <div data-testid="page-header-actions" className="flex flex-wrap items-center gap-2">
-            {actions}
+      </TopBarPortal>
+    ) : (
+      <TopBarTitle>{title}</TopBarTitle>
+    )
+  ) : null;
+
+  const hasBody = Boolean(titleEditor || subtitle || actions || children);
+
+  if (hideVisibleTitle && !hasBody) {
+    return (
+      <>
+        {topBarContent}
+        <h1 className="sr-only">{title}</h1>
+      </>
+    );
+  }
+
+  return (
+    <header
+      className={cn(
+        '-mt-8 mb-5 border-b border-border pt-7 pb-5',
+        hideVisibleTitle && 'pt-5 pb-4',
+        className,
+      )}
+    >
+      {inTopBar ? topBarContent : before}
+      {hideVisibleTitle ? (
+        <>
+          <h1 className="sr-only">{title}</h1>
+          {(actions || (subtitle && subtitleInline)) && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {subtitle && subtitleInline && <p className="text-sm text-muted">{subtitle}</p>}
+              {actions && (
+                <div
+                  data-testid="page-header-actions"
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  {actions}
+                </div>
+              )}
+            </div>
+          )}
+          {subtitle && !subtitleInline && (
+            <p className={cn('text-sm text-muted', actions && 'mt-2')}>{subtitle}</p>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-4">
+            <div
+              className={cn(
+                'min-w-60 flex-1',
+                subtitleInline && 'flex flex-wrap items-baseline gap-x-3',
+              )}
+            >
+              {titleEditor ? (
+                <>
+                  <h1 className="sr-only">{title}</h1>
+                  {titleEditor}
+                </>
+              ) : (
+                <PageTitle>{title}</PageTitle>
+              )}
+              {subtitle && subtitleInline && <p className="text-sm text-muted">{subtitle}</p>}
+            </div>
+            {actions && (
+              <div data-testid="page-header-actions" className="flex flex-wrap items-center gap-2">
+                {actions}
+              </div>
+            )}
           </div>
-        )}
-      </div>
-      {/* under the title row, so the actions stay centred on the title */}
-      {subtitle && !subtitleInline && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+          {/* under the title row, so the actions stay centred on the title */}
+          {subtitle && !subtitleInline && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+        </>
+      )}
       {children}
     </header>
   );

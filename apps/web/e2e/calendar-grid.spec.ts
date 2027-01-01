@@ -14,13 +14,12 @@ test.beforeEach(async ({ page }) => {
 const HOUR = 48;
 const WEEK = `/s/${FAMILY}/calendar?view=week&date=2030-01-16`;
 const MONTH = `/s/${FAMILY}/calendar?view=month&date=2030-01-16`;
-const label = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+const label = (date: string) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  const w = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const m = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  return `${w}, ${d.getUTCDate()} ${m}`;
+};
 
 async function box(l: Locator) {
   const b = await l.boundingBox();
@@ -72,7 +71,7 @@ test('drag to create: the frame stays docked beside the panel, follows the times
     startLocal: '2030-01-16T10:00',
     endLocal: '2030-01-16T12:30',
   });
-  await expect(page.getByRole('button', { name: /^Planning\s*,\s*10:00\sAM/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Planning\s*,\s*10:00/ })).toBeVisible();
   await expect(page.getByTestId('create-draft')).toHaveCount(0);
 });
 
@@ -82,9 +81,9 @@ test('Tue 17:45 – Wed 00:45 shows two segments and nothing in All day', async 
   });
   await page.goto(WEEK);
   const first = page.getByRole('button', {
-    name: /^Late show\s*,\s*5:45\sPM ↦ ends Wed\s12:45\sAM/,
+    name: /^Late show\s*,\s*17:45 ↦ ends Wed\s00:45/,
   });
-  const second = page.getByRole('button', { name: /^Late show\s*,\s*from Tue\s5:45\sPM/ });
+  const second = page.getByRole('button', { name: /^Late show\s*,\s*from Tue\s17:45/ });
   await expect(first).toBeVisible();
   await expect(second).toBeAttached();
   await expect(

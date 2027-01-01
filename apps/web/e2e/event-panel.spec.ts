@@ -13,13 +13,12 @@ test.beforeEach(async ({ page }) => {
 
 const HOUR = 48;
 const WEEK = `/s/${FAMILY}/calendar?view=week&date=2030-01-16`;
-const label = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+const label = (date: string) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  const w = d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+  const m = d.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  return `${w}, ${d.getUTCDate()} ${m}`;
+};
 
 async function box(l: Locator) {
   const b = await l.boundingBox();
@@ -83,26 +82,26 @@ test('an existing event: a time change saves at once, one toast, Undo puts it ba
     events: [e2eEvent(1, 'Dentist', '2030-01-16T09:00', '2030-01-16T10:00')],
   });
   await page.goto(WEEK);
-  await page.getByRole('button', { name: /^Dentist\s*,\s*9:00\sAM/ }).click();
+  await page.getByRole('button', { name: /^Dentist\s*,\s*09:00/ }).click();
   const panel = page.getByRole('dialog', { name: 'Event details' });
   await expect(panel.getByLabel('Start time')).toHaveValue('09:00');
   // one change (a fill is one value): one burst, whatever the pace of the run
   await panel.getByLabel('Start time').fill('14:00');
-  await expect(page.getByText(/^Moved to Wed\s16\sJan\s2030,\s2:00\sPM/)).toBeVisible();
+  await expect(page.getByText(/^Moved to Wed\s16\sJan\s2030,\s14:00/)).toBeVisible();
   expect(api.writes).toHaveLength(1);
   expect(api.writes[0]?.body).toMatchObject({
     startLocal: '2030-01-16T14:00',
     endLocal: '2030-01-16T15:00',
   });
   await expect(page.getByText(/^Moved to /)).toHaveCount(1);
-  await expect(page.getByRole('button', { name: /^Dentist\s*,\s*2:00\sPM/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Dentist\s*,\s*14:00/ })).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes[1]?.body).toMatchObject({
     startLocal: '2030-01-16T09:00',
     endLocal: '2030-01-16T10:00',
   });
-  await expect(page.getByRole('button', { name: /^Dentist\s*,\s*9:00\sAM/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Dentist\s*,\s*09:00/ })).toBeVisible();
 });
 
 test('recurring event: time edit never auto-opens scope dialog; moving focus opens it', async ({
@@ -118,7 +117,7 @@ test('recurring event: time edit never auto-opens scope dialog; moving focus ope
   });
   await page.goto(WEEK);
   await page
-    .getByRole('button', { name: /^Standup\s*,\s*9:00\sAM/ })
+    .getByRole('button', { name: /^Standup\s*,\s*09:00/ })
     .first()
     .click();
   const panel = page.getByRole('dialog', { name: 'Event details' });
@@ -146,12 +145,12 @@ test('recurring event: clicking another event while a time edit is pending asks 
   });
   await page.goto(WEEK);
   await page
-    .getByRole('button', { name: /^Standup\s*,\s*9:00\sAM/ })
+    .getByRole('button', { name: /^Standup\s*,\s*09:00/ })
     .first()
     .click();
   const panel = page.getByRole('dialog', { name: 'Event details' });
   await expect(panel.getByLabel('Start time')).toHaveValue('09:00');
   await panel.getByLabel('Start time').fill('11:00');
-  await page.getByRole('button', { name: /^Lunch\s*,\s*12:00\sPM/ }).click();
+  await page.getByRole('button', { name: /^Lunch\s*,\s*12:00/ }).click();
   await expect(page.getByRole('dialog', { name: 'Change a repeating event' })).toBeVisible();
 });

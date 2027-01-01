@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
 import { EventPanelRoute, TaskPanelRoute } from '../components/task/PanelLayout.tsx';
 import { fakeApi, personalSpace, sampleSpaces, seededQueryClient } from '../fixtures.ts';
-import { deviceTimeZone } from '../lib/dates.ts';
+import { deviceTimeZone, setDateTimeFormat } from '../lib/dates.ts';
 import { toInstant, toLocal } from '../lib/time.ts';
 import { mockMatchMedia } from '../test-media.ts';
 import { sampleEvent } from '../test/event-fixtures.ts';
@@ -183,6 +183,7 @@ const minutes = (b: { startLocal: string; endLocal: string } | undefined) =>
   b ? (new Date(b.endLocal).getTime() - new Date(b.startLocal).getTime()) / 60_000 : NaN;
 
 beforeEach(() => {
+  setDateTimeFormat({ dateFormat: 'mdy', timeFormat: '12h' });
   mockMatchMedia({ width: 1440 });
   // the time grid: 7 columns of 100 px, the top at 0
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
@@ -198,6 +199,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  setDateTimeFormat({ dateFormat: 'dmy', timeFormat: '24h' });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -741,8 +743,8 @@ describe('Calendar interactions', () => {
     expect(router.state.location.search).toBe('?view=week&date=2030-01-16');
     const panel = await screen.findByRole('dialog', { name: 'Event details' });
     expect(within(panel).getByLabelText('Start date')).toHaveAttribute('data-value', '2030-01-16');
-    expect(within(panel).getByLabelText('Start time')).toHaveValue('08:00');
-    expect(within(panel).getByLabelText('End time')).toHaveValue('10:00');
+    expect(within(panel).getByLabelText('Start time')).toHaveValue('8:00 AM');
+    expect(within(panel).getByLabelText('End time')).toHaveValue('10:00 AM');
   });
 
   it('a task chip dropped on another day gets that due date', async () => {
@@ -1025,8 +1027,8 @@ describe('Calendar on touch screens (2026-12-29)', () => {
     vi.useRealTimers();
     await waitFor(() => expect(router.state.location.pathname).toBe(`/s/${S}/calendar/events/new`));
     const panel = await screen.findByRole('dialog', { name: 'Event details' });
-    expect(within(panel).getByLabelText('Start time')).toHaveValue('08:00');
-    expect(within(panel).getByLabelText('End time')).toHaveValue('09:00');
+    expect(within(panel).getByLabelText('Start time')).toHaveValue('8:00 AM');
+    expect(within(panel).getByLabelText('End time')).toHaveValue('9:00 AM');
   });
 
   it('a long-press on empty time then a drag extends the draft', async () => {
@@ -1040,8 +1042,8 @@ describe('Calendar on touch screens (2026-12-29)', () => {
     up(250, px(10 * 60));
     vi.useRealTimers();
     const panel = await screen.findByRole('dialog', { name: 'Event details' });
-    expect(within(panel).getByLabelText('Start time')).toHaveValue('08:00');
-    expect(within(panel).getByLabelText('End time')).toHaveValue('10:00');
+    expect(within(panel).getByLabelText('Start time')).toHaveValue('8:00 AM');
+    expect(within(panel).getByLabelText('End time')).toHaveValue('10:00 AM');
   });
 
   it('a long-press lifts an event, a drag moves it; the click after is swallowed', async () => {
@@ -1372,7 +1374,7 @@ describe('Calendar: the draft frame follows the panel (2026-12-30)', () => {
       await new Promise((r) => setTimeout(r, 10));
     }
     release();
-    await waitFor(() => expect(within(panel).getByLabelText('Start time')).toHaveValue('14:00'));
+    await waitFor(() => expect(within(panel).getByLabelText('Start time')).toHaveValue('2:00 PM'));
     tops.push((await block(/^Event 1/)).style.top);
     expect(new Set(tops)).toEqual(new Set([`${px(14 * 60)}px`]));
   });
@@ -1871,5 +1873,43 @@ describe('Calendar: Stage 4 improvements', () => {
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Show results' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Event 1/ })).toBeNull());
     expect(screen.getByRole('link', { name: 'Task: Task 1' })).toBeInTheDocument();
+  });
+
+  it('(66) Jump to date picker jumps directly to an arbitrary date', async () => {
+    calendarServer({ events: [] });
+    renderAt(WEEK);
+    expect(await screen.findByRole('heading', { name: /January\s+2030/ })).toBeInTheDocument();
+
+    const jump = screen.getByRole('textbox', { name: 'Jump to date' });
+    await userEvent.clear(jump);
+    await userEvent.type(jump, '2031-08-15{Enter}');
+
+    expect(await screen.findByRole('heading', { name: /August\s+2031/ })).toBeInTheDocument();
+  });
+
+  it('(65) respects ISO + 24h, MDY + 12h, and DMY + 24h preferences on time axis and event cards', async () => {
+    calendarServer({
+      events: [occ(1, '2030-01-16T09:00', '2030-01-16T10:00')],
+    });
+
+    setDateTimeFormat({ dateFormat: 'iso', timeFormat: '24h' });
+    renderAt(WEEK);
+    expect(
+      await screen.findByRole('button', { name: /^Event 1,\s*09:00\s*–\s*10:00/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('13:00')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Wed, 2030-01-16' })).toBeInTheDocument();
+
+    act(() => setDateTimeFormat({ dateFormat: 'dmy', timeFormat: '24h' }));
+    expect(
+      await screen.findByRole('button', { name: /^Event 1,\s*09:00\s*–\s*10:00/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Wed, 16 Jan' })).toBeInTheDocument();
+
+    act(() => setDateTimeFormat({ dateFormat: 'mdy', timeFormat: '12h' }));
+    expect(
+      await screen.findByRole('button', { name: /^Event 1,\s*9:00\s+AM\s*–\s*10:00\s+AM/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Wed, Jan 16' })).toBeInTheDocument();
   });
 });

@@ -2,8 +2,9 @@ import type { ApiClient, Task, TaskTimeLog } from '@organizer/shared';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '../App.tsx';
+import { setDateTimeFormat } from '../lib/dates.ts';
 import { TaskLogsPage } from './TaskLogsPage.tsx';
 
 const SPACE_ID = '11111111-1111-4111-8111-111111111111';
@@ -154,5 +155,33 @@ describe('TaskLogsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save log' }));
 
     expect(await screen.findByText('Deep work session')).toBeInTheDocument();
+  });
+
+  afterEach(() => {
+    setDateTimeFormat({ dateFormat: 'dmy', timeFormat: '24h' });
+  });
+
+  it('respects ISO + 24h, MDY + 12h, and DMY + 24h preferences', async () => {
+    const localLog: TaskTimeLog = {
+      ...sampleLog,
+      startedAt: new Date(2027, 0, 1, 18, 32).toISOString(),
+      endedAt: new Date(2027, 0, 1, 18, 33).toISOString(),
+      durationSeconds: 60,
+    };
+
+    setDateTimeFormat({ dateFormat: 'iso', timeFormat: '24h' });
+    const api = makeApi([localLog]);
+    const { unmount } = renderPage(api);
+    expect(await screen.findByText(/2027-01-01 · 18:32 – 18:33/)).toBeInTheDocument();
+    unmount();
+
+    setDateTimeFormat({ dateFormat: 'mdy', timeFormat: '12h' });
+    const { unmount: unmount2 } = renderPage(makeApi([localLog]));
+    expect(await screen.findByText(/Jan\s+1,\s+2027 · 6:32\s+PM – 6:33\s+PM/)).toBeInTheDocument();
+    unmount2();
+
+    setDateTimeFormat({ dateFormat: 'dmy', timeFormat: '24h' });
+    renderPage(makeApi([localLog]));
+    expect(await screen.findByText(/1\s+Jan\s+2027 · 18:32 – 18:33/)).toBeInTheDocument();
   });
 });

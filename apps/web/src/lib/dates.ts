@@ -99,6 +99,33 @@ export function formatDate(
   return nb(sameYear ? base : `${base} ${value.getFullYear()}`);
 }
 
+/**
+ * Formats a `YYYY-MM-DD` date without year (for compact headings/lists):
+ * - `dmy`: "4 Mar"
+ * - `mdy`: "Mar 4"
+ * - `iso`: "2027-03-04"
+ */
+export function formatDateShort(date: string, fmt: DateFormat = currentPrefs.dateFormat): string {
+  if (fmt === 'iso') return date;
+  const value = fromDate(date);
+  const p = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).formatToParts(
+    value,
+  );
+  const get = (t: Intl.DateTimeFormatPartTypes) => p.find((x) => x.type === t)?.value ?? '';
+  const day = get('day');
+  const month = strip(get('month'));
+  if (fmt === 'mdy') return nb(`${month} ${day}`);
+  return nb(`${day} ${month}`);
+}
+
+/** `2026-12-18` → "Thu 18 Dec" (dmy), "Thu Dec 18" (mdy), or "Thu 2026-12-18" (iso) without year. */
+export function formatWeekdayDateShort(
+  date: string,
+  fmt: DateFormat = currentPrefs.dateFormat,
+): string {
+  return nb(`${weekdayShort(date)} ${formatDateShort(date, fmt)}`);
+}
+
 /** Short weekday of a date in the device locale: "Sat". */
 export function weekdayShort(date: string): string {
   return strip(new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(fromDate(date)));
@@ -127,6 +154,36 @@ export function formatDue(
   if (n === 1) return 'Tomorrow';
   if (n > 1 && n < 7) return weekdayShort(date);
   return formatDate(date, now, fmt);
+}
+
+/**
+ * Formats a `YYYY-MM-DD` date with the year always included:
+ * - `dmy`: "4 Mar 2027"
+ * - `mdy`: "Mar 4, 2027"
+ * - `iso`: "2027-03-04"
+ */
+export function formatDateFull(date: string, fmt: DateFormat = currentPrefs.dateFormat): string {
+  if (fmt === 'iso') return date;
+  const value = fromDate(date);
+  const p = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).formatToParts(
+    value,
+  );
+  const get = (t: Intl.DateTimeFormatPartTypes) => p.find((x) => x.type === t)?.value ?? '';
+  const day = get('day');
+  const month = strip(get('month'));
+  if (fmt === 'mdy') return nb(`${month} ${day}, ${value.getFullYear()}`);
+  return nb(`${day} ${month} ${value.getFullYear()}`);
+}
+
+/** Formats an instant as date + time in the device zone, respecting `dateFormat` and `timeFormat`. */
+export function formatDateTime(
+  at: Date | string | number,
+  prefs: DateTimeFormatPrefs = currentPrefs,
+): string {
+  const d = at instanceof Date ? at : new Date(at);
+  return nb(
+    `${formatDateFull(todayLocal(d), prefs.dateFormat)}, ${formatTime24(d, prefs.timeFormat)}`,
+  );
 }
 
 /** The local time of an instant (device zone), respecting `timeFormat` (`24h` "14:05" or `12h` "2:05 PM"). */

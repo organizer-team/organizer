@@ -370,6 +370,8 @@ describe('Tasks screen', () => {
       'Create project from this…',
       'Create area from this…',
       'Mark as In progress',
+      'Archive',
+      'Delete',
     ]);
     await userEvent.click(screen.getByRole('menuitem', { name: /Change type/ }));
     const sub = await screen.findByRole('menu', { name: 'Change type' });
@@ -597,7 +599,8 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     const row = title.closest('li')!.firstElementChild as HTMLElement;
     // two lines below the list's 36 rem (a container query; jsdom checks the classes)
     expect(row.closest('ul')).toHaveClass('@container/list');
-    expect(row.className).toContain("[grid-template-areas:'check_main_menu'_'._meta_meta']");
+    expect(row.className).toContain("[grid-template-areas:'check_main_menu']");
+    expect(row.className).toContain('items-center');
     expect(title).toHaveClass('line-clamp-2');
     const meta = row.querySelector('[data-part="meta"]') as HTMLElement;
     expect(within(meta).getByText(/5 Jan/)).toBeInTheDocument();
@@ -1064,5 +1067,145 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     expect(seen.some((u) => u.searchParams.get('sort') === 'manual')).toBe(true);
     expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
     expect(document.title).toBe('Tasks — Organizer');
+  });
+
+  it('Stage 11 (#61): groups completed tasks and routine completions under their completed due date, never Tomorrow > Done or duplicated in Today > Done', async () => {
+    const today = todayLocal();
+    const d = new Date(`${today}T12:00:00`);
+    d.setDate(d.getDate() - 1);
+    const yesterday = todayLocal(d);
+    const tomorrow = dayAfter(today);
+
+    tasksApi([
+      [
+        // Non-repeating task due yesterday, completed today -> Earlier > Done (NOT Today > Done)
+        taskEntry(1, {
+          title: 'Yesterday task',
+          status: 'done',
+          done: true,
+          dueDate: yesterday,
+          completedAt: `${today}T10:00:00.000Z`,
+        }),
+        // Routine completed today whose next occurrence is tomorrow -> Tomorrow > To do AND Today > Done (NOT Tomorrow > Done)
+        taskEntry(2, {
+          title: 'Daily routine',
+          status: 'todo',
+          done: false,
+          dueDate: tomorrow,
+          repeatRule: 'FREQ=DAILY',
+          repeatMode: 'by_schedule',
+          lastCompletedAt: `${today}T09:00:00.000Z`,
+        }),
+      ],
+    ]);
+    renderTasks();
+    await screen.findByText('Yesterday task');
+
+    // Group by Due date › Status
+    await userEvent.click(screen.getByRole('button', { name: /Group: None/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Group by' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Due date' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Status' }));
+
+    // Today has only Done (Daily routine's completion); Tomorrow has only To do (Daily routine's next occurrence);
+    // Earlier has only Done (Yesterday task).
+    expect(headings()).toEqual([
+      'Today 1',
+      'Done 1',
+      'Tomorrow 1',
+      'To do 1',
+      'Earlier 1',
+      'Done 1',
+    ]);
+    // Yesterday task appears once (not duplicated into Today > Done)
+    expect(screen.getAllByText('Yesterday task')).toHaveLength(1);
+    // Daily routine appears twice: once in Today > Done, once in Tomorrow > To do
+    expect(screen.getAllByText('Daily routine')).toHaveLength(2);
+  });
+
+  it('Stage 11 (#62): compact task rows use items-center and single-row grid on narrow screens', async () => {
+    tasksApi([[taskEntry(1, { title: 'Compact row task' })]]);
+    renderTasks();
+    const title = await screen.findByRole('link', { name: 'Compact row task' });
+    const row = title.closest('[data-row]');
+    expect(row).not.toBeNull();
+    expect(row!.className).toContain('items-center');
+    expect(row!.className).toContain("[grid-template-areas:'check_main_menu']");
+    expect(row!.className).not.toContain('items-start');
+  });
+
+  it('Stage 11 (#68): row ⋯ menu archives and deletes a task with 5s undo toast; hidden for viewers', async () => {
+    const t1 = taskEntry(1, { title: 'Archive me', version: 3 });
+    const t2 = taskEntry(2, { title: 'Delete me', version: 2 });
+    const calls: string[] = [];
+    tasksApi([[t1, t2]]);
+    server.use(
+      http.post(`${API}/api/tasks/${t1.id}/archive`, async ({ request }) => {
+        const body = (await request.json()) as { baseVersion: number };
+        calls.push(`archive:${body.baseVersion}`);
+        return HttpResponse.json(fullTask(t1, { archivedAt: '2026-01-02T00:00:00.000Z' }));
+      }),
+      http.post(`${API}/api/tasks/${t1.id}/unarchive`, () => {
+        calls.push('unarchive');
+        return HttpResponse.json(fullTask(t1));
+      }),
+      http.delete(`${API}/api/tasks/${t2.id}`, () => {
+        calls.push('delete');
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.post(`${API}/api/tasks/${t2.id}/restore`, () => {
+        calls.push('restore');
+        return HttpResponse.json(fullTask(t2));
+      }),
+    );
+
+    renderTasks();
+    await screen.findByText('Archive me');
+
+    // Archive from row ⋯ menu + Undo
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Archive me' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }));
+    await screen.findByText('Task archived');
+    expect(calls).toContain('archive:3');
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls).toContain('unarchive'));
+
+    // Delete from row ⋯ menu + Undo
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for Delete me' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    await screen.findByText('Task moved to Trash');
+    expect(calls).toContain('delete');
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls).toContain('restore'));
+  });
+
+  it('Stage 11 (#68): viewer does not see the row ⋯ menu with Archive/Delete', async () => {
+    const viewer = sampleSpaces[2]!;
+    tasksApi([[taskEntry(1, { title: 'Viewer task' })]], viewer.id);
+    renderTasks(viewer.id);
+    await screen.findByText('Viewer task');
+    expect(
+      screen.queryByRole('button', { name: 'Actions for Viewer task' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('Stage 11 (#69): Group by renders compact inline horizontal chips with vertical divider and supports toggling/reordering', async () => {
+    tasksApi([[taskEntry(1, { title: 'Chip test task' })]]);
+    renderTasks();
+    await screen.findByText('Chip test task');
+
+    await userEvent.click(screen.getByRole('button', { name: /Group: None/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Group by' });
+    const panel = dialog.querySelector('[data-group-panel]');
+    expect(panel?.className).toContain('flex-wrap');
+    const divider = within(dialog).getByRole('separator');
+    expect(divider).toHaveAttribute('aria-orientation', 'vertical');
+
+    // Activate Status then Project, then reorder Project before Status
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Status' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Project' }));
+    expect(screen.getByRole('button', { name: /Group: Status › Project/ })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move Project up' }));
+    expect(screen.getByRole('button', { name: /Group: Project › Status/ })).toBeInTheDocument();
   });
 });

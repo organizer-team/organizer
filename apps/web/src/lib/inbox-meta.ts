@@ -1,6 +1,6 @@
 import { nb } from './format.ts';
 import type { InboxItem } from '@organizer/shared';
-import { formatTime24 } from './dates.ts';
+import { formatTime24, formatWeekdayDateShort, todayLocal } from './dates.ts';
 
 // The meta line of an Inbox row (Main.dc.html): "Task · added 10 min ago by you",
 // "Document · added 1 h ago by Anna", "Event · Thu 8 Jan, 15:30 · added yesterday",
@@ -20,8 +20,6 @@ const DAY = 24 * HOUR;
 /** Who added it is named only for recent items (under a day, as in the mockup). */
 export const BY_WINDOW_MS = DAY;
 
-const strip = (s: string) => s.replace(/\.$/, '');
-
 /** A local calendar day number (for "yesterday" and "N days ago"). */
 function dayNumber(d: Date): number {
   return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY);
@@ -38,27 +36,15 @@ export function addedAgo(createdAt: string, now = new Date()): string {
   return days === 1 ? 'yesterday' : `${nb(`${days} days`)} ago`;
 }
 
-function parts(value: Date, timeZone?: string) {
-  const p = new Intl.DateTimeFormat(undefined, {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    ...(timeZone ? { timeZone } : {}),
-  }).formatToParts(value);
-  const get = (t: Intl.DateTimeFormatPartTypes) => p.find((x) => x.type === t)?.value ?? '';
-  return nb(`${strip(get('weekday'))} ${get('day')} ${strip(get('month'))}`);
-}
-
-/** `2026-12-22` → "Tue 22 Dec" (device locale; the date as written, no zone shift). */
+/** `2026-12-22` → "Tue 22 Dec" / "Tue Dec 22" / "Tue 2026-12-22" (respecting `dateFormat`). */
 export function shortDate(date: string): string {
-  const [y, m, d] = date.split('-').map(Number);
-  return parts(new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)), 'UTC');
+  return formatWeekdayDateShort(date);
 }
 
-/** An instant → "Thu 8 Jan, 15:30" in the device zone. */
+/** An instant → "Thu 8 Jan, 15:30" (respecting `dateFormat` and `timeFormat`). */
 export function shortDateTime(instant: string): string {
   const at = new Date(instant);
-  return nb(`${parts(at)}, ${formatTime24(at)}`);
+  return nb(`${formatWeekdayDateShort(todayLocal(at))}, ${formatTime24(at)}`);
 }
 
 /**

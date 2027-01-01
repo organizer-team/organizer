@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowUp, ChevronDown, GripVertical } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronDown, GripVertical } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/utils.ts';
-import { Button } from '../ui/button.tsx';
+import { Button, pillClass } from '../ui/button.tsx';
 
 export type TaskGroupDimension = 'status' | 'assignee' | 'project' | 'area' | 'due';
 
@@ -91,26 +91,24 @@ export function GroupPanelContent({
         setDragging(null);
       }}
       className={cn(
-        'flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm transition-colors',
-        active
-          ? 'border-primary/40 bg-plum-soft text-on-plum-soft'
-          : 'border-border bg-surface text-muted',
+        pillClass(active),
+        'gap-1 pr-2 pl-2 transition-colors',
         dragging === dim && 'opacity-50',
       )}
     >
-      <GripVertical aria-hidden="true" className="size-3.5 shrink-0 cursor-grab text-muted" />
+      <GripVertical aria-hidden="true" className="size-3 shrink-0 cursor-grab opacity-60" />
       <Button
         variant={null}
         size={null}
         type="button"
-        className="flex-1 justify-start text-left font-medium focus:outline-none focus-visible:underline"
+        className="text-left text-[13px] font-medium focus:outline-none focus-visible:underline"
         aria-pressed={active}
         onClick={() => moveTo(dim, !active)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowUp') {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
             e.preventDefault();
             step(dim, -1);
-          } else if (e.key === 'ArrowDown') {
+          } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
             e.preventDefault();
             step(dim, 1);
           }
@@ -118,39 +116,40 @@ export function GroupPanelContent({
       >
         {GROUP_LABELS[dim]}
       </Button>
-      <div className="flex items-center gap-0.5">
-        <Button
-          variant={null}
-          size={null}
-          type="button"
-          aria-label={`Move ${GROUP_LABELS[dim]} up`}
-          disabled={active && idx === 0}
-          onClick={() => step(dim, -1)}
-          className="rounded p-0.5 text-muted hover:bg-surface-raised hover:text-ink disabled:opacity-30"
-        >
-          <ArrowUp aria-hidden="true" className="size-3.5" />
-        </Button>
-        <Button
-          variant={null}
-          size={null}
-          type="button"
-          aria-label={`Move ${GROUP_LABELS[dim]} down`}
-          disabled={!active}
-          onClick={() => step(dim, 1)}
-          className="rounded p-0.5 text-muted hover:bg-surface-raised hover:text-ink disabled:opacity-30"
-        >
-          <ArrowDown aria-hidden="true" className="size-3.5" />
-        </Button>
-      </div>
+      {active && (
+        <span className="ml-0.5 inline-flex items-center gap-0.5">
+          <Button
+            variant={null}
+            size={null}
+            type="button"
+            aria-label={`Move ${GROUP_LABELS[dim]} up`}
+            disabled={idx === 0}
+            onClick={() => step(dim, -1)}
+            className="rounded-full p-0.5 opacity-70 hover:bg-surface-raised hover:opacity-100 disabled:opacity-25"
+          >
+            <ArrowLeft aria-hidden="true" className="size-3" />
+          </Button>
+          <Button
+            variant={null}
+            size={null}
+            type="button"
+            aria-label={`Move ${GROUP_LABELS[dim]} down`}
+            onClick={() => step(dim, 1)}
+            className="rounded-full p-0.5 opacity-70 hover:bg-surface-raised hover:opacity-100"
+          >
+            <ArrowRight aria-hidden="true" className="size-3" />
+          </Button>
+        </span>
+      )}
     </div>
   );
 
   return (
-    <div className="flex flex-col gap-2" data-group-panel="">
+    <div className="flex flex-wrap items-center gap-1.5" data-group-panel="">
       <div
         role="group"
         aria-label="Active grouping levels"
-        className="flex min-h-8 flex-col gap-1.5"
+        className="flex flex-wrap items-center gap-1.5"
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
@@ -164,7 +163,7 @@ export function GroupPanelContent({
         }}
       >
         {value.length === 0 ? (
-          <p className="py-1 text-center text-xs text-muted">No grouping (flat list)</p>
+          <span className="px-1 text-xs text-muted">None</span>
         ) : (
           value.map((dim, idx) => renderChip(dim, true, idx))
         )}
@@ -172,9 +171,10 @@ export function GroupPanelContent({
 
       <div
         role="separator"
-        aria-orientation="horizontal"
+        aria-orientation="vertical"
+        aria-label="Inactive grouping levels divider"
         data-group-divider=""
-        className="flex items-center gap-2 py-0.5 text-[11px] font-medium tracking-wide text-muted uppercase"
+        className="mx-0.5 h-5 w-px shrink-0 bg-border-strong"
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
@@ -186,16 +186,12 @@ export function GroupPanelContent({
           moveTo(src, false);
           setDragging(null);
         }}
-      >
-        <span className="h-px flex-1 bg-border-strong" />
-        <span>Inactive</span>
-        <span className="h-px flex-1 bg-border-strong" />
-      </div>
+      />
 
       <div
         role="group"
         aria-label="Inactive grouping levels"
-        className="flex min-h-8 flex-col gap-1.5"
+        className="flex flex-wrap items-center gap-1.5"
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
@@ -258,7 +254,7 @@ export function GroupPopover({
         <div
           role="dialog"
           aria-label="Group by"
-          className="absolute left-0 z-30 mt-1.5 w-64 rounded-xl border border-border-strong bg-surface-raised p-3 shadow-lg"
+          className="absolute left-0 z-30 mt-1.5 w-80 rounded-xl border border-border-strong bg-surface-raised p-3 shadow-lg"
         >
           <p className="mb-2 text-xs text-muted">
             Drag or click to group. Order sets nesting; move all below the line for a flat list.

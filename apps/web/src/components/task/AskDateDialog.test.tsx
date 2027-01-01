@@ -93,14 +93,18 @@ describe('AskDateDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith('2027-01-06');
   });
 
-  it('Pick a date shows the date picker inline and sends the picked date', async () => {
+  it('Pick a date opens the date picker in a floating popover and sends the picked date', async () => {
     const { dialog, onConfirm } = renderDialog();
     fireEvent.click(within(dialog).getByRole('radio', { name: /Pick a date/ }));
     expect(within(dialog).getByRole('button', { name: 'Complete' })).toBeDisabled();
     const field = within(dialog).getByRole('textbox', { name: 'Next due date' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Open calendar' }));
-    expect(dialog.querySelector('[data-date-inline]')).not.toBeNull();
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Monday, January 4, 2027' }));
+    expect(dialog.querySelector('[data-date-inline]')).toBeNull();
+    const popover = document.querySelector<HTMLElement>('[data-date-popover]');
+    expect(popover).not.toBeNull();
+    await userEvent.click(
+      within(popover!).getByRole('button', { name: 'Monday, January 4, 2027' }),
+    );
     expect(field).toHaveAttribute('data-value', '2027-01-04');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }));
     expect(onConfirm).toHaveBeenCalledWith('2027-01-04');

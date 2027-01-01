@@ -39,14 +39,16 @@ const focusedDay = () => (document.activeElement as HTMLElement).getAttribute('d
 afterEach(() => vi.restoreAllMocks());
 
 describe('date parsing', () => {
-  it('reads the locale order, ISO and two-digit years; refuses impossible dates', () => {
+  it('reads the configured date format order, ISO and two-digit years; refuses impossible dates', () => {
     expect(parseDateField(formatDateField('2030-01-16'))).toBe('2030-01-16');
     expect(parseDateField('2030-1-16')).toBe('2030-01-16');
     expect(parseDateField('2030-02-30')).toBeNull();
     expect(parseDateField('0020-01-05')).toBeNull();
     expect(parseDateField('hello')).toBeNull();
-    // jsdom's locale is en-US: month, day, year
-    expect(parseDateField('1/16/30')).toBe('2030-01-16');
+    // default dateFormat is dmy: day, month, year
+    expect(parseDateField('16.1.30', 'dmy')).toBe('2030-01-16');
+    expect(parseDateField('1/16/30', 'mdy')).toBe('2030-01-16');
+    expect(parseDateField('2030-01-16', 'iso')).toBe('2030-01-16');
   });
 });
 
@@ -176,7 +178,7 @@ describe('DatePicker', () => {
     await userEvent.type(field(), '2/3/2030');
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.blur(field());
-    expect(onChange).toHaveBeenLastCalledWith('2030-02-03');
+    expect(onChange).toHaveBeenLastCalledWith('2030-03-02');
     await userEvent.clear(field());
     await userEvent.type(field(), '2030-04-05{Enter}');
     expect(onChange).toHaveBeenLastCalledWith('2030-04-05');
@@ -286,7 +288,7 @@ describe('DatePicker', () => {
     expect(first.querySelector('[data-day]')).toHaveAttribute('data-weekday', '0');
   });
 
-  it('inside a sheet the calendar opens inline under the field; Esc closes it, not the sheet', async () => {
+  it('inside a sheet the calendar opens as a floating popover (never inline); Esc and outside click close it, not the sheet', async () => {
     render(
       <BottomSheet open onOpenChange={() => {}} title="Sheet">
         <Harness />
@@ -294,13 +296,19 @@ describe('DatePicker', () => {
     );
     await openCalendar();
     const sheet = screen.getByRole('dialog', { name: 'Sheet' });
-    const inline = sheet.querySelector('[data-date-inline]');
-    expect(inline).not.toBeNull();
-    expect(inline).toContainElement(screen.getByRole('grid'));
-    expect(document.querySelector('[data-date-popover]')).toBeNull();
+    expect(sheet.querySelector('[data-date-inline]')).toBeNull();
+    const pop = document.querySelector('[data-date-popover]');
+    expect(pop).not.toBeNull();
+    expect(pop).toContainElement(screen.getByRole('grid'));
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('grid')).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Sheet' })).toBeInTheDocument();
+
+    // Outside click also closes the floating popover
+    await openCalendar();
+    expect(document.querySelector('[data-date-popover]')).not.toBeNull();
+    fireEvent.pointerDown(sheet);
+    expect(document.querySelector('[data-date-popover]')).toBeNull();
   });
 
   it('a click on a day picks it', async () => {
