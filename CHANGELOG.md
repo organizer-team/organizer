@@ -1,5 +1,22 @@
 # Changelog
 
+## 2027-01-01 · Format `TasksPage.test.tsx` with Prettier
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/pages/TasksPage.test.tsx`: formatted with Prettier so `pnpm format:check` passes.
+
+**Verified**
+
+- `./node_modules/.bin/prettier --check .` (exit 0; `All matched files use Prettier code style!`, 28s)
+- `cd apps/web && ./node_modules/.bin/vitest run` (exit 0; `Test Files 72 passed (72)`, `Tests 1043 passed (1043)`, 62.18s)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Fix web Playwright e2e regressions after `task_log` redesign
 
 Not committed yet.

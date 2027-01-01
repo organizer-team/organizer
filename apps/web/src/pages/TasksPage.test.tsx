@@ -555,9 +555,7 @@ describe('Tasks screen', () => {
     fireEvent.change(field, { target: { value: '2030-05-06' } });
     fireEvent.blur(field);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Complete' }));
-    await waitFor(() =>
-      expect(completes).toEqual([{ baseVersion: 1, nextDueDate: '2030-05-06' }]),
-    );
+    await waitFor(() => expect(completes).toEqual([{ baseVersion: 1, nextDueDate: '2030-05-06' }]));
   });
 
   it('"Ask me" cancelled: nothing is sent', async () => {
