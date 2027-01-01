@@ -316,4 +316,94 @@ describe.skipIf(!adminUrl)('time-logs routes (with PostgreSQL)', () => {
     expect(getAfterUnlink.statusCode).toBe(200);
     expect(getAfterUnlink.json()).toEqual({ log: null });
   });
+
+  it('auto-links time logs on completion, aggregates durationSeconds, and validates completionId', async () => {
+    const task1Res = await app.inject({
+      method: 'POST',
+      url: '/api/tasks',
+      headers: auth(aliceToken),
+      payload: { spaceId, title: 'One-off tracked', home: 'tasks' },
+    });
+    expect(task1Res.statusCode).toBe(201);
+    const task1 = task1Res.json() as { id: string; version: number };
+
+    const task2Res = await app.inject({
+      method: 'POST',
+      url: '/api/tasks',
+      headers: auth(aliceToken),
+      payload: { spaceId, title: 'Other task', home: 'tasks' },
+    });
+    const task2Id = (task2Res.json() as { id: string }).id;
+
+    // Log 30m before completing
+    const logRes = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${task1.id}/time-logs`,
+      headers: auth(aliceToken),
+      payload: {
+        startedAt: '2027-01-01T09:00:00Z',
+        endedAt: '2027-01-01T09:30:00Z',
+        note: 'Prep work',
+      },
+    });
+    expect(logRes.statusCode).toBe(201);
+    const log = logRes.json() as { id: string; completionId: string | null };
+    expect(log.completionId).toBeNull();
+
+    // Complete one-off task
+    const today = new Date().toISOString().slice(0, 10);
+    const completeRes = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${task1.id}/complete`,
+      headers: auth(aliceToken),
+      payload: { baseVersion: task1.version, completedOn: today },
+    });
+    expect(completeRes.statusCode).toBe(200);
+    const completed = completeRes.json() as {
+      task: { completionsCount: number; lastCompletedAt: string | null };
+      completion: { id: string; durationSeconds: number; timeLogCount: number } | null;
+    };
+    expect(completed.task.completionsCount).toBe(1);
+    expect(completed.task.lastCompletedAt).not.toBeNull();
+    expect(completed.completion).not.toBeNull();
+    expect(completed.completion!.durationSeconds).toBe(1800);
+    expect(completed.completion!.timeLogCount).toBe(1);
+
+    // Completions list returns aggregated durationSeconds and timeLogCount
+    const compListRes = await app.inject({
+      method: 'GET',
+      url: `/api/tasks/${task1.id}/completions`,
+      headers: auth(aliceToken),
+    });
+    expect(compListRes.statusCode).toBe(200);
+    const compList = compListRes.json() as {
+      items: { id: string; durationSeconds: number; timeLogCount: number }[];
+    };
+    expect(compList.items).toHaveLength(1);
+    expect(compList.items[0]!.durationSeconds).toBe(1800);
+    expect(compList.items[0]!.timeLogCount).toBe(1);
+
+    // Manual unlink via PATCH
+    const unlinkPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/time-logs/${log.id}`,
+      headers: auth(aliceToken),
+      payload: { completionId: null },
+    });
+    expect(unlinkPatch.statusCode).toBe(200);
+    expect((unlinkPatch.json() as { completionId: string | null }).completionId).toBeNull();
+
+    // Cross-task completionId rejected with 422
+    const crossTaskRes = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${task2Id}/time-logs`,
+      headers: auth(aliceToken),
+      payload: {
+        startedAt: '2027-01-01T10:00:00Z',
+        endedAt: '2027-01-01T10:15:00Z',
+        completionId: completed.completion!.id,
+      },
+    });
+    expect(crossTaskRes.statusCode).toBe(422);
+  });
 });

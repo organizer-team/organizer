@@ -828,6 +828,7 @@ describe.skipIf(!adminUrl)(
           [
             'assignee',
             'completedAt',
+            'completionsCount',
             'createdAt',
             'done',
             'dueDate',

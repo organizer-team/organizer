@@ -44,6 +44,19 @@ export function useLastCompletion(id: string, enabled = true) {
   });
 }
 
+/** `GET /api/tasks/:id/completions?limit=50`: completion history of a task (newest first). */
+export function useTaskCompletions(id: string, enabled = true, limit = 50) {
+  const api = useApi();
+  return useQuery({
+    queryKey: [...taskCompletionsKey(id), 'list', limit] as const,
+    enabled: enabled && id !== '' && id !== 'new',
+    queryFn: () =>
+      api.request('GET', `/api/tasks/${id}/completions?limit=${limit}`, {
+        schema: TaskCompletionsPage,
+      }),
+  });
+}
+
 /**
  * Undoable: `completion` is the task's latest one and the task is still at the version it produced
  * (the rule the server enforces). `completionId` given: the latest must be that completion.

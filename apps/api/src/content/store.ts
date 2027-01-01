@@ -90,7 +90,11 @@ export interface RowOf {
   area: Selectable<Areas>;
   folder: Selectable<Folders>;
   document: Selectable<Documents> & EntityText;
-  task: Selectable<Tasks> & EntityText;
+  task: Selectable<Tasks> &
+    EntityText & {
+      completions_count?: number | string;
+      last_completed_at?: Date | string | null;
+    };
   event: Selectable<Events> & EntityText;
   inbox: Selectable<InboxEntries> & EntityText;
 }
@@ -185,9 +189,14 @@ async function loadRow<K extends Kind>(
   id: string,
   lock = false,
 ): Promise<Loaded<K> | undefined> {
+  const taskExtras =
+    kind === 'task'
+      ? sql`, (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count,
+              (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at`
+      : sql``;
   const { rows } = isItemKind(kind)
     ? await sql<Loaded<K>>`
-        select t.*, e.title, e.description, ${visibleExpr(kind)} as "_live"
+        select t.*, e.title, e.description${taskExtras}, ${visibleExpr(kind)} as "_live"
           from ${sql.table(TABLE[kind])} t
           join entities e on e.id = t.id
          where t.id = ${id}
@@ -219,9 +228,14 @@ export async function getActive<K extends Kind>(
   kind: K,
   id: string,
 ): Promise<RowOf[K]> {
+  const taskExtras =
+    kind === 'task'
+      ? sql`, (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count,
+              (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at`
+      : sql``;
   const { rows } = isItemKind(kind)
     ? await sql<RowOf[K] & { _active: boolean }>`
-        select t.*, e.title, e.description, ${activeExpr(kind)} as "_active"
+        select t.*, e.title, e.description${taskExtras}, ${activeExpr(kind)} as "_active"
           from ${sql.table(TABLE[kind])} t
           join entities e on e.id = t.id
          where t.id = ${id}`.execute(trx)
@@ -528,6 +542,11 @@ export async function patchRow<K extends Kind, Api>(
            set ${sql.join(kindEntries.map(([col, value]) => sql`${sql.ref(col)} = ${value}`))}
          where id = ${id} returning *`.execute(trx);
       if (!rows[0]) throw forbidden();
+      if (kind === 'task') {
+        const updated = await loadRow(trx, kind, id);
+        if (!updated) throw forbidden();
+        return stripLive(updated);
+      }
       return { ...rows[0], title, description } as RowOf[K];
     }
     // Only title/description changed: flush t9_entity_revision now so updated_at, updated_by and

@@ -98,6 +98,7 @@ describe('content request schemas', () => {
       links: [{ id: space, title: 'P', kind: 'project' }],
       completedAt: null,
       lastCompletedAt: null,
+      completionsCount: 0,
       version: 1,
       createdAt: '2027-01-01T00:00:00.000Z',
       updatedAt: '2027-01-01T00:00:00.000Z',

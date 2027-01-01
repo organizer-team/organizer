@@ -2979,8 +2979,11 @@ begin
                        'complete_task with a baseVersion ahead', '22023', 'base_version_ahead');
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Plain') returning id)
   insert into tasks (id, space_id) select _e.id, sp from _e returning id into d;
-  perform test.fails_c(format('select complete_task(%L, 1, null, false)', d),
-                       'complete_task on a task without a rule', '22023', 'not_a_routine');
+  c1 := complete_task(d, 1, null, false);
+  perform test.check((select status = 'done' and completed_at is not null and repeat_count = 0
+                        from tasks where id = d)
+                     and exists (select 1 from task_completions where id = c1 and task_id = d and next_due_date is null),
+                     'complete_task on a one-off task sets done and logs a completion');
 
   c1 := complete_task(t, v, '2027-01-02', false);
   perform test.check((select due_date = '2027-01-02' and status = 'todo' and completed_at is null
@@ -6029,4 +6032,86 @@ begin
   delete from task_time_logs where id = l1;
   perform test.check(not exists (select 1 from task_time_logs where id = l1),
                      '0014: owner can delete task_time_logs');
+end $$;
+
+-- ================================================================ 0015 task_completions_and_time_logs
+do $$
+declare
+  sp uuid := test.id('space_a');
+  sp_c uuid;
+  t1 uuid;
+  t2 uuid;
+  tc uuid;
+  l1 uuid;
+  l2 uuid;
+  c1 uuid;
+  c2 uuid;
+  v int;
+begin
+  perform test.as_user('a');
+
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'One-off A') returning id)
+  insert into tasks (id, space_id, home, due_date) select _e.id, sp, 'tasks', '2027-02-01' from _e returning id into t1;
+
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'One-off B') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t2;
+
+  -- Log time before completing t1
+  insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, note)
+  values (sp, t1, '2027-02-01T09:00:00Z', '2027-02-01T09:30:00Z', 1800, 'Work 1')
+  returning id into l1;
+
+  -- Complete t1 via complete_task: creates completion and auto-links l1
+  c1 := complete_task(t1, 1, null, false);
+  perform test.check((select status = 'done' and completed_at is not null and repeat_count = 0 from tasks where id = t1),
+                     '0015: complete_task marks one-off task done without changing repeat_count');
+  perform test.check((select completion_id = c1 from task_time_logs where id = l1),
+                     '0015: complete_task auto-links unlinked time logs');
+
+  -- Undo completion of one-off task: restores before_state, deletes completion, unlinks time log
+  select version into v from tasks where id = t1;
+  perform undo_task_completion(t1, c1, v);
+  perform test.check((select status = 'todo' and completed_at is null from tasks where id = t1),
+                     '0015: undo_task_completion restores one-off task to todo');
+  perform test.check(not exists (select 1 from task_completions where id = c1),
+                     '0015: undo_task_completion deletes the completion row');
+  perform test.check((select completion_id is null from task_time_logs where id = l1),
+                     '0015: undo_task_completion unlinks time logs via on delete set null');
+
+  -- Complete t1 via UPDATE tasks SET status = 'done' (trigger t9_task_one_off_completion)
+  update tasks set status = 'done', completed_at = now() where id = t1;
+  select id into c1 from task_completions where task_id = t1 order by completed_at desc, id desc limit 1;
+  perform test.check(c1 is not null,
+                     '0015: UPDATE status=done creates a task_completions row for one-off task');
+  perform test.check((select completion_id = c1 from task_time_logs where id = l1),
+                     '0015: UPDATE status=done auto-links unlinked time logs');
+
+  -- Reopen and re-complete: previous completion stays, new completion created and links new time log
+  update tasks set status = 'todo', completed_at = null where id = t1;
+  insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, note)
+  values (sp, t1, '2027-02-02T10:00:00Z', '2027-02-02T10:45:00Z', 2700, 'Work 2')
+  returning id into l2;
+  select version into v from tasks where id = t1;
+  c2 := complete_task(t1, v, null, false);
+  perform test.check((select count(*) = 2 from task_completions where task_id = t1),
+                     '0015: reopening and re-completing keeps history and adds a new completion');
+  perform test.check((select completion_id = c1 from task_time_logs where id = l1)
+                     and (select completion_id = c2 from task_time_logs where id = l2),
+                     '0015: re-completion links only unlinked time logs');
+
+  -- Reject cross-task completion_id via composite FK
+  perform test.fails_c(
+    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, completion_id) values (%L, %L, %L, %L, 600, %L)',
+           sp, t2, '2027-02-02T11:00:00Z', '2027-02-02T11:10:00Z', c2),
+    '0015: cross-task completion_id rejected by composite FK', '23503', 'task_time_logs_completion_fkey');
+
+  -- Reject cross-space completion_id via composite FK
+  perform test.as_user('c');
+  select id into sp_c from spaces where is_personal;
+  with _e as (insert into entities (space_id, kind, title) values (sp_c, 'task', 'Other space task') returning id)
+  insert into tasks (id, space_id, home) select _e.id, sp_c, 'tasks' from _e returning id into tc;
+  perform test.fails_c(
+    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, completion_id) values (%L, %L, %L, %L, 600, %L)',
+           sp_c, tc, '2027-02-02T11:00:00Z', '2027-02-02T11:10:00Z', c2),
+    '0015: cross-space completion_id rejected by composite FK', '23503', 'task_time_logs_completion_fkey');
 end $$;

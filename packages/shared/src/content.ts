@@ -185,6 +185,10 @@ export const Task = z.object({
   repeatStart: DateOnly.nullable(),
   repeatMode: RepeatMode,
   repeatCount: z.number().int().min(0),
+  /** Total number of logged completions in `task_completions` (one-off and routines). */
+  completionsCount: z.number().int().nonnegative().default(0),
+  /** Most recent completion timestamp from `task_completions`, or null if none. */
+  lastCompletedAt: Timestamp.nullable().default(null),
 });
 export type Task = z.infer<typeof Task>;
 
@@ -312,8 +316,10 @@ export const TaskListEntry = z.object({
   repeatMode: RepeatMode,
   /** When the task was set done (null when not done). */
   completedAt: Timestamp.nullable(),
-  /** Most recent completion timestamp from `task_completions` (routines), or null if none. */
+  /** Most recent completion timestamp from `task_completions`, or null if none. */
   lastCompletedAt: Timestamp.nullable().default(null),
+  /** Total number of logged completions in `task_completions`. */
+  completionsCount: z.number().int().nonnegative().default(0),
   /** Direct links to active projects and areas, by link position in the owner's list, then owner id. */
   links: z.array(TaskListLink),
   position: z.string().optional(),

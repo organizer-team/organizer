@@ -14,7 +14,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Kysely } from 'kysely';
 import { parse } from '../content/store.js';
 import { withUserTx } from '../db/with-user-tx.js';
-import { archived, crossSpace, invalidRequest, notFound } from '../errors.js';
+import { ApiError, archived, crossSpace, invalidRequest, notFound } from '../errors.js';
 import { currentUser } from './me.js';
 
 function toIso(value: Date | string): string {
@@ -45,6 +45,7 @@ interface RawTimeLogRow {
   duration_seconds: number;
   event_id: string | null;
   event_title: string | null;
+  completion_id: string | null;
   task_title?: string | null;
   note: string;
   created_by: string | null;
@@ -63,6 +64,7 @@ function toTaskTimeLog(row: RawTimeLogRow): TaskTimeLog {
     durationSeconds: row.duration_seconds,
     eventId: row.event_id,
     eventTitle: row.event_title,
+    completionId: row.completion_id,
     note: row.note,
     createdBy: row.created_by,
     createdAt: toIso(row.created_at),
@@ -100,6 +102,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           'task_time_logs.duration_seconds',
           'task_time_logs.event_id',
           'event_entity.title as event_title',
+          'task_time_logs.completion_id',
           'task_time_logs.note',
           'task_time_logs.created_by',
           'task_time_logs.created_at',
@@ -138,6 +141,17 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         if (!task || task.deleted_at !== null) throw notFound();
         if (task.archived_at !== null) throw archived();
 
+        const completionId = body.completionId ?? null;
+        if (completionId !== null) {
+          const completion = await trx
+            .selectFrom('task_completions')
+            .select('id')
+            .where('id', '=', completionId)
+            .where('task_id', '=', task.id)
+            .executeTakeFirst();
+          if (!completion) throw new ApiError(422, 'invalid_request');
+        }
+
         const inserted = await trx
           .insertInto('task_time_logs')
           .values({
@@ -147,6 +161,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
             ended_at: new Date(body.endedAt),
             duration_seconds: durationSeconds,
             event_id: body.eventId ?? null,
+            completion_id: completionId,
             note: body.note ?? '',
           })
           .returning([
@@ -157,6 +172,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
             'ended_at',
             'duration_seconds',
             'event_id',
+            'completion_id',
             'note',
             'created_by',
             'created_at',
@@ -204,6 +220,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
             'ended_at',
             'duration_seconds',
             'event_id',
+            'completion_id',
             'note',
           ])
           .where('id', '=', logId)
@@ -226,6 +243,17 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
         }
 
         const eventId = body.eventId !== undefined ? body.eventId : existing.event_id;
+        const completionId =
+          body.completionId !== undefined ? body.completionId : existing.completion_id;
+        if (completionId !== null && body.completionId !== undefined) {
+          const completion = await trx
+            .selectFrom('task_completions')
+            .select('id')
+            .where('id', '=', completionId)
+            .where('task_id', '=', existing.task_id)
+            .executeTakeFirst();
+          if (!completion) throw new ApiError(422, 'invalid_request');
+        }
         const note = body.note !== undefined ? body.note : existing.note;
 
         const row = await trx
@@ -235,6 +263,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
             ended_at: new Date(endedAt),
             duration_seconds: durationSeconds,
             event_id: eventId,
+            completion_id: completionId,
             note,
           })
           .where('id', '=', logId)
@@ -246,6 +275,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
             'ended_at',
             'duration_seconds',
             'event_id',
+            'completion_id',
             'note',
             'created_by',
             'created_at',
@@ -318,6 +348,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
           'task_time_logs.duration_seconds',
           'task_time_logs.event_id',
           'event_entity.title as event_title',
+          'task_time_logs.completion_id',
           'task_entity.title as task_title',
           'task_time_logs.note',
           'task_time_logs.created_by',
@@ -384,6 +415,7 @@ export function registerTimeLogRoutes(app: FastifyInstance, db: Kysely<DB>): voi
             'ended_at',
             'duration_seconds',
             'event_id',
+            'completion_id',
             'note',
             'created_by',
             'created_at',

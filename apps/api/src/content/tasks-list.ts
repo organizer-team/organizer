@@ -47,6 +47,7 @@ interface ListRow {
   repeat_mode: 'by_schedule' | 'from_completion' | 'ask';
   completed_at: Date | null;
   last_completed_at: Date | null;
+  completions_count: number | string;
   home_path: { id: string; title: string }[];
 }
 
@@ -238,7 +239,8 @@ export async function listTasks(
              to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
              t.repeat_mode, t.completed_at,
-             (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at
+             (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at,
+             (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count
         from tasks t
         join entities e on e.id = t.id
         left join users u on u.id = t.assignee_id
@@ -342,6 +344,7 @@ function toEntry(r: ListRow, links: TaskListLink[]): TaskListEntry {
     repeatMode: r.repeat_mode,
     completedAt: r.completed_at === null ? null : iso(r.completed_at),
     lastCompletedAt: r.last_completed_at === null ? null : iso(r.last_completed_at),
+    completionsCount: Number(r.completions_count ?? 0),
     links,
     position: r.position,
     version: r.version,

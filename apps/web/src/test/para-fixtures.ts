@@ -77,6 +77,7 @@ export function taskEntry(n: number, over: Partial<TaskListEntry> = {}): TaskLis
     links: [],
     completedAt: null,
     lastCompletedAt: null,
+    completionsCount: 0,
     status: 'todo',
     done: false,
     dueDate: null,
@@ -121,6 +122,8 @@ export function fullTask(t: TaskListEntry, over: Partial<Task> = {}): Task {
     repeatStart: null,
     repeatMode: t.repeatMode,
     repeatCount: 0,
+    completionsCount: t.completionsCount,
+    lastCompletedAt: t.lastCompletedAt,
     ...over,
   };
 }

@@ -297,7 +297,7 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
     });
     const once = byTarget(items, task.id);
     expect(once[0]).toMatchObject({
-      id: expect.stringMatching(/^r:\d+$/),
+      id: expect.stringMatching(/^c:[0-9a-f-]+$/),
       actors: [{ id: t.editorId }],
       details: { isRoutine: false, nextDueDate: null },
       target: { type: 'task', title: 'Once more', state: 'live' },
@@ -604,23 +604,31 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
     let items = await all(t.editor, `spaceId=${t.space}&types=completion`);
     expect(items).toHaveLength(1);
     expect(items[0]!.undo).toEqual({
-      kind: 'task',
+      kind: 'routine',
       taskId: a.id,
+      completionId: done.completion!.id,
       baseVersion: done.task.version,
-      status: 'in_progress',
     });
     expect((await all(t.viewer, `spaceId=${t.space}&types=completion`))[0]!.undo).toBeNull();
-    // the undo works as a PATCH
-    const { baseVersion, status } = items[0]!.undo!;
-    const res = await call('PATCH', `/api/tasks/${a.id}`, t.editor, { baseVersion, status });
-    expect([res.statusCode, (res.json() as Obj).status]).toEqual([200, 'in_progress']);
+    // the undo works via the completion undo endpoint
+    const undoPayload = items[0]!.undo!;
+    expect(undoPayload.kind).toBe('routine');
+    if (undoPayload.kind === 'routine') {
+      const res = await call(
+        'POST',
+        `/api/tasks/${a.id}/completions/${undoPayload.completionId}/undo`,
+        t.editor,
+        { baseVersion: undoPayload.baseVersion },
+      );
+      expect([res.statusCode, (res.json() as Obj).status]).toEqual([200, 'in_progress']);
+    }
     items = await all(t.editor, `spaceId=${t.space}&types=completion`);
     expect(items[0]!.undo).toBeNull();
     // completed again, then edited: no undo
     await complete(t.editor, a.id);
     await patchTask(t.editor, a.id, { title: 'A2' });
     items = await all(t.editor, `spaceId=${t.space}&types=completion`);
-    expect(items.map((e) => e.undo)).toEqual([null, null]);
+    expect(items.map((e) => e.undo)).toEqual([null, null, null]);
     // archived
     const b = await create(t.editor, 'tasks', { spaceId: t.space, title: 'B' });
     const bd = await complete(t.editor, b.id);

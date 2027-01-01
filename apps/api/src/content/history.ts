@@ -261,9 +261,14 @@ export async function restoreVersion<K extends Kind>(
   // e.g. events: the derived instants of the snapshot, written first so the new revision has them
   if (beforeRestore) await beforeRestore(rev);
   await sql`select restore_revision(${kind}::entity_type, ${id}, ${version})`.execute(trx);
+  const taskAggs =
+    kind === 'task'
+      ? sql`, (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count,
+              (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at`
+      : sql``;
   const { rows } = isItemKind(kind)
     ? await sql<RowOf[K]>`
-        select t.*, e.title, e.description from ${sql.table(TABLE[kind])} t
+        select t.*, e.title, e.description ${taskAggs} from ${sql.table(TABLE[kind])} t
           join entities e on e.id = t.id
          where t.id = ${id}`.execute(trx)
     : await sql<RowOf[K]>`

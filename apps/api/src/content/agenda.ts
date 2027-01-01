@@ -230,6 +230,7 @@ export async function loadAgenda(
                    and t.completed_at < ${tomorrowStart}::timestamptz))
           and not (t.status = 'done' and exists (select 1 from task_completions c
                      where c.task_id = t.id and c.completed_at = t.completed_at
+                       and (c.before_state ->> 'repeat_rule') is not null
                        and c.completed_at >= ${todayStart}::timestamptz
                        and c.completed_at < ${tomorrowStart}::timestamptz))
         order by t.status <> 'done', t.completed_at, t.due_date, e.title collate "C", t.id limit ${cap})
@@ -247,6 +248,7 @@ export async function loadAgenda(
           join tasks t on t.id = c.task_id
           join entities e on e.id = t.id
          where c.space_id = ${spaceId} and t.space_id = ${spaceId} and ${activeInList('task')}
+           and (c.before_state ->> 'repeat_rule') is not null
            and c.completed_at >= ${todayStart}::timestamptz
            and c.completed_at < ${tomorrowStart}::timestamptz
            and ${personFilter(q, userId, sql`c.completed_by`, false)}

@@ -129,8 +129,10 @@ export const ActivityCompletionEntry = z.object({
     isRoutine: z.boolean(),
     dueDate: IsoDate.nullable(),
     nextDueDate: IsoDate.nullable(),
-    /** Absent for a one-off completion; null for a routine completion that was undone since. */
+    /** Absent for a one-off completion; null for a completion that was undone since. */
     completionId: z.uuid().nullable().optional(),
+    /** Total tracked duration in seconds from time logs linked to this completion. */
+    durationSeconds: z.number().int().nonnegative().optional(),
   }),
   undo: ActivityUndo.nullable(),
   /** An older completion of a routine with a later one: undo the later one first. */
@@ -139,12 +141,12 @@ export const ActivityCompletionEntry = z.object({
 
 const NoUndo = { undo: z.null(), undoBlockedByLater: z.literal(false) };
 
-/** The undo of a routine completion (`undo_task_completion`): the task returned to `dueDate`. */
+/** The undo of a task completion (`undo_task_completion`): the task returned to `dueDate`. */
 export const ActivityCompletionUndoneEntry = z.object({
   ...Base,
   kind: z.literal('completion_undone'),
   details: z.object({
-    isRoutine: z.literal(true),
+    isRoutine: z.boolean(),
     dueDate: IsoDate.nullable(),
     completionId: z.uuid().nullable(),
   }),

@@ -250,20 +250,31 @@ describe.skipIf(!adminUrl)('history: revisions, restore, trashed spaces (real da
       expect(list.items[1]!.changedFields).toEqual([]);
       expect(list.items[0]!.changedFields).toEqual(expect.arrayContaining(Object.keys(change)));
       expect(list.items[0]).not.toHaveProperty('snapshot');
-      // read: the snapshot has the object's API shape
+      // read: the snapshot has the object's API shape (excluding live completion aggregates)
+      const withoutCompletionAggs = (o: Obj) => {
+        const copy = { ...o };
+        delete copy.completionsCount;
+        delete copy.lastCompletedAt;
+        return copy;
+      };
       const one = await call('GET', `/api/${path}/${v1.id}/revisions/1`, t.viewer);
       expect(one.statusCode).toBe(200);
       expect((one.json() as Rev).snapshot).toEqual(v1);
       expect(
         (await call('GET', `/api/${path}/${v1.id}/revisions/2`, t.viewer)).json(),
-      ).toMatchObject({ version: 2, snapshot: v2 });
+      ).toMatchObject({ version: 2, snapshot: withoutCompletionAggs(v2) });
       // the viewer cannot restore
       expect((await restore(t.viewer, path, v1.id, 1, 2)).statusCode).toBe(403);
       // restore v1 → v3 with v1's values; history grows, v1 and v2 unchanged
       const res = await restore(t.editor, path, v1.id, 1, 2);
       expect([path, res.statusCode]).toEqual([path, 200]);
       const v3 = json(res);
-      const stable = (o: Obj) => ({ ...o, version: 0, updatedAt: '', updatedBy: null });
+      const stable = (o: Obj) => ({
+        ...withoutCompletionAggs(o),
+        version: 0,
+        updatedAt: '',
+        updatedBy: null,
+      });
       expect([v3.version, v3.updatedBy, stable(v3)]).toEqual([3, t.editorId, stable(v1)]);
       expect((await call('GET', `/api/${path}/${v1.id}`, t.viewer)).json()).toEqual(v3);
       const after = await revs(t.viewer, path, v1.id);

@@ -139,7 +139,9 @@ export function activityFeedQuery(opts: {
         'task'::text as ttype, c.task_id as tid,
         array_remove(array[c.completed_by], null) as actors,
         jsonb_build_object('due_date', c.due_date, 'next_due_date', c.next_due_date,
-                           'task_version', c.task_version) as extra
+                           'task_version', c.task_version,
+                           'is_routine', (c.before_state ->> 'repeat_rule') is not null,
+                           'duration_seconds', coalesce((select sum(l.duration_seconds) from task_time_logs l where l.completion_id = c.id), 0)::int) as extra
       from task_completions c
      where ${inSpaces(sql`c.space_id`)}
        ${who === null ? sql`` : sql`and c.completed_by = any(${who}::uuid[])`}
@@ -199,6 +201,7 @@ export function activityFeedQuery(opts: {
                            'due_date', q.snapshot -> 'due_date',
                            'prev_status', q.prev_status,
                            'prev_due_date', q.prev_due_date,
+                           'prev_repeating', q.prev_repeating,
                            'repeating', q.snapshot -> 'repeat_rule' <> 'null'::jsonb,
                            'undo_mark', q.undo_mark) as extra
       -- each row is classified once, in order (lateral subqueries kept apart by offset 0, so the
@@ -206,6 +209,7 @@ export function activityFeedQuery(opts: {
       from (select r.id, r.created_at, r.space_id, r.entity_type, r.entity_id, r.author_ids,
                    r.version, r.changed_fields, r.restored_from, r.snapshot,
                    pv.prev ->> 'status' as prev_status, pv.prev -> 'due_date' as prev_due_date,
+                   pv.prev -> 'repeat_rule' <> 'null'::jsonb as prev_repeating,
                    m.undo_mark, k.kind
               from (${revisionSource}) r
              cross join lateral (
@@ -449,15 +453,17 @@ export async function loadActivity(
       if (live && task.latest === tv && task.version === tv) {
         undo = { kind: 'routine', taskId: r.tid, completionId: r.uid!, baseVersion: tv };
       }
+      const dur = Number(x.duration_seconds ?? 0);
       return {
         ...base,
         id: `c:${r.uid}`,
         kind: 'completion',
         details: {
-          isRoutine: true,
+          isRoutine: Boolean(x.is_routine),
           dueDate: (x.due_date as string | null) ?? null,
           nextDueDate: (x.next_due_date as string | null) ?? null,
           completionId: r.uid!,
+          ...(dur > 0 ? { durationSeconds: dur } : {}),
         },
         undo,
         undoBlockedByLater: live && task.latest !== null && task.latest > tv,
@@ -483,20 +489,20 @@ export async function loadActivity(
           id,
           kind: 'completion_undone',
           details: {
-            isRoutine: true,
+            isRoutine: x.repeating === true,
             dueDate: (x.due_date as string | null) ?? null,
             completionId: null,
           },
         };
       case 'completion': {
         if (x.undo_mark === 'completed') {
-          // the revision a since-undone routine completion produced
+          // the revision a since-undone completion produced
           return {
             ...base,
             id,
             kind: 'completion',
             details: {
-              isRoutine: true,
+              isRoutine: x.prev_repeating === true,
               dueDate: (x.prev_due_date as string | null) ?? null,
               nextDueDate: x.repeating === true ? ((x.due_date as string | null) ?? null) : null,
               completionId: null,

@@ -471,6 +471,8 @@ describe('Tasks screen', () => {
             completedBy: null,
             dueDate: null,
             nextDueDate: '2027-01-08',
+            durationSeconds: 0,
+            timeLogCount: 0,
           },
         });
       }),

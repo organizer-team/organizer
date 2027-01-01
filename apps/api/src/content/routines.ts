@@ -146,12 +146,16 @@ interface CompletionRow {
   due_date: string | null;
   next_due_date: string | null;
   task_version: number;
+  duration_seconds: number | string;
+  time_log_count: number | string;
   /** `completed_at` as PostgreSQL prints it in JSON (microseconds), for the cursor. */
   at_key: string;
 }
 
 const completionColumns = sql`c.id, c.task_id, c.completed_at, c.completed_by, c.due_date,
-  c.next_due_date, c.task_version, to_json(c.completed_at) #>> '{}' as at_key`;
+  c.next_due_date, c.task_version, to_json(c.completed_at) #>> '{}' as at_key,
+  coalesce((select sum(l.duration_seconds) from task_time_logs l where l.completion_id = c.id), 0)::int as duration_seconds,
+  (select count(*) from task_time_logs l where l.completion_id = c.id)::int as time_log_count`;
 
 export const toCompletion = (r: CompletionRow): TaskCompletion => ({
   id: r.id,
@@ -159,6 +163,8 @@ export const toCompletion = (r: CompletionRow): TaskCompletion => ({
   completedBy: r.completed_by,
   dueDate: r.due_date,
   nextDueDate: r.next_due_date,
+  durationSeconds: Number(r.duration_seconds),
+  timeLogCount: Number(r.time_log_count),
 });
 
 /** A list entry: the completion plus the task version it produced. */
@@ -205,14 +211,15 @@ export async function completeTask(
     if (STATUS_COLUMNS.some((c) => changed.includes(c))) {
       throw editConflict(toApi(row), ['status']);
     }
-    const { rows } = await sql<TaskRow>`
-      update tasks set status = 'done', completed_at = now() where id = ${id} returning *`.execute(
+    const { rows } = await sql<{ id: string }>`
+      select complete_task(${id}::uuid, ${row.version}::int, null::date, false) as id`.execute(trx);
+    const completionId = rows[0]!.id;
+    const task = await getLive(trx, 'task', id);
+    const { rows: c } = await sql<CompletionRow>`
+      select ${completionColumns} from task_completions c where c.id = ${completionId}`.execute(
       trx,
     );
-    return {
-      row: { ...rows[0]!, title: row.title, description: row.description },
-      completion: null,
-    };
+    return { row: task, completion: c[0]! };
   }
   // a routine: the next date is computed from the row as it is, so any change since is a conflict
   if (body.baseVersion < row.version) {
