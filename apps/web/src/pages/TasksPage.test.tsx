@@ -109,6 +109,10 @@ describe('tasksQuery', () => {
 
 describe('Tasks screen', () => {
   it('group headers follow the status, also across pages (no repeated header)', async () => {
+    localStorage.setItem(
+      tasksPrefsKey(personalSpace.id),
+      JSON.stringify({ groupOrder: ['status'] }),
+    );
     tasksApi([
       [taskEntry(1), taskEntry(2, { status: 'in_progress' })],
       [taskEntry(3, { status: 'in_progress' }), taskEntry(4, { status: 'done', done: true })],
@@ -133,7 +137,7 @@ describe('Tasks screen', () => {
     ]);
     renderTasks();
     await screen.findByText('Task 1');
-    await userEvent.click(screen.getByRole('button', { name: 'Sort: Due date' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sort: Manual' }));
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Recently updated' }));
     expect(screen.getByRole('button', { name: 'Direction: Newest' })).toBeInTheDocument();
     // "Hide done" is part of Status: To do + In progress
@@ -166,7 +170,7 @@ describe('Tasks screen', () => {
       sort: 'updated',
       order: 'desc',
       view: 'descriptions',
-      groupOrder: ['status'],
+      groupOrder: [],
       overdue: false,
       today: false,
       tomorrow: false,
@@ -250,11 +254,14 @@ describe('Tasks screen', () => {
   });
 
   it('no open tasks: "No open tasks" above the Done group; Clear filters when filters hide tasks', async () => {
+    localStorage.setItem(
+      tasksPrefsKey(personalSpace.id),
+      JSON.stringify({ groupOrder: ['status'] }),
+    );
     const seen = tasksApi([[taskEntry(4, { status: 'done', done: true })]]);
     renderTasks();
     await screen.findByText('Task 4');
     expect(screen.getByText('No open tasks')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
     expect(headings()).toEqual(['Done 1']);
     await userEvent.click(screen.getByRole('button', { name: 'Overdue' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Clear filters' }));
@@ -268,7 +275,7 @@ describe('Tasks screen', () => {
   it('a row is one line, vertically centred', async () => {
     tasksApi([[taskEntry(1)]]);
     renderTasks();
-    const row = (await screen.findByText('Task 1')).closest('li')!;
+    const row = (await screen.findByText('Task 1')).closest('li')!.firstElementChild as HTMLElement;
     expect(row).toHaveClass('@min-[42rem]/list:items-center');
     expect(row.querySelector('p')).toBeNull();
   });
@@ -534,7 +541,7 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     tasksApi([[taskEntry(1)]]);
     renderTasks();
     await screen.findByText('Task 1');
-    expect(screen.getByRole('button', { name: 'Sort: Due date' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sort: Manual' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Overdue' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Filters/ })).toBeNull();
   });
@@ -545,12 +552,12 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     renderTasks();
     await screen.findByText('Task 1');
     expect(screen.getByRole('button', { name: 'New task' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Sort: Due date' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sort: Manual' })).toBeNull();
     expect(screen.queryByRole('list', { name: 'Active filters' })).toBeNull();
     const button = screen.getByRole('button', { name: 'Filters' });
     await userEvent.click(button);
     const sheet = await screen.findByRole('dialog', { name: 'Filters' });
-    for (const h of ['Sort by', 'Order', 'View', 'Quick filters', 'Status', 'Assignee', 'Project'])
+    for (const h of ['Sort by', 'View', 'Quick filters', 'Status', 'Assignee', 'Project'])
       expect(within(sheet).getByRole('heading', { name: h })).toBeInTheDocument();
     for (const b of ['Compact', 'With descriptions', 'Overdue · 1', 'Today'])
       expect(within(sheet).getByRole('button', { name: b })).toBeInTheDocument();
@@ -585,7 +592,7 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     ]);
     renderTasks();
     const title = await screen.findByRole('link', { name: 'Task 1' });
-    const row = title.closest('li')!;
+    const row = title.closest('li')!.firstElementChild as HTMLElement;
     // two lines below the list's 36 rem (a container query; jsdom checks the classes)
     expect(row.closest('ul')).toHaveClass('@container/list');
     expect(row.className).toContain("[grid-template-areas:'check_main_menu'_'._meta_meta']");
@@ -600,7 +607,7 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     tasksApi([[taskEntry(1)]]);
     renderTasks();
     const title = await screen.findByRole('link', { name: 'Task 1' });
-    const row = title.closest('li')!;
+    const row = title.closest('li')!.firstElementChild as HTMLElement;
     // one line from 36 rem: the title keeps 16 rem; the meta's parts are the row's cells
     expect(row.className).toContain(
       "@min-[42rem]/list:[grid-template-areas:'check_main_mark_chips_due_avatar_menu']",
@@ -642,7 +649,7 @@ describe('Tasks on narrow and wide screens (2026-12-29)', () => {
     ]);
     const { router } = renderTasks();
     const link = await screen.findByRole('link', { name: 'Task 1' });
-    const row = link.closest('li')!;
+    const row = link.closest('li')!.firstElementChild as HTMLElement;
     expect(row).toHaveClass('relative');
     expect(link).toHaveClass('after:absolute', 'after:inset-0');
     const above = (el: HTMLElement) => el.closest('.z-10');
@@ -789,7 +796,7 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     expect(stored.tomorrow).toBe(true);
   });
 
-  it('Group by: groups tasks by Assignee, Project, Due date, and None; Reset restores Status on narrow', async () => {
+  it('Group by: groups tasks by Assignee, Project, Due date, and None; Reset restores None and Manual on narrow', async () => {
     mockMatchMedia({ width: 500 });
     const today = todayLocal();
     const tomorrow = dayAfter(today);
@@ -816,8 +823,7 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     const sheet = await screen.findByRole('dialog', { name: 'Filters' });
 
-    // Remove Status from active grouping, then activate Assignee
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Status' }));
+    // Activate Assignee grouping
     await userEvent.click(within(sheet).getByRole('button', { name: 'Assignee' }));
     await userEvent.click(within(sheet).getByRole('button', { name: /^Show / }));
     expect(headings()).toEqual(['Alice 1', 'Unassigned 1']);
@@ -843,24 +849,16 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     await userEvent.click(within(sheet3).getByRole('button', { name: /^Show / }));
     expect(headings()).toEqual(['Today 1', 'Tomorrow 1']);
 
-    // Group by None (move all below divider -> flat list)
+    // Reset restores None grouping (flat list) and Manual sort
     await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
     const sheet4 = await screen.findByRole('dialog', { name: 'Filters' });
-    await userEvent.click(
-      within(within(sheet4).getByRole('group', { name: 'Active grouping levels' })).getByRole(
-        'button',
-        { name: 'Due date' },
-      ),
-    );
+    await userEvent.click(within(sheet4).getByRole('button', { name: 'Reset' }));
     await userEvent.click(within(sheet4).getByRole('button', { name: /^Show / }));
     expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
-
-    // Reset restores Status grouping
-    await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
-    const sheet5 = await screen.findByRole('dialog', { name: 'Filters' });
-    await userEvent.click(within(sheet5).getByRole('button', { name: 'Reset' }));
-    await userEvent.click(within(sheet5).getByRole('button', { name: /^Show / }));
-    expect(headings()).toEqual(['To do 2']);
+    expect(JSON.parse(localStorage.getItem(tasksPrefsKey(personalSpace.id))!).sort).toBe('manual');
+    expect(JSON.parse(localStorage.getItem(tasksPrefsKey(personalSpace.id))!).groupOrder).toEqual(
+      [],
+    );
   });
 
   it('Multi-select (Select): selects tasks and runs batch status, due date, and delete operations', async () => {
@@ -927,14 +925,8 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     renderTasks();
     await screen.findByText('First task');
 
-    // No drag handles in default Due date sort
-    expect(screen.queryByRole('button', { name: 'Reorder First task' })).toBeNull();
-
-    // Switch Sort to Manual
-    await userEvent.click(screen.getByRole('button', { name: /Sort: Due date/ }));
-    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Manual' }));
-    await waitFor(() => expect(seen.at(-1)?.searchParams.get('sort')).toBe('manual'));
-
+    // Manual sort is the default: drag handles are shown immediately
+    expect(seen.some((u) => u.searchParams.get('sort') === 'manual')).toBe(true);
     const handle = await screen.findByRole('button', { name: 'Reorder First task' });
     handle.focus();
     await userEvent.keyboard('{ArrowDown}');
@@ -959,14 +951,17 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     renderTasks();
     await screen.findByText('Health task');
 
-    await userEvent.click(screen.getByRole('button', { name: /Group: Status/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Group: None/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Group by' });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Status' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Area' }));
     expect(headings()).toEqual(['Health 1', 'No area 1']);
   });
 
   it('Stage 9 (#48, #49): completed recurring task appears in Done and shows next occurrence & last completion', async () => {
+    localStorage.setItem(
+      tasksPrefsKey(personalSpace.id),
+      JSON.stringify({ groupOrder: ['status'] }),
+    );
     const today = todayLocal();
     const tomorrow = dayAfter(today);
     tasksApi([
@@ -994,7 +989,8 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
   it('Stage 9 (#50): compact view hides metadata on narrow containers and uses tighter padding', async () => {
     tasksApi([[taskEntry(1, { title: 'Compact item', dueDate: todayLocal() })]]);
     renderTasks();
-    const row = (await screen.findByText('Compact item')).closest('li')!;
+    const row = (await screen.findByText('Compact item')).closest('li')!
+      .firstElementChild as HTMLElement;
     expect(row.className).toContain('py-1.5');
     expect(row.className).toContain('min-h-[42px]');
     const meta = row.querySelector('[data-part="meta"]')!;
@@ -1048,13 +1044,23 @@ describe('Stage 3: Area filter, Tomorrow quick filter, grouping, persistence, an
     renderTasks();
     await screen.findByText('Shared task');
 
-    // Open Group panel, move Status to inactive, activate Project -> flat list when all inactive
-    await userEvent.click(screen.getByRole('button', { name: /Group: Status/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Group by' });
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Status' }));
+    // Default is flat list (Group: None); activate Project -> appears in both project groups
     expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: /Group: None/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Group by' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Project' }));
     expect(headings()).toEqual(['Proj Alpha 1', 'Proj Beta 1']);
     expect(screen.getAllByText('Shared task')).toHaveLength(2);
+  });
+
+  it('Stage 10 (#57, #60): defaults to Sort: Manual, Group: None, and sets document.title', async () => {
+    const seen = tasksApi([[taskEntry(1, { title: 'Default task' })]]);
+    renderTasks();
+    await screen.findByText('Default task');
+    expect(screen.getByRole('button', { name: 'Sort: Manual' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Group: None' })).toBeInTheDocument();
+    expect(seen.some((u) => u.searchParams.get('sort') === 'manual')).toBe(true);
+    expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+    expect(document.title).toBe('Tasks — Organizer');
   });
 });

@@ -1,4 +1,5 @@
 import type { TrashItem } from '@organizer/shared';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useParams } from 'react-router';
@@ -55,6 +56,7 @@ export function daysLeftLabel(e: TrashItem, now = Date.now()): string {
 }
 
 export function TrashPage() {
+  useDocumentTitle('Trash');
   const { spaceId = '' } = useParams();
   const list = useTrash(spaceId);
   const spaces = useSpaces();

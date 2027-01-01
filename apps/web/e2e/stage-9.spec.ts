@@ -28,13 +28,12 @@ test('Stage 9: interactive Group panel, multi-project items, and no Assigned to 
   // #55: Assigned to me is removed from Quick filters
   await expect(page.getByRole('button', { name: 'Assigned to me' })).toHaveCount(0);
 
-  // #53 & #54: open Group panel, deactivate Status -> flat list, then activate Project -> task appears in both groups
-  await page.getByRole('button', { name: /Group: Status/ }).click();
+  // #53 & #54: default is flat list (Group: None); open Group panel and activate Project -> task appears in both groups
+  const tasksRegion = page.getByRole('region', { name: 'Tasks' });
+  await expect(tasksRegion.getByRole('heading', { level: 2 })).toHaveCount(0);
+  await page.getByRole('button', { name: /Group: None/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Group by' });
   await expect(dialog).toBeVisible();
-  const tasksRegion = page.getByRole('region', { name: 'Tasks' });
-  await dialog.getByRole('button', { name: 'Status', exact: true }).click();
-  await expect(tasksRegion.getByRole('heading', { level: 2 })).toHaveCount(0);
 
   await dialog.getByRole('button', { name: 'Project', exact: true }).click();
   await expect(tasksRegion.getByRole('heading', { level: 2 })).toHaveText(['Alpha 1', 'Beta 1']);

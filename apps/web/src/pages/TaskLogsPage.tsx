@@ -1,4 +1,5 @@
 import type { TaskTimeLog } from '@organizer/shared';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { ArrowLeft, Calendar, Clock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -38,6 +39,7 @@ function formatLogRange(startedAt: string, endedAt: string): string {
 }
 
 export function TaskLogsPage() {
+  useDocumentTitle('Task logs');
   const { spaceId = '', taskId = '' } = useParams();
   const taskQ = useTask(taskId);
   const logsQ = useTaskTimeLogs(taskId);

@@ -1,5 +1,33 @@
 # Changelog
 
+## 2027-01-01 · Stage 10 improvements: Tasks defaults, Send to… from opened entity documents, favicon, and dynamic tab titles (#57–#60)
+
+Not committed yet.
+
+**Changes**
+
+- **(#57) Default `Sort: Manual` and `Group: None` on `Tasks`** (`apps/web/src/pages/TasksPage.tsx`, `apps/web/src/pages/TasksPage.test.tsx`, `apps/web/src/components/task/TaskPanel.test.tsx`, `apps/web/e2e/stage-9.spec.ts`): defaulted `parsePrefs` to `sort: 'manual'` and `parseGroupOrder` to `[]` (`Group: None`), updated `defaultGroup`, `clearFilters` (`Reset`), and Group chip removal to restore those defaults, and updated affected unit/e2e tests.
+- **(#58) Fix `Send to…` from opened task/entity documents** (`apps/web/src/pages/DocumentPage.tsx`, `apps/web/src/pages/DocumentPage.test.tsx`): passed the underlying `entityKind` (instead of hardcoded `'document'`) to `itemMenu.items(...)` and `pushRecent(...)` so moving an opened task/event/inbox document to `Resources` (or other destinations) succeeds cleanly and preserves content and links.
+- **(#59) Browser tab icon (favicon)** (`apps/web/public/favicon.svg`, `apps/web/index.html`): added the Organizer filing-cabinet SVG favicon and linked it in `apps/web/index.html`.
+- **(#60) Dynamic browser tab title (`document.title`)** (`apps/web/src/lib/document-title.ts`, `apps/web/src/lib/document-title.test.tsx`, `apps/web/src/pages/*.tsx`, `apps/web/src/components/task/TaskPanel.tsx`, `apps/web/src/components/event/EventPanel.tsx`, `apps/web/src/components/inbox/InboxItemPanel.tsx`): added `useDocumentTitle` with a page/panel priority stack (`<Title> — Organizer`) wired across all pages and entity panels so open panels override the page title and restore it on close.
+- **E2E coverage** (`apps/web/e2e/stage-10.spec.ts`): added Playwright tests covering #57, #58, #59, and #60.
+
+**Verified**
+
+- `./node_modules/.bin/eslint .` (exit 0; 0 errors, 0 warnings)
+- `./node_modules/.bin/prettier --check .` (exit 0; All matched files use Prettier code style!)
+- `(cd packages/shared && npm test)` (exit 0; 1.60s; `Test Files 21 passed (21)`, `Tests 246 passed (246)`)
+- `(cd packages/rules && npm test)` (exit 0; `Test Files 4 passed (4)`, `Tests 213 passed (213)`)
+- `(cd packages/editor && npm test)` (exit 0)
+- `(cd packages/tokens && npm test)` (exit 0; 263ms; `Test Files 1 passed (1)`, `Tests 140 passed (140)`)
+- `(cd apps/web && npm run typecheck && npm run build)` (exit 0; `built in 1.92s`)
+- `(cd apps/web && npm test)` (exit 0; 58.77s; `Test Files 70 passed (70)`, `Tests 1024 passed (1024)`)
+- `(cd apps/web && npm run e2e -- e2e/stage-9.spec.ts e2e/stage-10.spec.ts)` (exit 0; 5.9s; `4 passed`)
+
+**Open**
+
+- Full `apps/web` Playwright suite (`npm run e2e`, 5.7m, exit 1: `197 passed`, `3 skipped`) had failures in `e2e/visual.spec.ts` (47 screenshot diffs, including Tasks layout after #57) and sandbox-blocked auth redirects (`e2e/auth.spec.ts`, `e2e/offline-session.spec.ts`, `e2e/session-again.spec.ts`). Visual snapshots for `Tasks` may need regeneration in CI/host environment.
+
 ## 2027-01-01 · Update narrow e2e test and visual snapshots for Stage 9 Tasks layout
 
 Not committed yet.

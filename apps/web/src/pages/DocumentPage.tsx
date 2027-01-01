@@ -37,6 +37,7 @@ import { LinkChips } from '../components/task/TaskPanel.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { Modal } from '../components/ui/dialog.tsx';
 import { useAppearance } from '../lib/appearance.ts';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { useLeaveGuard } from '../lib/leave-guard.tsx';
 import { markPending } from '../lib/optimistic.ts';
 import { pushRecent } from '../lib/recent.ts';
@@ -470,6 +471,7 @@ async function ask(session: CollabSession, message: Parameters<CollabSession['re
 export function DocumentPage() {
   const { spaceId = '', id = '' } = useParams();
   const docQ = useDocument(id);
+  useDocumentTitle(docQ.data ? docQ.data.title.trim() || 'Untitled' : 'Document');
   if (docQ.isPending)
     return (
       <div aria-busy="true" className="flex flex-col gap-4 py-6">
@@ -575,8 +577,8 @@ function DocumentBody({
   }, [collab.signedOut]);
   // the search palette's recent items (this device)
   useEffect(() => {
-    pushRecent({ type: 'document', id: doc.id, title: doc.title, spaceId });
-  }, [doc.id, doc.title, spaceId]);
+    pushRecent({ type: entityKind, id: doc.id, title: doc.title, spaceId });
+  }, [doc.id, doc.title, entityKind, spaceId]);
   // an archive or unarchive (this item or any folder of the space, which may be above it) makes
   // collab switch the connection without closing it: reconnect so the new scope arrives
   useEffect(
@@ -734,7 +736,7 @@ function DocumentBody({
               archived={archived}
               extra={itemMenu.items(
                 {
-                  type: 'document',
+                  type: entityKind,
                   id: doc.id,
                   title: doc.title,
                   version: doc.version,

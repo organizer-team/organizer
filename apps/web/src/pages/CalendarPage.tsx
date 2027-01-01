@@ -77,6 +77,7 @@ import {
 } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PageHeader } from './PageHeader.tsx';
 
 // The Calendar (plan section 5, step 5; EV-07…EV-11): Week (default), Month and Day, view and date
@@ -129,6 +130,7 @@ export function viewRange(
 }
 
 export function CalendarPage() {
+  useDocumentTitle('Calendar');
   useDateTimeFormat();
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/calendar`;

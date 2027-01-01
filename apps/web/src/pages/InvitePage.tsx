@@ -1,4 +1,5 @@
 import type { InviteInfo } from '@organizer/shared';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { ApiError } from '@organizer/shared';
 import type { ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -181,6 +182,7 @@ export function InviteError({ error }: { error: unknown }) {
 }
 
 export function InvitePage() {
+  useDocumentTitle('Invite');
   const { token = '' } = useParams();
   const navigate = useNavigate();
   const info = useInviteInfo(token, true);

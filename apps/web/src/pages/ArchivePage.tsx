@@ -1,4 +1,5 @@
 import type { ArchiveEntry } from '@organizer/shared';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { Archive } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -74,6 +75,7 @@ export function archiveMeta(e: ArchiveEntry, name: (id: string) => string | unde
 }
 
 export function ArchivePage() {
+  useDocumentTitle('Archive');
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/archive`;
   return (

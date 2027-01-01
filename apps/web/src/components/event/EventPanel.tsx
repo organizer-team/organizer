@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { createPortal } from 'react-dom';
 import { Link, useBlocker, useLocation } from 'react-router';
 import { documentPath } from '../../api/documents.ts';
+import { useDocumentTitle } from '../../lib/document-title.ts';
 import {
   useEventTimeLog,
   useLinkEventTimeLog,
@@ -266,6 +267,15 @@ export interface EventPanelProps {
 /** The event card: the same overlay sheet as the task card (full width below 768 px); Esc closes. */
 export function EventPanel(props: EventPanelProps) {
   const { eventId, onClose, onRemoved } = props;
+  const titleEventQ = useEvent(eventId === NEW_EVENT ? '' : eventId);
+  useDocumentTitle(
+    eventId === NEW_EVENT
+      ? 'New event'
+      : titleEventQ.data
+        ? titleEventQ.data.title.trim() || 'Untitled'
+        : undefined,
+    { level: 'panel' },
+  );
   const ref = useRef<HTMLElement>(null);
   // Calendar from 1024 px: docked on the right, the calendar stays usable (2026-12-30)
   const docked = usePanelDocked();

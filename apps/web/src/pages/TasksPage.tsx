@@ -69,6 +69,7 @@ import { cn } from '../lib/utils.ts';
 import { FilterBar, showResults } from '../components/ui/filter-sheet.tsx';
 import { NewButton } from '../components/ui/new-button.tsx';
 import { Page } from '../components/Page.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PageHeader } from './PageHeader.tsx';
 import { Checkbox } from '../components/ui/field.tsx';
 
@@ -146,7 +147,7 @@ function parseGroupOrder(r: Record<string, unknown>): TaskGroupDimension[] {
       return [r.groupBy as TaskGroupDimension];
     }
   }
-  return ['status'];
+  return [];
 }
 
 function parsePrefs(raw: unknown): TasksPrefs {
@@ -160,7 +161,7 @@ function parsePrefs(raw: unknown): TasksPrefs {
   const projectId = typeof r.projectId === 'string' ? r.projectId : null;
   const areaId = projectId === null && typeof r.areaId === 'string' ? r.areaId : null;
   return {
-    sort: sorts.includes(r.sort as TaskSort) ? (r.sort as TaskSort) : 'due',
+    sort: sorts.includes(r.sort as TaskSort) ? (r.sort as TaskSort) : 'manual',
     order: r.order === 'asc' || r.order === 'desc' ? r.order : 'asc',
     view: r.view === 'descriptions' ? 'descriptions' : 'compact',
     groupOrder: parseGroupOrder(r),
@@ -177,6 +178,7 @@ function parsePrefs(raw: unknown): TasksPrefs {
 }
 
 export function TasksPage() {
+  useDocumentTitle('Tasks');
   const { spaceId = '' } = useParams();
   // keyed: another space reads its own settings
   return <TasksContent key={spaceId} spaceId={spaceId} />;
@@ -333,7 +335,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
   const navigate = useNavigate();
   const base = `/s/${spaceId}/tasks`;
   const link = usePanelLink(base);
-  const defaultGroup = prefs.groupOrder.length === 1 && prefs.groupOrder[0] === 'status';
+  const defaultGroup = prefs.groupOrder.length === 0;
   const filtered =
     prefs.overdue ||
     prefs.today ||
@@ -345,10 +347,12 @@ function TasksContent({ spaceId }: { spaceId: string }) {
     filters.areaId !== null;
   const clearFilters = () => {
     setPrefs({
+      sort: 'manual',
+      order: 'asc',
       overdue: false,
       today: false,
       tomorrow: false,
-      groupOrder: ['status'],
+      groupOrder: [],
       statuses: [],
       assignees: [],
       projectId: null,
@@ -473,7 +477,7 @@ function TasksContent({ spaceId }: { spaceId: string }) {
                         {
                           key: 'groupBy',
                           label: `Group by: ${groupSummary(prefs.groupOrder)}`,
-                          onRemove: () => setPrefs({ groupOrder: ['status'] }),
+                          onRemove: () => setPrefs({ groupOrder: [] }),
                         },
                       ],
                 },

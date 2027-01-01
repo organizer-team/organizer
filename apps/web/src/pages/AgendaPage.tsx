@@ -63,6 +63,7 @@ import { cn } from '../lib/utils.ts';
 import { useOptionalSendTo } from '../components/SendToProvider.tsx';
 import type { SendableItem } from '../lib/send-to.ts';
 import { Page } from '../components/Page.tsx';
+import { useDocumentTitle } from '../lib/document-title.ts';
 import { PageHeader } from './PageHeader.tsx';
 import { Checkbox, FieldButton } from '../components/ui/field.tsx';
 
@@ -72,6 +73,7 @@ import { Checkbox, FieldButton } from '../components/ui/field.tsx';
 // space); task checkboxes with Undo, event rows opening the event panel.
 
 export function AgendaPage() {
+  useDocumentTitle('Agenda');
   useDateTimeFormat();
   const { spaceId = '' } = useParams();
   const base = `/s/${spaceId}/agenda`;
