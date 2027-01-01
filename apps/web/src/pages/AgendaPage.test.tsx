@@ -759,20 +759,39 @@ describe('Agenda', () => {
         repeatMode: 'by_schedule',
         dueDate: '2026-12-26',
       });
+    const latestEntry = (taskVersion: number, voidedAt: string | null = null) => ({
+      id: uuid(6001),
+      spaceId: S,
+      taskId: uuid(3001),
+      kind: 'completion',
+      userId: sampleMe.id,
+      occurredAt: at('2026-12-25T08:30'),
+      source: null,
+      startedAt: null,
+      endedAt: null,
+      durationSeconds: null,
+      eventId: null,
+      completionId: null,
+      fromStatus: null,
+      toStatus: null,
+      dueDate: '2026-12-25',
+      nextDueDate: null,
+      taskVersion,
+      voidedAt,
+      voidedBy: voidedAt ? sampleMe.id : null,
+      note: '',
+      createdAt: at('2026-12-25T08:30'),
+      updatedAt: at('2026-12-25T08:30'),
+    });
     const latest = (taskVersion: number) => ({
-      items: [
-        {
-          id: uuid(6001),
-          completedAt: at('2026-12-25T08:30'),
-          completedBy: sampleMe.id,
-          dueDate: '2026-12-25',
-          nextDueDate: '2026-12-26',
-          durationSeconds: 0,
-          timeLogCount: 0,
-          taskVersion,
-        },
-      ],
+      entries: [latestEntry(taskVersion)],
       nextCursor: null,
+      stats: {
+        completions: 1,
+        lastCompletedAt: at('2026-12-25T08:30'),
+        totalSeconds: 0,
+        unlinkedSeconds: 0,
+      },
     });
     function undoServer(taskVersion: number, undoStatus = 200) {
       let undone = false;
@@ -785,23 +804,23 @@ describe('Agenda', () => {
       }));
       server.use(
         http.get(`${API}/api/tasks/${uuid(3001)}`, () => HttpResponse.json(routine(3))),
-        http.get(`${API}/api/tasks/${uuid(3001)}/completions`, ({ request }) => {
+        http.get(`${API}/api/tasks/${uuid(3001)}/log`, ({ request }) => {
           expect(new URL(request.url).searchParams.get('limit')).toBe('1');
           return HttpResponse.json(latest(taskVersion));
         }),
-        http.post(
-          `${API}/api/tasks/${uuid(3001)}/completions/${uuid(6001)}/undo`,
-          async ({ request }) => {
-            undos.push(await request.json());
-            if (undoStatus === 409)
-              return HttpResponse.json(
-                { error: 'conflict', current: routine(4), conflictingFields: ['version'] },
-                { status: 409 },
-              );
-            undone = true;
-            return HttpResponse.json({ ...routine(4), dueDate: '2026-12-25' });
-          },
-        ),
+        http.post(`${API}/api/task-log/${uuid(6001)}/undo`, async ({ request }) => {
+          undos.push(await request.json());
+          if (undoStatus === 409)
+            return HttpResponse.json(
+              { error: 'conflict', current: routine(4), conflictingFields: ['version'] },
+              { status: 409 },
+            );
+          undone = true;
+          return HttpResponse.json({
+            task: { ...routine(4), dueDate: '2026-12-25' },
+            entry: latestEntry(taskVersion, at('2026-12-25T08:35')),
+          });
+        }),
       );
       return { undos };
     }

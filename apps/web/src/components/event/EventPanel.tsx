@@ -9,12 +9,7 @@ import { createPortal } from 'react-dom';
 import { Link, useBlocker, useLocation } from 'react-router';
 import { documentPath } from '../../api/documents.ts';
 import { useDocumentTitle } from '../../lib/document-title.ts';
-import {
-  useEventTimeLog,
-  useLinkEventTimeLog,
-  useSpaceTasks,
-  useUnlinkEventTimeLog,
-} from '../../api/time-logs.ts';
+import { useLogEventTime, useSpaceTasks } from '../../api/time-logs.ts';
 import { formatDuration as formatTimeLogDuration } from '../../lib/time-log-calc.ts';
 import { useApi } from '../../api/context.tsx';
 import {
@@ -1774,7 +1769,7 @@ function EventBody({
   );
 }
 
-/** 1-to-1 Calendar event <-> Task time logging section (#44). */
+/** Calendar event -> Task time logging section (ADR-041). */
 function EventTimeLogSection({
   spaceId,
   eventId,
@@ -1784,48 +1779,40 @@ function EventTimeLogSection({
   eventId: string;
   readOnly: boolean;
 }) {
-  const timeLogQ = useEventTimeLog(eventId);
-  const log = timeLogQ.data?.log ?? null;
-  const tasksQ = useSpaceTasks(spaceId, !readOnly && log === null);
-  const link = useLinkEventTimeLog(spaceId, eventId);
-  const unlink = useUnlinkEventTimeLog(spaceId, eventId);
+  const logTime = useLogEventTime(spaceId, eventId);
+  const loggedEntry = logTime.data?.entry ?? null;
+  const tasksQ = useSpaceTasks(spaceId, !readOnly && loggedEntry === null);
   const [selectedTaskId, setSelectedTaskId] = useState('');
   const selectId = useId();
 
   const tasks = tasksQ.data?.items ?? [];
 
+  if (readOnly && !loggedEntry) return null;
+
   return (
-    <Row label="Time log" htmlFor={log === null && !readOnly ? selectId : undefined}>
-      {log ? (
+    <Row label="Time log" htmlFor={loggedEntry === null && !readOnly ? selectId : undefined}>
+      {loggedEntry ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Clock aria-hidden="true" className="size-4 text-muted" />
           <Link
-            to={`/s/${spaceId}/tasks/${log.taskId}`}
+            to={`/s/${spaceId}/tasks/${loggedEntry.taskId}`}
             className="font-medium text-primary underline underline-offset-4"
           >
-            {log.taskTitle ?? 'Linked task'}
+            {tasks.find((t) => t.id === loggedEntry.taskId)?.title ?? 'Linked task'}
           </Link>
-          <span className="text-xs text-muted">({formatTimeLogDuration(log.durationSeconds)})</span>
-          {!readOnly && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={unlink.isPending}
-              onClick={() => unlink.mutate(log.taskId)}
-            >
-              Unlink
-            </Button>
+          {loggedEntry.durationSeconds !== null && (
+            <span className="text-xs text-muted">
+              ({formatTimeLogDuration(loggedEntry.durationSeconds)})
+            </span>
           )}
         </div>
-      ) : readOnly ? (
-        <span className="flex min-h-10 items-center text-sm text-muted">Not linked to a task</span>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <Select
             id={selectId}
             aria-label="Task to log time to"
             value={selectedTaskId}
-            disabled={link.isPending}
+            disabled={logTime.isPending}
             onValueChange={setSelectedTaskId}
             options={[
               { value: '', label: 'Select a task…' },
@@ -1835,13 +1822,16 @@ function EventTimeLogSection({
           <Button
             variant="secondary"
             size="sm"
-            disabled={!selectedTaskId || link.isPending}
+            disabled={!selectedTaskId || logTime.isPending}
             onClick={() => {
               if (!selectedTaskId) return;
-              link.mutate({ taskId: selectedTaskId }, { onSuccess: () => setSelectedTaskId('') });
+              logTime.mutate(
+                { taskId: selectedTaskId },
+                { onSuccess: () => setSelectedTaskId('') },
+              );
             }}
           >
-            Log to task
+            Count this event&apos;s time
           </Button>
         </div>
       )}

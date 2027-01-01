@@ -1,4 +1,4 @@
-import type { Task, TaskCompletionEntry, TaskListEntry } from '@organizer/shared';
+import type { Task, TaskListEntry, TaskLogEntry } from '@organizer/shared';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -38,7 +38,7 @@ interface Call {
 }
 
 /** An in-memory task store behind MSW: GET/PATCH/complete/create, the Tasks list, links, members. */
-function taskServer(initial: Task[], spaceId = S, completions: TaskCompletionEntry[] = []) {
+function taskServer(initial: Task[], spaceId = S, completions: TaskLogEntry[] = []) {
   const store = new Map(initial.map((t) => [t.id, t]));
   const calls: Call[] = [];
   const record = async (request: Request) => {
@@ -89,8 +89,17 @@ function taskServer(initial: Task[], spaceId = S, completions: TaskCompletionEnt
     http.get(`${API}/api/tasks/:id/links`, () =>
       HttpResponse.json({ home: { type: 'inbox', folderPath: [] }, projects: [], areas: [] }),
     ),
-    http.get(`${API}/api/tasks/:id/completions`, () =>
-      HttpResponse.json({ items: completions.slice(0, 1), nextCursor: null }),
+    http.get(`${API}/api/tasks/:id/log`, () =>
+      HttpResponse.json({
+        entries: completions,
+        nextCursor: null,
+        stats: {
+          completions: completions.length,
+          lastCompletedAt: completions[0]?.occurredAt ?? null,
+          totalSeconds: 0,
+          unlinkedSeconds: 0,
+        },
+      }),
     ),
     http.get(`${API}/api/tasks/:id`, ({ params }) => {
       const t = store.get(params.id as string);
@@ -116,7 +125,66 @@ function taskServer(initial: Task[], spaceId = S, completions: TaskCompletionEnt
       const t = store.get(params.id as string)!;
       const next = { ...t, version: t.version + 1 };
       store.set(t.id, next);
-      return HttpResponse.json({ task: next, completion: null });
+      return HttpResponse.json({
+        task: next,
+        entry: {
+          id: uuid(7100),
+          spaceId,
+          taskId: t.id,
+          kind: 'completion',
+          userId: sampleMe.id,
+          occurredAt: new Date().toISOString(),
+          source: null,
+          startedAt: null,
+          endedAt: null,
+          durationSeconds: null,
+          eventId: null,
+          completionId: null,
+          fromStatus: null,
+          toStatus: null,
+          dueDate: t.dueDate,
+          nextDueDate: null,
+          taskVersion: next.version,
+          voidedAt: null,
+          voidedBy: null,
+          note: '',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    }),
+    http.post(`${API}/api/tasks/:id/close-period`, async ({ request, params }) => {
+      await record(request);
+      const t = store.get(params.id as string)!;
+      const next = { ...t, version: t.version + 1 };
+      store.set(t.id, next);
+      return HttpResponse.json({
+        task: next,
+        entry: {
+          id: uuid(7101),
+          spaceId,
+          taskId: t.id,
+          kind: 'period_closed',
+          userId: sampleMe.id,
+          occurredAt: new Date().toISOString(),
+          source: null,
+          startedAt: null,
+          endedAt: null,
+          durationSeconds: null,
+          eventId: null,
+          completionId: null,
+          fromStatus: null,
+          toStatus: null,
+          dueDate: t.dueDate,
+          nextDueDate: null,
+          taskVersion: next.version,
+          voidedAt: null,
+          voidedBy: null,
+          note: '',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      });
     }),
     http.post(`${API}/api/tasks`, async ({ request }) => {
       const body = await record(request);
@@ -618,8 +686,8 @@ describe('autosave per field', () => {
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: 'POST',
-        path: `/api/tasks/${routine.id}/complete`,
-        body: { baseVersion: 1, completedOn: todayLocal(), nextDueDate: '2030-02-01' },
+        path: `/api/tasks/${routine.id}/close-period`,
+        body: { baseVersion: 1, nextDue: '2030-02-01' },
       }),
     );
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
@@ -1427,15 +1495,29 @@ describe('last done (routines)', () => {
       version: 5,
       ...over,
     });
-  const done = (over: Partial<TaskCompletionEntry> = {}): TaskCompletionEntry => ({
+  const done = (over: Partial<TaskLogEntry> = {}): TaskLogEntry => ({
     id: uuid(7001),
-    completedAt: new Date().toISOString(),
-    completedBy: sampleMe.id,
+    spaceId: S,
+    taskId: routine().id,
+    kind: 'completion',
+    userId: sampleMe.id,
+    occurredAt: new Date().toISOString(),
+    source: null,
+    startedAt: null,
+    endedAt: null,
+    durationSeconds: null,
+    eventId: null,
+    completionId: null,
+    fromStatus: null,
+    toStatus: null,
     dueDate: '2030-01-01',
-    nextDueDate: '2030-01-02',
-    durationSeconds: 0,
-    timeLogCount: 0,
+    nextDueDate: null,
     taskVersion: 5,
+    voidedAt: null,
+    voidedBy: null,
+    note: '',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
     ...over,
   });
   const line = async () => within(await panel()).findByTestId('last-done');
@@ -1451,7 +1533,7 @@ describe('last done (routines)', () => {
     const { calls, store } = taskServer([routine()], S, [done()]);
     const restored = routine({ dueDate: '2030-01-01', version: 6 });
     server.use(
-      http.post(`${API}/api/tasks/:id/completions/:cid/undo`, async ({ request, params }) => {
+      http.post(`${API}/api/task-log/:cid/undo`, async ({ request, params }) => {
         calls.push({
           method: 'POST',
           path: new URL(request.url).pathname,
@@ -1459,7 +1541,10 @@ describe('last done (routines)', () => {
         });
         expect(params.cid).toBe(uuid(7001));
         store.set(restored.id, restored);
-        return HttpResponse.json(restored);
+        return HttpResponse.json({
+          task: restored,
+          entry: done({ voidedAt: new Date().toISOString(), voidedBy: sampleMe.id }),
+        });
       }),
     );
     renderAt(`/s/${S}/tasks/${routine().id}`);
@@ -1468,7 +1553,7 @@ describe('last done (routines)', () => {
     await waitFor(() =>
       expect(calls).toContainEqual({
         method: 'POST',
-        path: `/api/tasks/${routine().id}/completions/${uuid(7001)}/undo`,
+        path: `/api/task-log/${uuid(7001)}/undo`,
         body: { baseVersion: 5 },
       }),
     );
@@ -1477,7 +1562,7 @@ describe('last done (routines)', () => {
   });
 
   it('another member and a changed task: no Undo, the hint instead', async () => {
-    taskServer([routine({ version: 7 })], S, [done({ completedBy: OTHER })]);
+    taskServer([routine({ version: 7 })], S, [done({ userId: OTHER })]);
     renderAt(`/s/${S}/tasks/${routine().id}`);
     const l = await line();
     expect(l).toHaveTextContent('by Sam Lee');

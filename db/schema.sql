@@ -20,6 +20,8 @@ create type space_role as enum ('viewer', 'editor', 'owner');
 create type task_status as enum ('todo', 'in_progress', 'done');  -- D4: no 'cancelled'
 -- routines (para-model e.3): how the next due date is found when a repeating task is completed
 create type repeat_mode as enum ('by_schedule', 'from_completion', 'ask');
+create type task_log_kind as enum ('time', 'status', 'completion', 'period_closed');
+create type task_time_source as enum ('manual', 'timer', 'event');
 
 -- ---------------------------------------------------------------- roles
 
@@ -552,9 +554,6 @@ create table tasks (
   constraint tasks_rrule_until_check check (repeat_rule is null or repeat_rule !~ 'UNTIL=[0-9]{8}T'),
   repeat_start    date,
   repeat_mode     repeat_mode not null default 'by_schedule',
-  -- completions logged since the rule was set (for COUNT); written only by complete_task,
-  -- undo_task_completion and trigger t1_routine (reset to 0 when repeat_rule or repeat_start changes)
-  repeat_count    int not null default 0 check (repeat_count >= 0),
   labels          text[] not null default '{}',  -- reserved, not used by the API; clients must not display or write it
   position        text not null default 'a0' collate "C" check (is_valid_position(position)),
   version         int not null default 1,
@@ -596,28 +595,6 @@ comment on column tasks.labels is
 create index tasks_labels_idx   on tasks using gin (labels);
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index tasks_search_idx on tasks (space_id, updated_at desc, id) where not dormant;
-
--- The completion log of routines (para-model e.2, TK-10, TK-11): one row per completion of a
--- repeating task. Written only by the security definer functions complete_task and
--- undo_task_completion (no client grants); members read it (RLS). Deleted with its task (delete
--- forever, purge, the space or account deletion cascade); a version restore never touches it.
-create table task_completions (
-  id             uuid primary key default gen_random_uuid(),
-  space_id       uuid not null,
-  task_id        uuid not null,
-  completed_at   timestamptz not null default now(),
-  completed_by   uuid references users (id) on delete set null,
-  due_date       date,                -- the due date that was completed
-  next_due_date  date,                -- the due date it moved to (null: no date, or the routine ended)
-  -- status, due_date, completed_at, repeat_rule, repeat_start, repeat_count before (for undo)
-  before_state   jsonb not null,
-  task_version   int not null,        -- the task version this completion produced
-  constraint task_completions_space_task_id_key unique (space_id, task_id, id),
-  foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade
-);
-create index task_completions_task_idx on task_completions (task_id, completed_at desc, id desc);
--- the Activity feed by space, newest first (0004, ADR-028)
-create index task_completions_feed_idx on task_completions (space_id, completed_at desc, id desc);
 
 -- Events (para-model f.2, ADR-023): a timed event keeps its wall clock (start_local, end_local) in its
 -- IANA timezone; an all-day event has plain dates (start_date, end_date, end inclusive; the same dates
@@ -707,63 +684,147 @@ create index events_labels_idx on events using gin (labels);
 -- search_candidates: newest first per space, stops early (ADR-026)
 create index events_search_idx on events (space_id, updated_at desc, id) where not dormant;
 
--- Task time logs (Stage 8, #39 & #44): time entries logged against a task, optionally linked
--- 1-to-1 with a calendar event.
-create table task_time_logs (
+-- Task journal (ADR-041, docs/architecture/task-log.md): one table for time, status, completions,
+-- and routine period closes.
+create table task_log (
   id               uuid primary key default gen_random_uuid(),
   space_id         uuid not null references spaces (id) on delete cascade,
   task_id          uuid not null,
-  started_at       timestamptz not null,
-  ended_at         timestamptz not null,
-  duration_seconds integer not null,
+  kind             task_log_kind not null,
+  user_id          uuid references users (id) on delete set null,
+  occurred_at      timestamptz not null default now(),
+
+  -- time
+  source           task_time_source,
+  started_at       timestamptz,
+  ended_at         timestamptz,
+  duration_seconds int generated always as
+                     (extract(epoch from ended_at - started_at)::int) stored,
   event_id         uuid,
-  note             text not null default '',
-  created_by       uuid references users (id) on delete set null,
-  created_at       timestamptz not null default now(),
-  updated_by       uuid references users (id) on delete set null,
-  updated_at       timestamptz not null default now(),
   completion_id    uuid,
-  constraint task_time_logs_task_fkey
-    foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade,
-  constraint task_time_logs_event_fkey
-    foreign key (space_id, event_id) references events (space_id, id) on delete set null,
-  constraint task_time_logs_completion_fkey
-    foreign key (space_id, task_id, completion_id)
-    references task_completions (space_id, task_id, id) on delete set null (completion_id),
-  constraint task_time_logs_interval_check check (ended_at > started_at),
-  constraint task_time_logs_duration_check check (duration_seconds > 0),
-  constraint task_time_logs_note_check check (char_length(note) <= 2000)
+
+  -- status (also filled on a completion that changed the status)
+  from_status      task_status,
+  to_status        task_status,
+
+  -- completion / period_closed
+  due_date         date,
+  next_due_date    date,
+  before_state     jsonb,
+  task_version     int,
+  voided_at        timestamptz,
+  voided_by        uuid references users (id) on delete set null,
+
+  note             text not null default '' check (char_length(note) <= 2000),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+
+  unique (space_id, task_id, id),
+  foreign key (space_id, task_id) references tasks (space_id, id) on delete cascade,
+  foreign key (space_id, event_id) references events (space_id, id) on delete set null (event_id),
+  foreign key (space_id, task_id, completion_id)
+    references task_log (space_id, task_id, id) on delete set null (completion_id),
+
+  constraint task_log_time_shape check (kind <> 'time' or (
+    source is not null and started_at is not null and occurred_at = started_at
+    and (ended_at is null or ended_at > started_at)
+    and from_status is null and voided_at is null)),
+  constraint task_log_point_shape check (kind = 'time' or (
+    source is null and started_at is null and ended_at is null
+    and event_id is null and completion_id is null)),
+  constraint task_log_status_shape check (kind <> 'status' or
+    (from_status is not null and to_status is not null and from_status <> to_status)),
+  constraint task_log_period_shape check (kind <> 'period_closed' or
+    (due_date is not null and before_state is not null)),
+  constraint task_log_event_source check (event_id is null or source = 'event' or source = 'manual')
 );
 
-create index task_time_logs_task_idx
-  on task_time_logs (space_id, task_id, started_at desc, id desc);
-create unique index task_time_logs_event_unique_idx
-  on task_time_logs (event_id) where event_id is not null;
-create index task_time_logs_completion_idx
-  on task_time_logs (completion_id) where completion_id is not null;
+create unique index task_log_event_idx on task_log (event_id) where event_id is not null;
+create unique index task_log_running_idx on task_log (task_id, user_id)
+  where kind = 'time' and ended_at is null;
+create index task_log_task_idx on task_log (space_id, task_id, occurred_at desc, id desc);
+create index task_log_feed_idx on task_log (space_id, occurred_at desc, id desc)
+  where kind = 'completion' and voided_at is null;
+create index task_log_completion_idx on task_log (completion_id) where completion_id is not null;
+create index task_log_unlinked_idx on task_log (task_id)
+  where kind = 'time' and completion_id is null;
+create index task_log_user_time_idx on task_log (user_id, started_at desc) where kind = 'time';
 
-create function task_time_logs_before_write() returns trigger
+create function task_log_before_write() returns trigger
 language plpgsql set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_user text := current_setting('app.user_id', true);
 begin
   if tg_op = 'INSERT' then
-    if v_user is not null and v_user <> '' then
-      new.created_by := v_user::uuid;
-      new.updated_by := new.created_by;
+    if v_user is not null and v_user <> '' and new.kind = 'time' then
+      new.user_id := v_user::uuid;
+    end if;
+    if new.kind = 'time' and new.started_at is not null then
+      new.occurred_at := new.started_at;
     end if;
   elsif tg_op = 'UPDATE' then
+    if v_user is not null and v_user <> '' and old.kind <> 'time' and (
+      new.started_at is distinct from old.started_at
+      or new.ended_at is distinct from old.ended_at
+      or new.occurred_at is distinct from old.occurred_at
+      or new.completion_id is distinct from old.completion_id
+    ) then
+      raise exception 'only note can be updated on system journal entries'
+        using errcode = '42501', constraint = 'system_entry_immutable';
+    end if;
+    if new.kind = 'time' and new.started_at is distinct from old.started_at then
+      new.occurred_at := new.started_at;
+    end if;
     new.updated_at := now();
-    if v_user is not null and v_user <> '' then
-      new.updated_by := v_user::uuid;
+  end if;
+  return new;
+end $$;
+
+create trigger t0_task_log_before_write
+  before insert or update on task_log
+  for each row execute function task_log_before_write();
+
+create function task_log_check_link() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+begin
+  if new.completion_id is not null then
+    if not exists (
+      select 1 from task_log c
+       where c.space_id = new.space_id
+         and c.task_id = new.task_id
+         and c.id = new.completion_id
+         and c.kind = 'completion'
+         and c.voided_at is null
+    ) then
+      raise exception 'completion_id must reference a non-voided completion of the same task'
+        using errcode = '22023', constraint = 'invalid_completion';
     end if;
   end if;
   return new;
 end $$;
 
-create trigger t0_task_time_logs_before_write
-  before insert or update on task_time_logs
-  for each row execute function task_time_logs_before_write();
+create trigger t5_task_log_link
+  before insert or update of completion_id on task_log
+  for each row execute function task_log_check_link();
+
+create view task_log_stats with (security_invoker = true) as
+select
+  task_id,
+  count(*) filter (where kind = 'completion' and voided_at is null)::int as completions,
+  max(occurred_at) filter (where kind = 'completion' and voided_at is null) as last_completed_at,
+  coalesce(sum(duration_seconds) filter (where kind = 'time'), 0)::bigint as total_seconds,
+  coalesce(sum(duration_seconds) filter (where kind = 'time' and completion_id is null), 0)::bigint as unlinked_seconds
+from task_log
+group by task_id;
+
+create view task_completion_stats with (security_invoker = true) as
+select
+  completion_id,
+  coalesce(sum(duration_seconds), 0)::bigint as seconds,
+  count(*)::int as entries
+from task_log
+where kind = 'time' and completion_id is not null
+group by completion_id;
 
 -- Inbox entries (0009, capture-classify.md 4; the kind `inbox`): a captured note before it is
 -- classified. Home always the Inbox, never a folder; the title may be empty (shown as the first line
@@ -893,29 +954,12 @@ create table revisions (
   source         revision_source not null default 'user',
   restored_from  int,                      -- set when a rollback re-applied this version number
   created_at     timestamptz not null default now(),
-  -- the undo of a routine completion (0004, ADR-028): on the revision undo_task_completion produces,
-  -- the task version the undone completion produced; null on every other revision. Set only as the
-  -- row is inserted (write_revision, from undo_marks); a revision row is never updated.
-  undid_version  int,
   unique (entity_id, version)
 );
 create index revisions_feed_idx on revisions (space_id, created_at desc);
--- the Activity feed's completions filter: done task revisions and undo revisions (0004, ADR-028)
+-- the Activity feed's completions filter: done task revisions
 create index revisions_done_task_idx on revisions (space_id, created_at desc, id desc)
-  where entity_type = 'task' and ((snapshot ->> 'status') = 'done' or undid_version is not null);
--- the Activity feed: the undo revision of a task version (is this revision an undone completion?)
-create index revisions_undid_idx on revisions (entity_id, undid_version)
-  where undid_version is not null;
-
--- Undo marks (0004, ADR-028): write_revision sets revisions.undid_version only for a task row marked
--- here in the same transaction. Written and removed only by undo_task_completion (security definer);
--- no role but the owner has any privilege on it, so no client can forge the mark.
-create table undo_marks (
-  txid          bigint not null,
-  task_id       uuid not null,
-  undid_version int not null,
-  primary key (txid, task_id)
-);
+  where entity_type = 'task' and (snapshot ->> 'status') = 'done';
 
 -- Restore marks (review item 16, 2026-12-26): write_revision records op restore and restored_from only
 -- for a row a trusted path marked in this table in the same transaction. Before, it read the GUCs
@@ -1828,7 +1872,6 @@ declare
   v_restored int;
   v_created_by uuid;
   v_contributors uuid[];
-  v_undid int;
   v_mark kind_marks;
   v_meta entity_meta_changes;
   v_e entities;
@@ -1885,11 +1928,6 @@ begin
      where m.txid = txid_current() and m.entity_type = v_type and m.entity_id = new.id;
   end if;
 
-  if tg_op = 'UPDATE' and v_type = 'task' then
-    select m.undid_version into v_undid from undo_marks m
-     where m.txid = txid_current() and m.task_id = new.id;
-  end if;
-
   v_op := case
     when v_restored is not null then 'restore'
     when v_mark.entity_id is not null then 'update'
@@ -1928,13 +1966,12 @@ begin
   end if;
 
   insert into revisions (space_id, entity_type, entity_id, version, op, snapshot, content,
-                         changed_fields, author_ids, contributor_ids, created_by, source, restored_from,
-                         undid_version)
+                         changed_fields, author_ids, contributor_ids, created_by, source, restored_from)
   values (new.space_id, v_type, new.id, new.version, v_op,
           v_new - 'ydoc' - 'has_unversioned_changes' - 'unversioned_contributor_ids'
                 - 'content' - 'plain_text' - 'content_updated_at',
           case when v_type = 'document' and v_cp then v_new -> 'content' end,
-          v_changed, v_authors, v_contributors, v_created_by, v_source, v_restored, v_undid);
+          v_changed, v_authors, v_contributors, v_created_by, v_source, v_restored);
   return null;
 end $$;
 
@@ -2090,11 +2127,6 @@ begin
   if public.is_completing() then
     return new;
   end if;
-  if tg_op = 'UPDATE'
-     and (new.repeat_rule is distinct from old.repeat_rule
-          or new.repeat_start is distinct from old.repeat_start) then
-    new.repeat_count := 0;
-  end if;
   if new.repeat_rule is not null and new.status = 'done'
      and (tg_op = 'INSERT' or old.status <> 'done') then
     raise exception 'a repeating task is completed with complete_task' using errcode = '23514',
@@ -2133,17 +2165,8 @@ begin
   return v_space;
 end $$;
 
--- Complete a routine (para-model e.3, TK-10): the API locks the task (for no key update), checks
--- baseVersion and computes the next due date in TypeScript (@organizer/rules) from the locked row,
--- then calls this in the same transaction. Re-checks access (task_require_editable) and the version
--- (22023 base_version_ahead / base_version_stale), and that the task is a routine (22023
--- not_a_routine). Not ended: due_date = p_next_due (null: "No date", it stays a routine), status todo,
--- completed_at null, repeat_count + 1. Ended (p_ended: UNTIL passed or COUNT reached): status done,
--- completed_at now(), repeat_rule null, repeat_count + 1, due_date kept. Either way one task revision
--- and one task_completions row (next_due_date null when ended) with the state before (for undo) and
--- the version written. Returns the completion id.
-create function complete_task(p_task uuid, p_base_version int, p_next_due date, p_ended boolean)
-returns uuid
+-- Task journal functions (ADR-041, docs/architecture/task-log.md)
+create function complete_task(p_task uuid, p_base_version int) returns uuid
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_space uuid := task_require_editable(p_task);
@@ -2158,109 +2181,228 @@ begin
   if p_base_version < v_task.version then
     raise exception 'changed since baseVersion' using errcode = '22023', constraint = 'base_version_stale';
   end if;
-  perform set_config('app.completing', 'on', true);
+  update task_log
+     set ended_at = greatest(now(), started_at + interval '1 millisecond')
+   where space_id = v_space and task_id = p_task and kind = 'time' and ended_at is null;
   if v_task.repeat_rule is null then
-    update tasks set status = 'done', completed_at = now()
+    perform set_config('app.completing', 'on', true);
+    update tasks set status = 'done', completed_at = now(), completed_by = app_user_id()
      where id = p_task and not dormant returning version into v_version;
-  elsif coalesce(p_ended, false) then
-    update tasks set status = 'done', completed_at = now(), repeat_rule = null,
-                     repeat_count = repeat_count + 1
-     where id = p_task and not dormant returning version into v_version;
+    perform set_config('app.completing', '', true);
+    insert into task_log (space_id, task_id, kind, user_id, from_status, to_status, task_version)
+    values (v_space, p_task, 'completion', app_user_id(), v_task.status, 'done', v_version)
+    returning id into v_id;
   else
-    update tasks set due_date = p_next_due, status = 'todo', completed_at = null,
-                     repeat_count = repeat_count + 1
-     where id = p_task and not dormant returning version into v_version;
+    insert into task_log (space_id, task_id, kind, user_id, due_date, task_version)
+    values (v_space, p_task, 'completion', app_user_id(), v_task.due_date, v_task.version)
+    returning id into v_id;
   end if;
-  perform set_config('app.completing', '', true);
-  insert into task_completions (space_id, task_id, completed_by, due_date, next_due_date,
-                                before_state, task_version)
-  values (v_space, p_task, app_user_id(), v_task.due_date,
-          case when v_task.repeat_rule is null or coalesce(p_ended, false) then null else p_next_due end,
-          jsonb_build_object('status', v_task.status, 'due_date', v_task.due_date,
-                             'completed_at', v_task.completed_at, 'repeat_rule', v_task.repeat_rule,
-                             'repeat_start', v_task.repeat_start, 'repeat_count', v_task.repeat_count),
-          v_version)
-  returning id into v_id;
-  update task_time_logs
+  update task_log
      set completion_id = v_id
-   where space_id = v_space and task_id = p_task and completion_id is null;
+   where space_id = v_space and task_id = p_task and kind = 'time' and completion_id is null;
   return v_id;
 end $$;
 
-create function task_log_one_off_completion() returns trigger
-language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
-declare
-  v_id uuid;
-begin
-  if coalesce(current_setting('app.completing', true), '') = 'on' then
-    return null;
-  end if;
-  insert into task_completions (space_id, task_id, completed_by, due_date, next_due_date,
-                                before_state, task_version)
-  values (new.space_id, new.id, app_user_id(), old.due_date, null,
-          jsonb_build_object('status', old.status, 'due_date', old.due_date,
-                             'completed_at', old.completed_at, 'repeat_rule', old.repeat_rule,
-                             'repeat_start', old.repeat_start, 'repeat_count', old.repeat_count),
-          new.version)
-  returning id into v_id;
-  update task_time_logs
-     set completion_id = v_id
-   where space_id = new.space_id and task_id = new.id and completion_id is null;
-  return null;
-end $$;
-
-create trigger t9_task_one_off_completion
-  after update on tasks
-  for each row
-  when (new.repeat_rule is null and old.status <> 'done' and new.status = 'done' and not new.dormant)
-  execute function task_log_one_off_completion();
-
--- Undo a completion (para-model e.4, TK-10 c6): only the latest completion of the task and only while
--- the task version is still the one it produced (and p_base_version is that version): else 22023
--- base_version_stale (API 409 conflict; base_version_ahead 422 for a baseVersion above the current
--- one). Access as complete_task. Restores before_state as a NEW task version (history is not
--- rewritten) and deletes the completion row. An unknown completion (or one of another task): P0002
--- not_found. Returns the new task version.
-create function undo_task_completion(p_task uuid, p_completion uuid, p_base_version int) returns int
+create function close_task_period(p_task uuid, p_base_version int, p_next_due date, p_ended boolean)
+returns uuid
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare
   v_space uuid := task_require_editable(p_task);
   v_task tasks;
-  v_c task_completions;
-  v_b jsonb;
   v_version int;
+  v_id uuid;
 begin
   select * into v_task from tasks where id = p_task and not dormant for no key update;
-  select * into v_c from task_completions where id = p_completion and task_id = p_task for update;
-  if v_c.id is null then
-    raise exception 'completion not found' using errcode = 'P0002', constraint = 'not_found';
+  if v_task.repeat_rule is null then
+    raise exception 'not a routine' using errcode = '22023', constraint = 'not_a_routine';
   end if;
   if p_base_version > v_task.version then
     raise exception 'baseVersion is ahead' using errcode = '22023', constraint = 'base_version_ahead';
   end if;
-  if p_base_version < v_task.version or v_task.version <> v_c.task_version
-     or exists (select 1 from task_completions x
-                 where x.task_id = p_task and x.task_version > v_c.task_version) then
-    raise exception 'not the latest completion, or the task changed since' using errcode = '22023',
+  if p_base_version < v_task.version then
+    raise exception 'changed since baseVersion' using errcode = '22023', constraint = 'base_version_stale';
+  end if;
+  if not coalesce(p_ended, false) and p_next_due is null then
+    raise exception 'next due date required' using errcode = '22023', constraint = 'next_due_required';
+  end if;
+  perform set_config('app.completing', 'on', true);
+  if coalesce(p_ended, false) then
+    update tasks set status = 'done', completed_at = now(), completed_by = app_user_id(),
+                     repeat_rule = null
+     where id = p_task and not dormant returning version into v_version;
+  else
+    update tasks set due_date = p_next_due, status = 'todo', completed_at = null,
+                     completed_by = null
+     where id = p_task and not dormant returning version into v_version;
+  end if;
+  perform set_config('app.completing', '', true);
+  insert into task_log (space_id, task_id, kind, user_id, due_date, next_due_date,
+                        before_state, task_version)
+  values (v_space, p_task, 'period_closed', app_user_id(), v_task.due_date,
+          case when coalesce(p_ended, false) then null else p_next_due end,
+          jsonb_build_object('status', v_task.status, 'due_date', v_task.due_date,
+                             'completed_at', v_task.completed_at, 'completed_by', v_task.completed_by,
+                             'repeat_rule', v_task.repeat_rule, 'repeat_start', v_task.repeat_start),
+          v_version)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+create function undo_task_period_close(p_entry uuid, p_base_version int) returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_entry task_log;
+  v_task tasks;
+  v_b jsonb;
+begin
+  select * into v_entry from task_log
+   where id = p_entry and kind = 'period_closed' and voided_at is null
+   for update;
+  if v_entry.id is null then
+    raise exception 'period close entry not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  perform task_require_editable(v_entry.task_id);
+  select * into v_task from tasks where id = v_entry.task_id and not dormant for no key update;
+  if p_base_version > v_task.version then
+    raise exception 'baseVersion is ahead' using errcode = '22023', constraint = 'base_version_ahead';
+  end if;
+  if p_base_version < v_task.version or v_task.version <> v_entry.task_version then
+    raise exception 'task changed since period close' using errcode = '22023',
       constraint = 'base_version_stale';
   end if;
-  v_b := v_c.before_state;
+  v_b := v_entry.before_state;
   perform set_config('app.completing', 'on', true);
-  -- the undo's revision records the version the completion produced (undo_marks, 0004)
-  insert into undo_marks (txid, task_id, undid_version) values (txid_current(), p_task, v_c.task_version)
-    on conflict (txid, task_id) do update set undid_version = excluded.undid_version;
   update tasks set status = (v_b ->> 'status')::task_status,
                    due_date = (v_b ->> 'due_date')::date,
                    completed_at = (v_b ->> 'completed_at')::timestamptz,
+                   completed_by = (v_b ->> 'completed_by')::uuid,
                    repeat_rule = v_b ->> 'repeat_rule',
-                   repeat_start = (v_b ->> 'repeat_start')::date,
-                   repeat_count = (v_b ->> 'repeat_count')::int
-   where id = p_task and not dormant returning version into v_version;
+                   repeat_start = (v_b ->> 'repeat_start')::date
+   where id = v_entry.task_id and not dormant;
   perform set_config('app.completing', '', true);
-  delete from undo_marks where txid = txid_current() and task_id = p_task;
-  delete from task_completions where id = p_completion;
-  return v_version;
+  update task_log set voided_at = now(), voided_by = app_user_id()
+   where id = p_entry;
 end $$;
+
+create function undo_task_completion(p_entry uuid) returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_entry task_log;
+  v_rule text;
+begin
+  select * into v_entry from task_log
+   where id = p_entry and kind = 'completion' and voided_at is null
+   for update;
+  if v_entry.id is null then
+    raise exception 'completion not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  perform task_require_editable(v_entry.task_id);
+  select repeat_rule into v_rule from tasks where id = v_entry.task_id and not dormant;
+  if v_rule is null then
+    raise exception 'not a routine' using errcode = '22023', constraint = 'not_a_routine';
+  end if;
+  update task_log set voided_at = now(), voided_by = app_user_id()
+   where id = p_entry;
+  update task_log set completion_id = null
+   where space_id = v_entry.space_id and task_id = v_entry.task_id and completion_id = p_entry;
+end $$;
+
+create function start_task_timer(p_task uuid) returns uuid
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid := task_require_editable(p_task);
+  v_now timestamptz := now();
+  v_id uuid;
+begin
+  insert into task_log (space_id, task_id, kind, user_id, occurred_at, source, started_at, ended_at)
+  values (v_space, p_task, 'time', app_user_id(), v_now, 'timer', v_now, null)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+create function stop_task_timer(p_entry uuid, p_at timestamptz default null) returns void
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_entry task_log;
+begin
+  select * into v_entry from task_log
+   where id = p_entry and kind = 'time' and source = 'timer'
+     and ended_at is null and user_id = app_user_id()
+   for update;
+  if v_entry.id is null then
+    raise exception 'running timer not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  perform task_require_editable(v_entry.task_id);
+  update task_log
+     set ended_at = coalesce(p_at, greatest(now(), v_entry.started_at + interval '1 millisecond'))
+   where id = p_entry;
+end $$;
+
+create function log_event_time(p_event uuid, p_task uuid) returns uuid
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_space uuid := task_require_editable(p_task);
+  v_event events;
+  v_id uuid;
+begin
+  select * into v_event from events
+   where id = p_event and space_id = v_space and not dormant and deleted_at is null;
+  if v_event.id is null then
+    raise exception 'event not found' using errcode = 'P0002', constraint = 'not_found';
+  end if;
+  insert into task_log (space_id, task_id, kind, user_id, occurred_at, source,
+                        started_at, ended_at, event_id)
+  values (v_space, p_task, 'time', app_user_id(), v_event.start_at, 'event',
+          v_event.start_at, v_event.end_at, p_event)
+  returning id into v_id;
+  return v_id;
+end $$;
+
+create function task_log_status_change() returns trigger
+language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_id uuid;
+  v_prev uuid;
+begin
+  if coalesce(current_setting('app.completing', true), '') = 'on' then
+    return null;
+  end if;
+  if new.repeat_rule is null and new.status = 'done' then
+    update task_log
+       set ended_at = greatest(now(), started_at + interval '1 millisecond')
+     where space_id = new.space_id and task_id = new.id and kind = 'time' and ended_at is null;
+    insert into task_log (space_id, task_id, kind, user_id, from_status, to_status, task_version)
+    values (new.space_id, new.id, 'completion', app_user_id(), old.status, 'done', new.version)
+    returning id into v_id;
+    update task_log
+       set completion_id = v_id
+     where space_id = new.space_id and task_id = new.id and kind = 'time' and completion_id is null;
+  elsif new.repeat_rule is null and old.status = 'done' and new.status <> 'done' then
+    insert into task_log (space_id, task_id, kind, user_id, from_status, to_status, task_version)
+    values (new.space_id, new.id, 'status', app_user_id(), 'done', new.status, new.version);
+    select id into v_prev from task_log
+     where space_id = new.space_id and task_id = new.id
+       and kind = 'completion' and voided_at is null
+     order by occurred_at desc, id desc
+     limit 1;
+    if v_prev is not null then
+      update task_log set voided_at = now(), voided_by = app_user_id()
+       where id = v_prev;
+      update task_log set completion_id = null
+       where space_id = new.space_id and task_id = new.id and completion_id = v_prev;
+    end if;
+  else
+    insert into task_log (space_id, task_id, kind, user_id, from_status, to_status, task_version)
+    values (new.space_id, new.id, 'status', app_user_id(), old.status, new.status, new.version);
+  end if;
+  return null;
+end $$;
+
+create trigger t9_task_log_status
+  after update of status on tasks
+  for each row
+  when (old.status is distinct from new.status and not new.dormant)
+  execute function task_log_status_change();
 
 -- Live updates: one notification per changed row on channel organizer_changes.
 -- The API LISTENs and forwards it over Server-Sent Events; the client refetches.
@@ -2350,6 +2492,24 @@ create trigger t9_notify after insert or update or delete on space_members
   for each row execute function notify_member_change('member', 'user_id');
 create trigger t9_notify after insert or update or delete on space_invites
   for each row execute function notify_member_change('invite', 'id');
+
+create function notify_task_log_change() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_row jsonb := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  v_op text := case tg_op when 'INSERT' then 'created'
+                          when 'UPDATE' then 'updated' else 'deleted' end;
+begin
+  perform public.organizer_send_notify('organizer_changes', json_build_object(
+    'type',    'task_log.' || v_op,
+    'spaceId', v_row -> 'space_id',
+    'taskId',  v_row -> 'task_id',
+    'entryId', v_row -> 'id')::text);
+  return null;
+end $$;
+
+create trigger t9_notify after insert or update or delete on task_log
+  for each row execute function notify_task_log_change();
 
 do $$
 declare
@@ -4682,8 +4842,7 @@ alter table item_links    enable row level security;
 alter table revisions     enable row level security;
 alter table link_log      enable row level security;
 alter table space_former_members enable row level security;
-alter table task_completions enable row level security;
-alter table task_time_logs enable row level security;
+alter table task_log enable row level security;
 -- deleted_accounts: RLS on, no policies, no grants (only the security definer functions reach it)
 alter table deleted_accounts enable row level security;
 alter table entities      enable row level security;
@@ -4783,21 +4942,43 @@ create policy entities_update on entities for update to organizer_app
 create policy revisions_select on revisions for select to organizer_app
   using (has_role(space_id, 'viewer'));
 
--- task_completions: members (viewers too) can read; only complete_task and undo_task_completion
--- (security definer) write it
-create policy task_completions_select on task_completions for select to organizer_app
-  using (has_role(space_id, 'viewer'));
-
--- task_time_logs: members read; editors and owners write and delete
-create policy task_time_logs_select on task_time_logs for select to organizer_app
-  using (has_role(space_id, 'viewer'));
-create policy task_time_logs_insert on task_time_logs for insert to organizer_app
-  with check (has_role(space_id, 'editor'));
-create policy task_time_logs_update on task_time_logs for update to organizer_app
-  using (has_role(space_id, 'editor'))
-  with check (has_role(space_id, 'editor'));
-create policy task_time_logs_delete on task_time_logs for delete to organizer_app
-  using (has_role(space_id, 'editor'));
+-- task_log: members read live tasks' journal; editors and owners insert/delete own time entries
+-- and update own entries (note only on system entries, enforced by t0_task_log_before_write)
+create policy task_log_select on task_log for select to organizer_app
+  using (has_role(space_id, 'viewer')
+         and exists (select 1 from tasks t
+                      where t.space_id = task_log.space_id
+                        and t.id = task_log.task_id
+                        and not t.dormant));
+create policy task_log_insert on task_log for insert to organizer_app
+  with check (has_role(space_id, 'editor')
+              and kind = 'time'
+              and user_id = app_user_id()
+              and exists (select 1 from tasks t
+                           where t.space_id = task_log.space_id
+                             and t.id = task_log.task_id
+                             and not t.dormant));
+create policy task_log_update on task_log for update to organizer_app
+  using (has_role(space_id, 'editor')
+         and user_id = app_user_id()
+         and exists (select 1 from tasks t
+                      where t.space_id = task_log.space_id
+                        and t.id = task_log.task_id
+                        and not t.dormant))
+  with check (has_role(space_id, 'editor')
+              and user_id = app_user_id()
+              and exists (select 1 from tasks t
+                           where t.space_id = task_log.space_id
+                             and t.id = task_log.task_id
+                             and not t.dormant));
+create policy task_log_delete on task_log for delete to organizer_app
+  using (has_role(space_id, 'editor')
+         and kind = 'time'
+         and user_id = app_user_id()
+         and exists (select 1 from tasks t
+                      where t.space_id = task_log.space_id
+                        and t.id = task_log.task_id
+                        and not t.dormant));
 
 -- link_log: members can read; only the trigger t9_log (security definer) writes it
 create policy link_log_select on link_log for select to organizer_app
@@ -4883,13 +5064,13 @@ grant select, delete on space_members to organizer_app;
 grant update (role) on space_members to organizer_app;
 grant select on revisions to organizer_app;
 grant select on link_log to organizer_app;
--- task_completions: read only; written by complete_task and undo_task_completion (security definer)
-grant select on task_completions to organizer_app;
-grant select, delete on task_time_logs to organizer_app;
-grant insert (id, space_id, task_id, started_at, ended_at, duration_seconds, event_id, completion_id, note)
-  on task_time_logs to organizer_app;
-grant update (started_at, ended_at, duration_seconds, event_id, completion_id, note)
-  on task_time_logs to organizer_app;
+grant select, delete on task_log to organizer_app;
+grant insert (id, space_id, task_id, kind, user_id, occurred_at, source, started_at, ended_at,
+              event_id, completion_id, note)
+  on task_log to organizer_app;
+grant update (started_at, ended_at, occurred_at, note, completion_id)
+  on task_log to organizer_app;
+grant select on task_log_stats, task_completion_stats to organizer_app;
 grant select on space_former_members to organizer_app;
 -- entities: read + item title/description write (0006, 0012); no DELETE (triggers write it)
 grant select on entities to organizer_app;
@@ -4947,8 +5128,14 @@ revoke execute on function account_deleted(text) from organizer_app;
 revoke execute on function users_refuse_deleted() from organizer_app, organizer_auth;
 revoke execute on function search_candidates(text, text, int, uuid, int, timestamptz, uuid, entity_type)
   from organizer_auth;
-revoke execute on function complete_task(uuid, int, date, boolean),
-  undo_task_completion(uuid, uuid, int), task_require_editable(uuid) from organizer_auth;
+revoke execute on function complete_task(uuid, int),
+  close_task_period(uuid, int, date, boolean),
+  undo_task_period_close(uuid, int),
+  undo_task_completion(uuid),
+  start_task_timer(uuid),
+  stop_task_timer(uuid, timestamptz),
+  log_event_time(uuid, uuid),
+  task_require_editable(uuid) from organizer_auth;
 revoke execute on function trash_remove_entry(entity_type, uuid), document_archive_time(timestamptz, uuid)
   from organizer_app, organizer_auth;
 revoke execute on function purge_trash(interval), collab_resolve_user(text), collab_check_access(uuid, uuid),

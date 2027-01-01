@@ -19,8 +19,8 @@ import {
  * involved. `rrule` does the rule arithmetic (RFC 5545: a monthly rule on day 31 skips shorter
  * months, a yearly rule on 29 February only hits leap years), `luxon` the plain date arithmetic.
  *
- * COUNT is not applied by `nextAfter` / `firstOnOrAfter`: for a routine it counts completions
- * (`repeat_count`), see `endsWithCompletion`. UNTIL is applied (inclusive).
+ * COUNT is not applied by `nextAfter` / `firstOnOrAfter`: for a routine it counts completions,
+ * see `endsWithCompletion`. UNTIL is applied (inclusive).
  */
 
 export * from './grammar.js';
@@ -103,10 +103,10 @@ export function nextFromCompletion(rule: Rule | string, completedOn: string): st
   return r.until !== undefined && next > r.until ? null : next;
 }
 
-/** True if the completion that makes `repeatCount + 1` completions reaches the rule's COUNT. */
-export function endsWithCompletion(rule: Rule | string, repeatCount: number): boolean {
+/** True if the completion that makes `completedCount + 1` completions reaches the rule's COUNT. */
+export function endsWithCompletion(rule: Rule | string, completedCount: number): boolean {
   const r = toRule(rule);
-  return r.count !== undefined && repeatCount + 1 >= r.count;
+  return r.count !== undefined && completedCount + 1 >= r.count;
 }
 
 /**

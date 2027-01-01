@@ -189,9 +189,35 @@ describe('ActivityPage', () => {
       ],
     ]);
     server.use(
-      http.post(`${API}/api/tasks/${T1}/completions/${uuid(6002)}/undo`, async ({ request }) => {
+      http.post(`${API}/api/task-log/${uuid(6002)}/undo`, async ({ request }) => {
         undos.push(await request.json());
-        return HttpResponse.json(fullTask(taskEntry(3001), { version: 6 }));
+        return HttpResponse.json({
+          task: fullTask(taskEntry(3001), { version: 6 }),
+          entry: {
+            id: uuid(6002),
+            spaceId: S,
+            taskId: T1,
+            kind: 'completion',
+            userId: uuid(1),
+            occurredAt: '2026-12-27T19:00:00.000Z',
+            source: null,
+            startedAt: null,
+            endedAt: null,
+            durationSeconds: null,
+            eventId: null,
+            completionId: null,
+            fromStatus: null,
+            toStatus: null,
+            dueDate: null,
+            nextDueDate: null,
+            taskVersion: 5,
+            voidedAt: '2026-12-27T19:05:00.000Z',
+            voidedBy: uuid(1),
+            note: '',
+            createdAt: '2026-12-27T19:00:00.000Z',
+            updatedAt: '2026-12-27T19:05:00.000Z',
+          },
+        });
       }),
     );
     renderActivity();

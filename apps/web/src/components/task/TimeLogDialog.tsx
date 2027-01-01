@@ -1,4 +1,4 @@
-import type { TaskCompletionEntry } from '@organizer/shared';
+import type { TaskLogEntry } from '@organizer/shared';
 import { useId, useState } from 'react';
 import { formatDateTime, useDateTimeFormat } from '../../lib/dates.ts';
 import {
@@ -61,7 +61,7 @@ function TimeLogForm({
 }: {
   mode: 'create' | 'edit' | 'complete';
   initial?: TimeLogInitialValues;
-  completions?: TaskCompletionEntry[];
+  completions?: TaskLogEntry[];
   busy: boolean;
   onSave: (values: TimeLogSubmitValues) => void | Promise<void>;
   onSkip?: () => void | Promise<void>;
@@ -218,7 +218,7 @@ function TimeLogForm({
               { value: '', label: 'Unlinked (work in progress)' },
               ...completions.map((c) => ({
                 value: c.id,
-                label: formatDateTime(c.completedAt),
+                label: formatDateTime(c.occurredAt),
               })),
             ]}
           />
@@ -275,7 +275,7 @@ export function TimeLogDialog({
   open: boolean;
   mode: 'create' | 'edit' | 'complete';
   initial?: TimeLogInitialValues;
-  completions?: TaskCompletionEntry[];
+  completions?: TaskLogEntry[];
   busy?: boolean;
   onSave: (values: TimeLogSubmitValues) => void | Promise<void>;
   /** Only used in `complete` mode ("Skip & mark done"). */

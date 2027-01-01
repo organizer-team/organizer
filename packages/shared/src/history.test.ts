@@ -50,7 +50,6 @@ const task = {
   repeatRule: null,
   repeatStart: null,
   repeatMode: 'by_schedule',
-  repeatCount: 0,
   completionsCount: 0,
   lastCompletedAt: null,
 };

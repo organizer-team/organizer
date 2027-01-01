@@ -184,7 +184,6 @@ function mockTask(id: string, title: string, version: number, home: 'inbox' | 't
     repeatRule: null,
     repeatStart: null,
     repeatMode: null,
-    repeatCount: 0,
     position: 'a0',
     version,
     archivedAt: null,

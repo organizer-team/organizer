@@ -15,7 +15,7 @@ export const statusLabels: Record<TaskStatus, string> = {
 };
 
 type AskTask = Pick<TaskListEntry, 'id' | 'title'> &
-  Partial<Pick<Task, 'repeatRule' | 'repeatStart' | 'repeatCount' | 'dueDate'>>;
+  Partial<Pick<Task, 'repeatRule' | 'repeatStart' | 'completionsCount' | 'dueDate'>>;
 
 export type AskChoice = 'schedule' | 'completion' | 'pick' | 'none';
 
@@ -27,7 +27,7 @@ export type AskHints = {
   schedule: string | null | undefined;
   /** One rule step from `completedOn` (null: the rule has no date left). Needs only the rule. */
   completion: string | null;
-  /** This completion ends the routine; undefined while `repeatCount` is not known. */
+  /** This completion ends the routine; undefined while `completionsCount` is not known. */
   ends: boolean | undefined;
 };
 
@@ -37,7 +37,7 @@ export type AskHints = {
  * anchored on `repeatStart`; from completion one rule step from `completedOn`; the routine ends
  * when COUNT is reached or the by_schedule date is null (UNTIL passed). Each part is computed as
  * soon as its inputs are known (a list row has the rule and the due date, not `repeatStart` or
- * `repeatCount`). Null without a valid rule.
+ * `completionsCount`). Null without a valid rule.
  */
 export function askHints(task: AskTask, completedOn: string): AskHints | null {
   if (!task.repeatRule) return null;
@@ -51,15 +51,15 @@ export function askHints(task: AskTask, completedOn: string): AskHints | null {
           task.repeatStart ?? task.dueDate ?? completedOn,
           task.dueDate ?? completedOn,
         );
-  // without COUNT only UNTIL ends it (a null by_schedule date): repeatCount is not needed
+  // without COUNT only UNTIL ends it (a null by_schedule date): completionsCount is not needed
   const ends =
     scheduled === null
       ? true
       : parsed.rule.count === undefined
         ? false
-        : task.repeatCount === undefined
+        : task.completionsCount === undefined
           ? undefined
-          : endsWithCompletion(parsed.rule, task.repeatCount);
+          : endsWithCompletion(parsed.rule, task.completionsCount);
   return {
     schedule: ends ? null : scheduled,
     completion: nextFromCompletion(parsed.rule, completedOn),
@@ -86,9 +86,9 @@ export function AskDateDialog({
   const id = useId();
   const [choice, setChoice] = useState<AskChoice>('schedule');
   const [picked, setPicked] = useState('');
-  // list rows have no repeatStart / repeatCount: the task itself (cached when the row read it)
+  // list rows have no repeatStart / completionsCount: the task itself (cached when the row read it)
   const partial =
-    task !== null && (task.repeatCount === undefined || task.repeatStart === undefined);
+    task !== null && (task.completionsCount === undefined || task.repeatStart === undefined);
   const full = useTask(task && partial ? task.id : '');
   const source: AskTask | null = task && (partial ? (full.data ?? task) : task);
   const completedOn = todayLocal();

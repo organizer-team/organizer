@@ -462,30 +462,49 @@ describe('Tasks screen', () => {
     const completes: unknown[] = [];
     let undone: unknown = null;
     const cid = uuid(8001);
+    const sampleEntry = (id: string, taskId: string, voidedAt: string | null = null) => ({
+      id,
+      spaceId: personalSpace.id,
+      taskId,
+      kind: 'completion',
+      userId: null,
+      occurredAt: '2027-01-01T10:00:00.000Z',
+      source: null,
+      startedAt: null,
+      endedAt: null,
+      durationSeconds: null,
+      eventId: null,
+      completionId: null,
+      fromStatus: null,
+      toStatus: null,
+      dueDate: null,
+      nextDueDate: null,
+      taskVersion: 5,
+      voidedAt,
+      voidedBy: null,
+      note: '',
+      createdAt: '2027-01-01T10:00:00.000Z',
+      updatedAt: '2027-01-01T10:00:00.000Z',
+    });
     server.use(
       http.post(`${API}/api/tasks/${t.id}/complete`, async ({ request }) => {
         completes.push(await request.json());
         return HttpResponse.json({
           task: fullTask(t, { version: 5, dueDate: '2027-01-08' }),
-          completion: {
-            id: cid,
-            completedAt: '2027-01-01T10:00:00.000Z',
-            completedBy: null,
-            dueDate: null,
-            nextDueDate: '2027-01-08',
-            durationSeconds: 0,
-            timeLogCount: 0,
-          },
+          entry: sampleEntry(cid, t.id),
         });
       }),
-      http.post(`${API}/api/tasks/${t.id}/completions/${cid}/undo`, async ({ request }) => {
+      http.post(`${API}/api/task-log/${cid}/undo`, async ({ request }) => {
         undone = await request.json();
-        return HttpResponse.json(fullTask(t, { version: 6 }));
+        return HttpResponse.json({
+          task: fullTask(t, { version: 6 }),
+          entry: sampleEntry(cid, t.id, '2027-01-01T10:05:00.000Z'),
+        });
       }),
     );
     renderTasks();
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Done: Task 1' }));
-    await waitFor(() => expect(completes).toEqual([{ baseVersion: 4, completedOn: todayLocal() }]));
+    await waitFor(() => expect(completes).toEqual([{ baseVersion: 4 }]));
     expect(screen.queryByRole('dialog')).toBeNull();
     await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(undone).toEqual({ baseVersion: 5 }));
@@ -498,7 +517,33 @@ describe('Tasks screen', () => {
     server.use(
       http.post(`${API}/api/tasks/${t.id}/complete`, async ({ request }) => {
         completes.push(await request.json());
-        return HttpResponse.json({ task: fullTask(t, { version: 2 }), completion: null });
+        return HttpResponse.json({
+          task: fullTask(t, { version: 2 }),
+          entry: {
+            id: uuid(8002),
+            spaceId: personalSpace.id,
+            taskId: t.id,
+            kind: 'completion',
+            userId: null,
+            occurredAt: '2027-01-01T10:00:00.000Z',
+            source: null,
+            startedAt: null,
+            endedAt: null,
+            durationSeconds: null,
+            eventId: null,
+            completionId: null,
+            fromStatus: null,
+            toStatus: null,
+            dueDate: null,
+            nextDueDate: null,
+            taskVersion: 2,
+            voidedAt: null,
+            voidedBy: null,
+            note: '',
+            createdAt: '2027-01-01T10:00:00.000Z',
+            updatedAt: '2027-01-01T10:00:00.000Z',
+          },
+        });
       }),
     );
     renderTasks();
@@ -510,11 +555,7 @@ describe('Tasks screen', () => {
     fireEvent.change(field, { target: { value: '2030-05-06' } });
     fireEvent.blur(field);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Complete' }));
-    await waitFor(() =>
-      expect(completes).toEqual([
-        { baseVersion: 1, completedOn: todayLocal(), nextDueDate: '2030-05-06' },
-      ]),
-    );
+    await waitFor(() => expect(completes).toEqual([{ baseVersion: 1, nextDueDate: '2030-05-06' }]));
   });
 
   it('"Ask me" cancelled: nothing is sent', async () => {

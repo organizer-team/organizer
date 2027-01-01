@@ -177,7 +177,7 @@ export async function listTasks(
   if (q.status !== undefined) {
     if (q.status.includes('done')) {
       where.push(
-        sql`(t.status = any(${q.status}::task_status[]) or (t.repeat_rule is not null and exists (select 1 from task_completions c where c.task_id = t.id)))`,
+        sql`(t.status = any(${q.status}::task_status[]) or (t.repeat_rule is not null and exists (select 1 from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null)))`,
       );
     } else {
       where.push(sql`t.status = any(${q.status}::task_status[])`);
@@ -190,7 +190,7 @@ export async function listTasks(
   if (q.assignee !== undefined) where.push(assigneeFilter(q.assignee, userId));
   if (q.dueAfter !== undefined && q.dueBefore !== undefined && q.dueAfter === q.dueBefore) {
     where.push(
-      sql`((t.due_date >= ${q.dueAfter}::date and t.due_date <= ${q.dueBefore}::date) or (t.repeat_rule is not null and exists (select 1 from task_completions c where c.task_id = t.id and (c.due_date = ${q.dueAfter}::date or c.completed_at::date = ${q.dueAfter}::date))))`,
+      sql`((t.due_date >= ${q.dueAfter}::date and t.due_date <= ${q.dueBefore}::date) or (t.repeat_rule is not null and exists (select 1 from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null and (c.due_date = ${q.dueAfter}::date or c.occurred_at::date = ${q.dueAfter}::date))))`,
     );
   } else {
     if (q.dueAfter !== undefined) where.push(sql`t.due_date >= ${q.dueAfter}::date`);
@@ -239,8 +239,8 @@ export async function listTasks(
              to_json(t.updated_at) #>> '{}' as updated_key, t.assignee_id,
              u.shown_name as assignee_name, u.avatar_url as assignee_avatar_url, ${formerExpr} as assignee_former, t.repeat_rule,
              t.repeat_mode, t.completed_at,
-             (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at,
-             (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count
+             (select max(c.occurred_at) from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as last_completed_at,
+             (select count(*)::int from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as completions_count
         from tasks t
         join entities e on e.id = t.id
         left join users u on u.id = t.assignee_id

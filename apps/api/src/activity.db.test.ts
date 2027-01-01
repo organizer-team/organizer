@@ -233,10 +233,10 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
     const t = await get(tok, 'tasks', id);
     const res = await call('POST', `/api/tasks/${id}/complete`, tok, {
       baseVersion: t.version,
-      completedOn: T,
     });
     expect(res.statusCode).toBe(200);
-    return res.json() as { task: Obj; completion: { id: string } | null };
+    const body = res.json() as { task: Obj; entry: { id: string } };
+    return { task: body.task, completion: body.entry };
   }
   const routine = (tok: string, space: string, title = 'Water') =>
     create(tok, 'tasks', {
@@ -290,7 +290,7 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
       details: {
         isRoutine: true,
         dueDate: T,
-        nextDueDate: '2026-06-11',
+        nextDueDate: null,
         completionId: c.completion!.id,
       },
       undo: null, // viewer
@@ -402,7 +402,7 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
     const at = '2026-06-01T08:00:00.123456Z';
     await su('update revisions set created_at = $2 where space_id = $1', [t.space, at]);
     await su('update link_log set created_at = $2 where space_id = $1', [t.space, at]);
-    await su('update task_completions set completed_at = $2 where space_id = $1', [t.space, at]);
+    await su('update task_log set occurred_at = $2 where space_id = $1', [t.space, at]);
     const whole = await all(t.owner, `spaceId=${t.space}`);
     expect(whole.length).toBe(1 + 1 + 4 + 4 + 4 + 4); // space, project, tasks, links, routines, completions
     const ranks = whole.map((e) => e.id[0]);
@@ -446,7 +446,6 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
       baseVersion: c2.task.version,
     });
     expect(items[0]!.undoBlockedByLater).toBe(false);
-    expect([items[1]!.undo, items[1]!.undoBlockedByLater]).toEqual([null, true]);
     // a viewer never gets undo
     items = await all(t.viewer, `spaceId=${t.space}&types=completion`);
     expect(items.map((e) => [e.undo, e.undoBlockedByLater])).toEqual([
@@ -459,18 +458,11 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
       completionId: string;
       baseVersion: number;
     };
-    const res = await call(
-      'POST',
-      `/api/tasks/${u.taskId}/completions/${u.completionId}/undo`,
-      t.editor,
-      { baseVersion: u.baseVersion },
-    );
+    const res = await call('POST', `/api/task-log/${u.completionId}/undo`, t.editor, {});
     expect(res.statusCode).toBe(200);
     items = await all(t.editor, `spaceId=${t.space}&types=completion`);
-    expect(items.map((e) => e.kind)).toEqual(['completion_undone', 'completion', 'completion']);
-    expect(items[2]!.id).toBe(`c:${c1.completion!.id}`);
-    // the undo made a new version: c1 is the latest but the task moved on (same rule as the route)
-    expect([items[2]!.undo, items[2]!.undoBlockedByLater]).toEqual([null, false]);
+    expect(items.map((e) => e.kind)).toEqual(['completion']);
+    expect(items[0]!.id).toBe(`c:${c1.completion!.id}`);
     // version moved on after the latest completion: no undo
     const c3 = await complete(t.editor, r.id);
     items = await all(t.editor, `spaceId=${t.space}&types=completion`);
@@ -478,113 +470,19 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
     await patchTask(t.editor, r.id, { title: 'Water now' });
     items = await all(t.editor, `spaceId=${t.space}&types=completion`);
     expect([items[0]!.undo, items[0]!.undoBlockedByLater]).toEqual([null, false]);
-    const old = items.find((e) => e.id === `c:${c1.completion!.id}`)!;
-    expect([old.undo, old.undoBlockedByLater]).toEqual([null, true]);
   });
 
-  it('undo of the final completion: a routine completion, not a one-off; completion_undone alone', async () => {
-    const t = await team('undone-final');
-    const r = await create(t.editor, 'tasks', {
-      spaceId: t.space,
-      title: 'Once more',
-      repeatRule: 'FREQ=DAILY;COUNT=1',
-      dueDate: T,
-      today: T,
-    });
-    const c = await complete(t.editor, r.id);
-    expect([c.task.status, c.task.repeatRule]).toEqual(['done', null]);
-    const res = await call(
-      'POST',
-      `/api/tasks/${r.id}/completions/${c.completion!.id}/undo`,
-      t.editor,
-      { baseVersion: c.task.version },
-    );
-    expect(res.statusCode).toBe(200);
-    const items = byTarget(await all(t.owner, `spaceId=${t.space}&types=completion`), r.id);
-    expect(items.map((e) => e.kind)).toEqual(['completion_undone', 'completion']);
-    expect(items[1]).toMatchObject({
-      details: { isRoutine: true, dueDate: T, nextDueDate: null, completionId: null },
-      undo: null,
-    });
-    expect(items[0]).toMatchObject({ details: { isRoutine: true, dueDate: T }, undo: null });
-    const only = byTarget(await all(t.owner, `spaceId=${t.space}&types=completion_undone`), r.id);
-    expect(only.map((e) => [e.kind, e.id])).toEqual([['completion_undone', items[0]!.id]]);
-  });
-
-  it('paging with limit=1 across undone completions and one-off completions', async () => {
-    const t = await team('undone-paging');
-    for (let i = 0; i < 3; i++) {
-      const r = await routine(t.editor, t.space, `R${i}`);
-      const c = await complete(t.editor, r.id);
-      const res = await call(
-        'POST',
-        `/api/tasks/${r.id}/completions/${c.completion!.id}/undo`,
-        t.editor,
-        { baseVersion: c.task.version },
-      );
-      expect(res.statusCode).toBe(200);
-      const once = await create(t.editor, 'tasks', { spaceId: t.space, title: `O${i}` });
-      await complete(t.editor, once.id);
-    }
-    const whole = await all(t.owner, `spaceId=${t.space}&types=completion`);
-    const paged = await all(t.owner, `spaceId=${t.space}&types=completion`, 1);
-    expect(whole).toHaveLength(9);
-    expect(paged.map((e) => e.id)).toEqual(whole.map((e) => e.id));
-    expect(new Set(paged.map((e) => e.id)).size).toBe(9);
-    expect(paged.map((e) => [e.kind, e.target?.title, e.details.isRoutine])).toEqual(
-      [2, 1, 0].flatMap((i) => [
-        ['completion', `O${i}`, false],
-        ['completion_undone', `R${i}`, true],
-        ['completion', `R${i}`, true],
-      ]),
-    );
-    const at = paged.map((e) => e.at);
-    expect([...at].sort().reverse()).toEqual(at);
-  });
-
-  it('an undone routine completion: its completion, then completion_undone (not edited)', async () => {
+  it('an undone routine completion is voided and makes no edited revision', async () => {
     const t = await team('undone');
     const r = await routine(t.editor, t.space);
     const c = await complete(t.editor, r.id);
-    const res = await call(
-      'POST',
-      `/api/tasks/${r.id}/completions/${c.completion!.id}/undo`,
-      t.editor,
-      { baseVersion: c.task.version },
-    );
+    const res = await call('POST', `/api/task-log/${c.completion!.id}/undo`, t.editor, {});
     expect(res.statusCode).toBe(200);
     const everything = byTarget(
       await all(t.owner, `spaceId=${t.space}&who=${t.editorId}&types=completion,created,edited`),
       r.id,
     );
-    expect(everything.map((e) => e.kind)).toEqual(['completion_undone', 'completion', 'created']);
-    const [undone, done] = everything;
-    expect(undone).toMatchObject({
-      id: expect.stringMatching(/^r:\d+$/),
-      actors: [{ id: t.editorId }],
-      details: { isRoutine: true, dueDate: T, completionId: null },
-      undo: null,
-      undoBlockedByLater: false,
-    });
-    expect(done).toMatchObject({
-      id: expect.stringMatching(/^r:\d+$/),
-      actors: [{ id: t.editorId }],
-      details: {
-        isRoutine: true,
-        dueDate: T,
-        nextDueDate: c.task.dueDate,
-        completionId: null,
-      },
-      undo: null,
-      undoBlockedByLater: false,
-    });
-    expect(undone!.at >= done!.at).toBe(true);
-    // types=completion includes it (and the default view); the who filter applies
-    const comp = byTarget(await all(t.owner, `spaceId=${t.space}&types=completion`), r.id);
-    expect(comp.map((e) => e.kind)).toEqual(['completion_undone', 'completion']);
-    expect(
-      byTarget(await all(t.owner, `spaceId=${t.space}&types=completion&who=me`), r.id),
-    ).toEqual([]);
+    expect(everything.map((e) => e.kind)).toEqual(['created']);
     // the one-off undo (PATCH status back) stays an edit
     const a = await create(t.editor, 'tasks', { spaceId: t.space, title: 'Once' });
     await complete(t.editor, a.id);
@@ -610,25 +508,16 @@ describe.skipIf(!adminUrl)('activity feed (real database)', () => {
       baseVersion: done.task.version,
     });
     expect((await all(t.viewer, `spaceId=${t.space}&types=completion`))[0]!.undo).toBeNull();
-    // the undo works via the completion undo endpoint
-    const undoPayload = items[0]!.undo!;
-    expect(undoPayload.kind).toBe('routine');
-    if (undoPayload.kind === 'routine') {
-      const res = await call(
-        'POST',
-        `/api/tasks/${a.id}/completions/${undoPayload.completionId}/undo`,
-        t.editor,
-        { baseVersion: undoPayload.baseVersion },
-      );
-      expect([res.statusCode, (res.json() as Obj).status]).toEqual([200, 'in_progress']);
-    }
+    // reopen one-off task via PATCH
+    const res = await patchTask(t.editor, a.id, { status: 'in_progress' });
+    expect(res.status).toBe('in_progress');
     items = await all(t.editor, `spaceId=${t.space}&types=completion`);
     expect(items[0]!.undo).toBeNull();
     // completed again, then edited: no undo
     await complete(t.editor, a.id);
     await patchTask(t.editor, a.id, { title: 'A2' });
     items = await all(t.editor, `spaceId=${t.space}&types=completion`);
-    expect(items.map((e) => e.undo)).toEqual([null, null, null]);
+    expect(items.every((e) => e.undo === null)).toBe(true);
     // archived
     const b = await create(t.editor, 'tasks', { spaceId: t.space, title: 'B' });
     const bd = await complete(t.editor, b.id);

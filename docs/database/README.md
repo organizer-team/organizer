@@ -335,7 +335,7 @@ passwords and has no guest mode.
 
 - A routine is one task with a repeat rule: `tasks.repeat_rule` (CHECK `is_valid_rrule`), `repeat_start`
   (the rule's DTSTART; CHECK: required with a rule), `repeat_mode` (`by_schedule` default |
-  `from_completion` | `ask`), `repeat_count` (completions counted for COUNT, default 0).
+  `from_completion` | `ask`). Completion counts are derived from non-voided `task_log` entries.
 - `is_valid_rrule(text)` (immutable, grammar only, the same rules as `@organizer/rules` `parseRule`): one
   line, no `RRULE:` prefix, `KEY=VALUE` parts joined by `;`, keys unique, any order; `FREQ` DAILY | WEEKLY |
   MONTHLY | YEARLY (required); `INTERVAL` 1–999; `BYDAY` for WEEKLY a list of MO..SU (no duplicates), for
@@ -344,40 +344,38 @@ passwords and has no guest mode.
   date-time `YYYYMMDDTHHMMSS` without `Z` (timed events; which form an object needs is the API's check);
   nothing else. A COUNT or UNTIL that makes no sense for the start (no date at all) is the API's 400.
 - CHECK `routine_needs_start` (a rule needs `repeat_start`).
-- `task_completions` (`id`, `space_id`, `task_id`, `completed_at`, `completed_by` (on delete set null),
-  `due_date` completed, `next_due_date` (null: no date, one-off task, or the routine ended), `before_state` jsonb
-  (status, due_date, completed_at, repeat_rule, repeat_start, repeat_count), `task_version` = the version
-  the completion produced; `unique (space_id, task_id, id)`; FK `(space_id, task_id)` → tasks on delete cascade, so deleting a task forever,
-  purging, deleting the space or the account removes it). Used for all tasks (one-off and routines). RLS: select for any member (viewer); no
-  insert, update or delete grant for `organizer_app`.
-- `task_time_logs`: finished work intervals (`ended_at > started_at`, `duration_seconds > 0`) on a task, optionally linked 1-to-1 with a calendar event (`event_id`) and many-to-one with a completion (`completion_id`, composite FK `(space_id, task_id, completion_id)` → `task_completions (space_id, task_id, id)` on delete set null; partial index `task_time_logs_completion_idx`).
-- `complete_task(task, base_version, next_due, ended)` (security definer; editor or owner): works for both one-off tasks and routines. For a one-off task (`repeat_rule is null`), sets `status = 'done'`, `completed_at = now()`, inserts a `task_completions` row without changing `repeat_count`. For a routine, the API locks
-  the task, checks `baseVersion`, computes the next date in TypeScript (`@organizer/rules`) and calls it in
-  the same transaction. It re-checks access (`task_require_editable`: P0002 `not_found`, 42501 viewer,
-  55000 `archived`) and the version (22023 `base_version_ahead` / `base_version_stale`). Not ended: `due_date` = next (null allowed), `status` todo,
-  `completed_at` null, `repeat_count + 1`; ended: `status` done, `completed_at` now(), `repeat_rule` null,
-  `repeat_count + 1`. In both cases it inserts one `task_completions` row and automatically links all unlinked `task_time_logs` of that task (`completion_id is null`) to the new completion. Completing a one-off task via `UPDATE tasks SET status = 'done'` outside `complete_task` triggers `t9_task_one_off_completion` (`task_log_one_off_completion`, security definer) which logs the `task_completions` row and links unlinked `task_time_logs`.
-- `undo_task_completion(task, completion, base_version)` (security definer): works for both one-off tasks and routines. Only the latest completion
-  (highest `task_version`) and only while the task is at that version and `base_version` equals it (else
-  22023 `base_version_stale`; above it `base_version_ahead`); unknown completion P0002 `not_found`.
-  Restores `before_state` as a new version and deletes the row (unlinking any `task_time_logs` via `on delete set null`). Its new revision carries
-  `revisions.undid_version` = the completion's `task_version` (migration 0004, ADR-028, the Activity
-  feed's `completion_undone`): it writes a row to `undo_marks` (`txid`, `task_id`, `undid_version`; owner
-  only, no grants, like `restore_marks`) before its update, `write_revision` reads it for that task in the
-  same transaction and inserts it with the revision, and the mark is deleted after the update; no
-  revision row is ever updated. Both functions write with
-  `app.completing` set, honoured only for the table owner (`is_completing`, the `is_system_move` pattern);
-  the other security definer functions that write tasks (`delete_forever`, `empty_trash`,
-  `delete_space_forever`, `purge_trash`, `trash_remove_entry`) clear it on entry, so a forged marker
-  never reaches them.
-- Trigger `t1_routine` (`task_routine_guard`, invoker): outside those functions, `repeat_count` resets to
-  0 when `repeat_rule` or `repeat_start` changes, and a routine cannot become done (insert done with a
-  rule, or status changed to done while a rule is set after the update): 23514 `use_complete` (API 422).
-  Setting a rule on a task that is already done is allowed.
-- `restore_revision` restores `repeat_rule`, `repeat_start`, `repeat_mode` and `due_date`, never
-  completion rows; `repeat_count` is not written (no grant): `t1_routine` resets it when the rule or start
-  changes, else it keeps counting the logged completions. `organizer_app` may insert and update
-  `repeat_rule`, `repeat_start`, `repeat_mode`, never `repeat_count`.
+- `task_log` (migrations 0016–0017, ADR-041, [`../architecture/task-log.md`](../architecture/task-log.md)):
+  one unified journal per task typed by `task_log_kind` (`time | status | completion | period_closed`),
+  with `task_time_source` (`manual | timer | event`), `duration_seconds` (generated), `event_id` (1-to-1
+  partial unique index), `completion_id` (composite FK to a non-voided `completion` of the same task,
+  enforced by `t5_task_log_link`), `from_status`/`to_status`, `due_date`/`next_due_date`/`before_state`/
+  `task_version`/`voided_at`/`voided_by`, and `note`. RLS joins `tasks` with `not dormant` so dormant
+  tasks hide their journal; members read; editors and owners insert/update/delete only their own `time`
+  entries, and may update only `note` on their own system entries (`t0_task_log_before_write`). Views
+  `task_log_stats` and `task_completion_stats` (`security_invoker = true`) aggregate totals and counts.
+- Security definer functions:
+  - `complete_task(p_task, p_base_version)`: stops running timers on `p_task`; for a one-off task sets
+    `status = 'done'`, logs one `completion` entry (no separate `status` entry), and attaches unlinked
+    time; for a routine logs a `completion` entry for the current `due_date` without moving it and
+    attaches unlinked time.
+  - `close_task_period(p_task, p_base_version, p_next_due, p_ended)`: moves a routine's `due_date` (or
+    ends the routine) and logs a `period_closed` entry with `before_state` and `task_version`.
+  - `undo_task_period_close(p_entry, p_base_version)`: restores `before_state` while the task is still at
+    `task_version` and voids the `period_closed` entry.
+  - `undo_task_completion(p_entry)`: voids a routine `completion` entry and detaches its time.
+  - `start_task_timer(p_task)`, `stop_task_timer(p_entry, p_at)`, `log_event_time(p_event, p_task)`:
+    manage timers (at most one running timer per user per task via `task_log_running_idx`) and 1-to-1
+    calendar event time logging (`task_log_event_idx`).
+- Trigger `t9_task_log_status` (`task_log_status_change`, after update of `status` on `tasks` when
+  `not new.dormant`, skipped when `app.completing = 'on'`): logs `status` entries; completing a one-off
+  task via PATCH logs a `completion` entry and stops running timers; reopening a one-off task (`done` →
+  other) logs a `status` entry, voids the latest completion, and detaches its time so it joins the next
+  completion (R7).
+- Trigger `t1_routine` (`task_routine_guard`, invoker): outside `app.completing`, a routine cannot become
+  done (insert done with a rule, or status changed to done while a rule is set after the update): 23514
+  `use_complete` (API 422). Setting a rule on a task that is already done is allowed.
+- `restore_revision` restores `repeat_rule`, `repeat_start`, `repeat_mode` and `due_date`, never journal
+  rows. `organizer_app` may insert and update `repeat_rule`, `repeat_start`, `repeat_mode`.
 
 ## Trash
 

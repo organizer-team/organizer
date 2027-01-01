@@ -81,7 +81,6 @@ export const COLUMN_FIELDS: Record<Kind, Readonly<Record<string, string>>> = {
     repeat_rule: 'repeatRule',
     repeat_start: 'repeatStart',
     repeat_mode: 'repeatMode',
-    repeat_count: 'repeatCount',
   },
   // start_at, end_at, recurrence_end_at are derived and never in changed_fields (para-model g)
   event: {
@@ -263,8 +262,8 @@ export async function restoreVersion<K extends Kind>(
   await sql`select restore_revision(${kind}::entity_type, ${id}, ${version})`.execute(trx);
   const taskAggs =
     kind === 'task'
-      ? sql`, (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count,
-              (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at`
+      ? sql`, (select count(*)::int from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as completions_count,
+              (select max(c.occurred_at) from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as last_completed_at`
       : sql``;
   const { rows } = isItemKind(kind)
     ? await sql<RowOf[K]>`

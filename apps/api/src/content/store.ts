@@ -191,8 +191,8 @@ async function loadRow<K extends Kind>(
 ): Promise<Loaded<K> | undefined> {
   const taskExtras =
     kind === 'task'
-      ? sql`, (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count,
-              (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at`
+      ? sql`, (select count(*)::int from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as completions_count,
+              (select max(c.occurred_at) from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as last_completed_at`
       : sql``;
   const { rows } = isItemKind(kind)
     ? await sql<Loaded<K>>`
@@ -230,8 +230,8 @@ export async function getActive<K extends Kind>(
 ): Promise<RowOf[K]> {
   const taskExtras =
     kind === 'task'
-      ? sql`, (select count(*)::int from task_completions c where c.task_id = t.id) as completions_count,
-              (select max(c.completed_at) from task_completions c where c.task_id = t.id) as last_completed_at`
+      ? sql`, (select count(*)::int from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as completions_count,
+              (select max(c.occurred_at) from task_log c where c.task_id = t.id and c.kind = 'completion' and c.voided_at is null) as last_completed_at`
       : sql``;
   const { rows } = isItemKind(kind)
     ? await sql<RowOf[K] & { _active: boolean }>`

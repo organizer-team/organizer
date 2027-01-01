@@ -807,7 +807,6 @@ async function contentRoute(
     repeatRule: t.repeatRule ?? null,
     repeatStart: t.repeatStart ?? null,
     repeatMode: t.repeatMode ?? 'by_schedule',
-    repeatCount: 0,
     completionsCount: ((t.completionLog ?? []) as unknown[]).length,
     lastCompletedAt:
       ((t.completionLog ?? []) as { completedAt?: string }[])[0]?.completedAt ?? null,
@@ -943,34 +942,100 @@ async function contentRoute(
   }
   // routines (a daily rule only): complete logs a completion and moves the due date one day; only the
   // latest completion is undone, and only while the task is at the version it produced
+  const toLogEntry = (
+    t: Record<string, unknown>,
+    c: Record<string, unknown>,
+    overrides: Record<string, unknown> = {},
+  ) => {
+    const at = String(c.completedAt);
+    return {
+      id: c.id,
+      spaceId: t.spaceId ?? FAMILY,
+      taskId: t.id,
+      kind: 'completion',
+      userId: c.completedBy ?? '00000000-0000-4000-8000-0000000000aa',
+      occurredAt: at,
+      source: null,
+      startedAt: null,
+      endedAt: null,
+      durationSeconds: null,
+      eventId: null,
+      completionId: null,
+      fromStatus: null,
+      toStatus: null,
+      dueDate: c.dueDate ?? null,
+      nextDueDate: c.nextDueDate ?? null,
+      taskVersion: c.taskVersion ?? null,
+      voidedAt: null,
+      voidedBy: null,
+      note: '',
+      createdAt: at,
+      updatedAt: at,
+      ...overrides,
+    };
+  };
   const completed = /^\/api\/tasks\/([^/]+)\/complete$/.exec(path);
   if (completed && method === 'POST') {
     const t = state.tasks.find((x) => x.id === completed[1]);
     if (!t) return { status: 404, body: { error: 'not_found' } };
     state.writes.push({ method, path, body });
     t.version = Number(t.version) + 1;
+    const nowIso = new Date(state.now ?? Date.now()).toISOString();
+    const log = (t.completionLog ?? []) as Record<string, unknown>[];
     if (!t.repeatRule) {
       t.status = 'done';
       t.done = true;
-      return { status: 200, body: { task: fullTask(t), completion: null } };
+      const completion = {
+        id: `00000000-0000-4000-8000-${String(8000 + log.length + 1).padStart(12, '0')}`,
+        completedAt: nowIso,
+        completedBy: '00000000-0000-4000-8000-0000000000aa',
+        dueDate: t.dueDate ?? null,
+        nextDueDate: null,
+        taskVersion: t.version,
+      };
+      return { status: 200, body: { task: fullTask(t), entry: toLogEntry(t, completion) } };
     }
-    const due = (t.dueDate as string | null) ?? (body as { completedOn: string }).completedOn;
-    const log = (t.completionLog ?? []) as Record<string, unknown>[];
+    const due =
+      (t.dueDate as string | null) ??
+      (body as { completedOn?: string } | undefined)?.completedOn ??
+      nowIso.slice(0, 10);
+    const nextDueDate =
+      body && typeof body === 'object' && 'nextDueDate' in body
+        ? ((body as { nextDueDate: string | null }).nextDueDate ?? null)
+        : addDaysIso(due, 1);
     const completion = {
       id: `00000000-0000-4000-8000-${String(8000 + log.length + 1).padStart(12, '0')}`,
-      completedAt: new Date(state.now ?? Date.now()).toISOString(),
+      completedAt: nowIso,
       completedBy: '00000000-0000-4000-8000-0000000000aa',
       dueDate: t.dueDate ?? null,
-      nextDueDate: addDaysIso(due, 1),
+      nextDueDate,
       durationSeconds: 0,
       timeLogCount: 0,
       taskVersion: t.version,
     };
     t.completionLog = [completion, ...log];
     t.dueDate = completion.nextDueDate;
-    const answer: Record<string, unknown> = { ...completion };
-    delete answer.taskVersion; // the complete answer has no taskVersion (list entries only)
-    return { status: 200, body: { task: fullTask(t), completion: answer } };
+    return { status: 200, body: { task: fullTask(t), entry: toLogEntry(t, completion) } };
+  }
+  const taskLogList = /^\/api\/tasks\/([^/]+)\/log$/.exec(path);
+  if (taskLogList && method === 'GET') {
+    const t = state.tasks.find((x) => x.id === taskLogList[1]);
+    if (!t) return { status: 404, body: { error: 'not_found' } };
+    const limit = Number(url.searchParams.get('limit') ?? 100);
+    const log = (t.completionLog ?? []) as Record<string, unknown>[];
+    return {
+      status: 200,
+      body: {
+        entries: log.slice(0, limit).map((c) => toLogEntry(t, c)),
+        nextCursor: null,
+        stats: {
+          completions: log.length,
+          lastCompletedAt: (log[0]?.completedAt as string | undefined) ?? null,
+          totalSeconds: 0,
+          unlinkedSeconds: 0,
+        },
+      },
+    };
   }
   const completionList = /^\/api\/tasks\/([^/]+)\/completions$/.exec(path);
   if (completionList && method === 'GET') {
@@ -986,15 +1051,28 @@ async function contentRoute(
       },
     };
   }
-  const undoDone = /^\/api\/tasks\/([^/]+)\/completions\/([^/]+)\/undo$/.exec(path);
-  if (undoDone && method === 'POST') {
-    const t = state.tasks.find((x) => x.id === undoDone[1]);
-    const log = (t?.completionLog ?? []) as Record<string, unknown>[];
-    const c = log.find((x) => x.id === undoDone[2]);
+  const undoLog = /^\/api\/task-log\/([^/]+)\/undo$/.exec(path);
+  if (undoLog && method === 'POST') {
+    let t: Record<string, unknown> | undefined;
+    let c: Record<string, unknown> | undefined;
+    for (const task of state.tasks) {
+      const log = (task.completionLog ?? []) as Record<string, unknown>[];
+      const found = log.find((x) => x.id === undoLog[1]);
+      if (found) {
+        t = task;
+        c = found;
+        break;
+      }
+    }
     if (!t || !c) return { status: 404, body: { error: 'not_found' } };
+    const log = (t.completionLog ?? []) as Record<string, unknown>[];
     state.writes.push({ method, path, body });
-    const baseVersion = (body as { baseVersion: number }).baseVersion;
-    if (log[0] !== c || c.taskVersion !== t.version || baseVersion !== t.version)
+    const baseVersion = (body as { baseVersion?: number } | undefined)?.baseVersion;
+    if (
+      log[0] !== c ||
+      c.taskVersion !== t.version ||
+      (baseVersion !== undefined && baseVersion !== t.version)
+    )
       return {
         status: 409,
         body: { error: 'conflict', current: fullTask(t), conflictingFields: ['version'] },
@@ -1002,7 +1080,18 @@ async function contentRoute(
     t.completionLog = log.slice(1);
     t.dueDate = c.dueDate;
     t.version = Number(t.version) + 1;
-    return { status: 200, body: fullTask(t) };
+    const nowIso = new Date(state.now ?? Date.now()).toISOString();
+    return {
+      status: 200,
+      body: {
+        task: fullTask(t),
+        entry: toLogEntry(t, c, {
+          voidedAt: nowIso,
+          voidedBy: '00000000-0000-4000-8000-0000000000aa',
+          updatedAt: nowIso,
+        }),
+      },
+    };
   }
   const taskRead = (t: Record<string, unknown>) => fullTask(t);
   const docs = documentRoute(state, method, path, body);
@@ -1307,7 +1396,6 @@ export function e2eInbox(spaceId = FAMILY): Record<string, unknown>[] {
     repeatRule: null,
     repeatStart: null,
     repeatMode: 'by_schedule',
-    repeatCount: 0,
     completionsCount: 0,
     lastCompletedAt: null,
   });

@@ -2921,8 +2921,8 @@ begin
                      'repeat_mode is by_schedule, from_completion, ask');
   perform test.check((select array_agg(column_name::text order by column_name) from information_schema.columns
                        where table_schema = 'public' and table_name = 'tasks' and column_name like 'repeat%')
-                     = '{repeat_count,repeat_mode,repeat_rule,repeat_start}',
-                     'tasks have repeat_rule, repeat_start, repeat_mode, repeat_count');
+                     = '{repeat_mode,repeat_rule,repeat_start}',
+                     'tasks have repeat_rule, repeat_start, repeat_mode (repeat_count dropped in 0017)');
   perform test.check((select count(*) filter (where valid) > 0 and count(*) filter (where not valid) > 0
                         from test.rrule_vectors),
                      'the shared RRULE vectors are loaded (valid and invalid cases)');
@@ -2939,19 +2939,11 @@ begin
                        'a rule needs repeat_start', '23514', 'routine_needs_start');
   perform test.fails_c(format('with _e as (insert into entities (space_id, kind, title) values (%1$L, ''task'', ''x'') returning id) insert into tasks (id, space_id, repeat_rule, repeat_start) select _e.id, %1$L, ''FREQ=HOURLY'', ''2027-01-01'' from _e', sp),
                        'an invalid rule is rejected by the CHECK', '23514', 'tasks_repeat_rule_check');
-  -- grants: repeat_count and task_completions are not the app's to write
-  perform test.fails(format('insert into tasks (space_id, repeat_count) values (%L, 3)', sp),
-                     'organizer_app cannot insert repeat_count', '42501', 'permission denied');
-
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Water plants') returning id)
   insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t;
   perform set_config('t.rt_task', t::text, false);
-  perform test.check((select repeat_count = 0 and repeat_mode = 'by_schedule' and version = 1 from tasks where id = t),
-                     'a new routine has repeat_count 0 and mode by_schedule');
-  perform test.fails(format('update tasks set repeat_count = 5 where id = %L', t),
-                     'organizer_app cannot update repeat_count', '42501', 'permission denied');
-  perform test.fails(format('insert into task_completions (space_id, task_id, before_state, task_version) values (%L, %L, ''{}'', 1)', sp, t),
-                     'organizer_app cannot insert task_completions', '42501', 'permission denied');
+  perform test.check((select repeat_mode = 'by_schedule' and version = 1 from tasks where id = t),
+                     'a new routine has mode by_schedule');
 
   -- PATCH done on a routine: use_complete, also with the forged completion marker
   perform test.fails_c(format('update tasks set status = ''done'', completed_at = now() where id = %L', t),
@@ -2972,109 +2964,51 @@ begin
   select version into v from tasks where id = t;
   perform set_config('t.rt_v0', v::text, false);
 
-  -- complete_task: version checks, not a routine
-  perform test.fails_c(format('select complete_task(%L, %s, ''2027-01-02'', false)', t, v - 1),
+  -- complete_task: version checks
+  perform test.fails_c(format('select complete_task(%L, %s)', t, v - 1),
                        'complete_task with a stale baseVersion', '22023', 'base_version_stale');
-  perform test.fails_c(format('select complete_task(%L, %s, ''2027-01-02'', false)', t, v + 1),
+  perform test.fails_c(format('select complete_task(%L, %s)', t, v + 1),
                        'complete_task with a baseVersion ahead', '22023', 'base_version_ahead');
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Plain') returning id)
   insert into tasks (id, space_id) select _e.id, sp from _e returning id into d;
-  c1 := complete_task(d, 1, null, false);
-  perform test.check((select status = 'done' and completed_at is not null and repeat_count = 0
-                        from tasks where id = d)
-                     and exists (select 1 from task_completions where id = c1 and task_id = d and next_due_date is null),
+  c1 := complete_task(d, 1);
+  perform test.check((select status = 'done' and completed_at is not null from tasks where id = d)
+                     and exists (select 1 from task_log where id = c1 and task_id = d and kind = 'completion'),
                      'complete_task on a one-off task sets done and logs a completion');
 
-  c1 := complete_task(t, v, '2027-01-02', false);
-  perform test.check((select due_date = '2027-01-02' and status = 'todo' and completed_at is null
-                             and repeat_count = 1 and version = v + 1 from tasks where id = t),
-                     'complete_task moves the due date, keeps todo and counts the completion');
-  perform test.check((select due_date = '2027-01-01' and next_due_date = '2027-01-02' and task_version = v + 1
-                             and completed_by = test.id('a') and completed_at = now()
-                             and before_state = jsonb_build_object('status', 'todo', 'due_date', '2027-01-01',
-                                  'completed_at', null, 'repeat_rule', 'FREQ=DAILY', 'repeat_start', '2027-01-01',
-                                  'repeat_count', 0)
-                        from task_completions where id = c1),
-                     'the completion row holds the dates, the author, the version and the state before');
-  perform test.check((select count(*) = 1 and bool_and(changed_fields = '{due_date,repeat_count}')
-                        from revisions where entity_id = t and version = v + 1),
-                     'one revision per completion (changed due_date, repeat_count)');
+  -- routine completion leaves due_date and status unchanged
+  c1 := complete_task(t, v);
+  perform test.check((select due_date = '2027-01-01' and status = 'todo' and completed_at is null
+                             and version = v from tasks where id = t)
+                     and (select kind = 'completion' and due_date = '2027-01-01' and task_version = v
+                                 and user_id = test.id('a') from task_log where id = c1),
+                     'complete_task on a routine logs a completion without moving due_date');
 
-  c2 := complete_task(t, v + 1, null, false);
-  perform test.check((select due_date is null and status = 'todo' and repeat_rule is not null and repeat_count = 2
-                        from tasks where id = t),
-                     'a completion to "No date" keeps the routine without a due date');
+  -- close_task_period moves due_date and logs period_closed
+  c2 := close_task_period(t, v, '2027-01-02', false);
+  perform test.check((select due_date = '2027-01-02' and status = 'todo' and version = v + 1 from tasks where id = t)
+                     and (select kind = 'period_closed' and due_date = '2027-01-01' and next_due_date = '2027-01-02'
+                                 and task_version = v + 1 from task_log where id = c2),
+                     'close_task_period moves due_date and logs period_closed');
 
-  -- undo: only the latest and only at its version
-  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, c1, v + 2),
-                       'undo of a completion that is not the latest', '22023', 'base_version_stale');
-  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, c2, v + 1),
-                       'undo with a stale baseVersion', '22023', 'base_version_stale');
-  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, gen_random_uuid(), v + 2),
-                       'undo of an unknown completion', 'P0002', 'not_found');
-  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', d, c2, 1),
-                       'undo of a completion of another task', 'P0002', 'not_found');
-  perform set_config('t.rev_md5', (select md5(string_agg(x::text, '|' order by x.version))
-                                     from revisions x where x.entity_id = t), false);
-  n := undo_task_completion(t, c2, v + 2);
-  -- the Activity feed marker (0004, ADR-028): only on the undo's own revision; older rows unchanged
-  perform test.check((select md5(string_agg(x::text, '|' order by x.version)) from revisions x
-                       where x.entity_id = t and x.version < v + 3) = current_setting('t.rev_md5')
-                     and (select array_agg(x.version order by x.version) from revisions x
-                           where x.entity_id = t and x.undid_version is not null) = array[v + 3]
-                     and (select undid_version = v + 2 from revisions where entity_id = t and version = v + 3),
-                     'undo_task_completion sets undid_version only on its new revision; older revisions unchanged');
-  perform test.fails(format('update revisions set undid_version = 1 where entity_id = %L', t),
-                     'organizer_app cannot update revisions.undid_version', '42501');
-  perform test.fails(format('insert into undo_marks values (txid_current(), %L, 1)', t),
-                     'organizer_app cannot forge an undo mark', '42501');
-  perform test.fails('select 1 from undo_marks', 'organizer_app cannot read undo_marks', '42501');
-  perform test.check(n = v + 3 and (select due_date = '2027-01-02' and repeat_count = 1 and version = v + 3
-                                     from tasks where id = t)
-                     and not exists (select 1 from task_completions where id = c2)
-                     and exists (select 1 from revisions where entity_id = t and version = v + 3),
-                     'undo restores the state before as a new version and deletes the completion row');
-  update entities set title = 'Water the plants' where id = t;
-  set constraints t9_entity_revision immediate;
-  perform test.fails_c(format('select undo_task_completion(%L, %L, %s)', t, c1, v + 4),
-                       'undo after another edit of the task (version moved on)', '22023', 'base_version_stale');
+  -- undo_task_period_close restores before_state and voids the entry
+  perform undo_task_period_close(c2, v + 1);
+  perform test.check((select due_date = '2027-01-01' and version = v + 2 from tasks where id = t)
+                     and (select voided_at is not null and voided_by = test.id('a') from task_log where id = c2),
+                     'undo_task_period_close restores before_state and voids the entry');
 
-  -- the final completion (the API found the rule ended): done, rule cleared, logged, undoable
-  c2 := complete_task(t, v + 4, null, true);
-  perform test.check((select status = 'done' and completed_at is not null and repeat_rule is null
-                             and repeat_count = 2 and due_date = '2027-01-02' from tasks where id = t)
-                     and (select next_due_date is null from task_completions where id = c2),
-                     'an ending completion sets done, clears the rule and logs next_due_date null');
-  perform undo_task_completion(t, c2, v + 5);
-  perform test.check((select status = 'todo' and completed_at is null and repeat_rule = 'FREQ=DAILY'
-                             and repeat_count = 1 from tasks where id = t),
-                     'undoing the final completion brings the routine back');
-
-  -- changing the rule or its start resets repeat_count
-  update tasks set repeat_mode = 'ask' where id = t;
-  perform test.check((select repeat_count = 1 from tasks where id = t), 'changing the mode keeps repeat_count');
-  update tasks set repeat_start = '2027-01-02' where id = t;
-  perform test.check((select repeat_count = 0 from tasks where id = t), 'changing repeat_start resets repeat_count');
-  select version into v from tasks where id = t;
-  perform complete_task(t, v, '2027-01-03', false);
-  update tasks set repeat_rule = 'FREQ=WEEKLY' where id = t;
-  perform test.check((select repeat_count = 0 from tasks where id = t), 'changing repeat_rule resets repeat_count');
-
-  -- restore_revision restores the rule fields and the due date, never completion rows
-  select count(*) into n from task_completions where task_id = t;
+  -- restore_revision restores the rule fields and the due date, never task_log rows
+  select count(*) into n from task_log where task_id = t;
   perform restore_revision('task', t, 1);
   perform test.check((select repeat_rule = 'FREQ=DAILY' and repeat_start = '2027-01-01' and repeat_mode = 'by_schedule'
-                             and due_date = '2027-01-01' and repeat_count = 0 from tasks where id = t)
-                     and (select count(*) from task_completions where task_id = t) = n,
-                     'restore_revision restores repeat_rule, repeat_start, repeat_mode, due_date; completions stay');
-  perform test.check((select bool_and(f = any (changed_fields)) from revisions, unnest(array['repeat_rule', 'repeat_start', 'repeat_mode', 'due_date']) f
-                       where entity_id = t and version = (select version from tasks where id = t)),
-                     'the restore revision lists the rule fields it changed (changed_fields_since sees them)');
+                             and due_date = '2027-01-01' from tasks where id = t)
+                     and (select count(*) from task_log where task_id = t) >= n,
+                     'restore_revision restores repeat_rule, repeat_start, repeat_mode, due_date; task_log stays');
 
   -- archived: read only
   update tasks set archived_at = now() where id = t;
   select version into v from tasks where id = t;
-  perform test.fails_c(format('select complete_task(%L, %s, ''2027-01-05'', false)', t, v),
+  perform test.fails_c(format('select complete_task(%L, %s)', t, v),
                        'complete_task on an archived task', '55000', 'archived');
   update tasks set archived_at = null where id = t;
 end $$;
@@ -3084,22 +3018,21 @@ select test.as_user('b');
 do $$
 declare t uuid := test.id('rt_task'); v int;
 begin
-  perform test.check((select count(*) from task_completions where task_id = t) >= 1,
-                     'a viewer reads the completions of the space');
+  perform test.check((select count(*) from task_log where task_id = t) >= 1,
+                     'a viewer reads the task_log of the space');
   select version into v from tasks where id = t;
-  perform test.fails(format('select complete_task(%L, %s, ''2027-01-05'', false)', t, v),
+  perform test.fails(format('select complete_task(%L, %s)', t, v),
                      'a viewer cannot complete a routine', '42501');
-  perform test.fails(format('delete from task_completions where task_id = %L', t),
-                     'organizer_app cannot delete completions', '42501', 'permission denied');
-  perform test.fails(format('update task_completions set due_date = null where task_id = %L', t),
-                     'organizer_app cannot update completions', '42501', 'permission denied');
+  delete from task_log where task_id = t;
+  perform test.check((select count(*) from task_log where task_id = t) >= 1,
+                     'a viewer cannot delete task_log (RLS deletes 0 rows)');
 end $$;
 select test.as_user('d');
 do $$
 declare t uuid := test.id('rt_task');
 begin
-  perform test.check((select count(*) from task_completions) = 0, 'a non-member reads no completions');
-  perform test.fails_c(format('select complete_task(%L, 1, ''2027-01-05'', false)', t),
+  perform test.check((select count(*) from task_log) = 0, 'a non-member reads no task_log');
+  perform test.fails_c(format('select complete_task(%L, 1)', t),
                        'a non-member completing a task gets not_found', 'P0002', 'not_found');
 end $$;
 select test.as_user('c');
@@ -3107,29 +3040,27 @@ do $$
 declare t uuid := test.id('rt_task'); v int;
 begin
   select version into v from tasks where id = t;
-  perform complete_task(t, v, '2027-01-02', false);
-  perform test.check((select completed_by = test.id('c') from task_completions where task_id = t
-                       order by task_version desc limit 1),
+  perform complete_task(t, v);
+  perform test.check((select user_id = test.id('c') from task_log where task_id = t and kind = 'completion'
+                       order by occurred_at desc, id desc limit 1),
                      'an editor completes a routine');
 end $$;
 select test.as_admin();
-select test.check(not has_function_privilege('organizer_auth', 'complete_task(uuid, int, date, boolean)', 'execute')
-                  and not has_function_privilege('organizer_auth', 'undo_task_completion(uuid, uuid, int)', 'execute')
-                  and has_function_privilege('organizer_app', 'complete_task(uuid, int, date, boolean)', 'execute'),
-                  'organizer_app, not organizer_auth, executes complete_task and undo_task_completion');
-select test.check((select confdeltype = 'n' from pg_constraint
-                    where conrelid = 'task_completions'::regclass and contype = 'f'
-                      and confrelid = 'users'::regclass),
-                  'a completion keeps its row when its author''s account is deleted (completed_by set null)');
+select test.check(not has_function_privilege('organizer_auth', 'complete_task(uuid, int)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'close_task_period(uuid, int, date, boolean)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'undo_task_period_close(uuid, int)', 'execute')
+                  and not has_function_privilege('organizer_auth', 'undo_task_completion(uuid)', 'execute')
+                  and has_function_privilege('organizer_app', 'complete_task(uuid, int)', 'execute'),
+                  'organizer_app, not organizer_auth, executes task_log functions');
 
--- delete forever (and the space) take the completions with the task
+-- delete forever (and the space) take the task_log with the task
 select test.as_user('a');
 do $$
-declare t uuid := test.id('rt_task'); sp uuid := test.id('space_rt'); t2 uuid; v int;
+declare t uuid := test.id('rt_task'); sp uuid := test.id('space_rt'); t2 uuid;
 begin
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Second') returning id)
   insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t2;
-  perform complete_task(t2, 1, '2027-01-02', false);
+  perform complete_task(t2, 1);
   update tasks set deleted_at = now() where id = t;
   -- a marker forged before calling another security definer function is cleared there
   perform set_config('app.completing', 'on', false);
@@ -3137,16 +3068,16 @@ begin
   perform test.check(current_setting('app.completing') = '',
                      'delete_forever clears a forged app.completing on entry');
   perform set_config('app.completing', '', false);
-  perform test.check(not exists (select 1 from task_completions where task_id = t)
-                     and exists (select 1 from task_completions where task_id = t2),
-                     'delete_forever of a task deletes its completions');
+  perform test.check(not exists (select 1 from task_log where task_id = t)
+                     and exists (select 1 from task_log where task_id = t2),
+                     'delete_forever of a task deletes its task_log');
   update tasks set deleted_at = now() where id = t2;
   perform empty_trash(sp);
-  perform test.check(not exists (select 1 from task_completions where task_id = t2),
-                     'empty_trash deletes the completions of the tasks it removes');
+  perform test.check(not exists (select 1 from task_log where task_id = t2),
+                     'empty_trash deletes the task_log of the tasks it removes');
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Third') returning id)
   insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t2;
-  perform complete_task(t2, 1, '2027-01-02', false);
+  perform complete_task(t2, 1);
   perform set_config('t.rt_old', t2::text, false);
 end $$;
 select test.as_admin();
@@ -3155,19 +3086,19 @@ declare sp uuid := test.id('space_rt'); t uuid := test.id('rt_old'); u uuid; t3 
 begin
   update tasks set deleted_at = now() - interval '40 days' where id = t;
   perform purge_trash(interval '35 days');
-  perform test.check(not exists (select 1 from task_completions where task_id = t),
-                     'purge_trash deletes the completions of the tasks it removes');
-  -- account deletion: the completions of a shared space's task stay, completed_by the tombstone
+  perform test.check(not exists (select 1 from task_log where task_id = t),
+                     'purge_trash deletes the task_log of the tasks it removes');
+  -- account deletion: the task_log of a shared space's task stays, user_id the tombstone
   insert into users (keycloak_sub, email, idp_name) values ('sub-rt', 'rt@x.io', 'Rita') returning id into u;
   perform test.add_member(sp, u, 'editor');
   perform set_config('app.user_id', u::text, true);
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Rita''s') returning id)
   insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id into t3;
-  perform complete_task(t3, 1, '2027-01-02', false);
+  perform complete_task(t3, 1);
   perform set_config('app.user_id', '', true);
   perform test.delete_account(u);
-  perform test.check((select count(*) = 1 and bool_and(completed_by = u) from task_completions where task_id = t3),
-                     'account deletion keeps the completions in a shared space, completed_by the tombstone');
+  perform test.check((select count(*) = 1 and bool_and(user_id = u) from task_log where task_id = t3),
+                     'account deletion keeps the task_log in a shared space, user_id the tombstone');
 end $$;
 select test.as_user('a');
 do $$
@@ -3177,8 +3108,8 @@ begin
   perform delete_space_forever(sp, 'Routines');
 end $$;
 select test.as_admin();
-select test.check(not exists (select 1 from task_completions where space_id = test.id('space_rt')),
-                  'delete_space_forever deletes the completions of the space');
+select test.check(not exists (select 1 from task_log where space_id = test.id('space_rt')),
+                  'delete_space_forever deletes the task_log of the space');
 
 -- ---------------------------------------------------------------- feed, maintenance
 
@@ -3415,18 +3346,6 @@ select test.as_admin();
 grant usage on schema test to organizer_collab;
 grant execute on all functions in schema test to organizer_collab;
 
--- undo_marks (0004): no role but the owner can read or write it
-do $$
-declare v_prev text := current_user; v_role text;
-begin
-  foreach v_role in array array['organizer_collab', 'organizer_auth'] loop
-    execute format('set role %I', v_role);
-    perform test.fails(format('insert into undo_marks values (txid_current(), %L, 1)', gen_random_uuid()),
-                       v_role || ' cannot insert into undo_marks', '42501');
-    perform test.fails('select 1 from undo_marks', v_role || ' cannot read undo_marks', '42501');
-  end loop;
-  execute format('set role %I', v_prev);
-end $$;
 grant select, delete on test.notices to organizer_collab;
 -- record notifications again for this section (restored at its end)
 create or replace function public.organizer_send_notify(p_channel text, p_payload text) returns void
@@ -4001,8 +3920,6 @@ begin
     perform test.fails(format('update %I set home_changed_at = now() where false', tbl),
                        format('organizer_app cannot update %s.home_changed_at', tbl), '42501', 'permission denied');
   end loop;
-  perform test.fails('update tasks set repeat_count = 0 where false',
-                     'organizer_app cannot update tasks.repeat_count', '42501', 'permission denied');
 end $$;
 select test.as_admin();
 select test.check(not has_column_privilege('organizer_app', 'public.events', 'version', 'update')
@@ -4937,16 +4854,16 @@ begin
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Born done') returning id)
   insert into tasks (id, space_id, status, completed_at) select _e.id, sp, 'done', now() from _e returning id into t2;
   perform test.check((select completed_by = test.id('a') from tasks where id = t2), 'a task inserted done records completed_by');
-  -- complete_task, final completion
+  -- close_task_period, final period (ended=true)
   with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Routine end') returning id)
   insert into tasks (id, space_id, due_date, repeat_rule, repeat_start) select _e.id, sp, '2027-01-01', 'FREQ=DAILY', '2027-01-01' from _e returning id, version into t2, v;
-  perform complete_task(t2, v, null, true);
+  perform close_task_period(t2, v, null, true);
   perform test.check((select status = 'done' and completed_by = test.id('a') from tasks where id = t2),
-                     'complete_task ending a routine sets completed_by');
-  perform undo_task_completion(t2, (select id from task_completions where task_id = t2),
-                               (select version from tasks where id = t2));
+                     'close_task_period ending a routine sets completed_by');
+  perform undo_task_period_close((select id from task_log where task_id = t2 and kind = 'period_closed'),
+                                 (select version from tasks where id = t2));
   perform test.check((select status = 'todo' and completed_by is null and repeat_rule is not null from tasks where id = t2),
-                     'undoing the final routine completion clears completed_by');
+                     'undoing the final routine period close clears completed_by');
   -- FK on delete set null (a superuser deleting a user row)
   perform test.as_admin();
   insert into users (keycloak_sub, email, idp_name) values ('sub-cb', 'cb@x.io', 'Completer') returning id into u;
@@ -5155,10 +5072,10 @@ begin
                      'search_candidates finds the live rows once');
   perform test.check((select array_agg(state order by id) from resolve_items(array[d1, t2])) = array['visible', 'visible'],
                      'resolve_items still answers one visible row per id (regression check)');
-  perform test.fails_c(format('select complete_task(%L, 1, current_date + 1, false)', d1),
+  perform test.fails_c(format('select complete_task(%L, 1)', d1),
                        'complete_task on a dormant task: not found', 'P0002', 'not_found');
-  perform test.fails_c(format('select undo_task_completion(%L, gen_random_uuid(), 1)', d1),
-                       'undo_task_completion on a dormant task: not found', 'P0002', 'not_found');
+  perform test.fails_c('select undo_task_completion(gen_random_uuid())',
+                       'undo_task_completion on an unknown entry: not found', 'P0002', 'not_found');
   -- 0007: a link is to the id; its kind is the live one (the document), never the dormant task row
   insert into item_links (space_id, project_id, item_id) values (sp, p, d1);
   perform test.check((select target_type = 'document' from link_log
@@ -5968,150 +5885,193 @@ begin
                      '0012: restore_revision maps old-shape inbox snapshot text -> description');
 end $$;
 
--- ================================================================ 0014 task_time_logs
+-- ================================================================ 0017 task_log
 do $$
 declare
-  sp uuid := test.id('space_a');
+  sp uuid;
   t1 uuid;
   t2 uuid;
+  rt uuid;
   e1 uuid;
   l1 uuid;
-  l_row task_time_logs%rowtype;
-begin
-  perform test.as_user('a');
-
-  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Task 1') returning id)
-  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t1;
-
-  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Task 2') returning id)
-  insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t2;
-
-  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Event 1') returning id)
-  insert into events (id, space_id, home, all_day, start_local, end_local, timezone, start_at, end_at, recurrence_end_at)
-  select _e.id, sp, 'calendar', false, '2026-12-30 09:00:00', '2026-12-30 10:00:00', 'UTC',
-         '2026-12-30T09:00:00Z', '2026-12-30T10:00:00Z', '2026-12-30T10:00:00Z'
-  from _e returning id into e1;
-
-  -- Insert a time log linked to e1; trigger sets created_by and updated_by
-  insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, event_id, note)
-  values (sp, t1, '2026-12-30T09:00:00Z', '2026-12-30T10:00:00Z', 3600, e1, 'Deep work')
-  returning id into l1;
-
-  select * into l_row from task_time_logs where id = l1;
-  perform test.check(l_row.created_by = test.id('a') and l_row.updated_by = test.id('a') and l_row.duration_seconds = 3600,
-                     '0014: insert sets created_by and updated_by via trigger');
-
-  -- 1-to-1 unique event_id constraint
-  perform test.fails(
-    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, event_id) values (%L, %L, %L, %L, 1800, %L)',
-           sp, t2, '2026-12-30T09:00:00Z', '2026-12-30T09:30:00Z', e1),
-    '0014: duplicate event_id rejected by unique index', '23505', 'task_time_logs_event_unique_idx');
-
-  -- Interval check (ended_at > started_at)
-  perform test.fails(
-    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds) values (%L, %L, %L, %L, 60)',
-           sp, t1, '2026-12-30T10:00:00Z', '2026-12-30T10:00:00Z'),
-    '0014: ended_at <= started_at rejected', '23514', 'task_time_logs_interval_check');
-
-  -- Duration check (duration_seconds > 0)
-  perform test.fails(
-    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds) values (%L, %L, %L, %L, 0)',
-           sp, t1, '2026-12-30T10:00:00Z', '2026-12-30T10:30:00Z'),
-    '0014: duration_seconds <= 0 rejected', '23514', 'task_time_logs_duration_check');
-
-  -- Outsider (c) cannot read
-  perform test.as_user('c');
-  perform test.check(not exists (select 1 from task_time_logs where id = l1),
-                     '0014: outsider cannot read task_time_logs');
-
-  -- Owner/editor (a) can update and delete
-  perform test.as_user('a');
-  update task_time_logs set note = 'Updated note' where id = l1;
-  perform test.check((select note = 'Updated note' from task_time_logs where id = l1),
-                     '0014: owner can update task_time_logs');
-  delete from task_time_logs where id = l1;
-  perform test.check(not exists (select 1 from task_time_logs where id = l1),
-                     '0014: owner can delete task_time_logs');
-end $$;
-
--- ================================================================ 0015 task_completions_and_time_logs
-do $$
-declare
-  sp uuid := test.id('space_a');
-  sp_c uuid;
-  t1 uuid;
-  t2 uuid;
-  tc uuid;
-  l1 uuid;
   l2 uuid;
+  l3 uuid;
+  tm1 uuid;
+  tm2 uuid;
   c1 uuid;
   c2 uuid;
+  c3 uuid;
+  p1 uuid;
+  s1 uuid;
   v int;
 begin
+  perform test.as_admin();
+  insert into spaces (title, created_by) values ('Task Log Space', test.id('a')) returning id into sp;
+  insert into space_members (space_id, user_id, role) values
+    (sp, test.id('b'), 'viewer'),
+    (sp, test.id('c'), 'editor');
   perform test.as_user('a');
 
-  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'One-off A') returning id)
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Journal one-off') returning id)
   insert into tasks (id, space_id, home, due_date) select _e.id, sp, 'tasks', '2027-02-01' from _e returning id into t1;
 
-  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'One-off B') returning id)
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Journal second') returning id)
   insert into tasks (id, space_id, home) select _e.id, sp, 'tasks' from _e returning id into t2;
 
-  -- Log time before completing t1
-  insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, note)
-  values (sp, t1, '2027-02-01T09:00:00Z', '2027-02-01T09:30:00Z', 1800, 'Work 1')
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'task', 'Journal routine') returning id)
+  insert into tasks (id, space_id, home, due_date, repeat_rule, repeat_start)
+  select _e.id, sp, 'tasks', '2027-02-01', 'FREQ=WEEKLY', '2027-02-01' from _e returning id into rt;
+
+  with _e as (insert into entities (space_id, kind, title) values (sp, 'event', 'Journal event') returning id)
+  insert into events (id, space_id, home, all_day, start_local, end_local, timezone, start_at, end_at, recurrence_end_at)
+  select _e.id, sp, 'calendar', false, '2027-02-01 09:00:00', '2027-02-01 10:00:00', 'UTC',
+         '2027-02-01T09:00:00Z', '2027-02-01T10:00:00Z', '2027-02-01T10:00:00Z'
+  from _e returning id into e1;
+
+  -- 1. Status change by PATCH (not to done) -> status entry
+  update tasks set status = 'in_progress' where id = t1;
+  select id into s1 from task_log where task_id = t1 and kind = 'status' order by occurred_at desc, id desc limit 1;
+  perform test.check(s1 is not null
+                     and (select from_status = 'todo' and to_status = 'in_progress' and duration_seconds is null
+                            from task_log where id = s1),
+                     '0017: PATCH status (not to done) logs a status entry with zero duration');
+
+  -- Editing a status entry: note allowed for own entry, other fields refused
+  update task_log set note = 'Started working' where id = s1;
+  perform test.check((select note = 'Started working' from task_log where id = s1),
+                     '0017: own system entry note can be updated');
+  perform test.fails_c(format('update task_log set occurred_at = now() + interval ''1 hour'' where id = %L', s1),
+                       '0017: updating non-note field on status entry is refused', '42501', 'system_entry_immutable');
+
+  -- 2. Manual time + overlapping manual entries summed
+  insert into task_log (space_id, task_id, kind, source, started_at, ended_at, occurred_at, note)
+  values (sp, t1, 'time', 'manual', '2027-02-01T08:00:00Z', '2027-02-01T08:30:00Z', '2027-02-01T08:00:00Z', 'Round 1a')
   returning id into l1;
-
-  -- Complete t1 via complete_task: creates completion and auto-links l1
-  c1 := complete_task(t1, 1, null, false);
-  perform test.check((select status = 'done' and completed_at is not null and repeat_count = 0 from tasks where id = t1),
-                     '0015: complete_task marks one-off task done without changing repeat_count');
-  perform test.check((select completion_id = c1 from task_time_logs where id = l1),
-                     '0015: complete_task auto-links unlinked time logs');
-
-  -- Undo completion of one-off task: restores before_state, deletes completion, unlinks time log
-  select version into v from tasks where id = t1;
-  perform undo_task_completion(t1, c1, v);
-  perform test.check((select status = 'todo' and completed_at is null from tasks where id = t1),
-                     '0015: undo_task_completion restores one-off task to todo');
-  perform test.check(not exists (select 1 from task_completions where id = c1),
-                     '0015: undo_task_completion deletes the completion row');
-  perform test.check((select completion_id is null from task_time_logs where id = l1),
-                     '0015: undo_task_completion unlinks time logs via on delete set null');
-
-  -- Complete t1 via UPDATE tasks SET status = 'done' (trigger t9_task_one_off_completion)
-  update tasks set status = 'done', completed_at = now() where id = t1;
-  select id into c1 from task_completions where task_id = t1 order by completed_at desc, id desc limit 1;
-  perform test.check(c1 is not null,
-                     '0015: UPDATE status=done creates a task_completions row for one-off task');
-  perform test.check((select completion_id = c1 from task_time_logs where id = l1),
-                     '0015: UPDATE status=done auto-links unlinked time logs');
-
-  -- Reopen and re-complete: previous completion stays, new completion created and links new time log
-  update tasks set status = 'todo', completed_at = null where id = t1;
-  insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, note)
-  values (sp, t1, '2027-02-02T10:00:00Z', '2027-02-02T10:45:00Z', 2700, 'Work 2')
+  insert into task_log (space_id, task_id, kind, source, started_at, ended_at, occurred_at, note)
+  values (sp, t1, 'time', 'manual', '2027-02-01T08:15:00Z', '2027-02-01T08:45:00Z', '2027-02-01T08:15:00Z', 'Round 1b overlapping')
   returning id into l2;
+  perform test.check((select total_seconds = 3600 and unlinked_seconds = 3600 from task_log_stats where task_id = t1),
+                     '0017: overlapping manual time entries are allowed and summed');
+
+  -- 3. Complete one-off task (complete_task) + R7 (complete -> reopen -> complete)
   select version into v from tasks where id = t1;
-  c2 := complete_task(t1, v, null, false);
-  perform test.check((select count(*) = 2 from task_completions where task_id = t1),
-                     '0015: reopening and re-completing keeps history and adds a new completion');
-  perform test.check((select completion_id = c1 from task_time_logs where id = l1)
-                     and (select completion_id = c2 from task_time_logs where id = l2),
-                     '0015: re-completion links only unlinked time logs');
+  c1 := complete_task(t1, v);
+  perform test.check((select status = 'done' and completed_at is not null from tasks where id = t1)
+                     and (select kind = 'completion' and from_status = 'in_progress' and to_status = 'done'
+                                 and voided_at is null from task_log where id = c1)
+                     and (select count(*) = 1 from task_log where task_id = t1 and kind = 'status')
+                     and (select completion_id = c1 from task_log where id = l1)
+                     and (select completion_id = c1 from task_log where id = l2),
+                     '0017: complete_task on one-off logs completion (no extra status) and attaches unlinked time');
 
-  -- Reject cross-task completion_id via composite FK
-  perform test.fails_c(
-    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, completion_id) values (%L, %L, %L, %L, 600, %L)',
-           sp, t2, '2027-02-02T11:00:00Z', '2027-02-02T11:10:00Z', c2),
-    '0015: cross-task completion_id rejected by composite FK', '23503', 'task_time_logs_completion_fkey');
+  -- Reopen one-off task (done -> todo): logs status, voids c1, detaches l1 & l2
+  update tasks set status = 'todo', completed_at = null where id = t1;
+  perform test.check((select voided_at is not null and voided_by = test.id('a') from task_log where id = c1)
+                     and (select completion_id is null from task_log where id = l1)
+                     and (select completion_id is null from task_log where id = l2)
+                     and (select completions = 0 and total_seconds = 3600 and unlinked_seconds = 3600
+                            from task_log_stats where task_id = t1),
+                     '0017: reopening one-off voids previous completion and detaches its time (R7)');
 
-  -- Reject cross-space completion_id via composite FK
+  -- Log round 2 time and complete via PATCH status = 'done'
+  insert into task_log (space_id, task_id, kind, source, started_at, ended_at, occurred_at, note)
+  values (sp, t1, 'time', 'manual', '2027-02-02T09:00:00Z', '2027-02-02T09:30:00Z', '2027-02-02T09:00:00Z', 'Round 2')
+  returning id into l3;
+  update tasks set status = 'done', completed_at = now() where id = t1;
+  select id into c2 from task_log where task_id = t1 and kind = 'completion' and voided_at is null;
+  perform test.check(c2 is not null and c2 <> c1
+                     and (select completions = 1 and total_seconds = 5400 and unlinked_seconds = 0
+                            from task_log_stats where task_id = t1)
+                     and (select seconds = 5400 and entries = 3 from task_completion_stats where completion_id = c2),
+                     '0017: R7 complete -> reopen -> complete = 1 counted completion with time of both rounds summed');
+
+  -- 4. Routine: 3 completions in one period, undo one, close period, undo close, close with 0 completions
+  select version into v from tasks where id = rt;
+  c1 := complete_task(rt, v);
+  c2 := complete_task(rt, v);
+  c3 := complete_task(rt, v);
+  perform test.check((select status = 'todo' and due_date = '2027-02-01' and version = v from tasks where id = rt)
+                     and (select completions = 3 from task_log_stats where task_id = rt),
+                     '0017: routine accepts 3 completions in one period without moving due_date');
+  perform undo_task_completion(c3);
+  perform test.check((select voided_at is not null from task_log where id = c3)
+                     and (select completions = 2 from task_log_stats where task_id = rt),
+                     '0017: undo_task_completion voids routine completion');
+
+  p1 := close_task_period(rt, v, '2027-02-08', false);
+  perform test.check((select due_date = '2027-02-08' and version = v + 1 from tasks where id = rt)
+                     and (select kind = 'period_closed' and due_date = '2027-02-01' and next_due_date = '2027-02-08'
+                            from task_log where id = p1),
+                     '0017: close_task_period moves due_date and logs period_closed');
+  perform undo_task_period_close(p1, v + 1);
+  perform test.check((select due_date = '2027-02-01' and version = v + 2 from tasks where id = rt)
+                     and (select voided_at is not null from task_log where id = p1),
+                     '0017: undo_task_period_close restores due_date and voids period_closed');
+
+  -- Close period again (now v+2 -> v+3), then close next period with 0 completions (v+3 -> v+4), then end routine
+  p1 := close_task_period(rt, v + 2, '2027-02-08', false);
+  p1 := close_task_period(rt, v + 3, '2027-02-15', false);
+  perform test.check((select due_date = '2027-02-15' from tasks where id = rt),
+                     '0017: close_task_period works with zero completions in the period');
+  p1 := close_task_period(rt, v + 4, null, true);
+  perform test.check((select status = 'done' and repeat_rule is null from tasks where id = rt)
+                     and (select next_due_date is null from task_log where id = p1),
+                     '0017: close_task_period with ended=true ends the routine');
+
+  -- 5. Timers: parallel timers on two tasks; second timer on same task refused; stop timer
+  tm1 := start_task_timer(t1);
+  tm2 := start_task_timer(t2);
+  perform test.check((select ended_at is null and source = 'timer' from task_log where id = tm1)
+                     and (select ended_at is null and source = 'timer' from task_log where id = tm2),
+                     '0017: parallel timers on two tasks are allowed');
+  perform test.fails_c(format('select start_task_timer(%L)', t1),
+                       '0017: second running timer on the same task is refused', '23505', 'task_log_running_idx');
+  perform stop_task_timer(tm1);
+  perform stop_task_timer(tm2);
+  perform test.check((select ended_at is not null from task_log where id = tm1)
+                     and (select ended_at is not null from task_log where id = tm2),
+                     '0017: stop_task_timer sets ended_at');
+
+  -- 6. Event time: count an event once; second time refused
+  l1 := log_event_time(e1, t2);
+  perform test.check((select source = 'event' and event_id = e1 and duration_seconds = 3600 from task_log where id = l1),
+                     '0017: log_event_time logs the event interval');
+  perform test.fails_c(format('select log_event_time(%L, %L)', e1, t1),
+                       '0017: logging the same event twice is refused', '23505', 'task_log_event_idx');
+
+  -- 7. Permissions: editor c cannot edit a's time; viewer b cannot write
   perform test.as_user('c');
-  select id into sp_c from spaces where is_personal;
-  with _e as (insert into entities (space_id, kind, title) values (sp_c, 'task', 'Other space task') returning id)
-  insert into tasks (id, space_id, home) select _e.id, sp_c, 'tasks' from _e returning id into tc;
-  perform test.fails_c(
-    format('insert into task_time_logs (space_id, task_id, started_at, ended_at, duration_seconds, completion_id) values (%L, %L, %L, %L, 600, %L)',
-           sp_c, tc, '2027-02-02T11:00:00Z', '2027-02-02T11:10:00Z', c2),
-    '0015: cross-space completion_id rejected by composite FK', '23503', 'task_time_logs_completion_fkey');
+  update task_log set note = 'Hijack' where id = l1;
+  perform test.check((select note = '' from task_log where id = l1),
+                     '0017: editing someone else''s time entry is blocked by RLS');
+  delete from task_log where id = l1;
+  perform test.check(exists (select 1 from task_log where id = l1),
+                     '0017: deleting someone else''s time entry is blocked by RLS');
+
+  perform test.as_user('b');
+  perform test.check((select count(*) > 0 from task_log where task_id = t1),
+                     '0017: viewer can read task_log');
+  perform test.fails(format('select start_task_timer(%L)', t1),
+                     '0017: viewer cannot start timer', '42501');
+  perform test.fails(
+    format('insert into task_log (space_id, task_id, kind, source, started_at, ended_at, occurred_at) values (%L, %L, ''time'', ''manual'', ''2027-02-03T09:00:00Z'', ''2027-02-03T09:10:00Z'', ''2027-02-03T09:00:00Z'')', sp, t1),
+    '0017: viewer cannot insert time entry', '42501');
+
+  -- 8. Dormant task hides its journal; switching back to task shows it again
+  perform test.as_user('a');
+  select version into v from tasks where id = t2;
+  perform change_item_kind(t2, 'document', v, '{}'::jsonb, null);
+  perform test.check(not exists (select 1 from task_log where task_id = t2),
+                     '0017: task turned into a document hides its journal via RLS');
+  select version into v from documents where id = t2;
+  perform change_item_kind(t2, 'task', v, '{}'::jsonb, null);
+  perform test.check(exists (select 1 from task_log where task_id = t2),
+                     '0017: switching back to task shows its journal again');
+
+  -- 9. Delete forever cascades
+  update tasks set deleted_at = now() where id = t2;
+  perform delete_forever('task', t2);
+  perform test.as_admin();
+  perform test.check(not exists (select 1 from task_log where task_id = t2),
+                     '0017: delete_forever cascades to task_log');
 end $$;

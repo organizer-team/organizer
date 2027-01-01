@@ -32,7 +32,7 @@ import { formerExpr } from './tasks-list.js';
  * Choices: a multi-day occurrence covers more than one local day in `tz` (timed: from the local date
  * of its start to that of its end, an end at exactly local midnight belonging to the day before; all-
  * day: `startDate` to `endDate`); the Now block takes only timed single-day ones. A done task whose
- * completion is a routine's last one (a `task_completions` row with the same `completed_at`, logged
+ * completion is a routine completion (`task_log` with `kind = 'completion'`, logged
  * today) is shown as that routine completion only. Order inside a day (a total order, so the
  * result never depends on input order or on when it runs): first one group of all-day and multi-day
  * occurrences and project deadlines by local wall-clock start in `tz` (`YYYY-MM-DDTHH:mm`: an all-day
@@ -228,11 +228,6 @@ export async function loadAgenda(
           and (t.due_date = ${today}::date
                or (t.status = 'done' and t.completed_at >= ${todayStart}::timestamptz
                    and t.completed_at < ${tomorrowStart}::timestamptz))
-          and not (t.status = 'done' and exists (select 1 from task_completions c
-                     where c.task_id = t.id and c.completed_at = t.completed_at
-                       and (c.before_state ->> 'repeat_rule') is not null
-                       and c.completed_at >= ${todayStart}::timestamptz
-                       and c.completed_at < ${tomorrowStart}::timestamptz))
         order by t.status <> 'done', t.completed_at, t.due_date, e.title collate "C", t.id limit ${cap})
       union all
       (select 'tomorrow' as bucket, ${cols} ${from} ${done}
@@ -243,17 +238,17 @@ export async function loadAgenda(
     if (showDone) {
       ({ rows: completionRows } = await sql<CompletionRow>`
         ${cte}
-        select c.id, c.task_id, e.title, c.completed_at, c.completed_by, c.due_date, t.home
-          from task_completions c
+        select c.id, c.task_id, e.title, c.occurred_at as completed_at, c.user_id as completed_by, c.due_date, t.home
+          from task_log c
           join tasks t on t.id = c.task_id
           join entities e on e.id = t.id
          where c.space_id = ${spaceId} and t.space_id = ${spaceId} and ${activeInList('task')}
-           and (c.before_state ->> 'repeat_rule') is not null
-           and c.completed_at >= ${todayStart}::timestamptz
-           and c.completed_at < ${tomorrowStart}::timestamptz
-           and ${personFilter(q, userId, sql`c.completed_by`, false)}
+           and c.kind = 'completion' and c.voided_at is null and c.from_status is null
+           and c.occurred_at >= ${todayStart}::timestamptz
+           and c.occurred_at < ${tomorrowStart}::timestamptz
+           and ${personFilter(q, userId, sql`c.user_id`, false)}
            and ${linkFilter(q, sql`t.id`)}
-         order by c.completed_at, c.id limit ${cap}`.execute(trx));
+         order by c.occurred_at, c.id limit ${cap}`.execute(trx));
     }
   }
 

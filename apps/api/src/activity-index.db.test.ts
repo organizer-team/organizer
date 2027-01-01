@@ -87,8 +87,8 @@ describe.skipIf(!adminUrl)('activity feed query uses the feed indexes (real data
         [spaceId],
       );
       await c.query(
-        `insert into task_completions (space_id, task_id, completed_at, completed_by, before_state, task_version)
-         select t.space_id, t.id, now() - (row_number() over () || ' minutes')::interval, $1::uuid, '{}', 1
+        `insert into task_log (space_id, task_id, kind, occurred_at, user_id, task_version)
+         select t.space_id, t.id, 'completion', now() + interval '1 second' - (row_number() over () || ' seconds')::interval, $1::uuid, 1
            from tasks t`,
         [userId],
       );
@@ -139,17 +139,12 @@ describe.skipIf(!adminUrl)('activity feed query uses the feed indexes (real data
   it('each branch reads its source through the feed index, also with a cursor', async () => {
     for (const after of [false, true]) {
       const used = await plan(query(['completion', 'created', 'edited', 'link'], after));
-      expect(used).toContain('task_completions_feed_idx');
+      expect(used).toContain('task_log_feed_idx');
       expect(used).toContain('revisions_feed_idx');
       expect(used).toContain('link_log_feed_idx');
-      // is a revision an undone completion: its undo revision by (entity_id, undid_version)
-      expect(used).toContain('revisions_undid_idx');
     }
-    // completions only: the revision branch reads done task revisions and undo revisions only
-    // (then the revisions those undos name, by their key)
     const completions = await plan(query(['completion']));
     expect(completions).toContain('revisions_done_task_idx');
-    expect(completions).toContain('revisions_undid_idx');
     expect(completions).not.toContain('revisions_feed_idx');
     const { rows } = await withUserTx(db, userId, (trx) =>
       query(['completion', 'created', 'link']).execute(trx),

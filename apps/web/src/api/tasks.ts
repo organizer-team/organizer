@@ -1,5 +1,5 @@
 import {
-  CompleteTaskResult,
+  TaskActionLogResponse,
   Task,
   TasksListResponse,
   type AgendaResponse,
@@ -241,12 +241,11 @@ export function useToggleTask(spaceId: string) {
       const completing = !task.done;
       if (task.repeatRule && completing) {
         const r = await api.request('POST', `/api/tasks/${task.id}/complete`, {
-          body: {
-            baseVersion: task.version,
-            completedOn: todayLocal(),
-            ...(task.repeatMode === 'ask' && nextDueDate !== undefined ? { nextDueDate } : {}),
-          },
-          schema: CompleteTaskResult,
+          body:
+            nextDueDate !== undefined
+              ? { baseVersion: task.version, nextDueDate }
+              : { baseVersion: task.version },
+          schema: TaskActionLogResponse,
         });
         return { kind: 'routine' as const, result: r };
       }
@@ -273,13 +272,13 @@ export function useToggleTask(spaceId: string) {
       qc.setQueryData(entityKey('task', task.id), r.kind === 'routine' ? r.result.task : r.task);
       if (task.done) return;
       const undo = async () => {
-        if (r.kind === 'routine' && r.result.completion) {
+        if (r.kind === 'routine') {
           // one place handles the 409 and the refresh
-          await undoCompletion(task.id, r.result.completion.id, r.result.task.version);
+          await undoCompletion(task.id, r.result.entry.id, r.result.task.version);
           return;
         }
         try {
-          const version = r.kind === 'routine' ? r.result.task.version : r.task.version;
+          const version = r.task.version;
           await api.request('PATCH', `/api/tasks/${task.id}`, {
             body: { baseVersion: version, status: task.status === 'done' ? 'todo' : task.status },
             schema: Task,

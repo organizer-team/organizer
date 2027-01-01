@@ -88,14 +88,24 @@ export const EntityKindChangedMessage = z.object({
 });
 export type EntityKindChangedMessage = z.infer<typeof EntityKindChangedMessage>;
 
+/** A change in a task's journal (`task_log`, ADR-041). */
+export const TaskLogMessage = z.object({
+  type: z.enum(['task_log.created', 'task_log.updated', 'task_log.deleted']),
+  spaceId: z.uuid(),
+  taskId: z.uuid(),
+  entryId: z.uuid(),
+});
+export type TaskLogMessage = z.infer<typeof TaskLogMessage>;
+
 /**
- * A notification on the database channel `organizer_changes`: a change, a document content store or a
- * type change.
+ * A notification on the database channel `organizer_changes`: a change, a document content store, a
+ * type change or a task log change.
  */
 export const LiveNotification = z.union([
   ChangeMessage,
   DocumentContentMessage,
   EntityKindChangedMessage,
+  TaskLogMessage,
 ]);
 export type LiveNotification = z.infer<typeof LiveNotification>;
 
@@ -112,5 +122,6 @@ export const StreamMessage = z.union([
   ChangeMessage,
   DocumentContentMessage,
   EntityKindChangedMessage,
+  TaskLogMessage,
 ]);
 export type StreamMessage = z.infer<typeof StreamMessage>;
