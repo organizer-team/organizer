@@ -237,11 +237,14 @@ export function useToggleTask(spaceId: string) {
     });
   };
   const mutation = useMutation({
-    mutationFn: async ({ task }: ToggleInput & { flip: Flip }) => {
+    mutationFn: async ({ task, nextDueDate }: ToggleInput & { flip: Flip }) => {
       const completing = !task.done;
       if (task.repeatRule && completing) {
         const r = await api.request('POST', `/api/tasks/${task.id}/complete`, {
-          body: { baseVersion: task.version },
+          body:
+            nextDueDate !== undefined
+              ? { baseVersion: task.version, nextDueDate }
+              : { baseVersion: task.version },
           schema: TaskActionLogResponse,
         });
         return { kind: 'routine' as const, result: r };
