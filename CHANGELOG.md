@@ -1,5 +1,24 @@
 # Changelog
 
+## 2027-01-01 · Update EventPanel time input width assertion in unit test
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/components/event/EventPanel.test.tsx`: updated line 203 to assert `expect(time).toHaveClass('w-[6.75rem]', 'flex-none')` matching the `timeBox` width fix in `EventPanel.tsx`.
+
+**Verified**
+
+- `pnpm lint` (exit 0; 0 errors, 0 warnings)
+- `pnpm typecheck` (exit 0; all workspace typechecks passed)
+- `pnpm format:check` (exit 0; all files formatted)
+- `pnpm --filter @organizer/web test` (exit 0; 55.98s; `Test Files 71 passed (71)`, `Tests 1040 passed (1040)`)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Stage 11 web fixes: due-date Done grouping, mobile headers, date/time formatting, floating DatePicker, Calendar jump-to-date, and Tasks/Container polish
 
 Not committed yet.

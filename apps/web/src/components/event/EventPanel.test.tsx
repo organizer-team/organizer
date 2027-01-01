@@ -200,7 +200,7 @@ describe('EventPanel', () => {
     expect(date.parentElement).toBe(time.parentElement);
     expect(date.parentElement).toHaveClass('flex', 'flex-wrap');
     expect(date).toHaveClass('flex-[1_1_9rem]', 'min-w-0');
-    expect(time).toHaveClass('w-auto', 'flex-none');
+    expect(time).toHaveClass('w-[6.75rem]', 'flex-none');
     expect(time).not.toHaveClass('w-full');
     // below 600 px the labels go above (FieldRow)
     expect(date.closest('[data-field-row]')).toHaveClass('max-[600px]:grid-cols-1');
