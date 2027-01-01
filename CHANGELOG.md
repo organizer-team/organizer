@@ -1,5 +1,25 @@
 # Changelog
 
+## 2027-01-01 · Update narrow e2e test and visual snapshots for Stage 9 Tasks layout
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/e2e/narrow.spec.ts`: at 390 px, assert the `Move` chip is hidden in `Compact` view (#50), switch `View` to `With descriptions` via the `Filters` sheet, and then verify clicking the `Move` chip navigates to the project.
+- `apps/web/e2e/__screenshots__/visual.spec.ts/`: regenerated the 7 Tasks-related visual snapshots (`tasks-390.png`, `task-panel-empty.png`, `ask-sheet-1440.png`, `date-picker-1440.png`, `tasks.png`, `task-sheet.png`, `tasks-1920.png`) for the Stage 9 Tasks layout changes.
+
+**Verified**
+
+- `./node_modules/.bin/eslint apps/web/e2e/narrow.spec.ts` (exit 0; 0 errors, 0 warnings)
+- `./node_modules/.bin/prettier --check apps/web/e2e/narrow.spec.ts` (exit 0; Prettier code style)
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" playwright test e2e/narrow.spec.ts)` (exit 0; 9.1s; `5 passed`)
+- `(cd apps/web && PATH="$PWD/node_modules/.bin:$PATH" playwright test e2e/visual.spec.ts -g "tasks at 390 px|task panel \(new, empty\)|ask sheet|date picker open in the task panel|screens tasks$|screens task sheet$|wide window \(1920 px\) tasks$")` (exit 0; 10.4s; `9 passed`)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Update tasks.db.test.ts expected TaskListEntry keys for lastCompletedAt
 
 Not committed yet.

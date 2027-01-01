@@ -141,6 +141,14 @@ for (const width of [390, 1440])
     ).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`${list}$`));
     await page.keyboard.press('Escape');
+    // on narrow screens, Compact view hides metadata (#50); switch to With descriptions to reveal chips
+    if (width < 600) {
+      await expect(row('Pack books').getByRole('link', { name: 'Move' })).toBeHidden();
+      await page.getByRole('button', { name: /^Filters/ }).click();
+      const sheet = page.getByRole('dialog', { name: 'Filters' });
+      await sheet.getByRole('button', { name: 'With descriptions' }).click();
+      await sheet.getByRole('button', { name: /^Show / }).click();
+    }
     // a chip that is a link goes to its own page
     await row('Pack books').getByRole('link', { name: 'Move' }).click();
     await expect(page).toHaveURL(new RegExp(`/projects/${e2eProject(1, 'Move').id}$`));
