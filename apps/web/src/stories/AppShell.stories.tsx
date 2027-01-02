@@ -24,3 +24,4 @@ type Story = StoryObj;
 export const Desktop1440: Story = { globals: { viewport: { value: 'w1440', isRotated: false } } };
 export const Tablet960: Story = { globals: { viewport: { value: 'w960', isRotated: false } } };
 export const Narrow720: Story = { globals: { viewport: { value: 'w720', isRotated: false } } };
+export const Phone390: Story = { globals: { viewport: { value: 'w390', isRotated: false } } };
