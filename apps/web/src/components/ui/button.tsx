@@ -55,6 +55,20 @@ export function Button({ className, variant, size, asChild = false, ...props }: 
   );
 }
 
+export type IconButtonProps = Omit<ButtonProps, 'size'> & {
+  'aria-label': string;
+  size?: 'icon' | 'icon-md';
+};
+
+export function IconButton({
+  variant = 'ghost',
+  size = 'icon',
+  type = 'button',
+  ...props
+}: IconButtonProps) {
+  return <Button variant={variant} size={size} type={type} {...props} />;
+}
+
 /**
  * A page-header action (Open Calendar, Select, New project, …): always the secondary (outline)
  * Button at md (40 px), an icon on the left where the mockup has one; marked `data-header-action`.

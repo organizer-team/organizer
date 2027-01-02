@@ -35,6 +35,7 @@ export function toCss(): string {
   lines.push(`  --tk-spacing: ${px(spacingUnit)};`);
   lines.push(`  --tk-font-sans: ${fontFamilies.sans.join(', ')};`);
   lines.push(`  --tk-font-heading: ${fontFamilies.heading.join(', ')};`);
+  lines.push(`  --tk-font-mono: ${fontFamilies.mono.join(', ')};`);
   for (const [name, { size, lineHeight }] of Object.entries(typeScale)) {
     lines.push(`  --tk-text-${name}: ${px(size)};`);
     lines.push(`  --tk-text-${name}--line-height: ${px(lineHeight)};`);
@@ -62,6 +63,7 @@ export function toTailwindTheme(): string {
   lines.push('  --spacing: var(--tk-spacing);');
   lines.push('  --font-sans: var(--tk-font-sans);');
   lines.push('  --font-heading: var(--tk-font-heading);');
+  lines.push('  --font-mono: var(--tk-font-mono);');
   for (const name of Object.keys(typeScale)) {
     lines.push(`  --text-${name}: var(--tk-text-${name});`);
     lines.push(`  --text-${name}--line-height: var(--tk-text-${name}--line-height);`);

@@ -1,101 +1,137 @@
-import { render, screen } from '@testing-library/react';
+import { type Calendar } from '@organizer/shared';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
-import { sampleSpaces } from '../fixtures.ts';
-import { LAST_SPACE_KEY } from '../lib/last-space.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppProviders } from '../App.tsx';
+import { API, server, testApi } from '../test/msw.ts';
 import { Sidebar } from './Sidebar.tsx';
-import { TooltipProvider } from './ui/tooltip.tsx';
 
-const S = sampleSpaces[1]!.id;
-const counts = { inbox: 4, inboxReady: 0, projects: 4, areas: 5, tasks: 8 };
+const SPACE_ID = '00000000-0000-4000-8000-000000000001';
+const CAL_ID = '00000000-0000-4000-8000-000000000010';
 
-function renderSidebar(collapsed = false, shown: Partial<Record<string, number>> = counts) {
-  return render(
-    <TooltipProvider>
-      <MemoryRouter initialEntries={[`/s/${S}/inbox`]}>
-        <Sidebar spaceId={S} spaces={sampleSpaces} collapsed={collapsed} counts={shown} />
-      </MemoryRouter>
-    </TooltipProvider>,
-  );
-}
+const USER_ID = '00000000-0000-4000-8000-000000000099';
 
-describe('Sidebar counts (Sidebar.dc.html)', () => {
-  it('shows the counts of Inbox, Projects, Areas and Tasks right of the entries', () => {
-    renderSidebar();
-    expect(screen.getByTestId('count-inbox')).toHaveTextContent('4');
-    expect(screen.getByTestId('count-projects')).toHaveTextContent('4');
-    expect(screen.getByTestId('count-areas')).toHaveTextContent('5');
-    expect(screen.getByTestId('count-tasks')).toHaveTextContent('8');
-    expect(screen.queryByTestId('count-agenda')).toBeNull();
-    expect(screen.queryByTestId('count-resources')).toBeNull();
-    // the link's name stays the entry's title
-    expect(screen.getByRole('link', { name: 'Inbox' })).toContainElement(
-      screen.getByTestId('count-inbox'),
-    );
-    // screen readers hear the count as the link's description
-    expect(screen.getByRole('link', { name: 'Inbox' })).toHaveAccessibleDescription('4 items');
-    expect(screen.getByRole('link', { name: 'Tasks' })).toHaveAccessibleDescription('8 open tasks');
-    expect(screen.getByRole('link', { name: 'Projects' })).toHaveAccessibleDescription(
-      '4 active projects',
-    );
+const sampleCalendar: Calendar = {
+  id: CAL_ID,
+  spaceId: SPACE_ID,
+  name: 'Personal',
+  color: 'cobalt',
+  timezone: 'UTC',
+  isDefault: true,
+  position: 'a0',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  createdBy: USER_ID,
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  updatedBy: USER_ID,
+  deletedAt: null,
+  deletedBy: null,
+  isVisible: true,
+  colorOverride: null,
+};
+
+describe('Sidebar', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  it('hides the counts in the rail', () => {
-    renderSidebar(true);
-    expect(screen.queryByTestId('count-inbox')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Inbox' })).not.toHaveAccessibleDescription();
-  });
-
-  it('hides a count of 0 and its description, keeps the others', () => {
-    renderSidebar(false, { inbox: 0, inboxReady: 0, projects: 0, areas: 2, tasks: 0 });
-    expect(screen.queryByTestId('count-inbox')).toBeNull();
-    expect(screen.queryByTestId('count-projects')).toBeNull();
-    expect(screen.queryByTestId('count-tasks')).toBeNull();
-    expect(screen.getByTestId('count-areas')).toHaveTextContent('2');
-    expect(screen.getByRole('link', { name: 'Inbox' })).not.toHaveAccessibleDescription();
-    expect(screen.getByRole('link', { name: 'Inbox' })).not.toHaveAttribute('aria-describedby');
-    expect(screen.getByRole('link', { name: 'Areas' })).toHaveAccessibleDescription(
-      '2 active areas',
-    );
-  });
-});
-
-describe('Space switcher (WSpaces.dc.html)', () => {
-  it('"(personal)" after the personal space and the Deleted spaces count', async () => {
-    const { default: userEvent } = await import('@testing-library/user-event');
+  it('renders two primary sections (Work and Calendar) plus utility links', () => {
     render(
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[`/s/${S}/inbox`]}>
-          <Sidebar spaceId={S} spaces={sampleSpaces} deletedSpacesCount={2} />
-        </MemoryRouter>
-      </TooltipProvider>,
+      <MemoryRouter initialEntries={[`/s/${SPACE_ID}/inbox`]}>
+        <AppProviders>
+          <Sidebar
+            spaceId={SPACE_ID}
+            user={{ name: 'Ada Lovelace', email: 'ada@example.com', avatarUrl: null }}
+          />
+        </AppProviders>
+      </MemoryRouter>,
     );
-    screen.getByRole('button', { name: /Space:/ }).focus();
-    await userEvent.keyboard('{Enter}');
-    const personal = sampleSpaces.find((s) => s.isPersonal)!;
-    const personalRow = (await screen.findByText(personal.name, { selector: 'span' })).closest(
-      'span',
-    )!;
-    expect(personalRow).toHaveTextContent(`${personal.name} (personal)`);
-    expect(screen.getByText('Deleted spaces').parentElement).toHaveTextContent('Deleted spaces2');
+
+    expect(screen.getByRole('heading', { name: 'Work' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Calendar' })).toBeInTheDocument();
+
+    // Work / PARA links
+    for (const label of ['Inbox', 'Projects', 'Areas', 'Resources', 'Tasks', 'Task Logs']) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+
+    // Calendar links
+    for (const label of ['Agenda', 'Calendar']) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+
+    // Utilities & user settings
+    for (const label of ['Activity', 'Archive', 'Trash', 'Space Settings']) {
+      expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('link', { name: /Ada Lovelace/i })).toHaveAttribute(
+      'href',
+      '/settings/profile',
+    );
   });
 
-  it('the switcher records the chosen space itself', async () => {
-    localStorage.removeItem(LAST_SPACE_KEY);
+  it('loads calendars via API and toggles per-user visibility via PATCH /api/calendars/:id/settings', async () => {
+    const user = userEvent.setup();
+    const patchSpy = vi.fn();
+    server.use(
+      http.get(`${API}/api/spaces/${SPACE_ID}/calendars`, () =>
+        HttpResponse.json({ calendars: [sampleCalendar] }),
+      ),
+      http.patch(`${API}/api/calendars/${CAL_ID}/settings`, async ({ request }) => {
+        const body = await request.json();
+        patchSpy(body);
+        return HttpResponse.json({
+          calendarId: CAL_ID,
+          userId: USER_ID,
+          isVisible: false,
+          colorOverride: null,
+        });
+      }),
+    );
+
+    const api = testApi();
     render(
-      <TooltipProvider>
-        <MemoryRouter initialEntries={[`/s/${S}/inbox`]}>
-          <Sidebar spaceId={S} spaces={sampleSpaces} />
-        </MemoryRouter>
-      </TooltipProvider>,
+      <MemoryRouter initialEntries={[`/s/${SPACE_ID}/calendar`]}>
+        <AppProviders api={api}>
+          <Sidebar spaceId={SPACE_ID} />
+        </AppProviders>
+      </MemoryRouter>,
     );
-    screen.getByRole('button', { name: /Space:/ }).focus();
-    await userEvent.keyboard('{Enter}');
-    const other = sampleSpaces.find((s) => s.id !== S)!;
-    await userEvent.click(
-      await screen.findByRole('menuitemradio', { name: new RegExp(other.name) }),
+
+    const calCheckbox = await screen.findByRole('checkbox', { name: 'Personal' });
+    expect(calCheckbox).toBeChecked();
+
+    await user.click(calCheckbox);
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith({ isVisible: false });
+    });
+
+    // Built-in Tasks layer toggle
+    const tasksCheckbox = screen.getByRole('checkbox', { name: 'Tasks' });
+    expect(tasksCheckbox).toBeChecked();
+    await user.click(tasksCheckbox);
+    expect(tasksCheckbox).not.toBeChecked();
+  });
+
+  it('opens the + New menu and triggers Search', async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    const onNewTask = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={[`/s/${SPACE_ID}/inbox`]}>
+        <AppProviders>
+          <Sidebar spaceId={SPACE_ID} onSearch={onSearch} onNewTask={onNewTask} />
+        </AppProviders>
+      </MemoryRouter>,
     );
-    expect(localStorage.getItem(LAST_SPACE_KEY)).toBe(other.id);
+
+    await user.click(screen.getByRole('button', { name: /Search/i }));
+    expect(onSearch).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'New' }));
+    await user.click(await screen.findByRole('menuitem', { name: /Task/i }));
+    expect(onNewTask).toHaveBeenCalledTimes(1);
   });
 });

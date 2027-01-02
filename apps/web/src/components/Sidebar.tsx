@@ -1,8 +1,9 @@
 import type { LiveStatus, SpaceListEntry } from '@organizer/shared';
-import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import * as Menu from '@radix-ui/react-dropdown-menu';
+import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react';
 import {
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -11,16 +12,17 @@ import {
   type ReactNode,
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { navSections } from '../nav.ts';
+import { useCalendars, useUpdateCalendarSettings } from '../api/calendars.ts';
+import { ApiContext } from '../api/context.tsx';
+import { saveLastSpaceId } from '../lib/last-space.ts';
 import { cn } from '../lib/utils.ts';
+import { calendarNavEntries, utilityNavEntries, workNavEntries, type NavEntry } from '../nav.ts';
 import { Avatar, initialsOf } from './Avatar.tsx';
 import { Logo, Wordmark } from './Logo.tsx';
 import { SpaceSwitcher } from './SpaceSwitcher.tsx';
-import { Tooltip } from './ui/tooltip.tsx';
 import { Button } from './ui/button.tsx';
-import { saveLastSpaceId } from '../lib/last-space.ts';
-import { isSendTarget, SEND_TARGETS, type SendTarget } from '../lib/send-to.ts';
-import { useOptionalSendTo } from './SendToProvider.tsx';
+import { CalendarList, type CalendarListItem } from './ui/calendar-list.tsx';
+import { Tooltip } from './ui/tooltip.tsx';
 
 /** The signed-in user as the sidebar shows it (from `GET /api/me`). */
 export interface SidebarUser {
@@ -47,34 +49,38 @@ export interface SidebarProps {
   user?: SidebarUser;
   /** Opens the create-space dialog. */
   onCreateSpace?: () => void;
-  /** The live-update stream's state (decision 7); undefined: shown as connected. */
+  /** The live-update stream's state; undefined: shown as connected. */
   live?: LiveStatus;
-  /** New → Task (the global Add, also the `N` shortcut); undefined: not allowed (viewer). */
-  /** New → Capture (N): the Capture dialog (a neutral inbox entry). */
+  /** New → Capture (N) */
   onCapture?: () => void;
+  /** New → Task */
   onNewTask?: () => void;
-  /** New → Event; undefined: not allowed (viewer). */
+  /** New → Event */
   onNewEvent?: () => void;
-  /** New → Document (also the `D` shortcut); undefined: not allowed (viewer). */
+  /** New → Document */
   onNewDocument?: () => void;
-  /** New → Project (the create dialog); undefined: not allowed (viewer). */
+  /** New → Project */
   onNewProject?: () => void;
-  /** New → Area (the create dialog); undefined: not allowed (viewer). */
+  /** New → Area */
   onNewArea?: () => void;
-  /** New → Folder (in the Resources root or the current folder); undefined: not allowed (viewer). */
-  onNewFolder?: () => void;
-  /** Opens the search palette (also Cmd/Ctrl+K). */
+  /** New → Resource */
+  onNewResource?: () => void;
+  /** Opens the command palette (also Cmd/Ctrl+K). */
   onSearch?: () => void;
-  /**
-   * Right-aligned counts of the entries, keyed by path (`inbox`, `projects`, `areas`, `tasks`;
-   * Sidebar.dc.html); undefined or missing: no count. Hidden in the rail.
-   */
+  /** Right-aligned counts of the entries, keyed by path. */
   counts?: Partial<Record<string, number>>;
   /** Spaces in the trash (the space switcher's "Deleted spaces" count). */
   deletedSpacesCount?: number;
+  /** Optional override for calendars list (defaults to `useCalendars(spaceId)`). */
+  calendars?: CalendarListItem[];
+  /** Optional override for toggling calendar visibility. */
+  onToggleCalendar?: (id: string, visible: boolean) => void;
+  /** Whether the Tasks layer on the calendar is visible. */
+  tasksLayerVisible?: boolean;
+  /** Called when the Tasks layer toggle changes. */
+  onToggleTasksLayer?: (visible: boolean) => void;
 }
 
-/** One entry of the New menu (WAdd.dc.html): label, description and its letter while the menu is open. */
 interface NewEntry {
   label: string;
   hint: string;
@@ -85,11 +91,12 @@ interface NewEntry {
 /** Sections a space switch keeps (the same screen in the other space); others go to its Inbox. */
 const keptSections = new Set([
   'inbox',
-  'agenda',
   'projects',
   'areas',
   'resources',
   'tasks',
+  'task-logs',
+  'agenda',
   'calendar',
   'activity',
   'archive',
@@ -98,7 +105,7 @@ const keptSections = new Set([
   'settings',
 ]);
 
-/** The path in space `id` for the current location `pathname` (NV-02: the section is kept). */
+/** The path in space `id` for the current location `pathname`. */
 export function switchTarget(pathname: string, id: string): string {
   const section = /^\/s\/[^/]+\/([^/?#]+)/.exec(pathname)?.[1];
   return `/s/${id}/${section && keptSections.has(section) ? section : 'inbox'}`;
@@ -110,6 +117,7 @@ const liveText: Record<LiveStatus, string> = {
   reconnecting: 'reconnecting',
   offline: 'offline',
 };
+
 const liveShort: Record<LiveStatus, string> = {
   connected: 'Live',
   connecting: 'Connecting…',
@@ -120,15 +128,9 @@ const liveShort: Record<LiveStatus, string> = {
 const focusRing =
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sidebar-focus-ring';
 
-/** The active entry (mockup: white card, cobalt text, light shadow). */
 const activeClass =
   'bg-sidebar-active-bg font-semibold text-sidebar-active-ink shadow-[0_1px_2px_color-mix(in_srgb,var(--ink)_8%,transparent)] hover:bg-sidebar-active-bg';
 
-/**
- * A NavLink whose className is a plain string. The Tooltip trigger (Radix `asChild`) merges
- * className as strings, so NavLink's function form would be stringified into the DOM: every entry
- * then lost its row layout and looked active.
- */
 const countUnits: Record<string, [string, string]> = {
   inbox: ['item', 'items'],
   projects: ['active project', 'active projects'],
@@ -136,7 +138,6 @@ const countUnits: Record<string, [string, string]> = {
   tasks: ['open task', 'open tasks'],
 };
 
-/** "4 items", "1 open task": the spoken form of an entry's count. */
 function countText(path: string, n: number): string {
   const [one, many] = countUnits[path] ?? ['', ''];
   return `${n} ${n === 1 ? one : many}`.trim();
@@ -152,6 +153,42 @@ function SidebarLink({
 }) {
   return (
     <NavLink {...props} className={({ isActive }) => cn(className, isActive && activeClassName)} />
+  );
+}
+
+/** Connected CalendarList using `useCalendars` and `useUpdateCalendarSettings`. */
+function ConnectedCalendarList({
+  spaceId,
+  tasksLayerVisible,
+  onToggleTasksLayer,
+}: {
+  spaceId: string;
+  tasksLayerVisible: boolean;
+  onToggleTasksLayer: (visible: boolean) => void;
+}) {
+  const calendarsQuery = useCalendars(spaceId, { enabled: Boolean(spaceId) });
+  const updateSettings = useUpdateCalendarSettings(spaceId);
+  const items: CalendarListItem[] = (calendarsQuery.data?.calendars ?? []).map((cal) => ({
+    id: cal.id,
+    name: cal.name,
+    color: cal.colorOverride ?? cal.color,
+    visible: cal.isVisible ?? true,
+  }));
+
+  if (items.length === 0 && !calendarsQuery.isSuccess) return null;
+
+  return (
+    <CalendarList
+      calendars={items}
+      onToggleCalendar={(id, visible) => {
+        updateSettings.mutate({ id, body: { isVisible: visible } });
+      }}
+      showTasksLayer
+      tasksLayerVisible={tasksLayerVisible}
+      onToggleTasksLayer={onToggleTasksLayer}
+      surface="sidebar"
+      className="mt-2 px-1"
+    />
   );
 }
 
@@ -172,26 +209,42 @@ export function Sidebar({
   onNewDocument,
   onNewProject,
   onNewArea,
-  onNewFolder,
+  onNewResource,
   onSearch,
   counts,
   deletedSpacesCount,
+  calendars,
+  onToggleCalendar,
+  tasksLayerVisible: controlledTasksLayer,
+  onToggleTasksLayer,
 }: SidebarProps) {
   const [newOpen, setNewOpen] = useState(false);
+  const [internalTasksLayer, setInternalTasksLayer] = useState(true);
+  const tasksLayerVisible = controlledTasksLayer ?? internalTasksLayer;
+  const handleToggleTasksLayer = (visible: boolean) => {
+    if (controlledTasksLayer === undefined) setInternalTasksLayer(visible);
+    onToggleTasksLayer?.(visible);
+  };
+
+  const api = useContext(ApiContext);
+  const navigate = useNavigate();
+  const location = useLocation();
+
   const newEntries: NewEntry[] = [
-    { label: 'Capture', hint: 'To the Inbox, choose a type later', letter: 'N', run: onCapture },
-    { label: 'Task', hint: 'In Inbox, or where you are now', letter: 'T', run: onNewTask },
-    { label: 'Document', hint: 'Opens the editor', letter: 'D', run: onNewDocument },
+    { label: 'Capture', hint: 'To the Inbox', letter: 'N', run: onCapture },
+    { label: 'Task', hint: 'Actionable item', letter: 'T', run: onNewTask },
+    { label: 'Document', hint: 'Rich text note', letter: 'D', run: onNewDocument },
     { label: 'Event', hint: 'Date, time, repeat', letter: 'E', run: onNewEvent },
     { label: 'Project', hint: 'With an optional deadline', letter: 'P', run: onNewProject },
     { label: 'Area', hint: 'An ongoing responsibility', letter: 'A', run: onNewArea },
-    { label: 'Folder', hint: 'In Resources', letter: 'F', run: onNewFolder },
+    { label: 'Resource', hint: 'Reference material', letter: 'R', run: onNewResource },
   ];
+
   const choose = (entry: NewEntry) => {
     onNavigate?.();
     entry.run?.();
   };
-  /** While the menu is open its letter selects an entry (F); handled before Radix's typeahead. */
+
   const onMenuKey = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const entry = newEntries.find((n) => n.letter === e.key.toUpperCase());
@@ -201,11 +254,7 @@ export function Sidebar({
     setNewOpen(false);
     choose(entry);
   };
-  const navigate = useNavigate();
-  const location = useLocation();
-  const sendTo = useOptionalSendTo();
-  const [overTarget, setOverTarget] = useState<SendTarget | null>(null);
-  const activeOver = sendTo?.dragging ? overTarget : null;
+
   const current = spaces.find((s) => s.id === spaceId);
   const go = (to: string) => {
     onNavigate?.();
@@ -213,8 +262,7 @@ export function Sidebar({
   };
   const rail = collapsed && !inDrawer;
   const toggleRail = (targetCollapsed ?? collapsed) && !inDrawer;
-  // The nav list scrolls on its own with a hidden scrollbar; a fade at its bottom edge says that
-  // more entries are below (hidden at the end).
+
   const listRef = useRef<HTMLDivElement>(null);
   const [moreBelow, setMoreBelow] = useState(false);
   const measure = useCallback(() => {
@@ -230,14 +278,14 @@ export function Sidebar({
     for (const child of el.children) observer.observe(child);
     return () => observer.disconnect();
   }, [measure, rail]);
-  /** An entry row: one line, icon and label (mockup `Sidebar`: 36 px, 14 px, radius 8). */
+
   const row = cn(
     'flex items-center gap-2.5 rounded-md px-2.5 text-sm text-sidebar-ink hover:bg-sidebar-active-bg/60',
     focusRing,
     inDrawer ? 'min-h-11' : 'min-h-9',
     rail && 'size-11 min-h-11 justify-center rounded-[10px] px-0',
   );
-  /** A square icon button of the rail and the header. */
+
   const iconButton = cn(
     'flex shrink-0 items-center justify-center text-sidebar-muted hover:bg-sidebar-active-bg/60 [&_svg]:size-[18px]',
     focusRing,
@@ -256,6 +304,47 @@ export function Sidebar({
     focusRing,
   );
 
+  const renderEntry = ({ path, title, icon: Icon }: NavEntry) => {
+    const count = counts?.[path] === 0 ? undefined : counts?.[path];
+    return (
+      <li key={path} className="relative">
+        {item(
+          title,
+          <SidebarLink
+            to={`/s/${spaceId}/${path}`}
+            onClick={onNavigate}
+            aria-label={rail ? title : undefined}
+            aria-describedby={!rail && count !== undefined ? `count-desc-${path}` : undefined}
+            className={row}
+            activeClassName={activeClass}
+          >
+            <Icon aria-hidden="true" className="size-[18px] shrink-0" strokeWidth={1.8} />
+            {!rail && (
+              <span data-sidebar-label="" className="flex-1 truncate">
+                {title}
+              </span>
+            )}
+            {!rail && count !== undefined && (
+              <span
+                data-testid={`count-${path}`}
+                data-sidebar-label=""
+                aria-hidden="true"
+                className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
+              >
+                {count}
+              </span>
+            )}
+          </SidebarLink>,
+        )}
+        {!rail && count !== undefined && (
+          <span id={`count-desc-${path}`} hidden>
+            {countText(path, count)}
+          </span>
+        )}
+      </li>
+    );
+  };
+
   return (
     <nav
       aria-label="Sidebar"
@@ -264,14 +353,12 @@ export function Sidebar({
         'flex h-full flex-col gap-1.5 border-r border-sidebar-border bg-sidebar text-sidebar-ink',
         rail
           ? 'w-16 items-center py-3.5 pr-px'
-          : // in the drawer: the page's one narrow edge (`--spacing-edge`, styles.css); its width
-            // is the drawer's
-            inDrawer
+          : inDrawer
             ? 'w-full px-edge py-4'
             : 'w-[248px] px-3 py-4',
       )}
     >
-      <div className={cn('flex items-center', rail ? 'flex-col' : 'gap-2.5 px-2 pt-1 pb-3')}>
+      <div className={cn('flex items-center', rail ? 'flex-col' : 'gap-2.5 px-2 pt-1 pb-2')}>
         {!rail && (
           <span data-sidebar-label="" className="flex-1">
             <Wordmark />
@@ -314,8 +401,6 @@ export function Sidebar({
                 : 'min-h-11 w-full gap-2.5 rounded-[10px] border border-sidebar-border bg-sidebar-card px-2.5 py-1.5',
             )}
             onSelect={(id) => {
-              // recorded now, not after the new route renders, so `/` right after a switch
-              // already opens the chosen space (ON-04)
               saveLastSpaceId(id);
               go(switchTarget(location.pathname, id));
             }}
@@ -328,7 +413,7 @@ export function Sidebar({
       )}
 
       <Menu.Root open={newOpen} onOpenChange={setNewOpen}>
-        <div className={cn('flex', rail ? 'flex-col items-center gap-1.5' : 'mt-1.5 mb-2.5 gap-2')}>
+        <div className={cn('flex', rail ? 'flex-col items-center gap-1.5' : 'mt-1.5 mb-2 gap-2')}>
           {item(
             'Search (⌘K)',
             <Button
@@ -416,128 +501,81 @@ export function Sidebar({
           onScroll={measure}
           className={cn(
             'scrollbar-none flex min-h-0 flex-1 flex-col overflow-y-auto',
-            rail ? 'items-center gap-1.5' : 'gap-2.5',
+            rail ? 'items-center gap-1.5' : 'gap-3',
           )}
         >
-          {navSections.map((section) => (
-            <div
-              key={section.label}
+          {/* Section 1: Work / PARA */}
+          <div className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}>
+            {!rail && (
+              <h2
+                data-sidebar-label=""
+                id="nav-Work"
+                className="px-2.5 py-1 text-[11px] font-semibold tracking-[0.06em] text-sidebar-muted uppercase"
+              >
+                Work
+              </h2>
+            )}
+            <ul
+              aria-label={rail ? 'Work' : undefined}
+              aria-labelledby={rail ? undefined : 'nav-Work'}
               className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
             >
-              {!rail && (
-                <h2
-                  data-sidebar-label=""
-                  id={`nav-${section.label}`}
-                  className="px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.06em] text-sidebar-muted uppercase"
-                >
-                  {section.label}
-                </h2>
-              )}
-              <ul
-                aria-label={rail ? section.label : undefined}
-                aria-labelledby={rail ? undefined : `nav-${section.label}`}
-                className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
+              {workNavEntries.map(renderEntry)}
+            </ul>
+          </div>
+
+          {/* Section 2: Calendar + CalendarList */}
+          <div className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}>
+            {!rail && (
+              <h2
+                data-sidebar-label=""
+                id="nav-Calendar"
+                className="px-2.5 py-1 text-[11px] font-semibold tracking-[0.06em] text-sidebar-muted uppercase"
               >
-                {section.entries.map(({ path, title, icon: Icon }) => {
-                  // a count of 0 is not shown (nor described): an empty list needs no number
-                  const count = counts?.[path] === 0 ? undefined : counts?.[path];
-                  const target = isSendTarget(path) ? path : null;
-                  const isDragging = Boolean(sendTo?.dragging);
-                  const isOver = Boolean(target && isDragging && activeOver === target);
-                  const dropLabel = target ? SEND_TARGETS[target].dropLabel : undefined;
-                  return (
-                    <li
-                      key={path}
-                      className="relative"
-                      data-drop-target={target ?? undefined}
-                      data-drop-active={isOver ? 'true' : undefined}
-                      onDragOver={
-                        target
-                          ? (e) => {
-                              if (!sendTo?.dragging) return;
-                              e.preventDefault();
-                              if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-                              if (overTarget !== target) setOverTarget(target);
-                            }
-                          : undefined
-                      }
-                      onDragLeave={
-                        target
-                          ? (e) => {
-                              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                              if (overTarget === target) setOverTarget(null);
-                            }
-                          : undefined
-                      }
-                      onDrop={
-                        target
-                          ? (e) => {
-                              if (!sendTo?.dragging) return;
-                              e.preventDefault();
-                              setOverTarget(null);
-                              sendTo.dropOnTarget(target);
-                            }
-                          : undefined
-                      }
-                    >
-                      {item(
-                        title,
-                        <SidebarLink
-                          to={`/s/${spaceId}/${path}`}
-                          onClick={onNavigate}
-                          aria-label={rail ? title : undefined}
-                          aria-describedby={
-                            !rail && count !== undefined ? `count-desc-${path}` : undefined
-                          }
-                          className={cn(
-                            row,
-                            isOver && 'bg-plum-soft text-on-plum-soft ring-2 ring-primary',
-                          )}
-                          activeClassName={activeClass}
-                        >
-                          <Icon
-                            aria-hidden="true"
-                            className="size-[18px] shrink-0"
-                            strokeWidth={1.8}
-                          />
-                          {!rail && (
-                            <span data-sidebar-label="" className="flex-1 truncate">
-                              {isOver && dropLabel ? dropLabel : title}
-                            </span>
-                          )}
-                          {!rail && !isOver && count !== undefined && (
-                            <span
-                              data-testid={`count-${path}`}
-                              data-sidebar-label=""
-                              aria-hidden="true"
-                              className="text-xs font-normal text-sidebar-muted tabular-nums [a[aria-current=page]_&]:font-semibold [a[aria-current=page]_&]:text-sidebar-active-ink"
-                            >
-                              {count}
-                            </span>
-                          )}
-                        </SidebarLink>,
-                      )}
-                      {rail && isOver && dropLabel && (
-                        <span
-                          role="status"
-                          data-testid={`drop-label-${path}`}
-                          className="pointer-events-none absolute top-1/2 left-full z-50 ml-2 -translate-y-1/2 whitespace-nowrap rounded-md border border-border-strong bg-surface-raised px-2 py-1 text-xs font-medium text-ink shadow-md"
-                        >
-                          {dropLabel}
-                        </span>
-                      )}
-                      {!rail && count !== undefined && (
-                        // the count for screen readers: the link's description, its name stays the title
-                        <span id={`count-desc-${path}`} hidden>
-                          {countText(path, count)}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+                Calendar
+              </h2>
+            )}
+            <ul
+              aria-label={rail ? 'Calendar' : undefined}
+              aria-labelledby={rail ? undefined : 'nav-Calendar'}
+              className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
+            >
+              {calendarNavEntries.map(renderEntry)}
+            </ul>
+            {!rail &&
+              (calendars !== undefined ? (
+                <CalendarList
+                  calendars={calendars}
+                  onToggleCalendar={(id, visible) => onToggleCalendar?.(id, visible)}
+                  showTasksLayer
+                  tasksLayerVisible={tasksLayerVisible}
+                  onToggleTasksLayer={handleToggleTasksLayer}
+                  surface="sidebar"
+                  className="mt-2 px-1"
+                />
+              ) : api && spaceId ? (
+                <ConnectedCalendarList
+                  spaceId={spaceId}
+                  tasksLayerVisible={tasksLayerVisible}
+                  onToggleTasksLayer={handleToggleTasksLayer}
+                />
+              ) : null)}
+          </div>
+
+          {/* Footer / Utilities */}
+          <div
+            className={cn(
+              'mt-auto flex flex-col border-t border-sidebar-border pt-2',
+              rail ? 'items-center gap-1.5' : 'gap-0.5',
+            )}
+          >
+            <ul
+              aria-label="Utilities"
+              className={cn('flex flex-col', rail ? 'items-center gap-1.5' : 'gap-0.5')}
+            >
+              {utilityNavEntries.map(renderEntry)}
+            </ul>
+          </div>
         </div>
         {moreBelow && (
           <div
@@ -548,6 +586,7 @@ export function Sidebar({
         )}
       </div>
 
+      {/* User settings & live status */}
       <div
         className={cn(
           'mt-auto flex items-center',
@@ -557,7 +596,7 @@ export function Sidebar({
         {item(
           `${user?.name ?? 'Profile'}: profile and settings`,
           <Link
-            to="/settings"
+            to="/settings/profile"
             onClick={onNavigate}
             aria-label={
               rail

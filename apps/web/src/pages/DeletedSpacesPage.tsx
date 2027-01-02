@@ -1,7 +1,6 @@
 import { Page } from '../components/Page.tsx';
 import { useDocumentTitle } from '../lib/document-title.ts';
 import { useRestoreSpace, useTrashedSpaces } from '../api/people.ts';
-import { formatStamp } from '../components/task/TaskPanel.tsx';
 import { useInTopBar } from '../components/TopBarSlot.tsx';
 import { Button } from '../components/ui/button.tsx';
 import { PageTitle, TopBarTitle } from './PageHeader.tsx';
@@ -40,13 +39,15 @@ export function DeletedSpacesPage() {
             {trashed.data.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center gap-3 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                <span className="text-xs text-muted">Deleted forever {formatStamp(s.purgeAt)}</span>
+                <span className="text-xs text-muted">
+                  Deleted forever {new Date(s.purgeAt).toLocaleDateString()}
+                </span>
                 <Button
                   size="sm"
                   variant="secondary"
                   aria-label={`Restore ${s.name}`}
                   disabled={restore.isPending}
-                  onClick={() => restore.mutate({ id: s.id, name: s.name })}
+                  onClick={() => restore.mutate(s.id)}
                 >
                   Restore
                 </Button>

@@ -1,28 +1,33 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Menu } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router';
 import { useReducedMotion } from '../lib/breakpoint.ts';
 import { pushLayer } from '../lib/layers.ts';
-import { pressedOnToast } from '../lib/toast.ts';
 import {
   useCollapseShortcut,
   useLayout,
   useSidebarCollapsed,
   type Layout,
 } from '../lib/sidebar.ts';
+import { useAppStatus } from '../lib/status.ts';
+import { pressedOnToast } from '../lib/toast.ts';
+import { navEntries } from '../nav.ts';
+import { ConnectionBanner } from './ConnectionBanner.tsx';
 import { Sidebar, type SidebarProps } from './Sidebar.tsx';
 import { TopBarSlotProvider, useTopBarSlotState } from './TopBarSlot.tsx';
 import { dragStyle, useDragToClose } from './ui/bottom-sheet.tsx';
 import { Button } from './ui/button.tsx';
+import { CommandPalette, type CommandPaletteItem } from './ui/command-palette.tsx';
 
 export interface AppShellProps {
   spaceId: string;
   children: ReactNode;
-  /** Forces a layout (Storybook); by default it follows the window width. */
+  /** Forces a layout (Storybook / tests); by default it follows the window width. */
   layout?: Layout;
-  /** Opens the drawer initially (Storybook). */
+  /** Opens the drawer initially (Storybook / tests). */
   defaultDrawerOpen?: boolean;
-  /** Spaces, user and create action for the sidebar. */
+  /** Spaces, user and actions for the sidebar. */
   data?: Pick<
     SidebarProps,
     | 'spaces'
@@ -35,32 +40,42 @@ export interface AppShellProps {
     | 'onNewDocument'
     | 'onNewProject'
     | 'onNewArea'
-    | 'onNewFolder'
+    | 'onNewResource'
     | 'onSearch'
     | 'counts'
     | 'deletedSpacesCount'
+    | 'calendars'
+    | 'onToggleCalendar'
+    | 'tasksLayerVisible'
+    | 'onToggleTasksLayer'
   >;
-  /** Shown above the main area (the connection banner). */
+  /** Extra commands for the built-in CommandPalette (Cmd/Ctrl+K). */
+  commandItems?: CommandPaletteItem[];
+  /** Shown above the main area (defaults to `<ConnectionBanner />`). */
   banner?: ReactNode;
 }
 
-/** Sidebar (expanded, rail or drawer, NV-01, NV-09) and the main area. */
+/** Sidebar (expanded, rail or drawer), CommandPalette (Cmd+K), and the main area. */
 export function AppShell({
   spaceId,
   children,
   layout,
   defaultDrawerOpen = false,
   data,
+  commandItems,
   banner,
 }: AppShellProps) {
+  const navigate = useNavigate();
+  const status = useAppStatus();
   const detected = useLayout();
   const current = layout ?? detected;
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const [drawerOpen, setDrawerOpen] = useState(defaultDrawerOpen);
   const [drawerEl, setDrawerEl] = useState<HTMLDivElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const reduced = useReducedMotion();
   const { value: topBarSlot, setEl: setTopBarEl, filled: topBarFilled } = useTopBarSlotState();
-  // the drawer follows a drag to the left; past 40 % of its width or on a fast flick it closes
+
   const drawerDrag = useDragToClose({
     axis: 'x',
     sign: -1,
@@ -69,25 +84,61 @@ export function AppShell({
     onClose: () => setDrawerOpen(false),
     open: drawerOpen,
   });
-  // the Toaster renders in the open drawer (lib/layers.ts)
+
   useEffect(() => {
     if (!drawerOpen || !drawerEl) return;
     return pushLayer(drawerEl);
   }, [drawerOpen, drawerEl]);
-  // Only the wide layout shows the stored choice; elsewhere the shortcut would flip it unseen.
+
   useCollapseShortcut(toggleCollapsed, current === 'wide');
 
-  // The window never scrolls: the shell is exactly the viewport (`h-dvh`, overflow hidden) and only
-  // `main` (and the sidebar's own list) scrolls. `main` is `relative` so that absolutely positioned
-  // descendants (the `sr-only` labels and hints of the pages) take it as their containing block;
-  // without it they were placed against the initial containing block at their static position deep
-  // in the scrolled content and stretched the document, so the window scrolled too (2026-12-29).
-  // Below 600 px one edge spacing on every side: the drawer's content inset (`--spacing-edge` in
-  // styles.css, also the drawer's padding), so the page lines up with the open drawer
-  // (2026-12-29); at the bottom plus the safe-area inset.
+  const defaultCommands = useMemo<CommandPaletteItem[]>(() => {
+    const navCmds: CommandPaletteItem[] = navEntries.map((entry) => ({
+      id: `nav-${entry.path}`,
+      label: `Go to ${entry.title}`,
+      group: 'Navigation',
+      onSelect: () => void navigate(`/s/${spaceId}/${entry.path}`),
+    }));
+    const spaceCmds: CommandPaletteItem[] = (data?.spaces ?? [])
+      .filter((s) => s.id !== spaceId)
+      .map((s) => ({
+        id: `space-${s.id}`,
+        label: `Switch to ${s.name}`,
+        group: 'Spaces',
+        onSelect: () => void navigate(`/s/${s.id}/inbox`),
+      }));
+    return [...(commandItems ?? []), ...navCmds, ...spaceCmds];
+  }, [commandItems, data?.spaces, navigate, spaceId]);
+
+  const handleOpenSearch = () => {
+    if (data?.onSearch) {
+      data.onSearch();
+    } else {
+      setPaletteOpen(true);
+    }
+  };
+
+  const sidebarData: SidebarProps = {
+    ...data,
+    spaceId,
+    onSearch: handleOpenSearch,
+  };
+
+  const resolvedBanner =
+    banner !== undefined ? banner : <ConnectionBanner connection={status.connection} />;
+
+  const palette = !data?.onSearch ? (
+    <CommandPalette
+      open={paletteOpen}
+      onOpenChange={setPaletteOpen}
+      items={defaultCommands}
+      enableShortcut
+    />
+  ) : null;
+
   const main = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {banner}
+      {resolvedBanner}
       <main
         id="main"
         className="relative min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-8 md:px-12 max-[600px]:px-edge max-[600px]:pt-edge max-[600px]:pb-[calc(var(--spacing-edge)+env(safe-area-inset-bottom))]"
@@ -108,8 +159,6 @@ export function AppShell({
                   variant="ghost"
                   size={null}
                   aria-label="Open navigation"
-                  // the 18 px icon (not the 44 px box) on the edge: the box overlaps the inset by
-                  // its own 13 px of padding; the app name keeps its gap after the box
                   className="size-11 max-[600px]:-ml-[13px] text-sidebar-ink hover:bg-sidebar-card focus-visible:outline-sidebar-focus-ring [&_svg]:size-[18px]"
                 >
                   <Menu aria-hidden="true" />
@@ -121,18 +170,13 @@ export function AppShell({
                   data-overlay-scrim=""
                   className="fixed inset-0 z-40 bg-scrim"
                 />
-                {/* portrait phones: 85 % of the width; landscape and from 600 px (tablets) the
-                  usual width, never more than 85 % (2026-12-29). Slides in from the left; a drag
-                  to the left closes it (vertical moves scroll its list). */}
                 <Dialog.Content
                   ref={setDrawerEl}
                   aria-describedby={undefined}
                   data-drawer-content=""
                   {...drawerDrag.handlers}
-                  // a mouse drag over a link would start the browser's link drag (and cancel ours)
                   onDragStart={(e) => e.preventDefault()}
                   onKeyDownCapture={drawerDrag.clearDrag}
-                  // a tap on a toast (its Undo) is not a tap outside the drawer
                   onPointerDownOutside={(e) => {
                     if (pressedOnToast(e.target)) e.preventDefault();
                   }}
@@ -140,7 +184,6 @@ export function AppShell({
                     if (pressedOnToast(e.target)) e.preventDefault();
                   }}
                   onClickCapture={(e) => {
-                    // the click that ends a drag does not open a link
                     if (!drawerDrag.wasDragged()) return;
                     e.preventDefault();
                     e.stopPropagation();
@@ -149,16 +192,10 @@ export function AppShell({
                   className="fixed inset-y-0 left-0 z-50 w-[85vw] touch-pan-y shadow-[12px_0_32px_color-mix(in_srgb,var(--ink)_18%,transparent)] focus:outline-none min-[600px]:w-[min(85vw,320px)] landscape:w-[min(85vw,320px)]"
                 >
                   <Dialog.Title className="sr-only">Navigation</Dialog.Title>
-                  <Sidebar
-                    {...data}
-                    spaceId={spaceId}
-                    inDrawer
-                    onNavigate={() => setDrawerOpen(false)}
-                  />
+                  <Sidebar {...sidebarData} inDrawer onNavigate={() => setDrawerOpen(false)} />
                 </Dialog.Content>
               </Dialog.Portal>
             </Dialog.Root>
-            {/* a page's own title (the document breadcrumb, below 600 px) replaces the app name */}
             {!topBarFilled && <span className="font-heading text-lg font-semibold">organizer</span>}
             <div
               ref={setTopBarEl}
@@ -167,6 +204,7 @@ export function AppShell({
             />
           </header>
           {main}
+          {palette}
         </div>
       </TopBarSlotProvider>
     );
@@ -178,8 +216,7 @@ export function AppShell({
       <AnimatedSidebar rail={rail} reduced={reduced || current !== 'wide'}>
         {(shownRail) => (
           <Sidebar
-            {...data}
-            spaceId={spaceId}
+            {...sidebarData}
             collapsed={shownRail}
             targetCollapsed={rail}
             onToggleCollapse={current === 'wide' ? toggleCollapsed : undefined}
@@ -187,6 +224,7 @@ export function AppShell({
         )}
       </AnimatedSidebar>
       {main}
+      {palette}
     </div>
   );
 }
@@ -194,18 +232,11 @@ export function AppShell({
 /** The expanded sidebar's and the rail's widths (px, `Sidebar`'s `w-[248px]` and `w-16`). */
 export const SIDEBAR_WIDTH = 248;
 export const RAIL_WIDTH = 64;
-/** The collapse / expand slide (ms, 2026-12-30). */
+/** The collapse / expand slide (ms). */
 export const SIDEBAR_SLIDE_MS = 220;
 
 type Phase = 'idle' | 'collapsing' | 'expanding';
 
-/**
- * The wide sidebar's Collapse / Expand (2026-12-30): its box slides between the two widths and the
- * main area (flex-1) follows in the same transition. Collapsing keeps the expanded sidebar while
- * the box narrows (clipped, labels fading out; icons keep their place), then shows the rail;
- * expanding shows the expanded sidebar at once (labels fading in) while the box widens. Reduced
- * motion (or another layout): no animation.
- */
 function AnimatedSidebar({
   rail,
   reduced,
@@ -221,13 +252,11 @@ function AnimatedSidebar({
     setPrevRail(rail);
     setPhase(reduced ? 'idle' : rail ? 'collapsing' : 'expanding');
   }
-  // the end of the slide (transitionend, with a timer as a fallback when it never fires)
   useEffect(() => {
     if (phase === 'idle') return;
     const t = window.setTimeout(() => setPhase('idle'), SIDEBAR_SLIDE_MS + 80);
     return () => window.clearTimeout(t);
   }, [phase]);
-  // expanding: the labels start hidden and fade in from the next frame
   const [fadeIn, setFadeIn] = useState(false);
   useEffect(() => {
     if (phase !== 'expanding') return;

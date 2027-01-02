@@ -1,37 +1,87 @@
+import type { QueryParams } from '@organizer/shared';
+
 /**
- * TanStack Query keys of the content screens. Space-scoped lists start with `['space', spaceId, <list>]`
- * so a live update can invalidate a whole list family; single objects are `[<kind>, id]`.
+ * TanStack Query keys for the unified `registry` data model.
+ * Space-scoped queries start with `['space', spaceId, <resource>]` so live updates can invalidate
+ * a whole family; entity-scoped queries start with `['entity', entityId]`.
  */
-export type ListName =
-  | 'projects'
-  | 'areas'
-  | 'tasks'
-  | 'counts'
-  | 'members'
-  | 'documents'
-  | 'events'
-  | 'agenda'
-  | 'calendar'
-  | 'inbox'
-  | 'resources'
-  | 'folders'
-  | 'archive'
-  | 'trash';
 
 export const spaceKey = (spaceId: string) => ['space', spaceId] as const;
-export const listKey = (spaceId: string, list: ListName) => ['space', spaceId, list] as const;
-export const entityKey = (kind: string, id: string) => [kind, id] as const;
-/**
- * The link list of a project or area page (`GET /api/projects|areas/:id/links`); the space is part
- * of the key so a live event invalidates only the lists of its own space.
- */
-export const linksKey = (kind: 'project' | 'area', id: string, spaceId: string) =>
-  [kind, id, 'links', spaceId] as const;
-/** Mutation key of a change to one entity: a live event for it is not applied while one is pending. */
-export const entityMutationKey = (kind: string, id: string) => ['entity', kind, id] as const;
 
-/**
- * The live kind of an item id as last learnt (`entity.kind_changed`, a type change made here, a
- * resolve): an open panel or document page of another kind switches to it in place (CC-05 c3).
- */
-export const itemKindKey = (id: string) => ['itemKind', id] as const;
+export const entitiesKey = (spaceId: string, query?: QueryParams) =>
+  query
+    ? (['space', spaceId, 'entities', query] as const)
+    : (['space', spaceId, 'entities'] as const);
+
+export const entityKey = (id: string) => ['entity', id] as const;
+
+export const entityRevisionsKey = (id: string, query?: QueryParams) =>
+  query ? (['entity', id, 'revisions', query] as const) : (['entity', id, 'revisions'] as const);
+
+export const entityRevisionContentKey = (id: string, version: number) =>
+  ['entity', id, 'revisions', version, 'content'] as const;
+
+/** Mutation key for a change to one entity: live events for it are skipped while pending. */
+export const entityMutationKey = (id: string) => ['entity-mutation', id] as const;
+
+export const calendarsKey = (spaceId: string) => ['space', spaceId, 'calendars'] as const;
+
+export const calendarRangeKey = (spaceId: string, query?: QueryParams) =>
+  query
+    ? (['space', spaceId, 'calendarRange', query] as const)
+    : (['space', spaceId, 'calendarRange'] as const);
+
+export const agendaKey = (spaceId: string, query?: QueryParams) =>
+  query ? (['space', spaceId, 'agenda', query] as const) : (['space', spaceId, 'agenda'] as const);
+
+export const taskStatusesKey = (spaceId: string) => ['space', spaceId, 'taskStatuses'] as const;
+
+export const taskInstancesKey = (spaceId: string, query?: QueryParams) =>
+  query
+    ? (['space', spaceId, 'taskInstances', query] as const)
+    : (['space', spaceId, 'taskInstances'] as const);
+
+export const entityTaskInstancesKey = (entityId: string, query?: QueryParams) =>
+  query
+    ? (['entity', entityId, 'taskInstances', query] as const)
+    : (['entity', entityId, 'taskInstances'] as const);
+
+export const taskExecutionLogsKey = (spaceId: string, query?: QueryParams) =>
+  query
+    ? (['space', spaceId, 'taskExecutionLogs', query] as const)
+    : (['space', spaceId, 'taskExecutionLogs'] as const);
+
+export const entityTaskExecutionLogsKey = (entityId: string, query?: QueryParams) =>
+  query
+    ? (['entity', entityId, 'taskExecutionLogs', query] as const)
+    : (['entity', entityId, 'taskExecutionLogs'] as const);
+
+export const taskTimeLogsKey = (entityId: string, query?: QueryParams) =>
+  query
+    ? (['entity', entityId, 'taskTimeLogs', query] as const)
+    : (['entity', entityId, 'taskTimeLogs'] as const);
+
+export const linksKey = (entityId: string) => ['entity', entityId, 'links'] as const;
+
+export const activityKey = (spaceId: string, query?: QueryParams) =>
+  query
+    ? (['space', spaceId, 'activity', query] as const)
+    : (['space', spaceId, 'activity'] as const);
+
+export const archiveKey = (spaceId: string, query?: QueryParams) =>
+  query
+    ? (['space', spaceId, 'archive', query] as const)
+    : (['space', spaceId, 'archive'] as const);
+
+export const trashKey = (spaceId: string, query?: QueryParams) =>
+  query ? (['space', spaceId, 'trash', query] as const) : (['space', spaceId, 'trash'] as const);
+
+export const searchKey = (query?: QueryParams) =>
+  query ? (['search', query] as const) : (['search'] as const);
+
+export const membersKey = (spaceId: string) => ['space', spaceId, 'members'] as const;
+
+export const invitesKey = (spaceId: string) => ['space', spaceId, 'invites'] as const;
+
+/** Generic space-scoped list key (used by `people.ts`). */
+export const listKey = (spaceId: string, list: string) => ['space', spaceId, list] as const;

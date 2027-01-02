@@ -3,24 +3,24 @@
 :root,
 [data-theme='light'][data-style='calm'] {
   color-scheme: light;
-  --surface: #FDFBF8;
+  --surface: #FAF9F7;
   --surface-raised: #FFFFFF;
-  --sidebar: #F3ECF6;
-  --sidebar-ink: #2E1F3F;
-  --sidebar-muted: #6B5C7A;
+  --sidebar: #F5F2F8;
+  --sidebar-ink: #251B33;
+  --sidebar-muted: #635673;
   --sidebar-active-bg: #FFFFFF;
   --sidebar-active-ink: #3550C0;
   --sidebar-focus-ring: #3550C0;
   --sidebar-success: #2F7A4F;
-  --sidebar-border: #E3D8E8;
-  --sidebar-field: #FBF8FC;
+  --sidebar-border: #E6DFEC;
+  --sidebar-field: #FFFFFF;
   --sidebar-card: #FFFFFF;
-  --ink: #2E1F3F;
-  --muted: #6B5C7A;
-  --heading: #2E1F3F;
-  --border: #EEE6F0;
+  --ink: #251B33;
+  --muted: #635673;
+  --heading: #251B33;
+  --border: #ECE7F0;
   --border-strong: #8C7C9C;
-  --border-card: #E3D8E8;
+  --border-card: #E4DCEB;
   --primary-soft: #E8ECFA;
   --on-primary-soft: #26399A;
   --accent-soft: #FBEAF0;
@@ -38,33 +38,55 @@
   --danger-bg: #FBEAF0;
   --success: #2F7A4F;
   --focus-ring: #3550C0;
+  --status-open: #5B5168;
+  --status-open-bg: #F0EDF4;
+  --status-in-progress: #2644B0;
+  --status-in-progress-bg: #E8EEFC;
+  --status-done: #216E45;
+  --status-done-bg: #E6F5EC;
+  --status-skipped: #6D6259;
+  --status-skipped-bg: #F1EEEA;
+  --cal-cobalt: #2B49B8;
+  --cal-cobalt-bg: #E8EEFC;
+  --cal-rose: #AD3B66;
+  --cal-rose-bg: #FCEBF1;
+  --cal-emerald: #1E6F49;
+  --cal-emerald-bg: #E6F5ED;
+  --cal-amber: #8F510A;
+  --cal-amber-bg: #FDF2E2;
+  --cal-plum: #683D8F;
+  --cal-plum-bg: #F2EBF9;
+  --cal-teal: #156B70;
+  --cal-teal-bg: #E4F4F5;
+  --cal-slate: #4D596B;
+  --cal-slate-bg: #EDF0F4;
 }
 
 [data-theme='dark'][data-style='calm'] {
   color-scheme: dark;
-  --surface: #1C1526;
-  --surface-raised: #241B30;
-  --sidebar: #211929;
-  --sidebar-ink: #E4D9EC;
+  --surface: #16121F;
+  --surface-raised: #1F1A2B;
+  --sidebar: #1B1626;
+  --sidebar-ink: #E6DCEE;
   --sidebar-muted: #B8A9C6;
-  --sidebar-active-bg: #2F2540;
+  --sidebar-active-bg: #2B233D;
   --sidebar-active-ink: #A9B6F5;
   --sidebar-focus-ring: #A9B6F5;
   --sidebar-success: #7FD1A0;
-  --sidebar-border: #3A2E48;
-  --sidebar-field: #2A2135;
-  --sidebar-card: #2A2135;
-  --ink: #F1E9F5;
+  --sidebar-border: #322942;
+  --sidebar-field: #251F33;
+  --sidebar-card: #251F33;
+  --ink: #F1EBF6;
   --muted: #B8A9C6;
-  --heading: #F1E9F5;
-  --border: #3A2E48;
+  --heading: #F1EBF6;
+  --border: #322942;
   --border-strong: #7A6A8C;
-  --border-card: #3A2E48;
-  --primary-soft: #262C4D;
+  --border-card: #322942;
+  --primary-soft: #242A4A;
   --on-primary-soft: #C3CCF7;
   --accent-soft: #3D2232;
   --on-accent-soft: #F2A3BE;
-  --plum-soft: #2F2540;
+  --plum-soft: #2C223D;
   --on-plum-soft: #D9C8E8;
   --attention: #3A2A14;
   --attention-ink: #F5CD94;
@@ -77,6 +99,28 @@
   --danger-bg: #3D2232;
   --success: #7FD1A0;
   --focus-ring: #A9B6F5;
+  --status-open: #B8AEC6;
+  --status-open-bg: #2A2338;
+  --status-in-progress: #9AB0FA;
+  --status-in-progress-bg: #222A4A;
+  --status-done: #7BD8A3;
+  --status-done-bg: #1B3629;
+  --status-skipped: #B4A99E;
+  --status-skipped-bg: #2E2825;
+  --cal-cobalt: #99AEF8;
+  --cal-cobalt-bg: #222A4A;
+  --cal-rose: #F299B8;
+  --cal-rose-bg: #422132;
+  --cal-emerald: #7BD8A3;
+  --cal-emerald-bg: #1B3629;
+  --cal-amber: #F2BF74;
+  --cal-amber-bg: #3E2B14;
+  --cal-plum: #CCA6F2;
+  --cal-plum-bg: #332245;
+  --cal-teal: #6ED2D6;
+  --cal-teal-bg: #193538;
+  --cal-slate: #A9B8CC;
+  --cal-slate-bg: #252D38;
 }
 
 [data-theme='light'][data-style='vivid'] {
@@ -116,6 +160,28 @@
   --danger-bg: #FBE1EA;
   --success: #2F7A4F;
   --focus-ring: #3550C0;
+  --status-open: #5B5168;
+  --status-open-bg: #F2ECE4;
+  --status-in-progress: #2644B0;
+  --status-in-progress-bg: #E8EEFC;
+  --status-done: #216E45;
+  --status-done-bg: #E6F5EC;
+  --status-skipped: #6D6259;
+  --status-skipped-bg: #F1EAE0;
+  --cal-cobalt: #2B49B8;
+  --cal-cobalt-bg: #E8EEFC;
+  --cal-rose: #AD3B66;
+  --cal-rose-bg: #FCEBF1;
+  --cal-emerald: #1E6F49;
+  --cal-emerald-bg: #E6F5ED;
+  --cal-amber: #8F510A;
+  --cal-amber-bg: #FDF2E2;
+  --cal-plum: #683D8F;
+  --cal-plum-bg: #F2EBF9;
+  --cal-teal: #156B70;
+  --cal-teal-bg: #E4F4F5;
+  --cal-slate: #4D596B;
+  --cal-slate-bg: #EDF0F4;
 }
 
 [data-theme='dark'][data-style='vivid'] {
@@ -155,6 +221,28 @@
   --danger-bg: #4A2335;
   --success: #8FD9AE;
   --focus-ring: #F0A0BC;
+  --status-open: #C9B5C3;
+  --status-open-bg: #382534;
+  --status-in-progress: #9AB0FA;
+  --status-in-progress-bg: #222A4A;
+  --status-done: #7BD8A3;
+  --status-done-bg: #1B3629;
+  --status-skipped: #C4B5A8;
+  --status-skipped-bg: #382B26;
+  --cal-cobalt: #99AEF8;
+  --cal-cobalt-bg: #222A4A;
+  --cal-rose: #F299B8;
+  --cal-rose-bg: #422132;
+  --cal-emerald: #7BD8A3;
+  --cal-emerald-bg: #1B3629;
+  --cal-amber: #F2BF74;
+  --cal-amber-bg: #3E2B14;
+  --cal-plum: #CCA6F2;
+  --cal-plum-bg: #332245;
+  --cal-teal: #6ED2D6;
+  --cal-teal-bg: #193538;
+  --cal-slate: #A9B8CC;
+  --cal-slate-bg: #252D38;
 }
 
 :root {
@@ -172,6 +260,7 @@
   --tk-spacing: 0.25rem;
   --tk-font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
   --tk-font-heading: "Brygada 1918", ui-serif, Georgia, serif;
+  --tk-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --tk-text-xs: 0.75rem;
   --tk-text-xs--line-height: 1rem;
   --tk-text-sm: 0.875rem;

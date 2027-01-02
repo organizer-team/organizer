@@ -1,5 +1,40 @@
 # Changelog
 
+## 2027-01-02 · Stage 3 — Design System (`@organizer/tokens`), Visual Primitives, API/Live Layer, AppShell, and Unified `EntityView`
+
+Not committed yet.
+
+**Changes**
+
+- **`@organizer/tokens` (`packages/tokens`):**
+  - Refined Calm Light and Calm Dark surfaces, borders, and inks for a Notion + Linear-inspired strict PARA aesthetic while preserving all 4 modes (`calm`/`vivid` × `light`/`dark`), and added `--tk-font-mono` / `--font-mono`.
+  - Added semantic task status category tokens (`status-{open,in-progress,done,skipped}` + `status-*-bg`) and calendar color tokens (`cal-{cobalt,rose,emerald,amber,plum,teal,slate}` + `cal-*-bg`) with full WCAG contrast coverage (`contrast.ts`) and regenerated `tokens.css` / `theme.css`.
+- **Web API & Live Updates (`apps/web/src/api/`, `apps/web/src/live/`):**
+  - Kept auth, `useSession()`, and space/user hooks intact; replaced old per-kind hooks with unified TanStack Query hooks for `registry` entities (`entities.ts`), calendars & agenda (`calendars.ts`), task statuses/instances/execution logs/time logs (`tasks.ts`), and `entity_links` (`links.ts`), plus unified query keys (`keys.ts`).
+  - Updated `live.ts` to invalidate the new query keys for `registry.*`, `registry.content`, `calendar.*`, `task_status.*`, `task_instance.*`, and `link.*` SSE events.
+- **Visual Primitives (`apps/web/src/components/ui/`, `apps/web/src/stories/`):**
+  - Added/aligned `Sheet` (460–560 px with Expand button), `Popover` (`z-[60]`), `Button` / `IconButton`, `PageHeader`, `Breadcrumbs`, `SegmentedControl`, `TreeNav`, `CommandPalette`, `EntityRow`, `EntityCard`, `PropertyRow` / `AddPropertyButton`, `StatusPill`, `AvatarStack`, `CalendarDot`, `EmptyState` / `Skeleton`, `InlineTitle` (autosave + Esc revert + 409 conflict handling), `StatusSelect`, `RepeatPicker`, `FilterBar`, `CalendarList` (with `surface="sidebar"` tokens), `CalendarGrid`, `MonthGrid`, `EventBlock`, `TimeLogWidget` (with `disabled` support), and `PresenceAvatars` / `SyncBadge`, with unit tests (`primitives.test.tsx`) and Storybook a11y stories (`CalendarPrimitives.stories.tsx`).
+- **`AppShell`, Two-Section `Sidebar`, Unified `EntityView`, and Routes (`apps/web/src/`):**
+  - Rebuilt `Sidebar` with **Work / PARA** (Inbox, Projects, Areas, Resources, Tasks, Task Logs), **Calendar** (Agenda, Calendar, connected `CalendarList` with per-user visibility toggles + Tasks layer toggle), and footer utilities (Search `Cmd+K`, Activity, Archive, Trash, Space Settings, User Settings, `SpaceSwitcher`, `+ New`).
+  - Rebuilt `AppShell` with responsive mobile drawer, `Cmd+\` collapse toggle, and `Cmd+K` `CommandPalette`.
+  - Built unified `EntityView` (Sheet + full-page `/s/:spaceId/e/:entityId` via `EntityPage.tsx`) supporting any `registry` entity role, `InlineTitle`, PARA role & `entity_links`, Project/Task/Calendar traits, revisions History panel, and lazy-initialized BlockNote/Yjs editor (read-only for viewers and archived entities).
+  - Wired Stage 3 routes in `routes.tsx` with `PlaceholderPage` stubs for Stage 4 full screens and removed obsolete Stage 1–2 per-kind pages/hooks.
+
+**Verified**
+
+- `npm --prefix packages/tokens test` — exit 0 (`Test Files 1 passed (1)`, `Tests 272 passed (272)`, wall time `331ms`)
+- `npm --prefix apps/web run typecheck` — exit 0
+- `npm --prefix apps/web run build` — exit 0 (`✓ built in 1.43s`)
+- `npm --prefix apps/web test` — exit 0 (`Test Files 40 passed (40)`, `Tests 316 passed (316)`, wall time `16.86s`, including `source-rules.test.ts` confirming zero raw hex colors in `apps/web/src`)
+- `npm --prefix apps/web run build-storybook` — exit 0 (`Vite ✓ built in 2.89s`)
+- `npm --prefix apps/web run test-storybook` — exit 0 (`Test Files 18 passed (18)`, `Tests 72 passed (72)`, wall time `9.82s`)
+- `npm run lint` — exit 0 (`0 errors, 0 warnings`)
+- `npm run format:check` — exit 0 (`All matched files use Prettier code style!`)
+
+**Open**
+
+- Stage 4 will rebuild the full screens (Inbox, Projects, Areas, Resources, Tasks, Task Logs, Agenda, Calendar, Activity, Search, Archive, Trash, Space Settings) currently routed to `PlaceholderPage`.
+
 ## 2027-01-02 · Stage 2 — Update `@organizer/shared`, `@organizer/api`, and `@organizer/collab` for unified `registry` schema
 
 Not committed yet.

@@ -17,10 +17,11 @@ export const spacing = {
 } as const;
 export const spacingUnit = 4;
 
-/** Font families: Inter for the UI, Brygada 1918 for headings and the wordmark. */
+/** Font families: Inter for the UI, Brygada 1918 for headings and the wordmark, JetBrains Mono for code/shortcuts. */
 export const fontFamilies = {
   sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
   heading: ['"Brygada 1918"', 'ui-serif', 'Georgia', 'serif'],
+  mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 } as const;
 
 /** Type scale: font size and line height in px. */
