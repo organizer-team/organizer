@@ -216,9 +216,18 @@ export function registerSpaceRoutes(app: FastifyInstance, db: Kysely<DB>, config
       if (!locked) throw forbidden();
       if (baseVersion > locked.version) throw new ApiError(422, 'invalid_request');
       if (baseVersion < locked.version) {
-        const { rows } = await sql<{ f: string[] }>`
-          select changed_fields_since(${id}, ${baseVersion}) as f`.execute(trx);
-        const fields = conflictingFields(['name'], rows[0]?.f ?? [], SPACE_FIELD_COLUMNS);
+        const { rows } = await sql<{ changed_fields: string[] }>`
+          select changed_fields
+            from revisions
+           where entity_type = 'space'
+             and entity_id = ${id}
+             and version > ${baseVersion}
+        `.execute(trx);
+        const fields = conflictingFields(
+          ['name'],
+          rows.flatMap((r) => r.changed_fields ?? []),
+          SPACE_FIELD_COLUMNS,
+        );
         if (fields.length > 0) {
           const current = await selectSpace(trx, id, me.id);
           throw editConflict(SpaceSummary.parse(current), fields);

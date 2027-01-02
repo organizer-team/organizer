@@ -17,6 +17,7 @@ import {
 import {
   CollabRequest,
   parseDocumentName,
+  textToBlocks,
   type CollabErrorCode,
   type CollabReply,
 } from '@organizer/shared';
@@ -159,13 +160,7 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
     }
     const editedAt = lastChangeAt.get(name);
     try {
-      await store.storeDocument(
-        docId,
-        state,
-        content,
-        blocksToPlainText(content),
-        editedAt ?? new Date(),
-      );
+      await store.storeDocument(docId, state, blocksToPlainText(content), editedAt ?? new Date());
     } catch (err) {
       if (err instanceof NotFoundError) {
         // Trashed, deleted, or archived before these edits were made (read only, ADR-021): refused.
@@ -441,65 +436,44 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
         const conns = connectionsWhere((c) => (c.context as CollabContext).userId === id);
         for (const c of conns) await recheck(c);
       });
-    } else if (
-      type === 'document.deleted' ||
-      type === 'task.deleted' ||
-      type === 'event.deleted' ||
-      type === 'inbox.deleted'
-    ) {
+    } else if (type === 'registry.deleted') {
+      // the entity itself and any descendants below it are trashed
       enqueue(async () => {
         for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
           closeTrashed(c);
         }
-      });
-    } else if (type === 'document.updated') {
-      // a move (into a trashed folder, …) can hide the document: recheck its connections
-      enqueue(async () => {
-        for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
+        for (const c of connectionsWhere(
+          (_, d) =>
+            parseDocumentName(d.name) !== id &&
+            (typeof spaceId !== 'string' || spaceOf.get(d.name) === spaceId),
+        )) {
           await recheck(c);
         }
       });
-    } else if (
-      type === 'document.archived' ||
-      type === 'document.unarchived' ||
-      type === 'task.archived' ||
-      type === 'task.unarchived' ||
-      type === 'event.archived' ||
-      type === 'event.unarchived' ||
-      type === 'inbox.archived' ||
-      type === 'inbox.unarchived'
-    ) {
-      // archived: read only for everyone; unarchived: writable again for editors and owners. On
-      // archive the pending edits are stored first: made before the archive, they are accepted.
+    } else if (type === 'registry.updated') {
+      // a move (into a trashed or archived parent, …) can hide or archive the entity or its descendants
       enqueue(async () => {
-        if (type.endsWith('.archived')) {
-          await flushWhere((d) => parseDocumentName(d.name) === id);
+        for (const c of connectionsWhere(
+          (_, d) => typeof spaceId !== 'string' || spaceOf.get(d.name) === spaceId,
+        )) {
+          await recheck(c);
         }
-        for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
+      });
+    } else if (type === 'registry.archived' || type === 'registry.unarchived') {
+      // archived: read only for everyone (entity and any descendants); unarchived: writable again
+      // for editors and owners. On archive pending edits are stored first so edits made before the
+      // archive are accepted.
+      enqueue(async () => {
+        if (type === 'registry.archived') {
+          await flushWhere((d) => typeof spaceId !== 'string' || spaceOf.get(d.name) === spaceId);
+        }
+        for (const c of connectionsWhere(
+          (_, d) => typeof spaceId !== 'string' || spaceOf.get(d.name) === spaceId,
+        )) {
           await recheck(c, true);
         }
       });
-    } else if (type === 'folder.archived' || type === 'folder.unarchived') {
-      // every document below the folder is archived or unarchived with it (which ones is not known
-      // here: on archive every loaded document of that space with pending edits is stored first)
-      enqueue(async () => {
-        if (type === 'folder.archived') {
-          await flushWhere((d) => spaceOf.get(d.name) === spaceId);
-        }
-        for (const c of connectionsWhere(() => true)) await recheck(c, true);
-      });
-    } else if (type === 'entity.kind_changed') {
-      // a loaded document that became another kind (capture-classify.md 9): its pending edits are
-      // stored first (made before the change, they are accepted: kind_changed_at is the cut-off), then
-      // its connections lose access (collab_check_access: no access to a dormant document) and close
-      enqueue(async () => {
-        await flushWhere((d) => parseDocumentName(d.name) === id);
-        for (const c of connectionsWhere((_, d) => parseDocumentName(d.name) === id)) {
-          await recheck(c);
-        }
-      });
-    } else if (type === 'space.deleted' || type === 'folder.deleted' || type === 'folder.updated') {
-      // a folder trashed, or moved under a trashed folder, hides every document below it
+    } else if (type === 'space.deleted') {
       enqueue(recheckAll);
     }
   }
@@ -699,11 +673,11 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
 
     async onLoadDocument({ documentName, document }) {
       let state: Uint8Array | null;
-      let seed: unknown[] | null;
+      let seedText: string | null;
       try {
         const loaded = await store.loadDocument(docIdOf(documentName));
         state = loaded.state;
-        seed = loaded.content;
+        seedText = loaded.contentText;
         spaceOf.set(documentName, loaded.spaceId);
       } catch (err) {
         // Every connection waiting for this load fails with it: they never reach `connected`.
@@ -715,7 +689,10 @@ export function createCollabServer(opts: CollabOptions): CollabServer {
       if (state) Y.applyUpdate(document, state);
       lastStored.set(documentName, Y.encodeStateAsUpdate(document));
       contributors.set(documentName, new Set());
-      if (!state && seed && seed.length > 0) await seedFromContent(documentName, document, seed);
+      if (!state && seedText && seedText.length > 0) {
+        const blocks = textToBlocks(seedText);
+        if (blocks.length > 0) await seedFromContent(documentName, document, blocks);
+      }
     },
 
     async afterLoadDocument({ documentName, document }) {

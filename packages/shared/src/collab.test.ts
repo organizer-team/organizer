@@ -3,7 +3,7 @@ import {
   CollabReply,
   CollabRequest,
   documentName,
-  DocumentContentMessage,
+  RegistryContentMessage,
   LiveNotification,
   parseDocumentName,
   StreamMessage,
@@ -71,16 +71,16 @@ describe('stateless messages', () => {
   });
 });
 
-describe('document.content', () => {
+describe('registry.content', () => {
   const msg = {
-    type: 'document.content',
+    type: 'registry.content',
     id,
     spaceId: id,
     contentUpdatedAt: '2026-12-11T10:00:00.123Z',
   };
 
   it('is a stream message and a live notification', () => {
-    expect(DocumentContentMessage.parse(msg)).toEqual(msg);
+    expect(RegistryContentMessage.parse(msg)).toEqual(msg);
     expect(StreamMessage.parse(msg)).toEqual(msg);
     expect(LiveNotification.parse(msg)).toEqual(msg);
   });

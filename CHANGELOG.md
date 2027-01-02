@@ -1,5 +1,40 @@
 # Changelog
 
+## 2027-01-02 · Stage 2 — Update `@organizer/shared`, `@organizer/api`, and `@organizer/collab` for unified `registry` schema
+
+Not committed yet.
+
+**Changes**
+
+- **`@organizer/shared` (`packages/shared`):**
+  - Replaced old per-kind entity schemas (`para.ts`, `task-log.ts`) with unified `RegistryEntity`, `Calendar`, `CalendarUserSettings`, `TaskStatus`, `TaskInstance`, `TaskExecutionLog`, `TaskTimeLog`, `EntityLink`, `Revision`, `ActivityEntry`, and request/response schemas (`content.ts`, `calendar.ts`, `agenda.ts`, `tasks.ts`, `links.ts`, `activity.ts`, `archive.ts`, `trash.ts`, `search.ts`).
+  - Updated SSE payloads (`live.ts`: `registry.*`, `calendar.*`, `task_status.*`, `task_instance.*`, `link.*`, `registry.content`) and `createApiClient` (`client.ts`) with typed methods for all new endpoints.
+- **`@organizer/collab` (`apps/collab`):**
+  - Updated `db.ts`, `collab.ts`, and `collab.db.test.ts` to call the `registry`-based `collab_*` SQL functions (`content_yjs`, `content_text`), seed/restore via `textToBlocks`, and handle `registry.*`, `member.*`, and `space.deleted` notifications.
+- **`@organizer/api` (`apps/api`):**
+  - Kept auth, user resolution, `withUserTx`, spaces, members, invites, and account deletion intact; added unified routes for `registry` entities (`/api/spaces/:spaceId/entities`, `/api/entities/:id`, move/archive/unarchive/delete/restore/delete-forever, revisions), calendars & settings & calendar view & agenda & occurrences, task statuses/instances/complete/undo/execution-logs/time-logs, `entity_links`, search, activity, archive, trash, and resolve.
+  - Updated `maintenance/recompute-events.ts` and `routes/spaces.ts` (`revisions` conflict lookup); replaced obsolete per-kind route/content/test files with unified `registry.db.test.ts` and `content/registry.test.ts`.
+- **`db/schema.sql` & `db/migrations/0001_baseline.sql`:**
+  - Restored `-- ---------------------------------------------------------------- roles` marker for `@organizer/db/test-roles`, emitted `registry.archived`/`registry.unarchived` in `notify_change()`, preserved `null` `created_by` on automatic collab checkpoints in `write_revision()`, added version upper-bound check in `collab_load_content_at()`, and added `notify_member()` trigger on `space_members`.
+
+**Verified**
+
+- `pnpm --filter @organizer/shared test` — exit 0 (`Test Files 17 passed (17)`, `Tests 110 passed (110)`, wall time `2.096s`)
+- `pnpm --filter @organizer/api test` (with `DB_TEST_ADMIN_URL` against PostgreSQL 16) — exit 0 (`Test Files 18 passed (18)`, `Tests 244 passed (244)`, wall time `6.676s`)
+- `pnpm --filter @organizer/collab test` (with `DB_TEST_ADMIN_URL` against PostgreSQL 16) — exit 0 (`Test Files 4 passed (4)`, `Tests 47 passed (47)`, wall time `21.520s`)
+- `pnpm build:api` — exit 0 (`Built dist/server.js`, wall time `1.134s`)
+- `pnpm build:collab` — exit 0 (`Built dist/server.js`, wall time `1.172s`)
+- `pnpm --filter @organizer/shared typecheck` — exit 0 (wall time `2.926s`)
+- `pnpm --filter @organizer/api typecheck` — exit 0 (wall time `5.904s`)
+- `pnpm --filter @organizer/collab typecheck` — exit 0 (wall time `6.020s`)
+- `eslint packages/shared/src apps/api/src apps/collab/src` — exit 0 (wall time `2.782s`)
+- `pnpm format:check` — exit 0 (`All matched files use Prettier code style!`, wall time `10.528s`)
+
+**Open**
+
+- Subsequent stages will update `apps/web` to use the new `@organizer/shared` schemas and API endpoints.
+- Non-blocking reviewer note: align `GET /api/entities/:id/instances` cursor tuple to `(occurrence_index, id)` in a follow-up.
+
 ## 2027-01-02 · Stage 1 — Clean-slate database redesign (`registry`, calendars, task statuses & instances)
 
 Not committed yet.

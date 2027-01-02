@@ -195,7 +195,7 @@ describe.skipIf(!adminUrl)('GET /health/ready against a real database', () => {
     // As organizer_app, so RLS applies as in production.
     const rows = await db.transaction().execute(async (trx) => {
       await sql`set local role organizer_app`.execute(trx);
-      return trx.selectFrom('areas').select('id').execute();
+      return trx.selectFrom('registry').select('id').execute();
     });
     expect(rows).toEqual([]);
     app = await buildApp({ config, keySet, db });

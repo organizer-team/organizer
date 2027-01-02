@@ -185,6 +185,28 @@ describe('createApiClient', () => {
     expect(await client.createSpace('Home')).toEqual(space);
     expect(calls[0]?.body).toBe('{"name":"Home"}');
   });
+
+  it('exposes typed Stage 2 entity, calendar, task, link, and search methods', async () => {
+    const { client, calls } = setup([
+      res(200, { items: [], nextCursor: null }),
+      res(200, { calendars: [] }),
+      res(200, { statuses: [] }),
+      res(200, { items: [], nextCursor: null }),
+      res(204, null),
+    ]);
+    expect((await client.listEntities(ID, { paraRole: 'project' })).items).toEqual([]);
+    expect((await client.listCalendars(ID)).calendars).toEqual([]);
+    expect((await client.listTaskStatuses(ID)).statuses).toEqual([]);
+    expect((await client.search({ q: 'test', spaceId: ID })).items).toEqual([]);
+    await client.deleteLink(ID);
+    expect(calls.map((c) => c.url)).toEqual([
+      `https://api.test/api/spaces/${ID}/entities?paraRole=project`,
+      `https://api.test/api/spaces/${ID}/calendars`,
+      `https://api.test/api/spaces/${ID}/task-statuses`,
+      `https://api.test/api/search?q=test&spaceId=${ID}`,
+      `https://api.test/api/links/${ID}`,
+    ]);
+  });
 });
 
 describe('parseRetryAfter', () => {

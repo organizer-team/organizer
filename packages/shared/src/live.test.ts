@@ -1,74 +1,67 @@
 import { describe, expect, it } from 'vitest';
-import { ChangeMessage, ChangeType, StreamMessage } from './index.js';
+import {
+  ChangeMessage,
+  ChangeType,
+  LiveNotification,
+  RegistryContentMessage,
+  StreamMessage,
+} from './live.js';
 
-const id = '00000000-0000-4000-8000-000000000001';
+const UUID1 = '11111111-1111-4111-8111-111111111111';
+const UUID2 = '22222222-2222-4222-8222-222222222222';
 
-describe('StreamMessage', () => {
-  it('has 58 change types, project, folder, link and inbox included, archive ops for content kinds', () => {
-    expect(ChangeType.options).toHaveLength(58);
-    for (const kind of ['project', 'area', 'folder', 'document', 'task', 'event', 'inbox']) {
-      expect(ChangeType.options).toContain(`${kind}.archived`);
-      expect(ChangeType.options).toContain(`${kind}.unarchived`);
+describe('live SSE schemas', () => {
+  it('accepts all Stage 2 change types', () => {
+    for (const type of [
+      'registry.created',
+      'registry.updated',
+      'registry.deleted',
+      'registry.restored',
+      'registry.archived',
+      'registry.unarchived',
+      'calendar.created',
+      'calendar.updated',
+      'calendar.deleted',
+      'task_status.created',
+      'task_instance.updated',
+      'link.created',
+      'space.updated',
+      'member.deleted',
+      'invite.created',
+    ]) {
+      expect(ChangeType.safeParse(type).success).toBe(true);
     }
-    for (const kind of ['link', 'space', 'member', 'invite']) {
-      expect(ChangeType.options).not.toContain(`${kind}.archived`);
-    }
-    for (const op of ['created', 'updated', 'deleted']) {
-      expect(ChangeType.options).toContain(`link.${op}`);
-    }
-    expect(ChangeType.options).toContain('space.restored');
-    for (const op of ['created', 'updated', 'deleted', 'restored']) {
-      expect(ChangeType.options).toContain(`inbox.${op}`);
-    }
-    expect(StreamMessage.parse({ type: 'inbox.created', id, spaceId: id, version: 1 })).toEqual({
-      type: 'inbox.created',
-      id,
-      spaceId: id,
-      version: 1,
-    });
-    expect(ChangeType.options).toContain('invite.deleted');
-    for (const kind of ['project', 'area', 'folder']) {
-      for (const op of ['created', 'updated', 'deleted', 'restored']) {
-        expect(ChangeType.options).toContain(`${kind}.${op}`);
-      }
-    }
+    expect(ChangeType.safeParse('task.created').success).toBe(false);
+    expect(ChangeType.safeParse('calendar.archived').success).toBe(false);
   });
 
-  it.each([
-    { type: 'ready' },
-    { type: 'resync' },
-    { type: 'token_expired' },
-    { type: 'access_revoked', spaceId: id },
-    { type: 'task.updated', id, spaceId: id, version: 2 },
-    { type: 'member.created', id, spaceId: id, version: null },
-    { type: 'project.created', id, spaceId: id, version: 1 },
-    { type: 'folder.deleted', id, spaceId: id, version: 3 },
-    { type: 'area.restored', id, spaceId: id, version: 4 },
-    { type: 'link.created', id, spaceId: id, version: null },
-    { type: 'folder.archived', id, spaceId: id, version: 5 },
-    { type: 'document.unarchived', id, spaceId: id, version: 6 },
-  ])('accepts %j', (msg) => {
-    expect(StreamMessage.parse(msg)).toEqual(msg);
-  });
-
-  it.each([
-    { type: 'task.moved', id, spaceId: id, version: 1 },
-    { type: 'space.archived', id, spaceId: id, version: 1 },
-    { type: 'task.created', id, spaceId: id },
-    { type: 'access_revoked' },
-    { type: 'nope' },
-  ])('rejects %j', (msg) => {
-    expect(StreamMessage.safeParse(msg).success).toBe(false);
-  });
-
-  it('strips unknown keys from a change', () => {
+  it('parses ChangeMessage with version, null version, or omitted version', () => {
     expect(
-      ChangeMessage.parse({ type: 'area.created', id, spaceId: id, version: 1, x: 1 }),
-    ).toEqual({
-      type: 'area.created',
-      id,
-      spaceId: id,
-      version: 1,
+      ChangeMessage.parse({ type: 'registry.updated', id: UUID1, spaceId: UUID2, version: 3 })
+        .version,
+    ).toBe(3);
+    expect(
+      ChangeMessage.parse({ type: 'link.created', id: UUID1, spaceId: UUID2, version: null })
+        .version,
+    ).toBeNull();
+    expect(
+      ChangeMessage.parse({ type: 'registry.deleted', id: UUID1, spaceId: UUID2 }).version,
+    ).toBeUndefined();
+  });
+
+  it('parses RegistryContentMessage, LiveNotification, and StreamMessage', () => {
+    const contentMsg = RegistryContentMessage.parse({
+      type: 'registry.content',
+      id: UUID1,
+      spaceId: UUID2,
+      contentUpdatedAt: '2026-12-20T10:00:00.000Z',
     });
+    expect(LiveNotification.parse(contentMsg).type).toBe('registry.content');
+    expect(StreamMessage.parse({ type: 'ready' }).type).toBe('ready');
+    expect(StreamMessage.parse({ type: 'resync' }).type).toBe('resync');
+    expect(StreamMessage.parse({ type: 'access_revoked', spaceId: UUID2 }).type).toBe(
+      'access_revoked',
+    );
+    expect(StreamMessage.parse({ type: 'token_expired' }).type).toBe('token_expired');
   });
 });

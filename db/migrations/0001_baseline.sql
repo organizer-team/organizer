@@ -18,7 +18,7 @@ create type revision_source as enum ('user', 'checkpoint', 'manual', 'system');
 -- order matters: viewer < editor < owner, comparison works with >=
 create type space_role as enum ('viewer', 'editor', 'owner');
 
--- ================================================================ roles
+-- ---------------------------------------------------------------- roles
 
 do $$
 begin
@@ -33,7 +33,7 @@ begin
   end if;
 end $$;
 
--- ================================================================ users & deleted_accounts
+-- ---------------------------------------------------------------- users & deleted_accounts
 
 create table users (
   id             uuid primary key default gen_random_uuid(),
@@ -926,7 +926,7 @@ begin
   ) values (
     new.space_id, v_type, new.id, new.version, v_op, v_snap, v_content,
     v_fields, v_authors, v_contributors,
-    case when v_sys then null else coalesce(v_actor, new.created_by) end,
+    case when v_sys then null when public.is_checkpoint() then v_actor else coalesce(v_actor, new.created_by) end,
     v_source, v_restored_from, v_undid
   );
   return null;
@@ -947,6 +947,12 @@ begin
   else
     if new.deleted_at is not null and old.deleted_at is null then
       v_event := v_kind || '.deleted';
+    elsif new.deleted_at is null and old.deleted_at is not null then
+      v_event := v_kind || '.restored';
+    elsif v_kind = 'registry' and new.archived_at is not null and old.archived_at is null then
+      v_event := 'registry.archived';
+    elsif v_kind = 'registry' and new.archived_at is null and old.archived_at is not null then
+      v_event := 'registry.unarchived';
     elsif new.version = old.version then
       if v_kind = 'registry' and new."column" is distinct from old."column" then
         v_event := v_kind || '.updated';
@@ -1450,6 +1456,37 @@ end $$;
 create trigger t9_former after insert or delete on space_members
   for each row execute function member_track_former();
 
+create function notify_member() returns trigger
+language plpgsql set search_path = pg_catalog, public, pg_temp as $$
+declare
+  v_event text;
+  v_uid uuid;
+  v_sid uuid;
+begin
+  if tg_op = 'INSERT' then
+    v_event := 'member.created';
+    v_uid := new.user_id;
+    v_sid := new.space_id;
+  elsif tg_op = 'DELETE' then
+    v_event := 'member.deleted';
+    v_uid := old.user_id;
+    v_sid := old.space_id;
+  else
+    if new.role is not distinct from old.role then
+      return null;
+    end if;
+    v_event := 'member.updated';
+    v_uid := new.user_id;
+    v_sid := new.space_id;
+  end if;
+  perform public.organizer_send_notify('organizer_changes', json_build_object(
+    'type', v_event, 'id', v_uid, 'spaceId', v_sid)::text);
+  return null;
+end $$;
+
+create trigger t9_notify after insert or update or delete on space_members
+  for each row execute function notify_member();
+
 create function invite_protect_personal() returns trigger
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 begin
@@ -1919,8 +1956,14 @@ end $$;
 
 create function collab_load_content_at(p_doc uuid, p_version int) returns jsonb
 language plpgsql stable security definer set search_path = pg_catalog, public, pg_temp as $$
+declare v_cur int;
 begin
   if p_version is null or p_version < 1 then
+    raise exception 'version not found' using errcode = 'P0002';
+  end if;
+  select version into v_cur from public.registry
+   where id = p_doc and public.registry_state(id) in ('live', 'archived');
+  if v_cur is null or p_version > v_cur then
     raise exception 'version not found' using errcode = 'P0002';
   end if;
   return (

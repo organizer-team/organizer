@@ -1,4 +1,5 @@
 import type { DB, SpaceRole } from '@organizer/db';
+import { textToBlocks } from '@organizer/shared';
 import { sql, type Kysely } from 'kysely';
 
 /**
@@ -9,32 +10,26 @@ export interface CollabStore {
   resolveUser(sub: string): Promise<string | null>;
   checkAccess(userId: string, docId: string): Promise<SpaceRole | null>;
   /**
-   * The stored Yjs state (null if never stored) and the document's space; for a document never stored
-   * by collab (state null, e.g. created by a type change) also its block tree `content` (else null),
-   * to seed the Yjs state from. Throws NotFoundError for a missing, trashed or dormant document.
+   * The stored Yjs state (null if never stored), the entity's space, and its plain text
+   * (`content_text`, used to seed the Yjs state when `state` is null).
+   * Throws NotFoundError for a missing or trashed entity.
    */
   loadDocument(
     docId: string,
-  ): Promise<{ state: Uint8Array | null; spaceId: string; content: unknown[] | null }>;
+  ): Promise<{ state: Uint8Array | null; spaceId: string; contentText: string | null }>;
   /**
-   * The first Yjs state of a document never stored (collab_seed_document): ydoc only, while it is
-   * still null (no version, no revision, no notification; content and the unversioned flag untouched).
-   * Returns false when a state was already there (nothing written). NotFoundError for a missing,
-   * trashed or dormant document.
+   * The first Yjs state of a document never stored (collab_seed_document): content_yjs only, while it is
+   * still null (no version, no revision, no notification; content_text and the unversioned flag untouched).
+   * Returns false when a state was already there (nothing written). NotFoundError for a missing or
+   * trashed entity.
    */
   seedDocument(docId: string, ydoc: Uint8Array): Promise<boolean>;
   /**
    * Stores the content (collab_store_document). `editedAt` is the time of the last edit the state
-   * contains: an archived document accepts it only if that is not later than its archive time (a
+   * contains: an archived entity accepts it only if that is not later than its archive time (a
    * final store of edits made before the archive); NotFoundError otherwise.
    */
-  storeDocument(
-    docId: string,
-    ydoc: Uint8Array,
-    content: unknown[],
-    plainText: string,
-    editedAt: Date,
-  ): Promise<void>;
+  storeDocument(docId: string, ydoc: Uint8Array, plainText: string, editedAt: Date): Promise<void>;
   /**
    * collab_create_checkpoint, in one transaction after collab_lock_document_version: `created` is
    * true when the version moved (a revision was written), false when there was nothing to checkpoint
@@ -92,19 +87,19 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
     },
     async loadDocument(docId) {
       const { rows } = await sql<{
-        ydoc: Buffer | null;
+        content_yjs: Buffer | null;
         space_id: string;
-        content: unknown[] | null;
+        content_text: string | null;
       }>`
-        select ydoc, space_id, content from collab_load_document(${docId}::uuid)`
+        select content_yjs, space_id, content_text from collab_load_document(${docId}::uuid)`
         .execute(db)
         .catch(mapError);
       const row = rows[0];
       if (!row) throw new NotFoundError();
       return {
-        state: row.ydoc === null ? null : new Uint8Array(row.ydoc),
+        state: row.content_yjs === null ? null : new Uint8Array(row.content_yjs),
         spaceId: row.space_id,
-        content: Array.isArray(row.content) ? row.content : null,
+        contentText: row.content_text,
       };
     },
     async seedDocument(docId, ydoc) {
@@ -114,9 +109,9 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
         .catch(mapError);
       return rows[0]?.seeded === true;
     },
-    async storeDocument(docId, ydoc, content, plainText, editedAt) {
+    async storeDocument(docId, ydoc, plainText, editedAt) {
       await sql`select collab_store_document(${docId}::uuid, ${Buffer.from(ydoc)},
-                                             ${JSON.stringify(content)}::jsonb, ${plainText}::text,
+                                             ${plainText}::text,
                                              ${editedAt.toISOString()}::timestamptz)`
         .execute(db)
         .catch(mapError);
@@ -142,7 +137,7 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
         });
     },
     async loadContentAt(docId, version) {
-      const { rows } = await sql<{ content: unknown[] }>`
+      const { rows } = await sql<{ content: unknown }>`
         select collab_load_content_at(${docId}::uuid, ${version}::int) as content`
         .execute(db)
         .catch((err: unknown) => {
@@ -150,7 +145,11 @@ export function createCollabStore(db: Kysely<DB>): CollabStore {
           if ((err as { code?: unknown }).code === '22003') throw new NotFoundError();
           return mapError(err);
         });
-      return rows[0]!.content;
+      const content = rows[0]?.content;
+      if (content === null || content === undefined) throw new NotFoundError();
+      if (Array.isArray(content)) return content;
+      if (typeof content === 'string') return textToBlocks(content);
+      throw new NotFoundError();
     },
     async ping() {
       await sql`select 1`.execute(db);

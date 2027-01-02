@@ -6,6 +6,58 @@ import {
   type PatchMeBody,
   type SpaceListEntry,
 } from './api.js';
+import { ActivityResponse } from './activity.js';
+import { AgendaResponse } from './agenda.js';
+import { ArchiveResponse } from './archive.js';
+import {
+  Calendar,
+  CalendarResponse,
+  CalendarUserSettings,
+  CalendarsResponse,
+  type CreateCalendarBody,
+  type PatchCalendarBody,
+  type PatchCalendarSettingsBody,
+  type PatchOccurrenceBody,
+} from './calendar.js';
+import {
+  EntityListResponse,
+  RegistryEntity,
+  ResolveItemsResponse,
+  RevisionContentResponse,
+  RevisionsResponse,
+  type CreateEntityBody,
+  type EntityVersionBody,
+  type MoveEntityBody,
+  type PatchEntityBody,
+  type ResolveItemsBody,
+  type RestoreRevisionBody,
+} from './content.js';
+import {
+  BatchLinksResponse,
+  EntityLink,
+  EntityLinksResponse,
+  type BatchLinksBody,
+  type CreateLinkBody,
+  type PatchLinkBody,
+} from './links.js';
+import { SearchResponse } from './search.js';
+import {
+  TaskExecutionLogsResponse,
+  TaskInstance,
+  TaskInstancesResponse,
+  TaskStatus,
+  TaskStatusesResponse,
+  TaskTimeLog,
+  TaskTimeLogsResponse,
+  type CompleteTaskInstanceBody,
+  type CreateTaskStatusBody,
+  type CreateTaskTimeLogBody,
+  type PatchTaskInstanceBody,
+  type PatchTaskStatusBody,
+  type PatchTaskTimeLogBody,
+  type UndoTaskInstanceBody,
+} from './tasks.js';
+import { EmptyTrashResponse, TrashResponse } from './trash.js';
 
 /**
  * A small API client shared by the web app and (later) the Expo app: no DOM or React types, `fetch`
@@ -101,12 +153,79 @@ export interface RequestOptions<T> {
   schema?: z.ZodType<T>;
 }
 
+export type QueryParams = Record<string, string | number | boolean | undefined>;
+
+function withQuery(path: string, params?: QueryParams): string {
+  if (!params) return path;
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+  }
+  return parts.length > 0 ? `${path}?${parts.join('&')}` : path;
+}
+
 export interface ApiClient {
   request<T = unknown>(method: string, path: string, opts?: RequestOptions<T>): Promise<T>;
+  // User & Spaces
   getMe(): Promise<MeResponse>;
   updateMe(body: PatchMeBody): Promise<MeResponse>;
   getSpaces(): Promise<SpaceListEntry[]>;
   createSpace(name: string): Promise<SpaceSummary>;
+  // Entities
+  listEntities(spaceId: string, query?: QueryParams): Promise<EntityListResponse>;
+  createEntity(spaceId: string, body: CreateEntityBody): Promise<RegistryEntity>;
+  getEntity(id: string): Promise<RegistryEntity>;
+  patchEntity(id: string, body: PatchEntityBody): Promise<RegistryEntity>;
+  moveEntity(id: string, body: MoveEntityBody): Promise<RegistryEntity>;
+  archiveEntity(id: string, body: EntityVersionBody): Promise<RegistryEntity>;
+  unarchiveEntity(id: string, body: EntityVersionBody): Promise<RegistryEntity>;
+  deleteEntity(id: string, body: EntityVersionBody): Promise<RegistryEntity>;
+  restoreEntity(id: string, body: EntityVersionBody): Promise<RegistryEntity>;
+  deleteEntityForever(id: string): Promise<void>;
+  listEntityRevisions(id: string, query?: QueryParams): Promise<RevisionsResponse>;
+  getEntityRevisionContent(id: string, version: number): Promise<RevisionContentResponse>;
+  restoreEntityRevision(
+    id: string,
+    version: number,
+    body: RestoreRevisionBody,
+  ): Promise<RegistryEntity>;
+  // Calendars & Agenda
+  listCalendars(spaceId: string): Promise<CalendarsResponse>;
+  createCalendar(spaceId: string, body: CreateCalendarBody): Promise<Calendar>;
+  patchCalendar(id: string, body: PatchCalendarBody): Promise<Calendar>;
+  deleteCalendar(id: string): Promise<void>;
+  patchCalendarSettings(id: string, body: PatchCalendarSettingsBody): Promise<CalendarUserSettings>;
+  getCalendar(spaceId: string, query: QueryParams): Promise<CalendarResponse>;
+  getAgenda(spaceId: string, query: QueryParams): Promise<AgendaResponse>;
+  patchOccurrence(id: string, key: string, body: PatchOccurrenceBody): Promise<RegistryEntity>;
+  // Tasks
+  listTaskStatuses(spaceId: string): Promise<TaskStatusesResponse>;
+  createTaskStatus(spaceId: string, body: CreateTaskStatusBody): Promise<TaskStatus>;
+  patchTaskStatus(id: string, body: PatchTaskStatusBody): Promise<TaskStatus>;
+  deleteTaskStatus(id: string): Promise<void>;
+  listSpaceTaskInstances(spaceId: string, query?: QueryParams): Promise<TaskInstancesResponse>;
+  listEntityTaskInstances(id: string, query?: QueryParams): Promise<TaskInstancesResponse>;
+  patchTaskInstance(instanceId: string, body: PatchTaskInstanceBody): Promise<TaskInstance>;
+  completeTaskInstance(instanceId: string, body: CompleteTaskInstanceBody): Promise<TaskInstance>;
+  undoTaskInstance(instanceId: string, body: UndoTaskInstanceBody): Promise<TaskInstance>;
+  listSpaceTaskLogs(spaceId: string, query?: QueryParams): Promise<TaskExecutionLogsResponse>;
+  listEntityExecutionLogs(id: string, query?: QueryParams): Promise<TaskExecutionLogsResponse>;
+  listEntityTimeLogs(id: string, query?: QueryParams): Promise<TaskTimeLogsResponse>;
+  createEntityTimeLog(id: string, body: CreateTaskTimeLogBody): Promise<TaskTimeLog>;
+  patchTimeLog(logId: string, body: PatchTaskTimeLogBody): Promise<TaskTimeLog>;
+  deleteTimeLog(logId: string): Promise<void>;
+  // Links, Search, Activity, Archive, Trash, Resolve
+  listEntityLinks(id: string): Promise<EntityLinksResponse>;
+  createLink(body: CreateLinkBody): Promise<EntityLink>;
+  createLinksBatch(body: BatchLinksBody): Promise<BatchLinksResponse>;
+  patchLink(id: string, body: PatchLinkBody): Promise<EntityLink>;
+  deleteLink(id: string): Promise<void>;
+  search(query: QueryParams): Promise<SearchResponse>;
+  listActivity(spaceId: string, query?: QueryParams): Promise<ActivityResponse>;
+  listArchive(spaceId: string, query?: QueryParams): Promise<ArchiveResponse>;
+  listTrash(spaceId: string, query?: QueryParams): Promise<TrashResponse>;
+  emptyTrash(spaceId: string): Promise<EmptyTrashResponse>;
+  resolveItems(body: ResolveItemsBody): Promise<ResolveItemsResponse>;
 }
 
 export function createApiClient(opts: ApiClientOptions): ApiClient {
@@ -189,9 +308,142 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
 
   return {
     request,
+    // User & Spaces
     getMe: () => request('GET', '/api/me', { schema: MeResponse }),
     updateMe: (body) => request('PATCH', '/api/me', { body, schema: MeResponse }),
     getSpaces: async () => (await request('GET', '/api/spaces', { schema: SpacesResponse })).spaces,
     createSpace: (name) => request('POST', '/api/spaces', { body: { name }, schema: SpaceSummary }),
+    // Entities
+    listEntities: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/entities`, query), {
+        schema: EntityListResponse,
+      }),
+    createEntity: (spaceId, body) =>
+      request('POST', `/api/spaces/${spaceId}/entities`, { body, schema: RegistryEntity }),
+    getEntity: (id) => request('GET', `/api/entities/${id}`, { schema: RegistryEntity }),
+    patchEntity: (id, body) =>
+      request('PATCH', `/api/entities/${id}`, { body, schema: RegistryEntity }),
+    moveEntity: (id, body) =>
+      request('POST', `/api/entities/${id}/move`, { body, schema: RegistryEntity }),
+    archiveEntity: (id, body) =>
+      request('POST', `/api/entities/${id}/archive`, { body, schema: RegistryEntity }),
+    unarchiveEntity: (id, body) =>
+      request('POST', `/api/entities/${id}/unarchive`, { body, schema: RegistryEntity }),
+    deleteEntity: (id, body) =>
+      request('POST', `/api/entities/${id}/delete`, { body, schema: RegistryEntity }),
+    restoreEntity: (id, body) =>
+      request('POST', `/api/entities/${id}/restore`, { body, schema: RegistryEntity }),
+    deleteEntityForever: async (id) => {
+      await request('DELETE', `/api/entities/${id}/delete-forever`);
+    },
+    listEntityRevisions: (id, query) =>
+      request('GET', withQuery(`/api/entities/${id}/revisions`, query), {
+        schema: RevisionsResponse,
+      }),
+    getEntityRevisionContent: (id, version) =>
+      request('GET', `/api/entities/${id}/revisions/${version}/content`, {
+        schema: RevisionContentResponse,
+      }),
+    restoreEntityRevision: (id, version, body) =>
+      request('POST', `/api/entities/${id}/revisions/${version}/restore`, {
+        body,
+        schema: RegistryEntity,
+      }),
+    // Calendars & Agenda
+    listCalendars: (spaceId) =>
+      request('GET', `/api/spaces/${spaceId}/calendars`, { schema: CalendarsResponse }),
+    createCalendar: (spaceId, body) =>
+      request('POST', `/api/spaces/${spaceId}/calendars`, { body, schema: Calendar }),
+    patchCalendar: (id, body) =>
+      request('PATCH', `/api/calendars/${id}`, { body, schema: Calendar }),
+    deleteCalendar: async (id) => {
+      await request('DELETE', `/api/calendars/${id}`);
+    },
+    patchCalendarSettings: (id, body) =>
+      request('PATCH', `/api/calendars/${id}/settings`, { body, schema: CalendarUserSettings }),
+    getCalendar: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/calendar`, query), {
+        schema: CalendarResponse,
+      }),
+    getAgenda: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/agenda`, query), {
+        schema: AgendaResponse,
+      }),
+    patchOccurrence: (id, key, body) =>
+      request('PATCH', `/api/entities/${id}/occurrences/${encodeURIComponent(key)}`, {
+        body,
+        schema: RegistryEntity,
+      }),
+    // Tasks
+    listTaskStatuses: (spaceId) =>
+      request('GET', `/api/spaces/${spaceId}/task-statuses`, { schema: TaskStatusesResponse }),
+    createTaskStatus: (spaceId, body) =>
+      request('POST', `/api/spaces/${spaceId}/task-statuses`, { body, schema: TaskStatus }),
+    patchTaskStatus: (id, body) =>
+      request('PATCH', `/api/task-statuses/${id}`, { body, schema: TaskStatus }),
+    deleteTaskStatus: async (id) => {
+      await request('DELETE', `/api/task-statuses/${id}`);
+    },
+    listSpaceTaskInstances: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/task-instances`, query), {
+        schema: TaskInstancesResponse,
+      }),
+    listEntityTaskInstances: (id, query) =>
+      request('GET', withQuery(`/api/entities/${id}/instances`, query), {
+        schema: TaskInstancesResponse,
+      }),
+    patchTaskInstance: (instanceId, body) =>
+      request('PATCH', `/api/task-instances/${instanceId}`, { body, schema: TaskInstance }),
+    completeTaskInstance: (instanceId, body) =>
+      request('POST', `/api/task-instances/${instanceId}/complete`, {
+        body,
+        schema: TaskInstance,
+      }),
+    undoTaskInstance: (instanceId, body) =>
+      request('POST', `/api/task-instances/${instanceId}/undo`, { body, schema: TaskInstance }),
+    listSpaceTaskLogs: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/task-logs`, query), {
+        schema: TaskExecutionLogsResponse,
+      }),
+    listEntityExecutionLogs: (id, query) =>
+      request('GET', withQuery(`/api/entities/${id}/execution-logs`, query), {
+        schema: TaskExecutionLogsResponse,
+      }),
+    listEntityTimeLogs: (id, query) =>
+      request('GET', withQuery(`/api/entities/${id}/time-logs`, query), {
+        schema: TaskTimeLogsResponse,
+      }),
+    createEntityTimeLog: (id, body) =>
+      request('POST', `/api/entities/${id}/time-logs`, { body, schema: TaskTimeLog }),
+    patchTimeLog: (logId, body) =>
+      request('PATCH', `/api/time-logs/${logId}`, { body, schema: TaskTimeLog }),
+    deleteTimeLog: async (logId) => {
+      await request('DELETE', `/api/time-logs/${logId}`);
+    },
+    // Links, Search, Activity, Archive, Trash, Resolve
+    listEntityLinks: (id) =>
+      request('GET', `/api/entities/${id}/links`, { schema: EntityLinksResponse }),
+    createLink: (body) => request('POST', '/api/links', { body, schema: EntityLink }),
+    createLinksBatch: (body) =>
+      request('POST', '/api/links/batch', { body, schema: BatchLinksResponse }),
+    patchLink: (id, body) => request('PATCH', `/api/links/${id}`, { body, schema: EntityLink }),
+    deleteLink: async (id) => {
+      await request('DELETE', `/api/links/${id}`);
+    },
+    search: (query) => request('GET', withQuery('/api/search', query), { schema: SearchResponse }),
+    listActivity: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/activity`, query), {
+        schema: ActivityResponse,
+      }),
+    listArchive: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/archive`, query), {
+        schema: ArchiveResponse,
+      }),
+    listTrash: (spaceId, query) =>
+      request('GET', withQuery(`/api/spaces/${spaceId}/trash`, query), { schema: TrashResponse }),
+    emptyTrash: (spaceId) =>
+      request('POST', `/api/spaces/${spaceId}/trash/empty`, { schema: EmptyTrashResponse }),
+    resolveItems: (body) =>
+      request('POST', '/api/items/resolve', { body, schema: ResolveItemsResponse }),
   };
 }

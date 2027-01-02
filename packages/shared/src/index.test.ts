@@ -1,23 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { entityKinds, isEntityKind } from './index.js';
+import {
+  Calendar,
+  ChangeType,
+  EntityLink,
+  ParaRole,
+  RegistryEntity,
+  TaskInstance,
+  TaskStatus,
+  createApiClient,
+} from './index.js';
 
-describe('isEntityKind', () => {
-  it.each(['project', 'area', 'folder', 'document', 'task', 'event'])('accepts %s', (kind) => {
-    expect(isEntityKind(kind)).toBe(true);
-  });
-
-  it('covers exactly the six content kinds', () => {
-    expect([...entityKinds].sort()).toEqual([
-      'area',
-      'document',
-      'event',
-      'folder',
-      'project',
-      'task',
-    ]);
-  });
-
-  it.each(['', 'Area', 'space', 'areas'])('rejects %j', (value) => {
-    expect(isEntityKind(value)).toBe(false);
+describe('@organizer/shared index exports', () => {
+  it('exports core unified schemas and client factory', () => {
+    expect(ParaRole.options).toEqual(['inbox', 'project', 'area', 'resource']);
+    expect(RegistryEntity).toBeDefined();
+    expect(Calendar).toBeDefined();
+    expect(TaskStatus).toBeDefined();
+    expect(TaskInstance).toBeDefined();
+    expect(EntityLink).toBeDefined();
+    expect(ChangeType).toBeDefined();
+    expect(typeof createApiClient).toBe('function');
   });
 });
