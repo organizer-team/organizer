@@ -1,6 +1,8 @@
+import { Maximize2 } from 'lucide-react';
 import { useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { cn } from '../../lib/utils.ts';
 import { BottomSheet } from './bottom-sheet.tsx';
-import { Button } from './button.tsx';
+import { Button, IconButton } from './button.tsx';
 
 /**
  * The item panels (task, event, Inbox) and the Agenda's Filters below 1280 px, as the shared
@@ -20,6 +22,9 @@ export function Sheet({
   footer,
   panelFields = false,
   minHeightClass,
+  widthClass,
+  onExpand,
+  expandLabel = 'Open full page',
   docked = false,
   closing = false,
   closeLabel,
@@ -48,6 +53,12 @@ export function Sheet({
    * so it does not jump while its content loads (2026-12-30). A literal Tailwind class.
    */
   minHeightClass?: string;
+  /** Optional width override (defaults to 460–560 px range: `max-w-[540px]`). */
+  widthClass?: string;
+  /** Optional callback for expanding the sheet into a full page. */
+  onExpand?: () => void;
+  /** Accessible label for the expand button when `onExpand` is provided. */
+  expandLabel?: string;
   /**
    * Docked on the right of the screen (the Calendar from 1024 px, 2026-12-30): a non-modal panel
    * in the page's flow, no scrim and no focus trap, so the screen next to it stays usable.
@@ -79,6 +90,16 @@ export function Sheet({
         )}
       </div>
     ) : undefined;
+  const headerContent = (
+    <>
+      <div className="flex min-w-0 flex-1 items-center gap-2">{header}</div>
+      {onExpand && (
+        <IconButton aria-label={expandLabel} onClick={onExpand} className="shrink-0">
+          <Maximize2 aria-hidden="true" />
+        </IconButton>
+      )}
+    </>
+  );
   if (docked)
     return (
       <section
@@ -94,10 +115,13 @@ export function Sheet({
           if (onKeyDown) onKeyDown(e, e.key === 'Escape');
           else if (e.key === 'Escape') onRequestClose();
         }}
-        className="sticky top-4 flex max-h-[calc(100dvh-2rem)] w-[400px] shrink-0 flex-col self-start overflow-hidden rounded-xl border border-border-card bg-surface-raised text-ink shadow-lg focus:outline-none"
+        className={cn(
+          'sticky top-4 flex max-h-[calc(100dvh-2rem)] shrink-0 flex-col self-start overflow-hidden rounded-xl border border-border-card bg-surface-raised text-ink shadow-lg focus:outline-none',
+          widthClass ?? 'w-[480px] max-w-[560px]',
+        )}
       >
         <div className="flex min-h-[52px] items-center gap-2 border-b border-border px-5 pb-2 pt-2 text-[13px] text-muted">
-          {header}
+          {headerContent}
         </div>
         {top}
         <div
@@ -118,7 +142,7 @@ export function Sheet({
       title={label}
       hideTitle
       data-sheet=""
-      className={minHeightClass}
+      className={cn(widthClass ?? 'max-w-[540px]', minHeightClass)}
       contentRef={sheetRef as RefObject<HTMLDivElement | null>}
       // the panels focus themselves (the sheet, or the empty panel's title)
       onOpenAutoFocus={(e) => e.preventDefault()}
@@ -141,7 +165,7 @@ export function Sheet({
       }
       header={
         <div className="flex min-h-[52px] items-center gap-2 border-b border-border px-5 pb-2 text-[13px] text-muted max-[600px]:px-edge">
-          {header}
+          {headerContent}
         </div>
       }
       top={top}

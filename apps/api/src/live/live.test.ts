@@ -18,9 +18,9 @@ const U2 = '00000000-0000-4000-8000-0000000000b2';
 describe('SSE formatting', () => {
   it('formats a message as one data line and a blank line', () => {
     expect(formatMessage({ type: 'ready' })).toBe('data: {"type":"ready"}\n\n');
-    const text = formatMessage({ type: 'task.updated', id: T1, spaceId: S1, version: 2 });
+    const text = formatMessage({ type: 'registry.updated', id: T1, spaceId: S1, version: 2 });
     expect(text.split('\n')).toEqual([
-      `data: ${JSON.stringify({ type: 'task.updated', id: T1, spaceId: S1, version: 2 })}`,
+      `data: ${JSON.stringify({ type: 'registry.updated', id: T1, spaceId: S1, version: 2 })}`,
       '',
       '',
     ]);
@@ -51,7 +51,7 @@ function setup(db: Db = {}, maxPerUser?: number) {
 }
 
 const task = (spaceId: string, version = 1) =>
-  ({ type: 'task.updated', id: T1, spaceId, version }) as const;
+  ({ type: 'registry.updated', id: T1, spaceId, version }) as const;
 
 describe('LiveRegistry', () => {
   it('adds and removes streams; the sixth stream of a user is 429 too_many_streams', () => {
@@ -79,10 +79,10 @@ describe('LiveRegistry', () => {
     const sub = registry.add(U1, { send: (m) => sent.push(m), end: vi.fn() });
     sub.spaces = new Map([[S1, 'viewer']]);
     const msgs = [
-      { type: 'project.created', id: T1, spaceId: S1, version: 1 },
-      { type: 'area.updated', id: T1, spaceId: S1, version: 2 },
-      { type: 'folder.deleted', id: T1, spaceId: S1, version: 3 },
-      { type: 'folder.restored', id: T1, spaceId: S1, version: 4 },
+      { type: 'registry.created', id: T1, spaceId: S1, version: 1 },
+      { type: 'calendar.updated', id: T1, spaceId: S1, version: null },
+      { type: 'task_status.deleted', id: T1, spaceId: S1, version: null },
+      { type: 'task_instance.updated', id: T1, spaceId: S1, version: 2 },
     ];
     for (const m of msgs) await registry.notify(JSON.stringify(m));
     expect(sent).toEqual(msgs);
@@ -116,18 +116,18 @@ describe('LiveRegistry', () => {
     const { registry, open } = setup();
     const a = open(U1, { [S1]: 'viewer' });
     const b = open(U2, { [S2]: 'owner' });
-    const msg = { type: 'task.created', id: T1, spaceId: S1, version: 1 } as const;
+    const msg = { type: 'registry.created', id: T1, spaceId: S1, version: 1 } as const;
     await registry.notify(JSON.stringify(msg));
     expect(a.sent).toEqual([msg]);
     expect(b.sent).toEqual([]);
   });
 
-  it('delivers document.content to every member of its space (viewers too), not to others', async () => {
+  it('delivers registry.content to every member of its space (viewers too), not to others', async () => {
     const { registry, open } = setup();
     const a = open(U1, { [S1]: 'viewer' });
     const b = open(U2, { [S2]: 'owner' });
     const msg = {
-      type: 'document.content',
+      type: 'registry.content',
       id: T1,
       spaceId: S1,
       contentUpdatedAt: '2026-12-11T10:00:00.000Z',
@@ -142,7 +142,7 @@ describe('LiveRegistry', () => {
     const a = open(U1, { [S1]: 'owner' });
     await registry.notify('{"type":"bogus"}');
     await registry.notify('not json');
-    await registry.notify(JSON.stringify({ type: 'document.content', id: T1, spaceId: S1 }));
+    await registry.notify(JSON.stringify({ type: 'registry.content', id: T1, spaceId: S1 }));
     expect(a.sent).toEqual([]);
   });
 
@@ -252,7 +252,7 @@ describe('LiveRegistry', () => {
     await registry.dispatch(added);
     expect(loadSpaces).toHaveBeenCalledWith(U1);
     expect(a.sent).toEqual([added]);
-    const change = { type: 'task.created', id: T1, spaceId: S1, version: 1 } as const;
+    const change = { type: 'registry.created', id: T1, spaceId: S1, version: 1 } as const;
     await registry.dispatch(change);
     expect(a.sent).toEqual([added, change]);
   });

@@ -1,5 +1,101 @@
 # Changelog
 
+## 2027-01-02 · Stage 3 — Design System (`@organizer/tokens`), Visual Primitives, API/Live Layer, AppShell, and Unified `EntityView`
+
+Not committed yet.
+
+**Changes**
+
+- **`@organizer/tokens` (`packages/tokens`):**
+  - Refined Calm Light and Calm Dark surfaces, borders, and inks for a Notion + Linear-inspired strict PARA aesthetic while preserving all 4 modes (`calm`/`vivid` × `light`/`dark`), and added `--tk-font-mono` / `--font-mono`.
+  - Added semantic task status category tokens (`status-{open,in-progress,done,skipped}` + `status-*-bg`) and calendar color tokens (`cal-{cobalt,rose,emerald,amber,plum,teal,slate}` + `cal-*-bg`) with full WCAG contrast coverage (`contrast.ts`) and regenerated `tokens.css` / `theme.css`.
+- **Web API & Live Updates (`apps/web/src/api/`, `apps/web/src/live/`):**
+  - Kept auth, `useSession()`, and space/user hooks intact; replaced old per-kind hooks with unified TanStack Query hooks for `registry` entities (`entities.ts`), calendars & agenda (`calendars.ts`), task statuses/instances/execution logs/time logs (`tasks.ts`), and `entity_links` (`links.ts`), plus unified query keys (`keys.ts`).
+  - Updated `live.ts` to invalidate the new query keys for `registry.*`, `registry.content`, `calendar.*`, `task_status.*`, `task_instance.*`, and `link.*` SSE events.
+- **Visual Primitives (`apps/web/src/components/ui/`, `apps/web/src/stories/`):**
+  - Added/aligned `Sheet` (460–560 px with Expand button), `Popover` (`z-[60]`), `Button` / `IconButton`, `PageHeader`, `Breadcrumbs`, `SegmentedControl`, `TreeNav`, `CommandPalette`, `EntityRow`, `EntityCard`, `PropertyRow` / `AddPropertyButton`, `StatusPill`, `AvatarStack`, `CalendarDot`, `EmptyState` / `Skeleton`, `InlineTitle` (autosave + Esc revert + 409 conflict handling), `StatusSelect`, `RepeatPicker`, `FilterBar`, `CalendarList` (with `surface="sidebar"` tokens), `CalendarGrid`, `MonthGrid`, `EventBlock`, `TimeLogWidget` (with `disabled` support), and `PresenceAvatars` / `SyncBadge`, with unit tests (`primitives.test.tsx`) and Storybook a11y stories (`CalendarPrimitives.stories.tsx`).
+- **`AppShell`, Two-Section `Sidebar`, Unified `EntityView`, and Routes (`apps/web/src/`):**
+  - Rebuilt `Sidebar` with **Work / PARA** (Inbox, Projects, Areas, Resources, Tasks, Task Logs), **Calendar** (Agenda, Calendar, connected `CalendarList` with per-user visibility toggles + Tasks layer toggle), and footer utilities (Search `Cmd+K`, Activity, Archive, Trash, Space Settings, User Settings, `SpaceSwitcher`, `+ New`).
+  - Rebuilt `AppShell` with responsive mobile drawer, `Cmd+\` collapse toggle, and `Cmd+K` `CommandPalette`.
+  - Built unified `EntityView` (Sheet + full-page `/s/:spaceId/e/:entityId` via `EntityPage.tsx`) supporting any `registry` entity role, `InlineTitle`, PARA role & `entity_links`, Project/Task/Calendar traits, revisions History panel, and lazy-initialized BlockNote/Yjs editor (read-only for viewers and archived entities).
+  - Wired Stage 3 routes in `routes.tsx` with `PlaceholderPage` stubs for Stage 4 full screens and removed obsolete Stage 1–2 per-kind pages/hooks.
+
+**Verified**
+
+- `npm --prefix packages/tokens test` — exit 0 (`Test Files 1 passed (1)`, `Tests 272 passed (272)`, wall time `331ms`)
+- `npm --prefix apps/web run typecheck` — exit 0
+- `npm --prefix apps/web run build` — exit 0 (`✓ built in 1.43s`)
+- `npm --prefix apps/web test` — exit 0 (`Test Files 40 passed (40)`, `Tests 316 passed (316)`, wall time `16.86s`, including `source-rules.test.ts` confirming zero raw hex colors in `apps/web/src`)
+- `npm --prefix apps/web run build-storybook` — exit 0 (`Vite ✓ built in 2.89s`)
+- `npm --prefix apps/web run test-storybook` — exit 0 (`Test Files 18 passed (18)`, `Tests 72 passed (72)`, wall time `9.82s`)
+- `npm run lint` — exit 0 (`0 errors, 0 warnings`)
+- `npm run format:check` — exit 0 (`All matched files use Prettier code style!`)
+
+**Open**
+
+- Stage 4 will rebuild the full screens (Inbox, Projects, Areas, Resources, Tasks, Task Logs, Agenda, Calendar, Activity, Search, Archive, Trash, Space Settings) currently routed to `PlaceholderPage`.
+
+## 2027-01-02 · Stage 2 — Update `@organizer/shared`, `@organizer/api`, and `@organizer/collab` for unified `registry` schema
+
+Not committed yet.
+
+**Changes**
+
+- **`@organizer/shared` (`packages/shared`):**
+  - Replaced old per-kind entity schemas (`para.ts`, `task-log.ts`) with unified `RegistryEntity`, `Calendar`, `CalendarUserSettings`, `TaskStatus`, `TaskInstance`, `TaskExecutionLog`, `TaskTimeLog`, `EntityLink`, `Revision`, `ActivityEntry`, and request/response schemas (`content.ts`, `calendar.ts`, `agenda.ts`, `tasks.ts`, `links.ts`, `activity.ts`, `archive.ts`, `trash.ts`, `search.ts`).
+  - Updated SSE payloads (`live.ts`: `registry.*`, `calendar.*`, `task_status.*`, `task_instance.*`, `link.*`, `registry.content`) and `createApiClient` (`client.ts`) with typed methods for all new endpoints.
+- **`@organizer/collab` (`apps/collab`):**
+  - Updated `db.ts`, `collab.ts`, and `collab.db.test.ts` to call the `registry`-based `collab_*` SQL functions (`content_yjs`, `content_text`), seed/restore via `textToBlocks`, and handle `registry.*`, `member.*`, and `space.deleted` notifications.
+- **`@organizer/api` (`apps/api`):**
+  - Kept auth, user resolution, `withUserTx`, spaces, members, invites, and account deletion intact; added unified routes for `registry` entities (`/api/spaces/:spaceId/entities`, `/api/entities/:id`, move/archive/unarchive/delete/restore/delete-forever, revisions), calendars & settings & calendar view & agenda & occurrences, task statuses/instances/complete/undo/execution-logs/time-logs, `entity_links`, search, activity, archive, trash, and resolve.
+  - Updated `maintenance/recompute-events.ts` and `routes/spaces.ts` (`revisions` conflict lookup); replaced obsolete per-kind route/content/test files with unified `registry.db.test.ts` and `content/registry.test.ts`.
+- **`db/schema.sql` & `db/migrations/0001_baseline.sql`:**
+  - Restored `-- ---------------------------------------------------------------- roles` marker for `@organizer/db/test-roles`, emitted `registry.archived`/`registry.unarchived` in `notify_change()`, preserved `null` `created_by` on automatic collab checkpoints in `write_revision()`, added version upper-bound check in `collab_load_content_at()`, and added `notify_member()` trigger on `space_members`.
+
+**Verified**
+
+- `pnpm --filter @organizer/shared test` — exit 0 (`Test Files 17 passed (17)`, `Tests 110 passed (110)`, wall time `2.096s`)
+- `pnpm --filter @organizer/api test` (with `DB_TEST_ADMIN_URL` against PostgreSQL 16) — exit 0 (`Test Files 18 passed (18)`, `Tests 244 passed (244)`, wall time `6.676s`)
+- `pnpm --filter @organizer/collab test` (with `DB_TEST_ADMIN_URL` against PostgreSQL 16) — exit 0 (`Test Files 4 passed (4)`, `Tests 47 passed (47)`, wall time `21.520s`)
+- `pnpm build:api` — exit 0 (`Built dist/server.js`, wall time `1.134s`)
+- `pnpm build:collab` — exit 0 (`Built dist/server.js`, wall time `1.172s`)
+- `pnpm --filter @organizer/shared typecheck` — exit 0 (wall time `2.926s`)
+- `pnpm --filter @organizer/api typecheck` — exit 0 (wall time `5.904s`)
+- `pnpm --filter @organizer/collab typecheck` — exit 0 (wall time `6.020s`)
+- `eslint packages/shared/src apps/api/src apps/collab/src` — exit 0 (wall time `2.782s`)
+- `pnpm format:check` — exit 0 (`All matched files use Prettier code style!`, wall time `10.528s`)
+
+**Open**
+
+- Subsequent stages will update `apps/web` to use the new `@organizer/shared` schemas and API endpoints.
+- Non-blocking reviewer note: align `GET /api/entities/:id/instances` cursor tuple to `(occurrence_index, id)` in a follow-up.
+
+## 2027-01-02 · Stage 1 — Clean-slate database redesign (`registry`, calendars, task statuses & instances)
+
+Not committed yet.
+
+**Changes**
+
+- Removed historical migrations `db/migrations/0002_hardening.sql` … `0017_task_log.sql` and created a clean-slate `db/migrations/0001_baseline.sql` with a matching `db/schema.sql` snapshot.
+- Preserved roles (`organizer_app`, `organizer_auth`, `organizer_collab`), strict RLS on all 20 tables, column-level `INSERT`/`UPDATE` grants (no `DELETE` on content tables for `organizer_app`), and the identity/space/invite/`delete_account()` subsystem.
+- Added Google Calendar-style `calendars` (with auto-seeded default calendar per space and partial unique default index) and per-user `calendar_user_settings`.
+- Replaced `entities`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `inbox_entries`, and the `dormant` mechanism with a single unified `registry` table supporting PARA roles, hierarchy (`parent_id` with cycle and depth > 20 triggers), collab document fields (`content_yjs`, `content_text`, generated `has_doc`), task definitions, calendar event fields/indexes, project fields, and lifecycle columns; updated `collab_*` functions to operate directly on `registry`.
+- Added `task_statuses` (auto-seeded 4 defaults per space, last-in-category delete protection, `on delete restrict`), `task_instances` (status transition triggers, `complete_task_instance` with optional next-instance spawn & assignee copy, `undo_task_instance_completion`), `task_instance_assignees` (membership check on insert, former-member retention), append-only `task_execution_logs`, and `task_time_logs` (generated `duration_seconds`, optional 1-to-1 `event_entity_id`).
+- Replaced `project_areas` and `item_links` with `entity_links` (live-endpoint validation and `link_log`); kept `revisions`, `restore_marks`, `undo_marks`, and `system_marks`; removed `kind_marks` and `entity_meta_changes`.
+- Rewrote `db/tests.sql` to cover all new tables, triggers, RLS policies, column-level grants, `collab_*` functions, and `delete_account()`.
+- Regenerated `packages/db/src/types.ts` via `pnpm db:codegen`.
+
+**Verified**
+
+- `pnpm db:test` (exit 0; `NOTICE: ALL STAGE 1 DATABASE TESTS PASSED`; 2.040s)
+- `pnpm db:check-snapshot` (exit 0; `snapshot ok: db/schema.sql equals db/migrations`; 2.710s)
+- `pnpm db:codegen` (exit 0; regenerated `packages/db/src/types.ts`; 2.519s)
+- `pnpm format:check` (exit 0; `All matched files use Prettier code style!`; 12.464s)
+
+**Open**
+
+- Subsequent stages will update `apps/api`, `apps/collab`, and `apps/web` to use the new schema.
+
 ## 2027-01-02 · Fix TaskLogs.stories.tsx for TaskLogEntry API
 
 Not committed yet.

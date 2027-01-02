@@ -1,12 +1,22 @@
 import {
   AlreadyMemberResponse,
   BlockingSpace,
-  ConflictResponse,
   InviteEmailMismatchResponse,
-  ParentTrashedResponse,
   SoleOwnerResponse,
 } from '@organizer/shared';
 import { z } from 'zod';
+
+const ConflictResponse = z.object({
+  error: z.literal('conflict'),
+  current: z.unknown(),
+  conflictingFields: z.array(z.string()),
+});
+
+const ParentTrashedResponse = z.object({
+  error: z.literal('parent_trashed'),
+  folderId: z.uuid().optional(),
+  folderTitle: z.string().optional(),
+});
 
 /** An error the API answers with `status` and body `{"error": code, ...extra}`. */
 export class ApiError extends Error {

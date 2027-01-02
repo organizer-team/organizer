@@ -1,4 +1,4 @@
-import type { ColorToken } from './colors.ts';
+import { calendarColorNames, taskStatusCategories, type ColorToken } from './colors.ts';
 
 function channel(value: number): number {
   const c = value / 255;
@@ -74,6 +74,46 @@ export const contrastPairs: readonly ContrastPair[] = [
   { fg: 'focus-ring', bg: 'surface', min: UI, use: 'focus ring' },
   { fg: 'focus-ring', bg: 'surface-raised', min: UI, use: 'focus ring on cards' },
   { fg: 'sidebar-focus-ring', bg: 'sidebar', min: UI, use: 'focus ring in the sidebar' },
+  ...taskStatusCategories.flatMap((cat): ContrastPair[] => [
+    {
+      fg: `status-${cat}`,
+      bg: `status-${cat}-bg`,
+      min: TEXT,
+      use: `task status pill (${cat})`,
+    },
+    {
+      fg: `status-${cat}`,
+      bg: 'surface',
+      min: UI,
+      use: `task status dot/icon on surface (${cat})`,
+    },
+    {
+      fg: `status-${cat}`,
+      bg: 'surface-raised',
+      min: UI,
+      use: `task status dot/icon on card (${cat})`,
+    },
+  ]),
+  ...calendarColorNames.flatMap((cal): ContrastPair[] => [
+    {
+      fg: `cal-${cal}`,
+      bg: `cal-${cal}-bg`,
+      min: TEXT,
+      use: `calendar event chip (${cal})`,
+    },
+    {
+      fg: `cal-${cal}`,
+      bg: 'surface',
+      min: UI,
+      use: `calendar dot/bar on surface (${cal})`,
+    },
+    {
+      fg: `cal-${cal}`,
+      bg: 'surface-raised',
+      min: UI,
+      use: `calendar dot/bar on card (${cal})`,
+    },
+  ]),
 ];
 
 /**

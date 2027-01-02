@@ -6,10 +6,7 @@
 
 import type { ColumnType } from 'kysely';
 
-export type EntityKind = 'area' | 'document' | 'event' | 'folder' | 'inbox' | 'project' | 'task';
-
-export type EntityType =
-  'area' | 'document' | 'event' | 'folder' | 'inbox' | 'project' | 'space' | 'task';
+export type EntityType = 'registry' | 'space';
 
 export type Generated<T> =
   T extends ColumnType<infer S, infer I, infer U>
@@ -17,8 +14,6 @@ export type Generated<T> =
     : ColumnType<T, T | undefined, T>;
 
 export type Int8 = ColumnType<string, bigint | number | string, bigint | number | string>;
-
-export type ItemHome = 'calendar' | 'inbox' | 'resources' | 'tasks';
 
 export type Json = JsonValue;
 
@@ -32,9 +27,9 @@ export type JsonPrimitive = boolean | number | string | null;
 
 export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
-export type ProjectStatus = 'active' | 'completed';
+export type ParaRoleEnum = 'area' | 'inbox' | 'project' | 'resource';
 
-export type RepeatMode = 'ask' | 'by_schedule' | 'from_completion';
+export type ProjectStatusEnum = 'active' | 'completed';
 
 export type RevisionOp = 'create' | 'delete' | 'restore' | 'update';
 
@@ -42,31 +37,34 @@ export type RevisionSource = 'checkpoint' | 'manual' | 'system' | 'user';
 
 export type SpaceRole = 'editor' | 'owner' | 'viewer';
 
-export type TaskLogKind = 'completion' | 'period_closed' | 'status' | 'time';
+export type TaskRepeatMode = 'ask' | 'by_schedule' | 'from_completion';
 
-export type TaskStatus = 'done' | 'in_progress' | 'todo';
-
-export type TaskTimeSource = 'event' | 'manual' | 'timer';
+export type TaskStatusCategory = 'done' | 'in_progress' | 'open' | 'skipped';
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
-export interface Areas {
-  activity_at: Generated<Timestamp>;
-  archived_at: Timestamp | null;
-  archived_by: string | null;
-  column: Generated<number>;
+export interface Calendars {
+  color: Generated<string>;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
-  description: Generated<string>;
   id: Generated<string>;
+  is_default: Generated<boolean>;
+  name: string;
   position: Generated<string>;
   space_id: string;
-  title: string;
+  timezone: Generated<string>;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
-  version: Generated<number>;
+}
+
+export interface CalendarUserSettings {
+  calendar_id: string;
+  color_override: string | null;
+  is_visible: Generated<boolean>;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
 }
 
 export interface DeletedAccounts {
@@ -74,157 +72,14 @@ export interface DeletedAccounts {
   keycloak_sub: string;
 }
 
-export interface Documents {
-  archived_at: Timestamp | null;
-  archived_by: string | null;
-  content: Generated<Json>;
-  content_updated_at: Timestamp | null;
+export interface EntityLinks {
   created_at: Generated<Timestamp>;
   created_by: string | null;
-  deleted_at: Timestamp | null;
-  deleted_by: string | null;
-  dormant: Generated<boolean>;
-  folder_id: string | null;
-  has_unversioned_changes: Generated<boolean>;
-  home: Generated<ItemHome>;
-  home_changed_at: Generated<Timestamp>;
-  id: Generated<string>;
-  /**
-   * Reserved, not used by the API; clients must not display or write it.
-   */
-  is_pinned: Generated<boolean>;
-  /**
-   * Reserved, not used by the API; clients must not display or write it.
-   */
-  labels: Generated<string[]>;
-  plain_text: Generated<string>;
-  position: Generated<string>;
-  space_id: string;
-  unversioned_contributor_ids: Generated<string[]>;
-  updated_at: Generated<Timestamp>;
-  updated_by: string | null;
-  version: Generated<number>;
-  /**
-   * Yjs update (Y.encodeStateAsUpdate) of the document; the BlockNote XML fragment is named "blocknote".
-   */
-  ydoc: Buffer | null;
-}
-
-export interface Entities {
-  created_at: Generated<Timestamp>;
-  description: Generated<string>;
-  id: Generated<string>;
-  kind: EntityKind;
-  kind_changed_at: Timestamp | null;
-  space_id: string;
-  title: Generated<string>;
-  version: Generated<number>;
-}
-
-export interface EntityMetaChanges {
-  entity_id: string;
-  old_description: string;
-  old_title: string;
-  txid: Int8;
-}
-
-export interface Events {
-  all_day: Generated<boolean>;
-  archived_at: Timestamp | null;
-  archived_by: string | null;
-  /**
-   * Reserved, not used by the API; clients must not display or write it.
-   */
-  attendee_ids: Generated<string[]>;
-  created_at: Generated<Timestamp>;
-  created_by: string | null;
-  deleted_at: Timestamp | null;
-  deleted_by: string | null;
-  dormant: Generated<boolean>;
-  end_at: Timestamp;
-  end_date: string | null;
-  end_local: string | null;
-  exceptions: Generated<Json>;
-  folder_id: string | null;
-  home: Generated<ItemHome>;
-  home_changed_at: Generated<Timestamp>;
-  id: Generated<string>;
-  /**
-   * Reserved, not used by the API; clients must not display or write it.
-   */
-  labels: Generated<string[]>;
-  location: string | null;
-  position: Generated<string>;
-  recurrence_end_at: Timestamp | null;
-  /**
-   * Reserved, not used by the API; clients must not display or write it.
-   */
-  reminders: Generated<number[]>;
-  rrule: string | null;
-  space_id: string;
-  start_at: Timestamp;
-  start_date: string | null;
-  start_local: string | null;
-  timezone: Generated<string>;
-  updated_at: Generated<Timestamp>;
-  updated_by: string | null;
-  version: Generated<number>;
-}
-
-export interface Folders {
-  archived_at: Timestamp | null;
-  archived_by: string | null;
-  created_at: Generated<Timestamp>;
-  created_by: string | null;
-  deleted_at: Timestamp | null;
-  deleted_by: string | null;
-  id: Generated<string>;
-  parent_id: string | null;
-  position: Generated<string>;
-  space_id: string;
-  title: string;
-  updated_at: Generated<Timestamp>;
-  updated_by: string | null;
-  version: Generated<number>;
-}
-
-export interface InboxEntries {
-  archived_at: Timestamp | null;
-  archived_by: string | null;
-  created_at: Generated<Timestamp>;
-  created_by: string | null;
-  deleted_at: Timestamp | null;
-  deleted_by: string | null;
-  dormant: Generated<boolean>;
-  folder_id: string | null;
-  home: Generated<ItemHome>;
-  home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
   position: Generated<string>;
+  source_id: string;
   space_id: string;
-  updated_at: Generated<Timestamp>;
-  updated_by: string | null;
-  version: Generated<number>;
-}
-
-export interface ItemLinks {
-  area_id: string | null;
-  created_at: Generated<Timestamp>;
-  created_by: ColumnType<string | null, never, never>;
-  folder_id: string | null;
-  id: Generated<string>;
-  item_id: string;
-  position: Generated<string>;
-  project_id: string | null;
-  space_id: string;
-}
-
-export interface KindMarks {
-  entity_id: string;
-  from_home: ItemHome;
-  from_kind: EntityKind;
-  txid: Int8;
-  vals: Generated<Json>;
+  target_id: string;
 }
 
 export interface LinkLog {
@@ -233,41 +88,54 @@ export interface LinkLog {
   id: ColumnType<string, never, never>;
   link_id: string;
   op: string;
-  owner_id: string;
-  owner_type: EntityType;
+  source_id: string;
   space_id: string;
   target_id: string;
-  target_type: EntityType;
 }
 
-export interface ProjectAreas {
-  area_id: string;
-  area_position: Generated<string>;
-  created_at: Generated<Timestamp>;
-  created_by: ColumnType<string | null, never, never>;
-  id: Generated<string>;
-  project_id: string;
-  project_position: Generated<string>;
-  space_id: string;
-}
-
-export interface Projects {
+export interface Registry {
   activity_at: Generated<Timestamp>;
+  all_day: Generated<boolean>;
   archived_at: Timestamp | null;
   archived_by: string | null;
+  calendar_id: string | null;
   column: Generated<number>;
-  completed_at: Timestamp | null;
+  content_text: string | null;
+  content_updated_at: Timestamp | null;
+  content_yjs: Buffer | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deadline: string | null;
+  default_assignee_ids: Generated<string[]>;
   deleted_at: Timestamp | null;
   deleted_by: string | null;
   description: Generated<string>;
+  end_at: Timestamp | null;
+  end_date: string | null;
+  end_local: Timestamp | null;
+  exceptions: Generated<Json>;
+  has_doc: Generated<boolean | null>;
+  has_unversioned_changes: Generated<boolean>;
+  home_changed_at: Generated<Timestamp>;
   id: Generated<string>;
+  is_task: Generated<boolean>;
+  location: string | null;
+  para_role: Generated<ParaRoleEnum>;
+  parent_id: string | null;
   position: Generated<string>;
+  project_status: ProjectStatusEnum | null;
+  recurrence_end_at: Timestamp | null;
+  repeat_mode: Generated<TaskRepeatMode>;
+  repeat_rule: string | null;
+  repeat_start: string | null;
+  rrule: string | null;
   space_id: string;
-  status: Generated<ProjectStatus>;
+  start_at: Timestamp | null;
+  start_date: string | null;
+  start_local: Timestamp | null;
+  timezone: string | null;
   title: string;
+  unversioned_contributor_ids: Generated<string[]>;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
   version: Generated<number>;
@@ -295,6 +163,7 @@ export interface Revisions {
   snapshot: Json;
   source: Generated<RevisionSource>;
   space_id: string;
+  undid_version: number | null;
   version: number;
 }
 
@@ -346,76 +215,69 @@ export interface SystemMarks {
   txid: Int8;
 }
 
-export interface TaskCompletionStats {
-  completion_id: string | null;
-  entries: number | null;
-  seconds: Int8 | null;
-}
-
-export interface TaskLog {
-  before_state: Json | null;
-  completion_id: string | null;
-  created_at: Generated<Timestamp>;
-  due_date: string | null;
-  duration_seconds: Generated<number | null>;
-  ended_at: Timestamp | null;
-  event_id: string | null;
-  from_status: TaskStatus | null;
-  id: Generated<string>;
-  kind: TaskLogKind;
-  next_due_date: string | null;
-  note: Generated<string>;
-  occurred_at: Generated<Timestamp>;
-  source: TaskTimeSource | null;
+export interface TaskExecutionLogs {
+  changed_at: Generated<Timestamp>;
+  changed_by: string | null;
+  entity_id: string;
+  from_status_id: string | null;
+  id: Generated<Int8>;
+  instance_id: string;
+  note: string | null;
   space_id: string;
-  started_at: Timestamp | null;
-  task_id: string;
-  task_version: number | null;
-  to_status: TaskStatus | null;
-  updated_at: Generated<Timestamp>;
-  user_id: string | null;
-  voided_at: Timestamp | null;
-  voided_by: string | null;
+  to_status_id: string;
 }
 
-export interface TaskLogStats {
-  completions: number | null;
-  last_completed_at: Timestamp | null;
-  task_id: string | null;
-  total_seconds: Int8 | null;
-  unlinked_seconds: Int8 | null;
+export interface TaskInstanceAssignees {
+  assigned_at: Generated<Timestamp>;
+  assigned_by: string | null;
+  instance_id: string;
+  space_id: string;
+  user_id: string;
 }
 
-export interface Tasks {
-  archived_at: Timestamp | null;
-  archived_by: string | null;
-  assignee_id: string | null;
+export interface TaskInstances {
   completed_at: Timestamp | null;
   completed_by: string | null;
   created_at: Generated<Timestamp>;
-  created_by: string | null;
-  deleted_at: Timestamp | null;
-  deleted_by: string | null;
-  dormant: Generated<boolean>;
   due_date: string | null;
-  folder_id: string | null;
-  home: Generated<ItemHome>;
-  home_changed_at: Generated<Timestamp>;
+  entity_id: string;
   id: Generated<string>;
-  /**
-   * Reserved, not used by the API; clients must not display or write it.
-   */
-  labels: Generated<string[]>;
-  position: Generated<string>;
-  priority: Generated<number>;
-  repeat_mode: Generated<RepeatMode>;
-  repeat_rule: string | null;
-  repeat_start: string | null;
+  occurrence_index: Generated<number>;
   space_id: string;
-  status: Generated<TaskStatus>;
+  status_id: string;
   updated_at: Generated<Timestamp>;
-  updated_by: string | null;
   version: Generated<number>;
+}
+
+export interface TaskStatuses {
+  category: TaskStatusCategory;
+  color: Generated<string>;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_default: Generated<boolean>;
+  name: string;
+  position: Generated<string>;
+  space_id: string;
+}
+
+export interface TaskTimeLogs {
+  created_at: Generated<Timestamp>;
+  duration_seconds: Generated<number>;
+  ended_at: Timestamp;
+  entity_id: string;
+  event_entity_id: string | null;
+  id: Generated<string>;
+  instance_id: string | null;
+  note: string | null;
+  space_id: string;
+  started_at: Timestamp;
+  user_id: string;
+}
+
+export interface UndoMarks {
+  entity_id: string;
+  txid: Int8;
+  undid_version: number;
 }
 
 export interface Users {
@@ -433,19 +295,12 @@ export interface Users {
 }
 
 export interface DB {
-  areas: Areas;
+  calendar_user_settings: CalendarUserSettings;
+  calendars: Calendars;
   deleted_accounts: DeletedAccounts;
-  documents: Documents;
-  entities: Entities;
-  entity_meta_changes: EntityMetaChanges;
-  events: Events;
-  folders: Folders;
-  inbox_entries: InboxEntries;
-  item_links: ItemLinks;
-  kind_marks: KindMarks;
+  entity_links: EntityLinks;
   link_log: LinkLog;
-  project_areas: ProjectAreas;
-  projects: Projects;
+  registry: Registry;
   restore_marks: RestoreMarks;
   revisions: Revisions;
   space_former_members: SpaceFormerMembers;
@@ -453,9 +308,11 @@ export interface DB {
   space_members: SpaceMembers;
   spaces: Spaces;
   system_marks: SystemMarks;
-  task_completion_stats: TaskCompletionStats;
-  task_log: TaskLog;
-  task_log_stats: TaskLogStats;
-  tasks: Tasks;
+  task_execution_logs: TaskExecutionLogs;
+  task_instance_assignees: TaskInstanceAssignees;
+  task_instances: TaskInstances;
+  task_statuses: TaskStatuses;
+  task_time_logs: TaskTimeLogs;
+  undo_marks: UndoMarks;
   users: Users;
 }

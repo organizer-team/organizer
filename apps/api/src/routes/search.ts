@@ -1,30 +1,98 @@
 import type { DB } from '@organizer/db';
-import { ResolveBody, ResolveResult, SearchPage, SearchQuery } from '@organizer/shared';
+import { SearchHit, SearchQuery, SearchResponse } from '@organizer/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
-import { resolveItems, search } from '../content/search.js';
-import { parse } from '../content/store.js';
+import { z } from 'zod';
 import { withUserTx } from '../db/with-user-tx.js';
-import { currentUser } from './me.js';
+import { invalidRequest } from '../errors.js';
+import { decodeCursor, toPage } from '../content/cursor.js';
+import { iso, isoRequired } from '../content/registry.js';
 
-/**
- * Global search and batch resolve (para-model i.6, i.7): every space the user is a member of, any
- * role (RLS decides).
- */
+const SearchCursor = z.tuple([z.string(), z.uuid()]);
+
+function escapeLike(q: string): string {
+  return q.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
+
 export function registerSearchRoutes(app: FastifyInstance, db: Kysely<DB>): void {
-  // `GET /api/search?q=&spaceId=&limit=&cursor=`: literal case-insensitive substring of titles (seven
-  // kinds) and the text of documents and inbox entries; trash excluded, archive included with `archived: true`.
   app.get('/api/search', async (request) => {
-    const me = currentUser(request);
-    const q = parse(SearchQuery, request.query);
-    return SearchPage.parse(await withUserTx(db, me.id, (trx) => search(trx, q)));
-  });
+    const parsed = SearchQuery.safeParse(request.query);
+    if (!parsed.success) throw invalidRequest();
+    const query = parsed.data;
+    const cursor = query.cursor ? decodeCursor(query.cursor, SearchCursor) : null;
+    const pattern = `%${escapeLike(query.q)}%`;
 
-  // `POST /api/items/resolve { ids }`: status (and for members the type, title, space) per id.
-  app.post('/api/items/resolve', async (request) => {
-    const me = currentUser(request);
-    const { ids } = parse(ResolveBody, request.body);
-    const items = await withUserTx(db, me.id, (trx) => resolveItems(trx, ids));
-    return ResolveResult.parse({ items });
+    return withUserTx(db, request.user!.id, async (trx) => {
+      let q = trx
+        .selectFrom('registry')
+        .select([
+          'id',
+          'space_id',
+          'parent_id',
+          'para_role',
+          'title',
+          'content_text',
+          'is_task',
+          'calendar_id',
+          'has_doc',
+          'archived_at',
+          'updated_at',
+        ])
+        .where('deleted_at', 'is', null)
+        .where((eb) =>
+          eb.or([eb('title', 'ilike', pattern), eb('content_text', 'ilike', pattern)]),
+        );
+
+      if (!query.includeArchived) {
+        q = q.where('archived_at', 'is', null);
+      }
+      if (query.spaceId) q = q.where('space_id', '=', query.spaceId);
+      if (query.paraRole) q = q.where('para_role', '=', query.paraRole);
+      if (query.isTask !== undefined) q = q.where('is_task', '=', query.isTask);
+      if (query.hasEvent !== undefined) {
+        q = query.hasEvent
+          ? q.where('calendar_id', 'is not', null)
+          : q.where('calendar_id', 'is', null);
+      }
+      if (query.hasDoc !== undefined) q = q.where('has_doc', '=', query.hasDoc);
+
+      if (cursor) {
+        const [updatedAt, id] = cursor;
+        q = q.where((eb) =>
+          eb.or([
+            eb('updated_at', '<', new Date(updatedAt)),
+            eb.and([eb('updated_at', '=', new Date(updatedAt)), eb('id', '<', id)]),
+          ]),
+        );
+      }
+
+      const rows = await q
+        .orderBy('updated_at', 'desc')
+        .orderBy('id', 'desc')
+        .limit(query.limit + 1)
+        .execute();
+
+      return SearchResponse.parse(
+        toPage(
+          rows,
+          query.limit,
+          (r) =>
+            SearchHit.parse({
+              id: r.id,
+              spaceId: r.space_id,
+              parentId: r.parent_id,
+              paraRole: r.para_role,
+              title: r.title,
+              snippet: r.content_text ? r.content_text.slice(0, 200) : null,
+              isTask: r.is_task,
+              hasEvent: r.calendar_id !== null,
+              hasDoc: Boolean(r.has_doc),
+              archivedAt: iso(r.archived_at),
+              updatedAt: isoRequired(r.updated_at),
+            }),
+          (r) => [isoRequired(r.updated_at), r.id],
+        ),
+      );
+    });
   });
 }

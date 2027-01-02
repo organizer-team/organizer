@@ -1,13 +1,15 @@
 import {
   Archive,
   Calendar,
-  createLucideIcon,
+  ClipboardList,
   Clock,
+  createLucideIcon,
   File,
   Folder,
   Hexagon,
   Inbox,
   ListChecks,
+  Settings,
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
@@ -31,33 +33,35 @@ export interface NavSection {
   entries: NavEntry[];
 }
 
-/** The sidebar sections in order (decision 42; Agenda first in Views, 2026-12-29). */
-export const navSections: NavSection[] = [
-  {
-    label: 'Space',
-    entries: [
-      { path: 'inbox', title: 'Inbox', icon: Inbox, empty: 'Nothing in your Inbox yet.' },
-      { path: 'tasks', title: 'Tasks', icon: ListChecks, empty: 'No tasks yet.' },
-      { path: 'projects', title: 'Projects', icon: Folder, empty: 'No projects yet.' },
-      { path: 'areas', title: 'Areas', icon: Hexagon, empty: 'No areas yet.' },
-      { path: 'resources', title: 'Resources', icon: File, empty: 'No resources yet.' },
-    ],
-  },
-  {
-    label: 'Views',
-    entries: [
-      { path: 'agenda', title: 'Agenda', icon: Clock, empty: 'Nothing planned for today.' },
-      { path: 'calendar', title: 'Calendar', icon: Calendar, empty: 'No events yet.' },
-      { path: 'activity', title: 'Activity', icon: ActivityIcon, empty: 'No activity yet.' },
-    ],
-  },
-  {
-    label: 'Storage',
-    entries: [
-      { path: 'archive', title: 'Archive', icon: Archive, empty: 'Nothing archived.' },
-      { path: 'trash', title: 'Trash', icon: Trash2, empty: 'Trash is empty.' },
-    ],
-  },
+export const workNavEntries: NavEntry[] = [
+  { path: 'inbox', title: 'Inbox', icon: Inbox, empty: 'Nothing in your Inbox yet.' },
+  { path: 'projects', title: 'Projects', icon: Folder, empty: 'No projects yet.' },
+  { path: 'areas', title: 'Areas', icon: Hexagon, empty: 'No areas yet.' },
+  { path: 'resources', title: 'Resources', icon: File, empty: 'No resources yet.' },
+  { path: 'tasks', title: 'Tasks', icon: ListChecks, empty: 'No tasks yet.' },
+  { path: 'task-logs', title: 'Task Logs', icon: ClipboardList, empty: 'No task logs yet.' },
 ];
 
-export const navEntries: NavEntry[] = navSections.flatMap((s) => s.entries);
+export const calendarNavEntries: NavEntry[] = [
+  { path: 'agenda', title: 'Agenda', icon: Clock, empty: 'Nothing planned for today.' },
+  { path: 'calendar', title: 'Calendar', icon: Calendar, empty: 'No events yet.' },
+];
+
+export const utilityNavEntries: NavEntry[] = [
+  { path: 'activity', title: 'Activity', icon: ActivityIcon, empty: 'No activity yet.' },
+  { path: 'archive', title: 'Archive', icon: Archive, empty: 'Nothing archived.' },
+  { path: 'trash', title: 'Trash', icon: Trash2, empty: 'Trash is empty.' },
+  { path: 'settings', title: 'Space Settings', icon: Settings, empty: 'Space settings.' },
+];
+
+/** The two primary sidebar sections: Work (PARA + Tasks) and Calendar. */
+export const navSections: NavSection[] = [
+  { label: 'Work', entries: workNavEntries },
+  { label: 'Calendar', entries: calendarNavEntries },
+];
+
+export const navEntries: NavEntry[] = [
+  ...workNavEntries,
+  ...calendarNavEntries,
+  ...utilityNavEntries,
+];

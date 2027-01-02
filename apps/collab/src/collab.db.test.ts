@@ -13,7 +13,6 @@ import {
 } from '@organizer/editor';
 import {
   documentName,
-  textToBlocks,
   textToPlainText,
   type CollabReply,
   type StreamMessage,
@@ -298,38 +297,39 @@ describe.skipIf(!adminUrl)(
       return sp;
     }
 
-    async function newDoc(sp: string, by: string): Promise<string> {
+    async function newDoc(
+      sp: string,
+      by: string,
+      opts?: { paraRole?: string; isTask?: boolean; contentText?: string | null },
+    ): Promise<string> {
       await q(`select set_config('app.user_id', $1, false)`, [by]);
       const { rows } = await q<{ id: string }>(
-        `with _e as (insert into entities (space_id, kind, title) values ($1, 'document', 'Doc') returning id)
-         insert into documents (id, space_id) select _e.id, $1 from _e returning id`,
-        [sp],
+        `insert into registry (space_id, title, para_role, is_task, content_text)
+         values ($1, 'Doc', $2, $3, $4) returning id`,
+        [sp, opts?.paraRole ?? 'resource', opts?.isTask ?? false, opts?.contentText ?? null],
       );
       await q(`select set_config('app.user_id', '', false)`);
       return rows[0]!.id;
     }
 
-    /** Moves `doc` into Resources, folder `inner` inside folder `outer` of space `sp`. */
+    /** Moves `doc` under parent `inner` inside parent `outer` of space `sp`. */
     async function nestedFolder(
       sp: string,
       doc: string,
     ): Promise<{ outer: string; inner: string }> {
       const outer = (
         await q<{ id: string }>(
-          `insert into folders (space_id, title) values ($1, 'Outer') returning id`,
+          `insert into registry (space_id, title) values ($1, 'Outer') returning id`,
           [sp],
         )
       ).rows[0]!.id;
       const inner = (
         await q<{ id: string }>(
-          `insert into folders (space_id, parent_id, title) values ($1, $2, 'Inner') returning id`,
+          `insert into registry (space_id, parent_id, title) values ($1, $2, 'Inner') returning id`,
           [sp, outer],
         )
       ).rows[0]!.id;
-      await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [
-        doc,
-        inner,
-      ]);
+      await q(`update registry set parent_id = $2 where id = $1`, [doc, inner]);
       return { outer, inner };
     }
 
@@ -347,12 +347,12 @@ describe.skipIf(!adminUrl)(
         await q<{
           version: number;
           has_unversioned_changes: boolean;
-          content: unknown[];
-          ydoc: Buffer | null;
+          content_text: string | null;
+          content_yjs: Buffer | null;
           content_updated_at: Date | null;
         }>(
-          `select version, has_unversioned_changes, content, ydoc, content_updated_at
-           from documents where id = $1`,
+          `select version, has_unversioned_changes, content_text, content_yjs, content_updated_at
+           from registry where id = $1`,
           [id],
         )
       ).rows[0]!;
@@ -364,7 +364,7 @@ describe.skipIf(!adminUrl)(
           version: number;
           created_by: string | null;
           contributor_ids: string[];
-          content: unknown[] | null;
+          content: string | null;
           restored_from: number | null;
           source: string;
           op: string;
@@ -376,7 +376,7 @@ describe.skipIf(!adminUrl)(
       ).rows;
 
     const stored = (id: string, text: string) =>
-      waitFor(async () => JSON.stringify((await docRow(id)).content).includes(text));
+      waitFor(async () => ((await docRow(id)).content_text ?? '').includes(text));
 
     beforeAll(async () => {
       const keys = await generateKeyPair('RS256', { extractable: true });
@@ -486,7 +486,7 @@ describe.skipIf(!adminUrl)(
       write(e.doc, 'editor again');
       await stored(t.doc, 'editor again');
       expect(e.text()).not.toContain('viewer text');
-      expect(JSON.stringify((await docRow(t.doc)).content)).not.toContain('viewer text');
+      expect((await docRow(t.doc)).content_text ?? '').not.toContain('viewer text');
       // a fresh client loads the server's state: no viewer text either
       const fresh = await open(url, t.doc, t.owner.token);
       expect(fresh.text()).toContain('editor again');
@@ -572,7 +572,7 @@ describe.skipIf(!adminUrl)(
       clients.push(notUuid);
       expect(notUuid.result).toEqual({ ok: false, reason: 'invalid_document_name' });
       // a soft-deleted document, and a document of a trashed space
-      await q(`update documents set deleted_at = now() where id = $1`, [t.doc]);
+      await q(`update registry set deleted_at = now() where id = $1`, [t.doc]);
       expect((await open(url, t.doc, t.editor.token)).result).toEqual({
         ok: false,
         reason: 'forbidden',
@@ -583,39 +583,39 @@ describe.skipIf(!adminUrl)(
         ok: false,
         reason: 'forbidden',
       });
-      // a document in a subfolder of a trashed folder
+      // a document under a trashed ancestor
       const t3 = await team();
       const inner = await nestedFolder(t3.sp, t3.doc);
-      await q(`update folders set deleted_at = now() where id = $1`, [inner.outer]);
+      await q(`update registry set deleted_at = now() where id = $1`, [inner.outer]);
       expect((await open(url, t3.doc, t3.owner.token)).result).toEqual({
         ok: false,
         reason: 'forbidden',
       });
     });
 
-    it('trashing a folder above the document during a session closes the connection; restoring it allows reconnecting', async () => {
+    it('trashing a parent above the document during a session closes the connection; restoring it allows reconnecting', async () => {
       const { url } = await start();
       const t = await team();
       const { outer } = await nestedFolder(t.sp, t.doc);
       const e = await open(url, t.doc, t.editor.token);
       expect(e.result).toEqual({ ok: true, readOnly: false });
-      await q(`update folders set deleted_at = now() where id = $1`, [outer]);
+      await q(`update registry set deleted_at = now() where id = $1`, [outer]);
       await waitFor(() => e.closed !== null);
       expect(e.closed).toEqual({ reason: 'access_revoked' });
-      await q(`update folders set deleted_at = null where id = $1`, [outer]);
+      await q(`update registry set deleted_at = null where id = $1`, [outer]);
       expect((await open(url, t.doc, t.editor.token)).result).toEqual({
         ok: true,
         readOnly: false,
       });
     });
 
-    it('moving the document under a trashed folder closes its connections; other documents stay open', async () => {
+    it('moving the document under a trashed parent closes its connections; other documents stay open', async () => {
       const { url } = await start();
       const t = await team();
       const other = await newDoc(t.sp, t.owner.id);
       const trashed = (
         await q<{ id: string }>(
-          `insert into folders (space_id, title, deleted_at) values ($1, 'Bin', now()) returning id`,
+          `insert into registry (space_id, title, deleted_at) values ($1, 'Bin', now()) returning id`,
           [t.sp],
         )
       ).rows[0]!.id;
@@ -625,28 +625,25 @@ describe.skipIf(!adminUrl)(
         { ok: true, readOnly: false },
         { ok: true, readOnly: false },
       ]);
-      // a plain metadata change (document.updated) keeps an accessible connection open
-      await q(`update entities set title = 'Renamed' where id = $1`, [t.doc]);
+      // a plain metadata change (registry.updated) keeps an accessible connection open
+      await q(`update registry set title = 'Renamed' where id = $1`, [t.doc]);
       await new Promise((r) => setTimeout(r, 300));
       expect(e.closed).toBeNull();
-      await q(`update documents set home = 'resources', folder_id = $2 where id = $1`, [
-        t.doc,
-        trashed,
-      ]);
+      await q(`update registry set parent_id = $2 where id = $1`, [t.doc, trashed]);
       await waitFor(() => e.closed !== null);
       expect(e.closed).toEqual({ reason: 'access_revoked' });
       await new Promise((r) => setTimeout(r, 300));
       expect(o.closed).toBeNull();
     });
 
-    it('trashing a folder, or moving it under a trashed folder, closes the connections below it only', async () => {
+    it('trashing a parent, or moving it under a trashed parent, closes the connections below it only', async () => {
       const { url } = await start();
       const t = await team();
       const outside = await newDoc(t.sp, t.owner.id);
       const { outer } = await nestedFolder(t.sp, t.doc);
       const bin = (
         await q<{ id: string }>(
-          `insert into folders (space_id, title, deleted_at) values ($1, 'Bin', now()) returning id`,
+          `insert into registry (space_id, title, deleted_at) values ($1, 'Bin', now()) returning id`,
           [t.sp],
         )
       ).rows[0]!.id;
@@ -656,17 +653,17 @@ describe.skipIf(!adminUrl)(
         { ok: true, readOnly: false },
         { ok: true, readOnly: false },
       ]);
-      // moving the folder under a trashed folder (folder.updated)
-      await q(`update folders set parent_id = $2 where id = $1`, [outer, bin]);
+      // moving the parent under a trashed parent (registry.updated)
+      await q(`update registry set parent_id = $2 where id = $1`, [outer, bin]);
       await waitFor(() => e.closed !== null);
       expect(e.closed).toEqual({ reason: 'access_revoked' });
       await new Promise((r) => setTimeout(r, 300));
       expect(o.closed).toBeNull();
-      // back to the root: reconnect; then trash the folder itself (folder.deleted)
-      await q(`update folders set parent_id = null where id = $1`, [outer]);
+      // back to the root: reconnect; then trash the parent itself (registry.deleted)
+      await q(`update registry set parent_id = null where id = $1`, [outer]);
       const e2 = await open(url, t.doc, t.editor.token);
       expect(e2.result).toEqual({ ok: true, readOnly: false });
-      await q(`update folders set deleted_at = now() where id = $1`, [outer]);
+      await q(`update registry set deleted_at = now() where id = $1`, [outer]);
       await waitFor(() => e2.closed !== null);
       expect(e2.closed).toEqual({ reason: 'access_revoked' });
       expect(o.closed).toBeNull();
@@ -680,52 +677,52 @@ describe.skipIf(!adminUrl)(
       write(e.doc, 'before');
       await stored(t.doc, 'before');
       await waitFor(() => o.text().includes('before'));
-      await q(`update documents set archived_at = now() where id = $1`, [t.doc]);
-      await sleep(400); // the document.archived recheck
+      await q(`update registry set archived_at = now() where id = $1`, [t.doc]);
+      await sleep(400); // the registry.archived recheck
       write(e.doc, 'during');
       await sleep(600); // more than the store debounce
       expect(e.closed).toBeNull();
       expect(o.closed).toBeNull();
       expect(o.text()).not.toContain('during');
-      expect(JSON.stringify((await docRow(t.doc)).content)).not.toContain('during');
+      expect((await docRow(t.doc)).content_text ?? '').not.toContain('during');
       // a new connection to an archived document is read-only, also for the owner
       expect((await open(url, t.doc, t.owner.token)).result).toEqual({ ok: true, readOnly: true });
       // not even the owner can checkpoint while archived
       const from = o.replies.length;
       o.send({ type: 'checkpoint' });
       expect(await o.reply(from)).toEqual({ type: 'error', code: 'forbidden' });
-      await q(`update documents set archived_at = null where id = $1`, [t.doc]);
-      await sleep(400); // the document.unarchived recheck
+      await q(`update registry set archived_at = null where id = $1`, [t.doc]);
+      await sleep(400); // the registry.unarchived recheck
       write(o.doc, 'after');
       await stored(t.doc, 'after');
       expect(o.closed).toBeNull();
     });
 
-    it('archiving a folder above the document makes its connections read-only; other documents stay writable', async () => {
+    it('archiving a parent above the document makes its connections read-only; other documents stay writable', async () => {
       const { url } = await start();
       const t = await team();
       const other = await newDoc(t.sp, t.owner.id);
       const { outer } = await nestedFolder(t.sp, t.doc);
       const e = await open(url, t.doc, t.editor.token);
       const x = await open(url, other, t.editor.token);
-      await q(`update folders set archived_at = now() where id = $1`, [outer]);
-      await sleep(400); // the folder.archived recheck
+      await q(`update registry set archived_at = now() where id = $1`, [outer]);
+      await sleep(400); // the registry.archived recheck
       write(e.doc, 'hidden');
       write(x.doc, 'elsewhere');
       await stored(other, 'elsewhere');
       await sleep(300);
       expect(e.closed).toBeNull();
-      expect(JSON.stringify((await docRow(t.doc)).content)).not.toContain('hidden');
+      expect((await docRow(t.doc)).content_text ?? '').not.toContain('hidden');
       expect((await open(url, t.doc, t.editor.token)).result).toEqual({ ok: true, readOnly: true });
-      await q(`update folders set archived_at = null where id = $1`, [outer]);
-      await sleep(400); // the folder.unarchived recheck
+      await q(`update registry set archived_at = null where id = $1`, [outer]);
+      await sleep(400); // the registry.unarchived recheck
       const fresh = await open(url, t.doc, t.editor.token);
       expect(fresh.result).toEqual({ ok: true, readOnly: false });
       write(fresh.doc, 'back');
       await stored(t.doc, 'back');
     });
 
-    it('edits made just before an archive are stored on document.archived (no revision, no new version); later ones are refused', async () => {
+    it('edits made just before an archive are stored on registry.archived (no revision, no new version); later ones are refused', async () => {
       // a long debounce: only the flush on the archive notification can store the edits
       const logs: string[] = [];
       const { server, url } = await start(
@@ -741,7 +738,7 @@ describe.skipIf(!adminUrl)(
       const before = await docRow(t.doc);
       const revs = (await revisions(t.doc)).length;
       await sleep(20);
-      await q(`update documents set archived_at = now() where id = $1`, [t.doc]);
+      await q(`update registry set archived_at = now() where id = $1`, [t.doc]);
       await stored(t.doc, 'justbefore');
       const after = await docRow(t.doc);
       expect(after.version).toBe(before.version + 1); // the archive itself, not the store
@@ -757,7 +754,7 @@ describe.skipIf(!adminUrl)(
       expect(
         (
           await q(
-            `select 1 from revisions r join documents d on d.id = r.entity_id
+            `select 1 from revisions r join registry d on d.id = r.entity_id
               where r.entity_id = $1 and r.created_at > d.archived_at`,
             [t.doc],
           )
@@ -771,102 +768,46 @@ describe.skipIf(!adminUrl)(
       write(e2.doc, 'toolate');
       await waitFor(() => o2.text().includes('toolate'));
       const storedAt = (await docRow(t2.doc)).content_updated_at;
-      await q(`update documents set archived_at = now() - interval '1 minute' where id = $1`, [
+      await q(`update registry set archived_at = now() - interval '1 minute' where id = $1`, [
         t2.doc,
       ]);
-      // the flush on document.archived attempted the store and the database refused it
+      // the flush on registry.archived attempted the store and the database refused it
       await waitFor(() => logs.some((l) => l.includes('store refused') && l.includes(t2.doc)));
       const row = await docRow(t2.doc);
-      expect(JSON.stringify(row.content)).not.toContain('toolate');
+      expect(row.content_text ?? '').not.toContain('toolate');
       expect(row.content_updated_at).toEqual(storedAt);
       expect(e2.closed).toBeNull();
     });
 
-    /** change_item_kind as the user `by` (security definer, checks their role) at the current version. */
-    async function changeKind(
-      id: string,
-      kind: string,
-      by: string,
-      values: object,
-      backdate = false,
-    ) {
-      await q('begin');
-      try {
-        await q(`select set_config('app.user_id', $1, true)`, [by]);
-        await q(
-          `select change_item_kind($1, $2::entity_type, (select version from entities where id = $1), $3::jsonb)`,
-          [id, kind, JSON.stringify(values)],
-        );
-        // the type change happened before the pending edits (the cut-off lies before them)
-        // (tied to the cut-off's source: collab_store_document takes the created_at of the revision of
-        // the type change that made the document dormant, not entities.kind_changed_at)
-        if (backdate) {
-          await q(
-            `update revisions set created_at = now() - interval '1 minute'
-              where entity_id = $1 and version = (select version from entities where id = $1)`,
-            [id],
-          );
-        }
-        await q('commit');
-      } catch (err) {
-        await q('rollback');
-        throw err;
-      }
-    }
-
-    it('a document that becomes a task keeps its block document and stays co-editable (0013)', async () => {
-      const { url } = await start({ STORE_DEBOUNCE_MS: '20000', STORE_MAX_DEBOUNCE_MS: '30000' });
+    it('any registry entity (inbox, project, task, area) can be co-edited', async () => {
+      const { url } = await start();
       const t = await team();
-      const e = await open(url, t.doc, t.editor.token);
-      const o = await open(url, t.doc, t.owner.token);
-      write(e.doc, 'beforechange');
-      await waitFor(() => o.text().includes('beforechange'));
-      await sleep(20);
-      await changeKind(t.doc, 'task', t.owner.id, { title: 'Now a task' });
-      // the flush on entity.kind_changed stored the edits in the (now dormant) document row
-      await waitFor(async () =>
-        (
-          (await q<{ p: string }>(`select plain_text as p from documents where id = $1`, [t.doc]))
-            .rows[0]!.p ?? ''
-        ).includes('beforechange'),
-      );
-      // under 0013, the live task keeps co-editing access: connections stay open and new ones succeed
-      expect(e.closed).toBeNull();
-      expect(o.closed).toBeNull();
-      const late = await open(url, t.doc, t.owner.token);
-      expect(late.result.ok).toBe(true);
-      expect(late.text()).toContain('beforechange');
-      const row = await q<{ dormant: boolean; has_unversioned_changes: boolean }>(
-        `select dormant, has_unversioned_changes from documents where id = $1`,
-        [t.doc],
-      );
-      expect(row.rows[0]).toEqual({ dormant: true, has_unversioned_changes: true });
-      e.provider.destroy();
-      o.provider.destroy();
-      late.provider.destroy();
+      const entities = [
+        await newDoc(t.sp, t.owner.id, { paraRole: 'inbox' }),
+        await newDoc(t.sp, t.owner.id, { paraRole: 'project' }),
+        await newDoc(t.sp, t.owner.id, { isTask: true }),
+        await newDoc(t.sp, t.owner.id, { paraRole: 'area' }),
+      ];
+      for (const [i, id] of entities.entries()) {
+        const c = await open(url, id, t.editor.token);
+        expect(c.result).toEqual({ ok: true, readOnly: false });
+        write(c.doc, `entity-text-${i}`);
+        await stored(id, `entity-text-${i}`);
+        c.close();
+      }
     });
 
-    it('seeds the Yjs document from content when ydoc is null (a document created by a type change)', async () => {
+    it('seeds the Yjs document from content_text when content_yjs is null', async () => {
       const { server, url } = await start();
       const t = await team();
-      await q(`select set_config('app.user_id', $1, false)`, [t.owner.id]);
-      const { rows } = await q<{ id: string }>(
-        `with _e as (insert into entities (space_id, kind, title, description) values ($1, 'inbox', 'Seed', 'Hello seed\nSecond line') returning id)
-         insert into inbox_entries (id, space_id) select _e.id, $1 from _e returning id`,
-        [t.sp],
-      );
-      await q(`select set_config('app.user_id', '', false)`);
-      const id = rows[0]!.id;
-      const blocks = textToBlocks('Hello seed\nSecond line');
-      await changeKind(id, 'document', t.owner.id, {
-        title: 'Seed',
-        content: blocks,
-        plain_text: textToPlainText('Hello seed\nSecond line'),
+      const id = await newDoc(t.sp, t.owner.id, {
+        paraRole: 'inbox',
+        contentText: 'Hello seed\nSecond line',
       });
-      expect((await docRow(id)).ydoc).toBeNull();
+      expect((await docRow(id)).content_yjs).toBeNull();
       const before = await docRow(id);
       const revsBefore = (await revisions(id)).length;
-      // a viewer opens it: seeded (ydoc only), no version, no revision, no unversioned change
+      // a viewer opens it: seeded (content_yjs only), no version, no revision, no unversioned change
       const c = await open(url, id, t.viewer.token);
       expect(c.result).toEqual({ ok: true, readOnly: true });
       await waitFor(() => c.text().includes('Hello seed') && c.text().includes('Second line'));
@@ -874,7 +815,7 @@ describe.skipIf(!adminUrl)(
         textToPlainText('Hello seed\nSecond line'),
       );
       const seeded = await docRow(id);
-      expect(seeded.ydoc).not.toBeNull();
+      expect(seeded.content_yjs).not.toBeNull();
       expect(seeded.has_unversioned_changes).toBe(false);
       expect(seeded.content_updated_at).toEqual(before.content_updated_at);
       c.close();
@@ -882,10 +823,12 @@ describe.skipIf(!adminUrl)(
       const left = await docRow(id);
       expect(left.version).toBe(before.version);
       expect(await revisions(id)).toHaveLength(revsBefore);
-      // the next load starts from the stored state: no second seed (ydoc unchanged)
+      // the next load starts from the stored state: no second seed (content_yjs unchanged)
       const d = await open(url, id, t.editor.token);
       await waitFor(() => d.text().includes('Hello seed'));
-      expect(Buffer.from((await docRow(id)).ydoc!).equals(Buffer.from(seeded.ydoc!))).toBe(true);
+      expect(
+        Buffer.from((await docRow(id)).content_yjs!).equals(Buffer.from(seeded.content_yjs!)),
+      ).toBe(true);
       expect(d.text().split('Hello seed').length).toBe(2); // the text once, not twice
       d.close();
       await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(id)));
@@ -903,7 +846,7 @@ describe.skipIf(!adminUrl)(
       write(e.doc, 'byeditor');
       await waitFor(() => o.text().includes('byeditor'));
       await sleep(20);
-      await q(`update documents set archived_at = now() where id = $1`, [t.doc]);
+      await q(`update registry set archived_at = now() where id = $1`, [t.doc]);
       await stored(t.doc, 'byeditor');
       // everyone leaves: the unload checkpoint of the archived document writes no revision
       const before = (await revisions(t.doc)).length;
@@ -912,7 +855,7 @@ describe.skipIf(!adminUrl)(
       await waitFor(() => !server.hocuspocus.hocuspocus.documents.has(documentName(t.doc)));
       await sleep(200);
       expect((await revisions(t.doc)).length).toBe(before);
-      await q(`update documents set archived_at = null where id = $1`, [t.doc]);
+      await q(`update registry set archived_at = null where id = $1`, [t.doc]);
       // after the unarchive the owner checkpoints (no edits of their own)
       const o2 = await open(url, t.doc, t.owner.token);
       expect(o2.result).toEqual({ ok: true, readOnly: false });
@@ -922,11 +865,11 @@ describe.skipIf(!adminUrl)(
       expect(done.type).toBe('checkpoint_done');
       const last = (await revisions(t.doc)).at(-1)!;
       expect(last.content).not.toBeNull();
-      expect(JSON.stringify(last.content)).toContain('byeditor');
+      expect(last.content).toContain('byeditor');
       expect(last.contributor_ids).toContain(t.editor.id);
     });
 
-    it('archiving a folder stores the pending edits of the documents below it first', async () => {
+    it('archiving a parent stores the pending edits of the documents below it first', async () => {
       const { url } = await start({ STORE_DEBOUNCE_MS: '20000', STORE_MAX_DEBOUNCE_MS: '30000' });
       const t = await team();
       const { outer } = await nestedFolder(t.sp, t.doc);
@@ -934,17 +877,17 @@ describe.skipIf(!adminUrl)(
       const o = await open(url, t.doc, t.owner.token);
       write(e.doc, 'folderflush');
       await waitFor(() => o.text().includes('folderflush'));
-      // a document of another space with pending edits is not flushed by this folder's archive
+      // a document of another space with pending edits is not flushed by this parent's archive
       const other = await team();
       const x = await open(url, other.doc, other.editor.token);
       const y = await open(url, other.doc, other.owner.token);
       write(x.doc, 'otherspace');
       await waitFor(() => y.text().includes('otherspace'));
       await sleep(20);
-      await q(`update folders set archived_at = now() where id = $1`, [outer]);
+      await q(`update registry set archived_at = now() where id = $1`, [outer]);
       await stored(t.doc, 'folderflush');
       await sleep(300);
-      expect(JSON.stringify((await docRow(other.doc)).content)).not.toContain('otherspace');
+      expect((await docRow(other.doc)).content_text ?? '').not.toContain('otherspace');
     });
 
     it('deleting a trashed space forever closes the connections of its documents', async () => {
@@ -960,7 +903,7 @@ describe.skipIf(!adminUrl)(
       await q('commit');
       await waitFor(() => e.closed !== null);
       expect(e.closed).toEqual({ reason: 'access_revoked' });
-      expect((await q(`select 1 from documents where id = $1`, [t.doc])).rowCount).toBe(0);
+      expect((await q(`select 1 from registry where id = $1`, [t.doc])).rowCount).toBe(0);
     });
 
     it("deleting an account (delete_account) closes that user's connections; others stay open", async () => {
@@ -1010,14 +953,14 @@ describe.skipIf(!adminUrl)(
       write(a.doc, 'second block');
       await stored(t.doc, 'second block');
       const row = await docRow(t.doc);
-      expect(row.content).toEqual(JSON.parse(JSON.stringify(yDocToBlocks(a.doc))));
+      expect(row.content_text).toBe(blocksToPlainText(yDocToBlocks(a.doc)));
       expect(row.has_unversioned_changes).toBe(true);
       expect(row.version).toBe(1);
       expect(row.content_updated_at).not.toBeNull();
-      // the stored ydoc is the Yjs state of the same blocks
+      // the stored content_yjs is the Yjs state of the same blocks
       const copy = new Y.Doc();
-      Y.applyUpdate(copy, new Uint8Array(row.ydoc!));
-      expect(yDocToBlocks(copy)).toEqual(row.content);
+      Y.applyUpdate(copy, new Uint8Array(row.content_yjs!));
+      expect(blocksToPlainText(yDocToBlocks(copy))).toBe(row.content_text);
       expect(await revisions(t.doc)).toHaveLength(1);
     });
 
@@ -1058,7 +1001,7 @@ describe.skipIf(!adminUrl)(
       await sleep(800);
       expect(await revisions(t.doc)).toHaveLength(1);
       const row = await docRow(t.doc);
-      expect([row.version, row.has_unversioned_changes, row.ydoc]).toEqual([1, false, null]);
+      expect([row.version, row.has_unversioned_changes, row.content_yjs]).toEqual([1, false, null]);
     });
 
     it('scenario 8: the checkpoint timer creates a revision only when there are changes', async () => {
@@ -1179,9 +1122,9 @@ describe.skipIf(!adminUrl)(
       expect([after.created_by, after.restored_from, after.op]).toEqual([t.owner.id, 2, 'restore']);
       expect(after.content).toEqual(target.content);
       const row = await docRow(t.doc);
-      expect(row.content).toEqual(target.content);
+      expect(row.content_text).toEqual(target.content);
       expect([row.version, row.has_unversioned_changes]).toEqual([4, false]);
-      expect(yDocToBlocks(e.doc)).toEqual(target.content);
+      expect(blocksToPlainText(yDocToBlocks(e.doc))).toEqual(target.content);
     });
 
     it('a connection opened while a restore runs waits for it and then sees the restored content', async () => {
@@ -1209,21 +1152,23 @@ describe.skipIf(!adminUrl)(
       expect(other.result).toEqual({ ok: true, readOnly: false });
       expect(other.text()).toContain('restored text');
       expect(other.text()).not.toContain('text after the target');
-      expect(yDocToBlocks(other.doc)).toEqual((await revisions(t.doc))[3]!.content);
+      expect(blocksToPlainText(yDocToBlocks(other.doc))).toEqual(
+        (await revisions(t.doc))[3]!.content,
+      );
     });
 
-    it('store: a co-edited text is written to plain_text (searched by the API)', async () => {
+    it('store: a co-edited text is written to content_text (searched by the API)', async () => {
       const { url } = await start();
       const t = await team();
       const e = await open(url, t.doc, t.editor.token);
       const word = `вомбат${Math.random().toString(36).slice(2, 8).replace(/\d/g, 'x')}`;
       write(e.doc, `текст про ${word}`);
       await stored(t.doc, word);
-      const { rows } = await q<{ plain_text: string }>(
-        'select plain_text from documents where id = $1',
+      const { rows } = await q<{ content_text: string }>(
+        'select content_text from registry where id = $1',
         [t.doc],
       );
-      expect(rows[0]!.plain_text).toBe(`текст про ${word}`);
+      expect(rows[0]!.content_text).toBe(`текст про ${word}`);
     });
 
     it('restore of a metadata-only version', async () => {
@@ -1234,7 +1179,7 @@ describe.skipIf(!adminUrl)(
       e.send({ type: 'checkpoint' });
       expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
       // version 3: a rename only (no content in its revision)
-      await q(`update entities set title = 'Renamed' where id = $1`, [t.doc]);
+      await q(`update registry set title = 'Renamed' where id = $1`, [t.doc]);
       write(e.doc, 'beta');
       e.send({ type: 'checkpoint' });
       expect(await e.reply(1)).toEqual({ type: 'checkpoint_done', version: 4, created: true });
@@ -1248,7 +1193,7 @@ describe.skipIf(!adminUrl)(
       expect([revs[4]!.op, revs[4]!.restored_from]).toEqual(['restore', 3]);
       // the content as of version 3 is the content of version 2
       expect(revs[4]!.content).toEqual(before[1]!.content);
-      expect((await docRow(t.doc)).content).toEqual(before[1]!.content);
+      expect((await docRow(t.doc)).content_text).toEqual(before[1]!.content);
       expect(e.text()).toContain('alpha');
       expect(e.text()).not.toContain('beta');
     });
@@ -1281,7 +1226,7 @@ describe.skipIf(!adminUrl)(
       expect(e.text()).toContain('some text');
       // the document is trashed during the session: the connection is closed (access_revoked)
       // before any restore could run, so no request reaches the server any more
-      await q(`update documents set deleted_at = now() where id = $1`, [t.doc]);
+      await q(`update registry set deleted_at = now() where id = $1`, [t.doc]);
       await waitFor(() => e.closed !== null);
       expect(e.closed).toEqual({ reason: 'access_revoked' });
       // only the trash itself added a revision (version 3); no restore
@@ -1297,14 +1242,14 @@ describe.skipIf(!adminUrl)(
       write(e.doc, 'x');
       e.send({ type: 'checkpoint' });
       expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
-      const textBefore = e.text();
+      const textBefore = blocksToPlainText(yDocToBlocks(e.doc));
       e.send({ type: 'restore', version: 2 });
       expect(await e.reply(1)).toEqual({ type: 'restore_done', version: 3 });
       const revs = await revisions(t.doc);
       expect(revs.map((r) => r.version)).toEqual([1, 2, 3]);
       expect([revs[2]!.op, revs[2]!.restored_from]).toEqual(['restore', 2]);
       expect(revs[2]!.content).toEqual(revs[1]!.content);
-      expect(JSON.stringify(yDocToBlocks(e.doc))).toBe(textBefore);
+      expect(blocksToPlainText(yDocToBlocks(e.doc))).toBe(textBefore);
     });
 
     it('scenario 13: removed or downgraded during a session: closed; on reconnect rejected or read-only', async () => {
@@ -1334,11 +1279,11 @@ describe.skipIf(!adminUrl)(
       });
       expect(o.closed).toBeNull();
       // trashing the document closes every connection of it
-      await q(`update documents set deleted_at = now() where id = $1`, [t.doc]);
+      await q(`update registry set deleted_at = now() where id = $1`, [t.doc]);
       await waitFor(() => o.closed !== null);
     });
 
-    it('scenario 14: a store reaches SSE subscribers of the same space as document.content, not others', async () => {
+    it('scenario 14: a store reaches SSE subscribers of the same space as registry.content, not others', async () => {
       const { url } = await start();
       const apiConfig = loadApiConfig({
         OIDC_ISSUER: ISS,
@@ -1379,23 +1324,23 @@ describe.skipIf(!adminUrl)(
         );
         const e = await open(url, doc, tokens[0]!);
         write(e.doc, 'live text');
-        await waitFor(() => viewerStream.messages.some((m) => m.type === 'document.content'));
-        const msg = viewerStream.messages.find((m) => m.type === 'document.content')!;
+        await waitFor(() => viewerStream.messages.some((m) => m.type === 'registry.content'));
+        const msg = viewerStream.messages.find((m) => m.type === 'registry.content')!;
         const row = await docRow(doc);
         expect(msg).toEqual({
-          type: 'document.content',
+          type: 'registry.content',
           id: doc,
           spaceId: sp,
           contentUpdatedAt: row.content_updated_at!.toISOString(),
         });
         await sleep(300);
         expect(outsiderStream.messages.map((m) => m.type)).toEqual(['ready']);
-        // a checkpoint is a normal document.updated with the new version
+        // a checkpoint is a normal registry.updated with the new version
         e.send({ type: 'checkpoint' });
         expect(await e.reply()).toEqual({ type: 'checkpoint_done', version: 2, created: true });
         await waitFor(() =>
           viewerStream.messages.some(
-            (m) => m.type === 'document.updated' && 'version' in m && m.version === 2,
+            (m) => m.type === 'registry.updated' && 'version' in m && m.version === 2,
           ),
         );
         viewerStream.close();
@@ -1415,14 +1360,14 @@ describe.skipIf(!adminUrl)(
       write(a.doc, 'unsaved at shutdown');
       await waitFor(() => a.provider.unsyncedChanges === 0);
       await sleep(100);
-      expect(JSON.stringify((await docRow(t.doc)).content)).not.toContain('unsaved at shutdown');
+      expect((await docRow(t.doc)).content_text ?? '').not.toContain('unsaved at shutdown');
       await server.shutdown();
       const row = await docRow(t.doc);
-      expect(JSON.stringify(row.content)).toContain('unsaved at shutdown');
+      expect(row.content_text ?? '').toContain('unsaved at shutdown');
       expect([row.version, row.has_unversioned_changes]).toEqual([2, false]);
       const revs = await revisions(t.doc);
       expect(revs).toHaveLength(2);
-      expect(JSON.stringify(revs[1]!.content)).toContain('unsaved at shutdown');
+      expect(revs[1]!.content ?? '').toContain('unsaved at shutdown');
       expect(revs[1]!.contributor_ids).toEqual([t.editor.id]);
       expect(revs[1]!.created_by).toBeNull();
     });

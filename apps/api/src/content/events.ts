@@ -1,45 +1,37 @@
-import type { DB } from '@organizer/db';
+import type { DB, Registry } from '@organizer/db';
 import { InvalidSeriesError, seriesBounds, type Series } from '@organizer/rules';
-import type { UpdateEventBody } from '@organizer/shared';
-import { sql, type Transaction } from 'kysely';
+import type { EntityEventConfigInput, EntityEventConfigPatch } from '@organizer/shared';
+import { sql, type Selectable, type Transaction } from 'kysely';
 import { invalidRequest } from '../errors.js';
-import type { RowOf } from './store.js';
+
+type EventFields = Pick<
+  Selectable<Registry>,
+  'all_day' | 'start_local' | 'end_local' | 'start_date' | 'end_date' | 'timezone' | 'rrule'
+>;
 
 /**
- * Events (para-model f.2, ADR-023): the stored fields are local (wall clock in `timezone`, or plain
- * dates); `start_at`, `end_at` and `recurrence_end_at` are derived here, with the expansion's zone code
- * (`@organizer/rules`), on every write of a time field and after a version restore. They never make a
- * version of their own (`meta_changed_fields` excludes them).
+ * A `timestamp` (without zone) as the API's `YYYY-MM-DDTHH:mm`.
  */
+export const localOf = (v: string | Date | null | undefined): string | null => {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 16);
+  return String(v).replace(' ', 'T').slice(0, 16);
+};
 
-type EventRow = RowOf['event'];
-
-/**
- * A `timestamp` (without zone) as the API's `YYYY-MM-DDTHH:mm`: pg sends `YYYY-MM-DD HH:MM:SS`
- * (createDb keeps it as text), a revision snapshot `YYYY-MM-DDTHH:MM:SS`.
- */
-export const localOf = (v: string | Date | null | undefined): string | null =>
-  v === null || v === undefined ? null : String(v).replace(' ', 'T').slice(0, 16);
-
-/** The expansion's view of an event row (or revision snapshot). */
-export function seriesOf(
-  r: Pick<
-    EventRow,
-    'all_day' | 'start_local' | 'end_local' | 'start_date' | 'end_date' | 'timezone' | 'rrule'
-  >,
-): Series {
+/** The expansion's view of a registry event row (or revision snapshot). */
+export function seriesOf(r: EventFields): Series {
   return {
     allDay: r.all_day,
     startLocal: localOf(r.start_local),
     endLocal: localOf(r.end_local),
     startDate: r.start_date ?? null,
     endDate: r.end_date ?? null,
-    timezone: r.timezone,
+    timezone: r.timezone ?? 'UTC',
     rrule: r.rrule ?? null,
   };
 }
 
-/** The derived columns of a series; an invalid one (zone, fields, UNTIL, a rule without dates) is 400. */
+/** The derived columns of a series; an invalid one is 400. */
 export function derivedColumns(series: Series): {
   start_at: Date;
   end_at: Date;
@@ -55,105 +47,147 @@ export function derivedColumns(series: Series): {
 }
 
 /**
- * Before a version restore (para-model g): writes the derived columns computed from the revision
- * snapshot's local fields, in the caller's transaction. That write makes no version and no
- * notification (`meta_changed_fields` excludes the derived columns), so the version `restore_revision`
- * then creates snapshots the right instants. If the restore fails, the transaction undoes it.
+ * Computes the DB columns for a newly attached event config (`POST /entities` or attaching event in `PATCH`).
+ */
+export function eventCreateColumns(input: EntityEventConfigInput): Record<string, unknown> {
+  const allDay = input.allDay ?? false;
+  const timezone = input.timezone ?? 'UTC';
+  if (allDay) {
+    if (!input.startDate || !input.endDate) throw invalidRequest();
+    if (input.startLocal !== undefined && input.startLocal !== null) throw invalidRequest();
+    if (input.endLocal !== undefined && input.endLocal !== null) throw invalidRequest();
+  } else {
+    if (!input.startLocal || !input.endLocal) throw invalidRequest();
+    if (input.startDate !== undefined && input.startDate !== null) throw invalidRequest();
+    if (input.endDate !== undefined && input.endDate !== null) throw invalidRequest();
+  }
+  const series: Series = {
+    allDay,
+    startLocal: allDay ? null : (input.startLocal ?? null),
+    endLocal: allDay ? null : (input.endLocal ?? null),
+    startDate: allDay ? (input.startDate ?? null) : null,
+    endDate: allDay ? (input.endDate ?? null) : null,
+    timezone,
+    rrule: input.rrule ?? null,
+  };
+  const d = derivedColumns(series);
+  return {
+    calendar_id: input.calendarId,
+    all_day: allDay,
+    start_local: series.startLocal,
+    end_local: series.endLocal,
+    start_date: series.startDate,
+    end_date: series.endDate,
+    timezone,
+    rrule: series.rrule,
+    exceptions: input.exceptions ?? {},
+    location: input.location ?? null,
+    ...d,
+  };
+}
+
+/**
+ * Computes the DB columns for patching an existing event on a `registry` row.
+ */
+export function eventPatchColumns(
+  cur: Selectable<Registry>,
+  patch: EntityEventConfigPatch,
+): Record<string, unknown> {
+  const set: Record<string, unknown> = {};
+  if (patch.calendarId !== undefined) set.calendar_id = patch.calendarId;
+  if (patch.location !== undefined) set.location = patch.location;
+  if (patch.exceptions !== undefined) set.exceptions = patch.exceptions;
+
+  const hasTimeChange =
+    patch.allDay !== undefined ||
+    patch.startLocal !== undefined ||
+    patch.endLocal !== undefined ||
+    patch.startDate !== undefined ||
+    patch.endDate !== undefined ||
+    patch.timezone !== undefined ||
+    patch.rrule !== undefined;
+
+  if (!hasTimeChange) return set;
+
+  const allDay = patch.allDay ?? cur.all_day;
+  const switching = allDay !== cur.all_day;
+  const timezone =
+    patch.timezone !== undefined ? (patch.timezone ?? 'UTC') : (cur.timezone ?? 'UTC');
+  const rrule = patch.rrule !== undefined ? patch.rrule : cur.rrule;
+
+  if (allDay) {
+    if (patch.startLocal !== undefined && patch.startLocal !== null) throw invalidRequest();
+    if (patch.endLocal !== undefined && patch.endLocal !== null) throw invalidRequest();
+    if (switching && (!patch.startDate || !patch.endDate)) throw invalidRequest();
+    set.all_day = true;
+    set.start_local = null;
+    set.end_local = null;
+    set.start_date = patch.startDate !== undefined ? patch.startDate : cur.start_date;
+    set.end_date = patch.endDate !== undefined ? patch.endDate : cur.end_date;
+  } else {
+    if (patch.startDate !== undefined && patch.startDate !== null) throw invalidRequest();
+    if (patch.endDate !== undefined && patch.endDate !== null) throw invalidRequest();
+    if (switching && (!patch.startLocal || !patch.endLocal)) throw invalidRequest();
+    set.all_day = false;
+    set.start_date = null;
+    set.end_date = null;
+    set.start_local = patch.startLocal !== undefined ? patch.startLocal : localOf(cur.start_local);
+    set.end_local = patch.endLocal !== undefined ? patch.endLocal : localOf(cur.end_local);
+  }
+  set.timezone = timezone;
+  set.rrule = rrule;
+
+  const series: Series = {
+    allDay,
+    startLocal: (set.start_local as string | null) ?? null,
+    endLocal: (set.end_local as string | null) ?? null,
+    startDate: (set.start_date as string | null) ?? null,
+    endDate: (set.end_date as string | null) ?? null,
+    timezone,
+    rrule: rrule ?? null,
+  };
+  return { ...set, ...derivedColumns(series) };
+}
+
+/**
+ * Clears all event columns on a `registry` row.
+ */
+export function eventClearColumns(): Record<string, unknown> {
+  return {
+    calendar_id: null,
+    all_day: false,
+    start_local: null,
+    end_local: null,
+    start_date: null,
+    end_date: null,
+    timezone: null,
+    rrule: null,
+    exceptions: {},
+    location: null,
+    start_at: null,
+    end_at: null,
+    recurrence_end_at: null,
+  };
+}
+
+/**
+ * Before a version restore: writes the derived columns computed from the revision snapshot's local
+ * fields, if the snapshot has a `calendar_id`.
  */
 export async function writeDerivedOf(
   trx: Transaction<DB>,
   id: string,
   snapshot: Record<string, unknown>,
 ): Promise<void> {
-  const d = derivedColumns(seriesOf(snapshot as unknown as EventRow));
+  if (!snapshot.calendar_id) {
+    await sql`
+      update registry set start_at = null, end_at = null, recurrence_end_at = null
+       where id = ${id}`.execute(trx);
+    return;
+  }
+  const d = derivedColumns(seriesOf(snapshot as unknown as EventFields));
   await sql`
-    update events set start_at = ${d.start_at}, end_at = ${d.end_at},
-                      recurrence_end_at = ${d.recurrence_end_at}
+    update registry set start_at = ${d.start_at}, end_at = ${d.end_at},
+                        recurrence_end_at = ${d.recurrence_end_at}
      where id = ${id}`.execute(trx);
-}
-
-/** API field of an event PATCH body → the columns it writes (for the conflict check). */
-export const EVENT_FIELD_COLUMNS = {
-  title: ['title'],
-  description: ['description'],
-  allDay: ['all_day'],
-  startLocal: ['start_local'],
-  endLocal: ['end_local'],
-  startDate: ['start_date'],
-  endDate: ['end_date'],
-  timezone: ['timezone'],
-  rrule: ['rrule'],
-  location: ['location'],
-} as const;
-
-/** The time fields of an event PATCH that change the derived instants. */
-const EVENT_TIME_FIELDS = [
-  'allDay',
-  'startLocal',
-  'endLocal',
-  'startDate',
-  'endDate',
-  'timezone',
-  'rrule',
-] as const;
-
-/**
- * The columns an event PATCH writes for its time fields (para-model f.2), from the merged event: the
- * fields must fit its kind (`startLocal` / `endLocal` on a timed event, `startDate` / `endDate` on an
- * all-day one, else 400); switching `allDay` needs both fields of the new kind and clears the other
- * pair. A new `timezone` keeps the wall clock and moves the instants (EV-04 c3). The derived instants
- * are recomputed; an invalid result (end before start, the rule's UNTIL form, UNTIL before the start,
- * a rule without dates) is 400. The whole series is edited ("only this event": the occurrence routes;
- * exceptions are stripped and pruned by `seriesExceptions`).
- */
-export function eventTimePatch(
-  cur: RowOf['event'],
-  body: UpdateEventBody,
-): Record<string, unknown> {
-  if (!EVENT_TIME_FIELDS.some((f) => body[f] !== undefined)) return {};
-  const allDay = body.allDay ?? cur.all_day;
-  const switching = allDay !== cur.all_day;
-  const set: Record<string, unknown> = {};
-  if (allDay) {
-    if (body.startLocal !== undefined || body.endLocal !== undefined) throw invalidRequest();
-    if (switching && (body.startDate === undefined || body.endDate === undefined)) {
-      throw invalidRequest();
-    }
-  } else {
-    if (body.startDate !== undefined || body.endDate !== undefined) throw invalidRequest();
-    if (switching && (body.startLocal === undefined || body.endLocal === undefined)) {
-      throw invalidRequest();
-    }
-  }
-  const series = {
-    allDay,
-    startLocal: allDay ? null : (body.startLocal ?? localOf(cur.start_local)),
-    endLocal: allDay ? null : (body.endLocal ?? localOf(cur.end_local)),
-    startDate: allDay ? (body.startDate ?? cur.start_date) : null,
-    endDate: allDay ? (body.endDate ?? cur.end_date) : null,
-    timezone: body.timezone ?? cur.timezone,
-    rrule: body.rrule !== undefined ? body.rrule : cur.rrule,
-  };
-  Object.assign(set, derivedColumns(series));
-  if (switching) set.all_day = allDay;
-  if (switching || body.startLocal !== undefined) set.start_local = series.startLocal;
-  if (switching || body.endLocal !== undefined) set.end_local = series.endLocal;
-  if (switching || body.startDate !== undefined) set.start_date = series.startDate;
-  if (switching || body.endDate !== undefined) set.end_date = series.endDate;
-  if (body.timezone !== undefined) set.timezone = body.timezone;
-  if (body.rrule !== undefined) set.rrule = body.rrule;
-  return set;
-}
-
-/**
- * Fields an event PATCH depends on without naming them (conflict check): switching `allDay` clears the
- * other pair of time fields; a rule with UNTIL is only valid for the current `allDay` (the UNTIL form),
- * so a concurrent `allDay` switch is a 409 conflict rather than a 400.
- */
-export function eventImplied(cur: RowOf['event'], body: UpdateEventBody): string[] {
-  if (body.allDay === undefined) {
-    return body.rrule != null && body.rrule.includes('UNTIL=') ? ['allDay'] : [];
-  }
-  if (body.allDay === cur.all_day) return [];
-  return body.allDay ? ['startLocal', 'endLocal'] : ['startDate', 'endDate'];
 }

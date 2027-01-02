@@ -101,13 +101,13 @@ describe('createLiveClient', () => {
     expect(calls[0]!.token).toBe('t1');
     calls[0]!.stream.push(msg({ type: 'ready' }));
     calls[0]!.stream.push(': ping\n\n');
-    calls[0]!.stream.push('data: {"type":"task.upd');
+    calls[0]!.stream.push('data: {"type":"registry.upd');
     calls[0]!.stream.push(`ated","id":"${ID}","spaceId":"${SPACE}","version":3}\n\n`);
     calls[0]!.stream.push(msg({ type: 'unknown.thing' }));
     await flush();
     expect(opts.onMessage).toHaveBeenCalledWith({ type: 'ready' });
     expect(opts.onMessage).toHaveBeenCalledWith({
-      type: 'task.updated',
+      type: 'registry.updated',
       id: ID,
       spaceId: SPACE,
       version: 3,

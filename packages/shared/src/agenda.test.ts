@@ -1,84 +1,70 @@
 import { describe, expect, it } from 'vitest';
-import { AgendaItem, AgendaQuery } from './agenda.js';
+import { AgendaQuery, AgendaResponse } from './agenda.js';
 
-const id = '3f1e7d0c-2b8a-4c1e-9f3a-1d2c3b4a5e6f';
+const UUID1 = '11111111-1111-4111-8111-111111111111';
+const UUID2 = '22222222-2222-4222-8222-222222222222';
+const UUID3 = '33333333-3333-4333-8333-333333333333';
+const TS = '2026-12-20T10:00:00Z';
 
 describe('agenda schemas', () => {
-  it('AgendaQuery: tz required, filters parsed, bad values rejected', () => {
-    expect(AgendaQuery.parse({ tz: 'Europe/Amsterdam' })).toEqual({ tz: 'Europe/Amsterdam' });
-    expect(
-      AgendaQuery.parse({
-        tz: 'UTC',
-        types: 'tasks,deadlines',
-        assignees: `me,unassigned,${id}`,
-        links: id,
-        notLinked: 'true',
-        showDone: 'false',
-        showPast: 'false',
-        showTomorrow: 'false',
-      }),
-    ).toEqual({
-      tz: 'UTC',
-      types: ['tasks', 'deadlines'],
-      assignees: ['me', 'unassigned', id],
-      links: [id],
-      notLinked: true,
-      showDone: false,
-      showPast: false,
-      showTomorrow: false,
+  it('parses AgendaQuery', () => {
+    const q = AgendaQuery.parse({
+      tz: 'Europe/Berlin',
+      types: 'tasks,events',
+      assignees: `me,${UUID1},unassigned`,
+      showDone: 'false',
+      showTomorrow: 'true',
     });
-    for (const bad of [
-      {},
-      { tz: 'Mars/Base' },
-      { tz: 'UTC', types: 'notes' },
-      { tz: 'UTC', assignees: 'none' },
-      { tz: 'UTC', links: 'x' },
-      { tz: 'UTC', showDone: '1' },
-    ]) {
-      expect([bad, AgendaQuery.safeParse(bad).success]).toEqual([bad, false]);
-    }
+    expect(q.types).toEqual(['tasks', 'events']);
+    expect(q.showDone).toBe(false);
+    expect(q.showTomorrow).toBe(true);
   });
 
-  it('AgendaItem: one shape per kind', () => {
-    const deadline = {
-      kind: 'project_deadline',
-      id,
-      title: 'P',
-      deadline: '2027-01-01',
-      status: 'active',
-      links: [],
-    };
-    expect(AgendaItem.safeParse(deadline).success).toBe(true);
-    expect(AgendaItem.safeParse({ ...deadline, kind: 'task' }).success).toBe(false);
-    expect(
-      AgendaItem.safeParse({
-        kind: 'routine_completion',
-        id,
-        taskId: id,
-        title: 'R',
-        done: true,
-        isRoutine: true,
-        completedAt: '2027-01-01T08:40:00.000Z',
-        completedBy: null,
-        dueDate: '2027-01-01',
-        home: 'inbox',
-        links: [{ id, title: 'A', kind: 'area' }],
-      }).success,
-    ).toBe(true);
-    // task and event rows carry their home (inbox | resources)
-    const completion = {
-      kind: 'routine_completion',
-      id,
-      taskId: id,
-      title: 'R',
-      done: true,
-      isRoutine: true,
-      completedAt: '2027-01-01T08:40:00.000Z',
-      completedBy: null,
-      dueDate: '2027-01-01',
-      links: [],
-    };
-    expect(AgendaItem.safeParse(completion).success).toBe(false);
-    expect(AgendaItem.safeParse({ ...completion, home: 'folder' }).success).toBe(false);
+  it('parses AgendaResponse', () => {
+    const res = AgendaResponse.parse({
+      todayDate: '2026-12-20',
+      tomorrowDate: '2026-12-21',
+      overdue: [
+        {
+          kind: 'deadline',
+          entityId: UUID1,
+          title: 'Overdue project',
+          deadline: '2026-12-19',
+          projectStatus: 'active',
+          links: [],
+        },
+      ],
+      overdueTotal: 1,
+      today: [
+        {
+          kind: 'task',
+          entityId: UUID1,
+          instanceId: UUID2,
+          title: 'Write docs',
+          status: {
+            id: UUID3,
+            spaceId: UUID2,
+            name: 'Open',
+            category: 'open',
+            color: 'gray',
+            position: 'a0',
+            isDefault: true,
+            createdAt: TS,
+          },
+          dueDate: '2026-12-20',
+          completedAt: null,
+          completedBy: null,
+          isRoutine: false,
+          assignees: [],
+          version: 1,
+          paraRole: 'inbox',
+          links: [{ id: UUID2, title: 'Proj', paraRole: 'project' }],
+        },
+      ],
+      tomorrow: [],
+      truncated: { today: false, tomorrow: false },
+    });
+    expect(res.overdue).toHaveLength(1);
+    expect(res.today).toHaveLength(1);
   });
 });

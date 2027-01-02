@@ -11,7 +11,6 @@ import { config } from '../config.ts';
 import { Button } from '../components/ui/button.tsx';
 import { SignOutButton } from '../components/SignOutButton.tsx';
 import { useAppearance, type StylePreference, type ThemePreference } from '../lib/appearance.ts';
-import { useInboxConfirmSuppressed } from '../lib/send-to-prefs.ts';
 import { useMediaQuery } from '../lib/sidebar.ts';
 import { cn } from '../lib/utils.ts';
 import { Page } from '../components/Page.tsx';
@@ -225,7 +224,7 @@ const card =
 function AppearanceSection() {
   const { theme, style } = useAppearance();
   const update = useUpdateMe();
-  const [inboxConfirmSuppressed, setInboxConfirmSuppressed] = useInboxConfirmSuppressed();
+  const [inboxConfirmSuppressed, setInboxConfirmSuppressed] = useState(false);
   const setTheme = (value: ThemePreference) => update.mutate({ preferences: { theme: value } });
   const setStyle = (value: StylePreference) => update.mutate({ preferences: { style: value } });
   return (

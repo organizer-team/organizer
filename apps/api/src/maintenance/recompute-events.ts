@@ -60,7 +60,7 @@ export async function recomputeEvents(
   for (;;) {
     const last: string | null = await db.transaction().execute(async (trx) => {
       let q = trx
-        .selectFrom('events')
+        .selectFrom('registry')
         .select([
           'id',
           'all_day',
@@ -74,6 +74,7 @@ export async function recomputeEvents(
           'end_at',
           'recurrence_end_at',
         ])
+        .where('calendar_id', 'is not', null)
         .orderBy('id')
         .limit(batchSize)
         .forNoKeyUpdate();
@@ -110,7 +111,7 @@ export async function recomputeEvents(
         result.changed.push({ id: row.id, before, after: now });
         if (!dryRun) {
           await trx
-            .updateTable('events')
+            .updateTable('registry')
             .set({
               start_at: next.start_at,
               end_at: next.end_at,
