@@ -1,5 +1,5 @@
+import type { TaskLogEntry } from '@organizer/shared';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import type { TaskTimeLog } from '@organizer/shared';
 import { TimeLogDialog } from '../components/task/TimeLogDialog.tsx';
 import { personalSpace, sampleMe } from '../fixtures.ts';
 import { TaskLogsPage } from '../pages/TaskLogsPage.tsx';
@@ -15,39 +15,53 @@ const sampleTask = fullTask(taskEntry(1, { id: TASK_ID, title: 'Write quarterly 
   status: 'in_progress',
 });
 
-const sampleLogs: TaskTimeLog[] = [
+const sampleLogs: TaskLogEntry[] = [
   {
     id: uuid(8201),
     spaceId: S,
     taskId: TASK_ID,
+    kind: 'time',
+    userId: sampleMe.id,
+    occurredAt: '2027-01-01T10:30:00.000Z',
+    source: 'event',
     startedAt: '2027-01-01T09:00:00.000Z',
     endedAt: '2027-01-01T10:30:00.000Z',
     durationSeconds: 5400,
     eventId: uuid(8301),
-    eventTitle: 'Focus block',
     completionId: null,
-    taskTitle: sampleTask.title,
+    fromStatus: null,
+    toStatus: null,
+    dueDate: null,
+    nextDueDate: null,
+    taskVersion: null,
+    voidedAt: null,
+    voidedBy: null,
     note: 'Drafted executive summary and key metrics',
-    createdBy: sampleMe.id,
     createdAt: '2027-01-01T10:30:00.000Z',
-    updatedBy: sampleMe.id,
     updatedAt: '2027-01-01T10:30:00.000Z',
   },
   {
     id: uuid(8202),
     spaceId: S,
     taskId: TASK_ID,
+    kind: 'time',
+    userId: sampleMe.id,
+    occurredAt: '2027-01-02T14:00:00.000Z',
+    source: 'manual',
     startedAt: '2027-01-02T13:15:00.000Z',
     endedAt: '2027-01-02T14:00:00.000Z',
     durationSeconds: 2700,
     eventId: null,
-    eventTitle: null,
     completionId: null,
-    taskTitle: sampleTask.title,
+    fromStatus: null,
+    toStatus: null,
+    dueDate: null,
+    nextDueDate: null,
+    taskVersion: null,
+    voidedAt: null,
+    voidedBy: null,
     note: 'Reviewed charts with team',
-    createdBy: sampleMe.id,
     createdAt: '2027-01-02T14:00:00.000Z',
-    updatedBy: sampleMe.id,
     updatedAt: '2027-01-02T14:00:00.000Z',
   },
 ];
@@ -66,9 +80,15 @@ export const TaskLogsPopulated: Story = {
       element={<TaskLogsPage />}
       api={storyApi({
         'GET /api/tasks/:id': sampleTask,
-        'GET /api/tasks/:id/time-logs': {
-          logs: sampleLogs,
-          totalDurationSeconds: 8100,
+        'GET /api/tasks/:id/log': {
+          items: sampleLogs,
+          nextCursor: null,
+          stats: {
+            completions: 0,
+            lastCompletedAt: null,
+            totalSeconds: 8100,
+            unlinkedSeconds: 8100,
+          },
         },
       })}
     />
@@ -83,9 +103,15 @@ export const TaskLogsEmpty: Story = {
       element={<TaskLogsPage />}
       api={storyApi({
         'GET /api/tasks/:id': sampleTask,
-        'GET /api/tasks/:id/time-logs': {
-          logs: [],
-          totalDurationSeconds: 0,
+        'GET /api/tasks/:id/log': {
+          items: [],
+          nextCursor: null,
+          stats: {
+            completions: 0,
+            lastCompletedAt: null,
+            totalSeconds: 0,
+            unlinkedSeconds: 0,
+          },
         },
       })}
     />
@@ -114,9 +140,9 @@ export const DialogEdit: Story = {
       open
       mode="edit"
       initial={{
-        startedAt: sampleLogs[0]!.startedAt,
-        endedAt: sampleLogs[0]!.endedAt,
-        durationSeconds: sampleLogs[0]!.durationSeconds,
+        startedAt: sampleLogs[0]!.startedAt ?? undefined,
+        endedAt: sampleLogs[0]!.endedAt ?? undefined,
+        durationSeconds: sampleLogs[0]!.durationSeconds ?? undefined,
         note: sampleLogs[0]!.note,
       }}
       onSave={() => {}}

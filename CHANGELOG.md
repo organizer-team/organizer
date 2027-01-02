@@ -1,5 +1,23 @@
 # Changelog
 
+## 2027-01-02 · Fix TaskLogs.stories.tsx for TaskLogEntry API
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/stories/TaskLogs.stories.tsx`: updated to import `TaskLogEntry` from `@organizer/shared` (replacing removed `TaskTimeLog`) and mock `GET /api/tasks/:id/log` with `{ items, nextCursor, stats }`.
+
+**Verified**
+
+- `pnpm typecheck` (exit 0)
+- `pnpm --filter @organizer/web build` (exit 0)
+- `pnpm --filter @organizer/web test-storybook src/stories/TaskLogs.stories.tsx` (exit 0; `Test Files 1 passed (1)`, `Tests 4 passed (4)`)
+
+**Open**
+
+- None.
+
 ## 2027-01-02 · Resolve changelog merge conflicts
 
 Not committed yet.
