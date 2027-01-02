@@ -1,5 +1,31 @@
 # Changelog
 
+## 2027-01-02 · Stage 1 — Clean-slate database redesign (`registry`, calendars, task statuses & instances)
+
+Not committed yet.
+
+**Changes**
+
+- Removed historical migrations `db/migrations/0002_hardening.sql` … `0017_task_log.sql` and created a clean-slate `db/migrations/0001_baseline.sql` with a matching `db/schema.sql` snapshot.
+- Preserved roles (`organizer_app`, `organizer_auth`, `organizer_collab`), strict RLS on all 20 tables, column-level `INSERT`/`UPDATE` grants (no `DELETE` on content tables for `organizer_app`), and the identity/space/invite/`delete_account()` subsystem.
+- Added Google Calendar-style `calendars` (with auto-seeded default calendar per space and partial unique default index) and per-user `calendar_user_settings`.
+- Replaced `entities`, `projects`, `areas`, `folders`, `documents`, `tasks`, `events`, `inbox_entries`, and the `dormant` mechanism with a single unified `registry` table supporting PARA roles, hierarchy (`parent_id` with cycle and depth > 20 triggers), collab document fields (`content_yjs`, `content_text`, generated `has_doc`), task definitions, calendar event fields/indexes, project fields, and lifecycle columns; updated `collab_*` functions to operate directly on `registry`.
+- Added `task_statuses` (auto-seeded 4 defaults per space, last-in-category delete protection, `on delete restrict`), `task_instances` (status transition triggers, `complete_task_instance` with optional next-instance spawn & assignee copy, `undo_task_instance_completion`), `task_instance_assignees` (membership check on insert, former-member retention), append-only `task_execution_logs`, and `task_time_logs` (generated `duration_seconds`, optional 1-to-1 `event_entity_id`).
+- Replaced `project_areas` and `item_links` with `entity_links` (live-endpoint validation and `link_log`); kept `revisions`, `restore_marks`, `undo_marks`, and `system_marks`; removed `kind_marks` and `entity_meta_changes`.
+- Rewrote `db/tests.sql` to cover all new tables, triggers, RLS policies, column-level grants, `collab_*` functions, and `delete_account()`.
+- Regenerated `packages/db/src/types.ts` via `pnpm db:codegen`.
+
+**Verified**
+
+- `pnpm db:test` (exit 0; `NOTICE: ALL STAGE 1 DATABASE TESTS PASSED`; 2.040s)
+- `pnpm db:check-snapshot` (exit 0; `snapshot ok: db/schema.sql equals db/migrations`; 2.710s)
+- `pnpm db:codegen` (exit 0; regenerated `packages/db/src/types.ts`; 2.519s)
+- `pnpm format:check` (exit 0; `All matched files use Prettier code style!`; 12.464s)
+
+**Open**
+
+- Subsequent stages will update `apps/api`, `apps/collab`, and `apps/web` to use the new schema.
+
 ## 2027-01-02 · Fix TaskLogs.stories.tsx for TaskLogEntry API
 
 Not committed yet.
