@@ -1,5 +1,70 @@
 # Changelog
 
+## 2027-01-02 · Resolve changelog merge conflicts
+
+Not committed yet.
+
+**Changes**
+
+- Merged both sides of the changelog conflicts, preserving all existing entries.
+
+**Verified**
+
+- No conflict markers remain in `CHANGELOG.md`.
+- `git diff --check` passes.
+
+**Open**
+
+- None.
+
+## 2027-01-02 · Add missing Storybook stories for primitives, components, and pages
+
+Not committed yet.
+
+**Changes**
+
+- Added 9 Storybook story files under `apps/web/src/stories/` for UI primitives, components, and pages not previously covered:
+  - `Overlays.stories.tsx` (`UI/Overlays`): `Modal`, `ConfirmDialog` (default and destructive with error), `BottomSheet`, `Sheet` (docked), `AnchoredPopover`, `Tooltip`.
+  - `FilterBar.stories.tsx` (`UI/FilterBar`): `FilterBar` with active chips and open filter sheet.
+  - `MultiPicker.stories.tsx` (`UI/MultiPicker`): `MultiPicker` (always-open grouped, closed with chips, loading/empty states).
+  - `Primitives.stories.tsx` (`UI/Primitives`): `Logo` and `Wordmark`, `Avatar`, `NewButton` (editor and viewer), `SignOutButton`, `InInboxMarker` (default and compact), `Linkified`, `FitChips` (wide, overflow `+N`, wrapping), and `rowTap`/`rowTarget`/`rowControl` tappable list rows.
+  - `SortableList.stories.tsx` (`UI/SortableList`): `SortableList` (enabled and disabled).
+  - `LegalPage.stories.tsx` (`Auth/Legal pages`): `LegalPage` (Terms of Service, Privacy Policy).
+  - `PageHeader.stories.tsx` (`Shell/PageHeader`): `PageHeader` (default, inline subtitle, breadcrumb + inline `titleEditor` + badges).
+  - `TaskLogs.stories.tsx` (`Tasks/Time logs`): `TaskLogsPage` (populated and empty) and `TimeLogDialog` (create and edit).
+  - `LinkExistingDialog.stories.tsx` (`Lists/LinkExistingDialog`): `LinkExistingDialog` for tasks and documents.
+
+**Verified**
+
+- `pnpm --filter @organizer/web typecheck` (exit 0)
+- `pnpm lint` (exit 0)
+- `pnpm format:check` (exit 0; `All matched files use Prettier code style!`)
+- `pnpm --filter @organizer/web test-storybook src/stories/Overlays.stories.tsx src/stories/FilterBar.stories.tsx src/stories/MultiPicker.stories.tsx src/stories/Primitives.stories.tsx src/stories/LegalPage.stories.tsx src/stories/PageHeader.stories.tsx src/stories/TaskLogs.stories.tsx src/stories/LinkExistingDialog.stories.tsx src/stories/SortableList.stories.tsx` (exit 0; `Test Files 9 passed (9)`, `Tests 33 passed (33)`)
+- `pnpm --filter @organizer/web test src/source-rules.test.ts` (exit 0)
+- `pnpm --filter @organizer/web build-storybook` (exit 0; `Storybook build completed successfully`)
+
+**Open**
+
+- None.
+
+## 2027-01-02 · Add Phone390 mobile viewport story to AppShell
+
+Not committed yet.
+
+**Changes**
+
+- `apps/web/src/stories/AppShell.stories.tsx`: added the `Phone390` story using the `w390` (`390×844`) viewport defined in `apps/web/.storybook/preview.tsx`.
+
+**Verified**
+
+- `./node_modules/.bin/eslint apps/web/src/stories/AppShell.stories.tsx` (exit 0)
+- `./node_modules/.bin/tsc -p apps/web/tsconfig.json --noEmit` (exit 0)
+- `./node_modules/.bin/prettier --check apps/web/src/stories/AppShell.stories.tsx` (exit 0; `All matched files use Prettier code style!`)
+
+**Open**
+
+- None.
+
 ## 2027-01-01 · Format `TasksPage.test.tsx` with Prettier
 
 Not committed yet.
